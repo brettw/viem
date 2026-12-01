@@ -305,6 +305,7 @@ _Static_assert(sizeof(ViemFileMarkTarget) == {file_mark_target}, "file mark targ
 static ViemStatus (*file_mark_target)(uint32_t, uint64_t, ViemFileMarkTarget *, uint8_t *, uint64_t) = viem_file_mark_target;
 static ViemStatus (*jump_file_mark)(ViemCoreHandle, ViemViewId, uint32_t, uint64_t, uint32_t, ViemCoreOutcome *) = viem_core_view_jump_file_mark;
 static ViemStatus (*host_register)(ViemCoreHandle, ViemViewId, uint32_t, const uint8_t *, uint64_t) = viem_core_view_set_host_register;
+static ViemStatus (*paste_at_pointer)(ViemCoreHandle, ViemViewId, const ViemLayoutHitTestRequest *, const ViemCommandTurnContext *, ViemCoreOutcome *, ViemEffectBatchHandle *) = viem_core_view_paste_at_pointer;
 static ViemStatus (*drop_text)(ViemCoreHandle, ViemViewId, const uint8_t *, uint64_t, const ViemCommandTurnContext *, ViemCoreOutcome *, ViemEffectBatchHandle *) = viem_core_view_drop_text;
 _Static_assert(offsetof(ViemFileMarkTarget, generation) == {file_mark_generation}, "file mark generation offset");
 _Static_assert(sizeof(ViemCommandTurnContext) == {command_turn_context},

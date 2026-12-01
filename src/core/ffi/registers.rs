@@ -141,6 +141,61 @@ pub unsafe extern "C" fn viem_core_view_set_host_register(
     })
 }
 
+/// Paste the captured clipboard at a boundary hit in the exact current layout.
+/// # Safety
+/// All inputs must be readable and outputs writable, aligned and disjoint.
+#[no_mangle]
+pub unsafe extern "C" fn viem_core_view_paste_at_pointer(
+    handle: ViemCoreHandle,
+    view: ViemViewId,
+    request: *const ViemLayoutHitTestRequest,
+    context: *const ViemCommandTurnContext,
+    out_outcome: *mut ViemCoreOutcome,
+    out_effect_batch: *mut ViemEffectBatchHandle,
+) -> ViemStatus {
+    ffi_boundary(|| {
+        let regions = [
+            typed_pointer_region(out_outcome, 1)?,
+            typed_pointer_region(out_effect_batch, 1)?,
+            typed_pointer_region(request, 1)?,
+        ];
+        validate_disjoint_regions(&regions)?;
+        let request = unsafe { request.read() };
+        if request.flags != 0 {
+            return Err(ViemStatus::InvalidArgument);
+        }
+        let clipboard = unsafe { read_command_turn_context(context, &regions)? };
+        unsafe {
+            clear_outcome(out_outcome)?;
+            out_effect_batch.write(0);
+        }
+        let reservation = reserve_effect_batch()?;
+        let (outcome, effects) = with_core_mut(handle, |core| {
+            let snapshot = current_ffi_layout_snapshot(core, ViewId(view))?;
+            validate_snapshot_identity(request.identity, snapshot, ViewId(view))?;
+            let point = snapshot.hit_test(LayoutPoint { x: request.x, y: request.y })
+                .map_err(layout_query_status)?;
+            let point = caret_point_to_ffi(point)?;
+            dispatch_event_with_effects(core, view, CoreEvent::PasteAtPointer {
+                document: DocumentId(point.document_id),
+                revision: Revision(point.document_revision),
+                offset: usize::try_from(point.text_offset).map_err(|_| ViemStatus::LengthOverflow)?,
+                affinity: parse_layout_affinity(point.affinity)?,
+                clipboard: clipboard.clone(),
+            }, clipboard)
+        })?;
+        let effect_batch = match effects {
+            Some(effects) => reservation.commit(effects)?,
+            None => 0,
+        };
+        unsafe {
+            out_outcome.write(outcome);
+            out_effect_batch.write(effect_batch);
+        }
+        Ok(())
+    })
+}
+
 /// Paste an explicit native text drop and retain it in `~` only after success.
 /// Clipboard writes are returned through the ordinary owned effect batch.
 /// # Safety

@@ -46,7 +46,7 @@ impl<P: TextMeasurementProvider> Core<P> {
         self.focus_view(view_id);
         if !matches!(
             event,
-            CoreEvent::Input(_) | CoreEvent::InputWithClipboard { .. }
+            CoreEvent::Input(_) | CoreEvent::InputWithClipboard { .. } | CoreEvent::PasteAtPointer { .. }
         ) {
             return self.handle(view_id, event);
         }

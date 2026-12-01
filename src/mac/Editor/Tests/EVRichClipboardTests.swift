@@ -261,6 +261,23 @@ import XCTest
         }
     }
 
+    func testPointerPasteUsesTheClipboardAtTheHitAndKeepsSelectedText() throws {
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        XCTAssertTrue(pasteboard.setString("**bold**", forType: .string))
+        let (backend, view, session) = try surface("left right", type: EVDocument.markdownType, pasteboard: pasteboard)
+        try keys("V", session: session, surface: view)
+        let snapshot = try XCTUnwrap(view.layoutSnapshot)
+        let geometry = try session.caretGeometry(offset: 5, affinity: UInt32(VIEM_BOUNDARY_AFFINITY_DOWNSTREAM), in: snapshot.info)
+        let point = CGPoint(x: CGFloat(geometry.rect.x), y: CGFloat(geometry.rect.y + geometry.rect.height * 0.5))
+        let outcome = try session.pasteAtPointer(point, in: snapshot.info)
+        XCTAssertEqual(outcome.mode, UInt32(VIEM_MODE_NORMAL))
+        XCTAssertEqual(try backend.formattedText(), "left boldright")
+        XCTAssertEqual(try backend.serializedSource(typeName: EVDocument.markdownType), Data("left **bold**right".utf8))
+        XCTAssertThrowsError(try session.pasteAtPointer(point, in: snapshot.info))
+        XCTAssertEqual(try backend.formattedText(), "left boldright")
+    }
+
     private func containsMarker(_ marker: String, in value: Any) -> Bool {
         if let string = value as? String { return string.contains(marker) }
         if let object = value as? [String: Any] { return object.values.contains { containsMarker(marker, in: $0) } }

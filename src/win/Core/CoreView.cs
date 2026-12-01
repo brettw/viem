@@ -339,11 +339,21 @@ internal sealed unsafe partial class CoreView : IDisposable
     }
     public void Place(float x, float y, bool extend = false, bool wholeWords = false)
     {
-        var info = LayoutInfo(); var viewport = Viewport;
-        var request = new ViemLayoutHitTestRequest(); request.identity = info.identity; request.flags = extend ? 0 : VIEM_LAYOUT_HIT_TEST_POINTER_DOWN; request.x = x + viewport.left; request.y = y + viewport.top;
+        var request = PointerHitRequest(x, y);
+        request.flags = extend ? 0 : VIEM_LAYOUT_HIT_TEST_POINTER_DOWN;
         var point = new ViemLayoutCaretPoint(); Check(viem_core_view_layout_hit_test(Document.Handle, Id, &request, &point), "Place cursor");
         Place(point.text_offset, point.affinity, point.document_revision, extend, wholeWords, beginPointerGesture: !extend && !wholeWords);
     }
+    public ViemLayoutHitTestRequest PointerHitRequest(float x, float y)
+    {
+        var viewport = Viewport;
+        return new() { identity = LayoutInfo().identity, x = x + viewport.left, y = y + viewport.top };
+    }
+    public void PasteAtPointer(ViemLayoutHitTestRequest request) => Send((context, outcome, effects) =>
+    {
+        var target = request;
+        return viem_core_view_paste_at_pointer(Document.Handle, Id, &target, context, outcome, effects);
+    });
     public void Place(ulong offset, uint affinity, ulong revision, bool extend = false, bool wholeWords = false, bool beginPointerGesture = false) => Apply(o =>
     {
         var request = new ViemPlaceCursor(); request.text_offset = offset; request.affinity = affinity; request.document_revision = revision; request.flags = (extend ? VIEM_PLACE_CURSOR_EXTEND_SELECTION : 0) | (wholeWords ? VIEM_PLACE_CURSOR_WORD_SELECTION : 0) | (beginPointerGesture ? VIEM_PLACE_CURSOR_BEGIN_POINTER_GESTURE : 0);

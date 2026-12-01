@@ -118,7 +118,7 @@ impl CommandInterpreter {
             let before_paste_revision = document.revision();
             let recording_suppressed = self.set_macro_recording_suppressed(true);
             let (pasted, paste_map) = document
-                .capture_position_maps(|document| self.paste_platform_clipboard(document, None, key));
+                .capture_position_maps(|document| self.paste_platform_clipboard(document, None, key, None));
             self.set_macro_recording_suppressed(recording_suppressed);
             let pasted = pasted?;
             if pasted.status != CommandStatus::Complete {

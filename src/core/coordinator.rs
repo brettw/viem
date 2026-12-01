@@ -332,6 +332,13 @@ pub enum CoreEvent {
         input: InputEvent,
         clipboard: ClipboardCommandContext,
     },
+    PasteAtPointer {
+        document: DocumentId,
+        revision: Revision,
+        offset: usize,
+        affinity: BoundaryAffinity,
+        clipboard: ClipboardCommandContext,
+    },
     /// Begin, update, commit, or explicitly cancel per-view marked text.
     Composition(CompositionEvent),
     Resize {
@@ -5793,11 +5800,12 @@ impl<P: TextMeasurementProvider> Core<P> {
 
     fn handle_focused(&mut self, view_id: ViewId, event: CoreEvent) -> Result<CoreOutcome, CoreError> {
         let autocmd_clipboard = match &event {
-            CoreEvent::InputWithClipboard { clipboard, .. } | CoreEvent::FlushMappingPrefixWithClipboard(clipboard) => Some(clipboard.clone()),
+            CoreEvent::InputWithClipboard { clipboard, .. } | CoreEvent::PasteAtPointer { clipboard, .. }
+            | CoreEvent::FlushMappingPrefixWithClipboard(clipboard) => Some(clipboard.clone()),
             _ => None,
         };
         let cancelled = if self.replay_undo_floor.is_none()
-            && matches!(&event, CoreEvent::Input(_) | CoreEvent::InputWithClipboard { .. }) {
+            && matches!(&event, CoreEvent::Input(_) | CoreEvent::InputWithClipboard { .. } | CoreEvent::PasteAtPointer { .. }) {
             let token = self.pending_scripts.get(&view_id).map(|pending| pending.token);
             token.map(|token| self.resume_script(view_id, token, false, autocmd_clipboard.clone())).transpose()?
         } else { None };
@@ -5886,6 +5894,17 @@ impl<P: TextMeasurementProvider> Core<P> {
         if !self.views.contains_key(&view_id) {
             return Err(CoreError::UnknownView(view_id));
         }
+        if let CoreEvent::PasteAtPointer { document, revision, offset, .. } = &event {
+            if *document != self.document.id() {
+                return Err(DocumentError::WrongDocument.into());
+            }
+            if *revision != self.document.revision() {
+                return Err(DocumentError::WrongSnapshot {
+                    expected: self.document.revision(), actual: *revision,
+                }.into());
+            }
+            self.document.text_point(*offset)?;
+        }
         // Reject this native edit before retiring its completion preview or
         // closing an existing edit group; failures leave view state unchanged.
         if let CoreEvent::InsertListParagraph { expected } = &event {
@@ -5909,7 +5928,7 @@ impl<P: TextMeasurementProvider> Core<P> {
             if let CoreEvent::Composition(CompositionEvent::Begin(target)) = &event {
                 return self.begin_composition_after_completion(view_id, target.clone());
             }
-            if !matches!(&event, CoreEvent::Input(_) | CoreEvent::InputWithClipboard { .. }
+            if !matches!(&event, CoreEvent::Input(_) | CoreEvent::InputWithClipboard { .. } | CoreEvent::PasteAtPointer { .. }
                 | CoreEvent::Resize { .. } | CoreEvent::SetScale(_) | CoreEvent::SetWrap(_)
                 | CoreEvent::SetViewportOrigin { .. }
                 | CoreEvent::RevealSelection) {
@@ -5921,7 +5940,9 @@ impl<P: TextMeasurementProvider> Core<P> {
         // close the successful prefix, consume the token, then process the
         // event. Frontends may therefore recover from a lost end notification
         // without risking later commands joining the style undo unit.
-        self.finalize_style_edit_group()?;
+        if !matches!(&event, CoreEvent::PasteAtPointer { .. }) {
+            self.finalize_style_edit_group()?;
+        }
         let event = match event {
             CoreEvent::FlushMappingPrefix | CoreEvent::FlushMappingPrefixWithClipboard(_) => {
                 let clipboard = match event { CoreEvent::FlushMappingPrefixWithClipboard(value) => Some(value), _ => None };
@@ -6295,9 +6316,10 @@ impl<P: TextMeasurementProvider> Core<P> {
             }
         }
         let mut emitted_replay = None;
-        let checkpoint =
-            matches!(&event, CoreEvent::Input(_) | CoreEvent::InsertListParagraph { .. }).then(|| self.begin_input_publication());
-        let result = if checkpoint.is_some() {
+        let pointer_paste = matches!(&event, CoreEvent::PasteAtPointer { .. });
+        let checkpoint = (pointer_paste || matches!(&event, CoreEvent::Input(_) | CoreEvent::InsertListParagraph { .. }))
+            .then(|| self.begin_input_publication());
+        let mut result = if checkpoint.is_some() {
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 #[cfg(test)]
                 let panic_event = event.clone();
@@ -6314,16 +6336,20 @@ impl<P: TextMeasurementProvider> Core<P> {
             self.dispatch_core_event(view_id, event, &clipboard_context, &mut emitted_replay)
         };
         if let Some(checkpoint) = checkpoint {
-            match &result {
+            match &mut result {
                 Ok(outcome)
                     if outcome.command.as_ref().is_some_and(|command| {
                         matches!(command.status, CommandStatus::NeedsMoreLayout(_))
+                            || pointer_paste && (command.status != CommandStatus::Complete || !command.cursor_moved)
                     }) =>
                 {
-                    self.rollback_input_publication(view_id, checkpoint, false, false)
+                    self.rollback_input_publication(view_id, checkpoint, false, false);
+                    if pointer_paste {
+                        outcome.composition_changes.clear();
+                    }
                 }
                 Ok(_) => self.document.commit_command_checkpoint(checkpoint.document),
-                Err(error) => self.rollback_input_publication(view_id, checkpoint, true, *error == CoreError::InputPanic),
+                Err(error) => self.rollback_input_publication(view_id, checkpoint, !pointer_paste, *error == CoreError::InputPanic),
             }
         }
         let outcome = result?;
@@ -6363,7 +6389,10 @@ impl<P: TextMeasurementProvider> Core<P> {
         clipboard_context: &Option<ClipboardCommandContext>,
         emitted_replay: &mut Option<ReplayPlan>,
     ) -> Result<CoreOutcome, CoreError> {
-        let parked = if matches!(&event, CoreEvent::Input(_) | CoreEvent::InsertListParagraph { .. }) {
+        if matches!(&event, CoreEvent::PasteAtPointer { .. }) {
+            self.finalize_style_edit_group()?;
+        }
+        let parked = if matches!(&event, CoreEvent::Input(_) | CoreEvent::InsertListParagraph { .. } | CoreEvent::PasteAtPointer { .. }) {
             self.install_buffer_commands(view_id);
             self.prepare_input_edit_group(view_id)
         } else {
@@ -6383,11 +6412,11 @@ impl<P: TextMeasurementProvider> Core<P> {
         clipboard_context: &Option<ClipboardCommandContext>,
         emitted_replay: &mut Option<ReplayPlan>,
     ) -> Result<CoreOutcome, CoreError> {
-        let history_before =
-            matches!(&event, CoreEvent::Input(_) | CoreEvent::InsertListParagraph { .. }).then(|| self.document.history_status().current);
+        let changes_text = matches!(&event, CoreEvent::Input(_) | CoreEvent::InsertListParagraph { .. } | CoreEvent::PasteAtPointer { .. });
+        let history_before = changes_text.then(|| self.document.history_status().current);
         let edit_group_depth_before = self.document.edit_group_depth();
         let edit_group_generation_before = self.document.edit_group_generation();
-        let active_position_state = if matches!(&event, CoreEvent::Input(_) | CoreEvent::InsertListParagraph { .. }) {
+        let active_position_state = if changes_text {
             let view = self
                 .views
                 .get(&view_id)
@@ -6403,7 +6432,7 @@ impl<P: TextMeasurementProvider> Core<P> {
             .as_ref()
             .map(|(commands, anchors)| commands.substitute_confirmation_history(&self.document)
                 .cloned().unwrap_or_else(|| anchors.history_snapshot()));
-        let inactive_positions = if matches!(&event, CoreEvent::Input(_) | CoreEvent::InsertListParagraph { .. }) {
+        let inactive_positions = if changes_text {
             let others = self.views.keys().copied().filter(|id| *id != view_id).collect::<Vec<_>>();
             self.capture_view_anchors(others.into_iter(), CommandInterpreter::capture_position_anchors)?
         } else {
@@ -6711,8 +6740,19 @@ impl<P: TextMeasurementProvider> Core<P> {
                     ..CoreOutcome::default()
                 })
             }
-            event @ (CoreEvent::Input(_) | CoreEvent::InsertListParagraph { .. }) => {
-                let input = match event { CoreEvent::Input(input) => Some(input), _ => None };
+            event @ (CoreEvent::Input(_) | CoreEvent::InsertListParagraph { .. } | CoreEvent::PasteAtPointer { .. }) => {
+                let (input, pointer_paste) = match event {
+                    CoreEvent::Input(input) => (Some(input), None),
+                    CoreEvent::PasteAtPointer { offset, affinity, clipboard, .. } => (None, Some(((offset, affinity), clipboard))),
+                    _ => (None, None),
+                };
+                let mut composition_changes = Vec::new();
+                if pointer_paste.is_some() {
+                    self.discard_completion(view_id);
+                    if self.views[&view_id].composition.is_some() {
+                        composition_changes = self.handle_composition_event(view_id, CompositionEvent::Cancel)?.composition_changes;
+                    }
+                }
                 let was_visual_block = self.views[&view_id].commands.active_visual_block_endpoint_offsets().is_some();
                 let (requires_layout, layout_intent, target_geometry_only) = {
                     let target_view = self
@@ -6720,8 +6760,9 @@ impl<P: TextMeasurementProvider> Core<P> {
                         .get(&view_id)
                         .expect("view existence checked above");
                     let requires_layout = input.as_ref().is_some_and(|input| target_view.commands.requires_layout_for_input(
-                        &self.document, input, clipboard_context.as_ref()));
-                    let intent = if input.as_ref().is_some_and(|input| target_view.commands.layout_input_preserves_viewport(input)) {
+                        &self.document, input, clipboard_context.as_ref()))
+                        || pointer_paste.as_ref().is_some_and(|(_, clipboard)| target_view.commands.pointer_paste_requires_layout(&self.document, clipboard));
+                    let intent = if pointer_paste.is_some() || input.as_ref().is_some_and(|input| target_view.commands.layout_input_preserves_viewport(input)) {
                         ImmediateLayoutIntent::PreserveViewport
                     } else {
                         ImmediateLayoutIntent::RevealCaret
@@ -6740,7 +6781,7 @@ impl<P: TextMeasurementProvider> Core<P> {
                     .get_mut(&view_id)
                     .expect("view existence checked above");
                 update_viewport_anchor(&self.document, target_view);
-                if matches!(input, Some(InputEvent::Key(crate::command::Key::PasteClipboard | crate::command::Key::PasteClipboardMatchingStyle))) {
+                if pointer_paste.is_some() || matches!(input, Some(InputEvent::Key(crate::command::Key::PasteClipboard | crate::command::Key::PasteClipboardMatchingStyle))) {
                     if let Some(viewport) = &mut target_view.viewport_anchor {
                         // A paste at the first visible boundary should grow
                         // down the page, like incremental typing. Other views
@@ -6757,11 +6798,7 @@ impl<P: TextMeasurementProvider> Core<P> {
                 let old_viewport_top = target_view.layout.viewport_top();
                 let (command_result, committed_position_map) = self.document.capture_position_maps(
                     |document| -> Result<_, CoreError> {
-                        let Some(input) = input else {
-                            let step = target_view.commands.insert_list_paragraph_for_core(document)?;
-                            return Ok((step, old_viewport_top, false, None));
-                        };
-                        if requires_layout {
+                        let mut context = if requires_layout {
                             let snapshot = target_view
                                 .layout
                                 .snapshot()
@@ -6770,27 +6807,25 @@ impl<P: TextMeasurementProvider> Core<P> {
                                 target_view.layout.viewport_top(),
                                 target_view.layout.height(),
                             )?;
-                            let mut context = LayoutCommandContext::new(
+                            Some(LayoutCommandContext::new(
                                 snapshot,
                                 target_view.layout.wrap(),
                                 viewport,
-                            ).with_viewport_left(target_view.layout.viewport_left());
-                            let step = target_view.commands.handle_for_core(
-                                document,
-                                input,
-                                Some(&mut context),
-                                clipboard_context.as_ref(),
-                            )?;
-                            Ok((step, context.viewport().top, context.viewport_command(), context.requested_viewport_left()))
+                            ).with_viewport_left(target_view.layout.viewport_left()))
                         } else {
-                            let step = target_view.commands.handle_for_core(
-                                document,
-                                input,
-                                None,
-                                clipboard_context.as_ref(),
-                            )?;
-                            Ok((step, old_viewport_top, false, None))
-                        }
+                            None
+                        };
+                        let step = if let Some(input) = input {
+                            target_view.commands.handle_for_core(document, input, context.as_mut(), clipboard_context.as_ref())?
+                        } else if let Some((point, clipboard)) = &pointer_paste {
+                            target_view.commands.paste_at_pointer_for_core(document, context.as_ref(), *point, clipboard)?
+                        } else {
+                            target_view.commands.insert_list_paragraph_for_core(document)?
+                        };
+                        Ok(match context {
+                            Some(context) => (step, context.viewport().top, context.viewport_command(), context.requested_viewport_left()),
+                            None => (step, old_viewport_top, false, None),
+                        })
                     },
                 );
                 // Always finish the capture before propagating a controller
@@ -6886,6 +6921,7 @@ impl<P: TextMeasurementProvider> Core<P> {
                 let mut outcome = CoreOutcome {
                     command: Some(command),
                     document_changed: changed,
+                    composition_changes,
                     layout_changed: layout_is_stale
                         || changed
                         || option_layout_changed

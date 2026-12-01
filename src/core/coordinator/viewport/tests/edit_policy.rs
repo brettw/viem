@@ -1,8 +1,104 @@
 use super::*;
+use crate::command::clipboard::{ClipboardCommandContext, ClipboardContent, ClipboardGeneration, ClipboardSnapshot, ClipboardTarget};
+
+fn pointer_paste(
+    core: &mut Core<MockTextMeasurementProvider>, view: ViewId, offset: usize, text: &str,
+) -> Result<CoreOutcome, CoreError> {
+    let clipboard = ClipboardCommandContext::new().with_read(ClipboardSnapshot::new(
+        ClipboardTarget::Clipboard, ClipboardGeneration(1), ClipboardContent::from_plain_text(text)));
+    core.handle_with_layout(view, CoreEvent::PasteAtPointer {
+        document: core.document.id(), revision: core.document.revision(), offset,
+        affinity: BoundaryAffinity::Downstream, clipboard,
+    })
+}
+
+#[test]
+fn middle_click_pastes_at_the_boundary_and_releases_selections_without_deleting() {
+    for (keys, mode) in [
+        ("", Mode::Normal), ("i", Mode::Insert), ("R", Mode::Insert),
+        ("vl", Mode::Normal), ("V", Mode::Normal), ("gh", Mode::Insert), (":", Mode::Normal),
+    ] {
+        let mut core = Core::new(Document::from_bytes(b"left right".to_vec(), Encoding::Utf8, Format::PlainText).unwrap());
+        let view = core.add_view(MockTextMeasurementProvider::new(), 600., 180.);
+        for key in keys.chars() {
+            core.handle_with_layout(view, CoreEvent::Input(InputEvent::key(key))).unwrap();
+        }
+        // The trailing insertion boundary is past the last Normal caret cell.
+        let outcome = pointer_paste(&mut core, view, 10, "!").unwrap();
+        assert!(outcome.document_changed, "{keys}");
+        assert_eq!(core.document.source_bytes(), b"left right!", "{keys}");
+        assert_eq!(core.command_state(view).unwrap().mode(), mode, "{keys}");
+        if mode == Mode::Insert {
+            core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape))).unwrap();
+        }
+        core.handle(view, CoreEvent::Input(InputEvent::key('u'))).unwrap();
+        assert_eq!(core.document.source_bytes(), b"left right", "{keys}");
+        core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Ctrl('r')))).unwrap();
+        assert_eq!(core.document.source_bytes(), b"left right!", "{keys}");
+    }
+}
+
+#[test]
+fn middle_click_returns_native_selection_to_insert() {
+    let mut core = Core::new(Document::from_bytes(b"left right".to_vec(), Encoding::Utf8, Format::PlainText).unwrap());
+    let view = core.add_view(MockTextMeasurementProvider::new(), 600., 180.);
+    core.handle(view, CoreEvent::Input(InputEvent::key('i'))).unwrap();
+    core.handle(view, CoreEvent::PlaceCursor {
+        document_revision: core.document.revision(), text_offset: 4,
+        affinity: BoundaryAffinity::Downstream, extend_selection: true,
+    }).unwrap();
+    assert!(core.command_state(view).unwrap().is_native_selection());
+    let outcome = pointer_paste(&mut core, view, 10, "!").unwrap();
+    assert!(outcome.document_changed);
+    assert_eq!(core.document.source_bytes(), b"left right!");
+    assert_eq!(core.command_state(view).unwrap().mode(), Mode::Insert);
+}
+
+#[test]
+fn middle_click_inserts_a_trailing_newline_at_the_pointer() {
+    let mut core = Core::new(Document::from_bytes(b"left right".to_vec(), Encoding::Utf8, Format::PlainText).unwrap());
+    let view = core.add_view(MockTextMeasurementProvider::new(), 600., 180.);
+    let outcome = pointer_paste(&mut core, view, 5, "one\r\ntwo\r\n").unwrap();
+    assert!(outcome.document_changed);
+    assert_eq!(core.document.source_bytes(), b"left one\ntwo\nright");
+}
+
+#[test]
+fn middle_click_interprets_markdown_at_the_hit() {
+    let mut core = Core::new(Document::from_bytes(b"left right".to_vec(), Encoding::Utf8, Format::Markdown).unwrap());
+    let view = core.add_view(MockTextMeasurementProvider::new(), 600., 180.);
+    core.handle(view, CoreEvent::Input(InputEvent::key('V'))).unwrap();
+    let outcome = pointer_paste(&mut core, view, 5, "**bold**").unwrap();
+    assert!(outcome.document_changed);
+    assert_eq!(core.document.source_bytes(), b"left **bold**right");
+    assert_eq!(core.document.text(), "left boldright");
+}
+
+#[test]
+fn middle_click_keeps_markdown_literal_inside_code() {
+    let mut core = Core::new(Document::from_bytes(b"a `bc` d".to_vec(), Encoding::Utf8, Format::Markdown).unwrap());
+    let view = core.add_view(MockTextMeasurementProvider::new(), 600., 180.);
+    let outcome = pointer_paste(&mut core, view, 3, "**bold**").unwrap();
+    assert!(outcome.document_changed);
+    assert_eq!(core.document.source_bytes(), b"a `b**bold**c` d");
+}
+
+#[test]
+fn middle_click_with_empty_or_unencodable_clipboard_keeps_the_selection() {
+    let mut core = Core::new(Document::from_bytes(b"left right".to_vec(), Encoding::Latin1, Format::PlainText).unwrap());
+    let view = core.add_view(MockTextMeasurementProvider::new(), 600., 180.);
+    core.handle(view, CoreEvent::Input(InputEvent::key('V'))).unwrap();
+    for text in ["", "🐸"] {
+        let _ = pointer_paste(&mut core, view, 5, text);
+        assert_eq!(core.document.source_bytes(), b"left right");
+        let commands = core.command_state(view).unwrap();
+        assert_eq!(commands.mode(), Mode::VisualLine);
+        assert_eq!(commands.cursor(), 0);
+    }
+}
 
 #[test]
 fn pasting_at_the_viewport_start_moves_the_caret_and_only_scrolls_to_reveal_it() {
-    use crate::command::clipboard::{ClipboardCommandContext, ClipboardContent, ClipboardGeneration, ClipboardSnapshot, ClipboardTarget};
     for format in [Format::PlainText, Format::Code, Format::Markdown] {
         for lines in [2, 30] {
             for key in [Key::PasteClipboard, Key::PasteClipboardMatchingStyle] {

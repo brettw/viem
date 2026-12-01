@@ -43,6 +43,18 @@ extension EVEditorSurfaceController {
     }
 }
 extension EVCoreViewSession {
+    func pasteAtPointer(_ point: CGPoint, in snapshot: ViemLayoutSnapshotInfo) throws -> ViemCoreOutcome {
+        var request = ViemLayoutHitTestRequest()
+        request.identity = snapshot.identity
+        request.x = Float(point.x)
+        request.y = Float(point.y)
+        return try performHostEffectTurn("Paste at pointer") { outcome, effects in
+            withCommandTurnContext { context in
+                viem_core_view_paste_at_pointer(document.core, viewID, &request, context, outcome, effects)
+            }
+        }
+    }
+
     func dropText(_ text: String) throws -> ViemCoreOutcome {
         let bytes = Array(text.utf8)
         return try performHostEffectTurn("Drop text") { outcome, effects in

@@ -574,7 +574,25 @@ internal sealed partial class EditorPane : Grid, IDisposable
 
     private void OnPointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        if (View == null || !e.GetCurrentPoint(Canvas).Properties.IsLeftButtonPressed) return;
+        if (View == null) return;
+        var pointer = e.GetCurrentPoint(Canvas);
+        if (pointer.Properties.PointerUpdateKind == PointerUpdateKind.MiddleButtonPressed) {
+            e.Handled = true;
+            if (!diffBasePane) {
+                var origin = View;
+                var position = pointer.Position;
+                Run(() => {
+                    var target = origin.PointerHitRequest((float)position.X, (float)position.Y);
+                    Enqueue(async () => {
+                        if (View != origin || !await RefreshClipboard() || View != origin) return;
+                        FocusEditor();
+                        origin.PasteAtPointer(target);
+                    });
+                });
+            }
+            return;
+        }
+        if (!pointer.Properties.IsLeftButtonPressed) return;
         checkboxPress = null;
         if (ToggleCheckboxAt(e.GetCurrentPoint(Canvas).Position)) {
             // Capture so a drag that leaves the box can select from the press.

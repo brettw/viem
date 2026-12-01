@@ -4749,6 +4749,46 @@ fn current_core_replacement_checks_graphemes_and_payloads_before_mutating_source
 }
 
 #[test]
+fn middle_click_uses_the_insertion_hit_and_rejects_stale_layout() {
+    let core = create_core(b"abc", ViemDocumentOptions::default());
+    let mut provider = Box::new(FakeProviderContext::new(core.handle));
+    let (view, mut outcome) = add_test_view(&core, provider.as_mut());
+    let mut info = ViemLayoutSnapshotInfo::default();
+    assert_eq!(unsafe { viem_core_view_layout_snapshot_info(core.handle, view, &mut info) }, ViemStatus::Ok);
+    let caret = ViemLayoutCaretRequest {
+        identity: info.identity, text_offset: 1, affinity: VIEM_BOUNDARY_AFFINITY_DOWNSTREAM,
+    };
+    let mut geometry = ViemLayoutCaretGeometry::default();
+    assert_eq!(unsafe { viem_core_view_caret_geometry(core.handle, view, &caret, &mut geometry) }, ViemStatus::Ok);
+    let target = ViemLayoutHitTestRequest {
+        identity: info.identity, flags: 0, x: geometry.rect.x, y: geometry.rect.y + geometry.rect.height / 2.0,
+    };
+    let entry = ViemClipboardTurnEntry {
+        target: VIEM_CLIPBOARD_TARGET_CLIPBOARD,
+        flags: VIEM_CLIPBOARD_TURN_HAS_READ,
+        generation: 1,
+        plain_text: utf8_slice(b"!"),
+        ..ViemClipboardTurnEntry::default()
+    };
+    let clipboard = ViemCommandTurnContext {
+        clipboards: &entry, clipboard_count: 1, ..ViemCommandTurnContext::default()
+    };
+    let mut effects = 0;
+    assert_eq!(unsafe {
+        viem_core_view_paste_at_pointer(core.handle, view, &target, &clipboard, &mut outcome, &mut effects)
+    }, ViemStatus::Ok);
+    assert_eq!(outcome.mode, VIEM_MODE_NORMAL);
+    assert_ne!(outcome.flags & VIEM_OUTCOME_DOCUMENT_CHANGED, 0);
+    assert_eq!(effects, 0);
+    let revision = outcome.document_revision;
+    assert_eq!(copy_core_bytes(viem_core_copy_source_bytes, &core, revision), b"a!bc");
+    assert_eq!(unsafe {
+        viem_core_view_paste_at_pointer(core.handle, view, &target, &clipboard, &mut outcome, &mut effects)
+    }, ViemStatus::StaleRevision);
+    assert_eq!(copy_core_bytes(viem_core_copy_source_bytes, &core, revision), b"a!bc");
+}
+
+#[test]
 fn current_host_context_checks_targets_counts_and_nested_output_aliases() {
     let core = create_core(b"text", ViemDocumentOptions::default());
     let mut provider = Box::new(FakeProviderContext::new(core.handle));

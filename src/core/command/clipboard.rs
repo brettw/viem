@@ -20,6 +20,7 @@ impl super::CommandInterpreter {
         document: &mut crate::document::Document,
         layout: Option<&super::LayoutCommandContext<'_>>,
         key: super::Key,
+        pointer: Option<(usize, crate::document::BoundaryAffinity)>,
     ) -> Result<super::CommandOutput, crate::document::DocumentError> {
         use super::*;
         if layout.is_some_and(|context| {
@@ -35,7 +36,7 @@ impl super::CommandInterpreter {
             Ok(value) => value,
             Err(output) => return Ok(output),
         };
-        if self.mode == Mode::CommandLine {
+        if pointer.is_none() && self.mode == Mode::CommandLine {
             // Prompts retain literal clipboard text, including line endings.
             let input = self
                 .clipboard_context
@@ -58,13 +59,36 @@ impl super::CommandInterpreter {
                 },
             );
         }
-        if self.visual_block_insert.is_some() {
+        if pointer.is_none() && self.visual_block_insert.is_some() {
             return self.paste_platform_deferred_block(document, &value, key);
         }
         let checkpoint = self.clone();
         let model_checkpoint = document.begin_command_checkpoint();
         self.line_layout = layout.map(|context| context.snapshot.clone());
         let result = (|| {
+            if let Some((offset, affinity)) = pointer {
+                if value.text.is_empty()
+                    && value.clipboard_fragment().and_then(|fragment| fragment.table_cells()).is_none()
+                {
+                    return Ok(CommandOutput::complete());
+                }
+                let resume_insert = self.is_text_selection() || matches!(self.mode, Mode::Insert | Mode::Replace);
+                if !self.set_cursor_from_pointer(document, offset, affinity, false) {
+                    return Err(DocumentError::AmbiguousProjection);
+                }
+                self.visual_block_insert = None;
+                self.substitute_confirmation = None;
+                self.retire_source_destination();
+                self.physical_cursor = None;
+                self.mode = if resume_insert { Mode::Insert } else { Mode::Normal };
+                // A Normal caret cannot rest at a trailing insertion boundary.
+                // Paste uses the exact hit before normalizing its final caret.
+                self.cursor = offset;
+                self.boundary_affinity = affinity;
+                if resume_insert && self.insert_session.is_none() {
+                    self.start_insert_session(InsertPlacement::Before, 1, None);
+                }
+            }
             let original_mode = self.mode;
             let editing = matches!(original_mode, Mode::Insert | Mode::Replace);
             let selected = matches!(
@@ -81,7 +105,9 @@ impl super::CommandInterpreter {
             {
                 return Ok(CommandOutput::complete());
             }
-            self.record_event(&InputEvent::Key(key));
+            if pointer.is_none() {
+                self.record_event(&InputEvent::Key(key));
+            }
             self.clear_pending();
             self.requested_register = Some('+');
             if editing {
@@ -102,6 +128,7 @@ impl super::CommandInterpreter {
             } else if let Some(output) = (markdown && self.table_selection(document).is_none())
                 .then(|| self.paste_platform_markdown(document, &value, MarkdownPut {
                     selected, editing, after: false, replaced: Some(Some('-')),
+                    pointer_affinity: pointer.map(|(_, affinity)| affinity),
                 }))
                 .transpose()?
                 .flatten()
@@ -150,6 +177,8 @@ impl super::CommandInterpreter {
                     return Ok(layout_required("paste block clipboard"));
                 };
                 self.normal_block_paste_impl(document, layout, true, true, 1, true)?
+            } else if let Some((_, affinity)) = pointer {
+                self.paste_impl_with_placement(document, true, 1, true, Some(affinity))?
             } else {
                 self.paste_impl(document, true, 1, true)?
             };
@@ -191,6 +220,11 @@ impl super::CommandInterpreter {
             self.desired_x = None;
             self.preferred_column = None;
             self.position_revision = Some(document.revision());
+            let mut output = output;
+            if pointer.is_some() {
+                output.cursor_moved = true;
+                output.mode_changed = self.mode != checkpoint.mode;
+            }
             Ok(output)
         })();
         match result {
@@ -237,7 +271,7 @@ impl super::CommandInterpreter {
         put: MarkdownPut,
     ) -> Result<Option<super::CommandOutput>, crate::document::DocumentError> {
         use super::*;
-        let MarkdownPut { selected, editing, after, replaced: replaced_register } = put;
+        let MarkdownPut { selected, editing, after, replaced: replaced_register, pointer_affinity } = put;
         let lines = document.hard_line_snapshot();
         let extent = selected.then(|| self.visual_extent(document));
         let mut text = std::borrow::Cow::Borrowed(value.text.as_str());
@@ -245,6 +279,8 @@ impl super::CommandInterpreter {
             (extent.range.clone(), BoundaryAffinity::Downstream)
         } else if editing {
             (self.cursor..self.cursor, self.markdown_typing_affinity(document))
+        } else if let Some(affinity) = pointer_affinity {
+            (self.cursor..self.cursor, affinity)
         } else if value.kind == RegisterKind::Linewise && after {
             // A leading break keeps the first pasted line off the current one.
             text = std::borrow::Cow::Owned(format!("\n{}", value.text));
@@ -301,6 +337,7 @@ pub(super) struct MarkdownPut {
     pub(super) editing: bool,
     pub(super) after: bool,
     pub(super) replaced: Option<Option<char>>,
+    pub(super) pointer_affinity: Option<crate::document::BoundaryAffinity>,
 }
 
 impl super::CommandInterpreter {

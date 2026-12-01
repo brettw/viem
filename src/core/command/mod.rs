@@ -3223,7 +3223,7 @@ impl CommandInterpreter {
             return self.copy_platform_selection(document, None);
         }
         if let InputEvent::Key(key @ (Key::PasteClipboard | Key::PasteClipboardMatchingStyle)) = event {
-            return self.paste_platform_clipboard(document, None, key);
+            return self.paste_platform_clipboard(document, None, key, None);
         }
         if let Some(output) = self.handle_mapping(document, &event)? { return Ok(output); }
         if let Some(output) = self.handle_cmd_key(document, &event) { return Ok(output); }
@@ -3336,7 +3336,7 @@ impl CommandInterpreter {
             return self.copy_platform_selection(document, Some(context));
         }
         if let InputEvent::Key(key @ (Key::PasteClipboard | Key::PasteClipboardMatchingStyle)) = event {
-            return self.paste_platform_clipboard(document, Some(context), key);
+            return self.paste_platform_clipboard(document, Some(context), key, None);
         }
         let model_checkpoint = document.begin_command_checkpoint();
         let checkpoint = self.clone();
@@ -3412,6 +3412,27 @@ impl CommandInterpreter {
             && self.visual_block_insert.is_none()
             && !self.insert_session.as_ref().is_some_and(|session| session.source_destination.is_some())
             && document.can_insert_list_paragraph(self.cursor)
+    }
+
+    pub(crate) fn pointer_paste_requires_layout(
+        &self,
+        document: &Document,
+        clipboard: &ClipboardCommandContext,
+    ) -> bool {
+        self.register_is_blockwise_with_context(document, Some('+'), Some(clipboard))
+    }
+
+    pub(crate) fn paste_at_pointer_for_core(
+        &mut self,
+        document: &mut Document,
+        layout: Option<&LayoutCommandContext<'_>>,
+        pointer: (usize, BoundaryAffinity),
+        clipboard: &ClipboardCommandContext,
+    ) -> Result<CommandStep, DocumentError> {
+        let previous = std::mem::replace(&mut self.clipboard_context, clipboard.clone());
+        let result = self.paste_platform_clipboard(document, layout, Key::PasteClipboard, Some(pointer));
+        self.clipboard_context = previous;
+        result.map(|output| CommandStep { output, replay: None })
     }
 
     /// Native menus use the same semantic transaction as keyboard insertion,
@@ -10659,6 +10680,7 @@ impl CommandInterpreter {
             let put = clipboard::MarkdownPut {
                 selected: true, editing: false, after: false,
                 replaced: (!preserve_unnamed).then_some(None),
+                pointer_affinity: None,
             };
             if let Some(output) = self.paste_platform_markdown(document, &register, put)? {
                 return Ok(output);
@@ -12586,6 +12608,17 @@ impl CommandInterpreter {
         count: usize,
         follow: bool,
     ) -> Result<CommandOutput, DocumentError> {
+        self.paste_impl_with_placement(document, before, count, follow, None)
+    }
+
+    fn paste_impl_with_placement(
+        &mut self,
+        document: &mut Document,
+        before: bool,
+        count: usize,
+        follow: bool,
+        pointer_affinity: Option<BoundaryAffinity>,
+    ) -> Result<CommandOutput, DocumentError> {
         let name = self.requested_register.take().unwrap_or('"');
         let value = match self.require_register_value(document, name) {
             Ok(value) => value,
@@ -12600,7 +12633,10 @@ impl CommandInterpreter {
         if matches!(name, '*' | '+') && count == 1 && self.mode == Mode::Normal
             && self.puts_clipboard_markdown(document, &value)
         {
-            let put = clipboard::MarkdownPut { selected: false, editing: false, after: !before, replaced: None };
+            let put = clipboard::MarkdownPut {
+                selected: false, editing: false, after: !before, replaced: None,
+                pointer_affinity,
+            };
             if let Some(output) = self.paste_platform_markdown(document, &value, put)? {
                 if !self.replaying {
                     self.last_repeat = Some(RepeatAction::Paste { before, follow, count, register: name });
@@ -12608,7 +12644,7 @@ impl CommandInterpreter {
                 return Ok(output);
             }
         }
-        if self.line_mode == LineMode::PhysicalSource && value.kind == RegisterKind::Linewise {
+        if pointer_affinity.is_none() && self.line_mode == LineMode::PhysicalSource && value.kind == RegisterKind::Linewise {
             return self.paste_physical_lines(document, before, count, follow, name, value);
         }
         let lines = document.hard_line_snapshot();
@@ -12616,7 +12652,7 @@ impl CommandInterpreter {
             Ok(repeated) => repeated,
             Err(error) => return Ok(error.into_command_output()),
         };
-        if value.kind == RegisterKind::Linewise && self.mode == Mode::Normal {
+        if pointer_affinity.is_none() && value.kind == RegisterKind::Linewise && self.mode == Mode::Normal {
             let rich = value.clipboard_fragment().map(|fragment|
                 document.prepare_rich_linewise_put(self.cursor, before, fragment, count)
             ).transpose().map_err(command_document_error)?.flatten();
@@ -12649,6 +12685,7 @@ impl CommandInterpreter {
             RegisterKind::Characterwise => grapheme_range_at(document.text(), self.cursor)
                 .filter(|range| !is_hard_line_separator(&lines, range))
                 .map_or(self.cursor, |range| range.end),
+            RegisterKind::Linewise if pointer_affinity.is_some() => self.cursor,
             RegisterKind::Linewise if before => line_start(&lines, self.cursor),
             RegisterKind::Linewise => {
                 let at = line_range(&lines, self.cursor).end;
@@ -12680,7 +12717,7 @@ impl CommandInterpreter {
             return Ok(output);
         }
         repeated = self.assist_input_payload(
-            document, position..position, BoundaryAffinity::Downstream, &repeated,
+            document, position..position, pointer_affinity.unwrap_or(BoundaryAffinity::Downstream), &repeated,
         )?;
         let payload = FormattedTextPayload::new(
             &lines,
@@ -12692,6 +12729,10 @@ impl CommandInterpreter {
             position..position,
             payload,
         );
+        let edit = match pointer_affinity {
+            Some(affinity) => edit.with_boundary_affinity(affinity),
+            None => edit,
+        };
         document.validate_typing_payload(&edit)?;
         let insertion_end = if let Some(prepared) = repeated.clipboard_fragment().map(|fragment|
             document.prepare_clipboard_fragment(position..position, fragment, &repeated.text)

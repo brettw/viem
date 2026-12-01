@@ -2376,6 +2376,10 @@ ViemStatus viem_core_view_jump_file_mark(ViemCoreHandle core, ViemViewId view,
 ViemStatus viem_core_view_set_host_register(ViemCoreHandle core, ViemViewId view,
     uint32_t name, const uint8_t *text, uint64_t length);
 
+/* request.flags must be zero. Paste uses the exact layout insertion boundary. */
+ViemStatus viem_core_view_paste_at_pointer(ViemCoreHandle core, ViemViewId view,
+    const ViemLayoutHitTestRequest *request, const ViemCommandTurnContext *context,
+    ViemCoreOutcome *out_outcome, ViemEffectBatchHandle *out_effect_batch);
 /* Explicit native drop; all regions disjoint, ownership of returned effects
  * follows other host-context turns. Successful drops publish the ~ register. */
 ViemStatus viem_core_view_drop_text(ViemCoreHandle core, ViemViewId view,

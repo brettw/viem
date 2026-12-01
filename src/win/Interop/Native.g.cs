@@ -2148,6 +2148,8 @@ internal static unsafe partial class Native
     [DllImport("viem_core", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     public static extern uint viem_core_view_set_host_register(ulong @core, ulong @view, uint @name, byte* @text, ulong @length);
     [DllImport("viem_core", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    public static extern uint viem_core_view_paste_at_pointer(ulong @core, ulong @view, ViemLayoutHitTestRequest* @request, ViemCommandTurnContext* @context, ViemCoreOutcome* @out_outcome, ulong* @out_effect_batch);
+    [DllImport("viem_core", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     public static extern uint viem_core_view_drop_text(ulong @core, ulong @view, byte* @text, ulong @length, ViemCommandTurnContext* @context, ViemCoreOutcome* @out_outcome, ulong* @out_effect_batch);
     [DllImport("viem_core", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     public static extern uint viem_core_view_undo(ulong @core, ulong @view, ViemCoreOutcome* @out_outcome);

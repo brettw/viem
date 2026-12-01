@@ -2572,6 +2572,16 @@ class EVEditorView: NSView, @preconcurrency NSTextInputClient {
         }
     }
 
+    override func otherMouseDown(with event: NSEvent) {
+        guard event.buttonNumber == 2 else { super.otherMouseDown(with: event); return }
+        guard let surface, let session = surface.session,
+              surface.refreshGeometryBeforeInteraction(), let snapshot = surface.layoutSnapshot else { return }
+        let local = convert(event.locationInWindow, from: nil)
+        let point = layoutPoint(fromViewPoint: local)
+        window?.makeFirstResponder(self)
+        surface.performInput { _ = try session.pasteAtPointer(point, in: snapshot.info) }
+    }
+
     override func scrollWheel(with event: NSEvent) {
         tables.hide()
         guard let surface else { return }
