@@ -2176,22 +2176,17 @@ extension EVDocumentWindowController: EVDiffModeHost {
     }
   }
 
-  /// Diff Mode has its own window. From an ordinary window, compare the
-  /// active document in a new diff window, leaving this one unchanged; in a
-  /// diff window, show the document in an ordinary window and close this one.
-  @objc func toggleDiffMode(_ sender: Any?) {
-    if isDiffWindow { leaveDiffWindow() } else { openDiffWindow() }
+  var comparedDirectory: URL? { isDiffWindow ? diffMode?.scope : nil }
+
+  @objc func diffCurrentFile(_ sender: Any?) {
+    if isDiffWindow, comparedDirectory == nil { leaveDiffWindow() }
+    else { openDiffWindow() }
   }
 
   private func openDiffWindow() {
     guard let document = activeDocument else { return }
-    let target = EVDocumentWindowController(document: document,
-                                            editorSurface: document.editorBackend.makeEditorSurface(display: .diff),
-                                            diffPlacement: Self.folderDiffPlacement)
-    target.markOpensForDiff()
+    let target = Self.openFileDiff(document, directory: document.fileURL?.deletingLastPathComponent())
     target.argumentDocumentOpener = argumentDocumentOpener
-    document.addWindowController(target)
-    target.showWhenDiffReady { $0.enable() }
   }
 
   /// Show the active document in an ordinary window, reusing one that already
@@ -2222,7 +2217,8 @@ extension EVDocumentWindowController: EVDiffModeHost {
   @objc func showPreviousDiffFile(_ sender: Any?) { diffMode?.moveFile(by: -1) }
   @objc func showNextDiffFile(_ sender: Any?) { diffMode?.moveFile(by: 1) }
   @objc func diffCurrentDirectory(_ sender: Any?) {
-    Self.diffFolder(URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true), from: self)
+    if comparedDirectory != nil { leaveDiffWindow() }
+    else { Self.diffFolder(URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true), from: self) }
   }
   @objc func chooseDiffFolder(_ sender: Any?) { Self.chooseDiffFolder(from: self) }
 
@@ -2339,12 +2335,13 @@ extension EVDocumentWindowController: EVDiffModeHost {
     }
   }
 
-  static func openFileDiff(_ document: EVDocument, initialLine: UInt64?, directory: URL) -> EVDocumentWindowController {
+  static func openFileDiff(_ document: EVDocument, initialLine: UInt64? = nil,
+                           directory: URL? = nil) -> EVDocumentWindowController {
     let target = EVDocumentWindowController(document: document, editorSurface: document.editorBackend.makeEditorSurface(display: .diff),
                                             diffPlacement: folderDiffPlacement)
     target.markOpensForDiff()
     document.addWindowController(target)
-    target.showWhenDiffReady { $0.enable(singleFile: true, directory: directory) }
+    target.showWhenDiffReady { $0.enableFile(directory: directory) }
     if let initialLine { target.editorSurface.goToLine(initialLine) }
     return target
   }
@@ -2396,8 +2393,7 @@ extension EVDocumentWindowController: NSMenuItemValidation {
   public func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
     let enabled = diffMode?.isEnabled == true
     switch menuItem.action {
-    case #selector(toggleDiffMode(_:)):
-      menuItem.state = enabled ? .on : .off
+    case #selector(diffCurrentFile(_:)):
       return activeDocument != nil
     case #selector(toggleDiffAlignSides(_:)):
       menuItem.state = (diffMode?.isAligned ?? configuration.diffAlignSides) ? .on : .off

@@ -179,37 +179,29 @@ registers, dirty state or undo.
 
 ## Diff menu
 
-A new top-level **Diff** menu sits immediately after **File**. Its first item,
-**Diff Mode**, is a checkmark item. Diff mode has its own windows: each diff
-window has its own base and file list.
+The **Diff** menu sits immediately after **File**. Each diff window has its
+own base and file list. The menu checks the item for the active comparison.
 
-- **On**, from an ordinary window, opens the comparison of the active
-  document in a new diff window, using the diff window frame. The
-  originating window and its views are unchanged. A new diff window appears
-  only once its base is installed, so both sides arrive together; macOS keeps
-  the window hidden until then, and Windows, which builds a pane's view only
-  in a shown window, keeps its content transparent. A slow base still shows
-  the window after 1.5 seconds, and a review dialog shows it at once.
-- **Off**, in a diff window, shows the current file in an ordinary window
-  (as **Open in New Editor Window** does) and closes the diff window. The buffer
-  stays open throughout, so unsaved edits carry over without a save review.
-
-Turning diff mode on selects the Unstaged (`git diff`) base using the window's
-Git directory, and Last saved for a single document when Git is unavailable.
-Outside a repository the Git bases are unavailable.
-
-Two further items compare a whole folder:
-
-- **Diff <directory>** names Viem's current directory (the one `:cd` and
-  `:pwd` use), shortened from the left with a leading `…` to at most 40
-  characters. It turns diff mode on with the Unstaged base for the files under
-  that directory, as `git diff -- <directory>` lists them, and shows the first
-  listed file.
+- **Diff <filename>** names the active file, or **Diff Untitled** for an
+  unnamed document. It opens a new comparison scoped to that file, using
+  the Unstaged base or Last saved when Git is unavailable.
+- **Diff <directory>** names the folder being compared, or Viem's current
+  directory (the one `:cd` and `:pwd` use) when there is no folder comparison.
+  The menu shortens the path from the left with a leading `…` to at most 40
+  characters. The item opens the Unstaged comparison for the listed changes
+  under the directory and shows the first file. It stays checked for a folder
+  comparison with any number of changes.
 - **Diff Folder…** does the same for a folder chosen in the native folder
   picker.
 
-Both open a new window, except that a window holding only one empty,
-untitled, unmodified buffer is reused and resized to the diff window size.
+Selecting a checked item shows the current file in an ordinary window and
+closes the diff window. The buffer stays open throughout, so unsaved edits
+carry over without a save review.
+
+A folder command reuses and resizes a window that holds only one empty,
+untitled, unmodified buffer. New diff windows reveal both sides together
+once the base is installed. A slow base still reveals the window after
+1.5 seconds, and a review dialog reveals it at once.
 
 Diff windows remember their size and position separately from regular
 windows (`windows.diffFrame` beside `windows.documentFrame` in
@@ -237,11 +229,11 @@ comparison with *no changes*. Canceling the picker or save review keeps the
 previous comparison. Open File runs the normal file-opening flow and compares
 the selected file in this window.
 
-Each diff window starts with the application's current directory as its Git
-directory. Choosing a folder overrides it for this window only. Branch and
-commit choices, file listings, and Refresh use that directory. This never
-changes `:pwd`, `:cd`, ordinary file resolution, or the directory used to
-shorten paths in the file popup and status bar.
+**Diff <filename>** uses the file's enclosing directory for Git branch and
+commit choices. Folder comparisons use their selected directory for Git
+operations. Choosing a folder changes the directory for this window only.
+This never changes `:pwd`, `:cd`, ordinary file resolution, or the directory
+used to shorten paths in the file popup and status bar.
 
 Launch with `viem --diff` to compare the caller's working directory against
 the Git index. Pass files or directories in any order to open one comparison

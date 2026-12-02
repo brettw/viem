@@ -509,11 +509,12 @@ Deliberate presentation differences from GitHub:
   earlier line pairings when several valid alignments exist.
 - The live side is a view that always shows Code; the buffer's format and
   its other views (including one in Preview) never change for a comparison.
-  Diff Mode has its own windows: turning it on opens a new diff window and
-  leaves the current one unchanged; turning it off shows the file in an
-  ordinary window and closes the diff window. Every view a diff window
-  creates is Code from its first frame. See [preview_diff.md](preview_diff.md).
-- Each diff window has its own Git directory, initially the current directory.
+  The Diff menu names the active file and the directory, and checks the
+  current comparison's scope. Selecting the checked scope shows the current
+  file in an ordinary window and closes the diff window. Every view a diff
+  window creates is Code from its first frame. See [Diff menu](docs/diff_mode.md#diff-menu).
+- Each diff window has its own Git directory. A named-file comparison from the
+  menu uses the file's enclosing directory.
   Open Folder in its toolbar changes only that window's Git directory; ordinary
   file paths and labels remain relative to the application's current directory.
   A folder outside a Git working tree opens with no changes, without an error.

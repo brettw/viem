@@ -29,6 +29,7 @@ public final class EVMenuBuilder: NSObject, NSMenuDelegate {
     private var modeItems: [NSMenuItem] = []
     private var themeMenu: NSMenu?
     private var diffMenu: NSMenu?
+    private var diffFileItem: NSMenuItem?
     private var diffDirectoryItem: NSMenuItem?
     let themeActions: EVThemeActions
     private var trackingMenus = Set<ObjectIdentifier>()
@@ -104,8 +105,15 @@ public final class EVMenuBuilder: NSObject, NSMenuDelegate {
             return
         }
         if menu === diffMenu {
-            // Name the directory `:cd` last chose.
-            diffDirectoryItem?.title = EVDiffFolder.menuTitle(forDirectory: FileManager.default.currentDirectoryPath)
+            let target = NSApplication.shared.target(forAction: #selector(EVDocumentWindowController.diffCurrentFile(_:)),
+                                                     to: nil, from: diffFileItem) as? EVDocumentWindowController
+            let document = target?.activeDocument
+            let name = document.map { $0.fileURL?.lastPathComponent ?? "Untitled" } ?? "File"
+            let folder = target?.comparedDirectory
+            diffFileItem?.title = "Diff \(name)"
+            diffFileItem?.state = target?.isDiffWindow == true && folder == nil ? .on : .off
+            diffDirectoryItem?.title = EVDiffFolder.menuTitle(forDirectory: folder?.path ?? FileManager.default.currentDirectoryPath)
+            diffDirectoryItem?.state = folder == nil ? .off : .on
             return
         }
         if menu === insertTableMenu {
@@ -462,13 +470,14 @@ public final class EVMenuBuilder: NSObject, NSMenuDelegate {
     private func makeDiffMenu() -> NSMenu {
         let menu = NSMenu(title: "Diff")
         menu.showsStateColumn = true
-        menu.addItem(responderItem("Diff Mode", action: #selector(EVDocumentWindowController.toggleDiffMode(_:))))
-        menu.addItem(.separator())
+        let file = responderItem("Diff File", action: #selector(EVDocumentWindowController.diffCurrentFile(_:)))
+        menu.addItem(file)
         let directory = responderItem(EVDiffFolder.menuTitle(forDirectory: FileManager.default.currentDirectoryPath),
                                       action: #selector(EVDocumentWindowController.diffCurrentDirectory(_:)))
         menu.addItem(directory)
         menu.addItem(responderItem("Diff Folder…", action: #selector(EVDocumentWindowController.chooseDiffFolder(_:))))
         menu.addItem(.separator())
+        diffFileItem = file
         diffDirectoryItem = directory
         diffMenu = menu
         menu.delegate = self

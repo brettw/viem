@@ -69,7 +69,12 @@ final class EVMenuBuilderTests: XCTestCase {
             "Viem", "File", "Diff", "Edit", "Insert", "Format", "View", "Window", "Help",
         ])
         let diff = try submenu("Diff", of: menu)
-        XCTAssertEqual(diff.items.first?.title, "Diff Mode", "Diff Mode is the first item")
+        XCTAssertEqual(diff.items.prefix(3).map(\.action), [
+            #selector(EVDocumentWindowController.diffCurrentFile(_:)),
+            #selector(EVDocumentWindowController.diffCurrentDirectory(_:)),
+            #selector(EVDocumentWindowController.chooseDiffFolder(_:)),
+        ])
+        XCTAssertTrue(diff.items[3].isSeparatorItem)
         let insert = try submenu("Insert", of: menu)
         XCTAssertEqual(tokens(in: insert), ["Heading", "Code", "Link", "Reference", "-",
             "Bulleted List", "Numbered List", "Task List", "-", "Blockquote", "Code Block", "Image", "Table"])

@@ -331,6 +331,15 @@ internal sealed partial class EditorWindow
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
             while (!predicate()) await Task.Delay(25, timeout.Token);
         }
+        static async Task<(ToggleMenuFlyoutItem File, ToggleMenuFlyoutItem Folder)> OpenScopeMenu(EditorWindow window) {
+            window.Activate();
+            var menu = window.Menu.Items.Single(m => m.Title == "Diff");
+            var file = (ToggleMenuFlyoutItem)menu.Items[0];
+            var folder = (ToggleMenuFlyoutItem)menu.Items[1];
+            var peer = new MenuBarItemAutomationPeer(menu);
+            await MenuTestHelpers.Transition(true, () => { peer.Expand(); return Task.CompletedTask; }, file, folder);
+            return (file, folder);
+        }
         string directory = Path.Combine(preferences.DirectoryPath, "diff " + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
         preferences = new Preferences(Path.Combine(directory, "profile"));
@@ -358,11 +367,12 @@ internal sealed partial class EditorWindow
                 var ordinary = editor.Window;
                 var window = ordinary;
                 var menu = window.Menu.Items.Single(m => m.Title == "Diff");
-                var mode = (ToggleMenuFlyoutItem)menu.Items[0];
-                Check(mode.Text == "Diff Mode" && window.Menu.Items[window.Menu.Items.IndexOf(menu) - 1].Title == "File", "Diff Mode heads the Diff menu immediately after File");
-                var peer = new MenuBarItemAutomationPeer(menu);
-                await MenuTestHelpers.Transition(true, () => { peer.Expand(); return Task.CompletedTask; }, mode);
-                mode.Focus(FocusState.Programmatic);
+                var (file, folderChoice) = await OpenScopeMenu(window);
+                Check(file.Text == "Diff Untitled" && !file.IsChecked && !folderChoice.IsChecked
+                    && menu.Items[2] is MenuFlyoutItem { Text: "Diff Folder…" } && menu.Items[3] is MenuFlyoutSeparator
+                    && window.Menu.Items[window.Menu.Items.IndexOf(menu) - 1].Title == "File",
+                    "The Diff menu leads with the unchecked file and directory choices without a separator between them");
+                file.Focus(FocusState.Programmatic);
                 bool shownAlone = false;
                 var revealTimeout = EditorWindow.DiffRevealTimeout;
                 EditorWindow.DiffRevealTimeout = TimeSpan.FromSeconds(30);
@@ -463,7 +473,12 @@ internal sealed partial class EditorWindow
                     Check(cached.AsSpan().SequenceEqual(Draw()), "Mixed Preview and diff drawing matches a fresh recording: " + visible.View!.State.format);
                 }
                 ulong beforeExit = editor.Document.State.document_revision;
-                await window.SetDiffMode(false);
+                var (checkedFile, directoryChoice) = await OpenScopeMenu(window);
+                Check(checkedFile.Text == "Diff Untitled" && checkedFile.IsChecked && !directoryChoice.IsChecked,
+                    "A file comparison checks only the file choice");
+                checkedFile.Focus(FocusState.Programmatic);
+                await InputRoutingTests.Key(global::Windows.System.VirtualKey.Space);
+                await WaitFor(() => window.closed);
                 Check(editor.Document.State.document_revision == beforeExit, "Leaving diff creates no source or history revision");
                 Check(editor.Document.State.format == VIEM_FORMAT_MARKDOWN && editor.Source == original && window.diffLeft == null && window.closed && !ordinary.closed,
                     "Leaving diff closes its window and reuses the unchanged ordinary Preview");
@@ -512,6 +527,19 @@ internal sealed partial class EditorWindow
                 Check(reviews == 3 && staged.diffBase.Kind == VIEM_DIFF_BASE_HEAD && staged.CurrentDiffFile == 0
                     && SamePath(stagedFile, pane.Document.FilePath) && pane.Document.FormattedText() == "staged edit"
                     && staged.diffLeft.Document.FormattedText() == "committed", "After discard the first file opens with the selected base");
+                var (file, scopedFolderItem) = await OpenScopeMenu(staged);
+                string folderTitle = "Diff " + (stagedFolder.Length <= 40 ? stagedFolder : "…" + stagedFolder[^39..]);
+                Check(staged.diffFiles.Length == 1 && file.Text == "Diff first" && !file.IsChecked
+                    && scopedFolderItem.Text == folderTitle && scopedFolderItem.IsChecked,
+                    "A folder comparison checks its scoped directory even when it lists one changed file");
+                var current = pane.Document;
+                scopedFolderItem.Focus(FocusState.Programmatic);
+                await InputRoutingTests.Key(global::Windows.System.VirtualKey.Space);
+                await WaitFor(() => staged.closed);
+                var returned = App.Instance.Windows.SingleOrDefault(w => !w.IsDiffWindow && w.ActivePane?.Document == current);
+                Check(returned != null,
+                    "Selecting the checked directory returns the current file to an ordinary editor");
+                await returned!.ClosePane(returned.ActivePane!, force: true);
             }
             await Git("restore", "--source=HEAD", "--staged", "--worktree", "--", "staged/first");
             await File.WriteAllTextAsync(a, "index a"); await Git("add", "sub/a");
@@ -522,6 +550,19 @@ internal sealed partial class EditorWindow
             await folder.OpenArgumentsForTesting(new(["--diff"], scoped));
             Check(folder.diffFiles.Length == 2 && SamePath(folder.ActivePane!.Document.FilePath!, a)
                 && folder.diffLeft?.Document.FormattedText() == "index a", "Folder diff reuses a pristine window, scopes the file list, and reads the Git index");
+            var (currentFile, _) = await OpenScopeMenu(folder);
+            var liveDocument = folder.ActivePane!.Document;
+            currentFile.Focus(FocusState.Programmatic);
+            await InputRoutingTests.Key(global::Windows.System.VirtualKey.Space);
+            EditorWindow? single = null;
+            await WaitFor(() => (single = App.Instance.Windows.FirstOrDefault(w => w != folder && w.comparison != null
+                && w.ActivePane?.Document == liveDocument)) != null);
+            Check(single!.diffScope == null && single.diffFiles.Length == 1 && SamePath(single.diffFiles[0].Path, a)
+                && single.diffLeft?.Document.FormattedText() == "index a" && folder.diffFiles.Length == 2,
+                "Selecting the unchecked file choice opens a separate comparison scoped to the named file");
+            single.closing = true;
+            single.Close();
+            folder.Activate();
             var folderToolbar = folder.diffToolbar!;
             string cwd = Environment.CurrentDirectory;
             int windowCount = App.Instance.Windows.Count;
@@ -834,7 +875,7 @@ internal sealed partial class EditorWindow
             Check(folder.diffFiles.Length == 1 && SamePath(folder.diffFiles[0].Path, comparedDocument.FilePath),
                 "Returning to a Git base keeps the comparison scoped to the current file");
             var pending = folder.ChooseDiffBase(new(VIEM_DIFF_BASE_HEAD));
-            await folder.SetDiffMode(false);
+            await folder.DiffCurrentFile();
             await pending;
             Check(folder.diffLeft == null && !folder.diffEnabled, "A pending Git load cannot reopen a closed comparison");
         } finally {

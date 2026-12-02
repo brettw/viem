@@ -817,10 +817,10 @@ final class EVDiffModeController: NSObject {
     present()
   }
 
-  func enable(singleFile: Bool = false, directory: URL? = nil) {
+  func enableFile(directory: URL?) {
     guard begin() else { return }
     if let directory { self.directory = directory }
-    self.singleFile = singleFile
+    singleFile = true
     hasRepository = false
     scope = nil
     let url = activeDocument?.fileURL
@@ -834,13 +834,13 @@ final class EVDiffModeController: NSObject {
       return
     }
     Task { @MainActor in
-      let listed = await EVDiffBaseLoader.listFiles(.unstaged, path: url.path, unsaved: self.unsavedPaths(), scope: self.directory.path)
+      let listed = await EVDiffBaseLoader.listFiles(.unstaged, path: url.path, unsaved: self.unsavedPaths())
       guard current == self.generation, self.isEnabled else { return }
       guard self.activeDocument === document else { self.disable(); return }
       switch listed {
       case let .success(files):
         self.hasRepository = true
-        self.selectListedBase(.unstaged, files: singleFile ? files.filter { $0.url.standardizedFileURL == url.standardizedFileURL } : files,
+        self.selectListedBase(.unstaged, files: files.filter { $0.url.standardizedFileURL == url.standardizedFileURL },
                               for: document)
       case .failure:
         self.base = .lastSaved
@@ -1137,7 +1137,7 @@ final class EVDiffModeController: NSObject {
       let current = generation
       Task { @MainActor in
         let listed = await EVDiffBaseLoader.listFiles(base, path: path, unsaved: self.unsavedPaths(),
-                                                      scope: self.directory.path)
+                                                      scope: self.scope?.path)
         guard current == self.generation, self.isEnabled, self.activeDocument === document else { return }
         switch listed {
         case let .success(files):

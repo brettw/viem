@@ -46,20 +46,23 @@ internal sealed partial class EditorWindow
 
     private void BuildDiffMenu()
     {
-        var mode = Toggle("Diff Mode", "M", on => Safe(() => SetDiffMode(on)), () => diffEnabled);
-        validation.Add((mode, () => View != null));
+        var file = Toggle("Diff File", "M", _ => Safe(DiffCurrentFile));
+        validation.Add((file, () => View != null));
         var align = Toggle("Align Sides", "A", SetDiffAlignment, () => diffEnabled ? diffAligned : preferences.Get("diff", "alignSides", true));
         validation.Add((align, () => diffEnabled));
         var collapse = Toggle("Collapse Context", "C", SetDiffCollapsed, () => diffEnabled ? diffCollapsed : preferences.Get("diff", "collapseContext", true));
         validation.Add((collapse, () => diffEnabled));
-        var folder = Item("", "D", () => DiffFolder(Environment.CurrentDirectory));
-        void NameFolder() {
-            string path = Environment.CurrentDirectory;
+        var folder = Toggle("", "D", _ => Safe(DiffCurrentDirectory));
+        void UpdateScopes() {
+            string path = (diffEnabled ? diffScope : null) ?? Environment.CurrentDirectory;
+            file.Text = "Diff " + (ActivePane?.Document.Name ?? "File");
             folder.Text = "Diff " + (path.Length <= 40 ? path : "…" + path[^39..]);
+            file.IsChecked = diffEnabled && diffScope == null;
+            folder.IsChecked = diffEnabled && diffScope != null;
         }
-        NameFolder();
-        folder.Loaded += (_, _) => NameFolder();
-        Top("Diff", "D", mode, Separator(), folder, Item("Diff Folder…", "F", ChooseDiffFolder), Separator(), align, collapse,
+        UpdateScopes();
+        file.Loaded += (_, _) => UpdateScopes();
+        Top("Diff", "D", file, folder, Item("Diff Folder…", "F", ChooseDiffFolder), Separator(), align, collapse,
             Item("Refresh Base", "R", RefreshDiff, enabled: () => diffEnabled),
             Item("Choose Base File…", "B", ChooseDiffFile, enabled: () => diffEnabled), Separator(),
             Item("Previous File", "P", () => MoveDiffFile(-1), ":N", enabled: () => diffEnabled && diffFiles.Length > 0),
@@ -115,29 +118,41 @@ internal sealed partial class EditorWindow
         SynchronizeFormattingToolbar();
     }
 
-    internal async Task SetDiffMode(bool enabled)
+    private async Task DiffCurrentFile()
     {
-        if (diffEnabled == enabled) return;
         if (ActivePane is not { } pane) return;
-        if (!enabled) {
-            // Keep the shared buffer alive before closing the comparison, including
-            // unsaved changes. Prefer an existing ordinary window for this file.
-            EditorWindow? active = null;
-            foreach (var document in Panes.Select(p => p.Document).Distinct().ToArray()) {
-                var ordinary = App.Instance.Windows.FirstOrDefault(w => w != this && !w.closed && !w.IsDiffWindow
-                    && w.Panes.Any(p => p.Document == document));
-                ordinary ??= NewWindow(document);
-                ordinary.FocusPane(ordinary.Panes.First(p => p.Document == document));
-                if (document == pane.Document) active = ordinary;
-            }
-            active?.Activate();
-            closing = true;
-            Close();
+        if (diffEnabled && diffScope == null) {
+            LeaveDiffWindow();
             return;
         }
         var target = NewWindow(pane.Document, diffWindow: true);
+        target.singleFileDiff = true;
+        target.diffDirectory = Path.GetDirectoryName(pane.Document.FilePath) ?? Environment.CurrentDirectory;
         try { await target.EnableDiff(); }
         catch { target.closing = true; target.Close(); throw; }
+    }
+
+    private async Task DiffCurrentDirectory()
+    {
+        if (diffEnabled && diffScope != null) LeaveDiffWindow();
+        else await DiffFolder(Environment.CurrentDirectory);
+    }
+
+    private void LeaveDiffWindow()
+    {
+        // Keep unsaved buffers alive and prefer an existing ordinary window.
+        var current = ActivePane?.Document;
+        EditorWindow? active = null;
+        foreach (var document in Panes.Select(p => p.Document).Distinct().ToArray()) {
+            var ordinary = App.Instance.Windows.FirstOrDefault(w => w != this && !w.closed && !w.IsDiffWindow
+                && w.Panes.Any(p => p.Document == document));
+            ordinary ??= NewWindow(document);
+            ordinary.FocusPane(ordinary.Panes.First(p => p.Document == document));
+            if (document == current) active = ordinary;
+        }
+        active?.Activate();
+        closing = true;
+        Close();
     }
 
     private async Task EnableDiff()
@@ -327,7 +342,7 @@ internal sealed partial class EditorWindow
             var repositoryPath = path == null && diffScope == null ? null : DiffDirectory;
             if (repositoryPath == null) { git = false; if (basis.IsGit) basis = new(VIEM_DIFF_BASE_LAST_SAVED); }
             else {
-                var scope = DiffDirectory;
+                var scope = singleFileDiff ? null : DiffDirectory;
                 var unsaved = UnsavedPaths();
                 try {
                     files = await Task.Run(() => DiffSources.Files(gitBase, path ?? repositoryPath, scope, unsaved, token), token);
