@@ -114,6 +114,7 @@ internal sealed partial class EditorWindow
             new("DocumentModeMenu", () => DocumentModeMenuTests.Run(preferences)),
             new("DiffMode", () => TestDiffMode(preferences)),
             new("DiffAlignedScroll", () => TestAlignedDiffScroll(preferences)),
+            new("DiffZoom", () => TestDiffZoom(preferences)),
             new("DiffCollapsedContext", () => TestCollapsedDiff(preferences)),
             new("DiffCollapseExpanded", () => TestCollapseExpandedDiff(preferences)),
             new("DiffSaveNavigation", () => TestDiffSaveNavigation(preferences)),

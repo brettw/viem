@@ -79,9 +79,10 @@ public final class EVEditorSurfaceController: NSViewController, EVEditorSurface,
     private(set) var visualSelection: EVVisualSelectionExport?
     private(set) var viewPresentation = ViemViewPresentation()
     private(set) var viewportState = ViemViewportState()
+    weak var liveDiffSession: EVCoreDiffSession?
+    weak var baseDiffSession: EVCoreDiffSession?
     /// Diff mode refreshes this side's scrollbar marks after each verified
     /// frame, since layout can refine the heights they are measured in.
-    weak var liveDiffSession: EVCoreDiffSession?
     var diffPresentationDidRefresh: ((_ scrolled: Bool, _ afterLiveEdit: Bool) -> Void)?
     /// Diff mode opens the collapsed context whose divider borders this hard
     /// line when it is clicked; returns whether a run opened.
@@ -1086,7 +1087,7 @@ public final class EVEditorSurfaceController: NSViewController, EVEditorSurface,
         case .zoomOut:
             setZoom(adjacentTo: zoomScale, increasing: false, session: session)
         case .actualSize:
-            setZoom(1, session: session)
+            setZoom(1)
         case .bulletedList, .numberedList, .taskList, .removeList:
             guard menuCommand != .taskList || presentation(for: menuCommand).isEnabled else { return }
             let remove = menuCommand == .removeList || presentation(for: menuCommand).state == .on
@@ -1529,22 +1530,29 @@ public final class EVEditorSurfaceController: NSViewController, EVEditorSurface,
         session: EVCoreViewSession
     ) {
         guard let target = try? session.adjacentZoomScale(from: current, increasing: increasing) else { return }
-        setZoom(target, session: session)
+        setZoom(target)
     }
 
-    private func setZoom(_ scale: Float, session: EVCoreViewSession) {
+    private func setZoom(_ scale: Float) {
         guard scale.isFinite, scale > 0 else { return }
-        let changesGeometry = abs(scale - zoomScale) > 0.0001
-        let apply = {
-            self.performInput {
-                if changesGeometry { _ = try session.setScale(CGFloat(scale)) }
-                // Persist explicit choices even at the current scale: another
-                // view may have changed the default, or a previous save failed.
-                try self.backend.configuration.setZoomScale(scale)
+        performInput {
+            if let diff = liveDiffSession ?? baseDiffSession {
+                try diff.setZoom(scale, from: self)
+            } else {
+                try applyZoom(scale)
             }
+            // Persist explicit choices even at the current scale: another
+            // view may have changed the default, or a previous save failed.
+            try backend.configuration.setZoomScale(scale)
         }
-        if changesGeometry { editorView.performZoomGeometryUpdate(apply) }
-        else { apply() }
+    }
+
+    func applyZoom(_ scale: Float) throws {
+        guard let session, try session.viewportState().scale != scale else { return }
+        try editorView.performZoomGeometryUpdate {
+            try session.setScale(CGFloat(scale))
+            refreshPresentation()
+        }
     }
 
     private func toggleSemanticStyle(_ style: UInt32, session: EVCoreViewSession) {

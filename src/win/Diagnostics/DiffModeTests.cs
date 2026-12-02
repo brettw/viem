@@ -296,6 +296,34 @@ internal sealed partial class EditorWindow
             "Disabling alignment restores the short and long files' independent scroll ranges");
     }
 
+    private static async Task TestDiffZoom(Preferences preferences)
+    {
+        var profile = new Preferences(Path.Combine(preferences.DirectoryPath, "diff-zoom"));
+        await using var editor = await TestEditor.Open(profile, "common\nnew\n", VIEM_FORMAT_CODE);
+        var window = editor.Window;
+        var live = editor.View;
+        live.StepZoom(true);
+        profile.SetZoomScale(1.5f);
+        await window.EnableDiff();
+        var reference = window.diffLeft!.View!;
+        CheckDiff(live.Viewport.scale == 1.1f && reference.Viewport.scale == 1.1f && profile.ZoomScale == 1.5f,
+            "opening a comparison uses the live pane's scale and preserves the remembered default");
+
+        window.SetDiffAlignment(true);
+        live.StepZoom(true);
+        CheckDiff(live.Viewport.scale == 1.25f && reference.Viewport.scale == 1.25f,
+            "zooming in from the live pane scales both aligned panes");
+
+        window.SetDiffAlignment(false);
+        reference.StepZoom(false);
+        CheckDiff(live.Viewport.scale == 1.1f && reference.Viewport.scale == 1.1f && profile.ZoomScale == 1.1f,
+            "zooming out from the base scales both unaligned panes and saves the choice");
+
+        reference.Zoom(1);
+        CheckDiff(live.Viewport.scale == 1 && reference.Viewport.scale == 1,
+            "Actual Size from the base resets both panes");
+    }
+
     private static async Task TestDiffMode(Preferences preferences)
     {
         static void Check(bool condition, string name) => CheckDiff(condition, name);

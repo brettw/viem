@@ -787,10 +787,10 @@ class EVEditorView: NSView, @preconcurrency NSTextInputClient {
     /// Bracket a synchronous core zoom/reflow with the native text-input
     /// geometry lifecycle so the system insertion indicator, dictation, and
     /// input accessories never retain pre-zoom coordinates.
-    func performZoomGeometryUpdate(_ update: () -> Void) {
+    func performZoomGeometryUpdate(_ update: () throws -> Void) rethrows {
         beginTextInputGeometryUpdate()
         defer { endTextInputGeometryUpdate() }
-        update()
+        try update()
     }
 
     // MARK: - Accessibility

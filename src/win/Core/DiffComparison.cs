@@ -42,6 +42,8 @@ internal sealed unsafe class DiffComparison : IDisposable
     {
         this.basis = basis;
         this.live = live;
+        float scale = live.Viewport.scale;
+        if (basis.Viewport.scale != scale) basis.SetScale(scale);
         ulong session = 0;
         uint flags = (aligned ? VIEM_DIFF_SESSION_ALIGNED : 0) | (collapsed ? VIEM_DIFF_SESSION_COLLAPSED : 0);
         Check(viem_diff_session_create(basis.Document.Handle, live.Document.Handle, flags, &session), "Compare documents");

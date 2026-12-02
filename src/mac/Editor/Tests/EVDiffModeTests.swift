@@ -211,6 +211,39 @@ final class EVDiffModeTests: XCTestCase {
         XCTAssertEqual(baseSurface.viewportState.top, baseTop, "unaligned sides scroll independently")
     }
 
+    func testPageZoomIsSharedByThePairWithOrWithoutAlignment() throws {
+        let new = try backend("common\nnew\n")
+        let live = try surface(new)
+        live.perform(menuCommand: .zoomIn, sender: nil)
+        try new.configuration.setZoomScale(1.5)
+        let other = try surface(new)
+        let base = try new.makeDiffBase(source: Data("common\nold\n".utf8))
+        let reference = try surface(base)
+        XCTAssertEqual(reference.zoomScale, 1.5)
+        let comparison = try new.beginDiff(base: base, baseSurface: reference, surface: live,
+                                          aligned: true, collapsed: false, editable: true)
+        defer { comparison.end() }
+
+        XCTAssertEqual(live.zoomScale, 1.1)
+        XCTAssertEqual(reference.zoomScale, live.zoomScale)
+        XCTAssertEqual(new.configuration.zoomScale, 1.5)
+
+        live.perform(menuCommand: .zoomIn, sender: nil)
+        XCTAssertEqual(live.zoomScale, 1.25)
+        XCTAssertEqual(reference.zoomScale, 1.25)
+
+        comparison.setAligned(false)
+        reference.perform(menuCommand: .zoomOut, sender: nil)
+        XCTAssertEqual(live.zoomScale, 1.1)
+        XCTAssertEqual(reference.zoomScale, 1.1)
+        XCTAssertEqual(new.configuration.zoomScale, 1.1)
+
+        reference.perform(menuCommand: .actualSize, sender: nil)
+        XCTAssertEqual(live.zoomScale, 1)
+        XCTAssertEqual(reference.zoomScale, 1)
+        XCTAssertEqual(other.zoomScale, 1.5)
+    }
+
     func testAlignedPanesScrollContinuouslyThroughTrailingFiller() throws {
         let new = try backend("common\n" + String(repeating: "a long addition\n", count: 160))
         let (live, _, base, comparison) = try begin(new, base: "common\nshort")

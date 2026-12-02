@@ -708,6 +708,18 @@ internal sealed partial class EditorWindow
         if (!changingNumbers && comparison != null && (pane == diffLeft || pane == diffLive)) SetLineNumbers(enabled);
     }
 
+    internal void SyncDiffZoom(EditorPane pane, float scale)
+    {
+        if (comparison == null) return;
+        var peer = pane == diffLive ? diffLeft : pane == diffLeft ? diffLive : null;
+        if (peer?.View is not { } view || view.Viewport.scale == scale) return;
+        bool wasMirroring = mirroring;
+        mirroring = true;
+        try { view.SetScale(scale); }
+        finally { mirroring = wasMirroring; }
+        if (diffAligned) MirrorDiff(pane == diffLive);
+    }
+
     /// Both sides are Code and share its remembered wrapping; a change on
     /// either side applies to the other.
     internal void DiffWrapChanged(EditorPane pane, bool wrap)

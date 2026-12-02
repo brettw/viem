@@ -220,8 +220,8 @@ internal sealed unsafe partial class CoreView : IDisposable
         finally { ClipboardFragment = rich; }
     }
     internal delegate uint Operation(ViemCoreOutcome* outcome);
-    internal void Apply(Operation operation)
-    { var outcome = new ViemCoreOutcome(); uint status; using (Diagnostics.InputPerformance.Measure("core.operation")) status = operation(&outcome); Finish(status, outcome); }
+    internal void Apply(Operation operation, bool notify = true)
+    { var outcome = new ViemCoreOutcome(); uint status; using (Diagnostics.InputPerformance.Measure("core.operation")) status = operation(&outcome); Finish(status, outcome, notify: notify); }
     private void Finish(uint status, ViemCoreOutcome outcome, string? diagnostic = null, bool notify = true)
     {
         Check(status, Provider.LastError ?? "Editor operation"); Outcome = outcome;
@@ -297,9 +297,12 @@ internal sealed unsafe partial class CoreView : IDisposable
     public void GoToLine(ulong value) => Apply(o => { var s = State; return viem_core_view_go_to_line(Document.Handle, Id, s.document_id, s.document_revision, value, o); });
     public void Zoom(float scale)
     {
-        Apply(o => viem_core_view_set_scale(Document.Handle, Id, scale, o));
-        ZoomChanged?.Invoke(scale);
+        // Let a diff peer apply the same scale before the zoomed pane refreshes.
+        SetScale(scale, notify: false);
+        try { ZoomChanged?.Invoke(scale); }
+        finally { Changed?.Invoke(); }
     }
+    internal void SetScale(float scale, bool notify = true) => Apply(o => viem_core_view_set_scale(Document.Handle, Id, scale, o), notify);
     public void StepZoom(bool increase) { float target = 1; Check(viem_core_adjacent_zoom_scale(Viewport.scale, increase ? 1u : 0u, &target), "Zoom"); Zoom(target); }
     public void Padding(float top, float left, float bottom, float right) { Check(viem_core_view_set_padding(Document.Handle, Id, top, left, bottom, right), "Set margins"); Refresh(); }
     public void MarkdownAutodetect(bool enabled) => Check(viem_core_view_set_markdown_autodetect(Document.Handle, Id, enabled ? 1u : 0u), "Markdown typing");

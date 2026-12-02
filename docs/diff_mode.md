@@ -86,6 +86,10 @@ Changing one view's state does not change other open views.
 - **Off:** each side is laid out as a normal file on its own, with additions
   and removals highlighted but no filler, and scrolls independently.
 
+Both sides share page zoom regardless of the Align sides setting. The base
+takes the live pane's scale when the comparison starts. Zooming either side
+updates the pair and saves the chosen scale as the default for new views.
+
 Edits keep the live pane's viewport anchored to its text across changes to
 diff filler and collapsed runs. This includes Normal-mode operators such as
 `dd`, Visual and Ex edits, and typing. If the resulting caret leaves the
@@ -741,8 +745,7 @@ context), built in this order:
   needs beyond it. Balance follows the heights each side has now: a wrapped
   line one side has measured is balanced against the other side's estimate
   until that side measures it, which then moves the filler once. A change
-  with lines measured on one side only is balanced the same way. Two sides
-  at different zoom don't line up, since they share one raw coordinate.
+  with lines measured on one side only is balanced the same way.
 - Balancing costs one margin per unchanged line whose sides wrap
   differently, so after the sides are given different widths each sync
   rebuilds that many margins (like the per-hunk work it already does). A

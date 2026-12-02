@@ -97,6 +97,7 @@ final class EVCoreDiffSession: EVDiffSessionControlling {
         self.surface = surface
         self.aligned = aligned
         self.collapsed = collapsed
+        try baseSurface.applyZoom(surface.zoomScale)
         // The live view is compared and edited as Code. That is this view's
         // display only: the buffer and its other views, including one in
         // Preview, are unchanged, and nothing enters history.
@@ -115,6 +116,7 @@ final class EVCoreDiffSession: EVDiffSessionControlling {
                         operation: "Compare with the diff base")
         self.handle = handle
         surface.liveDiffSession = self
+        baseSurface.baseDiffSession = self
         surface.diffPresentationDidRefresh = { [weak self] scrolled, afterLiveEdit in
             self?.didRefresh(isNew: true, scrolled: scrolled, afterLiveEdit: afterLiveEdit)
         }
@@ -147,6 +149,19 @@ final class EVCoreDiffSession: EVDiffSessionControlling {
         _ = viem_diff_session_set_aligned(handle, aligned ? 1 : 0)
         sync(force: true)
         if aligned { mirror(fromNew: true) }
+    }
+
+    func setZoom(_ scale: Float, from source: EVEditorSurfaceController) throws {
+        let fromNew = source === surface
+        let wasMirroring = mirroring
+        // Let both panes reflow before aligning their scroll positions.
+        mirroring = true
+        defer {
+            mirroring = wasMirroring
+            mirror(fromNew: fromNew)
+        }
+        try source.applyZoom(scale)
+        try (fromNew ? baseSurface : surface)?.applyZoom(scale)
     }
 
     func setCollapsed(_ collapsed: Bool) {
@@ -301,6 +316,7 @@ final class EVCoreDiffSession: EVDiffSessionControlling {
             restoreModifiable = false
         }
         surface?.liveDiffSession = nil
+        baseSurface?.baseDiffSession = nil
         surface?.diffPresentationDidRefresh = nil
         baseSurface?.diffPresentationDidRefresh = nil
         surface?.diffOpenCollapsedContext = nil

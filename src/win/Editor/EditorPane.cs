@@ -274,7 +274,7 @@ internal sealed partial class EditorPane : Grid, IDisposable
         if (View != null) { ResetImagePreviews(); View.Provider.ResetDevice(Canvas.Device); View.Resize((float)Canvas.ActualWidth, (float)Canvas.ActualHeight); return; }
         var padding = new ViemLayoutInsets { top = preferences.Margin("top"), left = preferences.Margin("left"), bottom = preferences.Margin("bottom"), right = preferences.Margin("right") };
         using (Diagnostics.StartupPerformance.Measure("editor.createView")) View = new(Document, Canvas.Device, DispatcherQueue, (float)Canvas.ActualWidth, (float)Canvas.ActualHeight, padding, InitialDisplay ?? NewDisplay(Document));
-        if (preferences.ZoomScale != 1) View.Zoom(preferences.ZoomScale);
+        if (preferences.ZoomScale != 1) View.SetScale(preferences.ZoomScale);
         View.SetHostRegister(35, AlternatePath ?? "");
         View.Changed += Refresh; View.Effects += ApplyEffects; View.ZoomChanged += RememberZoom; View.BackgroundWorkFailed += Report;
         bool applyStartup = !preferences.StartupApplicationOptionsApplied;
@@ -295,7 +295,7 @@ internal sealed partial class EditorPane : Grid, IDisposable
             var viewport = View.Viewport;
             if (!newFile) prepared.Wrap((viewport.flags & VIEM_VIEWPORT_STATE_WRAP) != 0);
             float scale = newFile ? preferences.ZoomScale : viewport.scale;
-            if (scale != prepared.Viewport.scale) prepared.Zoom(scale);
+            if (scale != prepared.Viewport.scale) prepared.SetScale(scale);
             if (!newFile) {
                 if (!prepared.LineModeState.Fixed) prepared.LineMode(View.CurrentLineMode);
                 prepared.Number(View.NumberEnabled);
@@ -347,6 +347,7 @@ internal sealed partial class EditorPane : Grid, IDisposable
     }
     private void RememberZoom(float scale)
     {
+        window.SyncDiffZoom(this, scale);
         try { preferences.SetZoomScale(scale); }
         catch (Exception error) { SetMessage("Unable to save editor zoom: " + error.Message); }
     }

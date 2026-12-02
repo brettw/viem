@@ -904,8 +904,10 @@ text, excludes editor furniture, and needs no network resources.
   just calls to Rust wrappers; rendering or cache changes need real provider
   geometry and cached-versus-fresh pixel comparisons.
 - Explicit zoom changes persist as the application default for new views and
-  restarts. Existing views retain independent zoom; replacing or reloading a
-  document preserves each view's scale without changing the saved default.
+  restarts. The two sides of a diff pair share one zoom, as described in
+  [diff mode](docs/diff_mode.md#alignment). Other existing views retain
+  independent zoom; replacing or reloading a document preserves each view's
+  scale without changing the saved default.
 - **macOS:** AppKit UI stays on the main thread. Thin carets use the native
   `NSTextInsertionIndicator`; other caret shapes are drawn from core geometry.
   Expose text, ranges and geometry to VoiceOver and text services without
