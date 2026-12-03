@@ -784,10 +784,6 @@ final class EVDiffModeController: NSObject {
 
   // MARK: Entering and leaving
 
-  func toggle() {
-    if isEnabled { disable() } else { enable() }
-  }
-
   /// Turn diff mode on and show the toolbar; false when it cannot start.
   private func begin() -> Bool {
     guard !isEnabled, let host, let window = host.diffWindow, activeDocument != nil else { return false }
