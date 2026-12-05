@@ -34,13 +34,11 @@ Most manually typed Markdown formatting will be automatically converted to the c
 
 <img src="docs/images/table_insert.png" alt="" width="851" height="730">
 
-Line after
-
 # Diff views
 
 Viem supports side-by-side diffs. You can diff your current editing against the saved version on disk, or pick a git reference (staged, unstaged, any commit or any named branch).
 
-![Diff mode](<docs/images/diff.png>)
+<img src="docs/images/diff.png" alt="Diff mode" width="1125" height="566">
 
 Starting Viem in diff mode with no source file:
 
