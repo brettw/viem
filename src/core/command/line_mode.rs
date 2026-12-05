@@ -1358,6 +1358,9 @@ impl CommandInterpreter {
         applications: usize,
     ) -> Result<CommandOutput, DocumentError> {
         if applications > 250_000 { return Ok(repetition_too_large(applications)); }
+        if let Some(lines) = document.preview_code_lines(&range)? {
+            return self.apply_preview_code_shift(document, &lines, operator == Operator::Indent, applications);
+        }
         if document.projection().range_intersects_table(&range) {
             return Ok(CommandOutput::complete());
         }
@@ -1397,6 +1400,45 @@ impl CommandInterpreter {
             self.desired_x = None;
         }
         Ok(CommandOutput { document_changed: changed, ..CommandOutput::complete() })
+    }
+
+    /// New leading-whitespace columns for a shift, honoring 'shiftround'.
+    pub(crate) fn shifted_indent_columns(&self, old: usize, applications: usize, right: bool) -> Option<usize> {
+        let width = self.indentation_options().shift_width();
+        applications.checked_mul(width).filter(|shift| *shift <= 1_000_000)?;
+        options::shifted_columns(old, width, applications, right, self.vim_options.flag("shiftround"))
+    }
+
+    /// Preview code blocks shift like Code: every selected nonempty line's
+    /// literal indentation moves by 'shiftwidth', in one undo unit, and the
+    /// caret goes to the first line's first nonblank.
+    fn apply_preview_code_shift(
+        &mut self,
+        document: &mut Document,
+        lines: &[Range<usize>],
+        right: bool,
+        applications: usize,
+    ) -> Result<CommandOutput, DocumentError> {
+        let edits = document.preview_code_shift_edits(lines, self.indentation_options(),
+            |old| self.shifted_indent_columns(old, applications, right))?;
+        if edits.is_empty() { return Ok(CommandOutput::complete()); }
+        document.require_modifiable()?;
+        let prepared = document.prepare_model_request(ModelRequest::ApplyTextEdits {
+            document: document.id(), revision: document.revision(), edits,
+        }).map_err(command_document_error)?;
+        document.commit_model_transaction(prepared).map_err(command_document_error)?;
+        let snapshot = document.hard_line_snapshot();
+        let first = snapshot.line_at_offset(lines[0].start).map_err(|_| DocumentError::AmbiguousProjection)?;
+        let content = first.content_range();
+        let text = snapshot.slice_utf8(content.clone()).map_err(DocumentError::FormattedTextStorage)?;
+        self.cursor = normalize_normal_cursor(document.text(), &snapshot,
+            content.start + crate::document::leading_whitespace_len(&text));
+        self.note_shift_mark_range(document, first.index(),
+            snapshot.line_at_offset(lines[lines.len() - 1].start).map_err(|_| DocumentError::AmbiguousProjection)?.index());
+        self.physical_cursor = None;
+        self.visual_position = None;
+        self.desired_x = None;
+        Ok(CommandOutput { document_changed: true, cursor_moved: true, ..CommandOutput::complete() })
     }
 
     pub(super) fn finish_line_deletion_caret(

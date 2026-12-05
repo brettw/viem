@@ -69,7 +69,6 @@ fn preview_shifts_are_no_ops_where_indent_buttons_are_disabled() {
     for source in [
         "The quick brown fox jumps over the lazy dog and wraps onto several rows",
         "# The quick brown fox jumps over the lazy dog and wraps onto several rows",
-        "```\nThe quick brown fox jumps over the lazy dog and wraps onto several rows\n```",
         "| a | b |\n| - | - |\n| c | d |",
     ] {
         for command in [">>", "<<", "V>", "V<"] {
@@ -208,18 +207,78 @@ fn preview_unindent_of_a_mixed_selection_lifts_each_treated_paragraph_one_level(
 
 #[test]
 fn preview_unindent_never_lifts_code_blocks_out_of_their_owners() {
-    for source in ["```\n  code\n```", "- a\n\n  ```\n  code\n  ```", "> ```\n> code\n> ```", "plain"] {
+    // Code at the left of its block has no indentation to remove; the
+    // block, and the list or quote around it, stay as they are.
+    for source in ["```\ncode\n```", "- a\n\n  ```\n  code\n  ```", "> ```\n> code\n> ```", "plain"] {
         for command in ["<<", "v<"] {
             let (mut core, view) = open(source);
             let at = core.document().text().rfind(if source == "plain" { "plain" } else { "code" }).unwrap();
             place(&mut core, view, at);
-            assert_eq!(core.document().list_indent_capabilities(at..at), (false, false), "{source:?}");
+            assert_eq!(core.document().list_indent_capabilities(at..at).1, false, "{source:?}");
             let history = core.document().history_status();
             keys(&mut core, view, command, true);
             assert_eq!(core.document().source_bytes(), source.as_bytes(), "{command}: {source:?}");
             assert_eq!(core.document().history_status(), history);
         }
     }
+}
+
+#[test]
+fn preview_code_block_shifts_move_literal_indentation_by_shiftwidth() {
+    for (source, target, command, expected) in [
+        ("```\nab\n  cd\n```", "ab", ">>", "```\n  ab\n  cd\n```"),
+        ("```\nab\n  cd\n```", "cd", "<<", "```\nab\ncd\n```"),
+        ("```\nab\n\n  cd\n```", "ab", "Vjj>", "```\n  ab\n\n    cd\n```"),
+        ("```\n   ab\n```", "ab", "<<", "```\n ab\n```"),
+        ("```\nab\n```", "ab", "v3>", "```\n      ab\n```"),
+        ("- a\n\n  ```\n  code\n  ```", "code", ">>", "- a\n\n  ```\n    code\n  ```"),
+        ("> ```\n>   code\n> ```", "code", "<<", "> ```\n> code\n> ```"),
+        ("    indented\n    code", "code", ">>", "    indented\n      code"),
+    ] {
+        let (mut core, view) = open(source);
+        let at = core.document().text().find(target).unwrap();
+        place(&mut core, view, at);
+        keys(&mut core, view, command, true);
+        assert_eq!(std::str::from_utf8(&core.document().source_bytes()).unwrap(), expected, "{command}: {source:?}");
+        let line = core.document().text()[..at].rfind('\n').map_or(0, |at| at + 1);
+        let line = if command.starts_with('V') { core.document().text()[..line.saturating_sub(1)].rfind('\n').map_or(0, |at| at + 1) } else { line };
+        let first = line + core.document().text()[line..].find(|c: char| c != ' ').unwrap();
+        assert_eq!(core.command_state(view).unwrap().cursor(), first, "{command}: {source:?}");
+        assert_one_undo_unit(&mut core, view, source);
+    }
+}
+
+#[test]
+fn preview_code_shifts_use_the_configured_shiftwidth_and_repeat() {
+    let source = "```\nab\ncd\n```";
+    let (mut core, view) = open(source);
+    keys(&mut core, view, ":set sw=4", true);
+    core.handle(view, CoreEvent::Input(InputEvent::Key(viem_core::command::Key::Enter))).unwrap();
+    let at = core.document().text().find("ab").unwrap();
+    place(&mut core, view, at);
+    keys(&mut core, view, ">>j.", true);
+    assert_eq!(core.document().source_bytes(), b"```\n    ab\n    cd\n```");
+}
+
+#[test]
+fn toolbar_indent_in_a_preview_code_block_matches_the_shift_command() {
+    let source = "```\nab\n  cd\n```";
+    for (target, unindent, command, expected) in [("ab", false, ">>", (true, false)), ("cd", true, "<<", (true, true))] {
+        let (mut core, view) = open(source);
+        let (mut native, native_view) = open(source);
+        let at = core.document().text().find(target).unwrap();
+        place(&mut core, view, at);
+        place(&mut native, native_view, at);
+        assert_eq!(native.document().list_indent_capabilities(at..at), expected);
+        let selection = native.list_selection_identity(native_view).unwrap();
+        native.handle(native_view, CoreEvent::IndentList { expected: selection, unindent }).unwrap();
+        keys(&mut core, view, command, true);
+        assert_eq!(native.document().source_bytes(), core.document().source_bytes(), "{command}");
+        native.handle(native_view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo)).unwrap();
+        assert_eq!(native.document().source_bytes(), source.as_bytes());
+    }
+    let (empty, _) = open("```\n\n```");
+    assert_eq!(empty.document().list_indent_capabilities(4..4), (false, false));
 }
 
 #[test]

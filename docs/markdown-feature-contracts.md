@@ -65,7 +65,10 @@ whole item) and a quoted paragraph out of its innermost quote or alert; each
 run of like selected paragraphs uses that button's own transaction, composed
 latest first into one verified source edit, so plain prose between them is
 untouched. Code blocks are never lifted, and neither are unassigned list
-separators. Linear Visual
+separators. A selection entirely of code lines shifts like Code instead: the
+commands and the buttons rewrite each nonempty line's leading whitespace by
+`shiftwidth` (honoring `shiftround`, `expandtab` and `tabstop`) in one text
+transaction, and availability reports whether any line can move. Linear Visual
 selections use the same selected-item range as the buttons. Line counts choose
 the addressed rows/items; Visual application counts repeat the structural move
 up to its limit in one undo unit. `tests/all/preview_shifts.rs` compares command

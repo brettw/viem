@@ -604,7 +604,10 @@ Unsupported commands fail without side effects.
   (bulleted, numbered or task) lose their list treatment, and quoted or alert
   paragraphs lose their innermost quote. Untreated paragraphs are left alone,
   and code blocks never leave their list or quote, so a mixed selection lifts
-  only its treated paragraphs in one undo unit.
+  only its treated paragraphs in one undo unit. When every selected line is
+  code (fenced, indented or front matter), the shifts, buttons and their
+  availability instead move each nonempty line's literal indentation by
+  `shiftwidth`, as in Code.
 - Absolute addresses are always physical source lines: decimal Ex addresses,
   counted `G`, `gg`, `zt`, `zz` and `zb`, `N%`, and launch line numbers.
   Offsets inherit their base's domain: `23+2` is physical line 25, while `.+2`

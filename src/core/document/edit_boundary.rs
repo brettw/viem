@@ -26,6 +26,69 @@ impl Document {
     pub fn paragraph_range_at(&self, at: usize) -> Result<Range<usize>, DocumentError> {
         Ok(paragraph_at(self, at)?.map_or(at..at, |block| block.range))
     }
+
+    /// The content of each hard line `range` touches, when every one of them
+    /// is literal code in Markdown Preview (fenced, indented or front matter).
+    /// Shifts there edit leading whitespace as in Code; anything else is
+    /// structural context for the formatting actions.
+    pub(crate) fn preview_code_lines(&self, range: &Range<usize>) -> Result<Option<Vec<Range<usize>>>, DocumentError> {
+        if !self.format().is_markdown() {
+            return Ok(None);
+        }
+        let lines = self.hard_line_snapshot();
+        let first = lines.line_at_offset(range.start).map_err(|_| DocumentError::AmbiguousProjection)?.index();
+        let last_offset = if range.is_empty() { range.start } else {
+            lines.previous_grapheme_boundary(range.end).unwrap_or(range.start).max(range.start)
+        };
+        let last = lines.line_at_offset(last_offset).map_err(|_| DocumentError::AmbiguousProjection)?.index();
+        let mut code = Vec::with_capacity(last + 1 - first);
+        for index in first..=last {
+            let content = lines.line(index).ok_or(DocumentError::AmbiguousProjection)?.content_range();
+            let Some(block) = paragraph_at(self, content.start)? else { return Ok(None); };
+            if !is_code_paragraph(self, &block)? { return Ok(None); }
+            code.push(content);
+        }
+        Ok(Some(code))
+    }
+
+    /// Literal shift edits for Preview code lines: each nonempty line's
+    /// leading whitespace is rewritten to `shifted(old columns)` columns,
+    /// exactly as a Code view shifts its source lines.
+    pub(crate) fn preview_code_shift_edits(
+        &self,
+        lines: &[Range<usize>],
+        options: super::IndentationOptions,
+        shifted: impl Fn(usize) -> Option<usize>,
+    ) -> Result<Vec<super::TextEdit>, DocumentError> {
+        let snapshot = self.hard_line_snapshot();
+        let mut edits = Vec::new();
+        for line in lines {
+            if line.is_empty() {
+                continue;
+            }
+            let text = snapshot.slice_utf8(line.clone()).map_err(DocumentError::FormattedTextStorage)?;
+            let prefix = super::leading_whitespace_len(&text);
+            let columns = shifted(options.columns(&text[..prefix])).ok_or(DocumentError::UnsupportedFormatting)?;
+            let replacement = options.try_whitespace(0, columns).map_err(|_| DocumentError::UnsupportedFormatting)?;
+            if replacement != text[..prefix] {
+                edits.push(super::TextEdit::new(line.start..line.start + prefix, replacement));
+            }
+        }
+        Ok(edits)
+    }
+
+    /// Toolbar availability for Preview code lines: indent needs a nonempty
+    /// line and unindent a line with leading whitespace.
+    fn preview_code_shift_capabilities(&self, lines: &[Range<usize>]) -> (bool, bool) {
+        let snapshot = self.hard_line_snapshot();
+        let first = |line: &Range<usize>| snapshot.slice_utf8(line.start..line.end.min(line.start + 1)).ok();
+        (lines.iter().any(|line| !line.is_empty()),
+            lines.iter().any(|line| first(line).is_some_and(|text| text.starts_with([' ', '\t']))))
+    }
+
+    pub(crate) fn preview_code_capabilities(&self, range: &Range<usize>) -> Option<(bool, bool)> {
+        self.preview_code_lines(range).ok().flatten().map(|lines| self.preview_code_shift_capabilities(&lines))
+    }
 }
 
 pub(super) fn paragraph_at(document: &Document, at: usize) -> Result<Option<Block>, DocumentError> {

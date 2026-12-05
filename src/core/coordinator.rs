@@ -6099,6 +6099,16 @@ impl<P: TextMeasurementProvider> Core<P> {
             CoreEvent::IndentList { expected, unindent } => {
                 if self.list_selection_identity(view_id)? != expected { return Err(CoreError::StaleLogicalSelection); }
                 self.reject_table_block_formatting(&expected)?;
+                if let Some(lines) = self.document.preview_code_lines(&expected.range())? {
+                    // Code shifts its literal indentation by the view's 'shiftwidth'.
+                    let commands = &self.views.get(&view_id).ok_or(CoreError::UnknownView(view_id))?.commands;
+                    let edits = self.document.preview_code_shift_edits(&lines, commands.indentation_options(),
+                        |old| commands.shifted_indent_columns(old, 1, !unindent))?;
+                    if edits.is_empty() { return Ok(CoreOutcome::default()); }
+                    return self.apply_native_model_request(view_id, ModelRequest::ApplyTextEdits {
+                        document: expected.document(), revision: expected.revision(), edits,
+                    });
+                }
                 return self.apply_native_model_request(view_id, ModelRequest::IndentList {
                     document: expected.document(), revision: expected.revision(), range: expected.range(), unindent,
                 });

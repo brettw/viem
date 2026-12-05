@@ -152,6 +152,12 @@ impl Document {
     /// paragraphs, so a selection that mixes them with plain prose or code
     /// still lifts the treated paragraphs.
     pub fn list_indent_capabilities(&self, range: Range<usize>) -> (bool, bool) {
+        // Code lines shift their literal indentation instead.
+        if self.validate_range(&range).is_ok() {
+            if let Some(capabilities) = self.preview_code_capabilities(&range) {
+                return capabilities;
+            }
+        }
         let (indent, unindent) = self.nested_list_indent_capabilities(range.clone());
         (indent, unindent || self.can_lift_selection(&range))
     }
