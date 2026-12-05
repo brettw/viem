@@ -6,7 +6,9 @@ Viem is a modern reimplementation of vi for Mac and Windows. You can think of it
   * An interactive “WYSIWYG” Markdown preview mode to view and edit formatted Markdown files.
   * An interactive “diff” mode to interactively view and edit side-by-side diffs.
 
-  <span></span><img src="docs/images/mac_markdown_preview.png" alt="Mac markdown preview screenshot" width="892" height="942">
+  <span></span>Mac with a dark theme editing a markdown document, and Windows with a light theme editing Rust:
+
+  <span></span>[<img src="docs/images/mac_markdown_preview.png" alt="Mac markdown preview screenshot" width="331" height="350">](<docs/images/mac_markdown_preview.png>) [<img src="docs/images/win_code.png" alt="" width="341" height="350">](<docs/images/win_code.png>)
 
 #### Why?
 
@@ -52,8 +54,6 @@ viem --diff
 will show the result of `git diff` with the < and \> arrows navigating between files. You can expand and collapse context, move between chunks, and edit live. You can also open the same file in a different window at the same time, either in code or Markdown Preview mode, and watch the diff change live.
 
 # Build and run
-
-Run these commands from the repository root.
 
 ## Windows
 
