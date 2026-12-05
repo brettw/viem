@@ -129,6 +129,8 @@ internal static class FrontendSmokeTests
         Scenario("before chosen after", VIEM_FORMAT_PLAIN_TEXT, MenuSelectionResumesInsert);
         Scenario("alpha\nbeta", 1, PromptAndDefaults);
         Scenario("# Heading\n\nHello **world** and مرحبا.\n", 2, FormattedLayout);
+        Scenario("M\r\nM\r\nM\n\n## Next", VIEM_FORMAT_MARKDOWN,
+            (doc, view) => LiteralCarriageReturnBaselines(doc, view, device));
         Scenario("# Heading\n\nHello **office** and مرحبا 👩‍💻.\n", 2, (doc, view) => BatchedGlyphBrushes(doc, view, device));
         Scenario(string.Concat(Enumerable.Range(0, 2_000).Select(i => $"Paragraph {i}: **office** and *words* in a long paragraph that wraps across several visual rows.\n\n")), 2, RegionalMarkdownPaging);
         Scenario("\talpha  \n", 1, (doc, view) => VisibleWhitespacePaint(doc, view, device));
@@ -350,6 +352,29 @@ internal static class FrontendSmokeTests
         Check(doc.Source(doc.State.document_revision).AsSpan().SequenceEqual(source), "zoom is presentation-only");
         view.SetMarkdownPreview(false);
         Check(doc.Source(doc.State.document_revision).AsSpan().SequenceEqual(source), "Markdown Preview switch preserves source bytes");
+    }
+
+    private static void LiteralCarriageReturnBaselines(CoreDocument doc, CoreView view, CanvasDevice device)
+    {
+        var layout = view.Layout();
+        byte[] text = Encoding.UTF8.GetBytes(doc.FormattedText());
+        var letters = layout.Clusters.Where(c => text[(int)c.text_start] == 'M').ToArray();
+        Check(text.Contains((byte)'\r') && letters.Length == 3 && letters.All(c => c.row_index == letters[0].row_index),
+            "mixed-ending Markdown keeps the three folded source lines on one preview row");
+
+        using var target = new CanvasRenderTarget(device, 96, 160, 96);
+        byte[] DrawLetter(ViemPositionedCluster letter)
+        {
+            using (var drawing = target.CreateDrawingSession())
+            {
+                drawing.Clear(Microsoft.UI.Colors.White);
+                view.Provider.Draw(drawing, letter.render_run, new(16, 48), Microsoft.UI.Colors.Black);
+            }
+            return target.GetPixelBytes();
+        }
+        byte[] first = DrawLetter(letters[0]);
+        Check(first.Any(value => value < 255) && letters.Skip(1).All(letter => first.AsSpan().SequenceEqual(DrawLetter(letter))),
+            "glyphs after literal carriage returns paint at the same baseline as the first glyph");
     }
 
     private static void BatchedGlyphBrushes(CoreDocument doc, CoreView view, CanvasDevice device)

@@ -461,7 +461,8 @@ internal sealed unsafe partial class DirectWriteProvider : IDisposable
         }
         using var clusterTiming = Diagnostics.StartupPerformance.Measure("shape.clusters");
         using var clusterCpu = IsWorker ? default : Diagnostics.InputPerformance.Measure("shape.clusters");
-        var line = layout.LineMetrics[0];
+        var nativeLines = layout.LineMetrics;
+        var line = nativeLines[0];
         var defaultMarkerFont = MarkerFont.From(request.default_style, request.scale);
         var defaultTraits = DefaultFontTraits(request.default_style, request.scale,
             defaultMarkerFont, format, request.style_run_count == 0 && (text.Length == 0 || text.All(c => c == ' ')) ? capture : null);
@@ -482,6 +483,8 @@ internal sealed unsafe partial class DirectWriteProvider : IDisposable
         var fontNames = new Dictionary<string, ViemUtf8Slice>(StringComparer.Ordinal);
         var markerFonts = new Dictionary<int, MarkerFont> { [-1] = defaultMarkerFont };
         int start = 0;
+        int lineIndex = 0, lineEnd = line.CharacterCount;
+        float lineTop = 0;
         var boundaries = new HashSet<int>(StringInfo.ParseCombiningCharacters(text)) { text.Length };
         var nativeClusters = layout.ClusterMetrics;
         var caretStops = new ViemClusterCaretStop[nativeClusters.Length * 2];
@@ -511,7 +514,17 @@ internal sealed unsafe partial class DirectWriteProvider : IDisposable
                 if (Math.Abs(expected - left) > .005f) throw new InvalidOperationException($"Captured glyph origin differs from DirectWrite: {left} != {expected} at {start}.");
             }
 #endif
-            var parts = capture.Extract(start, end, left, line.Baseline);
+            // Even with NoWrap, DirectWrite starts a native line at a literal
+            // CR or Unicode separator. The core places these clusters on its
+            // own rows, so remove the originating native line's full baseline.
+            while (start >= lineEnd && lineIndex + 1 < nativeLines.Length)
+            {
+                lineTop += line.Height;
+                line = nativeLines[++lineIndex];
+                lineEnd += line.CharacterCount;
+            }
+            float nativeBaseline = lineTop + line.Baseline;
+            var parts = capture.Extract(start, end, left, nativeBaseline);
             uint bidi = capture.BidiLevelAt(start) ?? (request.paragraph_base_direction == VIEM_TEXT_DIRECTION_RIGHT_TO_LEFT ? 1u : 0u);
             var style = request.default_style;
             int styleIndex = -1;
@@ -568,7 +581,7 @@ internal sealed unsafe partial class DirectWriteProvider : IDisposable
             {
                 ulong id = (ulong)Interlocked.Increment(ref shared.NextResource);
                 if (!markerFonts.TryGetValue(styleIndex, out var markerFont)) markerFonts[styleIndex] = markerFont = MarkerFont.From(style, request.scale);
-                if (!resources.TryAdd(id, new Resource(fragment, parts, left, line.Baseline + baselineOffset, cluster.ink_bounds, markerFont)
+                if (!resources.TryAdd(id, new Resource(fragment, parts, left, nativeBaseline + baselineOffset, cluster.ink_bounds, markerFont)
                     { ImageDestination = imageDestination, ImageWidth = imageSize.Width, ImageHeight = imageSize.Height }))
                     throw new InvalidOperationException("Duplicate glyph resource identity.");
                 Interlocked.Increment(ref fragment.References);
