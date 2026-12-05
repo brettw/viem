@@ -55,11 +55,11 @@ fn changing_task_container_keeps_checked_spelling_and_undo() {
 fn task_indentation_keeps_markers_and_rejects_the_first_sibling() {
     let source = b"- [ ] parent\n- [X] child\n- [x] sibling";
     let mut document = open(source);
-    assert_eq!(document.list_indent_capabilities(0..0), (false, false));
+    assert_eq!(document.list_indent_capabilities(0..0), (false, true));
     assert!(document.prepare_list_indent(0..0, false).is_err());
     assert_eq!(document.source_bytes(), source);
     let at = document.text().find("child").unwrap();
-    assert_eq!(document.list_indent_capabilities(at..at), (true, false));
+    assert_eq!(document.list_indent_capabilities(at..at), (true, true));
     let prepared = document.prepare_list_indent(at..at, false).unwrap();
     document.commit_model_transaction(prepared).unwrap();
     assert_eq!(states(&document), [Some(false), Some(true), Some(true)]);
@@ -102,13 +102,15 @@ fn task_indent_capabilities_match_unmarked_lists_at_the_same_visible_range() {
     let task = open(b"- [ ] task\n  - [x] nested done\n- [X] upper");
     let plain = open(b"- task\n  - nested done\n- upper");
     assert_eq!(task.text(), plain.text());
+    // Every range touches an item, and unindent lifts top-level items out
+    // of their list, so unindent is always available.
     for (range, expected) in [
-        (0..0, (false, false)), (5..5, (false, true)), (11..11, (false, true)),
-        (17..17, (true, false)), (1..11, (false, false)), (1..12, (false, false)),
-        (3..4, (false, false)), (3..17, (false, false)), (4..18, (false, false)),
-        (6..16, (false, true)), (8..19, (false, false)), (8..20, (false, false)),
-        (11..14, (false, true)), (11..15, (false, true)), (14..19, (false, false)),
-        (14..20, (false, false)),
+        (0..0, (false, true)), (5..5, (false, true)), (11..11, (false, true)),
+        (17..17, (true, true)), (1..11, (false, true)), (1..12, (false, true)),
+        (3..4, (false, true)), (3..17, (false, true)), (4..18, (false, true)),
+        (6..16, (false, true)), (8..19, (false, true)), (8..20, (false, true)),
+        (11..14, (false, true)), (11..15, (false, true)), (14..19, (false, true)),
+        (14..20, (false, true)),
     ] {
         assert_eq!(plain.list_indent_capabilities(range.clone()), expected, "{range:?}");
         assert_eq!(task.list_indent_capabilities(range.clone()), expected, "{range:?}");

@@ -59,7 +59,13 @@ preparation or verification. Representatives live in `markdown_autodetect`,
 
 Preview `>`/`<` commands use the formatting buttons' list-indent capabilities
 and transactions. A wrapped row targets its whole owning item and descendants;
-non-list content and structurally unavailable moves are no-ops. Linear Visual
+non-list content and structurally unavailable moves are no-ops. Unindent also
+lifts a top-level item out of its list (a continuation paragraph lifts its
+whole item) and a quoted paragraph out of its innermost quote or alert; each
+run of like selected paragraphs uses that button's own transaction, composed
+latest first into one verified source edit, so plain prose between them is
+untouched. Code blocks are never lifted, and neither are unassigned list
+separators. Linear Visual
 selections use the same selected-item range as the buttons. Line counts choose
 the addressed rows/items; Visual application counts repeat the structural move
 up to its limit in one undo unit. `tests/all/preview_shifts.rs` compares command

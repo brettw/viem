@@ -61,11 +61,12 @@ fn indent_requires_a_previous_sibling_and_unindent_restores_source_exactly() {
         ("- Alpha\n- **Beta**\n- Gamma", Format::Markdown),
     ] {
         let mut document = open(source, format);
-        assert_eq!(document.list_indent_capabilities(0..0), (false, false));
+        // Unindenting a top-level item removes its list treatment.
+        assert_eq!(document.list_indent_capabilities(0..0), (false, true));
         let at = document.text().find("Beta").unwrap();
         assert_eq!(
             document.list_indent_capabilities(at..at),
-            (true, false),
+            (true, true),
             "{format:?}"
         );
         let original = document.source_bytes();
@@ -148,11 +149,12 @@ fn markdown_mixed_family_indent_moves_subtree_and_stops_at_fourth_level() {
 }
 #[test]
 fn unavailable_actions_are_atomic() {
-    let mut document = open("- A\n- B", Format::Markdown);
-    let source = document.source_bytes();
-    let revision = document.revision();
-    for unindent in [false, true] {
-        assert!(apply(&mut document, 0..0, unindent).is_err());
+    for (source, unindent) in [("- A\n- B", false), ("A\n\n```\n  B\n```", true)] {
+        let mut document = open(source, Format::Markdown);
+        let source = document.source_bytes();
+        let revision = document.revision();
+        let at = document.text().find('B').unwrap();
+        assert!(apply(&mut document, 0..at + 1, unindent).is_err());
         assert_eq!(document.source_bytes(), source);
         assert_eq!(document.revision(), revision);
     }
@@ -291,16 +293,16 @@ fn capability_index_follows_local_edits_structure_changes_and_history() {
     ] {
         let mut document = open(source, format);
         let at = document.text().find("Target").unwrap();
-        assert_eq!(document.list_indent_capabilities(at..at), (true, false));
+        assert_eq!(document.list_indent_capabilities(at..at), (true, true));
         document.replace(at..at, "New ").unwrap();
         let at = document.text().find("Target").unwrap();
-        assert_eq!(document.list_indent_capabilities(at..at), (true, false));
+        assert_eq!(document.list_indent_capabilities(at..at), (true, true));
         apply(&mut document, at..at, false).unwrap();
         let at = document.text().find("Target").unwrap();
         assert_eq!(document.list_indent_capabilities(at..at), (false, true));
         assert!(document.undo());
         let at = document.text().find("Target").unwrap();
-        assert_eq!(document.list_indent_capabilities(at..at), (true, false));
+        assert_eq!(document.list_indent_capabilities(at..at), (true, true));
         assert!(document.redo());
         let at = document.text().find("Target").unwrap();
         assert_eq!(document.list_indent_capabilities(at..at), (false, true));
@@ -349,7 +351,7 @@ fn insert_tab_crosses_list_only_separator_and_retains_empty_parent() {
         assert_eq!(document.source_bytes(), source.as_bytes());
         let at = document.text().find("last").unwrap();
         let text = document.text().to_owned();
-        assert_eq!(document.list_indent_capabilities(at..at), (true, false));
+        assert_eq!(document.list_indent_capabilities(at..at), (true, true));
         let mut core = Core::new(document);
         let view = core.add_view(MockTextMeasurementProvider::new(), 600., 400.);
         core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Char('i')))).unwrap();
@@ -384,7 +386,7 @@ fn multi_item_indent_and_unindent_cross_list_only_separator() {
         matches!(block.kind, BlockKind::ListItem { ordinal: 9, item_start: true, .. })).unwrap().range.start;
     let end = document.text().find("last").unwrap() + "last".len();
     let text = document.text().to_owned();
-    assert_eq!(document.list_indent_capabilities(start..end), (true, false));
+    assert_eq!(document.list_indent_capabilities(start..end), (true, true));
     apply(&mut document, start..end, false).unwrap();
     assert_eq!(document.source_bytes(), expected.as_bytes());
     assert_eq!(document.text(), text);
@@ -419,7 +421,7 @@ fn list_only_separator_capability_lookup_stays_indexed() {
         let document = open(&source, Format::Markdown);
         let at = document.text().find("target").unwrap();
         let (capabilities, work) = measure_document_work(|| document.list_indent_capabilities(at..at));
-        assert_eq!(capabilities, (true, false), "{work:?}");
+        assert_eq!(capabilities, (true, true), "{work:?}");
         assert_eq!(work.source_full_materializations, 0, "{work:?}");
         assert_eq!(work.source_decoded_bytes, 0, "{work:?}");
         assert_eq!(work.formatted_full_materialized_bytes, 0, "{work:?}");
@@ -438,7 +440,7 @@ fn selection_starting_in_list_only_separator_agrees_with_capabilities() {
     assert_eq!(document.list_indent_capabilities(gap..at), (false, false));
     assert!(apply(&mut document, gap..at, false).is_err());
     assert_eq!(document.source_bytes(), source.as_bytes());
-    assert_eq!(document.list_indent_capabilities(gap..at + 4), (true, false));
+    assert_eq!(document.list_indent_capabilities(gap..at + 4), (true, true));
     apply(&mut document, gap..at + 4, false).unwrap();
     assert_eq!(document.source_bytes(), expected.as_bytes());
     assert_indent_projection_reopens(&document);

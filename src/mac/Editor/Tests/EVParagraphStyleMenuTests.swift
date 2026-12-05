@@ -71,13 +71,14 @@ import XCTest
             (EVDocument.markdownType, "- Alpha\n- Beta", "BulletedList"),
         ] {
             let (backend, view, session) = try surface(source, type: type)
+            // Unindenting a top-level item removes its list treatment.
             XCTAssertFalse(view.presentation(for: .increaseIndent).isEnabled)
-            XCTAssertFalse(view.presentation(for: .decreaseIndent).isEnabled)
+            XCTAssertTrue(view.presentation(for: .decreaseIndent).isEnabled)
             view.perform(menuCommand: .increaseIndent, sender: nil)
             XCTAssertEqual(try backend.serializedSource(typeName: type), Data(source.utf8))
             view.editorView.setAccessibilitySelectedTextRange(NSRange(location: 6, length: 0))
             XCTAssertTrue(view.presentation(for: .increaseIndent).isEnabled)
-            XCTAssertFalse(view.presentation(for: .decreaseIndent).isEnabled)
+            XCTAssertTrue(view.presentation(for: .decreaseIndent).isEnabled)
             view.perform(menuCommand: .increaseIndent, sender: nil)
             XCTAssertNil(view.commandOutput)
             XCTAssertEqual(try backend.formattedText(), "Alpha\nBeta")
@@ -95,7 +96,7 @@ import XCTest
             view.perform(menuCommand: .decreaseIndent, sender: nil)
             XCTAssertNil(view.commandOutput)
             XCTAssertEqual(try session.selectedNamedStyles().paragraph?.rawValue, "\(family)1")
-            XCTAssertFalse(view.presentation(for: .decreaseIndent).isEnabled)
+            XCTAssertTrue(view.presentation(for: .decreaseIndent).isEnabled)
             let unindented = try backend.serializedSource(typeName: type)
             view.perform(menuCommand: .undo, sender: nil)
             XCTAssertEqual(try backend.serializedSource(typeName: type), indented)

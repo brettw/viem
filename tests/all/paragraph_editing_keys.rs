@@ -809,18 +809,18 @@ fn tab_and_backtab_inside_a_list_item_change_structure_and_stay_in_the_insert_un
 }
 
 #[test]
-fn unavailable_list_indentation_is_a_noop_and_tab_elsewhere_inserts_text() {
-    for (format, source) in [
-        (Format::Markdown, "- body"),
-    ] {
-        let (mut core, view) = open(source, format);
-        insert_at(&mut core, view, 2);
-        let revision = core.document().revision();
-        input(&mut core, view, InputEvent::Key(Key::Tab));
-        input(&mut core, view, InputEvent::Key(Key::BackTab));
-        assert_eq!(core.document().revision(), revision);
-        assert_eq!(core.document().source_bytes(), source.as_bytes());
-    }
+fn unavailable_indent_is_a_noop_top_level_backtab_lifts_and_tab_elsewhere_inserts_text() {
+    let source = "- body";
+    let (mut core, view) = open(source, Format::Markdown);
+    insert_at(&mut core, view, 2);
+    let revision = core.document().revision();
+    input(&mut core, view, InputEvent::Key(Key::Tab));
+    assert_eq!(core.document().revision(), revision);
+    assert_eq!(core.document().source_bytes(), source.as_bytes());
+    input(&mut core, view, InputEvent::Key(Key::BackTab));
+    assert_eq!(core.document().source_bytes(), b"body");
+    assert_eq!(core.document().text(), "body");
+    assert_eq!(core.command_state(view).unwrap().cursor(), 2);
 
     let (mut core, view) = open("ordinary", Format::Markdown);
     insert_at(&mut core, view, 2);

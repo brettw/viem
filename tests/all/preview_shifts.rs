@@ -71,7 +71,6 @@ fn preview_shifts_are_no_ops_where_indent_buttons_are_disabled() {
         "# The quick brown fox jumps over the lazy dog and wraps onto several rows",
         "```\nThe quick brown fox jumps over the lazy dog and wraps onto several rows\n```",
         "| a | b |\n| - | - |\n| c | d |",
-        "- The first list item has enough words to wrap onto several display rows",
     ] {
         for command in [">>", "<<", "V>", "V<"] {
             let (mut core, view) = open(source);
@@ -137,5 +136,104 @@ fn preview_visual_character_shifts_match_the_buttons_for_selected_items() {
         assert_eq!(core.document().source_bytes(), native.document().source_bytes());
         keys(&mut core, view, "u", true);
         assert_eq!(core.document().source_bytes(), source.as_bytes());
+    }
+}
+
+fn select(core: &mut Editor, view: ViewId, from: &str, to: &str) {
+    let start = core.document().text().find(from).unwrap();
+    let end = core.document().text().find(to).unwrap();
+    place(core, view, start);
+    if start != end {
+        keys(core, view, "v", true);
+        core.handle(view, CoreEvent::PlaceCursor { document_revision: core.document().revision(),
+            text_offset: end, affinity: BoundaryAffinity::Downstream, extend_selection: true }).unwrap();
+    }
+}
+
+fn assert_one_undo_unit(core: &mut Editor, view: ViewId, source: &str) {
+    let edited = core.document().source_bytes();
+    let fresh = Document::from_bytes(edited.clone(), Encoding::Utf8, Format::Markdown).unwrap();
+    assert_eq!(core.document().projection().blocks(), fresh.projection().blocks(), "{source:?}");
+    keys(core, view, "u", true);
+    assert_eq!(core.document().source_bytes(), source.as_bytes());
+    core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Redo)).unwrap();
+    assert_eq!(core.document().source_bytes(), edited);
+}
+
+#[test]
+fn preview_unindent_lifts_top_level_lists_and_quotes_like_the_button() {
+    for (source, target, expected) in [
+        ("- a\n- b\n- c", "b", "- a\n\nb\n\n- c"),
+        ("1. a\n2. b\n3. c", "b", "1. a\n\nb\n\n1. c"),
+        ("- [ ] a\n- [x] b\n- [ ] c", "b", "- [ ] a\n\nb\n\n- [ ] c"),
+        ("- a\n- b\n\n  continued\n- c", "continued", "- a\n\nb\n\ncontinued\n\n- c"),
+        ("> a\n> b\n\n> c", "b", "a\nb\n\n> c"),
+        ("> > a", "a", "> a"),
+        ("> [!NOTE]\n> a", "a", "a"),
+        ("- > a", "a", "- a"),
+    ] {
+        let (mut core, view) = open(source);
+        let (mut native, native_view) = open(source);
+        let at = core.document().text().find(target).unwrap();
+        place(&mut core, view, at);
+        place(&mut native, native_view, at);
+        assert_eq!(core.document().list_indent_capabilities(at..at).1, true, "{source:?}");
+        let selection = native.list_selection_identity(native_view).unwrap();
+        native.handle(native_view, CoreEvent::IndentList { expected: selection, unindent: true }).unwrap();
+        keys(&mut core, view, "<<", true);
+        assert_eq!(std::str::from_utf8(&core.document().source_bytes()).unwrap(), expected, "{source:?}");
+        assert_eq!(core.document().source_bytes(), native.document().source_bytes(), "{source:?}");
+        assert_eq!(core.document().text(), native.document().text());
+        assert_eq!(core.command_state(view).unwrap().cursor(), at);
+        assert_one_undo_unit(&mut core, view, source);
+    }
+}
+
+#[test]
+fn preview_unindent_of_a_mixed_selection_lifts_each_treated_paragraph_one_level() {
+    for (source, from, to, expected) in [
+        ("para\n\n- bullet\n- two", "para", "bullet", "para\n\nbullet\n\n- two"),
+        ("para\n\n- bullet\n  - nested\n- two", "para", "two", "para\n\nbullet\n\n- nested\n\ntwo"),
+        ("- a\n  - b\n\npara", "b", "para", "- a\n- b\n\npara"),
+        ("> quote\n\n- item\n\n```\n  code\n```", "quote", "code", "quote\n\nitem\n\n```\n  code\n```"),
+        ("> > deep\n\n> shallow", "deep", "shallow", "> deep\n\nshallow"),
+    ] {
+        let (mut core, view) = open(source);
+        select(&mut core, view, from, to);
+        keys(&mut core, view, "<", true);
+        assert_eq!(std::str::from_utf8(&core.document().source_bytes()).unwrap(), expected, "{source:?}");
+        assert_one_undo_unit(&mut core, view, source);
+    }
+}
+
+#[test]
+fn preview_unindent_never_lifts_code_blocks_out_of_their_owners() {
+    for source in ["```\n  code\n```", "- a\n\n  ```\n  code\n  ```", "> ```\n> code\n> ```", "plain"] {
+        for command in ["<<", "v<"] {
+            let (mut core, view) = open(source);
+            let at = core.document().text().rfind(if source == "plain" { "plain" } else { "code" }).unwrap();
+            place(&mut core, view, at);
+            assert_eq!(core.document().list_indent_capabilities(at..at), (false, false), "{source:?}");
+            let history = core.document().history_status();
+            keys(&mut core, view, command, true);
+            assert_eq!(core.document().source_bytes(), source.as_bytes(), "{command}: {source:?}");
+            assert_eq!(core.document().history_status(), history);
+        }
+    }
+}
+
+#[test]
+fn counted_preview_unindent_lifts_one_level_per_count_until_unavailable() {
+    for (source, target, command, expected) in [
+        ("> > a", "a", "v2<", "a"),
+        ("> - a", "a", "v3<", "a"),
+        ("- a\n  - b", "b", "v5<", "- a\n\nb"),
+    ] {
+        let (mut core, view) = open(source);
+        let at = core.document().text().find(target).unwrap();
+        place(&mut core, view, at);
+        keys(&mut core, view, command, true);
+        assert_eq!(std::str::from_utf8(&core.document().source_bytes()).unwrap(), expected, "{command}: {source:?}");
+        assert_one_undo_unit(&mut core, view, source);
     }
 }

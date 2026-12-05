@@ -599,6 +599,12 @@ Unsupported commands fail without side effects.
   operations and availability as the formatting buttons, including `>>`, `<<`,
   linear Visual selections, counts and repeat. They move whole eligible items
   with their descendants; unavailable shifts are no-ops, never inserted spaces.
+  Unindent (also Insert Shift-Tab in an item) lifts each selected paragraph one
+  level, like a code shift: nested items move out a level, top-level items
+  (bulleted, numbered or task) lose their list treatment, and quoted or alert
+  paragraphs lose their innermost quote. Untreated paragraphs are left alone,
+  and code blocks never leave their list or quote, so a mixed selection lifts
+  only its treated paragraphs in one undo unit.
 - Absolute addresses are always physical source lines: decimal Ex addresses,
   counted `G`, `gg`, `zt`, `zz` and `zb`, `N%`, and launch line numbers.
   Offsets inherit their base's domain: `23+2` is physical line 25, while `.+2`

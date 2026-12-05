@@ -134,7 +134,9 @@ Enter or Backspace on an empty final item exits the list and immediately
 returns the caret to the paragraph's unindented start. Nested items leave one
 list level at a time. Tab at the start of a paragraph just after a list moves
 it into the last item, as Option-Enter would have; Shift-Tab at the start of
-such a paragraph moves it back out of the list.
+such a paragraph moves it back out of the list. Unindent (`<<` or the toolbar
+button) on a top-level item removes its bullet, number or checkbox, and on a
+quoted paragraph removes one level of quotation; code blocks stay put.
 
 - This is a loose list.
 
@@ -229,7 +231,7 @@ light-purple Markdown reference style. Resolved reference images still preview:
 
 [Full reference][example]
 
-[example][]
+[example](<https://example.com> "A reference definition")
 
 [example]
 
@@ -402,7 +404,7 @@ Emoji shortcodes such as :smile: stay literal. Repository mentions such as @exam
 
 ## Reference controls
 
-Place the caret in [this guide][reference-guide], [reference-guide][], or
+Place the caret in [this guide][reference-guide], [reference-guide](<#reference-controls> "Reference controls demonstration"), or
 [reference-guide] to edit one use, edit the shared definition, or jump to it.
 Open target navigates to this section. The popup also recognizes
 [an unresolved reference][missing-guide].

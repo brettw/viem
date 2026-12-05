@@ -30,12 +30,9 @@ fn same_list_parent(left: &Block, right: &Block) -> bool {
         .all(|(left, right)| left.container.id == right.container.id)
 }
 
-fn targets(
-    blocks: &[Block],
-    range: &Range<usize>,
-    unindent: bool,
-) -> Result<Targets, DocumentError> {
-    let selected = blocks
+/// Indices of the blocks a list shift selects, including a caret's owner.
+fn selected_indices(blocks: &[Block], range: &Range<usize>) -> Vec<usize> {
+    blocks
         .iter()
         .enumerate()
         .filter(|(_, block)| {
@@ -55,7 +52,15 @@ fn targets(
             }
         })
         .map(|(index, _)| index)
-        .collect::<Vec<_>>();
+        .collect()
+}
+
+fn targets(
+    blocks: &[Block],
+    range: &Range<usize>,
+    unindent: bool,
+) -> Result<Targets, DocumentError> {
+    let selected = selected_indices(blocks, range);
     let first_selected = *selected
         .first()
         .ok_or(DocumentError::UnsupportedFormatting)?;
@@ -133,8 +138,51 @@ fn targets(
     })
 }
 
+/// What one unindent removes from a paragraph: a nesting level of its list,
+/// its top-level list treatment, or its innermost quote.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Lift {
+    Nested,
+    List,
+    Quote,
+}
+
 impl Document {
+    /// Unindent eligibility also counts top-level list items and quoted
+    /// paragraphs, so a selection that mixes them with plain prose or code
+    /// still lifts the treated paragraphs.
     pub fn list_indent_capabilities(&self, range: Range<usize>) -> (bool, bool) {
+        let (indent, unindent) = self.nested_list_indent_capabilities(range.clone());
+        (indent, unindent || self.can_lift_selection(&range))
+    }
+
+    fn can_lift_selection(&self, range: &Range<usize>) -> bool {
+        if !self.format().is_markdown() || self.validate_range(range).is_err() {
+            return false;
+        }
+        let blocks = self.projection().list_indentation_blocks();
+        let Some(mut selected) = blocks.index_touching_point(range.start) else {
+            return false;
+        };
+        if !range.is_empty()
+            && blocks
+                .get(selected)
+                .is_some_and(|block| !block.range.is_empty() && block.range.end == range.start)
+        {
+            selected += 1;
+        }
+        let last = if range.is_empty() {
+            selected + 1
+        } else {
+            blocks.partition_point_start(range.end)
+        };
+        selected < last
+            && blocks
+                .find_navigation(selected..last, false, |summary| summary.flags & 32 != 0)
+                .is_some()
+    }
+
+    fn nested_list_indent_capabilities(&self, range: Range<usize>) -> (bool, bool) {
         if !self.format().is_markdown()
             || self.validate_range(&range).is_err()
         {
@@ -225,6 +273,125 @@ impl Document {
     }
 
     pub fn prepare_list_indent(
+        &self,
+        range: Range<usize>,
+        unindent: bool,
+    ) -> Result<PreparedModelTransaction, ModelTransactionError> {
+        match self.prepare_nested_list_indent(range.clone(), unindent) {
+            Err(ModelTransactionError::Document(DocumentError::UnsupportedFormatting))
+                if unindent && self.format().is_markdown() => self.prepare_lifting_unindent(range),
+            result => result,
+        }
+    }
+
+    fn lift(&self, block: &Block) -> Result<Option<Lift>, DocumentError> {
+        // Code keeps its owners: unindenting inside a code block never
+        // removes the block or the list or quote around it.
+        if super::super::edit_boundary::is_code_paragraph(self, block)? {
+            return Ok(None);
+        }
+        Ok(block.containers.iter().rev().find_map(|member| match member.container.kind {
+            super::super::ContainerKind::Quote => Some(Lift::Quote),
+            super::super::ContainerKind::List { .. } | super::super::ContainerKind::ListItem => {
+                level(block).map(|level| if level == 0 { Lift::List } else { Lift::Nested })
+            }
+            super::super::ContainerKind::CodeBlock => None,
+        }))
+    }
+
+    /// Unindent each selected paragraph by one level, like a code shift:
+    /// nested items move out one level, top-level items lose their list
+    /// treatment and quoted paragraphs lose their innermost quote. Untreated
+    /// paragraphs and code are left alone. Each run of like paragraphs uses
+    /// the same transaction as its own button, composed into one source edit.
+    fn prepare_lifting_unindent(
+        &self,
+        range: Range<usize>,
+    ) -> Result<PreparedModelTransaction, ModelTransactionError> {
+        self.validate_range(&range)?;
+        if self.projection().range_intersects_table(&range) {
+            return Err(DocumentError::UnsupportedFormatting.into());
+        }
+        let blocks = self.projection().blocks();
+        let mut runs: Vec<(Lift, Range<usize>)> = Vec::new();
+        let mut contiguous = false;
+        for index in selected_indices(blocks, &range) {
+            let block = &blocks[index];
+            // Unassigned list separators belong to the surrounding run.
+            if level(block).is_none() && navigation_level(block).is_some() {
+                continue;
+            }
+            let Some(kind) = self.lift(block)? else {
+                contiguous = false;
+                continue;
+            };
+            // A top-level item leaves its list whole: a continuation
+            // paragraph addresses its item's first paragraph, whose removal
+            // also converts the item's other paragraphs.
+            let mut target = block.range.clone();
+            if kind == Lift::List && !item_start(block) {
+                let owner = block.list_item_owner();
+                if let Some(start) = (0..index).rev().find(|candidate| owner.is_some()
+                    && blocks[*candidate].list_item_owner() == owner && item_start(&blocks[*candidate]))
+                {
+                    target.start = blocks[start].range.start;
+                }
+            }
+            match runs.last_mut() {
+                Some((last, run)) if contiguous && *last == kind => {
+                    run.start = run.start.min(target.start);
+                    run.end = run.end.max(target.end);
+                }
+                _ => runs.push((kind, target)),
+            }
+            contiguous = true;
+        }
+        let mut scratch = self.scratch_document();
+        let mut composition = replacement::PatchComposition::new(self.source_byte_len());
+        let mut changed = false;
+        // Later runs first: lifting a nested run beside its parent before the
+        // parent leaves its list keeps the run's items in a list of their own.
+        for (kind, run) in runs.into_iter().rev() {
+            let prepared = match kind {
+                Lift::Nested => scratch.prepare_nested_list_indent(run, true),
+                Lift::List => scratch.prepare_list_style(run, None),
+                Lift::Quote => scratch.prepare_markdown_quote_style(run, false),
+            };
+            let prepared = match prepared {
+                Ok(prepared) if !prepared.is_no_op() => prepared,
+                Ok(_) | Err(ModelTransactionError::Document(DocumentError::UnsupportedFormatting)) => continue,
+                Err(error) => return Err(error),
+            };
+            for patch in prepared.summary.source_patches.iter().rev() {
+                composition.splice(patch.range(), patch.replacement());
+            }
+            scratch.commit_model_transaction(prepared)?;
+            // Remaining runs are addressed in the unchanged formatted text.
+            if scratch.text() != self.text() {
+                return Err(DocumentError::VerificationFailed.into());
+            }
+            changed = true;
+        }
+        if !changed {
+            return Err(DocumentError::UnsupportedFormatting.into());
+        }
+        let prepared = self.prepare_source_only_patches(composition.source_patches())?;
+        let PreparedPublication::State(candidate) = &prepared.publication else {
+            return Err(DocumentError::VerificationFailed.into());
+        };
+        let (after, expected) = (&candidate.projection, scratch.projection());
+        if !after.has_same_hard_line_structure(expected)
+            || after.style_spans() != expected.style_spans()
+            || after.blocks().len() != expected.blocks().len()
+            || after.blocks().iter().zip(expected.blocks())
+                .any(|(after, expected)| after.range != expected.range || after.attributes != expected.attributes)
+        {
+            return Err(DocumentError::VerificationFailed.into());
+        }
+        Ok(prepared)
+    }
+
+    fn prepare_nested_list_indent(
         &self,
         range: Range<usize>,
         unindent: bool,

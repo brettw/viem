@@ -78,8 +78,9 @@ final class EVStyleMenuBridgeTests: XCTestCase {
 
     let indent = item(.increaseIndent)
     let unindent = item(.decreaseIndent)
+    // Unindenting a top-level item removes its number.
     XCTAssertTrue(content.validateMenuItem(indent))
-    XCTAssertFalse(content.validateMenuItem(unindent))
+    XCTAssertTrue(content.validateMenuItem(unindent))
     content.performEditorMenuCommand(indent)
     XCTAssertNil(surface.commandOutput)
     XCTAssertEqual(try backend.formattedText(), "One\nSecond")
@@ -95,7 +96,7 @@ final class EVStyleMenuBridgeTests: XCTestCase {
     XCTAssertEqual(try backend.formattedText(), "One\nSecond")
     XCTAssertEqual(try session.selectedNamedStyles().paragraph?.rawValue, "NumberedList1")
     XCTAssertTrue(content.validateMenuItem(indent))
-    XCTAssertFalse(content.validateMenuItem(unindent))
+    XCTAssertTrue(content.validateMenuItem(unindent))
     let unindented = try backend.serializedSource(typeName: EVDocument.markdownType)
 
     surface.perform(menuCommand: .undo, sender: nil)

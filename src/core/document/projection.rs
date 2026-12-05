@@ -309,6 +309,11 @@ impl RangedItem for Block {
             flags: u16::from(!self.list_editing.indent && !owned_paragraph)
                 | (u16::from(!self.list_editing.unindent && !owned_paragraph) << 1)
                 | if self.style.is_code_block() && self.code_kind.supplies_language_default() { 4 } else { 0 }
+                // Unindent can lift a quote or list treatment from this prose.
+                // Unassigned list separators belong to no item and lift nothing.
+                | if !self.style.is_code_block() && !(self.list_level().is_none() && key != 0)
+                    && (self.quote_depth > 0 || self.list_level().is_some()
+                        && (self.list_editing.unindent || !matches!(self.kind, BlockKind::ListItem { .. }))) { 32 } else { 0 }
                 | if matches!(self.kind, BlockKind::Heading(_)) || self.style.0.strip_prefix("Heading")
                     .and_then(|level| level.parse::<u8>().ok()).is_some_and(|level| (1..=6).contains(&level)) { 8 } else { 0 }
                 // A list grammar restart may cross ordinary empty paragraphs,
