@@ -47,3 +47,29 @@ viem --diff
 ```
 
 will show the result of `git diff` with the < and \> arrows navigating between files. You can expand and collapse context, 
+
+# Build and run
+
+Run these commands from the repository root.
+
+## Windows
+
+On x64 Windows, install Visual Studio or Build Tools with the x64 MSVC toolchain and a compatible Windows SDK. You'll also need a .NET SDK that can publish .NET 10 apps with NativeAOT, the `x86_64-pc-windows-msvc` Rust toolchain, and Python 3.9 or later.
+
+In PowerShell, build and launch the Release editor.
+
+```powershell
+.\scripts\build-win.ps1 -Configuration Release -Run
+```
+
+To launch the same build again, run `.\scripts\run-win.ps1`. For a Debug build, use `-Configuration Debug -Run`. [Windows build guide](src/win/README.md#build-and-run)
+
+## macOS
+
+On macOS 26 or later, install the Xcode Command Line Tools with Swift 6.2 or later. You'll also need Rust with Cargo and Python 3. Quit Viem if it's already running, then build and launch the Release app.
+
+```sh
+make run
+```
+
+This opens the bundled editor with the Markdown demo. For a Debug build, run `make run-debug`. [macOS development guide](docs/macos-development.md)

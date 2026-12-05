@@ -55,6 +55,8 @@ automation within the host profile in [docs/vimscript.md](docs/vimscript.md).
   path-dependent Swift/Clang module caches. Builds use the bundled, verified Vim
   runtime, never an installed Vim or a download; preserve its bytes,
   attribution and license.
+- Windows contributor builds accept compatible toolchains and library versions.
+  Keep the distribution lock and license inventory separate from local restores.
 - Validate through `scripts/validate.py` as described in the
   [development workflow](docs/development-workflow.md). Ordinary changes stop
   after focused tests, the quick consistency probe (for shared editing changes),

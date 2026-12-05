@@ -37,9 +37,10 @@ macOS also ships a blocking helper inside its app bundle. See
 Prerequisites:
 
 - Windows x64; development was verified on Windows 10 build 19045.
-- Visual Studio 2026 with WinUI development, MSVC x64 tools, and Windows SDK
-  10.0.26100.0.
-- A stable .NET SDK in the 10.0.4xx feature band and a current
+- Visual Studio or Build Tools with the x64 MSVC toolchain and a compatible
+  Windows SDK. The editor targets the 26100 Windows API surface through its
+  NuGet reference pack. The installed Windows Kit can have a different version.
+- A .NET SDK that can build and publish `net10.0` with NativeAOT and a current
   `x86_64-pc-windows-msvc` Rust toolchain.
 - Python 3.9+ for packaging/verifying the bundled Vim runtime and for the C ABI
   declarations and icon tools.
@@ -70,8 +71,8 @@ including Debug, enables optimization for the WinUI runtime's reference-tracker
 static initialization. The blocking launcher is published with NativeAOT in both
 configurations. The first online restore
 also fetches the SDK's native compiler/runtime packs; later `-Offline` builds
-reuse them. The pinned Windows SDK .NET projection supplies the C#/WinRT
-runtime support required for Win2D's non-blittable font and line-metric arrays.
+reuse them. The project requests Windows SDK .NET projection revision 87 or
+later for Win2D's non-blittable font and line-metric arrays under NativeAOT.
 
 `test-win.ps1` builds the diagnostics with optimized C# against the opt-level 1
 `native-test` Rust core, as the macOS native tests do, into `target/windows-tests`,
@@ -107,7 +108,7 @@ markers. No systemwide font installation is required.
 The first build restores Cargo and NuGet dependencies. After installing a new
 .NET SDK patch, build once online so NuGet can restore its matching compiler,
 linker and runtime packs. Subsequent `-Offline` builds reuse that restore.
-If compiling native Rust dependencies cannot find MSVC, run from a VS 2026
+If compiling native Rust dependencies cannot find MSVC, run from an x64 Visual Studio
 Developer PowerShell.
 Open `Viem.Windows.csproj` in Visual Studio to debug the C# frontend, after
 building the Rust library. All intermediate output stays under `target/windows`.
@@ -115,18 +116,30 @@ building the Rust library. All intermediate output stays under `target/windows`.
 `target` (including test output and consistency baselines) and the fuzz builds.
 Close Viem first; Windows cannot delete a running executable.
 
-The root `global.json` selects the latest installed 10.0.4xx patch in
-`.dotnet` if available, then searches the system installation. SDK 10.0.402
-uses the editor's checked-in NuGet lock file. Other patches keep their lock
-file in the intermediate output under `target`, so each computer can use the
-NativeAOT tools selected by its SDK without changing the checkout.
+Contributor builds resolve stable Windows App SDK 2.x and Win2D 1.x packages.
+The Windows App SDK brings in its build tools, and the active .NET SDK selects
+its NativeAOT tools. NuGet records the resolved versions under `target/windows`
+for subsequent builds. To refresh them, run
+`dotnet restore src/win/Viem.Windows.csproj --force-evaluate`. To build with
+a particular compatible package, set `ViemWindowsAppSdkVersion` or
+`ViemWin2DVersion` in the build environment, for example
+`$env:ViemWin2DVersion = '[1.3.2]'` in PowerShell.
 
-For distribution, use the reference SDK in `Viem.Windows.csproj` to reproduce
-the checked-in graph. To adopt a new reference SDK, update `ReferenceSdkVersion`,
-select that SDK, and run
-`dotnet restore src/win/Viem.Windows.csproj --force-evaluate -p:RestoreLockedMode=false`.
-Review the lock file, refresh the affected [license and notice copies](../../docs/licenses/native/README.md#updating),
-and verify a Release build with that SDK.
+The distribution lock and license inventory were captured with .NET SDK
+10.0.402. To build that graph, use the reference SDK and the default package
+settings. From the repository root, run
+
+```powershell
+cargo fetch --locked
+dotnet restore src/win/Viem.Windows.csproj --locked-mode
+dotnet restore src/win/Blocking/BlockingViem.csproj
+.\scripts\build-win.ps1 -Configuration Release -Offline
+```
+
+To update the reference graph, select the intended SDK and run
+`dotnet restore src/win/Viem.Windows.csproj --force-evaluate --lock-file-path packages.lock.json`
+from the repository root. Review the lock, refresh the affected license and
+notice copies, and verify a Release build. [License inventory](../../docs/licenses/native/README.md#updating)
 
 Examples:
 

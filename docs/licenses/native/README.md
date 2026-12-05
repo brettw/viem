@@ -1,7 +1,7 @@
 # Native dependency licenses
 
 This inventory covers all 19 distinct packages in `src/win/packages.lock.json`,
-the Windows SDK .NET reference package selected by `WindowsSdkPackageVersion`,
+the Windows SDK .NET reference package used for the distribution build,
 and .NET 10.0.13 runtime/host packs corresponding to the locked NativeAOT toolchain.
 [Machine-readable provenance and SHA-256 hashes](inventory.json) record each file's
 origin. Paths in that inventory are relative to this directory. Package license
