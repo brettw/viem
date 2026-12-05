@@ -31,6 +31,25 @@ implementation as final. If validation reopens implementation, name the new
 blocking contract and keep adjacent investigations bounded. Record unrelated
 defects for follow-up instead of extending the change to repair them.
 
+For shared editing changes, start with a focused regression test. Once that
+passes, use the ordered workflow before building a Release app.
+
+```sh
+python3 scripts/validate.py shared-editing --filter line_ending_open_policy::
+```
+
+This runs the focused tests, quick consistency against `main`, and both Rust
+suites in that order. It stops at the first failure. Use `--baseline REV` to
+compare against a different revision. Add `--with-native` for frontend changes
+and repeat `--native-filter` to select the affected Windows suites or macOS
+tests on the current host.
+
+Run the relevant native suite directly for a paint-only frontend fix. For
+example, use `python scripts/validate.py native --native-filter Core` for
+Windows glyph rendering or `--native-filter Chrome` for caret geometry. A
+change to which source breaks Markdown Preview folds uses the shared editing
+workflow because it can change the outcome of edits.
+
 | Stage | Command | Use it for |
 | --- | --- | --- |
 | Tooling tests | `python3 scripts/validate.py tooling` | Python validation/build tooling changes |
@@ -56,9 +75,10 @@ command, its duration, exit status and log, and the artifacts it ran. It finds
 binaries from Cargo's JSON output; never run a binary by guessing a path under
 `target/`, because a stale artifact from another profile, worktree or
 `CARGO_TARGET_DIR` silently invalidates every later result. Use the runner for focused work too, so its evidence and time are recorded.
-For native selection use `native --native-filter EVCodeBlockLanguageTests`.
-Native runs also write `native-phases.json` with separate capability, build,
-packaging and execution durations and the artifact reuse/invalidation reason.
+macOS native runs write `native-phases.json` with separate capability, build,
+packaging and execution durations and the artifact reuse or invalidation reason.
+Windows native runs report lock wait, Rust build, Windows build, and test
+execution times. The native log includes the app's per-suite report path.
 
 Every stage records its relevant input-content digest, toolchain and environment,
 test selection, and resolved consistency baseline. Inputs are checked again at
@@ -174,6 +194,11 @@ regressions, including ones that share a signature with repaired cases. Use the
 quick probe while iterating on shared transaction code. Run the full probe once
 for final evidence only on large or risky refactors.
 
+The first run for a baseline revision and probe configuration builds a
+temporary checkout. Later runs reuse its saved results. On Windows, cleanup
+retries a locked build file briefly and reports any deferred cleanup in the
+manifest. The comparison uses the saved probe results.
+
 ## Memory and performance claims
 
 Establish allocation ownership before naming a cause. Measure the isolated
@@ -223,7 +248,7 @@ interruption so an abandoned build cannot silently keep holding a lock.
 ## Ownership
 
 Give each build, timing run and consistency run one owner. The validation,
-native-test, backend-fuzz and macOS build entry points share an OS-backed lock under
+native-test, backend-fuzz and macOS and Windows build entry points share an OS-backed lock under
 `target/validation/build.lock`. Child builds inherit the same ownership. Waiting
 reports the owner's PID and has a finite deadline; manifests record wait time.
 Do not delete a held lock file or launch raw Cargo/Swift commands around it.

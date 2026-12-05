@@ -41,14 +41,15 @@ def build_lock(timeout=60):
     path = ROOT / 'target/validation/build.lock'
     path.parent.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
-    with path.open('a+b') as lock:
+    # Windows locks the first byte. Keep owner metadata after that byte so
+    # waiters can read it even while the build is running.
+    owner_offset = 0 if os.name == 'posix' else 1
+    with path.open('a+b', buffering=0) as lock:
         if os.name == 'posix':
             import fcntl
             acquire = lambda: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         else:
             import msvcrt
-            if path.stat().st_size == 0:
-                lock.write(b' '); lock.flush()
             def acquire():
                 lock.seek(0)
                 msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
@@ -59,12 +60,17 @@ def build_lock(timeout=60):
                 break
             except (BlockingIOError, PermissionError):
                 if not announced:
-                    print(f'Waiting for build owner: {path.read_text(errors="replace").strip()}', flush=True)
+                    lock.seek(owner_offset)
+                    try:
+                        owner = lock.read().decode(errors='replace').strip()
+                    except OSError:
+                        owner = ''
+                    print(f'Waiting for build owner {owner or path}', flush=True)
                     announced = True
                 if time.monotonic() - started >= timeout:
                     raise RuntimeError(f'build lock unavailable after {timeout}s: {path}')
                 time.sleep(.1)
-        lock.seek(0); lock.truncate()
+        lock.truncate(owner_offset)
         lock.write(json.dumps({'pid': os.getpid(), 'started': time.time()}).encode()); lock.flush()
         old = os.environ.get(LOCK_ENV)
         if os.name == 'posix':
@@ -96,7 +102,10 @@ def input_files(stage, root=ROOT):
     prefixes = ['src/core/', '.cargo/', 'scripts/', 'assets/', 'data/']
     if stage != 'native': prefixes += ['tests/', 'examples/']
     exact = {'Cargo.toml', 'Cargo.lock', 'build.rs'}
-    if stage == 'native':
+    if stage == 'native' and sys.platform == 'win32':
+        prefixes += ['src/win/', 'include/', 'docs/licenses/']
+        exact.add('LICENSE.md')
+    elif stage == 'native':
         prefixes += ['src/mac/', 'include/', 'docs/licenses/']
         exact.update({'examples/check_c_abi.rs', 'Package.resolved', 'LICENSE.md'})
         exact.add('Package.swift')
@@ -123,7 +132,9 @@ def environment_identity(native=False):
              'VIEM_SHADOW_PROJECTION', 'VIEM_SHADOW_PROJECTION_LIMIT', 'CC', 'CFLAGS', 'SDKROOT',
              'DEVELOPER_DIR', 'MACOSX_DEPLOYMENT_TARGET', 'VIEM_RUST_PROFILE',
              'CLANG_MODULE_CACHE_PATH', 'SWIFTPM_MODULECACHE_OVERRIDE']
-    tools = ['rustc', 'cargo'] + (['swift', 'xcrun'] if native else [])
+    tools = ['rustc', 'cargo']
+    if native:
+        tools += ['dotnet'] if sys.platform == 'win32' else ['swift', 'xcrun']
     versions = {}
     for tool in tools:
         location = shutil.which(tool)

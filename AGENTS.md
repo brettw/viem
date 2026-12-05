@@ -58,7 +58,8 @@ automation within the host profile in [docs/vimscript.md](docs/vimscript.md).
 - Windows contributor builds accept compatible toolchains and library versions.
   Keep the distribution lock and license inventory separate from local restores.
 - Validate through `scripts/validate.py` as described in the
-  [development workflow](docs/development-workflow.md). Ordinary changes stop
+  [development workflow](docs/development-workflow.md). Use the ordered
+  `shared-editing` workflow for shared editing changes. Ordinary changes stop
   after focused tests, the quick consistency probe (for shared editing changes),
   the suites, and native tests when a frontend is affected. Run full
   consistency, backend fuzzing and memory measurements only for large or risky

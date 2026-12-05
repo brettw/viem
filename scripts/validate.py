@@ -9,6 +9,7 @@ exact artifacts it ran, under target/validation/<timestamp>/ by default.
     python3 scripts/validate.py check
     python3 scripts/validate.py focused --filter markdown_local_paragraph_edits::
     python3 scripts/validate.py consistency --baseline main
+    python3 scripts/validate.py shared-editing --filter line_ending_open_policy:: --with-native
     python3 scripts/validate.py suites consistency-full memory --baseline main
 
 Stages (run in the order given):
@@ -29,8 +30,9 @@ Stages (run in the order given):
   memory            The standard, supplemental and rich-paste allocation
                     runners with their checked-in limits. Only when asked,
                     or for changes with plausible memory impact.
-  native            The macOS native tests (scripts/test-mac.sh), after a
-                    preflight, with a stall watchdog.
+  native            Native tests for the current macOS or Windows host.
+  shared-editing    Focused tests, quick consistency against main, then the
+                    suites. Add --with-native if the frontend is affected.
 
 Baselines are built from a detached worktree of the requested revision in
 target/validation/baselines/<commit>/ with the current consistency harness.
@@ -57,7 +59,8 @@ from validation_support import build_lock, child_options, input_identity, enviro
 ROOT = Path(__file__).resolve().parent.parent
 HARNESS = ["examples/fuzz_consistency.rs", "examples/fuzz_consistency/corpus.rs"]
 BASELINES = ROOT / "target" / "validation" / "baselines"
-STAGES = ["check", "focused", "suites", "consistency", "consistency-full", "memory", "native", "contract", "tooling"]
+STAGES = ["check", "focused", "suites", "consistency", "consistency-full", "memory",
+          "native", "contract", "tooling", "shared-editing"]
 
 
 class StageFailure(Exception):
@@ -142,11 +145,15 @@ class Run:
                             process.wait()
                         break
             except BaseException:
-                try: os.killpg(process.pid, signal.SIGTERM)
-                except ProcessLookupError: pass
-                try: process.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    os.killpg(process.pid, signal.SIGKILL); process.wait()
+                if sys.platform == "win32":
+                    subprocess.run(["taskkill.exe", "/PID", str(process.pid), "/T", "/F"], capture_output=True)
+                    process.wait(timeout=5)
+                else:
+                    try: os.killpg(process.pid, signal.SIGTERM)
+                    except ProcessLookupError: pass
+                    try: process.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        os.killpg(process.pid, signal.SIGKILL); process.wait()
                 reader.join(timeout=5)
                 record.update(seconds=round(time.monotonic() - started, 3),
                               exit=process.returncode, interrupted=True,
@@ -237,6 +244,26 @@ def stage_suites(run, args):
     run.command("suites", "integration", ["cargo", "test", "--test", "all"])
 
 
+def remove_baseline_directory(path):
+    # A Windows scanner can briefly hold the newly built executable open.
+    if path.resolve() != BASELINES.resolve() / path.parent.name / path.name:
+        raise RuntimeError(f"baseline cleanup path escapes its directory: {path}")
+    waits = (0, .1, .3, .6) if sys.platform == "win32" else (0,)
+    for wait in waits:
+        if wait:
+            time.sleep(wait)
+        try:
+            shutil.rmtree(path)
+            return
+        except FileNotFoundError:
+            if not path.exists():
+                return
+            raise
+        except PermissionError:
+            if wait == waits[-1]:
+                raise
+
+
 def remove_baseline_builds():
     """Remove every baseline worktree and its build output, keeping cached probe results.
 
@@ -248,9 +275,9 @@ def remove_baseline_builds():
         subprocess.run(["git", "worktree", "remove", "--force", "--force", str(tree)], cwd=ROOT,
                        capture_output=True)
         if tree.exists():
-            shutil.rmtree(tree)
+            remove_baseline_directory(tree)
     for target in BASELINES.glob("*/target"):
-        shutil.rmtree(target)
+        remove_baseline_directory(target)
     git("worktree", "prune")
 
 
@@ -305,10 +332,16 @@ def stage_consistency(run, args, full):
                                        "consistency harness (for example it predates an API the harness "
                                        "uses); choose a newer baseline") from failure
                 if baseline_dir.exists():
-                    shutil.rmtree(baseline_dir)
+                    remove_baseline_directory(baseline_dir)
                 run.command(stage, "baseline-probe", [executable, *probe, "--out", str(baseline_dir)], cwd=tree)
             finally:
-                remove_baseline_builds()
+                try:
+                    remove_baseline_builds()
+                except (OSError, subprocess.CalledProcessError) as error:
+                    warning = f"Baseline cleanup deferred: {error}"
+                    run.manifest.setdefault("warnings", []).append(warning)
+                    run.save()
+                    print(warning, file=sys.stderr, flush=True)
         run.manifest["baseline"] = {"revision": args.baseline, "commit": commit, "results": str(baseline_dir)}
         run.save()
     out = run.out / stage
@@ -317,10 +350,12 @@ def stage_consistency(run, args, full):
         argv += ["--baseline", str(baseline_dir)]
     code, _ = run.command(stage, "probe", argv, allow_failure=True)
     if baseline_dir:
-        run.command(stage, "compare", [candidate, "compare", str(baseline_dir), str(out)], allow_failure=True)
+        comparison, _ = run.command(stage, "compare", [candidate, "compare", str(baseline_dir), str(out)], allow_failure=True)
         if code != 0:
             raise StageFailure(f"{stage}: newly failing cases; replayable traces are in {out}/*-new.jsonl "
                                f"(replay with `{candidate} replay FILE`)")
+        if comparison != 0:
+            raise StageFailure(f"{stage}: comparing results failed; see {run.out / f'{stage}-compare.log'}")
     elif code != 0:
         raise StageFailure(f"{stage}: probe failed")
 
@@ -340,6 +375,21 @@ def stage_memory(run, args):
 
 
 def stage_native(run, args):
+    if sys.platform == "win32":
+        # validate.py owns the lock for the whole pipeline. The script also
+        # takes that lock when invoked directly.
+        argv = ["powershell.exe", "-NoProfile", "-NonInteractive", "-File",
+                "scripts/test-win.ps1", "-ValidationOwner", str(os.getpid())]
+        if args.native_filter:
+            argv += ["-Suite", ",".join(args.native_filter)]
+        code, log = run.command("native", "test-win", argv, allow_failure=True)
+        for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
+            if line.startswith(("Build lock ", "Rust build took ", "Windows frontend and launcher build took ",
+                                "Windows test execution took ")):
+                print(line, flush=True)
+        if code != 0:
+            raise StageFailure(f"native/test-win failed; see {log}")
+        return
     argv = ["scripts/test-mac.sh", "--report", str(run.out / "native-phases.json")]
     for value in args.native_filter: argv += ["--filter", value]
     if args.no_native_package: argv += ["--no-package"]
@@ -385,7 +435,8 @@ def main_locked(lock):
                         help="which test binaries `focused` runs (default: integration tests only)")
     parser.add_argument("--tooling-pattern", default="test_*.py", help="Python tooling test selection")
     parser.add_argument("--contract", default="front-matter", help="feature-contract matrix to run")
-    parser.add_argument("--native-filter", action="append", default=[], help="native test filter, recorded in evidence")
+    parser.add_argument("--native-filter", action="append", default=[], help="macOS test filter or Windows suite name")
+    parser.add_argument("--with-native", action="store_true", help="append native tests to shared-editing")
     parser.add_argument("--no-native-package", action="store_true", help="native tests do not need a packaged app")
     parser.add_argument("--reuse-from", type=Path, help="reuse successful evidence with identical inputs, options and environment")
     parser.add_argument("--baseline", help="git revision to compare consistency results with")
@@ -398,9 +449,21 @@ def main_locked(lock):
     parser.add_argument("--keep-going", action="store_true", help="continue after a failed stage")
     parser.add_argument("--out", type=Path, help="results directory")
     args = parser.parse_args()
+    if "shared-editing" in args.stages:
+        if args.stages != ["shared-editing"] or args.keep_going:
+            parser.error("shared-editing runs by itself and stops on the first failure")
+        if not args.filter:
+            parser.error("shared-editing requires a focused --filter")
+        args.stages = ["focused", "consistency", "suites"]
+        if args.with_native:
+            args.stages.append("native")
+        args.baseline = args.baseline or "main"
+    elif args.with_native:
+        parser.error("--with-native requires shared-editing")
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     run = Run(args.out or ROOT / "target" / "validation" / stamp, args.keep_going)
     run.manifest["lock"] = lock
+    print(f"Build lock acquired in {lock['seconds']:.3f}s", flush=True)
     previous = json.loads(args.reuse_from.read_text()) if args.reuse_from else {}
     print(f"results: {run.out}", flush=True)
     failures = []

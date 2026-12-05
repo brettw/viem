@@ -1,4 +1,9 @@
 {
+  "preview-line-endings": {
+    "opening a literal carriage return row": "line_ending_open_policy::mixed_ending_preview_keeps_a_literal_carriage_return_on_its_own_line",
+    "exposing a literal carriage return with a deletion": "line_ending_open_policy::deleting_text_beside_a_literal_cr_preserves_the_folded_space",
+    "editing the carriage return row": "line_ending_open_policy::editing_the_carriage_return_row_preserves_neighboring_paragraphs"
+  },
   "preview-reflow": {
     "visual selection and source locality": "markdown_reflow::motions_doubled_forms_and_counts_select_preview_rows_not_the_source_line",
     "literal versus formatted owners": "markdown_reflow::mixed_selection_formats_prose_without_altering_fixed_blocks_or_blank_paragraphs",

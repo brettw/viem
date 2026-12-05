@@ -133,6 +133,42 @@ class ValidationTests(unittest.TestCase):
                 with support.build_lock(): raise ValueError('intentional')
             with support.build_lock(): pass
 
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows byte-range locking')
+    def test_powershell_and_validator_share_a_build_lock(self):
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(support, 'ROOT', Path(directory)):
+            helper = str(SCRIPTS / 'windows-build-lock.ps1').replace("'", "''")
+            path = str(Path(directory) / 'target/validation/build.lock').replace("'", "''")
+            prefix = (f"$ErrorActionPreference = 'Stop'; . '{helper}'; "
+                      f"$viemBuildLockPath = '{path}'; ")
+            command = ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command']
+            with support.build_lock():
+                delegated = subprocess.run([*command, prefix + f'Enter-ViemBuildLock {os.getpid()}'],
+                                           capture_output=True, text=True, timeout=10)
+                self.assertEqual(delegated.returncode, 0, delegated.stderr)
+                with self.assertRaisesRegex(RuntimeError, 'build lock unavailable'):
+                    with support.build_lock(timeout=.1): pass
+
+            stale = subprocess.run([*command, prefix + f'Enter-ViemBuildLock {os.getpid()}'],
+                                   capture_output=True, text=True, timeout=10)
+            self.assertNotEqual(stale.returncode, 0)
+            worker = subprocess.Popen([*command, prefix +
+                '$lock = Enter-ViemBuildLock; try { [Console]::ReadLine() | Out-Null } finally { $lock.Dispose() }'],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            with worker:
+                try:
+                    self.assertIn('Build lock acquired', worker.stdout.readline())
+                    with self.assertRaisesRegex(RuntimeError, 'build lock unavailable'):
+                        with support.build_lock(timeout=.1): pass
+                finally:
+                    try:
+                        worker.communicate(input='\n', timeout=10)
+                    except subprocess.TimeoutExpired:
+                        worker.kill()
+                        worker.communicate()
+                        raise
+            self.assertEqual(worker.returncode, 0)
+            with support.build_lock(): pass
+
     def test_preflight_socket_failure_prevents_native_build(self):
         with mock.patch.object(support.sys, 'platform', 'darwin'), \
              mock.patch.object(support.shutil, 'which', return_value='/tool'), \
@@ -230,6 +266,56 @@ class ValidationTests(unittest.TestCase):
                 self.assertFalse((baselines / commit / 'target').exists())
                 self.assertTrue((results / 'manifest.json').exists())
                 self.assertEqual(len(validate.git('worktree', 'list', '--porcelain').split('\n\n')), 1)
+
+    def test_consistency_compares_after_baseline_cleanup_is_deferred(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            run = mock.Mock(out=root, manifest={})
+            run.command.return_value = (0, None)
+            args = mock.Mock(baseline='main', probes='insert', positions=None,
+                             seed_filter=None, op_filter=None, fmt=None)
+            with mock.patch.object(validate, 'BASELINES', root), \
+                 mock.patch.object(validate, 'git', return_value='commit'), \
+                 mock.patch.object(validate, 'baseline_worktree', return_value=root), \
+                 mock.patch.object(validate, 'cargo_artifact', return_value='probe.exe'), \
+                 mock.patch.object(validate, 'remove_baseline_builds', side_effect=PermissionError('busy')):
+                validate.stage_consistency(run, args, False)
+            self.assertEqual([call.args[1] for call in run.command.call_args_list],
+                             ['baseline-probe', 'probe', 'compare'])
+            self.assertIn('busy', run.manifest['warnings'][0])
+
+    def test_baseline_cleanup_retries_a_locked_windows_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            target = root / 'commit' / 'target'
+            with mock.patch.object(validate, 'BASELINES', root), \
+                 mock.patch.object(validate.sys, 'platform', 'win32'), \
+                 mock.patch.object(validate.time, 'sleep') as sleep, \
+                 mock.patch.object(validate.shutil, 'rmtree', side_effect=[PermissionError('busy'), None]) as remove:
+                validate.remove_baseline_directory(target)
+            self.assertEqual(remove.call_args_list, [mock.call(target), mock.call(target)])
+            sleep.assert_called_once()
+
+    def test_shared_editing_runs_native_last_and_stops_on_regression(self):
+        for regression in (False, True):
+            with self.subTest(regression=regression), tempfile.TemporaryDirectory() as directory, \
+                 mock.patch.object(validate, 'source_identity', return_value={}), \
+                 mock.patch.object(validate, 'environment_identity', return_value={}), \
+                 mock.patch.object(validate, 'evidence_key', return_value={'inputs': 'source'}), \
+                 mock.patch.object(validate, 'input_identity', return_value='source'), \
+                 mock.patch.object(validate, 'stage_focused'), \
+                 mock.patch.object(validate, 'stage_consistency') as consistency, \
+                 mock.patch.object(validate, 'stage_suites'), \
+                 mock.patch.object(validate, 'stage_native'), \
+                 mock.patch.object(sys, 'argv', ['validate.py', 'shared-editing', '--filter', 'test::',
+                                                 '--with-native', '--out', directory]):
+                if regression:
+                    consistency.side_effect = validate.StageFailure('regression')
+                self.assertEqual(validate.main_locked({'seconds': 0}), int(regression))
+                self.assertEqual(consistency.call_args.args[1].baseline, 'main')
+                manifest = json.loads((Path(directory) / 'manifest.json').read_text())
+                expected = ['focused', 'consistency'] if regression else ['focused', 'consistency', 'suites', 'native']
+                self.assertEqual([entry['stage'] for entry in manifest['summary']], expected)
 
     @unittest.skipUnless(os.name == 'posix', 'process-group interruption is POSIX-specific')
     def test_interruption_stops_descendants_and_records_elapsed_command(self):

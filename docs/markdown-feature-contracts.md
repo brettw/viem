@@ -11,6 +11,7 @@ operation. Finish this integration review before calling the candidate frozen.
 | Literal versus formatted body | Punctuation, comments, nested Markdown lookalikes | Text and semantic styles, not text alone |
 | Empty and complete owners | Insert into empty body; delete the complete owner | Usable caret, retained surrounding source, exact undo |
 | Syntax activated by another edit | Introduce or expose a delimiter elsewhere | Reopened appearance; retained rules/containers |
+| Preview boundary changes | Open with the boundary present, create it with an edit, and remove it with an edit | Reopened text and exact undo |
 | Source transfer | Move/copy an owner to the document start | Source identity and semantic structure |
 | Clipboard | Whole, partial and cross-owner selections | Destination representation; donor unchanged |
 | Encoding | One BOM case first, then UTF-8/UTF-16/Latin-1 and endings as applicable | Exact bytes, typed U+FEFF distinct from BOM |
@@ -24,6 +25,11 @@ representative tests selected by `scripts/fixtures/markdown-contracts.json`.
 Add a feature matrix there when useful, selecting existing tests where possible.
 The contract stage complements the focused suites; it does not replace required
 consistency, full-suite, or native checks.
+
+For a change to paragraph or row boundaries, start with the smallest source
+that exercises all three cases. The `preview-line-endings` contract covers
+opening a mixed-ending document with a literal CR row, exposing a lone CR by
+deleting its preceding text, and editing the lone CR itself.
 
 ## Comment authoring
 

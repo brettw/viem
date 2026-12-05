@@ -1,10 +1,13 @@
-param([switch]$NoBuild, [string[]]$Suite, [switch]$PointerInput, [switch]$Optimized, [switch]$NativeAot, [string]$ProfileDocument, [ValidateSet('drag', 'resize', 'page', 'scroll', 'thumb', 'roundtrip', 'preview', 'typing')][string]$ProfileScenario = 'drag', [string]$ProfileBase, [switch]$DisablePrelayout, [ValidateRange(1, 1000)][int]$ProfileIntervalMs = 16, [ValidateRange(-1, 30000)][int]$ProfileSettleMs = -1, [string]$ConfigFile, [string]$Executable, [ValidateRange(1, 1800)][int]$TimeoutSeconds = 600)
+param([switch]$NoBuild, [string[]]$Suite, [switch]$PointerInput, [switch]$Optimized, [switch]$NativeAot, [string]$ProfileDocument, [ValidateSet('drag', 'resize', 'page', 'scroll', 'thumb', 'roundtrip', 'preview', 'typing')][string]$ProfileScenario = 'drag', [string]$ProfileBase, [switch]$DisablePrelayout, [ValidateRange(1, 1000)][int]$ProfileIntervalMs = 16, [ValidateRange(-1, 30000)][int]$ProfileSettleMs = -1, [string]$ConfigFile, [string]$Executable, [ValidateRange(1, 1800)][int]$TimeoutSeconds = 600,
+    [Parameter(DontShow)][int]$ValidationOwner)
 $ErrorActionPreference = 'Stop'
 if ($ProfileBase -and (!$ProfileDocument -or $ProfileScenario -notin @('typing', 'scroll', 'thumb', 'page', 'roundtrip'))) { throw '-ProfileBase requires -ProfileDocument and a typing, scroll, thumb, page, or roundtrip scenario.' }
 $projectRoot = Split-Path -Parent $PSScriptRoot
+. "$PSScriptRoot/windows-build-lock.ps1"
 $testOutput = Join-Path $projectRoot $(if ($NativeAot) { 'target/windows-native-tests' } elseif ($Optimized) { 'target/windows-profile' } else { 'target/windows-tests' })
 Push-Location $projectRoot
 try {
+    $buildLock = Enter-ViemBuildLock $ValidationOwner
     & python src/win/tools/generate_bindings.py --check
     if ($LASTEXITCODE -ne 0) { throw 'Generated ABI declarations differ from the C header.' }
     if (!$NoBuild) {
@@ -12,7 +15,9 @@ try {
         # Like macOS native tests, ordinary runs link the opt-level 1
         # native-test core; -Optimized and -NativeAot use shipping optimization.
         $rustProfile = if ($Optimized -or $NativeAot) { 'release' } else { 'native-test' }
+        $timer = [System.Diagnostics.Stopwatch]::StartNew()
         & cargo build --locked --profile $rustProfile
+        Write-Host ('Rust build took {0:F1}s' -f $timer.Elapsed.TotalSeconds)
         if ($LASTEXITCODE -ne 0) { throw "Rust $rustProfile build failed." }
         $testBuild = @('build', 'src/win/Viem.Windows.csproj', '-c', 'Debug', '--nologo', '-p:Optimize=true', "-p:RustProfile=$rustProfile")
         if ($NativeAot) {
@@ -21,11 +26,13 @@ try {
                 "-p:BaseIntermediateOutputPath=$projectRoot/target/windows-native-tests-obj/",
                 "-p:BaseOutputPath=$projectRoot/target/windows-native-tests-build/")
         } else { $testBuild += "-p:OutDir=$testOutput/" }
+        $timer.Restart()
         & dotnet @testBuild
         if ($LASTEXITCODE -ne 0) { throw 'Windows test build failed.' }
         & dotnet publish src/win/Blocking/BlockingViem.csproj -c Debug --nologo --output $testOutput
+        Write-Host ('Windows frontend and launcher build took {0:F1}s' -f $timer.Elapsed.TotalSeconds)
         if ($LASTEXITCODE -ne 0) { throw 'Blocking launcher test build failed.' }
-    }
+    } else { Write-Host 'Reusing the Windows test build' }
     $testRoot = Join-Path $projectRoot 'target/windows-validation'
     New-Item -ItemType Directory -Path $testRoot -Force | Out-Null
     $reportPath = Join-Path $testRoot ('result-' + [Guid]::NewGuid().ToString('N') + '.json')
@@ -65,6 +72,7 @@ try {
             }
             throw "Windows integration tests timed out after $TimeoutSeconds seconds.$progressDetails Report: $reportPath"
         }
+        Write-Host ('Windows test execution took {0:F1}s' -f $testTimer.Elapsed.TotalSeconds)
         if (!(Test-Path -LiteralPath $reportPath)) { throw "Windows app exited $($process.ExitCode) before writing a test report." }
         $report = Get-Content -LiteralPath $reportPath -Raw | ConvertFrom-Json
         if ($report.stages) {
@@ -86,4 +94,4 @@ try {
     }
     finally { $env:VIEM_CONFIG_DIR = $oldProfile; $env:VIEM_PERF_DOCUMENT = $oldPerformanceDocument; $env:VIEM_PERF_SCENARIO = $oldPerformanceScenario; $env:VIEM_PERF_BASE = $oldPerformanceBase; $env:VIEM_TEST_POINTER_INPUT = $oldPointerInput; $env:VIEM_TEST_DISABLE_PRELAYOUT = $oldPrelayout; $env:VIEM_PERF_INTERVAL_MS = $oldInterval; $env:VIEM_PERF_SETTLE_MS = $oldSettle; $env:VIEM_TEST_SUITES = $oldSuites }
 }
-finally { Pop-Location }
+finally { if ($buildLock) { $buildLock.Dispose() }; Pop-Location }
