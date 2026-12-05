@@ -1,32 +1,26 @@
-# Viem: A more native gvim implementation
+# Viem
 
-The goal is to have an editor that is a cimbination of gvim and Microsoft Word. The editing model is based on gvim with modes and ex commands. But it supports richer layout including proportional fonts, different font sizes, etc. These are exposed in a “style” system more like a traditional word processor.
+Viem is a modern reimplementation of vi for Mac and Windows. You can think of it like gvim or neovim with these additions:
 
-The name is “vi” + “em” (like an em dash or em space, indicating the proportional font support).
+  * A modern native graphical frontend for Mac and Windows with support for proportional fonts, OpenType features, and multiple-master fonts.
+  * An interactive “WYSIWYG” Markdown preview mode to view and edit formatted Markdown files.
+  * An interactive “diff” mode to interactively view and edit side-by-side diffs.
 
-### Flexible text handling
+  The name is derived from “vi” + “em” (like an em dash or em space, indicating the proportional font support).
 
-With an emphasis more on traditional text editing, it can automatically wrap long lines in the viewport separately from the physical newlines in the file. A line can either by a “physical” line as by counting newlines in the source file (default for code), or a “visual” line as counting line in the current view (default for text views). This controls the line display in the status and line\-based commands like `dd`. You can toggle this by clicking on the line number display.
+#### Why?
 
-It has several presentation modes.
+I wanted more control over fonts and wanted to experiment with viewing and editing code in proportional fonts. With agentic coding, I find that I don’t spend much time coding, but I do spend a lot of time viewing and writing Markdown files that are either output or input from the agent, and reviewing and tweaking the resulting diffs.
 
-- Text (for plain text files)
-- Code (for source code)
-- Markdown Preview (formatted Markdown)
+# Modern graphical frontends
 
-The Format menu selects Plain text, Markdown Preview, or Code and offers Word
-wrap. Selecting Code retains the language choice. File > Code
-language > Auto shows the detected language and falls back to Plain text when
-none is detected. On Markdown files, Auto shows literal source with Markdown
-syntax highlighting. Mode changes preserve the file's bytes.
+Viem is written with a cross-platform core written in Rust, and graphical frontends written in Swift/AppKit for Mac (avoiding SwiftUI for performance) and C#/WinUI 3 for Windows.
 
-### Code editing
 
-Viem uses treesitter for the most popular languages for dynamic syntax highlighting. This happens on demand asynchronously to remain responsive, with the disadvantage being that you can get flashes of unstyled content when scrolling quickly. It falls back to vim syntax definitions for other formats.
 
-Code mode supports optional word wrapping for long lines which are indented by one extra tab stop from the first one.
+#### Rich font support
 
-In code mode, leading spaces are always treated as 1en wide. This allows the use of proportional fonts while maintaining reasonable indenting.
+Viem supports Themes which are sets of colors and styling information. Via the interactive Style editor, you can define any 
 
 ### Markdown Preview
 
