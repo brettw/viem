@@ -40,7 +40,7 @@ Line after
 
 Viem supports side-by-side diffs. You can diff your current editing against the saved version on disk, or pick a git reference (staged, unstaged, any commit or any named branch).
 
-
+![Diff mode](<docs/images/diff.png>)
 
 Starting Viem in diff mode with no source file:
 
