@@ -834,6 +834,13 @@ impl EditSessionProgram {
     }
 }
 
+/// Code context an Insert Enter starts from.
+#[derive(Clone, Copy, Debug)]
+struct CodeEnterContext {
+    in_code: bool,
+    indented_start: Option<usize>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct InsertSession {
     placement: InsertPlacement,
@@ -864,6 +871,10 @@ struct InsertSession {
     /// journal explicitly rather than trying to reconstruct overwritten text
     /// from the current document.
     replace_journal: Vec<ReplaceJournalEntry>,
+    /// Formatted start of an indented code block that an Enter in this
+    /// session rewrote as a supporting fence for its new blank last row.
+    /// Leaving Insert restores the indented spelling when it can.
+    indented_code_fence: Option<usize>,
 }
 
 impl InsertSession {
@@ -9807,6 +9818,7 @@ impl CommandInterpreter {
                         repeat_operator: None,
                         repeat_visual_operator: None,
                         replace_journal: Vec::new(),
+                        indented_code_fence: None,
                     });
                     self.capture_generated_indent(document, retained_indent);
                     output.mode_changed = true;
@@ -10902,6 +10914,117 @@ impl CommandInterpreter {
         Ok(output)
     }
 
+    fn code_enter_context(&self, document: &Document) -> CodeEnterContext {
+        let in_code = document.preview_code_language(self.cursor).is_some();
+        CodeEnterContext {
+            in_code,
+            indented_start: in_code.then(|| document.preview_code_block_kind(self.cursor)).flatten()
+                .and_then(|(start, fenced)| (!fenced).then_some(start)),
+        }
+    }
+
+    /// An Enter that leaves a Preview code block may write a placeholder to
+    /// keep the new paragraph in its quote or list; the first typed text
+    /// replaces it. One that adds a blank last row to indented code fences
+    /// the block, which leaving Insert undoes when it can.
+    fn after_code_enter(&mut self, document: &mut Document, before: CodeEnterContext,
+        result: &Result<CommandOutput, DocumentError>) {
+        if result.is_err() {
+            return;
+        }
+        if before.in_code && document.preview_code_language(self.cursor).is_none() {
+            document.note_generated_placeholder(self.cursor);
+        }
+        if let Some(start) = before.indented_start
+            .filter(|start| document.preview_code_block_kind(self.cursor) == Some((*start, true)))
+        {
+            if let Some(session) = self.insert_session.as_mut() {
+                session.indented_code_fence = Some(start);
+            }
+        }
+    }
+
+    /// Return a supporting fence from this Insert to indented code. It must
+    /// still own the caret and start where the indented block did.
+    fn restore_indented_code_fence(&mut self, document: &mut Document) -> Result<bool, DocumentError> {
+        let Some(start) = self.insert_session.as_ref().and_then(|session| session.indented_code_fence) else {
+            return Ok(false);
+        };
+        if document.preview_code_block_kind(self.cursor) != Some((start, true)) {
+            return Ok(false);
+        }
+        let Some(prepared) = document.prepare_indented_code_restoration(start).map_err(command_document_error)? else {
+            return Ok(false);
+        };
+        document.commit_model_transaction(prepared).map_err(command_document_error)?;
+        Ok(true)
+    }
+
+    fn edit_mode_enter(&mut self, document: &mut Document) -> Result<CommandOutput, DocumentError> {
+        self.invalidate_replace_restoration();
+        if self.mode == Mode::Insert {
+            if let Some(edit) = if document.format().is_code() { None } else { document.list_enter_edit(self.cursor)? } {
+                if document.format().is_markdown() {
+                    // A quoted code block continues its container here;
+                    // autoindent follows once the new line exists.
+                    let code_indent = self.literal_indentation_at(document, self.cursor..self.cursor)
+                        .then(|| self.continuation_indent(document, self.cursor, false, false));
+                    if code_indent.is_some() {
+                        self.cleanup_generated_indent(document)?;
+                    }
+                    let floor = self.insert_session.as_ref().map(|session| session.unit_floor);
+                    let restore_split = document.format() == Format::Markdown
+                        && document.projection().blocks_for_region(&(self.cursor..self.cursor)).iter()
+                            .any(|block| block.quote_depth == 0
+                                && !matches!(block.kind, crate::document::BlockKind::ListItem { .. }));
+                    let (cursor, floor, record) = continue_list_with_cursor(document, self.cursor, floor, restore_split)?;
+                    self.cursor = cursor;
+                    if let (Some(session), Some(floor)) = (self.insert_session.as_mut(), floor) {
+                        session.unit_floor = floor;
+                        if let Some(record) = record {
+                            session.replace_journal.push(ReplaceJournalEntry {
+                                autoindent: false, start: record.before_cursor, inserted: record.inserted.clone(),
+                                original: record.original.clone(), source_record: Some(record),
+                            });
+                        }
+                    }
+                    if let Some(prefix) = code_indent {
+                        self.insert_code_enter_indent(document, prefix)?;
+                    }
+                } else if edit.range.is_empty() {
+                    let value = RegisterValue::characterwise(&edit.replacement);
+                    let payload = FormattedTextPayload::new(
+                        &document.hard_line_snapshot(),
+                        &edit.replacement,
+                        value.hard_break_offsets().to_vec(),
+                    )
+                    .expect("list Enter carries one explicit semantic break");
+                    document.insert_formatted_payload(self.cursor, payload)?;
+                } else {
+                    document.replace(edit.range.clone(), &edit.replacement)?;
+                }
+                if !document.format().is_markdown() {
+                    self.cursor = edit.range.start + edit.replacement.len();
+                }
+                if let Some(session) = self.insert_session.as_mut() {
+                    session.record_inserted(
+                        &RegisterValue::characterwise(&edit.replacement),
+                        Some(EditSessionStep::ListEnter),
+                    );
+                }
+                Ok(CommandOutput {
+                    document_changed: true,
+                    cursor_moved: true,
+                    ..CommandOutput::complete()
+                })
+            } else {
+                self.insert_indented_break(document)
+            }
+        } else {
+            self.insert_indented_break(document)
+        }
+    }
+
     fn handle_edit_mode_key(
         &mut self,
         document: &mut Document,
@@ -10994,75 +11117,22 @@ impl CommandInterpreter {
         }
         if key != Key::Backspace {
             if let Some(request) = self.paragraph_key_request(document, key)? {
-                return self.apply_paragraph_key(document, key, request);
+                let before = (key == Key::Enter).then(|| self.code_enter_context(document));
+                let result = self.apply_paragraph_key(document, key, request);
+                if let Some(before) = before {
+                    self.after_code_enter(document, before, &result);
+                }
+                return result;
             }
         }
         match key {
             Key::Backspace => self.edit_mode_backspace(document),
             Key::Delete => self.edit_mode_delete(document),
             Key::Enter => {
-                self.invalidate_replace_restoration();
-                if self.mode == Mode::Insert {
-                    if let Some(edit) = if document.format().is_code() { None } else { document.list_enter_edit(self.cursor)? } {
-                        if document.format().is_markdown() {
-                            // A quoted code block continues its container here;
-                            // autoindent follows once the new line exists.
-                            let code_indent = self.literal_indentation_at(document, self.cursor..self.cursor)
-                                .then(|| self.continuation_indent(document, self.cursor, false, false));
-                            if code_indent.is_some() {
-                                self.cleanup_generated_indent(document)?;
-                            }
-                            let floor = self.insert_session.as_ref().map(|session| session.unit_floor);
-                            let restore_split = document.format() == Format::Markdown
-                                && document.projection().blocks_for_region(&(self.cursor..self.cursor)).iter()
-                                    .any(|block| block.quote_depth == 0
-                                        && !matches!(block.kind, crate::document::BlockKind::ListItem { .. }));
-                            let (cursor, floor, record) = continue_list_with_cursor(document, self.cursor, floor, restore_split)?;
-                            self.cursor = cursor;
-                            if let (Some(session), Some(floor)) = (self.insert_session.as_mut(), floor) {
-                                session.unit_floor = floor;
-                                if let Some(record) = record {
-                                    session.replace_journal.push(ReplaceJournalEntry {
-                                        autoindent: false, start: record.before_cursor, inserted: record.inserted.clone(),
-                                        original: record.original.clone(), source_record: Some(record),
-                                    });
-                                }
-                            }
-                            if let Some(prefix) = code_indent {
-                                self.insert_code_enter_indent(document, prefix)?;
-                            }
-                        } else if edit.range.is_empty() {
-                            let value = RegisterValue::characterwise(&edit.replacement);
-                            let payload = FormattedTextPayload::new(
-                                &document.hard_line_snapshot(),
-                                &edit.replacement,
-                                value.hard_break_offsets().to_vec(),
-                            )
-                            .expect("list Enter carries one explicit semantic break");
-                            document.insert_formatted_payload(self.cursor, payload)?;
-                        } else {
-                            document.replace(edit.range.clone(), &edit.replacement)?;
-                        }
-                        if !document.format().is_markdown() {
-                            self.cursor = edit.range.start + edit.replacement.len();
-                        }
-                        if let Some(session) = self.insert_session.as_mut() {
-                            session.record_inserted(
-                                &RegisterValue::characterwise(&edit.replacement),
-                                Some(EditSessionStep::ListEnter),
-                            );
-                        }
-                        Ok(CommandOutput {
-                            document_changed: true,
-                            cursor_moved: true,
-                            ..CommandOutput::complete()
-                        })
-                    } else {
-                        self.insert_indented_break(document)
-                    }
-                } else {
-                    self.insert_indented_break(document)
-                }
+                let before = self.code_enter_context(document);
+                let result = self.edit_mode_enter(document);
+                self.after_code_enter(document, before, &result);
+                result
             }
             Key::Tab | Key::BackTab => self.insert_tab(document),
             Key::Ctrl('t' | 'T') => self.insert_shift(document, false),
@@ -12136,6 +12206,7 @@ impl CommandInterpreter {
             repeat_operator: None,
             repeat_visual_operator: None,
             replace_journal: Vec::new(),
+            indented_code_fence: None,
         });
     }
 
@@ -12284,7 +12355,12 @@ impl CommandInterpreter {
                         }
                         EditSessionStep::IndentedEnter => {
                             if self.pending_source_destination(document)?.is_some() { self.insert_hidden_source_break(document)? }
-                            else { self.insert_indented_break(document)? }
+                            else {
+                                let before = self.code_enter_context(document);
+                                let result = self.insert_indented_break(document);
+                                self.after_code_enter(document, before, &result);
+                                result?
+                            }
                         }
                         EditSessionStep::Tab => self.insert_tab(document)?,
                         EditSessionStep::ShiftIndent { outdent } => self.insert_shift(document, *outdent)?,
@@ -12337,6 +12413,7 @@ impl CommandInterpreter {
             expansion_changed |= output.document_changed;
             expansion_changed |= self.cleanup_generated_indent(document)?;
         }
+        expansion_changed |= self.restore_indented_code_fence(document)?;
         self.retire_typing_context();
         if let Some(range) = self.affected_change_marks(document) {
             self.set_affected_change_marks(document, range.start, range.end);
@@ -12412,6 +12489,8 @@ impl CommandInterpreter {
             });
         let origin_end = line_end(&document.hard_line_snapshot(), self.cursor);
         let mut prefix = self.continuation_indent(document, origin_end, true, above);
+        let indented_code = document.preview_code_block_kind(self.cursor)
+            .and_then(|(start, fenced)| (!fenced).then_some(start));
         document.begin_edit_group();
         if self.line_mode == LineMode::PhysicalSource && !document.format().is_literal() {
             self.open_physical_line(document, above)?;
@@ -12455,6 +12534,8 @@ impl CommandInterpreter {
             repeat_operator: None,
             repeat_visual_operator: None,
             replace_journal: Vec::new(),
+            indented_code_fence: indented_code
+                .filter(|start| document.preview_code_block_kind(self.cursor) == Some((*start, true))),
         });
         Ok(CommandOutput {
             document_changed: true,

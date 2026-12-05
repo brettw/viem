@@ -1088,6 +1088,7 @@ impl CommandInterpreter {
             .flatten();
         let mut physical_change_at = None;
         let mut retained_indent = String::new();
+        let mut container_prefix = String::new();
         let mut output = if let Some(mut source) = extent.source {
             let source_len = document.source_byte_len();
             let payload = document.physical_source_payload(source.clone())?;
@@ -1119,15 +1120,32 @@ impl CommandInterpreter {
             };
             let replacement = match operator {
                 Operator::Delete | Operator::Change => {
+                    let first = normalized.split('\n').next().unwrap_or_default();
+                    if operator == Operator::Change && extent.whole && document.format().is_markdown() {
+                        // Preview changes the line's visible content; its quote and
+                        // list markup stay, so the new text keeps its containers.
+                        container_prefix = first[..document.markdown_container_prefix_len(first)].to_owned();
+                        if document.preview_code_lines(&extent.text)?.is_some() {
+                            let lines = document.hard_line_snapshot();
+                            let line = lines.line_at_offset(extent.text.start)
+                                .map_err(|_| DocumentError::AmbiguousProjection)?.content_range();
+                            let code = lines.slice_utf8(line).map_err(DocumentError::FormattedTextStorage)?;
+                            // A code line's own indentation is content, not container.
+                            if let Some(container) = first.strip_suffix(code.as_str()) {
+                                container_prefix = container.to_owned();
+                            }
+                        }
+                    }
+                    let content = &first[container_prefix.len()..];
                     if operator == Operator::Change && extent.whole && self.literal_indentation_at(document, extent.text.clone())
                         && self.indentation_options().autoindent {
-                        retained_indent = normalized[..crate::document::leading_whitespace_len(&normalized)].to_owned();
+                        retained_indent = content[..crate::document::leading_whitespace_len(content)].to_owned();
                     }
                     if operator == Operator::Change && extent.whole
                         && (source.end < source_len || payload.break_offsets().last().is_some_and(|offset| offset + 1 == normalized.len())) {
-                        format!("{retained_indent}\n")
+                        format!("{container_prefix}{retained_indent}\n")
                     } else {
-                        retained_indent.clone()
+                        format!("{container_prefix}{retained_indent}")
                     }
                 }
                 Operator::Lowercase | Operator::Uppercase | Operator::ToggleCase | Operator::Rot13 => String::new(),
@@ -1171,7 +1189,8 @@ impl CommandInterpreter {
                     },
                 );
             }
-            let insertion_source = (source.start + document.encoding().encode_fragment(&retained_indent)?.len()).min(document.source_byte_len());
+            let insertion_source = (source.start + document.encoding()
+                .encode_fragment(&format!("{container_prefix}{retained_indent}"))?.len()).min(document.source_byte_len());
             self.cursor = document.visible_point_for_source(insertion_source, true)?;
             self.remember_physical_cursor(document, insertion_source);
             if operator == Operator::Change {

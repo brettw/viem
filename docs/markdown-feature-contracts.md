@@ -88,8 +88,27 @@ formatted code line so container prefixes stay intact. A quoted code line
 keeps its quote's own Enter continuation and code-exit rule, then adds the
 indent; replay regenerates that indent rather than repeating it. Generated
 indentation on a blank line is removed by the next Enter, so two blank lines
-still leave the block. `tests/all/preview_code_indentation.rs` compares each
-key with a Code view of the same lines.
+still leave the block. Comment continuation (`formatoptions` `r`/`o`) and
+automatic block-comment closing use the comment profile of the block's own
+language, front matter as YAML, rather than the buffer's Markdown options.
+With Physical Source line meaning, a whole-line change keeps the line's quote
+and list markup and replaces only its content, so the new text stays in its
+containers. `tests/all/preview_code_indentation.rs` compares each key with a
+Code view of the same lines.
+
+Leaving a code block inside a quote or list item (Enter or the paragraph-style
+button) writes an empty `<span></span>` to keep the new paragraph contained.
+The document records that placeholder at the exit's revision, and only the
+very next typed text replaces it. Authored placeholders are hidden source and
+always survive.
+
+Indented code cannot end with a blank row, so an Enter, `o` or `O` that adds
+one at the end of an indented block rewrites it as a supporting fence. The
+Insert session remembers that block; when Insert ends with the block still
+owning the caret, starting where it did and no longer ending (or starting)
+with a blank row, the block returns to indented spelling in the same undo
+unit. The rewrite reprojects to verify identical text and block structure and
+otherwise keeps the fence. Labelled or authored fences are never rewritten.
 
 `tests/all/markdown_test_support.rs` supplies encoded fixtures, reopen/history
 assertions and explicit Insert-boundary placement. A Normal-mode character

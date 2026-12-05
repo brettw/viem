@@ -127,9 +127,10 @@ fn code_open_line_adds_a_literal_line_inside_the_code_like_enter() {
         ("- item\n\n  ```\n  code\n  ```\n", "code", "- item\n\n  ```\n  code\n  X\n  ```\n", "- item\n\n  ```\n  X\n  code\n  ```\n"),
         (indented, "two", "Para\n\n    one\n    two\n    X\n    three\n\nAfter\n", "Para\n\n    one\n    X\n    two\n    three\n\nAfter\n"),
         // An indented block cannot begin or end with a blank line, so an
-        // opened line at either edge fences it, exactly as Enter there does.
-        (indented, "one", "Para\n\n    one\n    X\n    two\n    three\n\nAfter\n", "Para\n\n```\nX\none\ntwo\nthree\n```\n\nAfter\n"),
-        (indented, "three", "Para\n\n```\none\ntwo\nthree\nX\n```\n\nAfter\n", "Para\n\n    one\n    two\n    X\n    three\n\nAfter\n"),
+        // opened line at either edge fences it, exactly as Enter there does,
+        // and leaving Insert with text on that line restores the indentation.
+        (indented, "one", "Para\n\n    one\n    X\n    two\n    three\n\nAfter\n", "Para\n\n    X\n    one\n    two\n    three\n\nAfter\n"),
+        (indented, "three", "Para\n\n    one\n    two\n    three\n    X\n\nAfter\n", "Para\n\n    one\n    two\n    X\n    three\n\nAfter\n"),
         (front, "title", "---\ntitle: x\nX\nb: y\n---\n\nBody\n", "---\nX\ntitle: x\nb: y\n---\n\nBody\n"),
         (front, "b:", "---\ntitle: x\nb: y\nX\n---\n\nBody\n", "---\ntitle: x\nX\nb: y\n---\n\nBody\n"),
     ];

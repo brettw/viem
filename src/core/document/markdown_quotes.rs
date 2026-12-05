@@ -84,6 +84,59 @@ pub(super) fn empty_insertion_patches(
     )]))
 }
 
+const PLACEHOLDER: &str = "<span></span>";
+
+/// The source range of the empty `<span></span>` that alone keeps the empty
+/// paragraph at `at` open inside a quote or list item.
+pub(super) fn placeholder_source_range(
+    document: &super::Document,
+    at: usize,
+) -> Result<Option<Range<usize>>, super::DocumentError> {
+    if document.format() != super::Format::Markdown {
+        return Ok(None);
+    }
+    let Some(block) = super::edit_boundary::paragraph_at(document, at)? else { return Ok(None) };
+    if block.range != (at..at) || !matches!(block.kind, BlockKind::Paragraph | BlockKind::ListItem { .. })
+        || block.markdown_html || super::edit_boundary::is_code_paragraph(document, &block)? {
+        return Ok(None);
+    }
+    // At the end of a terminated document the downstream point is on the
+    // empty line after the placeholder, so the upstream point is tried too.
+    let lines = &document.state().source_hard_lines;
+    for downstream in [true, false] {
+        let Some(source) = document.projection().source_insertion_point(at, downstream) else { continue };
+        let Some(line) = lines.line_at_offset(source).and_then(|index| lines.get(index)) else { continue };
+        let bytes = document.state().source.bytes_in(line.clone()).ok_or(super::DocumentError::AmbiguousProjection)?;
+        let decoded = document.encoding().decode_region(&bytes, line.start)?.text;
+        let text = decoded.trim_end_matches(['\r', '\n']);
+        let container = container_prefix(text);
+        if text[container..].trim_end_matches([' ', '\t']) == PLACEHOLDER {
+            let start = line.start + document.encoding().encode_fragment(&text[..container])?.len();
+            return Ok(Some(start..start + document.encoding().encode_fragment(PLACEHOLDER)?.len()));
+        }
+    }
+    Ok(None)
+}
+
+/// Typing into an empty contained paragraph replaces the placeholder that an
+/// editing action just generated for it, so the first character doesn't
+/// leave stray markup. An authored placeholder is hidden source and stays.
+pub(super) fn placeholder_insertion_patches(
+    document: &super::Document,
+    range: &Range<usize>,
+    replacement: &str,
+) -> Result<Option<Vec<super::SourcePatch>>, super::DocumentError> {
+    if !range.is_empty() || replacement.is_empty() || replacement.contains('\n') {
+        return Ok(None);
+    }
+    let Some(source) = placeholder_source_range(document, range.start)? else { return Ok(None) };
+    if !document.is_generated_placeholder(&source) {
+        return Ok(None);
+    }
+    let syntax = document.escape_markdown_source_text(source.start, replacement)?;
+    Ok(Some(vec![super::SourcePatch::primary(source, document.encoding().encode_fragment(&syntax)?)]))
+}
+
 pub(super) fn is_fenced_block(
     document: &super::Document,
     block: &super::Block,

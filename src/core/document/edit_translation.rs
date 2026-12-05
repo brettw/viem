@@ -336,6 +336,9 @@ impl Document {
                 )]));
             }
         }
+        if let Some(patches) = super::super::markdown_quotes::placeholder_insertion_patches(self, &edit.range, &edit.replacement)? {
+            return Ok(Some(patches));
+        }
         if let Some(patches) = self.structural_text_patches(edit)? {
             return Ok(Some(patches));
         }

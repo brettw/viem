@@ -900,7 +900,7 @@ pub(super) struct FencedSource {
     pub(super) closing_text: Option<String>,
     pub(super) delimiter: u8,
     pub(super) width: usize,
-    opening_marker: usize,
+    pub(super) opening_marker: usize,
     pub(super) body_prefix: String,
 }
 

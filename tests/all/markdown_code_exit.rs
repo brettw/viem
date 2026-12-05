@@ -774,7 +774,7 @@ fn code_block_button_on_a_final_blank_row_ends_the_block_like_enter() {
     for (source, expected) in [
         ("```\ncode\n\n```", "```\ncode\n```\n\nX"),
         ("```rust\ncode\n\n```\n\nNext", "```rust\ncode\n```\n\nX\n\nNext"),
-        ("> ```\n> code\n>\n> ```", "> ```\n> code\n> ```\n>\n> X<span></span>"),
+        ("> ```\n> code\n>\n> ```", "> ```\n> code\n> ```\n>\n> X"),
         // A block of only one blank row loses its treatment instead.
         ("```\n\n```", "X"),
     ] {

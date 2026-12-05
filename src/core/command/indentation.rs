@@ -99,6 +99,20 @@ impl CommandInterpreter {
         document.format().is_literal() || document.preview_code_lines(&range).ok().flatten().is_some()
     }
 
+    /// Comment options governing continuation at `at`: the buffer's in Code,
+    /// and the owning block's language profile on a Preview code line, whose
+    /// buffer options describe Markdown rather than that code.
+    pub(super) fn comment_options_at(&self, document: &Document, at: usize) -> Option<crate::document::ReflowOptions> {
+        if document.format().is_code() {
+            return Some(self.reflow_options.clone());
+        }
+        let language = document.preview_code_language(at)?;
+        let mut options = self.reflow_options.clone();
+        options.comments = None;
+        options.set_language(language.as_deref());
+        Some(options)
+    }
+
     fn commit_indent_edit(
         &mut self,
         document: &mut Document,
@@ -161,15 +175,15 @@ impl CommandInterpreter {
         } else {
             options.continue_comments_on_enter
         };
-        if comments && document.format().is_code() {
-            let profile = self.reflow_options.profile();
+        if let Some(comment_options) = comments.then(|| self.comment_options_at(document, at)).flatten() {
+            let profile = comment_options.profile();
             if let Some(continuation) = comment_continuation_prefix(
                 &snapshot, line.index(), &text, &profile,
-                self.reflow_options.language(), above, options.tabstop as usize,
+                comment_options.language(), above, options.tabstop as usize,
             ) {
                 // `/` applies only to lowercase o after trailing line comments.
                 // Enter still continues them; O never copies one above its code.
-                if !continuation.trailing || (!above && !(open && self.reflow_options.has('/'))) {
+                if !continuation.trailing || (!above && !(open && comment_options.has('/'))) {
                     let normalize = |prefix: &str| {
                         let leading = leading_whitespace_len(prefix);
                         format!("{}{}", options.whitespace(0, options.columns(&prefix[..leading])), &prefix[leading..])
@@ -195,14 +209,17 @@ impl CommandInterpreter {
         self.generated_indent = if prefix.text.is_empty() {
             None
         } else {
-            GeneratedIndent::capture(document, self.cursor - prefix.text.len(), prefix.text).map(|mut generated| {
-                generated.comment = prefix.block.zip(prefix.closing).map(|(block, closing)| GeneratedComment {
-                    block,
-                    closing,
-                    revision: document.revision(),
-                    language: self.reflow_options.language().map(str::to_owned),
-                    profile: self.reflow_options.comments().to_owned(),
-                });
+            let at = self.cursor - prefix.text.len();
+            let comment_options = prefix.block.and_then(|_| self.comment_options_at(document, at));
+            GeneratedIndent::capture(document, at, prefix.text).map(|mut generated| {
+                generated.comment = prefix.block.zip(prefix.closing).zip(comment_options)
+                    .map(|((block, closing), options)| GeneratedComment {
+                        block,
+                        closing,
+                        revision: document.revision(),
+                        language: options.language().map(str::to_owned),
+                        profile: options.comments().to_owned(),
+                    });
                 generated
             })
         };
@@ -695,15 +712,15 @@ impl CommandInterpreter {
             return Ok(None);
         };
         let Some(comment) = &generated.comment else { return Ok(None); };
-        if !document.format().is_code()
-            || comment.revision != document.revision()
-            || comment.language.as_deref() != self.reflow_options.language()
-            || comment.profile != self.reflow_options.comments()
-        {
+        let comment_options = self.comment_options_at(document, self.cursor);
+        let Some(comment_options) = comment_options.filter(|options| comment.revision == document.revision()
+            && comment.language.as_deref() == options.language()
+            && comment.profile == options.comments())
+        else {
             self.generated_indent = None;
             return Ok(None);
-        }
-        let profile = self.reflow_options.profile();
+        };
+        let profile = comment_options.profile();
         let Some(block) = profile.blocks.get(comment.block) else { return Ok(None); };
         if !block.automatic_end || !block.close.ends_with(character) { return Ok(None); }
         let Some(range) = generated.range(document).filter(|r| r.end == self.cursor) else {

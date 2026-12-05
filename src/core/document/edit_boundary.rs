@@ -86,6 +86,53 @@ impl Document {
             lines.iter().any(|line| first(line).is_some_and(|text| text.starts_with([' ', '\t']))))
     }
 
+    /// The authored language of the Preview code block owning `at`, when `at`
+    /// is on a code line. `Some(None)` is code without a language. Front
+    /// matter is YAML.
+    pub(crate) fn preview_code_language(&self, at: usize) -> Option<Option<String>> {
+        if !self.format().is_markdown() {
+            return None;
+        }
+        let block = paragraph_at(self, at).ok().flatten()?;
+        if !is_code_paragraph(self, &block).ok()? {
+            return None;
+        }
+        Some(if block.is_front_matter() { Some("yaml".into()) }
+            else { block.code_language.clone().filter(|language| !language.is_empty()) })
+    }
+
+    /// Length of the Markdown container markup (quote markers, list
+    /// indentation and markers) that begins a physical source line.
+    pub(crate) fn markdown_container_prefix_len(&self, line: &str) -> usize {
+        if self.format().is_markdown() { super::markdown_quotes::container_prefix(line) } else { 0 }
+    }
+
+    /// Start of the code block owning `at`, and whether it is fenced. Front
+    /// matter and passive HTML are neither indented nor fenced code here.
+    pub(crate) fn preview_code_block_kind(&self, at: usize) -> Option<(usize, bool)> {
+        if !self.format().is_markdown() {
+            return None;
+        }
+        let block = paragraph_at(self, at).ok().flatten()?;
+        if !block.style.is_code_block() || block.is_front_matter() || block.markdown_html {
+            return None;
+        }
+        let fenced = super::markdown_code::fenced_source(self, &block).ok()?.is_some();
+        Some((block.range.start, fenced))
+    }
+
+    /// Record that the empty paragraph at `at` is held open by a placeholder
+    /// the current edit generated, so the next typed text may replace it.
+    pub(crate) fn note_generated_placeholder(&mut self, at: usize) {
+        self.generated_placeholder = super::markdown_quotes::placeholder_source_range(self, at).ok().flatten()
+            .map(|range| (self.revision(), range));
+    }
+
+    pub(super) fn is_generated_placeholder(&self, range: &Range<usize>) -> bool {
+        self.generated_placeholder.as_ref().is_some_and(|(revision, generated)|
+            *revision == self.revision() && generated == range)
+    }
+
     pub(crate) fn preview_code_capabilities(&self, range: &Range<usize>) -> Option<(bool, bool)> {
         self.preview_code_lines(range).ok().flatten().map(|lines| self.preview_code_shift_capabilities(&lines))
     }

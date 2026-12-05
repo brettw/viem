@@ -784,6 +784,10 @@ pub struct Document {
     /// Disposable background preparation of the next Preview switch.
     view_format_prefetch: view_format_prefetch::ViewFormatPrefetch,
     reference_cache: references::ReferenceCache,
+    /// An empty `<span></span>` that an editing action just wrote to hold an
+    /// empty contained paragraph open, valid only at the recorded revision.
+    /// Authored placeholders are never recorded, so they always survive.
+    generated_placeholder: Option<(Revision, Range<usize>)>,
 }
 
 impl Default for Document {
@@ -1054,6 +1058,7 @@ impl Document {
             configuration: None,
             view_format_prefetch: Default::default(),
             reference_cache: Default::default(),
+            generated_placeholder: None,
         }
     }
 
@@ -1218,6 +1223,7 @@ impl Document {
             configuration: None,
             view_format_prefetch: Default::default(),
             reference_cache: Default::default(),
+            generated_placeholder: None,
         };
         document.set_literal_style(literal_style);
         if lineage::shadow_lineage_enabled() {

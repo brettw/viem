@@ -1226,6 +1226,7 @@ impl Document {
             configuration: self.configuration.clone(),
             view_format_prefetch: Default::default(),
             reference_cache: Default::default(),
+            generated_placeholder: None,
         }
     }
 
