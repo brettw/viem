@@ -9,6 +9,18 @@ import Testing
 
 @Suite("Core Text measurement provider")
 struct CoreTextMeasurementProviderTests {
+  @Test("A literal carriage return measures as one ^M cell")
+  func literalCarriageReturn() throws {
+    let provider = CoreTextMeasurementProvider()
+    let shaped = try shape(provider: provider, text: "é\rZ", globalStart: 0, fontFamily: "Menlo")
+    let marker = try #require(shaped.clusters.first { $0.value.text_start == 2 })
+    let reference = try shape(provider: provider, text: "^M", globalStart: 0, fontFamily: "Menlo")
+    #expect(marker.value.text_end == 3)
+    #expect(marker.carets.map(\.text_offset).sorted() == [2, 3])
+    #expect(abs(marker.value.advance - reference.clusters.reduce(0) { $0 + $1.value.advance }) < 0.01)
+    #expect(shaped.clusters.last?.value.text_start == 3)
+  }
+
   @Test("Native cap height follows the selected font and point size")
   func nativeCapHeight() throws {
     let provider = CoreTextMeasurementProvider()

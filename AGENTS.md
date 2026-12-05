@@ -399,7 +399,9 @@ Deliberate presentation differences from GitHub:
   markers; existing alternative spellings are preserved. Prefer literal
   characters when their meaning is unchanged, escape only where needed, and let
   edits simplify escapes they made unnecessary, within the same undo unit.
-- Prose folds single source line endings to spaces. Enter writes two endings in
+- Prose folds single source line endings to spaces. A physical prose line
+  containing only a literal CR keeps its own row.
+  Display a literal CR as one editable `^M` cell. Enter writes two endings in
   the current `fileformat`; Shift-Enter writes an internal hard break
   (backslash, or `<br>` where a physical ending would change structure). Code
   and preformatted text use literal endings.

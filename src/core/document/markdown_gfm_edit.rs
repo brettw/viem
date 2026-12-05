@@ -249,6 +249,7 @@ impl Document {
         }
         let mut patches = self.markdown_autolink_support(edits)?;
         patches.extend(self.unclosed_comment_boundary_support(edits)?);
+        patches.extend(markdown_block_styles::carriage_return_row_support(self, edits)?);
         let mut seen = std::collections::BTreeSet::new();
         // Bounded reads: the flat document text would be materialized and
         // then retained by this state for as long as history keeps it.

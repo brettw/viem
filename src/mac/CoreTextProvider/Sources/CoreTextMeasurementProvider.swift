@@ -907,7 +907,11 @@ private func makeAttributedString(
   styleRuns: [StyleRun],
   paragraphDirection: UInt32
 ) throws -> NSMutableAttributedString {
-  let attributed = NSMutableAttributedString(string: text)
+  // The native control keeps the next grapheme separate from the marker.
+  // TextIndexMap maps all its display glyphs back to the original CR.
+  let display = text.utf8.contains(13)
+    ? text.replacingOccurrences(of: "\r", with: "^M\r", options: .literal) : text
+  let attributed = NSMutableAttributedString(string: display)
   let fullRange = NSRange(location: 0, length: indexMap.utf16Length)
   attributed.setAttributes(defaultStyle.attributes, range: fullRange)
 
@@ -1088,14 +1092,15 @@ private final class TextIndexMap {
     for character in text {
       values.append(Boundary(utf8: utf8Offset, utf16: utf16Offset))
       utf8Offset += character.utf8.count
-      utf16Offset += character.utf16.count
+      utf16Offset += character.utf16.count + (character.utf8.first == 13 ? 2 : 0)
     }
     values.append(Boundary(utf8: utf8Offset, utf16: utf16Offset))
     if !forcedBoundaries.isEmpty {
       var scalar8 = 0; var scalar16 = 0
       for scalar in text.unicodeScalars {
         if forcedBoundaries.contains(scalar8) { values.append(Boundary(utf8: scalar8, utf16: scalar16)) }
-        scalar8 += scalar.utf8.count; scalar16 += scalar.utf16.count
+        scalar8 += scalar.utf8.count
+        scalar16 += scalar.utf16.count + (scalar.value == 13 ? 2 : 0)
       }
       values = Dictionary(values.map { ($0.utf8, $0) }, uniquingKeysWith: { a, _ in a }).values.sorted { $0.utf8 < $1.utf8 }
     }

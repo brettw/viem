@@ -129,7 +129,7 @@ internal static class FrontendSmokeTests
         Scenario("before chosen after", VIEM_FORMAT_PLAIN_TEXT, MenuSelectionResumesInsert);
         Scenario("alpha\nbeta", 1, PromptAndDefaults);
         Scenario("# Heading\n\nHello **world** and مرحبا.\n", 2, FormattedLayout);
-        Scenario("M\r\nM\r\nM\n\n## Next", VIEM_FORMAT_MARKDOWN,
+        Scenario("M\r\nM\r\nM\n\n^M\n\n## Next", VIEM_FORMAT_MARKDOWN,
             (doc, view) => LiteralCarriageReturnBaselines(doc, view, device));
         Scenario("# Heading\n\nHello **office** and مرحبا 👩‍💻.\n", 2, (doc, view) => BatchedGlyphBrushes(doc, view, device));
         Scenario(string.Concat(Enumerable.Range(0, 2_000).Select(i => $"Paragraph {i}: **office** and *words* in a long paragraph that wraps across several visual rows.\n\n")), 2, RegionalMarkdownPaging);
@@ -358,23 +358,34 @@ internal static class FrontendSmokeTests
     {
         var layout = view.Layout();
         byte[] text = Encoding.UTF8.GetBytes(doc.FormattedText());
-        var letters = layout.Clusters.Where(c => text[(int)c.text_start] == 'M').ToArray();
+        var reference = layout.Clusters.Single(c => text[(int)c.text_start] == '^');
+        var letters = layout.Clusters.Where(c => c.text_start < reference.text_start && text[(int)c.text_start] == 'M').ToArray();
         Check(text.Contains((byte)'\r') && letters.Length == 3 && letters.All(c => c.row_index == letters[0].row_index),
             "mixed-ending Markdown keeps the three folded source lines on one preview row");
 
         using var target = new CanvasRenderTarget(device, 96, 160, 96);
-        byte[] DrawLetter(ViemPositionedCluster letter)
+        byte[] Draw(params ViemPositionedCluster[] glyphs)
         {
             using (var drawing = target.CreateDrawingSession())
             {
                 drawing.Clear(Microsoft.UI.Colors.White);
-                view.Provider.Draw(drawing, letter.render_run, new(16, 48), Microsoft.UI.Colors.Black);
+                float x = 16;
+                foreach (var glyph in glyphs) {
+                    view.Provider.Draw(drawing, glyph.render_run, new(x, 48), Microsoft.UI.Colors.Black);
+                    x += glyph.advance;
+                }
             }
             return target.GetPixelBytes();
         }
-        byte[] first = DrawLetter(letters[0]);
-        Check(first.Any(value => value < 255) && letters.Skip(1).All(letter => first.AsSpan().SequenceEqual(DrawLetter(letter))),
+        byte[] first = Draw(letters[0]);
+        Check(first.Any(value => value < 255) && letters.Skip(1).All(letter => first.AsSpan().SequenceEqual(Draw(letter))),
             "glyphs after literal carriage returns paint at the same baseline as the first glyph");
+        var referenceM = layout.Clusters.Single(c => c.text_start == reference.text_end);
+        byte[] marker = Draw(reference, referenceM);
+        var controls = layout.Clusters.Where(c => text[(int)c.text_start] == '\r').ToArray();
+        Check(controls.Length == 2 && controls.All(c => c.text_end == c.text_start + 1
+            && Math.Abs(c.advance - reference.advance - referenceM.advance) < .01
+            && marker.AsSpan().SequenceEqual(Draw(c))), "literal CR paints both ^M glyphs in one measured cell");
     }
 
     private static void BatchedGlyphBrushes(CoreDocument doc, CoreView view, CanvasDevice device)

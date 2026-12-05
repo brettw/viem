@@ -338,6 +338,52 @@ pub(super) fn preserve_deleted_source_prefixes(
     Ok(())
 }
 
+/// Removing or typing beside a lone CR ends its special paragraph flow.
+/// Give the surviving row boundaries their ordinary Markdown spelling in
+/// the same transaction, while the original row still identifies them.
+pub(super) fn carriage_return_row_support(
+    document: &Document,
+    edits: &[TextEdit],
+) -> Result<Vec<SourcePatch>, DocumentError> {
+    let projection = document.projection();
+    let text = projection.text_tree();
+    let mut support = BTreeMap::new();
+    for edit in edits {
+        for at in [edit.range.start, edit.range.end] {
+            if text.byte_chunk_at(at).first() != Some(&b'\r')
+                && (at == 0 || text.byte_chunk_at(at - 1).first() != Some(&b'\r')) { continue; }
+            let Some(line) = projection.hard_line_at_offset(at).and_then(|i| projection.hard_line_range(i)) else { continue };
+            if line.len() != 1 || text.byte_chunk_at(line.start).first() != Some(&b'\r') { continue; }
+            let Some(block) = projection.blocks_for_region(&line).into_iter()
+                .find(|block| block.range == line && block.kind == BlockKind::Paragraph && !block.markdown_html)
+                else { continue };
+            if crate::document::edit_boundary::is_code_paragraph(document, &block)? { continue; }
+            let removes_body = edit.replacement.is_empty() && edit.range.start <= line.start && line.end <= edit.range.end;
+            let Some(control) = projection.source_range(line.clone()) else { continue };
+            let probe = SourcePatch::primary(control, document.encoding().encode_fragment("x")?);
+            let context = line.start.saturating_sub(1)..line.end;
+            for boundary in [line.start.checked_sub(1), Some(line.end)].into_iter().flatten() {
+                if boundary >= text.byte_len() || edit.range.contains(&boundary) { continue; }
+                let Some(source) = hard_boundary_contributor(document, boundary..boundary + 1) else { continue };
+                let ending = document.encoding().encode_fragment(document.file_format().spelling())?;
+                if source.len() == ending.len() && document.source_bytes_in(source.clone())? == ending {
+                    // A heading already separates a nonempty body. Only an
+                    // ending that folds beside ordinary text needs doubling.
+                    if !removes_body {
+                        if let Some(candidate) = project_local_candidate_with_limit(document, &context, &source,
+                            std::slice::from_ref(&probe), false, Some(32768))? {
+                            if candidate.contributor_survives(&source, "\n")? { continue; }
+                        }
+                    }
+                    let separator = format!("{}{}", "> ".repeat(block.quote_depth), document.file_format().spelling());
+                    support.insert(source.end, document.encoding().encode_fragment(&separator)?);
+                }
+            }
+        }
+    }
+    Ok(support.into_iter().map(|(at, bytes)| SourcePatch::primary(at..at, bytes)).collect())
+}
+
 /// Deleting a physical-line body can expose a formerly folded newline or
 /// list-prefix whitespace. Preserve each retained visible space as an entity
 /// only when the locally reparsed source would otherwise consume it.
@@ -352,8 +398,17 @@ pub(super) fn preserve_deleted_boundary_spaces(
         .iter()
         .filter(|edit| !edit.range.is_empty() || edit.replacement.contains('\n'))
     {
-        let band = edit.range.start.saturating_sub(1)
+        let mut band = edit.range.start.saturating_sub(1)
             ..(edit.range.end + 1).min(projection.text_tree().byte_len());
+        // Deleting the last letter beside a retained CR can leave that CR
+        // alone on its source line. Check the folded space on its far side.
+        let text = projection.text_tree();
+        if edit.range.start > 0 && text.byte_chunk_at(edit.range.start - 1).first() == Some(&b'\r') {
+            band.start = band.start.saturating_sub(1);
+        }
+        if text.byte_chunk_at(edit.range.end).first() == Some(&b'\r') {
+            band.end = (band.end + 1).min(text.byte_len());
+        }
         for span in projection.provenance_for_region(&band) {
             let visible = projection
                 .text_tree()

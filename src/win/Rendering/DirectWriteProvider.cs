@@ -408,8 +408,12 @@ internal sealed unsafe partial class DirectWriteProvider : IDisposable
     {
         if (inkGeneration != Generation) { inkBounds.Clear(); fontMetadata.Clear(); defaultFontTraits.Clear(); inkGeneration = Generation; }
         string before = Text(request.context_before), interior = Text(request.text), after = Text(request.context_after);
-        string text = before + interior + after;
-        var map = new Utf8IndexMap(text);
+        string logicalText = before + interior + after;
+        // Keep the native control after its label so a following combining
+        // mark cannot attach to the M. All three units belong to one cell.
+        string text = logicalText.Replace("\r", "^M\r", StringComparison.Ordinal);
+        int[] graphemeStarts = StringInfo.ParseCombiningCharacters(logicalText);
+        var map = new Utf8IndexMap(logicalText, text.Length, graphemeStarts);
         long contextStart = checked((long)request.text_start - (long)request.context_before.length);
         var fontTiming = Diagnostics.StartupPerformance.Measure("shape.fontSetup");
         var fontCpu = IsWorker ? default : Diagnostics.InputPerformance.Measure("shape.fontSetup");
@@ -485,7 +489,7 @@ internal sealed unsafe partial class DirectWriteProvider : IDisposable
         int start = 0;
         int lineIndex = 0, lineEnd = line.CharacterCount;
         float lineTop = 0;
-        var boundaries = new HashSet<int>(StringInfo.ParseCombiningCharacters(text)) { text.Length };
+        var boundaries = new HashSet<int>(graphemeStarts) { text.Length };
         var nativeClusters = layout.ClusterMetrics;
         var caretStops = new ViemClusterCaretStop[nativeClusters.Length * 2];
         for (int index = 0; index < nativeClusters.Length && start < text.Length; index++)
@@ -953,13 +957,22 @@ internal sealed class Utf8IndexMap
 {
     private readonly int[] utf8;
     public int ByteLength => utf8[^1];
-    public Utf8IndexMap(string text)
+    public Utf8IndexMap(string text) : this(text, text.Length, []) { }
+
+    // Translate the original grapheme starts to native layout positions as
+    // we build the reverse map. Command prompts use the identity display.
+    public Utf8IndexMap(string text, int displayLength, int[] graphemeStarts)
     {
-        utf8 = new int[text.Length + 1];
-        int index = 0, bytes = 0;
+        utf8 = new int[displayLength + 1];
+        int index = 0, bytes = 0, logicalIndex = 0, grapheme = 0;
         foreach (var rune in text.EnumerateRunes())
         {
-            for (int i = 0; i < rune.Utf16SequenceLength; i++) utf8[index++] = bytes;
+            if (grapheme < graphemeStarts.Length && graphemeStarts[grapheme] == logicalIndex)
+                graphemeStarts[grapheme++] = index;
+            int units = rune.Utf16SequenceLength;
+            if (displayLength != text.Length && rune.Value == '\r') units += 2;
+            for (int i = 0; i < units; i++) utf8[index++] = bytes;
+            logicalIndex += rune.Utf16SequenceLength;
             bytes += rune.Utf8SequenceLength;
         }
         utf8[^1] = bytes;

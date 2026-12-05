@@ -175,10 +175,21 @@ pub(super) fn markdown_with_syntax(
 fn markdown_projection_with_soft_breaks(
     input: &NormalizedText,
     leading_blank: usize,
-    soft: BTreeSet<usize>,
+    mut soft: BTreeSet<usize>,
     syntax: &super::markdown_syntax::Blocks,
 ) -> (NormalizedText, BTreeSet<usize>) {
     let lines = source_lines(input);
+    // Under Unix interpretation a CR on an otherwise empty physical line
+    // is editable content. Folding either neighbor would move its ^M cell
+    // into a paragraph and introduce a space that looks like indentation.
+    if input.text.as_bytes().contains(&b'\r') {
+        for (index, line) in lines.iter().enumerate() {
+            if &input.text[line.clone()] == "\r" {
+                if index > 0 { soft.remove(&input.endings[index - 1].normalized.start); }
+                if let Some(ending) = input.endings.get(index) { soft.remove(&ending.normalized.start); }
+            }
+        }
+    }
     let lists = super::markdown_blocks::classify_with_syntax(input, syntax);
     let quotes = super::markdown_quotes::classify_with_syntax(input, syntax);
     let mut replacements: Vec<(Range<usize>, &'static str, bool)> = Vec::new();
