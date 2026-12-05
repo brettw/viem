@@ -5443,9 +5443,9 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                         } else {
                             continuation_box
                         },
-                        paragraph.style.alignment,
+                        &paragraph.style,
                         right_to_left,
-                        paragraph.style.line_spacing,
+                        empty_metrics.height(),
                         hard_line_index,
                         line_slice.full_range.clone(),
                         relative_row,
@@ -6579,9 +6579,9 @@ fn position_row(
     logical_clusters: &[ShapedCluster],
     paragraph_id: Option<u64>,
     paragraph_box: ParagraphRowBox,
-    alignment: ParagraphAlignment,
+    paragraph: &ParagraphLayoutStyle,
     right_to_left: bool,
-    line_spacing: LineSpacing,
+    font_height: f32,
     hard_line_index: usize,
     hard_line_range: Range<usize>,
     row_index: usize,
@@ -6609,11 +6609,11 @@ fn position_row(
     }
     let natural_height = ascent + descent + leading;
     let row_width = precise_row_width as f32;
-    let line_advance = line_advance(natural_height, line_spacing);
+    let line_advance = paragraph_row_advance(paragraph, natural_height, font_height);
     let text_range = logical_clusters.first().unwrap().text_range.start
         ..logical_clusters.last().unwrap().text_range.end;
     let order = reorder_for_bidi(logical_clusters, control)?;
-    let left = aligned_row_x(paragraph_box, row_width, alignment, right_to_left);
+    let left = aligned_row_x(paragraph_box, row_width, paragraph.alignment, right_to_left);
     let mut x = f64::from(left);
     let mut clusters = Vec::with_capacity(logical_clusters.len());
     let mut carets = Vec::new();
@@ -6801,6 +6801,7 @@ fn resolve_line_paragraph(
             quote_border: false,
             quote_depth: 0,
             thematic_break: false,
+            image_paragraph: false,
             marker_paint: ResolvedTextPaint::default(),
             block_box: super::BlockBoxStyle::default(),
             containers: Arc::from([]),
@@ -7248,6 +7249,17 @@ fn aligned_row_x(
         }
         (ParagraphAlignment::Center, _) => paragraph_box.x + remaining / 2.0,
         (ParagraphAlignment::Start, false) | (ParagraphAlignment::End, true) => paragraph_box.x,
+    }
+}
+
+fn paragraph_row_advance(paragraph: &ParagraphLayoutStyle, row_height: f32, font_height: f32) -> f32 {
+    if paragraph.image_paragraph {
+        // The image occupies its fitted height. Only the extra space that the
+        // paragraph font would receive is added below it.
+        let extra = line_advance(font_height, paragraph.line_spacing) - font_height;
+        row_height + extra.max(0.0)
+    } else {
+        line_advance(row_height, paragraph.line_spacing)
     }
 }
 

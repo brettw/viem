@@ -60,6 +60,7 @@ struct LineSummary {
     fragments: Vec<FragmentSummary>,
     runs: Vec<DirectionRun>,
     metrics: TextMetrics,
+    font_height: f32,
     width: f64,
     marker_width: f32,
     marker_end: usize,
@@ -830,6 +831,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
             } else {
                 let mut fragments = Vec::new();
                 let mut runs: Vec<DirectionRun> = Vec::new();
+                let mut font_height = 0.0_f32;
                 let mut metrics = TextMetrics {
                     cap_height: 0.0,
                     ascent: 0.0,
@@ -863,6 +865,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                         &control,
                     )?;
                     let initial_whitespace = (whitespace_leading, whitespace_advance);
+                    font_height = font_height.max(fragment.default_metrics.height());
                     let actual_end = fragment.clusters.last().map_or(end, |c| c.text_range.end);
                     let whitespace_text = tree.slice(at..actual_end).map_err(text_error)?;
                     (whitespace_leading, whitespace_advance, _) = self.layout_whitespace_clusters(
@@ -988,6 +991,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                     fragments,
                     runs,
                     metrics,
+                    font_height,
                     width,
                     marker_width,
                     marker_end,
@@ -1115,7 +1119,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                 ascent: metrics.ascent,
                 descent: metrics.descent,
                 leading: metrics.leading,
-                line_advance: line_advance(metrics.height(), paragraph.style.line_spacing),
+                line_advance: paragraph_row_advance(&paragraph.style, metrics.height(), summary.font_height),
                 width: width as f32,
                 paragraph_content_x: paragraph_box.x,
                 paragraph_content_width: paragraph_box.width,

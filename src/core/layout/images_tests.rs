@@ -70,6 +70,35 @@ fn images_keep_intrinsic_aspect_shrink_to_content_and_have_atomic_hit_geometry()
     assert_eq!(document.source_bytes(),b"![wide](wide.png) text ![small](small.png)");
 }
 #[test]
+fn image_paragraphs_use_their_font_for_spacing_at_every_image_height() {
+    use serde_json::json;
+    for spacing in [json!({"Multiplier": 1.5}), json!({"AtLeast": 48}), json!({"Exact": 8})] {
+        let mut document = document("# Reference\n\n![small](small.png)\n\n![tall](tall.png)\n\nText ![inline](tall.png)");
+        let defaults = json!({"version": 1, "block_styles": [
+            {"id": "Paragraph", "name": "Base Paragraph", "role": "Paragraph",
+             "block": {"line_spacing": {"Multiplier": 1.5}}},
+            {"id": "Heading1", "name": "Heading 1", "role": "Paragraph", "based_on": "Paragraph",
+             "character": {"size": 31}, "block": {"line_spacing": spacing}},
+            {"id": "Image", "name": "Image", "role": "Paragraph", "based_on": "Heading1"}
+        ]});
+        assert!(document.initialize_style_defaults(&serde_json::to_vec(&defaults).unwrap()).unwrap().is_empty());
+        let mut engine = LayoutEngine::new(Images::new());
+        for wrap in [true, false] {
+            let mut view = ViewLayout::new(900., 1600.);
+            view.set_wrap(wrap);
+            engine.relayout(&document, &mut view).unwrap();
+            let rows = &view.snapshot().unwrap().rows;
+            let font_spacing = (rows[0].height() - rows[0].natural_height()).max(0.);
+            for (index, image_height) in [(1, 20.), (2, 500.)] {
+                assert_eq!(rows[index].natural_height(), image_height);
+                assert!((rows[index].height() - image_height - font_spacing).abs() < 0.001, "{spacing}");
+            }
+            assert!((rows[3].height() - rows[3].natural_height() * 1.5).abs() < 0.001);
+        }
+    }
+}
+
+#[test]
 fn resizing_reuses_intrinsic_shapes_and_never_upscales() {
     let document=document("![wide](wide.png)");
     let mut engine=LayoutEngine::new(Images::new());

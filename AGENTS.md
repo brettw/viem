@@ -328,8 +328,8 @@ Deliberate presentation differences from GitHub:
   immediately inserts `<!--  -->` and enters Insert mode between the two spaces.
   Comment bodies remain literal, and their delimiters stay visible. Surplus blank
   lines remain editable empty paragraphs.
-- Images are atomic inline objects; image-only paragraphs use the Image
-  paragraph style.
+- Images are atomic inline objects. Image-only paragraphs use the Image
+  paragraph style and add its font's extra line spacing below the fitted image.
 - GitHub alerts (`[!NOTE]` through `[!CAUTION]`, case-insensitive, top-level
   quotes only) hide their marker line and draw an icon and title as a Heading 4
   paragraph inside the alert would appear, inheriting the alert style's

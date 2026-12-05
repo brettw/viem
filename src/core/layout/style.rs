@@ -126,6 +126,7 @@ pub struct ParagraphLayoutStyle {
     pub quote_border: bool,
     pub quote_depth: usize,
     pub thematic_break: bool,
+    pub image_paragraph: bool,
     pub marker_paint: ResolvedTextPaint,
     pub block_box: super::BlockBoxStyle,
     pub containers: std::sync::Arc<[super::ContainerLayoutStyle]>,
@@ -850,6 +851,7 @@ impl DocumentLayoutStyles {
                 quote_border,
                 quote_depth: block.quote_depth.max(usize::from(quote_border)),
                 thematic_break: block.thematic_break,
+                image_paragraph: block.style.is_image(),
                 list_marker_decoration: match block.kind {
                     crate::document::BlockKind::ListItem {
                         ordered,

@@ -203,7 +203,8 @@ when applied. Folding the controls preserves their values. Sizes are saved as
 passive HTML image attributes.
 
 Standalone images use the **Image** paragraph style. Edit that style to change
-margins, borders and padding; its font also applies to image location labels.
+margins, borders and padding. Its font sets the extra line spacing below the
+image and also applies to image location labels.
 Inline images keep the surrounding paragraph layout.
 In Preview, Reload (beside Delete) rereads a local image after it changes on disk.
 

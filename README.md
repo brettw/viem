@@ -16,20 +16,36 @@ I wanted more control over fonts and wanted to experiment with viewing and editi
 
 Viem is written with a cross-platform core written in Rust, and graphical frontends written in Swift/AppKit for Mac (avoiding SwiftUI for performance) and C#/WinUI 3 for Windows.
 
-
-
 #### Rich font support
 
-Viem supports Themes which are sets of colors and styling information. Via the interactive Style editor, you can define any 
+Viem supports Themes which are sets of colors and styling information for Markdown and code. The interactive style editor supports any font attribute including multiple master axes and OpenType features.
 
-### Markdown Preview
+<img src="docs/images/mac_style_editor.png" alt="Mac style editor" width="780" height="752">
 
-Markdown Preview switches between the formatted document and literal Code with Markdown syntax highlighting. With Preview off, the title-bar Markdown Preview button turns it on; in Preview, the formatting toolbar’s toggle turns it off. New Markdown documents remember your last choice across launches. With no previous choice, Preview is on.
+Viem has two indentation modes to support variable-width fonts for computer code. With “Align indents to previous line” enabled, subsequent lines will be indented to the corresponding character on the previous line. This keeps the natural structure of the code but has the disadvantage that indents can have slightly different widths depending on the context. With this option disabled, beginning-of-line spaces are treated as 1en spaces (normally wider than a proportional font’s space).
 
-HTML files open as literal Code, with syntax highlighting and ordinary code editing.
+<img src="docs/images/indentation.png" alt="" width="534" height="369">
 
-### HTML export
+# Markdown Preview
 
-File > Export… writes a standalone HTML copy with the document’s styles translated to CSS. Markdown exports its formatted content from either view. Code exports its literal text with syntax highlighting and preserved whitespace. Export does not change the open document’s format, filename, source bytes, or saved state.
+Viem is a full graphical “WYSIWYG” editor for Github-style markdown documents. It supports images, tables, bullets.
 
-Style > Theme selects an application-wide theme for all windows. Each file in `~/.viem/themes` contains the appearance settings and format style sheets; Settings > Theme and the Styles editor edit that active theme. New profiles include Paper and Midnight and select Midnight. Default uses the built-in Midnight values and is editable for the current session. Choose New theme… to save a copy of your current settings, including changes made to Default.
+Most manually typed Markdown formatting will be automatically converted to the corresponding style (so “# foo” will automatically create a heading) as in some populat document editors like Notion. You can also use the toolbar to define any style or insert things like bullets, clode blocks, and tables:
+
+<img src="docs/images/table_insert.png" alt="" width="851" height="730">
+
+Line after
+
+# Diff views
+
+Viem supports side-by-side diffs. You can diff your current editing against the saved version on disk, or pick a git reference (staged, unstaged, any commit or any named branch).
+
+
+
+Starting Viem in diff mode with no source file:
+
+```
+viem --diff
+```
+
+will show the result of `git diff` with the < and \> arrows navigating between files. You can expand and collapse context, 
