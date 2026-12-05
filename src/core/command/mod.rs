@@ -9744,7 +9744,7 @@ impl CommandInterpreter {
                 let mut edit_range = extent.range.clone();
                 let mut replacement = "";
                 let retained_indent = if operator == Operator::Change && extent.kind == MotionKind::Linewise
-                    && self.literal_indentation(document) && self.indentation_options().autoindent {
+                    && self.literal_indentation_at(document, extent.range.clone()) && self.indentation_options().autoindent {
                     let line = lines.line_at_offset(edit_range.start).map_err(|_| DocumentError::AmbiguousProjection)?;
                     let content = lines.slice_utf8(line.content_range()).map_err(DocumentError::FormattedTextStorage)?;
                     let prefix = crate::document::leading_whitespace_len(&content);
@@ -11005,6 +11005,13 @@ impl CommandInterpreter {
                 if self.mode == Mode::Insert {
                     if let Some(edit) = if document.format().is_code() { None } else { document.list_enter_edit(self.cursor)? } {
                         if document.format().is_markdown() {
+                            // A quoted code block continues its container here;
+                            // autoindent follows once the new line exists.
+                            let code_indent = self.literal_indentation_at(document, self.cursor..self.cursor)
+                                .then(|| self.continuation_indent(document, self.cursor, false, false));
+                            if code_indent.is_some() {
+                                self.cleanup_generated_indent(document)?;
+                            }
                             let floor = self.insert_session.as_ref().map(|session| session.unit_floor);
                             let restore_split = document.format() == Format::Markdown
                                 && document.projection().blocks_for_region(&(self.cursor..self.cursor)).iter()
@@ -11020,6 +11027,9 @@ impl CommandInterpreter {
                                         original: record.original.clone(), source_record: Some(record),
                                     });
                                 }
+                            }
+                            if let Some(prefix) = code_indent {
+                                self.insert_code_enter_indent(document, prefix)?;
                             }
                         } else if edit.range.is_empty() {
                             let value = RegisterValue::characterwise(&edit.replacement);
@@ -12529,7 +12539,7 @@ impl CommandInterpreter {
         let repeat_value = replacement.clone();
         let mut replacement = replacement.clone();
         let replacement_count = if is_single_semantic_hard_break(&replacement) {
-            if self.literal_indentation(document) && self.indentation_options().autoindent {
+            if self.literal_indentation_at(document, start..start) && self.indentation_options().autoindent {
                 let suffix = lines.slice_utf8(end..content_end)
                     .map_err(DocumentError::FormattedTextStorage)?;
                 end += crate::document::leading_whitespace_len(&suffix);

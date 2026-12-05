@@ -1119,7 +1119,7 @@ impl CommandInterpreter {
             };
             let replacement = match operator {
                 Operator::Delete | Operator::Change => {
-                    if operator == Operator::Change && extent.whole && self.literal_indentation(document)
+                    if operator == Operator::Change && extent.whole && self.literal_indentation_at(document, extent.text.clone())
                         && self.indentation_options().autoindent {
                         retained_indent = normalized[..crate::document::leading_whitespace_len(&normalized)].to_owned();
                     }
@@ -1233,7 +1233,7 @@ impl CommandInterpreter {
                 range.end -= 1;
             }
             if operator == Operator::Change && extent.whole && whole_hard_lines
-                && self.literal_indentation(document) && self.indentation_options().autoindent {
+                && self.literal_indentation_at(document, extent.text.clone()) && self.indentation_options().autoindent {
                 let line = lines.line_at_offset(range.start).map_err(|_| DocumentError::AmbiguousProjection)?;
                 let content = lines.slice_utf8(line.content_range()).map_err(DocumentError::FormattedTextStorage)?;
                 let prefix = crate::document::leading_whitespace_len(&content);

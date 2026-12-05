@@ -81,6 +81,16 @@ up to its limit in one undo unit. `tests/all/preview_shifts.rs` compares command
 and button results, wrapped-row caret retention, no-op history, counts, repeat
 and exact undo/redo. Text and Code retain their literal shift behavior.
 
+Code lines also take Code's indentation editing: autoindent on Enter, `o`,
+`O` and `r<Enter>`, soft tabs and soft-tab Backspace, Insert Ctrl-T/Ctrl-D,
+and the indentation retained by linewise `cc`/`S`, all measured on the
+formatted code line so container prefixes stay intact. A quoted code line
+keeps its quote's own Enter continuation and code-exit rule, then adds the
+indent; replay regenerates that indent rather than repeating it. Generated
+indentation on a blank line is removed by the next Enter, so two blank lines
+still leave the block. `tests/all/preview_code_indentation.rs` compares each
+key with a Code view of the same lines.
+
 `tests/all/markdown_test_support.rs` supplies encoded fixtures, reopen/history
 assertions and explicit Insert-boundary placement. A Normal-mode character
 position can differ from an Insert boundary at the end of a paragraph. Assert

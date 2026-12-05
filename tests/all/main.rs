@@ -9,6 +9,7 @@
 
 mod application_theme;
 mod preview_shifts;
+mod preview_code_indentation;
 mod vimscript_register_compatibility;
 mod audit_rich_boundaries;
 mod formatting_presentation_work;

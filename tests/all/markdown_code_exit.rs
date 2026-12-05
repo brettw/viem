@@ -365,8 +365,9 @@ fn whitespace_only_front_matter_row_exits_on_enter() {
     let original = code(&editor);
     insert_at(&mut editor, original.range.end);
     press(&mut editor, Key::Enter);
+    // Enter autoindents as in Code; typed spaces make the row authored.
     editor.type_keys("  ");
-    assert_eq!(&editor.document().text()[code(&editor).range], "  name: example\n  ");
+    assert_eq!(&editor.document().text()[code(&editor).range], "  name: example\n    ");
     press(&mut editor, Key::Enter);
     assert_exited(&mut editor, &original, "  name: example", source);
     let saved = editor.source();

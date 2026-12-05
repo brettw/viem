@@ -6,11 +6,13 @@ Viem is a modern reimplementation of vi for Mac and Windows. You can think of it
   * An interactive “WYSIWYG” Markdown preview mode to view and edit formatted Markdown files.
   * An interactive “diff” mode to interactively view and edit side-by-side diffs.
 
-  The name is derived from “vi” + “em” (like an em dash or em space, indicating the proportional font support).
+  <span></span><img src="docs/images/mac_markdown_preview.png" alt="Mac markdown preview screenshot" width="892" height="942">
 
 #### Why?
 
 I wanted more control over fonts and wanted to experiment with viewing and editing code in proportional fonts. With agentic coding, I find that I don’t spend much time coding, but I do spend a lot of time viewing and writing Markdown files that are either output or input from the agent, and reviewing and tweaking the resulting diffs.
+
+The name is derived from “vi” + “em” (like an em dash or em space, indicating the proportional font support).
 
 # Modern graphical frontends
 
@@ -34,6 +36,8 @@ Most manually typed Markdown formatting will be automatically converted to the c
 
 <img src="docs/images/table_insert.png" alt="" width="851" height="730">
 
+Full language-based syntax highlighting is supported in code blocks in Markdown Preview mode.
+
 # Diff views
 
 Viem supports side-by-side diffs. You can diff your current editing against the saved version on disk, or pick a git reference (staged, unstaged, any commit or any named branch).
@@ -45,8 +49,7 @@ Starting Viem in diff mode with no source file:
 ```
 viem --diff
 ```
-
-will show the result of `git diff` with the < and \> arrows navigating between files. You can expand and collapse context, 
+will show the result of `git diff` with the < and \> arrows navigating between files. You can expand and collapse context, move between chunks, and edit live. You can also open the same file in a different window at the same time, either in code or Markdown Preview mode, and watch the diff change live.
 
 # Build and run
 

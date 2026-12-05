@@ -92,6 +92,13 @@ impl CommandInterpreter {
         document.format().is_literal()
     }
 
+    /// Indentation editing treats text literally in Text and Code and on
+    /// every line of `range` inside a Markdown Preview code block, so code in
+    /// Preview autoindents and soft-tabs as it would in a Code view.
+    pub(super) fn literal_indentation_at(&self, document: &Document, range: std::ops::Range<usize>) -> bool {
+        document.format().is_literal() || document.preview_code_lines(&range).ok().flatten().is_some()
+    }
+
     fn commit_indent_edit(
         &mut self,
         document: &mut Document,
@@ -137,7 +144,7 @@ impl CommandInterpreter {
         open: bool,
         above: bool,
     ) -> GeneratedPrefix {
-        if !self.literal_indentation(document) {
+        if !self.literal_indentation_at(document, at..at) {
             return GeneratedPrefix::default();
         }
         let options = self.indentation_options();
@@ -233,6 +240,34 @@ impl CommandInterpreter {
             );
         }
         Ok(true)
+    }
+
+    /// Autoindent after a container's own Enter in a Preview code block, such
+    /// as one inside a quote. Replaying that Enter regenerates the indent, so
+    /// only the inserted payload, not the repeat program, records it.
+    pub(super) fn insert_code_enter_indent(
+        &mut self,
+        document: &mut Document,
+        prefix: GeneratedPrefix,
+    ) -> Result<(), DocumentError> {
+        if prefix.text.is_empty() || !self.literal_indentation_at(document, self.cursor..self.cursor) {
+            return Ok(());
+        }
+        let replaying = self.insert_session.as_ref().is_some_and(|session| session.replaying_program);
+        if let Some(session) = self.insert_session.as_mut() {
+            session.replaying_program = true;
+        }
+        let result = self.insert_text(document, &prefix.text);
+        if let Some(session) = self.insert_session.as_mut() {
+            session.replaying_program = replaying;
+            if result.is_ok() {
+                let value = RegisterValue::characterwise(&prefix.text);
+                session.record_edit(|_, inserted| inserted.append_inserted_payload(&value));
+            }
+        }
+        result?;
+        self.capture_generated_indent(document, prefix);
+        Ok(())
     }
 
     fn record_semantic_insert(
@@ -341,7 +376,7 @@ impl CommandInterpreter {
             let snapshot = document.hard_line_snapshot();
             let line_end = line_end(&snapshot, start);
             let suffix = snapshot.slice_utf8(start..line_end).map_err(DocumentError::FormattedTextStorage)?;
-            let removed_len = if self.indentation_options().autoindent && self.literal_indentation(document) {
+            let removed_len = if self.indentation_options().autoindent && self.literal_indentation_at(document, start..start) {
                 leading_whitespace_len(&suffix)
             } else { 0 };
             let inserted = format!("\n{}", prefix.text);
@@ -398,7 +433,7 @@ impl CommandInterpreter {
             return Ok(CommandOutput { document_changed: changed, cursor_moved: true, ..CommandOutput::complete() });
         }
         let mut removed_whitespace = String::new();
-        if self.indentation_options().autoindent && self.literal_indentation(document) {
+        if self.indentation_options().autoindent && self.literal_indentation_at(document, self.cursor..self.cursor) {
             let snapshot = document.hard_line_snapshot();
             let end = line_end(&snapshot, self.cursor);
             let suffix = snapshot
@@ -456,7 +491,7 @@ impl CommandInterpreter {
         &mut self,
         document: &mut Document,
     ) -> Result<CommandOutput, DocumentError> {
-        if !self.literal_indentation(document) {
+        if !self.literal_indentation_at(document, self.cursor..self.cursor) {
             return self.record_semantic_insert(document, "\t", EditSessionStep::Tab);
         }
         self.generated_indent = None;
@@ -517,7 +552,7 @@ impl CommandInterpreter {
         &mut self,
         document: &mut Document,
     ) -> Result<Option<CommandOutput>, DocumentError> {
-        if !self.literal_indentation(document) || self.mode != Mode::Insert {
+        if !self.literal_indentation_at(document, self.cursor..self.cursor) || self.mode != Mode::Insert {
             return Ok(None);
         }
         let options = self.indentation_options();
@@ -581,7 +616,7 @@ impl CommandInterpreter {
         document: &mut Document,
         outdent: bool,
     ) -> Result<CommandOutput, DocumentError> {
-        if !self.literal_indentation(document) {
+        if !self.literal_indentation_at(document, self.cursor..self.cursor) {
             return Ok(CommandOutput::complete());
         }
         self.invalidate_replace_restoration();

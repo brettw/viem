@@ -137,7 +137,8 @@ it into the last item, as Option-Enter would have; Shift-Tab at the start of
 such a paragraph moves it back out of the list. Unindent (`<<` or the toolbar
 button) on a top-level item removes its bullet, number or checkbox, and on a
 quoted paragraph removes one level of quotation. Inside a code block, indent
-and unindent shift the code lines by `shiftwidth`, as in a code file.
+and unindent shift the code lines by `shiftwidth`, as in a code file, and
+Enter, Tab, Backspace and Ctrl-T/Ctrl-D keep or adjust indentation the same way.
 
 - This is a loose list.
 

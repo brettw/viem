@@ -209,9 +209,9 @@ fn other_positions_and_paragraphs_keep_their_tab_behavior() {
         let start = move_at(retained, at, Key::BackTab);
         assert_eq!(source(&start), source(&inside), "{retained:?}");
     }
-    // Code keeps literal indentation input.
+    // Code keeps Code's literal indentation input, including soft tabs.
     let (core, _) = press_at("- one\n\n```\ncode\n```", 4, Key::Tab);
-    assert_eq!(core.document().text(), "one\n\tcode");
+    assert_eq!(core.document().text(), "one\n  code");
     assert_eq!(last_kind(&core), BlockKind::Paragraph);
 }
 

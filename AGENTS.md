@@ -421,6 +421,9 @@ Deliberate presentation differences from GitHub:
   front-matter envelope just as it removes an empty code fence. Until exit,
   blank rows retain their code-owner caret geometry and bottom padding.
   Passive HTML preformatted blocks retain literal Enter behavior.
+  On code lines (fenced, indented, quoted or front matter), autoindent on
+  Enter, `o`, `O` and `r<Enter>`, soft tabs, Backspace over soft tabs, Insert
+  Ctrl-T/Ctrl-D and the indentation `cc` and `S` retain behave as in Code.
 - Quotes, alerts, code blocks and lists share line-placement rules: a line a
   command adds beside the caret's line stays in that line's container, and
   linewise puts open lines like `o`/`O`. Code differences are listed rules, not
