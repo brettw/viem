@@ -67,6 +67,10 @@ In PowerShell, build and launch the Release editor.
 
 To launch the same build again, run `.\scripts\run-win.ps1`. For a Debug build, use `-Configuration Debug -Run`. [Windows build guide](src/win/README.md#build-and-run)
 
+* To run from the command line, set up an alias or a redirection script to .
+
+* To run as a git commit editor, set your git’s config to reference . This script will open a new Viem window and will block until that window is closed.
+
 ## macOS
 
 On macOS 26 or later, install the Xcode Command Line Tools with Swift 6.2 or later. You'll also need Rust with Cargo and Python 3. Quit Viem if it's already running, then build and launch the Release app.
@@ -76,3 +80,9 @@ make run
 ```
 
 This opens the bundled editor with the Markdown demo. For a Debug build, run `make run-debug`. [macOS development guide](docs/macos-development.md)
+
+* To run from the command line, set up an alias or a redirection script to `.build/Viem.app/Contents/MacOS/viem-cli`. This will bring the app to the foreground when it’s launched from the terminal (normally Mac doesn’t do this).
+
+* To run as a git commit editor, set your git’s config to reference `.build/release-app/Viem.app/Contents/MacOS/blocking-viem`. This script will open a new Viem window (switching to it) and will block until that window is closed.
+
+## Running
