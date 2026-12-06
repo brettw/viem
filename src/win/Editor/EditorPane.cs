@@ -280,7 +280,7 @@ internal sealed partial class EditorPane : Grid, IDisposable
         bool applyStartup = !preferences.StartupApplicationOptionsApplied;
         preferences.StartupApplicationOptionsApplied = true;
         Run(() => View.TakeStartupEffects(applyStartup));
-        if (InitialNumber is { } number) { View.Number(number); InitialNumber = null; }
+        if (InitialNumber is { } number) { View.Number(number); InitialNumber = null; keepsInheritedNumbers = true; }
         ApplyPreferences(); Refresh(); if (IsActive) FocusEditor();
         ready.TrySetResult(View);
         if (!diffBasePane) window.PaneReady(this);
@@ -817,9 +817,11 @@ internal sealed partial class EditorPane : Grid, IDisposable
     // Code views share one remembered word-wrap choice with diff mode, off
     // until first set: a view takes it when it starts showing Code, and its
     // changes there become the choice. Text and Markdown keep this view's
-    // own wrapping, which resumes when the view leaves Code.
+    // own wrapping, which resumes when the view leaves Code. A view starting
+    // to show Code also takes the remembered line-number choice, except that
+    // a split first shows the line numbers it copied from its source view.
     private bool? presentedCode;
-    private bool presentedWrap = true, proseWrap = true;
+    private bool presentedWrap = true, proseWrap = true, keepsInheritedNumbers;
     private void FollowCodeWordWrap()
     {
         if (View == null || disposed || installingDocument) return;
@@ -827,6 +829,8 @@ internal sealed partial class EditorPane : Grid, IDisposable
         bool wrap = (viewport.flags & VIEM_VIEWPORT_STATE_WRAP) != 0;
         bool? previous = presentedCode;
         bool before = presentedWrap;
+        bool keepsNumbers = previous == null && keepsInheritedNumbers;
+        keepsInheritedNumbers = false;
         presentedCode = code;
         presentedWrap = wrap;
         bool target;
@@ -842,7 +846,7 @@ internal sealed partial class EditorPane : Grid, IDisposable
             bool numbers = diffBasePane || window.IsDiffWindow
                 ? preferences.Get("diff", "lineNumbers", true)
                 : preferences.Get("code", "lineNumbers", View.NumberEnabled);
-            if (View.NumberEnabled != numbers) Run(() => View.Number(numbers));
+            if (!keepsNumbers && View.NumberEnabled != numbers) Run(() => View.Number(numbers));
         }
         else { proseWrap = wrap; return; }
         if (target != wrap) Run(() => View!.Wrap(target));

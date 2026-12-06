@@ -2170,7 +2170,8 @@ extension EVDocumentWindowController: EVDiffModeHost {
     guard command == .showLineNumbers else { return }
     if diffMode?.isEnabled == true {
       diffMode?.lineNumbersDidToggle(on: surface)
-    } else if pane.document?.editorBackend.sourceFormat == .code,
+    } else if let backend = pane.document?.editorBackend,
+      backend.sourceFormat == .code || (backend.isMarkdownBuffer && surface.currentDisplay == .source),
       let shows = (surface as? any EVDiffLineNumberControlling)?.showsLineNumbers {
       try? configuration.setCodeLineNumbers(shows)
     }

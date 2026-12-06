@@ -224,6 +224,7 @@ public final class EVEditorSurfaceController: NSViewController, EVEditorSurface,
         guard let previous = surface as? EVEditorSurfaceController, let oldSession = previous.session, let session else { return }
         do {
             try session.setNumber(oldSession.number())
+            keepsInheritedLineNumbers = presentedCode == nil
             if isViewLoaded { refreshPresentation() }
         } catch { report(error) }
     }
@@ -374,11 +375,15 @@ public final class EVEditorSurfaceController: NSViewController, EVEditorSurface,
     private var presentedCode: Bool?
     private var presentedWrap = true
     private var proseWrap = true
+    /// A split shows the line numbers it copied from its source view, rather
+    /// than the remembered Code choice, when it first appears.
+    private var keepsInheritedLineNumbers = false
 
     /// Code views share one remembered word-wrap choice with diff mode, off
     /// until first set: a view takes it when it starts showing Code, and its
     /// changes there become the choice. Text and Markdown keep this view's
-    /// own wrapping, which resumes when the view leaves Code.
+    /// own wrapping, which resumes when the view leaves Code. A view starting
+    /// to show Code also takes the remembered Code line-number choice.
     private func followCodeWordWrap() {
         guard let session, documentState.document_id != 0, viewportState.document_id == documentState.document_id
         else { return }
@@ -386,7 +391,10 @@ public final class EVEditorSurfaceController: NSViewController, EVEditorSurface,
         let wrap = wrapEnabled
         let previous = presentedCode
         presentedCode = isCode
+        let keepsLineNumbers = previous == nil && keepsInheritedLineNumbers
+        keepsInheritedLineNumbers = false
         defer { presentedWrap = wrapEnabled }
+        var numbersChanged = false
         let target: Bool
         switch (previous, isCode) {
         case (true?, true):
@@ -400,13 +408,25 @@ public final class EVEditorSurfaceController: NSViewController, EVEditorSurface,
         case (_, true):
             proseWrap = wrap
             target = backend.configuration.codeWordWrap
+            numbersChanged = !keepsLineNumbers && takeRememberedCodeLineNumbers()
         case (_, false):
             proseWrap = wrap
             return
         }
-        guard target != wrap else { return }
-        do { _ = try session.setWrap(target) } catch { report(error); return }
+        guard target != wrap || numbersChanged else { return }
+        if target != wrap {
+            do { _ = try session.setWrap(target) } catch { report(error); return }
+        }
         installPresentation(advancingSearch: false)
+    }
+
+    /// Diff mode applies its own line-number choice to both sides.
+    private func takeRememberedCodeLineNumbers() -> Bool {
+        guard let session, let shows = backend.configuration.codeLineNumbers,
+              liveDiffSession == nil, baseDiffSession == nil, currentDisplay != .diff,
+              (try? session.number()) != shows else { return false }
+        do { try session.setNumber(shows) } catch { report(error); return false }
+        return true
     }
 
     /// Give this view `wrap`; in Code, that is also the remembered choice.

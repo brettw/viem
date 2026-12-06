@@ -456,6 +456,74 @@ final class EVDiffModeTests: XCTestCase {
         XCTAssertTrue(try surface(text).wrapEnabled, "Text keeps its own wrapping")
     }
 
+    func testViewsStartingToShowCodeTakeTheRememberedLineNumbers() throws {
+        let configuration = try configuration()
+        let code = EVCoreDocumentBackend(configuration: configuration)
+        try code.read(source: Data("let x = 1\n".utf8), typeName: EVDocument.codeType,
+                      origin: .file(path: "/tmp/viem-numbers.rs", automaticCode: true))
+        XCTAssertFalse(try surface(code).showsLineNumbers, "Code keeps the view default until a choice is remembered")
+        try configuration.setCodeLineNumbers(true)
+        XCTAssertTrue(try surface(code).showsLineNumbers, "a new Code view uses the remembered choice")
+        let markdown = EVCoreDocumentBackend(configuration: configuration)
+        try markdown.read(source: Data("# Title\n\ntext\n".utf8), typeName: try XCTUnwrap(EVDocument.markdownType),
+                          origin: .file(path: "/tmp/viem-numbers.md", automaticCode: true))
+        let view = try surface(markdown)
+        XCTAssertFalse(view.showsLineNumbers, "Preview keeps the view's own line numbers")
+        view.requestedDisplay = .source
+        XCTAssertTrue(view.showsLineNumbers, "turning Preview off shows Code with the remembered choice")
+        let text = EVCoreDocumentBackend(configuration: configuration)
+        try text.read(source: Data("words\n".utf8), typeName: EVDocument.plainTextType, origin: .untitled)
+        XCTAssertFalse(try surface(text).showsLineNumbers, "Text keeps the view's own line numbers")
+    }
+
+    func testSplitKeepsTheLineNumbersItCopiesFromItsSourceView() throws {
+        let configuration = try configuration()
+        try configuration.setCodeLineNumbers(true)
+        let code = EVCoreDocumentBackend(configuration: configuration)
+        try code.read(source: Data("let x = 1\n".utf8), typeName: EVDocument.codeType,
+                      origin: .file(path: "/tmp/viem-numbers.rs", automaticCode: true))
+        let source = try surface(code)
+        source.setShowsLineNumbers(false)
+        let split = try XCTUnwrap(code.makeEditorSurface() as? EVEditorSurfaceController)
+        split.inheritLineNumberOption(from: source)
+        split.loadViewIfNeeded()
+        split.view.frame = NSRect(x: 0, y: 0, width: 480, height: 260)
+        split.viewDidLayout()
+        XCTAssertFalse(split.showsLineNumbers)
+    }
+
+    func testComparedViewIgnoresCodesRememberedLineNumbers() throws {
+        let configuration = try configuration()
+        try configuration.setCodeLineNumbers(true)
+        let new = EVCoreDocumentBackend(configuration: configuration)
+        try new.read(source: Data("# Title\n\ntext\n".utf8), typeName: try XCTUnwrap(EVDocument.markdownType),
+                     origin: .file(path: "/tmp/viem-numbers.md", automaticCode: true))
+        let surface = try surface(new)
+        let base = try XCTUnwrap(try new.makeDiffBase(source: Data("# Title\n".utf8)) as? EVCoreDocumentBackend)
+        let session = try new.beginDiff(base: base, baseSurface: try self.surface(base), surface: surface,
+                                        aligned: true, collapsed: false, editable: true)
+        XCTAssertFalse(surface.showsLineNumbers, "diff mode applies its own line-number choice")
+        session.end()
+    }
+
+    func testShowingLineNumbersInMarkdownSourceRemembersCodesChoice() throws {
+        let configuration = try configuration()
+        let backend = EVCoreDocumentBackend(configuration: configuration)
+        try backend.read(source: Data("# Title\n".utf8), typeName: try XCTUnwrap(EVDocument.markdownType),
+                         origin: .file(path: "/tmp/viem-numbers.md", automaticCode: true))
+        let document = EVDocument(editorBackend: backend)
+        let surface = backend.makeEditorSurface(display: .source)
+        let window = EVDocumentWindowController(document: document, editorSurface: surface, configuration: configuration)
+        defer { window.window?.orderOut(nil); document.close() }
+        let item = NSMenuItem(title: "Show line numbers", action: nil, keyEquivalent: "")
+        item.tag = EVMenuCommand.showLineNumbers.rawValue
+        window.documentContentController.performEditorMenuCommand(item)
+        XCTAssertEqual(configuration.codeLineNumbers, true)
+        surface.requestedDisplay = .preview
+        window.documentContentController.performEditorMenuCommand(item)
+        XCTAssertEqual(configuration.codeLineNumbers, true, "Preview doesn't change Code's choice")
+    }
+
     func testBothDiffSidesShareCodesWordWrapAndProseResumesAfterwards() throws {
         let configuration = try configuration()
         let new = EVCoreDocumentBackend(configuration: configuration)
