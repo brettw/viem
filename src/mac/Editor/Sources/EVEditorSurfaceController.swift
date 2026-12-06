@@ -375,6 +375,7 @@ public final class EVEditorSurfaceController: NSViewController, EVEditorSurface,
     private var presentedCode: Bool?
     private var presentedWrap = true
     private var proseWrap = true
+    private var proseLineNumbers = false
     /// A split shows the line numbers it copied from its source view, rather
     /// than the remembered Code choice, when it first appears.
     private var keepsInheritedLineNumbers = false
@@ -382,8 +383,9 @@ public final class EVEditorSurfaceController: NSViewController, EVEditorSurface,
     /// Code views share one remembered word-wrap choice with diff mode, off
     /// until first set: a view takes it when it starts showing Code, and its
     /// changes there become the choice. Text and Markdown keep this view's
-    /// own wrapping, which resumes when the view leaves Code. A view starting
-    /// to show Code also takes the remembered Code line-number choice.
+    /// own wrapping, which resumes when the view leaves Code. Line numbers
+    /// follow the remembered Code choice the same way, but only once one is
+    /// remembered.
     private func followCodeWordWrap() {
         guard let session, documentState.document_id != 0, viewportState.document_id == documentState.document_id
         else { return }
@@ -405,8 +407,10 @@ public final class EVEditorSurfaceController: NSViewController, EVEditorSurface,
             return
         case (true?, false):
             target = proseWrap
+            numbersChanged = restoreProseLineNumbers()
         case (_, true):
             proseWrap = wrap
+            proseLineNumbers = (try? session.number()) ?? false
             target = backend.configuration.codeWordWrap
             numbersChanged = !keepsLineNumbers && takeRememberedCodeLineNumbers()
         case (_, false):
@@ -426,6 +430,12 @@ public final class EVEditorSurfaceController: NSViewController, EVEditorSurface,
               liveDiffSession == nil, baseDiffSession == nil, currentDisplay != .diff,
               (try? session.number()) != shows else { return false }
         do { try session.setNumber(shows) } catch { report(error); return false }
+        return true
+    }
+
+    private func restoreProseLineNumbers() -> Bool {
+        guard let session, (try? session.number()) != proseLineNumbers else { return false }
+        do { try session.setNumber(proseLineNumbers) } catch { report(error); return false }
         return true
     }
 

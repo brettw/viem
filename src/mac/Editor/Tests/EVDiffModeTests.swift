@@ -471,6 +471,14 @@ final class EVDiffModeTests: XCTestCase {
         XCTAssertFalse(view.showsLineNumbers, "Preview keeps the view's own line numbers")
         view.requestedDisplay = .source
         XCTAssertTrue(view.showsLineNumbers, "turning Preview off shows Code with the remembered choice")
+        view.requestedDisplay = .preview
+        XCTAssertFalse(view.showsLineNumbers, "Preview resumes the view's own line numbers")
+        try configuration.setCodeLineNumbers(false)
+        view.setShowsLineNumbers(true)
+        view.requestedDisplay = .source
+        XCTAssertFalse(view.showsLineNumbers)
+        view.requestedDisplay = .preview
+        XCTAssertTrue(view.showsLineNumbers, "line numbers shown in Preview come back after Code")
         let text = EVCoreDocumentBackend(configuration: configuration)
         try text.read(source: Data("words\n".utf8), typeName: EVDocument.plainTextType, origin: .untitled)
         XCTAssertFalse(try surface(text).showsLineNumbers, "Text keeps the view's own line numbers")
@@ -503,7 +511,9 @@ final class EVDiffModeTests: XCTestCase {
         let session = try new.beginDiff(base: base, baseSurface: try self.surface(base), surface: surface,
                                         aligned: true, collapsed: false, editable: true)
         XCTAssertFalse(surface.showsLineNumbers, "diff mode applies its own line-number choice")
+        surface.setShowsLineNumbers(true)
         session.end()
+        XCTAssertFalse(surface.showsLineNumbers, "Markdown resumes its own line numbers")
     }
 
     func testShowingLineNumbersInMarkdownSourceRemembersCodesChoice() throws {

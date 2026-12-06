@@ -817,11 +817,12 @@ internal sealed partial class EditorPane : Grid, IDisposable
     // Code views share one remembered word-wrap choice with diff mode, off
     // until first set: a view takes it when it starts showing Code, and its
     // changes there become the choice. Text and Markdown keep this view's
-    // own wrapping, which resumes when the view leaves Code. A view starting
-    // to show Code also takes the remembered line-number choice, except that
-    // a split first shows the line numbers it copied from its source view.
+    // own wrapping, which resumes when the view leaves Code. Line numbers
+    // follow the remembered choice the same way, once one is remembered,
+    // except that a split first shows the line numbers it copied from its
+    // source view.
     private bool? presentedCode;
-    private bool presentedWrap = true, proseWrap = true, keepsInheritedNumbers;
+    private bool presentedWrap = true, proseWrap = true, proseNumbers, keepsInheritedNumbers;
     private void FollowCodeWordWrap()
     {
         if (View == null || disposed || installingDocument) return;
@@ -840,9 +841,12 @@ internal sealed partial class EditorPane : Grid, IDisposable
             window.DiffWrapChanged(this, wrap);
             return;
         }
-        if (previous == true) target = proseWrap;
+        if (previous == true) {
+            target = proseWrap;
+            if (View.NumberEnabled != proseNumbers) Run(() => View!.Number(proseNumbers));
+        }
         else if (code) {
-            proseWrap = wrap; target = preferences.CodeWordWrap;
+            proseWrap = wrap; proseNumbers = View.NumberEnabled; target = preferences.CodeWordWrap;
             bool numbers = diffBasePane || window.IsDiffWindow
                 ? preferences.Get("diff", "lineNumbers", true)
                 : preferences.Get("code", "lineNumbers", View.NumberEnabled);
