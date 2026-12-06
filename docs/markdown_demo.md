@@ -206,7 +206,9 @@ passive HTML image attributes.
 Standalone images use the **Image** paragraph style. Edit that style to change
 margins, borders and padding. Its font sets the extra line spacing below the
 image and also applies to image location labels.
-Inline images keep the surrounding paragraph layout.
+Inline images keep the surrounding paragraph layout. With the Insert caret
+beside a standalone image, including a sized one, Insert Image and typing add
+to its paragraph.
 In Preview, Reload (beside Delete) rereads a local image after it changes on disk.
 
 This screenshot uses a same-directory path containing a space:

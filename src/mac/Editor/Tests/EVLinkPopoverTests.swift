@@ -173,6 +173,18 @@ final class EVLinkPopoverTests: XCTestCase {
         XCTAssertEqual(try backend.serializedSource(typeName: EVDocument.markdownType), Data(source.utf8))
     }
 
+    func testToolbarOpensAtTheLineEndAfterInsertA() throws {
+        let (_, surface, window) = try editor("before", type: EVDocument.markdownType)
+        defer { surface.linkPopover.close(); window.close() }
+        let session = try XCTUnwrap(surface.session)
+        surface.performInput { _ = try session.sendText("A") }
+        let toolbar = surface.formattingToolbar
+        toolbar.refresh()
+        XCTAssertTrue(toolbar.insertLink.isEnabled)
+        toolbar.insertLink.performClick(nil)
+        XCTAssertTrue(surface.linkPopover.isEditing)
+    }
+
     func testToolbarUsesSelectedTextAndAppliesOneUndoableLinkInBothViews() throws {
         for type in [EVDocument.markdownType] {
             let (backend, surface, window) = try editor("before words after", type: type)

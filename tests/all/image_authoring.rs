@@ -855,3 +855,29 @@ fn sizing_image_in_large_document_uses_only_local_projection() {
     assert!(doc.undo());
     assert_eq!(doc.source_bytes(), source.as_bytes());
 }
+
+#[test]
+fn standalone_html_image_lines_accept_insertion_beside_the_image() {
+    let tag = "<img src=\"a.png\" width=\"20\">";
+    for (source, prefix) in [(tag.to_string(), ""), (format!("> {tag}"), "> "), (format!("- {tag}"), "- ")] {
+        let mut doc = document(&format!("{source}\n\nnext"), Format::Markdown);
+        // The lone tag is an HTML block until something shares its line.
+        let image = doc.image_snapshot_at(doc.text_point(0).unwrap()).unwrap().unwrap();
+        assert!(doc.can_insert_image(image.range.end..image.range.end), "{source}");
+        assert!(doc.can_insert_link(image.range.start..image.range.start), "{source}");
+        let (edit, caret) = doc.prepare_image_edit(doc.id(), doc.revision(), ImageEditIntent::Insert {
+            range: image.range.end..image.range.end, text: "n".into(), destination: "n.png".into(), width: None, height: None,
+        }).unwrap();
+        assert_eq!(caret, image.range.end);
+        doc.commit_model_transaction(edit).unwrap();
+        assert_eq!(String::from_utf8(doc.source_bytes()).unwrap(), format!("{prefix}{tag}![n](<n.png>)\n\nnext"));
+        assert!(doc.undo());
+        assert_eq!(String::from_utf8(doc.source_bytes()).unwrap(), format!("{source}\n\nnext"));
+    }
+    // Other HTML blocks keep their literal Markdown, so they still refuse.
+    for source in ["<div><img src=\"a.png\"></div>", "<p>\n<img src=\"a.png\">\n</p>", "<img src=\"a.png\">\n</p>"] {
+        let doc = document(source, Format::Markdown);
+        let image = doc.projection().inline_images_for_region(&(0..doc.text().len())).pop().unwrap();
+        assert!(!doc.can_insert_image(image.range.end..image.range.end), "{source}");
+    }
+}

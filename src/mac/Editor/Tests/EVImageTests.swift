@@ -545,6 +545,31 @@ final class EVImageTests: XCTestCase {
         XCTAssertEqual(surface.selectedUTF8Ranges(), [1..<4])
     }
 
+    func testImageToolbarAtTheEndOfAnImageParagraphInsertsBesideTheImage() throws {
+        // Insert `A` leaves a downstream caret at the line end, which has no
+        // downstream caret stop; the popup anchors like the drawn caret.
+        for (source, expected) in [("![old](old.png)\n\nnext", "![old](old.png)![new](<new.png>)\n\nnext"),
+                                   ("<img src=\"old.png\" width=\"20\">", "<img src=\"old.png\" width=\"20\">![new](<new.png>)"),
+                                   ("text", "text![new](<new.png>)")] {
+            let (backend, surface, window) = try editor(source, type: EVDocument.markdownType)
+            defer { surface.imagePopover.close(); window.close() }
+            let session = try XCTUnwrap(surface.session)
+            surface.performInput { _ = try session.sendText("A") }
+            let toolbar = surface.formattingToolbar
+            toolbar.refresh()
+            XCTAssertTrue(toolbar.insertImage.isEnabled, source)
+            toolbar.insertImage.performClick(nil)
+            let popup = surface.imagePopover
+            XCTAssertTrue(popup.isEditing, source)
+            popup.textField.stringValue = "new"
+            popup.destinationField.stringValue = "new.png"
+            popup.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+            popup.applyButton.performClick(nil)
+            XCTAssertNil(surface.commandOutput, source)
+            XCTAssertEqual(String(decoding: try backend.serializedSource(typeName: EVDocument.markdownType), as: UTF8.self), expected)
+        }
+    }
+
     func testImageToolbarAtUnselectedInsertCaretInsertsNewImageBesideExistingObject() throws {
         let source = "A![old](old.png)B"
         let (backend, surface, window) = try editor(source, type: EVDocument.markdownType)

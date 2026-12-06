@@ -78,6 +78,43 @@ impl Document {
                 html: image.html,
             }))
     }
+    /// A line holding only one `<img>` tag is a GFM HTML block, whose
+    /// Markdown stays literal. Content beside the tag on the same line makes
+    /// it an ordinary paragraph again, as typing there does, so its edges
+    /// accept inline insertions. Other HTML blocks, including wrappers whose
+    /// tags are hidden, keep refusing.
+    pub(super) fn is_standalone_html_image_edge(
+        &self,
+        range: &Range<usize>,
+        block: &projection::Block,
+    ) -> bool {
+        if !range.is_empty() {
+            return false;
+        }
+        let Some(image) = self.projection().inline_images_for_region(&block.range).into_iter()
+            .find(|image| image.html && image.range == block.range
+                && (range.start == image.range.start || range.start == image.range.end)) else { return false };
+        let Some((line, content)) = self.source_line_content(image.source.start) else { return false };
+        content == image.source
+            && matches!(self.markdown_html_row_owner(block),
+                Ok(Some((owner, _))) if line.start <= owner.start && owner.end <= line.end)
+    }
+    /// The physical source line containing `at`, and its content after the
+    /// Markdown container prefix without surrounding blanks.
+    fn source_line_content(&self, at: usize) -> Option<(Range<usize>, Range<usize>)> {
+        let lines = &self.state().source_hard_lines;
+        let line = lines.line_at_offset(at).and_then(|index| lines.get(index))?;
+        let bytes = self.state().source.bytes_in(line.clone())?;
+        let decoded = self.encoding().decode_region(&bytes, line.start).ok()?;
+        let text = decoded.text.trim_end_matches(['\r', '\n']);
+        let container = self.markdown_container_prefix_len(text);
+        let content = text[container..].trim_start_matches([' ', '\t']);
+        let start = text.len() - content.len();
+        let end = text.trim_end_matches([' ', '\t']).len().max(start);
+        let encoded = |text: &str| self.encoding().encode_fragment(text).ok().map(|bytes| bytes.len());
+        let content = line.start + encoded(&text[..start])?..line.start + encoded(&text[..end])?;
+        Some((line, content))
+    }
     pub fn can_insert_image(&self, range: Range<usize>) -> bool {
         self.can_insert_link(range.clone())
             && self

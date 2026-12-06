@@ -152,7 +152,7 @@ impl Document {
     /// An HTML leaf may begin after hidden opening rows or end before hidden
     /// closing rows. Return the parsed source owner and its complete visible
     /// extent so callers can distinguish outer boundaries from shared leaves.
-    pub(super) fn markdown_html_row_owner(
+    pub(in crate::document) fn markdown_html_row_owner(
         &self,
         block: &super::super::Block,
     ) -> Result<Option<(Range<usize>, Range<usize>)>, DocumentError> {

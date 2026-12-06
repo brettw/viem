@@ -1297,7 +1297,10 @@ impl Document {
             .projection()
             .blocks_for_region(&range)
             .iter()
-            .any(|block| block.markdown_html || block.thematic_break)
+            .any(|block| {
+                (block.markdown_html && !self.is_standalone_html_image_edge(&range, block))
+                    || block.thematic_break
+            })
         {
             return false;
         }

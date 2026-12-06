@@ -166,6 +166,16 @@ fn link_reference_and_image_follow_their_contexts() {
 }
 
 #[test]
+fn image_insertion_is_available_beside_an_image_alone_in_its_paragraph() {
+    for source in ["![alt](image.png)", "<img src=\"image.png\" width=\"20\">"] {
+        let (mut core, view) = open(source);
+        key(&mut core, view, Key::Char('A'));
+        let image = actions(&core, view);
+        assert_eq!((image.state(Image), image.is_enabled(Image)), (SemanticStyleState::Off, true), "{source}");
+    }
+}
+
+#[test]
 fn table_insertion_needs_a_place_outside_tables() {
     let (core, view) = open("plain");
     assert!(actions(&core, view).is_enabled(Table));

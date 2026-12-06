@@ -421,7 +421,7 @@ final class EVInlineContentPopoverController: NSObject, NSTextFieldDelegate, NSC
     }
 
     private func anchorRect(for link: EVInlineContentContext.Item?) -> NSRect? {
-        guard let surface, let session = surface.session, let snapshot = surface.layoutSnapshot,
+        guard let surface, let snapshot = surface.layoutSnapshot,
               snapshot.info.identity.document_id == surface.viewPresentation.document_id,
               snapshot.info.identity.document_revision == surface.viewPresentation.document_revision else { return nil }
         let editor = surface.editorView
@@ -437,9 +437,8 @@ final class EVInlineContentPopoverController: NSObject, NSTextFieldDelegate, NSC
             }
             return nil
         }
-        guard let geometry = try? session.caretGeometry(offset: link?.start ?? surface.viewPresentation.cursor_utf8_offset,
-                affinity: surface.viewPresentation.cursor_affinity, in: snapshot.info) else { return nil }
-        let rect = editor.viewRect(geometry.rect)
+        guard let rect = editor.caretRect(offset: link?.start ?? surface.viewPresentation.cursor_utf8_offset,
+                snapshot: snapshot) else { return nil }
         return rect.intersects(editor.textViewportRect) ? rect : nil
     }
 

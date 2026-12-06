@@ -4169,7 +4169,9 @@ class EVEditorView: NSView, @preconcurrency NSTextInputClient {
         return NSPoint(x: rect.midX, y: isFlipped ? rect.midY : bounds.height - rect.midY)
     }
 
-    private func caretRect(
+    /// The caret's view rect, trying the other affinity where the requested
+    /// side has no caret stop (a line end reached by Insert `A`, for example).
+    func caretRect(
         offset: UInt64,
         affinity: UInt32? = nil,
         snapshot: EVLayoutExport
