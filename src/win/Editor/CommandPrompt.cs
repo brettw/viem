@@ -1,4 +1,4 @@
-using System.Numerics;
+using System.Globalization;
 using System.Text;
 using Microsoft.Graphics.Canvas.Text;
 using Microsoft.Graphics.Canvas.UI.Xaml;
@@ -22,6 +22,9 @@ internal sealed partial class CommandPrompt : Grid, IDisposable
     private float scroll;
     private ChromeStyle? fontStyle;
     private string displayText = "";
+    private string? indexedText;
+    private readonly Dictionary<ulong, int> displayIndices = [];
+    private readonly List<(ulong Offset, float X)> caretStops = [];
     private bool resourcesReady;
     private bool dragging, caret = true;
     private ulong anchor;
@@ -36,14 +39,13 @@ internal sealed partial class CommandPrompt : Grid, IDisposable
             if (layout == null || state == null) return;
             float top = ((float)ActualHeight - (float)layout.LayoutBounds.Height) / 2 + pane.CommandVerticalInset;
             float left = pane.CommandInset - scroll;
-            var map = new Utf8IndexMap(state.Text);
-            int prefixLength = Prefix(state).Length;
-            int start = map.Utf16(checked((int)Math.Min(state.Anchor, state.Active))) + prefixLength, end = map.Utf16(checked((int)Math.Max(state.Anchor, state.Active))) + prefixLength;
+            int start = DisplayIndex(Math.Min(state.Anchor, state.Active));
+            int end = DisplayIndex(Math.Max(state.Anchor, state.Active));
             if (start != end)
                 foreach (var r in layout.GetCharacterRegions(start, end - start))
                 { var bounds = r.LayoutBounds; bounds.X += left; bounds.Y += top; e.DrawingSession.FillRectangle(bounds, preferences.Theme.Selection); }
             e.DrawingSession.DrawTextLayout(layout, left, top, style.Foreground);
-            int active = map.Utf16(checked((int)state.Active)) + prefixLength; var p = layout.GetCaretPosition(active, false);
+            var p = layout.GetCaretPosition(DisplayIndex(state.Active), false);
             if (caret) e.DrawingSession.DrawLine(p.X + left, top, p.X + left, top + (float)layout.LayoutBounds.Height, style.Foreground, 2);
 #if DEBUG
             LastDrawnText = displayText;
@@ -62,29 +64,56 @@ internal sealed partial class CommandPrompt : Grid, IDisposable
     private ulong Hit(global::Windows.Foundation.Point point)
     {
         if (layout == null || state == null) return 0;
-        float top = ((float)ActualHeight - (float)layout.LayoutBounds.Height) / 2 + pane.CommandVerticalInset;
-        layout.HitTest(new Vector2((float)(point.X - pane.CommandInset) + scroll, (float)point.Y - top), out var region, out bool trailing);
-        int position = Math.Clamp(region.CharacterIndex + (trailing ? region.CharacterCount : 0) - Prefix(state).Length, 0, state.Text.Length);
-        return (ulong)Encoding.UTF8.GetByteCount(state.Text.AsSpan(0, position));
+        double x = point.X - pane.CommandInset + scroll;
+        return caretStops.MinBy(stop => Math.Abs(stop.X - x)).Offset;
+    }
+
+    private int DisplayIndex(ulong offset) => Prefix(state!).Length + displayIndices[offset];
+
+    private string IndexText(string text)
+    {
+        displayIndices.Clear();
+        var display = new StringBuilder(text.Length);
+        ulong offset = 0;
+        foreach (var rune in text.EnumerateRunes())
+        {
+            displayIndices[offset] = display.Length;
+            int value = rune.Value;
+            if (value < 32) display.Append('^').Append((char)(value + 64));
+            else if (value == 127) display.Append("^?");
+            else if (value is >= 128 and <= 159 or 0x2028 or 0x2029) display.Append($"<{value:x2}>");
+            else display.Append(rune.ToString());
+            offset += (ulong)rune.Utf8SequenceLength;
+        }
+        displayIndices[offset] = display.Length;
+        indexedText = text;
+        return display.ToString();
     }
     public void Refresh()
     {
         if (pane.View == null) return;
         state = pane.View.Prompt();
         string prefix = Prefix(state);
-        if (prefix.Length == 0) { layout?.Dispose(); layout = null; displayText = ""; scroll = 0; return; }
+        if (prefix.Length == 0) { ClearPresentation(); return; }
         // A newly shown CanvasControl may not have a device or width yet.
         // CreateResources/SizeChanged will render the latest core prompt when ready.
         if (!resourcesReady || ActualWidth <= 0) return;
-        string text = prefix + state.Text;
         var style = pane.CommandStyle;
-        if (layout == null || displayText != text || fontStyle?.FontIdentity != style.FontIdentity)
+        if (layout == null || indexedText != state.Text || displayText[0] != prefix[0] || fontStyle?.FontIdentity != style.FontIdentity)
         {
+            string text = prefix + IndexText(state.Text);
             layout?.Dispose();
             layout = style.Layout(canvas.Device, text);
             displayText = text; fontStyle = style;
+            caretStops.Clear();
+            var map = new Utf8IndexMap(state.Text);
+            foreach (int boundary in StringInfo.ParseCombiningCharacters(state.Text).Append(state.Text.Length))
+            {
+                ulong offset = (ulong)map.Utf8(boundary);
+                caretStops.Add((offset, layout.GetCaretPosition(DisplayIndex(offset), false).X));
+            }
         }
-        float x = layout.GetCaretPosition(new Utf8IndexMap(state.Text).Utf16(checked((int)state.Active)) + prefix.Length, false).X;
+        float x = layout.GetCaretPosition(DisplayIndex(state.Active), false).X;
         float available = Math.Max(1, (float)(ActualWidth - pane.CommandInset - pane.CommandRightInset));
         scroll = Math.Min(scroll, Math.Max(0, (float)layout.LayoutBounds.Width - available));
         if (x - scroll > available) scroll = x - available;
@@ -94,7 +123,8 @@ internal sealed partial class CommandPrompt : Grid, IDisposable
     private static string Prefix(PromptState value) => value.Info.identity.kind switch { 1 => ":", 2 => "/", 3 => "?", 4 => "=", _ => "" };
     internal void ClearPresentation()
     {
-        state = null; layout?.Dispose(); layout = null; displayText = ""; scroll = 0;
+        state = null; layout?.Dispose(); layout = null; displayText = ""; indexedText = null; scroll = 0;
+        displayIndices.Clear(); caretStops.Clear();
         canvas.Invalidate();
     }
 #if DEBUG

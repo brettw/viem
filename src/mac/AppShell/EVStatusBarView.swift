@@ -87,6 +87,7 @@ public final class EVStatusBarView: NSView, NSMenuItemValidation {
     let letterSpacing: CGFloat
     let line: CTLine
     let utf16Positions: [Int: Int]
+    let displayIndices: [Int: Int]
     let caretStops: [(utf8: Int, x: CGFloat)]
   }
   /// Only the current command is retained. Moving its cursor or selecting text
@@ -523,26 +524,30 @@ public final class EVStatusBarView: NSView, NSMenuItemValidation {
       string: command.displayText, attributes: commandTextAttributes))
     let promptLength = command.prompt.utf16.count
     var utf16Positions = [0: promptLength]
+    var displayIndices = [promptLength: promptLength]
     var utf8Offset = 0
+    var sourceUTF16 = promptLength
     var utf16Offset = promptLength
     // Composition can place the caret at a scalar boundary within a grapheme.
     // Keep those UTF-8 positions distinct from the pointer's grapheme stops.
     for scalar in command.text.unicodeScalars {
       utf8Offset += scalar.utf8.count
-      utf16Offset += scalar.utf16.count
+      sourceUTF16 += scalar.utf16.count
+      utf16Offset += EVStatusCommandLine.displayScalar(scalar).utf16.count
       utf16Positions[utf8Offset] = utf16Offset
+      displayIndices[sourceUTF16] = utf16Offset
     }
     var caretStops = [(utf8: 0, x: CTLineGetOffsetForStringIndex(line, promptLength, nil))]
     utf8Offset = 0
-    utf16Offset = promptLength
     for character in command.text {
-      let text = String(character)
-      utf8Offset += text.utf8.count
-      utf16Offset += text.utf16.count
-      caretStops.append((utf8: utf8Offset, x: CTLineGetOffsetForStringIndex(line, utf16Offset, nil)))
+      utf8Offset += character.utf8.count
+      if let index = utf16Positions[utf8Offset] {
+        caretStops.append((utf8: utf8Offset, x: CTLineGetOffsetForStringIndex(line, index, nil)))
+      }
     }
     let shape = CommandShape(prompt: command.prompt, text: command.text, font: font,
-      letterSpacing: spacing, line: line, utf16Positions: utf16Positions, caretStops: caretStops)
+      letterSpacing: spacing, line: line, utf16Positions: utf16Positions,
+      displayIndices: displayIndices, caretStops: caretStops)
     commandShape = shape
     return shape
   }
@@ -608,15 +613,18 @@ public final class EVStatusBarView: NSView, NSMenuItemValidation {
     let text = command.displayText
     let rendered = NSMutableAttributedString(
       string: text, attributes: commandTextAttributes)
-    let length = rendered.length
-    if let marked = command.markedDisplayRange, NSMaxRange(marked) <= length {
+    let indices = shapeCommand(command).displayIndices
+    func displayRange(_ range: NSRange?) -> NSRange? {
+      guard let range, let start = indices[range.location], let end = indices[NSMaxRange(range)]
+        else { return nil }
+      return NSRange(location: start, length: end - start)
+    }
+    if let marked = displayRange(command.markedDisplayRange) {
       rendered.addAttributes(
         [.underlineStyle: NSUnderlineStyle.single.rawValue, .underlineColor: foreground],
         range: marked)
     }
-    if let selected = command.selectedDisplayRange, selected.length > 0,
-      NSMaxRange(selected) <= length
-    {
+    if let selected = displayRange(command.selectedDisplayRange), selected.length > 0 {
       rendered.addAttribute(.backgroundColor, value: foreground.withAlphaComponent(0.3), range: selected)
     }
     let lineHeight = ceil(font.ascender - font.descender + font.leading)

@@ -2167,6 +2167,13 @@ fn plan_substitution(
     let lines = context.resolved_addresses.as_ref().and_then(|addresses| addresses.range.clone())
         .ok_or(ExExecuteError::AddressOverflow)?;
     let limits = RegexLimits::default();
+    if document.format().is_markdown()
+        && matches!(stored.pattern.as_str(), "\r" | r"\r")
+        && stored.replacement.is_empty() && !stored.flags.confirm
+        && lines.source.is_some()
+    {
+        return plan_physical_carriage_return_removal(document, &lines, stored, limits, plan);
+    }
     let regex = CompiledRegex::compile(
         &stored.pattern,
         stored
@@ -2218,6 +2225,48 @@ fn plan_substitution(
         document: document.id(),
         revision: document.revision(),
         edits: fragment_edits,
+    });
+    plan.next_substitute = Some(stored);
+    Ok(())
+}
+
+/// An exact CR deletion over physical addresses edits literal source. A CR
+/// can hide in syntax or keep a blank row from collapsing in Preview.
+fn plan_physical_carriage_return_removal(
+    document: &Document,
+    lines: &ResolvedExRange,
+    stored: StoredSubstitute,
+    limits: RegexLimits,
+    plan: &mut ExPlan,
+) -> Result<(), ExExecuteError> {
+    use crate::document::SourcePatch;
+    let occurrence = stored.flags.occurrence.unwrap_or(1);
+    let skip = occurrence.checked_sub(1).ok_or(ExExecuteError::InvalidCount(0))?;
+    if lines.source.as_ref().unwrap().len() as u64 > limits.work {
+        return Err(RegexError::RegexResourceLimit("search work").into());
+    }
+    let mut patches = Vec::new();
+    for index in lines.start.index..=lines.end.index {
+        patches.extend(document.physical_line_carriage_returns(index)?.into_iter()
+            .skip(usize::try_from(skip).unwrap_or(usize::MAX))
+            .take(if stored.flags.global { usize::MAX } else { 1 })
+            .map(|range| SourcePatch::primary(range, Vec::new())));
+    }
+    if patches.is_empty() && !stored.flags.suppress_errors {
+        return Err(ExExecuteError::PatternNotFound(stored.pattern));
+    }
+    plan.outcome.substitutions = patches.len();
+    if let Some(first) = patches.first() {
+        plan.outcome.navigation = Some(ExNavigation::PhysicalSourceOffset(first.range().start));
+        plan.affected_marks = Some((ExAffectedMarkKind::Substitute, lines.start.content.start..lines.end.content.end));
+    }
+    if stored.flags.print || stored.flags.number || stored.flags.list {
+        plan.outcome.frontend_requests.push(ExFrontendRequest::Info(ExInfoRequest::PrintLines {
+            range: lines.clone(), number: stored.flags.number, list: stored.flags.list,
+        }));
+    }
+    plan.mutation = ExMutation::Model(ModelRequest::ApplyPhysicalSourcePatches {
+        document: document.id(), revision: document.revision(), patches,
     });
     plan.next_substitute = Some(stored);
     Ok(())

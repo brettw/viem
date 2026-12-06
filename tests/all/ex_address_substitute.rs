@@ -1,5 +1,5 @@
 use viem_core::command::{CommandStatus, InputEvent, Key, LineMode};
-use viem_core::document::{Document, Encoding, Format};
+use viem_core::document::{Document, Encoding, FileFormat, Format};
 use viem_core::layout::MockTextMeasurementProvider;
 use viem_core::{Core, CoreEvent, ViewId};
 
@@ -74,6 +74,37 @@ fn numeric_substitution_does_not_match_hidden_markup_or_cross_its_source_range()
         CommandStatus::ExError(_)
     ));
     assert_eq!(core.document().source_bytes(), b"**aa**\nnext");
+}
+
+#[test]
+fn quoted_cr_substitution_removes_literal_crs_from_markdown_source() {
+    let source = "# Title\r\n\r\nbody\r\n\r\n```powershell\r\ncode\r\n```\r\n\nlast\n";
+    let (mut core, view) = editor(source, Format::Markdown, 400.);
+    keys(&mut core, view, ":%s/");
+    for key in [Key::Ctrl('q'), Key::Ctrl('m')] {
+        let output = core.handle(view, CoreEvent::Input(InputEvent::Key(key))).unwrap();
+        assert_eq!(output.command.unwrap().status, CommandStatus::Pending);
+    }
+    assert_eq!(ex(&mut core, view, "//"), CommandStatus::Complete);
+    let expected = source.replace('\r', "");
+    assert_eq!(core.document().source_bytes(), expected.as_bytes());
+    assert_eq!(core.document().text(), editor(&expected, Format::Markdown, 400.).0.document().text());
+    keys(&mut core, view, "u");
+    assert_eq!(core.document().source_bytes(), source.as_bytes());
+}
+
+#[test]
+fn cr_cleanup_keeps_dos_terminators_and_honors_occurrence_and_range() {
+    let source = b"a\r\rb\r\nc\rd\r\n";
+    let document = Document::from_bytes_with_file_format(
+        source.to_vec(), Encoding::Utf8, Format::Markdown, FileFormat::Dos,
+    ).unwrap();
+    let mut core = Core::new(document);
+    let view = core.add_view(MockTextMeasurementProvider::new(), 400., 240.);
+    assert_eq!(ex(&mut core, view, r":1s/\r//2"), CommandStatus::Complete);
+    assert_eq!(core.document().source_bytes(), b"a\rb\r\nc\rd\r\n");
+    assert_eq!(ex(&mut core, view, r":%s/\r//g"), CommandStatus::Complete);
+    assert_eq!(core.document().source_bytes(), b"ab\r\ncd\r\n");
 }
 
 #[test]

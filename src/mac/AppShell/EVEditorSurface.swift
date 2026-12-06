@@ -21,7 +21,7 @@ public struct EVStatusCommandLine: Equatable, Sendable {
   public var text: String
   /// Caret position within `text`.
   public var cursorUTF8Offset: Int
-  /// UTF-16 ranges within `displayText`: input-method text still being
+  /// UTF-16 ranges within the prompt and original text: input-method text still being
   /// composed, and the selection.
   public var markedDisplayRange: NSRange?
   public var selectedDisplayRange: NSRange?
@@ -40,7 +40,16 @@ public struct EVStatusCommandLine: Equatable, Sendable {
     self.selectedDisplayRange = selectedDisplayRange
   }
 
-  public var displayText: String { prompt + text }
+  public var displayText: String { prompt + text.unicodeScalars.map(Self.displayScalar).joined() }
+
+  static func displayScalar(_ scalar: Unicode.Scalar) -> String {
+    switch scalar.value {
+    case 0...31: return "^" + String(Unicode.Scalar(scalar.value + 64)!)
+    case 127: return "^?"
+    case 128...159, 0x2028, 0x2029: return "<" + String(scalar.value, radix: 16) + ">"
+    default: return String(scalar)
+    }
+  }
 }
 
 /// Presentation-only values shown by the window's status bar.

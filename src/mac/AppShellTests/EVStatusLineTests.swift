@@ -367,6 +367,21 @@ final class EVStatusLineTests: XCTestCase {
     }
   }
 
+  func testCommandCaretSpansBothGlyphsOfOneQuotedControl() throws {
+    let bar = makeBar()
+    func caret(_ text: String, at offset: Int) throws -> NSRect {
+      bar.apply(EVStatusBarState(commandLine: EVStatusCommandLine(
+        prompt: ":", text: text, cursorUTF8Offset: offset), isActive: true))
+      bar.layoutSubtreeIfNeeded()
+      return try XCTUnwrap(bar.commandCaretRect())
+    }
+    let afterControl = try caret("é\rZ", at: 3)
+    XCTAssertEqual(bar.commandUTF8Offset(at: NSPoint(x: afterControl.midX, y: bar.bounds.midY)), 3)
+    XCTAssertEqual(afterControl.minX, try caret("é^MZ", at: 4).minX)
+    XCTAssertEqual(EVStatusCommandLine(prompt: ":", text: "\0\t\n\r\u{7f}", cursorUTF8Offset: 5).displayText,
+                   ":^@^I^J^M^?")
+  }
+
   func testOrdinaryStatusAndCommandPromptsDoNotConstructOutputControls() throws {
     let bar = makeBar()
     bar.dragDidMove = { _ in }

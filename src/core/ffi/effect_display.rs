@@ -4,7 +4,7 @@ use super::*;
 pub(super) fn command_diagnostic(status: &CommandStatus) -> Option<String> {
     use crate::command::visual_block::VisualBlockError;
     use crate::command::{CountError, ExCommandError};
-    Some(match status {
+    let diagnostic = match status {
         CommandStatus::Unsupported(message) | CommandStatus::Error(message) => message.clone(),
         CommandStatus::RegisterReadError(error) => error.to_string(),
         CommandStatus::RegisterWriteError(error) => error.to_string(),
@@ -37,7 +37,8 @@ pub(super) fn command_diagnostic(status: &CommandStatus) -> Option<String> {
         | CommandStatus::Pending
         | CommandStatus::Cancelled
         | CommandStatus::NeedsMoreLayout(_) => return None,
-    })
+    };
+    Some(visible(&diagnostic))
 }
 
 fn visible(text: &str) -> String {
@@ -46,6 +47,7 @@ fn visible(text: &str) -> String {
             0..=31 => format!("^{}", char::from_u32(c as u32 + 64).unwrap()),
             127 => "^?".into(),
             128..=159 => format!("<{:02x}>", c as u32),
+            0x2028 | 0x2029 => format!("<{:04x}>", c as u32),
             _ => c.to_string(),
         })
         .collect()

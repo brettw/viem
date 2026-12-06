@@ -30,6 +30,9 @@ For a change to paragraph or row boundaries, start with the smallest source
 that exercises all three cases. The `preview-line-endings` contract covers
 opening a mixed-ending document with a literal CR row, exposing a lone CR by
 deleting its preceding text, and editing the lone CR itself.
+An exact, unconfirmed carriage-return deletion with physically addressed Ex
+lines removes literal source CRs and lets Preview reflow. Include a CR in
+hidden fence syntax, preserve recognized line endings, and check exact undo.
 
 ## Comment authoring
 

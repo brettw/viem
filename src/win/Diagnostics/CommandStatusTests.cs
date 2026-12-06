@@ -73,11 +73,32 @@ internal static class CommandStatusTests
                 "closing focused output restores editor focus and the hidden-status preference");
 
             await UnicodePromptAndCaret(pane, Check);
+            await LiteralControlPrompt(pane, Check);
             await LongOutputScrolling(pane, height, Check);
             Check(pane.Document.State.document_revision == revision, "prompt and output interaction never edits document text");
         }
         finally { preferences.Set("appearance", "showStatusBar", showStatus); pane.DismissCommandOutput(); }
         if (pane.LastError != null) throw new InvalidOperationException("Command status fixture has a presentation error.", pane.LastError);
+    }
+
+    private static async Task LiteralControlPrompt(EditorPane pane, Action<bool, string> check)
+    {
+        await InputRoutingTests.Text(":%s/");
+        await InputRoutingTests.Key(VirtualKey.Q, control: true);
+        await InputRoutingTests.Key(VirtualKey.M, control: true);
+        check(await SelfTestRunner.Until(() => pane.PromptControl.LastDrawnText == ":%s/^M"
+            && pane.View!.Prompt().Text == "%s/\r"), "quoted Ctrl-M paints as ^M and preserves the literal CR");
+        var view = pane.View!;
+        var prompt = view.Prompt();
+        view.EditPrompt(prompt, prompt.Active, prompt.Active, "\t");
+        pane.Refresh();
+        check(await SelfTestRunner.Until(() => pane.PromptControl.LastDrawnText == ":%s/^M^I"),
+            "a literal tab uses caret notation in the same status row");
+        await InputRoutingTests.Key(VirtualKey.Back);
+        await InputRoutingTests.Key(VirtualKey.Back);
+        check(await SelfTestRunner.Until(() => pane.PromptControl.LastDrawnText == ":%s/"),
+            "each Backspace removes one literal control and both of its display glyphs");
+        await InputRoutingTests.Key(VirtualKey.Escape);
     }
 
     private static void CheckRejectedPhysicalAddress(EditorPane pane, Action<bool, string> check)

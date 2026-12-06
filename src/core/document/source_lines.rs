@@ -516,6 +516,22 @@ impl Document {
         let decoded = self.encoding().decode_region(&bytes, range.start)?;
         Ok(line_endings::normalize_literal(&decoded, self.file_format()).text)
     }
+
+    /// Spans of literal CRs in a physical line, excluding its terminator.
+    pub(crate) fn physical_line_carriage_returns(&self, index: usize) -> Result<Vec<Range<usize>>, DocumentError> {
+        let (_, content) = self.physical_line_ranges(index)?;
+        let spelling = self.encoding().encode_fragment("\r")?;
+        let bytes = self.source_bytes_in(content.clone())?;
+        // ASCII cannot occur inside UTF-8 multibyte sequences. UTF-16
+        // needs complete, aligned code units, even for invalid source.
+        Ok(bytes.chunks_exact(spelling.len()).enumerate()
+            .filter(|(_, unit)| *unit == spelling)
+            .map(|(i, _)| {
+                let start = content.start + i * spelling.len();
+                start..start + spelling.len()
+            })
+            .collect())
+    }
     /// Explicit row deletion removes complete items structurally. Adapters
     /// retain the surrounding list when only part of a wrapped item is covered.
     pub fn delete_visual_text(&mut self, range: Range<usize>) -> Result<(), DocumentError> {
