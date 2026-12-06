@@ -1,27 +1,16 @@
 # Bugs
 
-Reviewed November 15, 2026 against current code, focused Rust regressions and
-the three macOS test classes named in the previous audit.
+Reviewed December 6, 2026 against current code, with reproductions of the open
+issues.
 
 ## Open issues
 
-- **Code-block language selection.** Native menu selection of None fails in
-  `EVCodeBlockLanguageTests.testNativeCodeLanguageMenuEscapeAndNoneSelectionPreserveCaretAndUndo`:
-  the language remains Rust, the caret and mode change, and undo does not
-  restore the expected source.
 - **Uppercase `</PRE>` end tag.** pulldown-cmark ends a `<pre>` HTML block
   only at a lowercase `</pre>`; CommonMark and GitHub match it
   case-insensitively. `<PRE>x</PRE>` followed by a blank line and `## Next`
   keeps the heading inside the HTML block as literal text.
 
 ## Open questions
-
-### Q11. Leaving a trailing table
-
-Code-block exit is implemented: Enter after two trailing blank lines creates
-a following paragraph (one blank line for front matter). What gesture should
-create the paragraph after a trailing table? Repeated Enter and `o` still add
-in-cell hard breaks.
 
 ### Q13. Composition in Normal mode
 
@@ -63,15 +52,6 @@ no composition behavior has been changed yet.
 
 Footnotes remain unsupported. Should definitions be treated as opaque until
 support is added?
-
-### Q17. Literal CRs in mixed-ending files
-
-A file with mostly LF and some CRLF lines opens as `unix`, following Vim's
-`fileformats=unix,dos`. The CRs become literal content: Preview shows `ab\r
-c`, the caret can sit between CR and LF, and Backspace at a line start can
-delete an invisible CR instead of joining lines. This matches Vim's `^M`
-behavior. Should Preview show or protect these CRs, for example with a visible
-marker or by refusing to put the caret between CR and LF?
 
 ### Q19. List continuation in Plain Text
 

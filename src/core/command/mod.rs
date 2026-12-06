@@ -875,6 +875,21 @@ struct InsertSession {
     /// session rewrote as a supporting fence for its new blank last row.
     /// Leaving Insert restores the indented spelling when it can.
     indented_code_fence: Option<usize>,
+    /// A paragraph that Down opened after a final table row. Until it
+    /// changes, leaving it by Escape or Up removes it again.
+    table_exit: Option<TableExitRetraction>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct TableExitRetraction {
+    revision: Revision,
+    at: usize,
+    origin: usize,
+    affinity: BoundaryAffinity,
+    /// The history states before and after the exit, which was the only
+    /// change in its undo unit.
+    before: crate::document::HistoryLocation,
+    after: crate::document::HistoryLocation,
 }
 
 impl InsertSession {
@@ -3539,7 +3554,7 @@ impl CommandInterpreter {
         document.paragraph_boundary_reset_request(self.cursor, key == Key::Enter)
     }
 
-    fn note_paragraph_key(&mut self, key: Key) {
+    pub(super) fn note_paragraph_key(&mut self, key: Key) {
         self.invalidate_replace_restoration();
         if key != Key::ShiftEnter {
             self.retire_typing_context();
@@ -8539,6 +8554,13 @@ impl CommandInterpreter {
         motion: InsertLayoutMotion,
     ) -> CommandOutput {
         self.insert_controls.join_next_horizontal = false;
+        if matches!(motion, InsertLayoutMotion::Rows(false)) && self.retract_table_exit(document) {
+            if let Some(session) = self.insert_session.as_mut() {
+                session.unit_floor = self.cursor;
+            }
+            return CommandOutput { document_changed: true, cursor_moved: true, ..CommandOutput::complete() };
+        }
+        let origin = (self.cursor, self.boundary_affinity);
         document.end_edit_group();
         self.invalidate_replace_restoration();
         self.publish_last_insert_fragment();
@@ -8560,10 +8582,51 @@ impl CommandInterpreter {
             }
         };
         document.begin_edit_group();
+        let output = if matches!(motion, InsertLayoutMotion::Rows(true)) && self.cursor == origin.0 {
+            self.exit_final_table_row(document, origin).unwrap_or(output)
+        } else { output };
         if let Some(session) = self.insert_session.as_mut() {
             session.unit_floor = self.cursor;
         }
         output
+    }
+
+    /// Down from the last row of a table that ends the document opens a
+    /// paragraph after it, in the following typing's undo unit.
+    fn exit_final_table_row(&mut self, document: &mut Document, (origin, affinity): (usize, BoundaryAffinity)) -> Option<CommandOutput> {
+        if self.insert_session.is_none() || !document.is_on_final_table_row(origin) { return None; }
+        let (request, cursor) = document.table_exit_request(origin, false)?;
+        let before = document.history_status().current;
+        self.cursor = commit_table_exit(document, request, cursor).ok()?;
+        self.boundary_affinity = BoundaryAffinity::Downstream;
+        self.visual_position = None;
+        let status = document.history_status();
+        if let Some(session) = self.insert_session.as_mut().filter(|_| status.parent == Some(before)) {
+            session.table_exit = Some(TableExitRetraction {
+                revision: document.revision(), at: cursor, origin, affinity, before, after: status.current,
+            });
+        }
+        Some(CommandOutput { document_changed: true, cursor_moved: true, ..CommandOutput::complete() })
+    }
+
+    /// Remove the paragraph Down opened after a table when nothing changed
+    /// since, returning the caret to the row it left. Undoing the exit's own
+    /// unit restores the earlier history state, including a clean buffer.
+    fn retract_table_exit(&mut self, document: &mut Document) -> bool {
+        let Some(exit) = self.insert_session.as_mut().and_then(|session| session.table_exit.take()) else {
+            return false;
+        };
+        if exit.revision != document.revision() || self.cursor != exit.at
+            || document.history_status().current != exit.after
+            || document.try_undo_count(1).is_err()
+        {
+            return false;
+        }
+        debug_assert_eq!(document.history_status().current, exit.before);
+        self.cursor = exit.origin;
+        self.boundary_affinity = exit.affinity;
+        self.visual_position = None;
+        true
     }
 
     fn current_visual_position(
@@ -9819,6 +9882,7 @@ impl CommandInterpreter {
                         repeat_visual_operator: None,
                         replace_journal: Vec::new(),
                         indented_code_fence: None,
+                        table_exit: None,
                     });
                     self.capture_generated_indent(document, retained_indent);
                     output.mode_changed = true;
@@ -12207,6 +12271,7 @@ impl CommandInterpreter {
             repeat_visual_operator: None,
             replace_journal: Vec::new(),
             indented_code_fence: None,
+            table_exit: None,
         });
     }
 
@@ -12414,6 +12479,7 @@ impl CommandInterpreter {
             expansion_changed |= self.cleanup_generated_indent(document)?;
         }
         expansion_changed |= self.restore_indented_code_fence(document)?;
+        expansion_changed |= self.retract_table_exit(document);
         self.retire_typing_context();
         if let Some(range) = self.affected_change_marks(document) {
             self.set_affected_change_marks(document, range.start, range.end);
@@ -12491,8 +12557,14 @@ impl CommandInterpreter {
         let mut prefix = self.continuation_indent(document, origin_end, true, above);
         let indented_code = document.preview_code_block_kind(self.cursor)
             .and_then(|(start, fenced)| (!fenced).then_some(start));
+        // Below a table's last row, `o` opens a paragraph after the table
+        // instead of another line in the cell.
+        let table_exit = if above { None } else { document.table_exit_request(self.cursor, false) };
         document.begin_edit_group();
-        if self.line_mode == LineMode::PhysicalSource && !document.format().is_literal() {
+        if let Some((request, cursor)) = table_exit {
+            self.cursor = commit_table_exit(document, request, cursor)?;
+            prefix = indentation::GeneratedPrefix::default();
+        } else if self.line_mode == LineMode::PhysicalSource && !document.format().is_literal() {
             self.open_physical_line(document, above)?;
         } else {
             let (prepared, cursor) = prepare_open_line_with_cursor(document, position, self.cursor, !above)?;
@@ -12536,6 +12608,7 @@ impl CommandInterpreter {
             replace_journal: Vec::new(),
             indented_code_fence: indented_code
                 .filter(|start| document.preview_code_block_kind(self.cursor) == Some((*start, true))),
+            table_exit: None,
         });
         Ok(CommandOutput {
             document_changed: true,
@@ -16457,6 +16530,16 @@ fn continue_list_with_cursor(document: &mut Document, at: usize, floor: Option<u
 
 fn prepared_list_enter_cursor(document: &Document, prepared: &PreparedModelTransaction, at: usize) -> Result<usize, DocumentError> {
     prepared_cursor(document, prepared, at, Association::AfterInsertion)
+}
+
+/// Commit a table exit and note the placeholder that may hold its new
+/// paragraph open in a quote or list item, so typing replaces it.
+pub(super) fn commit_table_exit(document: &mut Document, request: ModelRequest, cursor: usize) -> Result<usize, DocumentError> {
+    let prepared = document.prepare_model_request(request).map_err(command_document_error)?;
+    document.prepared_text_point(&prepared, cursor)?;
+    document.commit_model_transaction(prepared).map_err(command_document_error)?;
+    document.note_generated_placeholder(cursor);
+    Ok(cursor)
 }
 
 fn prepare_open_line_with_cursor(

@@ -163,8 +163,8 @@ fn open_line_matches_enter_in_every_context() {
         ("1. a\n2. b\n", "b"),
         ("- [ ] task\n- [x] done\n", "task"),
         ("- [ ] task\n- [x] done\n", "done"),
+        // On a table's last row `o` leaves the table instead (markdown_table_exit).
         ("| A | B |\n| - | - |\n| x | y |\n", "A"),
-        ("| A | B |\n| - | - |\n| x | y |\n", "y"),
         ("<div>\nhello\n</div>\n\nAfter\n", "hello"),
         ("See [x].\n\n[x]: https://e.com\n\nAfter\n", "[x]:"),
         ("![alt](img.png)\n\nText\n", "@Image"),

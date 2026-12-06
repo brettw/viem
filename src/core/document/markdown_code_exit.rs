@@ -94,33 +94,7 @@ impl Document {
             SourcePatch::primary(after..after, self.encoding().encode_fragment(&syntax)?),
         ];
         let cursor = tail.start + 1;
-        let prepared = if tail.len() == 1 && self.projection().text_tree().byte_chunk_at(tail.start).first() == Some(&b'\n') {
-            // A single internal break becomes a paragraph boundary. Its flat
-            // text stays the same while its hard-line ownership changes. Verify
-            // this structural intention explicitly, retaining an identity caret map.
-            let mut prepared = self.prepare_reprojected_source_patches(patches)?;
-            let PreparedPublication::State(candidate) = &prepared.publication else {
-                return Err(DocumentError::VerificationFailed.into());
-            };
-            let old = self.projection().text_tree();
-            let new = candidate.projection.text_tree();
-            if let Some((before, after)) = old.changed_extent(new) {
-                if old.slice(before).map_err(DocumentError::FormattedTextStorage)?
-                    != new.slice(after).map_err(DocumentError::FormattedTextStorage)? {
-                    return Err(DocumentError::VerificationFailed.into());
-                }
-            }
-            prepared.text_position_map = PositionMap::for_text_snapshots(
-                self.id(), self.revision(), candidate.revision,
-                self.projection(), &candidate.projection, Vec::new(),
-            )?;
-            prepared.summary.formatted_splices.clear();
-            prepared
-        } else {
-            self.prepare_text_edits_with_patch_policy(
-                vec![TextEdit::new(tail.clone(), "\n")], Some(patches), true,
-            )?
-        };
+        let prepared = self.prepare_exit_split(tail.clone(), patches)?;
         let PreparedPublication::State(candidate) = &prepared.publication else {
             return Err(DocumentError::VerificationFailed.into());
         };
@@ -136,6 +110,41 @@ impl Document {
             return Err(DocumentError::VerificationFailed.into());
         }
         self.prepared_text_point(&prepared, cursor)?;
+        Ok(prepared)
+    }
+
+    /// Replace the formatted `tail` with one paragraph break through the
+    /// explicit structural `patches`.
+    pub(super) fn prepare_exit_split(
+        &self,
+        tail: Range<usize>,
+        patches: Vec<SourcePatch>,
+    ) -> Result<PreparedModelTransaction, ModelTransactionError> {
+        if !(tail.len() == 1 && self.projection().text_tree().byte_chunk_at(tail.start).first() == Some(&b'\n')) {
+            return Ok(self.prepare_text_edits_with_patch_policy(
+                vec![TextEdit::new(tail, "\n")], Some(patches), true,
+            )?);
+        }
+        // A single internal break becomes a paragraph boundary. Its flat
+        // text stays the same while its hard-line ownership changes. Verify
+        // this structural intention explicitly, retaining an identity caret map.
+        let mut prepared = self.prepare_reprojected_source_patches(patches)?;
+        let PreparedPublication::State(candidate) = &prepared.publication else {
+            return Err(DocumentError::VerificationFailed.into());
+        };
+        let old = self.projection().text_tree();
+        let new = candidate.projection.text_tree();
+        if let Some((before, after)) = old.changed_extent(new) {
+            if old.slice(before).map_err(DocumentError::FormattedTextStorage)?
+                != new.slice(after).map_err(DocumentError::FormattedTextStorage)? {
+                return Err(DocumentError::VerificationFailed.into());
+            }
+        }
+        prepared.text_position_map = PositionMap::for_text_snapshots(
+            self.id(), self.revision(), candidate.revision,
+            self.projection(), &candidate.projection, Vec::new(),
+        )?;
+        prepared.summary.formatted_splices.clear();
         Ok(prepared)
     }
 }

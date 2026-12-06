@@ -118,6 +118,7 @@ mod markdown_inline_audit;
 mod markdown_tables;
 mod markdown_table_layout;
 mod markdown_table_coordinator;
+mod markdown_table_exit;
 mod markdown_table_typography;
 mod markdown_table_boxes;
 mod markdown_table_flow;

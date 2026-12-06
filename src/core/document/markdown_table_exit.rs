@@ -1,0 +1,124 @@
+//! Leave a Markdown table after its last row. The new paragraph keeps the
+//! table's quote or list item, and the retained rows stay byte-exact.
+use super::*;
+
+/// A planned exit: the formatted range that becomes one paragraph break, the
+/// source range its separator replaces, and that separator.
+struct TableExit {
+    tail: Range<usize>,
+    source: Range<usize>,
+    separator: String,
+    rows: usize,
+}
+
+impl Document {
+    /// A request to leave the table whose last row holds `at`, and the caret
+    /// in the new paragraph after it. With `remove_empty_row` the row must be
+    /// an empty body row, which the exit removes.
+    pub(crate) fn table_exit_request(&self, at: usize, remove_empty_row: bool) -> Option<(ModelRequest, usize)> {
+        let exit = self.table_exit(at, remove_empty_row).ok()??;
+        Some((ModelRequest::ExitTable {
+            document: self.id(), revision: self.revision(), at, remove_empty_row,
+        }, exit.tail.start + 1))
+    }
+
+    /// Whether `at` is on the last row of a table with nothing after it in
+    /// the document, where moving down has nowhere else to go.
+    pub(crate) fn is_on_final_table_row(&self, at: usize) -> bool {
+        self.format() == Format::Markdown
+            && self.projection().table_at(at).and_then(|table| table.rows.last().map(|row| (table, row)))
+                .is_some_and(|(table, row)| row.range.start <= at && at <= row.range.end
+                    && table.range.end == self.projection().text_tree().byte_len())
+    }
+
+    pub(super) fn prepare_table_exit(&self, at: usize, remove_empty_row: bool) -> Result<PreparedModelTransaction, ModelTransactionError> {
+        let exit = self.table_exit(at, remove_empty_row)?.ok_or(DocumentError::UnsupportedFormatting)?;
+        let separator = self.encoding().encode_fragment(&exit.separator)?;
+        let cursor = exit.tail.start + 1;
+        let prepared = self.prepare_exit_split(
+            exit.tail.clone(), vec![SourcePatch::primary(exit.source, separator)],
+        )?;
+        let PreparedPublication::State(candidate) = &prepared.publication else {
+            return Err(DocumentError::VerificationFailed.into());
+        };
+        // The table keeps its other rows and ends just before a new empty
+        // paragraph in the table's own containers.
+        let projection = &candidate.projection;
+        let table = projection.table_at(exit.tail.start).filter(|table| table.range.end == exit.tail.start);
+        let blocks = projection.blocks_for_region(&(exit.tail.start..cursor));
+        let cell = blocks.iter().find(|block| block.range.end == exit.tail.start);
+        let paragraph = blocks.iter().find(|block| block.range == (cursor..cursor));
+        if !table.is_some_and(|table| table.rows.len() == exit.rows)
+            || projection.table_at(cursor).is_some()
+            || !cell.zip(paragraph).is_some_and(|(cell, paragraph)| !paragraph.style.is_code_block()
+                && paragraph.quote_depth == cell.quote_depth
+                && paragraph.list_level() == cell.list_level()
+                && paragraph.list_item_owner() == cell.list_item_owner())
+        {
+            return Err(DocumentError::VerificationFailed.into());
+        }
+        self.prepared_text_point(&prepared, cursor)?;
+        Ok(prepared)
+    }
+
+    fn table_exit(&self, at: usize, remove_empty_row: bool) -> Result<Option<TableExit>, DocumentError> {
+        if self.format() != Format::Markdown { return Ok(None); }
+        let Some(table) = self.projection().table_at(at) else { return Ok(None) };
+        let Some(row) = table.rows.last() else { return Ok(None) };
+        if at < row.range.start || at > row.range.end { return Ok(None); }
+        if remove_empty_row && (table.rows.len() < 2 || row.cells.iter().any(|cell| !cell.range.is_empty())) {
+            return Ok(None);
+        }
+        let Some(cell) = super::super::edit_boundary::paragraph_at(self, row.range.start)? else { return Ok(None) };
+        let lines = &self.state().source_hard_lines;
+        // A table without body rows ends with its delimiter row.
+        let Some(last) = table.source_rows.last() else { return Ok(None) };
+        let Some(index) = lines.line_at_offset(last.source_range.start) else { return Ok(None) };
+        let Some((line, content, terminated)) = self.table_row_line(index) else { return Ok(None) };
+        let prefix = &content[..self.markdown_container_prefix_len(&content)];
+        // A list item keeps its whole continuation indent; outside lists,
+        // only quote markers carry over to the new paragraph.
+        let continuation = if cell.list_level().is_some() {
+            prefix
+        } else {
+            &prefix[..super::super::markdown_quotes::prefix(prefix)]
+        };
+        let ending = self.file_format().spelling();
+        let separator = if continuation.is_empty() {
+            // An unterminated last row also gains the ending that keeps the
+            // new paragraph.
+            ending.repeat(if terminated { 2 } else { 3 })
+        } else {
+            format!("{ending}{}{ending}{continuation}<span></span>", continuation.trim_end_matches([' ', '\t']))
+        };
+        let encoded = |text: &str| self.encoding().encode_fragment(text).map(|bytes| bytes.len());
+        let end = line.start + encoded(&content)?;
+        let (tail, start) = if remove_empty_row {
+            let Some(previous) = index.checked_sub(1).and_then(|index| self.table_row_line(index))
+                else { return Ok(None) };
+            (row.range.start - 1..table.range.end, previous.0.start + encoded(&previous.1)?)
+        } else {
+            (table.range.end..table.range.end, end)
+        };
+        Ok(Some(TableExit {
+            tail, source: start..end, separator, rows: table.rows.len() - usize::from(remove_empty_row),
+        }))
+    }
+
+    /// A physical source line's range, its decoded text without the line
+    /// ending, and whether it had one.
+    fn table_row_line(&self, index: usize) -> Option<(Range<usize>, String, bool)> {
+        let line = self.state().source_hard_lines.get(index)?;
+        let bytes = self.state().source.bytes_in(line.clone())?;
+        let decoded = self.encoding().decode_region(&bytes, line.start).ok()?;
+        let text = decoded.text.as_str();
+        // Only this file format's delimiter ends the line; other CR/LF bytes
+        // are content.
+        let content = match self.file_format() {
+            FileFormat::Unix => text.strip_suffix('\n'),
+            FileFormat::Dos => text.strip_suffix("\r\n").or_else(|| text.strip_suffix('\n')),
+            FileFormat::Mac => text.strip_suffix('\r'),
+        };
+        Some((line, content.unwrap_or(text).to_owned(), content.is_some()))
+    }
+}

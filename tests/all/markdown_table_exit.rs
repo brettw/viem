@@ -1,0 +1,160 @@
+use viem_core::command::{InputEvent, Key, Mode};
+use viem_core::document::{BoundaryAffinity, Document, Encoding, Format, HistoryNavigationRequest};
+use viem_core::layout::MockTextMeasurementProvider;
+use viem_core::{Core, CoreEvent, ViewId};
+
+type Editor = Core<MockTextMeasurementProvider>;
+
+fn editor(source: &str, at: usize) -> (Editor, ViewId) {
+    let document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
+    let mut core = Core::new(document);
+    let view = core.add_view(MockTextMeasurementProvider::new(), 600., 400.);
+    core.handle_with_layout(view, CoreEvent::PlaceCursor {
+        document_revision: core.document().revision(),
+        text_offset: at,
+        affinity: BoundaryAffinity::Downstream,
+        extend_selection: false,
+    }).unwrap();
+    (core, view)
+}
+
+fn press(core: &mut Editor, view: ViewId, inputs: impl IntoIterator<Item = InputEvent>) {
+    for input in inputs {
+        core.handle_with_layout(view, CoreEvent::Input(input)).unwrap();
+    }
+}
+
+fn source(core: &Editor) -> String {
+    String::from_utf8(core.document().source_bytes()).unwrap()
+}
+
+fn undo(core: &mut Editor, view: ViewId) {
+    core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo)).unwrap();
+}
+
+fn table_shape(source: &str) -> (usize, usize) {
+    let document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
+    let rows = &document.projection().tables()[0].rows;
+    (rows.last().unwrap().range.start, rows.len())
+}
+
+#[test]
+fn o_on_the_last_row_opens_a_paragraph_after_the_table() {
+    for (original, expected) in [
+        ("| a | b |\n| - | - |\n| c | d |\n", "| a | b |\n| - | - |\n| c | d |\n\nx\n"),
+        ("| a | b |\n| - | - |\n| c | d |", "| a | b |\n| - | - |\n| c | d |\n\nx\n"),
+        ("| a |\r\n| - |\r\n| c |\r\n", "| a |\r\n| - |\r\n| c |\r\n\r\nx\r\n"),
+        ("> | a |\n> | - |\n> | c |\n", "> | a |\n> | - |\n> | c |\n>\n> x\n"),
+        ("- i\n\n  | a |\n  | - |\n  | c |\n", "- i\n\n  | a |\n  | - |\n  | c |\n\n  x\n"),
+        ("| a |\n| - |\n| c |\n\nnext\n", "| a |\n| - |\n| c |\n\nx\n\nnext\n"),
+        ("| a | b |\n| - | - |\n", "| a | b |\n| - | - |\n\nx\n"),
+    ] {
+        let (row, rows) = table_shape(original);
+        let (mut core, view) = editor(original, row);
+        press(&mut core, view, [InputEvent::key('o'), InputEvent::text("x"), InputEvent::Key(Key::Escape)]);
+        assert_eq!(source(&core), expected, "{original:?}");
+        assert_eq!(core.document().projection().tables()[0].rows.len(), rows);
+        undo(&mut core, view);
+        assert_eq!(source(&core), original, "{original:?}");
+    }
+}
+
+#[test]
+fn o_above_the_last_row_still_adds_a_line_in_its_cell() {
+    let (mut core, view) = editor("| a | b |\n| - | - |\n| c | d |\n", 0);
+    press(&mut core, view, [InputEvent::key('o'), InputEvent::text("x"), InputEvent::Key(Key::Escape)]);
+    assert_eq!(source(&core), "| a<br>x | b |\n| - | - |\n| c | d |\n");
+}
+
+#[test]
+fn enter_on_an_empty_last_row_replaces_it_with_a_paragraph_after_the_table() {
+    for (original, expected) in [
+        ("| a | b |\n| - | - |\n|  |  |\n", "| a | b |\n| - | - |\n\nx\n"),
+        ("| a |\n| - |\n| c |\n|  |\n", "| a |\n| - |\n| c |\n\nx\n"),
+        ("| a |\n| - |\n|  |\n", "| a |\n| - |\n\nx\n"),
+        ("> | a |\n> | - |\n> |  |\n", "> | a |\n> | - |\n>\n> x\n"),
+    ] {
+        let (mut core, view) = editor(original, table_shape(original).0);
+        press(&mut core, view, [InputEvent::key('i'), InputEvent::Key(Key::Enter), InputEvent::text("x")]);
+        assert_eq!(source(&core), expected, "{original:?}");
+        assert_eq!(core.command_state(view).unwrap().mode(), Mode::Insert);
+        press(&mut core, view, [InputEvent::Key(Key::Escape)]);
+        undo(&mut core, view);
+        assert_eq!(source(&core), original, "{original:?}");
+    }
+}
+
+#[test]
+fn enter_in_a_nonempty_or_earlier_row_adds_a_line_in_its_cell() {
+    for (original, at, expected) in [
+        ("| a | b |\n| - | - |\n| c |  |\n", 4, "| a | b |\n| - | - |\n| <br>c |  |\n"),
+        ("| a |\n| - |\n|  |\n| c |\n", 2, "| a |\n| - |\n| <br> |\n| c |\n"),
+    ] {
+        let (mut core, view) = editor(original, at);
+        press(&mut core, view, [InputEvent::key('i'), InputEvent::Key(Key::Enter)]);
+        assert_eq!(source(&core), expected, "{original:?}");
+    }
+}
+
+#[test]
+fn down_from_a_final_table_row_opens_a_paragraph_that_typing_keeps() {
+    let original = "| a | b |\n| - | - |\n| c | d |\n";
+    let (mut core, view) = editor(original, 6);
+    press(&mut core, view, [InputEvent::key('A'), InputEvent::Key(Key::Down), InputEvent::text("x")]);
+    assert_eq!(source(&core), "| a | b |\n| - | - |\n| c | d |\n\nx\n");
+    press(&mut core, view, [InputEvent::Key(Key::Escape)]);
+    undo(&mut core, view);
+    assert_eq!(source(&core), original);
+}
+
+#[test]
+fn leaving_the_paragraph_down_opened_without_typing_removes_it() {
+    let original = "> | a | b |\n> | - | - |\n> | c | d |\n";
+    for leave in [Key::Escape, Key::Up] {
+        let (mut core, view) = editor(original, 6);
+        press(&mut core, view, [InputEvent::key('A'), InputEvent::Key(Key::Down)]);
+        assert_ne!(source(&core), original);
+        assert_eq!(core.command_state(view).unwrap().cursor(), 8);
+        press(&mut core, view, [InputEvent::Key(leave)]);
+        assert_eq!(source(&core), original, "{leave:?}");
+        assert!(!core.document().is_dirty());
+        assert!(core.document().projection().table_at(core.command_state(view).unwrap().cursor()).is_some());
+        // Down opens it again from the restored row.
+        if leave == Key::Up {
+            press(&mut core, view, [InputEvent::Key(Key::Down), InputEvent::text("y")]);
+            assert_eq!(source(&core), "> | a | b |\n> | - | - |\n> | c | d |\n>\n> y\n");
+        }
+    }
+}
+
+#[test]
+fn down_does_not_edit_when_text_follows_the_table_or_outside_insert() {
+    let followed = "| a |\n| - |\n| c |\n\nnext\n";
+    let (mut core, view) = editor(followed, 2);
+    press(&mut core, view, [InputEvent::key('A'), InputEvent::Key(Key::Down)]);
+    assert_eq!(source(&core), followed);
+    assert!(core.command_state(view).unwrap().cursor() >= 4);
+
+    let last = "| a |\n| - |\n| c |\n";
+    for key in [Key::Down, Key::Char('j')] {
+        let (mut core, view) = editor(last, 2);
+        press(&mut core, view, [InputEvent::Key(key)]);
+        assert_eq!(source(&core), last);
+        assert_eq!(core.command_state(view).unwrap().mode(), Mode::Normal);
+    }
+}
+
+#[test]
+fn another_view_keeps_its_place_while_down_opens_and_removes_the_paragraph() {
+    let original = "| a |\n| - |\n| c |\n";
+    let (mut core, view) = editor(original, 2);
+    let other = core.add_view(MockTextMeasurementProvider::new(), 300., 400.);
+    press(&mut core, other, [InputEvent::key('l')]);
+    let other_cursor = core.command_state(other).unwrap().cursor();
+    press(&mut core, view, [InputEvent::key('A'), InputEvent::Key(Key::Down)]);
+    assert_eq!(core.command_state(other).unwrap().cursor(), other_cursor);
+    press(&mut core, view, [InputEvent::Key(Key::Escape)]);
+    assert_eq!(source(&core), original);
+    assert_eq!(core.command_state(other).unwrap().cursor(), other_cursor);
+    assert_eq!(core.command_state(view).unwrap().mode(), Mode::Normal);
+}

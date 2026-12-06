@@ -628,6 +628,17 @@ impl CommandInterpreter {
             }));
         }
         if matches!(event, InputEvent::Key(Key::Enter | Key::ShiftEnter)) {
+            // Enter on an empty final row replaces it with a paragraph after
+            // the table, as Enter on an empty list item leaves its list.
+            if self.mode == Mode::Insert && matches!(event, InputEvent::Key(Key::Enter)) {
+                if let Some((request, cursor)) = document.table_exit_request(self.cursor, true) {
+                    self.cursor = super::commit_table_exit(document, request, cursor)?;
+                    self.note_paragraph_key(Key::Enter);
+                    return Ok(Some(CommandOutput {
+                        document_changed: true, cursor_moved: true, ..CommandOutput::complete()
+                    }));
+                }
+            }
             if self.mode == Mode::Replace {
                 return self.insert_indented_break(document).map(Some);
             }

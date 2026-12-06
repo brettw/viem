@@ -348,6 +348,9 @@ This paragraph follows that empty paragraph. GitHub collapses surplus blank sepa
 ## Tables
 
 Columns grow to fit their contents. Explicit breaks add lines inside a cell.
+To continue after a table, press `o` on its last row or Enter in an empty last
+row; in Insert, Down from the last row of a table that ends the document works
+too.
 
 | Feature | Example | Count |
 | :--- | :---: | ---: |

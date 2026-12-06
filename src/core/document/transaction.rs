@@ -28,6 +28,8 @@ mod markdown_code_style;
 mod markdown_code_language;
 #[path = "markdown_code_exit.rs"]
 mod markdown_code_exit;
+#[path = "markdown_table_exit.rs"]
+mod markdown_table_exit;
 #[path = "markdown_front_matter_edit.rs"]
 mod markdown_front_matter_edit;
 #[path = "markdown_gfm_edit.rs"]
@@ -368,6 +370,14 @@ pub enum ModelRequest {
         revision: Revision,
         at: usize,
     },
+    /// Open a paragraph after a table's last row, removing that row when
+    /// `remove_empty_row` (Enter on an empty final row).
+    ExitTable {
+        document: DocumentId,
+        revision: Revision,
+        at: usize,
+        remove_empty_row: bool,
+    },
     /// Split a paragraph while retaining its Markdown list-item owner.
     InsertListParagraph {
         document: DocumentId,
@@ -459,6 +469,7 @@ impl ModelRequest {
             | Self::AssignNamedStyle { document, .. }
             | Self::ContinueList { document, .. }
             | Self::ExitCodeBlock { document, .. }
+            | Self::ExitTable { document, .. }
             | Self::InsertListParagraph { document, .. }
             | Self::InsertHardBreak { document, .. }
             | Self::OpenLine { document, .. }
@@ -491,6 +502,7 @@ impl ModelRequest {
             | Self::AssignNamedStyle { revision, .. }
             | Self::ContinueList { revision, .. }
             | Self::ExitCodeBlock { revision, .. }
+            | Self::ExitTable { revision, .. }
             | Self::InsertListParagraph { revision, .. }
             | Self::InsertHardBreak { revision, .. }
             | Self::OpenLine { revision, .. }
@@ -1386,6 +1398,7 @@ impl Document {
             }
             ModelRequest::ContinueList { at, .. } => self.prepare_structural_list_enter(at),
             ModelRequest::ExitCodeBlock { at, .. } => self.prepare_code_block_exit(at),
+            ModelRequest::ExitTable { at, remove_empty_row, .. } => self.prepare_table_exit(at, remove_empty_row),
             ModelRequest::InsertListParagraph { at, affinity, .. } => {
                 self.prepare_list_paragraph(at, affinity)
             }
