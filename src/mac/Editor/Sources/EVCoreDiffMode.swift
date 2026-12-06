@@ -2,7 +2,7 @@ import AppKit
 import CViemCore
 import ViemAppShell
 
-// Diff mode's editor side (docs/diff_mode.md): the read-only base buffer and
+// Diff mode's editor side: the read-only base buffer and
 // the core comparison session between it and the live document.
 
 final class WeakDiffSession {

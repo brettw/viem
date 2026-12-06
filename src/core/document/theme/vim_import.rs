@@ -1,7 +1,6 @@
 //! Vim color scheme import. Evaluation follows gVim (`syntax::vim`); this
 //! module maps the resolved highlight groups onto a complete theme based on
-//! the shipped Paper or Midnight preset. The mapping and its approximations are
-//! documented in `docs/vim-theme-import.md`; keep the two in sync.
+//! the shipped Paper or Midnight preset.
 use super::{validate_json, validate_name, MAX_THEME_BYTES};
 use crate::document::code_style;
 use crate::document::syntax::vim::colorscheme::{flags, VimBackground, VimColor, VimHighlights, VimResolvedHighlight};

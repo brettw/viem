@@ -107,7 +107,7 @@ internal sealed partial class EditorPane
                 if ((paint.flags & (VIEM_TEXT_PAINT_UNDERLINE | VIEM_TEXT_PAINT_STRIKETHROUGH)) != 0) glyphs.Flush();
                 float baseline = row.baseline - paint.baseline_offset * viewport.scale;
                 float ascent = Math.Max(0, baseline - cluster.typographic_bounds.y);
-                // Shared geometry contract: docs/abi-validation.md; macOS EVEditorView.textDecorationsForDrawing.
+                // Keep these offsets identical to macOS EVEditorView.textDecorationsForDrawing.
                 float descent = Math.Max(0, cluster.typographic_bounds.y + cluster.typographic_bounds.height - baseline);
                 float underlineY = MathF.Floor(baseline + Math.Max(1, descent * .35f)) - viewport.top;
                 float strikeY = MathF.Floor(baseline - ascent * .32f) - viewport.top;

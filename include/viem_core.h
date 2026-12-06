@@ -3052,7 +3052,7 @@ ViemStatus viem_core_view_toggle_checkbox(ViemCoreHandle core, ViemViewId view,
     const ViemLayoutSnapshotIdentity *expected, uint64_t paragraph_id,
     ViemCoreOutcome *out_outcome);
 
-/* Diff mode (docs/diff_mode.md). A session compares a read-only base core
+/* Diff mode. A session compares a read-only base core
  * with a live core and installs each side's presentation in a view. Base
  * loads and file lists may block on disk or a `git` process: call them on a
  * worker. They return an owned result even when the base is unavailable;
@@ -3062,7 +3062,7 @@ typedef uint64_t ViemDiffResultHandle;
 typedef uint64_t ViemDiffCancellationHandle;
 
 #define VIEM_DIFF_SESSION_ALIGNED (1u << 0)
-/* Unchanged runs collapse behind a divider (see docs/diff_mode.md). */
+/* Unchanged runs collapse behind a divider. */
 #define VIEM_DIFF_SESSION_COLLAPSED (1u << 1)
 
 #define VIEM_DIFF_SYNC_UNCHANGED 0u

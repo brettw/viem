@@ -3822,7 +3822,7 @@ class EVEditorView: NSView, @preconcurrency NSTextInputClient {
             let ascent = max(0, baseline - CGFloat(cluster.typographic_bounds.y))
             let descent = max(0, CGFloat(cluster.typographic_bounds.y + cluster.typographic_bounds.height) - baseline)
             if resolved.underline {
-                // Shared geometry contract: docs/abi-validation.md; Windows DrawingCache.DrawTextForeground.
+                // Keep these offsets identical to Windows DrawingCache.DrawTextForeground.
                 let y = floor(baseline + max(1, descent * 0.35))
                 result.append(
                     EVTextDecoration(

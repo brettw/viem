@@ -1,6 +1,5 @@
 //! Diff mode: comparison sessions between a read-only base core and a live
-//! core, and base sources (Last saved refresh, chosen files, git). See
-//! docs/diff_mode.md.
+//! core, and base sources (Last saved refresh, chosen files, git).
 //!
 //! Base loads and file lists may block on disk or a `git` process; hosts
 //! call them on worker threads. They return an owned, immutable result handle

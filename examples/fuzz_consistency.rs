@@ -96,7 +96,7 @@ fn all_seeds(include_files: bool) -> Vec<Seed> {
         }
     }
     if include_files {
-        for path in ["docs/markdown_demo.md", "MARKDOWN_GAPS.md", "README.md", "docs/markdown-tables.md"] {
+        for path in ["docs/markdown_demo.md", "MARKDOWN_GAPS.md", "README.md"] {
             if let Ok(source) = std::fs::read_to_string(path) {
                 seeds.push(Seed { fmt: Fmt::Wysiwyg, source: source.clone(), filename: None });
             }

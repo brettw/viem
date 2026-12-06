@@ -3,7 +3,6 @@
 //! current as the live document changes, and installs each side's
 //! presentation (changed lines, changed spans, aligned filler and collapsed
 //! context) in its view.
-//! See `docs/diff_mode.md`.
 
 use super::*;
 use crate::diff::{CollapsibleRun, DiffLimits, DiffState, Hunk, LineEdit, LineSource, Side, SidePresentation, DIFF_CONTEXT_LINES};
@@ -725,7 +724,7 @@ impl DiffSession {
         Ok(Some(ChangeNavigation { change: index, change_count: hunks.len(), caret_line, scrolled }))
     }
 
-    /// Scroll both views to show `hunk` (see `docs/diff_mode.md`, Changes).
+    /// Scroll both views to show `hunk`.
     fn position_change<P: TextMeasurementProvider, Q: TextMeasurementProvider>(
         &self,
         base: &mut Core<P>,

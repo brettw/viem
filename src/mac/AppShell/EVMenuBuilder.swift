@@ -466,7 +466,7 @@ public final class EVMenuBuilder: NSObject, NSMenuDelegate {
         return codeItem
     }
 
-    /// Diff mode (docs/diff_mode.md). The window controller handles these.
+    /// Diff mode. The window controller handles these.
     private func makeDiffMenu() -> NSMenu {
         let menu = NSMenu(title: "Diff")
         menu.showsStateColumn = true

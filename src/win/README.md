@@ -167,7 +167,6 @@ files, moves between changes, and controls aligned scrolling.
 **Collapse Context** in the toolbar and Diff menu hides long runs of unchanged
 lines by default. Click a divider or move either caret into hidden lines to
 open that region on both sides. New comparisons remember the last toggle setting.
-See [Diff mode](../../docs/diff_mode.md) for the comparison behavior.
 
 Known gap: Windows still shows one base column for the whole window rather
 than one pair per split view, and its base side keeps its own status bar
@@ -346,7 +345,7 @@ window and its Preview choice unchanged. Every pane in the comparison shows
 Code from its first frame, including Markdown selected from the file popup.
 Turning Diff Mode off focuses an ordinary window for the live document (or
 opens one) and closes the comparison. Source, undo history and the saved
-Preview choice are unchanged. See [diff mode](../../docs/diff_mode.md).
+Preview choice are unchanged.
 
 ### External file changes
 

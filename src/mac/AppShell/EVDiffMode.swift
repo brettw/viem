@@ -1,7 +1,7 @@
 import AppKit
 import CViemCore
 
-// Diff mode (docs/diff_mode.md): a window shows a read-only base version of
+// Diff mode: a window shows a read-only base version of
 // its document beside the live buffer, which stays editable in Code. The shell
 // owns the toolbar, base loading, the file list and the side-by-side layout;
 // the editor supplies the base buffer and the comparison session.

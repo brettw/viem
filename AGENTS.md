@@ -1,9 +1,9 @@
 # Agent guide for Viem
 
 This guide records requirements and deliberate choices that the code cannot
-safely tell you. Detailed behavior, procedures and inventories belong in the
-focused guides indexed in [docs/README.md](docs/README.md); link to them rather
-than copying them here. Update this file when a requirement changes.
+safely tell you. Procedures live in the few guides under `docs/`; link to them
+rather than copying them here. Don't write documentation for behavior that the
+code and tests already make clear. Update this file when a requirement changes.
 
 ## Product
 
@@ -44,7 +44,7 @@ automation within the host profile in [docs/vimscript.md](docs/vimscript.md).
   batched exchange on hot paths. It and the internal Rust APIs have no backward
   compatibility: change the core, header, Swift and C# callers, generated
   bindings and tests together, delete old adapters, and rebuild both sides
-  ([ABI validation](docs/abi-validation.md)). Pointer, snapshot, threading,
+  (`make check-abi` compares the header's layouts with Rust). Pointer, snapshot, threading,
   atomicity, persisted-format and user-visible guarantees still apply.
 - Use format-family predicates instead of listing format variants at call sites.
 - Integration tests go in `tests/all/` and are registered in
@@ -65,7 +65,7 @@ automation within the host profile in [docs/vimscript.md](docs/vimscript.md).
   consistency, backend fuzzing and memory measurements only for large or risky
   refactors or when asked; also run memory measurements for changes with a
   plausible memory impact. Back deliberate memory or performance tradeoffs with
-  numbers and record the decision.
+  numbers in the commit message.
 - Choose validation based on the implementation changed, not every subsystem
   the setting can affect. Changes limited to defaults, labels, or settings
   wiring normally need focused checks for defaults, persistence, explicit
@@ -175,7 +175,7 @@ automation within the host profile in [docs/vimscript.md](docs/vimscript.md).
   never waits for obsolete work. Cache eviction never affects correctness.
 - Settled documents have no maintenance polling. Background results signal
   their owner, delayed work uses one-shot deadlines, and worker admission and
-  cleanup progress without a frontend clock. See [background work](docs/background-work.md).
+  cleanup progress without a frontend clock.
 - A local edit costs logarithmic time plus the changed bytes, their
   dependencies, local Unicode and shaping work, and visible reflow. Typing in a
   short line must not scale with document bytes, lines, anchors or visual rows.
@@ -208,7 +208,7 @@ Failed optional setup and disposable presentation (fonts, themes,
 highlighting, decorations, recovery backups) fall back to validated defaults
 with bounded diagnostics so that editing stays available. Recovery never
 rewrites source, replays input or effects, accepts stale geometry, or hides a
-failed verification. See [error recovery](docs/error-recovery.md).
+failed verification.
 
 ## Source preservation
 
@@ -311,8 +311,9 @@ Target GitHub's rendering of repository Markdown: the
 [GFM specification](https://github.github.com/gfm/) plus GitHub's documented
 features. Missing constructs are compatibility gaps, not alternative rules.
 Track them in [MARKDOWN_GAPS.md](MARKDOWN_GAPS.md) and keep
-[the feature demo](docs/markdown_demo.md) current. Tables follow
-[docs/markdown-tables.md](docs/markdown-tables.md). Before changing Markdown
+[the feature demo](docs/markdown_demo.md) current. Tables are GFM pipe tables
+with Word-like editing where Markdown can represent the result; there are no
+merged cells, nested tables or authored widths. Before changing Markdown
 editing, map the affected
 [feature contracts](docs/markdown-feature-contracts.md).
 
@@ -522,7 +523,7 @@ Deliberate presentation differences from GitHub:
   The Diff menu names the active file and the directory, and checks the
   current comparison's scope. Selecting the checked scope shows the current
   file in an ordinary window and closes the diff window. Every view a diff
-  window creates is Code from its first frame. See [Diff menu](docs/diff_mode.md#diff-menu).
+  window creates is Code from its first frame.
 - Each diff window has its own Git directory. A named-file comparison from the
   menu uses the file's enclosing directory.
   Open Folder in its toolbar changes only that window's Git directory; ordinary
@@ -530,8 +531,9 @@ Deliberate presentation differences from GitHub:
   A folder outside a Git working tree opens with no changes, without an error.
   Open File uses the normal open flow in the current diff window.
 - The Git base source runs bounded, cancellable read-only Git commands with
-  argument lists. See [diff mode](docs/diff_mode.md) for the base sources,
-  comparison layout and navigation contracts.
+  argument lists and options that stop repository configuration from
+  starting other programs. Git bases apply Git's line-ending conversion
+  themselves but never run clean/smudge filters.
 
 ## Layout
 
@@ -566,9 +568,9 @@ Deliberate presentation differences from GitHub:
   asynchronous syntax highlighting that changes geometry preserves the visible
   editing row's screen baseline while it fits, because delayed movement is
   distracting. Reveal minimally; never recenter or jump to the end. Cache-only
-  pre-layout never moves visible text, the caret or the scroll anchor. See
-  [viewport stability](docs/viewport-stability.md) for the decision and priority
-  rules.
+  pre-layout never moves visible text, the caret or the scroll anchor. Don't
+  anchor ordinary edits to the caret's screen baseline: structural edits such
+  as removing an empty code block would then scroll unchanged content.
 - Core decides whether the cursor occupies a grapheme or an insertion boundary;
   frontends never infer it from offset and affinity.
 - Visible whitespace markers (`list`/`listchars`) appear only in Text and Code
@@ -577,8 +579,7 @@ Deliberate presentation differences from GitHub:
   for Code in proportionally spaced fonts. Align a leading whitespace prefix
   to the corresponding logical column on the nearest preceding line with no
   greater indentation. Keep anchor queries and edits bounded, and obtain exact
-  offscreen anchor prefixes through cancellable native shaping; see
-  [indent alignment](docs/indent-alignment.md).
+  offscreen anchor prefixes through cancellable native shaping.
 - New layout work needs cache-invalidation and large-document tests: short
   lines, mixed-encoding text and single lines beyond the cache, slice and
   prelayout limits, wrapped and unwrapped, mixed fonts, bidi and emoji, two
@@ -651,8 +652,7 @@ Unsupported commands fail without side effects.
 - Ordinary registers are application-wide as in Vim, but the `:`, `/`, `=`
   and `~` registers, the search, Ex and expression histories, `.` repeat,
   `@@`, macro recording, `:nohlsearch` and the previous substitute are per
-  buffer. Registers are not saved across restarts. See
-  [register scope](docs/vim-registers-and-marks.md#register-scope).
+  buffer. Registers and file marks are not saved across restarts.
 - `:global` selects stable line identities before running. One invocation is
   one undo unit, and per-line failures are reported without stopping it.
 - `:s///c` stages its choices against the revision at which the invocation
@@ -667,8 +667,8 @@ Unsupported commands fail without side effects.
 - Ctrl-V/Ctrl-Q literal input stores real characters: quoted Return is CR, and
   quoted LF or NUL is U+0000. It bypasses indentation, comment continuation and
   smart quotes.
-- Ex filename completion cycles like zsh's menu completion
-  ([details](docs/filename-completion.md)).
+- Ex filename completion cycles like zsh's menu completion, but matches
+  case-insensitively and treats the filename as one literal argument.
 - `K` runs only a `:`-prefixed `keywordprg`; external programs never start.
   `CTRL-^` edits the pane's alternate file but rejects a count, since there
   are no buffer numbers. `CTRL-G` omits the argument-list position, and `ga`
@@ -716,8 +716,6 @@ identity in history, repeat and caches.
   registers or history, and Escape restores the view.
 
 ### Registers, repeat and undo
-
-Special register input and mark lifetime follow [registers and marks](docs/vim-registers-and-marks.md).
 
 - Every buffer shares one register bank. Each buffer holds a copy: a core
   lease adopts a newer bank when it begins and, when it ends, publishes only
@@ -767,7 +765,7 @@ Widths use portable Unicode source columns, independent of fonts, zoom and windo
 size, including Markdown prefixes and syntax. Reflow keeps unbreakable words,
 list markers, hanging indents and comment leaders, is one undo unit that leaves
 registers alone, preserves untouched bytes and line endings, and stays local.
-Comment and list handling is in [code formatting](docs/code-formatting.md).
+Comment defaults come from Vim 9.2's ftplugins (`comment_profiles.rs`).
 
 ## Input, selection and clipboard
 
@@ -784,7 +782,7 @@ Comment and list handling is in [code formatting](docs/code-formatting.md).
   native only when started in Insert. Independent `shiftselect` starts selection
   with shifted navigation, native from Insert and Visual from Normal; when off,
   Vim's shifted motions and explicit `keymodel` apply. Both default on; explicit
-  mappings take precedence. See [native selection](docs/native-selection.md).
+  mappings take precedence.
 - Gutter selection uses `V`'s line selection and the view's line meaning,
   including its command selection policy. The caret stays at the end of the
   last selected line; reversing a drag retains the complete initial line.
@@ -877,7 +875,7 @@ text, excludes editor furniture, and needs no network resources.
   revalidation. Read-only blocks only writes; unforced writes report E45.
 - Splits share the document and history but own their cursor, selection,
   viewport, wrapping, line meaning and status. Window commands create no undo
-  or register effects. See [split views](docs/window-panes.md).
+  or register effects.
 
 ## Configuration and themes
 
@@ -904,8 +902,6 @@ text, excludes editor furniture, and needs no network resources.
 - Ignore retired configuration formats; don't add migration code or legacy
   aliases. Save fonts by portable family and subfamily names, base weight and
   variation coordinates, never PostScript names or resource paths.
-- Vim color scheme import is described in
-  [Vim theme import](docs/vim-theme-import.md).
 - `startup.viem` (UTF-8 Vim script, at most 1 MiB) is read once per startup and
   evaluated for each new buffer. It may configure and define but not edit
   documents, open files or change encoding, BOM or `fileformat(s)`. `.vimrc`,
@@ -924,8 +920,7 @@ text, excludes editor furniture, and needs no network resources.
   just calls to Rust wrappers; rendering or cache changes need real provider
   geometry and cached-versus-fresh pixel comparisons.
 - Explicit zoom changes persist as the application default for new views and
-  restarts. The two sides of a diff pair share one zoom, as described in
-  [diff mode](docs/diff_mode.md#alignment). Other existing views retain
+  restarts. The two sides of a diff pair share one zoom. Other existing views retain
   independent zoom; replacing or reloading a document preserves each view's
   scale without changing the saved default.
 - **macOS:** AppKit UI stays on the main thread. Thin carets use the native

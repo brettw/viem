@@ -1,4 +1,10 @@
-//! Explicit native C ABI validation; see docs/abi-validation.md.
+//! Explicit native C ABI validation. `build.rs` generates the size, alignment
+//! and field-offset inventory of every struct in the public headers; this
+//! compiles C assertions against the current Rust layout without linking.
+//! Run `make check-abi` or `cargo run --locked --example check_c_abi`. On
+//! Windows, run it from a Visual Studio developer shell for the Rust target's
+//! architecture (`Launch-VsDevShell.ps1 -Arch amd64 -HostArch amd64`).
+
 
 use std::path::Path;
 use std::process::{Command, ExitCode};

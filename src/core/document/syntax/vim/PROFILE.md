@@ -134,7 +134,7 @@ related features, reads `&background`, `&t_Co` and `&termguicolors`, accepts
 `:highlight` lines in function bodies, and `:syntax reset`. An unsupported
 statement becomes a warning instead of rejecting the scheme; exhausted budgets
 and cancellation still fail. Syntax compilation is unchanged. The import
-mapping is documented in [Vim theme import](../../../../../docs/vim-theme-import.md).
+mapping is in `src/core/document/theme/vim_import.rs`.
 
 ## Pattern semantics
 

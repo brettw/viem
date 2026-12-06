@@ -1,8 +1,10 @@
 //! Formatting defaults, independent of language lexical support.
 //!
-//! References: Vim v9.2.0000, runtime/ftplugin/*.vim. Exact effective upstream
-//! values, conditional choices, and deliberate adaptations are recorded in
-//! docs/comment-language-coverage.md. Nothing executes or loads Vimscript here.
+//! Based on the effective `comments` values of Vim v9.2.0000 (e7e21018)
+//! runtime/ftplugin/*.vim, adapted: list-only pseudo-blocks are dropped,
+//! distinct `///`/`//!` documentation leaders come before `//`, and `b:#`
+//! becomes `:#` where lexical context protects `#`. Nothing executes or loads
+//! Vimscript here.
 
 const C_DOC: &str = ":///,://!,://,s1:/*,mb:*,ex:*/";
 const C_BLOCK_LINE: &str = "s1:/*,mb:*,ex:*/,://";

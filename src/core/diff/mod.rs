@@ -1,5 +1,5 @@
 //! Diff mode services: comparing a base version of a document with its live
-//! buffer. See `docs/diff_mode.md`.
+//! buffer.
 //!
 //! This module is portable logic. It doesn't depend on the document model,
 //! command interpretation or layout; the coordinator adapts documents to

@@ -1,5 +1,4 @@
-//! Diff mode: the core services behind the side-by-side comparison. See
-//! docs/diff_mode.md.
+//! Diff mode: the core services behind the side-by-side comparison.
 
 use viem_core::document::{
     execute_prepared_artifact_write, ArtifactOverwrite, ArtifactPath, ArtifactStorageProvider,

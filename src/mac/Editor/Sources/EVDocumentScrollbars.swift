@@ -27,7 +27,7 @@ final class EVDocumentScrollbars: NSView {
     }
 
     /// One of diff mode's change marks on the vertical track, in layout
-    /// units from the document top (docs/diff_mode.md, Scrollbar).
+    /// units from the document top.
     struct ChangeMark: Equatable {
         var top: CGFloat
         var bottom: CGFloat

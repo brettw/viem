@@ -25,7 +25,7 @@ pub(super) fn anchor_geometry(
 }
 
 /// Delayed syntax metrics may pin a visible caret's baseline. Ordinary edits
-/// retain the viewport text anchor instead; see docs/viewport-stability.md.
+/// retain the viewport text anchor instead.
 /// Capture only a caret that is actually on screen in the displayed revision.
 pub(super) fn capture_caret_baseline_anchor<P: TextMeasurementProvider>(
     document: &Document,
