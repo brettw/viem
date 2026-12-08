@@ -1099,6 +1099,69 @@ fn views_of_one_markdown_buffer_show_preview_and_source_independently() {
 }
 
 #[test]
+fn diff_view_write_requests_use_the_buffer_revision() {
+    let core = create_core(b"# Title\r\n\r\n*body*\r\n", ViemDocumentOptions {
+        format: VIEM_FORMAT_MARKDOWN,
+        ..Default::default()
+    });
+    let mut context = Box::new(FakeProviderContext::new(core.handle));
+    let (_preview, _) = add_test_view(&core, &mut *context);
+    let (diff, mut outcome) = add_test_view(&core, &mut *context);
+    assert_eq!(unsafe {
+        viem_core_view_set_display(core.handle, diff, VIEM_VIEW_DISPLAY_DIFF, &mut outcome)
+    }, ViemStatus::Ok);
+    host_chars(&core, diff, "A revised");
+    assert_eq!(host_key(&core, diff, key(VIEM_KEY_ESCAPE, 0), &[]).0, ViemStatus::Ok);
+
+    let state = document_state(&core);
+    let mut ranged_write = None;
+    for (command, kind) in [
+        ("w", VIEM_EX_FRONTEND_WRITE),
+        ("saveas renamed.md", VIEM_EX_FRONTEND_SAVE_AS),
+        ("x", VIEM_EX_FRONTEND_XIT),
+        ("3w excerpt.md", VIEM_EX_FRONTEND_WRITE),
+        ("3wq excerpt.md", VIEM_EX_FRONTEND_WRITE_QUIT),
+    ] {
+        let effects = host_ex(&core, diff, command);
+        let batch = copy_effect_batch(effects);
+        assert_eq!(viem_effect_batch_release(effects), ViemStatus::Ok);
+        assert_ne!(batch.info.document_revision, state.document_revision,
+            "the diff view and the buffer default use distinct projection revisions");
+        let [request] = batch.ex_requests.as_slice() else {
+            panic!("expected one Ex request for :{command}");
+        };
+        assert_eq!(request.kind, kind, ":{command}");
+        assert_eq!(request.document_id, state.document_id, ":{command}");
+        assert_eq!(request.document_revision, state.document_revision, ":{command}");
+        if command.starts_with('3') {
+            assert_ne!(request.flags & VIEM_EX_FRONTEND_HAS_RANGE, 0);
+            let mut bytes = [0; 8];
+            let (mut required, mut complete) = (0, 0);
+            assert_eq!(unsafe {
+                viem_core_copy_source_range_bytes(core.handle, request.document_id, request.document_revision,
+                    request.hard_line_start, request.hard_line_end, bytes.as_mut_ptr(), bytes.len() as u64,
+                    &mut required, &mut complete)
+            }, ViemStatus::Ok);
+            assert_eq!(&bytes, b"*body*\r\n");
+            assert_eq!(required, bytes.len() as u64);
+            assert_eq!(complete, 0);
+            ranged_write = Some(*request);
+        }
+    }
+    assert_eq!(copy_core_bytes(viem_core_copy_source_bytes, &core, state.document_revision),
+        b"# Title revised\r\n\r\n*body*\r\n");
+
+    let request = ranged_write.unwrap();
+    host_chars(&core, diff, "A newer");
+    assert_eq!(host_key(&core, diff, key(VIEM_KEY_ESCAPE, 0), &[]).0, ViemStatus::Ok);
+    let (mut required, mut complete) = (0, 0);
+    assert_eq!(unsafe {
+        viem_core_copy_source_range_bytes(core.handle, request.document_id, request.document_revision,
+            request.hard_line_start, request.hard_line_end, ptr::null_mut(), 0, &mut required, &mut complete)
+    }, ViemStatus::StaleRevision);
+}
+
+#[test]
 fn preview_display_is_unsupported_for_a_buffer_that_is_not_markdown() {
     let mut core = create_core(b"plain text\n", ViemDocumentOptions::default());
     let mut context = Box::new(FakeProviderContext::new(core.handle));

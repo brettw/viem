@@ -3141,6 +3141,7 @@ struct OwnedEffectBatch {
     export: OnceLock<Result<EffectBatchExport, ViemStatus>>,
     document_id: DocumentId,
     document_revision: Revision,
+    buffer_revision: Revision,
     ex_outcome: Option<ExOutcome>,
     ex_info_payloads: Vec<Option<OwnedExInfoPayload>>,
     clipboard_writes: Vec<ClipboardWriteRequest>,
@@ -3350,6 +3351,7 @@ impl OwnedEffectBatch {
             export: OnceLock::new(),
             document_id: document.id(),
             document_revision: document.revision(),
+            buffer_revision: document.revision_of(document.kind_for(document.default_presentation())),
             ex_outcome: command.ex_outcome,
             ex_info_payloads,
             clipboard_writes: command.clipboard_writes,
@@ -3921,11 +3923,20 @@ fn export_effect_batch(
         substitution_count = ex.substitutions as u64;
         ex_requests.reserve(ex.frontend_requests.len());
         for (index, request) in ex.frontend_requests.iter().enumerate() {
+            // Write ranges already use source byte offsets. The host validates
+            // them and whole-file saves against the buffer's default lineage.
+            let revision = match request {
+                ExFrontendRequest::File(
+                    ExFileRequest::Write { .. } | ExFileRequest::SaveAs { .. }
+                    | ExFileRequest::WriteQuit { .. } | ExFileRequest::Xit { .. },
+                ) => batch.buffer_revision,
+                _ => batch.document_revision,
+            };
             ex_requests.push(export_ex_frontend_request(
                 request,
                 batch.ex_info_payloads.get(index).and_then(Option::as_ref),
                 batch.document_id,
-                batch.document_revision,
+                revision,
                 &mut strings,
                 &mut ex_options,
                 &mut ex_marks,
@@ -10541,6 +10552,7 @@ mod tests {
             export: Default::default(),
             document_id: DocumentId(0xdecaf),
             document_revision: Revision(42),
+            buffer_revision: Revision(42),
             ex_outcome: Some(ex),
             ex_info_payloads: vec![
                 None,
@@ -10792,6 +10804,7 @@ mod tests {
             export: Default::default(),
             document_id: DocumentId(1),
             document_revision: Revision(2),
+            buffer_revision: Revision(2),
             ex_outcome: Some(history_ex),
             ex_info_payloads: Vec::new(),
             clipboard_writes: Vec::new(),

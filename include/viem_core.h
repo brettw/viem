@@ -592,6 +592,8 @@ typedef struct ViemExTextLine {
  * carry inclusive zero-based addressed-unit indices. WRITE/WRITE_QUIT carry
  * exact half-open source-byte bounds. For READ, hard_line_start is an insertion
  * offset in source bytes when READ_SOURCE is set, otherwise formatted UTF-8.
+ * WRITE, SAVE_AS, WRITE_QUIT and XIT carry the buffer revision from
+ * viem_core_document_state. Other requests carry the originating view's revision.
  * Option indices address the option array.
  * first_payload/payload_count address the mark, register, jump, or text-line
  * array selected by the info-request kind.

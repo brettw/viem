@@ -101,6 +101,33 @@ internal sealed partial class EditorWindow
             && !Shown(live, 0) && Shown(live, 7) && !Shown(live, 15), "The toolbar recollapses context and moves the caret beside its hidden region");
     }
 
+    private static async Task TestDiffWrite(Preferences preferences)
+    {
+        var profile = new Preferences(Path.Combine(preferences.DirectoryPath, "diff-write"));
+        string path = Path.Combine(profile.DirectoryPath, "draft.md");
+        await File.WriteAllTextAsync(path, "# Original\r\n");
+        await using var editor = await TestEditor.Open(profile, "", VIEM_FORMAT_PLAIN_TEXT);
+        var ordinary = editor.Window;
+        await ordinary.OpenPath(path);
+        var preview = await ordinary.ActivePane!.Ready;
+        await ordinary.DiffCurrentFile();
+        var diff = App.Instance.Windows.Single(window => window.diffEnabled
+            && window.ActivePane?.Document == preview.Document);
+        try {
+            var pane = diff.ActivePane!;
+            var view = await pane.Ready;
+            CheckDiff(preview.State.format == VIEM_FORMAT_MARKDOWN && view.Display == VIEM_VIEW_DISPLAY_DIFF,
+                "The diff and Preview show the same Markdown buffer");
+            view.Command("A"); view.Text(" revised");
+            view.Ex("w");
+            await diff.PendingEffectsForTesting;
+            byte[] saved = await File.ReadAllBytesAsync(path);
+            CheckDiff(saved.AsSpan().SequenceEqual("# Original revised\r\n"u8)
+                && !pane.Document.IsDirty && pane.LastError == null,
+                $":w from the diff saves the edited Markdown source and clears the dirty flag (error={pane.LastError})");
+        } finally { diff.closing = true; diff.Close(); }
+    }
+
     private static async Task TestDiffSaveNavigation(Preferences preferences)
     {
         string directory = Path.Combine(preferences.DirectoryPath, "diff-save-navigation");

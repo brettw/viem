@@ -117,6 +117,7 @@ internal sealed partial class EditorWindow
             new("DiffZoom", () => TestDiffZoom(preferences)),
             new("DiffCollapsedContext", () => TestCollapsedDiff(preferences)),
             new("DiffCollapseExpanded", () => TestCollapseExpandedDiff(preferences)),
+            new("DiffWrite", () => TestDiffWrite(preferences)),
             new("DiffSaveNavigation", () => TestDiffSaveNavigation(preferences)),
             ListInteractionTests.Group(preferences),
             new("CodeStyles", () => StyleAndSettingsTests.CodeStyleChecks(pane, preferences)),
