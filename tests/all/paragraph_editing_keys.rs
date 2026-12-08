@@ -947,3 +947,42 @@ fn list_indentation_is_replayed_as_structure_by_dot_and_macros() {
     }
 }
 
+
+#[test]
+fn every_heading_join_path_folds_a_multi_line_paragraph_onto_the_heading_line() {
+    for (source, spaced, unspaced) in [
+        ("# H\nfirst\nsecond", "# H first second", "# Hfirst second"),
+        ("Setext\n===\nfirst \n   second", "# Setext first second", "# Setextfirst second"),
+        ("> # H\n> fi*rst\\\n> se*cond", "> # H fi*rst<br>se*cond", "> # Hfi*rst<br>se*cond"),
+        ("# H\nfirst\nsecond #", "# H first second&#32;#", "# Hfirst second&#32;#"),
+    ] {
+        let heading_end = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
+            .unwrap()
+            .text()
+            .find('\n')
+            .unwrap();
+        for (path, expected) in [("J", spaced), ("VjJ", spaced), ("Backspace", unspaced), ("Delete", unspaced)] {
+            let (mut core, view) = open(source, Format::Markdown);
+            match path {
+                "Backspace" => {
+                    insert_at(&mut core, view, heading_end + 1);
+                    input(&mut core, view, InputEvent::Key(Key::Backspace));
+                    input(&mut core, view, InputEvent::Key(Key::Escape));
+                }
+                "Delete" => {
+                    insert_at(&mut core, view, heading_end);
+                    input(&mut core, view, InputEvent::Key(Key::Delete));
+                    input(&mut core, view, InputEvent::Key(Key::Escape));
+                }
+                keys => keys.chars().for_each(|key| input(&mut core, view, InputEvent::key(key))),
+            }
+            assert_eq!(
+                String::from_utf8_lossy(&core.document().source_bytes()),
+                expected,
+                "{path} {source:?}"
+            );
+            assert_eq!(core.document().projection().blocks().len(), 1, "{path} {source:?}");
+            reopen_and_history(&mut core, view, source.as_bytes());
+        }
+    }
+}

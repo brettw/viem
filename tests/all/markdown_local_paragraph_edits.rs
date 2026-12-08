@@ -588,3 +588,20 @@ fn typing_a_bracket_beside_inert_brackets_stays_literal_despite_the_definition()
     let fresh = Document::from_bytes(core.document().source_bytes(), Encoding::Utf8, Format::Markdown).unwrap();
     assert_eq!(core.document().projection().style_spans(), fresh.projection().style_spans());
 }
+
+#[test]
+fn case_changes_across_a_long_paragraph_parse_it_a_bounded_number_of_times() {
+    use viem_core::command::CommandInterpreter;
+    // Every word is its own edit. Reprojecting the paragraph for each one
+    // would make the batch quadratic in the paragraph's length.
+    for words in [50, 400] {
+        let source = "long wrapped words ".repeat(words);
+        let mut document = Document::from_bytes(source.clone().into_bytes(), Encoding::Utf8, Format::Markdown).unwrap();
+        let mut commands = CommandInterpreter::new();
+        commands.handle(&mut document, InputEvent::key('V')).unwrap();
+        let (result, work) = measure_document_work(|| commands.handle(&mut document, InputEvent::key('~')));
+        result.unwrap();
+        assert_eq!(document.source_bytes(), source.to_uppercase().into_bytes());
+        assert!(work.markdown_block_parsed_bytes < 16 * source.len(), "words={words}: {work:?}");
+    }
+}

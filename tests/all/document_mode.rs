@@ -247,3 +247,30 @@ fn views_follow_the_format_line_mode_default_unless_explicitly_changed() {
     select(&mut core, explicit, DocumentMode::Markdown);
     assert_eq!(line_mode(&core, explicit), LineMode::Visual);
 }
+
+#[test]
+fn preview_toggles_with_cells_missing_from_a_short_table_row() {
+    let source = b"a|b|c\n-|-|-\ny";
+    for from in [Format::Markdown, Format::Code] {
+        let mut document = Document::from_bytes(source.to_vec(), Encoding::Utf8, from).unwrap();
+        let other = if from == Format::Markdown { Format::Code } else { Format::Markdown };
+        document.set_view_format(other).unwrap();
+        document.set_view_format(from).unwrap();
+        assert_eq!(document.source_bytes(), source);
+    }
+    // The missing cells have no source of their own: a caret in either one
+    // keeps the row's end in Code and returns to the first missing cell.
+    let (mut core, view) = editor(source, Format::Markdown, "");
+    let text = core.view_document(view).text().to_owned();
+    let first_missing = text.rfind('y').unwrap() + 2;
+    for at in [first_missing, first_missing + 1] {
+        core.handle(view, CoreEvent::PlaceCursor { document_revision: core.view_document(view).revision(),
+            text_offset: at, affinity: BoundaryAffinity::Downstream, extend_selection: false }).unwrap();
+        assert_eq!(core.command_state(view).unwrap().cursor(), at);
+        select(&mut core, view, DocumentMode::Code("markdown".into()));
+        assert_eq!(core.command_state(view).unwrap().cursor(), source.len());
+        select(&mut core, view, DocumentMode::Markdown);
+        assert_eq!(core.command_state(view).unwrap().cursor(), first_missing);
+        assert_eq!(core.document().source_bytes(), source);
+    }
+}

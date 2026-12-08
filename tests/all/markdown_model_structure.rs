@@ -229,3 +229,19 @@ fn regional_list_parses_retain_captured_lazy_continuation_indentation() {
         "- parent\n  9. child\n     continued\n  10. ext\n- tail",
     );
 }
+
+#[test]
+fn joining_a_multi_line_paragraph_into_a_heading_folds_its_rows() {
+    for (source, expected_source) in [
+        ("# H\nfirst\nsecond\n", "# Hfirst second\n"),
+        ("# H\nfirst \n   second\n", "# Hfirst second\n"),
+        ("# H\nfirst\\\nsecond\n", "# Hfirst<br>second\n"),
+        ("# H\nfirst  \nsecond\n", "# Hfirst<br>second\n"),
+        ("> # H\n> fi*rst\n> se*cond\n", "> # Hfi*rst se*cond\n"),
+        ("- # H\n  first\n  second\n", "- # Hfirst second\n"),
+        ("# H\n> first\n> second\n", "# Hfirst second\n"),
+    ] {
+        assert_model_edit(source, TextEdit::new(1..2, ""), expected_source);
+    }
+    assert_model_edit("Setext\n===\nfirst\nsecond\n", TextEdit::new(6..7, ""), "# Setextfirst second\n");
+}

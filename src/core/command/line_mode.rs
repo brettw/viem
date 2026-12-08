@@ -2136,7 +2136,9 @@ impl CommandInterpreter {
             .index
             .saturating_add(count.max(2) - 1)
             .min(document.physical_source_line_number_count().saturating_sub(1));
-        if last_index == first.index {
+        // The empty boundary after a final delimiter is past the last line;
+        // like the last line itself, it has nothing to join.
+        if last_index <= first.index {
             return Ok(CommandOutput::complete());
         }
         let mut joined = document.physical_source_text(first.content_range.clone())?;

@@ -202,6 +202,13 @@ impl SourceHardLineIndex {
         Some((Self { content_start: self.content_start, lines: replaced }, stats))
     }
 
+    /// Whether both indexes describe the same line extents, whatever their
+    /// leaf layout.
+    pub(crate) fn same_lines(&self, other: &Self) -> bool {
+        let lengths = |index: &Self| index.lines.iter().flat_map(|leaf| leaf.0.iter().copied()).collect::<Vec<_>>();
+        self.content_start == other.content_start && lengths(self) == lengths(other)
+    }
+
     #[cfg(test)]
     pub(crate) fn shared_leaf_count_with(&self, other: &Self) -> usize {
         self.lines.shared_leaf_count(&other.lines)

@@ -211,6 +211,9 @@ pub(super) fn joining_patches(
             )
         })
         .collect::<Vec<_>>();
+    if first.style.0.starts_with("Heading") && !last.style.0.starts_with("Heading") {
+        patches.extend(heading_fold_patches(document, range.end.max(last.range.start)..last.range.end)?);
+    }
     if let Some(next) = projection.blocks_for_region(&(last.range.end + 1..last.range.end + 1))
         .into_iter().find(|block| block.range.start == last.range.end + 1 && !block.range.is_empty())
     {
@@ -250,7 +253,7 @@ pub(super) fn joining_patches(
                 .ok_or(DocumentError::AmbiguousProjection)?;
             let text = document.encoding().decode_region(&bytes, row.start)?.text;
             let prefix = super::super::markdown_quotes::prefix(&text);
-            if prefix > 0 {
+            if prefix > 0 && !patches.iter().any(|patch| patch.range.start < row.start && row.start < patch.range.end) {
                 patches.push(SourcePatch::primary(
                     row.start
                         ..row.start + document.encoding().encode_fragment(&text[..prefix])?.len(),
@@ -260,6 +263,55 @@ pub(super) fn joining_patches(
         }
     }
     Ok(Some(patches))
+}
+
+/// A heading is one physical line, so a paragraph joined into it brings its
+/// remaining rows onto that line. Each soft break becomes a space and each
+/// hard break the `<br>` a heading spells it with, dropping the surrounding
+/// whitespace and the following row's quote prefix but no inline syntax.
+fn heading_fold_patches(
+    document: &Document,
+    tail: Range<usize>,
+) -> Result<Vec<SourcePatch>, DocumentError> {
+    let projection = document.projection();
+    let text = projection.text_tree().slice(tail.clone()).map_err(DocumentError::FormattedTextStorage)?;
+    let mut patches = Vec::new();
+    for (offset, character) in text.char_indices().filter(|(_, character)| matches!(character, ' ' | '\n')) {
+        let at = tail.start + offset;
+        let (Some(own), Some(previous), Some(next)) = (
+            projection.source_range(at..at + 1),
+            document.previous_grapheme_boundary(at).and_then(|before| projection.source_range(before..at)),
+            document.next_grapheme_boundary(at + 1).and_then(|after| projection.source_range(at + 1..after)),
+        ) else {
+            continue;
+        };
+        if previous.end > own.start || own.end > next.start {
+            continue;
+        }
+        let region = previous.end..next.start;
+        let bytes = document.state().source.bytes_in(region.clone()).ok_or(DocumentError::AmbiguousProjection)?;
+        let decoded = document.encoding().decode_region(&bytes, region.start)?;
+        let Some(ending) = decoded.text.find(['\n', '\r']).filter(|ending| {
+            decoded.source_boundary(*ending).is_some_and(|ending| own.contains(&ending))
+        }) else {
+            continue;
+        };
+        let start = decoded
+            .source_boundary(decoded.text[..ending].trim_end_matches([' ', '\t']).len())
+            .ok_or(DocumentError::AmbiguousProjection)?
+            .min(own.start);
+        let after = ending + if decoded.text[ending..].starts_with("\r\n") { 2 } else { 1 };
+        let rest = &decoded.text[after..];
+        let end = decoded
+            .source_boundary(decoded.text.len() - rest.trim_start_matches([' ', '\t', '>']).len())
+            .ok_or(DocumentError::AmbiguousProjection)?
+            .max(own.end);
+        patches.push(SourcePatch::primary(
+            start..end,
+            document.encoding().encode_fragment(if character == '\n' { "<br>" } else { " " })?,
+        ));
+    }
+    Ok(patches)
 }
 
 fn atx_body_prefix(text: &str) -> Option<usize> {

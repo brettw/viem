@@ -343,3 +343,43 @@ fn an_edit_exposing_leading_feff_content_adds_a_bom_in_the_same_undoable_edit() 
         }
     }
 }
+
+#[test]
+fn physical_source_edits_inside_the_byte_order_mark_are_rejected_without_changes() {
+    use viem_core::document::{ModelRequest, ModelTransactionError, SourcePatch};
+    // The BOM is artifact metadata: inserting before it would turn it into a
+    // visible U+FEFF, and replacing part of it would split it.
+    for format in [Format::Markdown, Format::PlainText, Format::Code] {
+        for (encoding, bytes) in [
+            (Encoding::Utf8, b"\xef\xbb\xbfa\nb".to_vec()),
+            (Encoding::Utf16Le, [0xff, 0xfe].into_iter().chain("a\nb".encode_utf16().flat_map(u16::to_le_bytes)).collect()),
+            (Encoding::Utf16Be, [0xfe, 0xff].into_iter().chain("a\nb".encode_utf16().flat_map(u16::to_be_bytes)).collect()),
+        ] {
+            let bom = if encoding == Encoding::Utf8 { 3 } else { 2 };
+            let mut document = Document::from_bytes(bytes.clone(), encoding, format).unwrap();
+            for range in [0..0, 0..bom, 1..bom] {
+                let context = format!("{format:?} {encoding:?} {range:?}");
+                let revision = document.revision();
+                let replaced = document.apply_model_request(ModelRequest::ReplacePhysicalSource {
+                    document: document.id(), revision, range: range.clone(), replacement: " ".into(),
+                });
+                let patched = document.apply_model_request(ModelRequest::ApplyPhysicalSourcePatches {
+                    document: document.id(), revision,
+                    patches: vec![SourcePatch::primary(range.clone(), b" ".to_vec())],
+                });
+                for result in [replaced.map(|_| ()), patched.map(|_| ())] {
+                    assert!(matches!(result, Err(ModelTransactionError::Document(DocumentError::InvalidRange { .. }))),
+                        "{context}: {result:?}");
+                }
+                assert_eq!(document.source_bytes(), bytes, "{context}");
+                assert_eq!(document.revision(), revision, "{context}");
+            }
+            // The first content boundary after the mark still accepts edits.
+            document.apply_model_request(ModelRequest::ReplacePhysicalSource {
+                document: document.id(), revision: document.revision(), range: bom..bom, replacement: "x".into(),
+            }).unwrap();
+            assert!(document.has_bom(), "{format:?} {encoding:?}");
+            assert!(document.text().starts_with("xa"), "{format:?} {encoding:?}");
+        }
+    }
+}

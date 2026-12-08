@@ -189,3 +189,42 @@ fn clearing_only_part_of_a_projected_style_is_rejected_without_mutation() {
     assert_eq!(document.revision(), before_revision);
     assert_eq!(document.history_status(), before_history);
 }
+
+#[test]
+fn styling_a_selection_that_starts_or_ends_with_a_literal_delimiter_keeps_it_literal() {
+    // New markers beside a literal `*` or `_` would form a different
+    // delimiter run, so the edge character is escaped or the treatment is
+    // spelled as passive HTML, whichever reprojects exactly.
+    for encoding in [Encoding::Utf8, Encoding::Utf16Le] {
+        for (source, range, style, expected) in [
+            ("a*bc", 1..3, SemanticInlineStyle::Strong, "a<strong>*b</strong>c"),
+            ("a*bc", 1..3, SemanticInlineStyle::Emphasis, "a<em>*b</em>c"),
+            ("ab**cd", 3..5, SemanticInlineStyle::Strong, "ab*<strong>*c</strong>d"),
+            ("x_y_", 1..4, SemanticInlineStyle::Strong, "x<strong>\\_y\\_</strong>"),
+            ("ab*", 1..3, SemanticInlineStyle::Strong, "a**b\\***"),
+            ("*ab", 0..2, SemanticInlineStyle::Emphasis, "*\\*a*b"),
+        ] {
+            let context = format!("{encoding:?} {source:?} {range:?} {style:?}");
+            let original = encode_source(encoding, source);
+            let mut document = Document::from_bytes(original.clone(), encoding, Format::Markdown).unwrap();
+            let text = document.text().to_owned();
+            document
+                .apply_model_request(ModelRequest::SetSemanticStyle {
+                    document: document.id(),
+                    revision: document.revision(),
+                    range: range.clone(),
+                    style,
+                    enabled: true,
+                })
+                .unwrap_or_else(|error| panic!("{context}: {error:?}"));
+            assert_eq!(document.source_bytes(), encode_source(encoding, expected), "{context}");
+            assert_eq!(document.text(), text, "{context}");
+            assert!(document.projection().style_spans().iter().any(|span|
+                span.range == range && span.application == StyleApplication::Semantic(style)), "{context}");
+            let reopened = Document::from_bytes(document.source_bytes(), encoding, Format::Markdown).unwrap();
+            assert_eq!(reopened.projection().style_spans(), document.projection().style_spans(), "{context}");
+            assert!(document.undo(), "{context}");
+            assert_eq!(document.source_bytes(), original, "{context}");
+        }
+    }
+}

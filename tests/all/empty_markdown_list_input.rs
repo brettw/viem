@@ -109,9 +109,12 @@ fn filling_an_empty_item_among_list_siblings_keeps_projection_work_local() {
 }
 
 #[test]
-fn filling_empty_items_beside_blank_lines_recomputes_list_looseness() {
+fn filling_empty_items_beside_blank_lines_recomputes_list_looseness_and_ownership() {
+    // A filled item owns the blank rows after it, up to the block that ends
+    // it, unlike an empty one.
     for source in ["- \n\n- ## ", "1. \n\n2. ## ", "> - \n>\n> - ## ", "- parent\n  - \n\n  - ## ",
-        "Before\n\n- parent\n  - a\n\n    <span></span>\n  - \n\n    b\n\nAfter"] {
+        "Before\n\n- parent\n  - a\n\n    <span></span>\n  - \n\n    b\n\nAfter",
+        "1. \n\n\n\n\nx", "1. \n\n\n\n   continued"] {
         let document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
         let empty = document.projection().blocks().iter().filter(|block| block.range.is_empty())
             .map(|block| block.range.start).collect::<Vec<_>>();
@@ -121,8 +124,11 @@ fn filling_empty_items_beside_blank_lines_recomputes_list_looseness() {
             let changed = document.source_bytes();
             let reopened = Document::from_bytes(changed.clone(), Encoding::Utf8, Format::Markdown).unwrap();
             assert_eq!(reopened.text(), document.text());
-            assert_eq!(reopened.projection().blocks().iter().map(|block| (&block.range, &block.kind, block.list_loose)).collect::<Vec<_>>(),
-                document.projection().blocks().iter().map(|block| (&block.range, &block.kind, block.list_loose)).collect::<Vec<_>>(), "{source:?} at {at}");
+            let structure = |document: &Document| document.projection().blocks().iter().map(|block| (block.range.clone(),
+                block.kind.clone(), block.list_loose, block.containers.iter()
+                    .map(|member| (member.container.kind.clone(), member.starts_here, member.ends_here)).collect::<Vec<_>>()))
+                .collect::<Vec<_>>();
+            assert_eq!(structure(&reopened), structure(&document), "{source:?} at {at}");
             assert!(document.undo()); assert_eq!(document.source_bytes(), source.as_bytes());
             assert!(document.redo()); assert_eq!(document.source_bytes(), changed);
         }

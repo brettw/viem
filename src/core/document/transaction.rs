@@ -2278,7 +2278,7 @@ impl Document {
         self.prepare_text_edits_with_patches(edits, Some(patches))
     }
 
-    fn validate_formatted_replacement_characters(&self, text: &str) -> Result<(), DocumentError> {
+    fn validate_formatted_replacement_characters(&self, range: &Range<usize>, text: &str) -> Result<(), DocumentError> {
         let unrepresentable = if self.file_format() == FileFormat::Mac
             && text.contains('\r')
         {
@@ -2286,6 +2286,11 @@ impl Document {
             // before these projections run. Literal formats and the current
             // Markdown adapter have no escape that can recreate a literal CR.
             Some('\r')
+        } else if self.format() == Format::Markdown && text.contains('\0')
+            && self.projection().blocks_for_region(range).iter().any(|block| block.markdown_html)
+        {
+            // HTML shows NUL, and every reference spelling of it, as U+FFFD.
+            Some('\0')
         } else {
             None
         };
@@ -2351,7 +2356,7 @@ impl Document {
         }
         for edit in &edits {
             self.validate_range(&edit.range)?;
-            self.validate_formatted_replacement_characters(&edit.replacement)?;
+            self.validate_formatted_replacement_characters(&edit.range, &edit.replacement)?;
         }
 
         edits.sort_by_key(|edit| (edit.range.start, edit.range.end));
@@ -2896,7 +2901,7 @@ impl Document {
         }
         for edit in &edits {
             self.validate_range(&edit.range)?;
-            self.validate_formatted_replacement_characters(edit.payload.text())?;
+            self.validate_formatted_replacement_characters(&edit.range, edit.payload.text())?;
         }
         edits.sort_by_key(|edit| (edit.range.start, edit.range.end));
         for pair in edits.windows(2) {
@@ -3843,10 +3848,21 @@ impl Document {
             } else {
                 0
             };
+            // Five or more columns after a marker leave all but one of them
+            // as visible text. A paragraph would trim that leading whitespace
+            // or read it as indentation, so removal spells it as references.
+            let visible_leading = if self.format() == Format::Markdown && style.is_none()
+                && complete_marker.is_some()
+                && !self.projection().blocks_for_region(&line).iter().any(|block| block.style.is_code_block())
+            {
+                source_body[remove_source..].bytes().take_while(|byte| matches!(byte, b' ' | b'\t')).count()
+            } else {
+                0
+            };
             let removed_bytes = self
                 .state()
                 .encoding
-                .encode_fragment(&source_body[..remove_source])?
+                .encode_fragment(&source_body[..remove_source + visible_leading])?
                 .len();
             let source_prefix = if self.format() == Format::Markdown {
                 let indent = if visible_indentation { 0 } else {
@@ -3871,7 +3887,8 @@ impl Document {
                         // including when another list item follows it.
                         format!("{}<span></span>", " ".repeat(indent))
                     }
-                    None => " ".repeat(indent),
+                    None => " ".repeat(indent) + &source_body[remove_source..remove_source + visible_leading]
+                        .bytes().map(|byte| if byte == b' ' { "&#32;" } else { "&#9;" }).collect::<String>(),
                 }
             } else {
                 prefix.clone()
@@ -4001,6 +4018,7 @@ impl Document {
         else {
             return Ok(self.no_op_prepared());
         };
+        let mut uncovered_wrap = false;
         if enabled
             && matches!(style, SemanticInlineStyle::Strong | SemanticInlineStyle::Emphasis)
         {
@@ -4008,7 +4026,8 @@ impl Document {
                 &self.projection().style_spans_for_region(&range),
                 style,
             );
-            if coverage.iter().any(|span| ranges_overlap(span, &range)) {
+            uncovered_wrap = !coverage.iter().any(|span| ranges_overlap(span, &range));
+            if !uncovered_wrap {
                 // Author only the uncovered runs. The typing adapter can move
                 // an adjacent closing delimiter, or repair it with passive
                 // HTML when Markdown's delimiter rules require that.
@@ -4026,6 +4045,17 @@ impl Document {
         }
 
         let prepared = self.prepare_semantic_style_patches(&range, style, enabled, source_patches);
+        if uncovered_wrap
+            && matches!(prepared, Err(ModelTransactionError::Document(DocumentError::VerificationFailed)))
+        {
+            for patches in self.repaired_semantic_style_wraps(&range, style)? {
+                match self.prepare_semantic_style_patches(&range, style, enabled, patches) {
+                    Err(ModelTransactionError::Document(DocumentError::VerificationFailed)) => {}
+                    result => return result,
+                }
+            }
+            return prepared;
+        }
         if enabled || style != SemanticInlineStyle::Code
             || !matches!(prepared, Err(ModelTransactionError::Document(DocumentError::VerificationFailed)))
         {
@@ -4046,6 +4076,46 @@ impl Document {
             }
         }
         prepared
+    }
+
+    /// Literal delimiter characters at a selection's edges can join new
+    /// markers into different runs. Escape those characters, or use passive
+    /// HTML as for a selection with surrounding whitespace, escaping them
+    /// there too only if they would still pair with each other.
+    fn repaired_semantic_style_wraps(
+        &self,
+        range: &Range<usize>,
+        style: SemanticInlineStyle,
+    ) -> Result<Vec<Vec<SourcePatch>>, ModelTransactionError> {
+        let Some(source) = self.projection().source_range(range.clone()) else { return Ok(Vec::new()) };
+        let bytes = self.state().source.bytes_in(source.clone()).ok_or(DocumentError::AmbiguousProjection)?;
+        let authored = self.encoding().decode_region(&bytes, source.start)?.text;
+        let selected = self.projection().text_tree().slice(range.clone())
+            .map_err(DocumentError::FormattedTextStorage)?;
+        let encode = |text: &str| self.encoding().encode_fragment(text);
+        let delimiter = |edge: Option<char>| matches!(edge, Some('*' | '_'));
+        let (first, last) = (authored.chars().next(), authored.chars().last());
+        let escape_first = authored == selected && delimiter(first);
+        let escape_last = (authored == selected && delimiter(last) && authored.chars().nth(1).is_some())
+            .then(|| encode(&last.unwrap().to_string()).map(|last| source.end - last.len()))
+            .transpose()?;
+        let wrap = |opening: &str, closing: &str, escaped: bool| -> Result<Vec<SourcePatch>, DocumentError> {
+            let first = if escaped && escape_first { "\\" } else { "" };
+            let mut patches = vec![SourcePatch::primary(source.start..source.start, encode(&format!("{opening}{first}"))?)];
+            if let Some(at) = escape_last.filter(|_| escaped) {
+                patches.push(SourcePatch::primary(at..at, encode("\\")?));
+            }
+            patches.push(SourcePatch::primary(source.end..source.end, encode(closing)?));
+            Ok(patches)
+        };
+        let marker = preferred_markdown_style_marker(style);
+        let (opening, closing) = if style == SemanticInlineStyle::Strong { ("<strong>", "</strong>") } else { ("<em>", "</em>") };
+        // Other mismatches belong to the caller's own repairs, such as
+        // spelling a bare link explicitly.
+        if !escape_first && escape_last.is_none() {
+            return Ok(Vec::new());
+        }
+        Ok(vec![wrap(marker, marker, true)?, wrap(opening, closing, false)?, wrap(opening, closing, true)?])
     }
 
     /// Replace a code span with its shown text as escaped prose. A span whose
@@ -4441,9 +4511,9 @@ impl Document {
         range: Range<usize>,
         replacement: String,
     ) -> Result<PreparedModelTransaction, ModelTransactionError> {
-
         self.source_point(range.start)?;
         self.source_point(range.end)?;
+        self.reject_byte_order_mark_edit(&range)?;
         if range.start > range.end {
             return Err(DocumentError::InvalidRange {
                 start: range.start,
@@ -4491,10 +4561,24 @@ impl Document {
         self.prepare_reprojected_source_patches(patches)
     }
 
+    /// An artifact's byte-order mark is metadata that only the BOM policy
+    /// changes. A source edit beginning inside it would split it or move it
+    /// into the text as a visible U+FEFF.
+    fn reject_byte_order_mark_edit(&self, range: &Range<usize>) -> Result<(), DocumentError> {
+        let bom = if self.state().has_bom { self.encoding().bom_bytes().len() } else { 0 };
+        if range.start < bom {
+            return Err(DocumentError::InvalidRange { start: range.start, end: range.end, length: self.source_byte_len() });
+        }
+        Ok(())
+    }
+
     fn prepare_physical_source_patches(
         &self,
         patches: Vec<SourcePatch>,
     ) -> Result<PreparedModelTransaction, ModelTransactionError> {
+        for patch in patches.iter().filter(|patch| patch.part == SourcePartId::PRIMARY) {
+            self.reject_byte_order_mark_edit(&patch.range)?;
+        }
         if self.format().is_literal() {
             self.prepare_visible_source_patches(patches)
         } else {
@@ -4949,17 +5033,23 @@ impl Document {
         } else {
             (target, self.projection(), true)
         };
-        // One side of a switch is always Preview.
-        let boundaries = {
-            semantic.empty_paragraph_source_points().map(|point| {
-                let (formatted, source) = point?;
-                let mapped = literal.map_source_boundary(literal.revision(), source, BoundaryAffinity::Downstream)
-                    .map_err(|_| DocumentError::AmbiguousProjection)?.formatted_offset;
-                Ok(if reverse { (mapped, formatted) } else { (formatted, mapped) })
-            }).collect::<Result<Vec<_>, DocumentError>>()?
-        };
-        if boundaries.windows(2).any(|pair| pair[0].0 >= pair[1].0 || pair[0].1 >= pair[1].1) {
-            return Err(DocumentError::AmbiguousProjection.into());
+        // One side of a switch is always Preview. Cells a short table row
+        // lacks have no source of their own and share the row's end; the
+        // literal side keeps only the first of them, the row's next cell.
+        let mut boundaries: Vec<(usize, usize)> = Vec::new();
+        for point in semantic.empty_paragraph_source_points() {
+            let (formatted, source) = point?;
+            let mapped = literal.map_source_boundary(literal.revision(), source, BoundaryAffinity::Downstream)
+                .map_err(|_| DocumentError::AmbiguousProjection)?.formatted_offset;
+            match boundaries.last() {
+                Some(&(previous_formatted, previous_literal)) if formatted <= previous_formatted
+                    || mapped < previous_literal => return Err(DocumentError::AmbiguousProjection.into()),
+                Some(&(_, previous_literal)) if mapped == previous_literal => continue,
+                _ => boundaries.push((formatted, mapped)),
+            }
+        }
+        if reverse {
+            boundaries.iter_mut().for_each(|pair| *pair = (pair.1, pair.0));
         }
         Ok(PositionMap::for_projection_switch(
             self.id,
@@ -5658,7 +5748,18 @@ impl Document {
             };
             // Callers verify payload break intent after candidate selection;
             // only the two projections of the same source are compared here.
-            candidate.state.projection.semantic_difference(&complete.projection)
+            candidate.state.projection.semantic_difference(&complete.projection).or_else(|| {
+                let (regional, complete) = (&candidate.state.source_hard_lines, &complete.source_hard_lines);
+                (!regional.same_lines(complete)).then(|| {
+                    let line = (0..regional.len().max(complete.len()))
+                        .find(|&line| regional.get(line) != complete.get(line));
+                    format!(
+                        "physical source line {line:?} differs: regional {:?}, complete {:?}",
+                        line.and_then(|line| regional.get(line)),
+                        line.and_then(|line| complete.get(line)),
+                    )
+                })
+            })
         });
         if let Some(detail) = detail {
             candidate::report_shadow_mismatch(strategy, detail);
@@ -5828,7 +5929,10 @@ impl Document {
             return Err(DocumentError::VerificationFailed.into());
         }
 
-        let source_hard_lines = if source_rows_change {
+        // Rows come from the new regional source's own delimiters: an edit
+        // that keeps the row count can still move breaks (a reflow or a
+        // moved line), so rebasing the old row boundaries is not enough.
+        let source_hard_lines = if source_rows_change || !self.format().is_literal() {
             let mut start = self
                 .state()
                 .source_hard_lines
@@ -5862,7 +5966,7 @@ impl Document {
                 );
             }
             ranges
-        } else if self.format().is_literal() {
+        } else {
             // A chunk can begin inside the first line. Preserve its
             // unchanged source prefix while rebuilding only local breaks.
             let mut start = self
@@ -5888,32 +5992,6 @@ impl Document {
             )?;
             ranges.push(start..end);
             ranges
-        } else {
-            region
-                .source_lines
-                .clone()
-                .map(|line| {
-                    let old = self
-                        .state()
-                        .source_hard_lines
-                        .get(line)
-                        .ok_or(DocumentError::VerificationFailed)?;
-                    let start = rebase_source_boundary(
-                        old.start,
-                        source_patches,
-                        Association::BeforeInsertion,
-                    )?;
-                    let end_association =
-                        if line + 1 == self.state().source_hard_lines.len() {
-                            Association::AfterInsertion
-                        } else {
-                            Association::BeforeInsertion
-                        };
-                    let end =
-                        rebase_source_boundary(old.end, source_patches, end_association)?;
-                    Ok(start..end)
-                })
-                .collect::<Result<Vec<_>, ModelTransactionError>>()?
         };
         let (source_hard_lines, source_line_work) = self
             .state()
@@ -6127,6 +6205,29 @@ impl Document {
         };
         if patch.replacement != canonical_bytes {
             return Ok(None);
+        }
+        // Markdown strips whitespace beside a folded source line ending, so
+        // whitespace that meets one is not ordinary inherited text.
+        if markdown_code {
+            let text = self.projection().text_tree();
+            let folded_break = |at: usize| {
+                text.slice(at..at + 1).is_ok_and(|character| character == " ")
+                    && self.projection().source_range(at..at + 1).is_some_and(|source| {
+                        self.state().source.bytes_in(source.clone())
+                            .and_then(|bytes| self.encoding().decode_region(&bytes, source.start).ok())
+                            .is_some_and(|decoded| decoded.text.contains(['\n', '\r']))
+                    })
+            };
+            let blank = |at: usize| text.slice(at..at + 1).is_ok_and(|character| matches!(character.as_str(), " " | "\t"));
+            let ends_blank = edit.replacement.ends_with([' ', '\t'])
+                || edit.replacement.is_empty() && edit.range.start > 0 && blank(edit.range.start - 1);
+            let starts_blank = edit.replacement.starts_with([' ', '\t'])
+                || edit.replacement.is_empty() && blank(edit.range.end);
+            if ends_blank && folded_break(edit.range.end)
+                || starts_blank && edit.range.start > 0 && folded_break(edit.range.start - 1)
+            {
+                return Ok(None);
+            }
         }
 
         let Some(line) = self.projection().hard_line_at_offset(edit.range.start) else {
@@ -6823,12 +6924,15 @@ impl Document {
         if !self.format().is_markdown() {
             return false;
         }
+        // Many edits can share one long row; scan each row once.
+        let mut rows = std::collections::BTreeSet::new();
         edits.iter().any(|edit| {
             if self.markdown_range_has_references(&edit.range) || edit.replacement.contains('[') {
                 return true;
             }
             self.projection()
                 .hard_line_at_offset(edit.range.start)
+                .filter(|&row| rows.insert(row))
                 .and_then(|i| self.projection().hard_line_range(i))
                 .is_some_and(|range| {
                     self.projection()
@@ -6892,6 +6996,36 @@ impl Document {
         source_patches: &[SourcePatch],
     ) -> Result<Option<LineLocalProjectionRegion>, ModelTransactionError> {
         self.line_local_projection_region_with_context(edits, source_patches, false)
+    }
+
+    /// Whether a patch adds or removes a quote marker in its row's container
+    /// prefix: only whitespace and quote markers precede it there.
+    fn patches_change_row_quote_prefix(&self, patches: &[SourcePatch]) -> Result<bool, DocumentError> {
+        const PREFIX_LIMIT: usize = 64;
+        for patch in patches {
+            let Some(row) = self.state().source_hard_lines.line_at_offset(patch.range.start)
+                .and_then(|line| self.state().source_hard_lines.get(line)) else { continue; };
+            if patch.range.start - row.start > PREFIX_LIMIT { continue; }
+            let before = self.state().source.bytes_in(row.start..patch.range.start)
+                .ok_or(DocumentError::AmbiguousProjection)?;
+            if !self.encoding().decode_region(&before, row.start)?.text.chars().all(|c| matches!(c, ' ' | '\t' | '>')) {
+                continue;
+            }
+            let old = self.state().source.bytes_in(patch.range.start..patch.range.end.min(patch.range.start + PREFIX_LIMIT))
+                .ok_or(DocumentError::AmbiguousProjection)?;
+            let new = &patch.replacement[..patch.replacement.len().min(PREFIX_LIMIT)];
+            for bytes in [&old[..], new] {
+                // A bounded slice may end inside an encoded scalar.
+                let text = match self.encoding().decode_region(bytes, patch.range.start) {
+                    Ok(decoded) => decoded.text,
+                    Err(_) => return Ok(true),
+                };
+                if text.trim_start_matches([' ', '\t']).starts_with('>') {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
     }
 
     fn line_local_projection_region_with_context(
@@ -7073,6 +7207,12 @@ impl Document {
                 let next = self.projection().hard_line_range(last_line + 1).unwrap();
                 let neighbors = self.projection().blocks_for_region(&next);
                 if neighbors.iter().any(|block| block.markdown_html) { return candidate::decline(Strategy::LineLocal, "HTML follows a filled empty list item"); }
+                // Filled, the item can also own the blank rows after it. The
+                // block beyond them decides where it ends, which a parse that
+                // stops at those rows cannot see.
+                if neighbors.iter().any(|block| block.range.is_empty()) {
+                    return candidate::decline(Strategy::LineLocal, "blank rows follow a filled empty list item");
+                }
                 if let Some(last) = neighbors.last() {
                     last_line = self.projection().hard_line_at_offset(last.range.end).unwrap();
                     retained_separator = None;
@@ -7098,6 +7238,18 @@ impl Document {
                         last_line = self.projection().hard_line_at_offset(last.range.end).unwrap();
                     }
                 }
+            }
+            // A quote marker added or removed at a row's start can join the
+            // edited rows to an adjacent container, or split them from one.
+            // That ownership change reaches beyond the edited rows. List
+            // markers are covered by the list-context checks below.
+            if self.patches_change_row_quote_prefix(source_patches)?
+                && [first_line.checked_sub(1), Some(last_line + 1)].into_iter().flatten()
+                    .filter_map(|line| self.projection().hard_line_range(line))
+                    .any(|row| self.projection().blocks_for_region(&row).iter()
+                        .any(|block| !block.containers.is_empty()))
+            {
+                return candidate::decline(Strategy::LineLocal, "quote syntax beside another container");
             }
             if !self.can_inherit_markdown_list_context(edits, source_patches) {
                 let in_list = |line| {
@@ -7283,6 +7435,13 @@ impl Document {
                 .ok_or(DocumentError::AmbiguousProjection)?
                 .start
         };
+        // A trailing row without provenance, such as an empty list item's
+        // marker, still lies in the regional source; replace its record too.
+        if retained_separator.is_none() && old_source_end > old_source_start {
+            let last = self.state().source_hard_lines.line_at_offset(old_source_end - 1)
+                .ok_or(DocumentError::VerificationFailed)?;
+            source_lines.end = source_lines.end.max(last + 1);
+        }
         let mut old_source = old_source_start..old_source_end;
         if (self.format().is_literal())
             && (old_formatted.start != first_formatted.start

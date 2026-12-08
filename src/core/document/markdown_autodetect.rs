@@ -120,6 +120,13 @@ impl Document {
             } else {
                 caret..caret
             };
+            if index > 0 && matches!(scratch.validate_boundary(caret), Err(DocumentError::NotGraphemeBoundary(_))) {
+                // The typed prefix combined with the following text, so the
+                // rest has no insertion boundary of its own; insert it whole.
+                return self
+                    .prepare_insertion_with_typing_context(edit, named, values, inherited)
+                    .map(|(p, c, s)| (p, c, s, None));
+            }
             let (prepared, next, start, closed) = scratch.prepare_markdown_typing_grapheme(
                 FormattedPayloadEdit::new(range, payload).with_boundary_affinity(if index == 0 {
                     edit.boundary_affinity
@@ -288,8 +295,22 @@ impl Document {
             sources.splice(patch.range(), patch.replacement());
         }
         formatted.record_formatted(&first)?;
-        if scratch.is_code_at(caret, BoundaryAffinity::Upstream)?
-            || super::super::edit_boundary::paragraph_at(&scratch, caret)?
+        // A typed character that combines with the text after it, such as a
+        // space before a lone accent, ends inside that grapheme. It keeps the
+        // plain insertion's spelling, without automatic formatting.
+        // Literal input still protects what it typed, in the context of the
+        // whole combined grapheme.
+        let mut context = caret;
+        if matches!(scratch.validate_boundary(caret), Err(DocumentError::NotGraphemeBoundary(_))) {
+            if !literal {
+                return Ok((first, caret, start, None));
+            }
+            context = scratch.projection().next_logical_grapheme_boundary(caret)
+                .map_err(|_| DocumentError::NotGraphemeBoundary(caret))?
+                .ok_or(DocumentError::NotGraphemeBoundary(caret))?;
+        }
+        if scratch.is_code_at(context, BoundaryAffinity::Upstream)?
+            || super::super::edit_boundary::paragraph_at(&scratch, context)?
                 .is_some_and(|block| block.markdown_html)
         {
             return Ok((first, caret, start, None));

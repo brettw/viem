@@ -279,7 +279,9 @@ impl Document {
                     continue;
                 }
                 if block.thematic_break {
-                    if block.range == edit.range {
+                    // A rule keeps its own row when an insertion beside it,
+                    // such as a paragraph break opened after it, adds rows.
+                    if block.range == edit.range || edit.range.is_empty() {
                         continue;
                     }
                     if let Some(support) =

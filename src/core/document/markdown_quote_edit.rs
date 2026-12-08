@@ -3,7 +3,7 @@
 use super::{
     structural_style, Document, DocumentError, ModelTransactionError, PreparedModelTransaction, SourcePatch, TextEdit,
 };
-use crate::document::{BlockKind, BoundaryAffinity, Format};
+use crate::document::{BlockKind, BoundaryAffinity, ContainerKind, Format};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
@@ -212,10 +212,14 @@ impl Document {
             // paragraph separator would add a quote-only row.
             format!("\n{continuation_prefix}")
         } else if at == block.range.start && block.containers.iter().any(|member|
-            member.starts_here && member.container.alert.is_some()) {
+            member.starts_here && (member.container.alert.is_some()
+                || (member.container.kind == ContainerKind::Quote && at > 0
+                    && self.markdown_source_separator_count(at - 1..at).is_ok_and(|endings| endings < 2))))
+        {
             // The hidden alert marker absorbs the first blank line after it,
-            // so an empty paragraph before the first body needs a separator
-            // on each side. Its own line keeps the prefix for later typing.
+            // as does the line a quote interrupts. An empty paragraph before
+            // the first body then needs a separator on each side. Its own
+            // line keeps the prefix for later typing.
             let blank = prefix.trim_end_matches([' ', '\t']);
             let syntax = format!("{blank}\n{prefix}\n{blank}\n").replace('\n', self.file_format().spelling());
             return Ok(Some((TextEdit::new(at..at, "\n"), line.start..line.start, syntax)));

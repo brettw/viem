@@ -45,7 +45,9 @@ pub(super) fn edit_changes_literal_html_grammar(
             continue;
         }
         for block in projection.blocks_for_region(&nearby) {
-            if block.style.is_code_block() {
+            // Passive HTML preformatted text still tokenizes tags; only a
+            // Markdown code block's text is literal.
+            if block.style.is_code_block() && !block.markdown_html {
                 continue;
             }
             if edit.range.start == block.range.start

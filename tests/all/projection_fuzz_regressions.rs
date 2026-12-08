@@ -1,4 +1,7 @@
-use viem_core::document::{Document, Encoding, FileFormat, Format};
+use viem_core::command::InputEvent;
+use viem_core::document::{Document, DocumentError, Encoding, FileFormat, Format};
+use viem_core::layout::MockTextMeasurementProvider;
+use viem_core::{Core, CoreEvent};
 
 #[test]
 fn authored_marker_on_markdown_source_continuation_stays_literal() {
@@ -177,3 +180,74 @@ fn encode(text: &str, encoding: Encoding) -> Vec<u8> {
     }
 }
 
+
+fn reopened_text(document: &Document) -> String {
+    Document::from_bytes(document.source_bytes(), document.encoding(), Format::Markdown).unwrap().text().to_owned()
+}
+
+#[test]
+fn nul_is_rejected_in_passive_html_and_kept_in_markdown_prose() {
+    for source in ["<pre>\npre block\n</pre>\n", "<div>\nblock\n</div>\n"] {
+        let mut document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
+        let at = document.text().find("block").unwrap();
+        assert!(matches!(
+            document.insert(at, "\0"),
+            Err(DocumentError::UnrepresentableFormattedCharacter { format: Format::Markdown, character: '\0' })
+        ));
+        assert_eq!(document.source_bytes(), source.as_bytes());
+    }
+    let mut document = Document::from_bytes(b"para block\n".to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
+    document.insert(5, "\0").unwrap();
+    assert_eq!(document.text(), "para \0block");
+    assert_eq!(reopened_text(&document), document.text());
+}
+
+#[test]
+fn edits_beside_tag_openers_in_passive_pre_blocks_reparse_their_tags() {
+    // `<*pr` is text, where HTML shows NUL as U+FFFD; `<pr` is retained tag
+    // spelling. The edit cannot keep the visible NULs, so it is refused.
+    let source = "<pre>\npre block\n<pr\t\0\0,after";
+    let mut document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
+    let at = document.text().find("<pr").unwrap() + 1;
+    assert!(document.insert(at, "*").is_err());
+    assert_eq!(document.source_bytes(), source.as_bytes());
+    // A name after a literal angle opens a tag that hides the text up to
+    // `</pre>`; text that cannot open a tag is still edited beside it.
+    let source = "<pre>\na < b 1<2\n</pre>\n";
+    let mut document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
+    assert!(document.insert(document.text().find('<').unwrap() + 1, "x").is_err());
+    assert_eq!(document.source_bytes(), source.as_bytes());
+    document.insert(document.text().find('2').unwrap() + 1, "x").unwrap();
+    assert_eq!(document.text(), "a < b 1<2x\n");
+    assert_eq!(reopened_text(&document), document.text());
+}
+
+#[test]
+fn typed_container_markers_beside_a_container_match_the_reopened_source() {
+    for (source, typed, expected) in [
+        // Quoting would join the following quote, so the marker stays literal.
+        ("a b\n> quote", "> ", "\\> a b\n> quote"),
+        ("a b\n>\n> quote", "> ", "> a b\n>\n> quote"),
+        ("a b\n\n> quote", "> ", "> a b\n\n> quote"),
+        ("a b\n- item", "> ", "> a b\n- item"),
+    ] {
+        let mut core = Core::new(Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap());
+        let view = core.add_view(MockTextMeasurementProvider::new(), 300.0, 200.0);
+        core.handle(view, CoreEvent::Input(InputEvent::key('i'))).unwrap();
+        core.handle(view, CoreEvent::Input(InputEvent::text(typed))).unwrap();
+        assert_eq!(String::from_utf8_lossy(&core.document().source_bytes()), expected, "{source:?}");
+        assert_eq!(reopened_text(core.document()), core.view_document(view).text(), "{source:?}");
+    }
+}
+
+#[test]
+fn replacing_the_last_character_before_a_list_soft_break_with_a_space_keeps_both_spaces() {
+    let mut core = Core::new(Document::from_bytes(b"- first\n  continuation".to_vec(), Encoding::Utf8, Format::Markdown).unwrap());
+    let view = core.add_view(MockTextMeasurementProvider::new(), 240.0, 200.0);
+    core.handle(view, CoreEvent::PlaceCursor { document_revision: core.view_document(view).revision(), text_offset: 4,
+        affinity: viem_core::document::BoundaryAffinity::Downstream, extend_selection: false }).unwrap();
+    core.handle(view, CoreEvent::Input(InputEvent::key('R'))).unwrap();
+    core.handle(view, CoreEvent::Input(InputEvent::text(" "))).unwrap();
+    assert_eq!(core.view_document(view).text(), "firs  continuation");
+    assert_eq!(reopened_text(core.document()), core.view_document(view).text());
+}

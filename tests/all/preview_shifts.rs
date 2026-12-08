@@ -189,6 +189,26 @@ fn preview_unindent_lifts_top_level_lists_and_quotes_like_the_button() {
 }
 
 #[test]
+fn preview_unindent_keeps_the_visible_whitespace_after_a_wide_marker() {
+    // Five or more columns after a marker leave all but one of them as the
+    // item's text. As a paragraph's start that text needs references.
+    for (source, expected) in [("1. \t\t\n", "&#9;&#9;\n"), ("-      ", "&#32;&#32;&#32;&#32;&#32;")] {
+        let (mut core, view) = open(source);
+        let (mut native, native_view) = open(source);
+        let text = core.document().text().to_string();
+        place(&mut core, view, 0);
+        place(&mut native, native_view, 0);
+        let selection = native.list_selection_identity(native_view).unwrap();
+        native.handle(native_view, CoreEvent::IndentList { expected: selection, unindent: true }).unwrap();
+        keys(&mut core, view, "<<", true);
+        assert_eq!(std::str::from_utf8(&core.document().source_bytes()).unwrap(), expected, "{source:?}");
+        assert_eq!(core.document().source_bytes(), native.document().source_bytes(), "{source:?}");
+        assert_eq!(core.document().text(), text, "{source:?}");
+        assert_one_undo_unit(&mut core, view, source);
+    }
+}
+
+#[test]
 fn preview_unindent_of_a_mixed_selection_lifts_each_treated_paragraph_one_level() {
     for (source, from, to, expected) in [
         ("para\n\n- bullet\n- two", "para", "bullet", "para\n\nbullet\n\n- two"),

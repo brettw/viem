@@ -470,7 +470,47 @@ fn compare_fresh(document: &Document) -> Result<(), String> {
     )?;
     // Both parsers emit scalar provenance. Empty anchors and hidden syntax
     // boundaries are intentional parts of that relation and must agree too.
-    let (left_spans, right_spans) = (left.provenance(), right.provenance());
+    // Literal (Text and Code) contributors map arithmetically through the
+    // encoding, so two adjacent spans that each encode their own text are the
+    // same relation as their union; a regional splice may leave that seam.
+    // Spans for undecodable bytes never merge.
+    let literal = !document.format().is_markdown();
+    let canonical = |spans: Vec<viem_core::document::ProvenanceSpan>, text: &str| {
+        if !literal {
+            return spans;
+        }
+        let encodes = |span: &viem_core::document::ProvenanceSpan| {
+            text.get(span.formatted.clone()).is_some_and(|slice| {
+                let encoded = match document.encoding() {
+                    Encoding::Utf8 => slice.len(),
+                    Encoding::Latin1 => slice.chars().count(),
+                    Encoding::Utf16Le | Encoding::Utf16Be => 2 * slice.encode_utf16().count(),
+                };
+                encoded == span.source.len()
+            })
+        };
+        let mut merged: Vec<viem_core::document::ProvenanceSpan> = Vec::new();
+        for span in spans {
+            if let Some(last) = merged.last_mut() {
+                if last.formatted.end == span.formatted.start
+                    && last.source.end == span.source.start
+                    && !span.formatted.is_empty()
+                    && encodes(last)
+                    && encodes(&span)
+                {
+                    last.formatted.end = span.formatted.end;
+                    last.source.end = span.source.end;
+                    continue;
+                }
+            }
+            merged.push(span);
+        }
+        merged
+    };
+    let (left_spans, right_spans) = (
+        canonical(left.provenance(), document.text()),
+        canonical(right.provenance(), fresh.text()),
+    );
     if left_spans != right_spans {
         let first = left_spans
             .iter()
@@ -578,6 +618,14 @@ fn generate(oracle: &Oracle, rng: &mut Rng, index: usize) -> Action {
                     },
                     Encoding::Latin1 => (0..=bytes.len()).collect(),
                 };
+                // Source edits address content; the byte-order mark is not.
+                let bom = match document.encoding() {
+                    _ if !document.has_bom() => 0,
+                    Encoding::Utf8 => 3,
+                    Encoding::Utf16Le | Encoding::Utf16Be => 2,
+                    Encoding::Latin1 => 0,
+                };
+                boundaries.retain(|offset| *offset >= bom);
             }
             let from = rng.usize(boundaries.len());
             let to = (from + rng.usize(4)).min(boundaries.len() - 1);

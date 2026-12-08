@@ -437,6 +437,29 @@ fn two_enters_leave_a_quote_on_the_unterminated_last_line() {
 }
 
 #[test]
+fn a_paragraph_opened_before_an_interrupting_quote_is_an_empty_quoted_paragraph() {
+    // A quote that directly follows a paragraph or heading gives its first
+    // blank row to the quote's first body, so the new empty paragraph needs a
+    // quoted separator on each side.
+    for (source, keys, expected, text, caret) in [
+        ("para\n> quote", "O", "para\n>\n> \n>\n> quote", "para\n\nquote", 5),
+        ("para\n> quote", "i\n", "para\n>\n> \n>\n> quote", "para\n\nquote", 6),
+        ("# h\n> quote", "O", "# h\n>\n> \n>\n> quote", "h\n\nquote", 2),
+    ] {
+        let context = format!("{source:?} {keys:?}");
+        let mut editor = quote_editor(source);
+        editor.place_at("quote");
+        editor.type_keys(keys);
+        assert_eq!(editor.source(), expected, "{context}");
+        assert_eq!(editor.document().text(), text, "{context}");
+        assert_eq!(editor.document().projection().blocks()[1].quote_depth, 1, "{context}");
+        assert_eq!(editor.core.command_state(editor.view).unwrap().cursor(), caret, "{context}");
+        crate::support::assert_reopens_as_displayed(editor.document(), &context);
+        crate::support::assert_exact_undo_redo(&mut editor, source, expected, &context);
+    }
+}
+
+#[test]
 fn quote_button_puts_selected_paragraphs_in_one_quote() {
     for (source, expected) in [
         ("a\n\nb\n\nc", "> a\n>\n> b\n>\n> c"),

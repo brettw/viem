@@ -28,6 +28,9 @@ pub(super) fn preserve_retained_literals_in_regions(
     patches: &mut Vec<SourcePatch>,
 ) -> Result<(), DocumentError> {
     let mut support = Vec::new();
+    let mut bands = LocalBandCache::default();
+    let selected = OverlapIndex::new(edits.iter().map(|edit| edit.range.clone()));
+    let patched = OverlapIndex::new(patches.iter().map(|patch| patch.range.clone()));
     for edit in edits {
         if document
             .projection()
@@ -114,13 +117,8 @@ pub(super) fn preserve_retained_literals_in_regions(
                     // while this retained contributor remains literal code.
                     // Prose escapes would themselves become visible there.
                     && !document.projection().markdown_replacement_begins_in_code(&span.formatted)
-                    && !edits.iter().any(|selected| {
-                        selected.range.start < span.formatted.end
-                            && span.formatted.start < selected.range.end
-                    })
-                    && !patches.iter().any(|patch| {
-                        patch.range.start < span.source.end && span.source.start < patch.range.end
-                    })
+                    && !selected.overlaps(&span.formatted)
+                    && !patched.overlaps(&span.source)
                     && text
                         .slice(span.formatted.clone())
                         .is_ok_and(|text| text.chars().all(|ch| ch.is_ascii_punctuation() || matches!(ch, ' ' | '\t')))
@@ -129,19 +127,10 @@ pub(super) fn preserve_retained_literals_in_regions(
         let Some(last) = spans.last() else {
             continue;
         };
-        let Some(candidate) =
-            project_local_candidate(document, &(start..end), &last.source, patches, false)?
-        else {
+        let Some(candidate) = bands.project(document, &(start..end), &last.source, patches, 0)? else {
             continue;
         };
-        let projected = crate::document::projection::project_band(
-            &candidate.normalized,
-            super::Format::Markdown,
-            document.revision(),
-            0,
-            candidate.source_len,
-            candidate.source_start == document.projection().source_content_start(),
-        );
+        let projected = &candidate.projected;
         for span in spans {
             let visible = text
                 .slice(span.formatted.clone())
@@ -151,15 +140,7 @@ pub(super) fn preserve_retained_literals_in_regions(
             {
                 continue;
             }
-            let delta = candidate
-                .patches
-                .iter()
-                .filter(|patch| patch.range.end <= span.source.start)
-                .map(|patch| patch.replacement.len() as isize - patch.range.len() as isize)
-                .sum::<isize>();
-            let at = (span.source.start - candidate.source_start)
-                .checked_add_signed(delta)
-                .ok_or(DocumentError::AmbiguousProjection)?;
+            let at = candidate.patched_start(&span.source)?;
             let after = at..at + span.source.len();
             if visible.chars().all(|ch| matches!(ch, ' ' | '\t')) {
                 if let Some(previous) = document.projection()
@@ -394,6 +375,12 @@ pub(super) fn preserve_deleted_boundary_spaces(
 ) -> Result<(), DocumentError> {
     let projection = document.projection();
     let mut seen = BTreeSet::new();
+    let mut bands = LocalBandCache::default();
+    let mut generation = 0;
+    let selected = OverlapIndex::new(edits.iter().map(|edit| edit.range.clone()));
+    // Removed patches may linger in the index; that only costs a scan.
+    let mut patched = OverlapIndex::new(patches.iter().map(|patch| patch.range.clone()));
+    let mut added: Vec<Range<usize>> = Vec::new();
     for edit in edits
         .iter()
         .filter(|edit| !edit.range.is_empty() || edit.replacement.contains('\n'))
@@ -416,12 +403,14 @@ pub(super) fn preserve_deleted_boundary_spaces(
                 .map_err(DocumentError::FormattedTextStorage)?;
             if !seen.insert((span.source.start, span.source.end))
                 || span.source.is_empty()
-                || edits.iter().any(|edit| {
-                    edit.range.start < span.formatted.end && span.formatted.start < edit.range.end
-                })
+                || selected.overlaps(&span.formatted)
                 || visible != " " && visible != "\n"
                 || projection.markdown_replacement_begins_in_code(&span.formatted)
-                || patches.iter().any(|patch| {
+                // Most contributors overlap no patch at all; scan the
+                // patches only for those that do.
+                || (patched.overlaps(&span.source) || added.iter().any(|range| {
+                    range.start < span.source.end && span.source.start < range.end
+                })) && patches.iter().any(|patch| {
                     patch.range.start < span.source.end && span.source.start < patch.range.end
                         && !(span.source.start <= patch.range.start
                             && patch.range.end <= span.source.end
@@ -450,49 +439,37 @@ pub(super) fn preserve_deleted_boundary_spaces(
             } else {
                 "&#32;".to_owned()
             };
-            let Some(candidate) =
-                project_local_candidate(document, &band, &span.source, patches, false)?
-            else {
+            let Some(candidate) = bands.project(document, &band, &span.source, patches, generation)? else {
                 continue;
             };
-            let projected = super::super::projection::project_band(
-                &candidate.normalized,
-                super::Format::Markdown,
-                document.revision(),
-                0,
-                candidate.source_len,
-                candidate.source_start == document.projection().source_content_start(),
-            );
-            let delta = candidate
-                .patches
-                .iter()
-                .filter(|patch| patch.range.end <= span.source.start)
-                .map(|patch| patch.replacement.len() as isize - patch.range.len() as isize)
-                .sum::<isize>();
-            let start = (span.source.start - candidate.source_start)
-                .checked_add_signed(delta)
-                .ok_or(DocumentError::AmbiguousProjection)?;
+            let start = candidate.patched_start(&span.source)?;
             let end = start + span.source.len();
-            let survives = projected.provenance().iter().any(|unit| {
-                unit.source.start == start
-                    && end <= unit.source.end
-                    && projected
+            let survives = candidate.units_starting_at(start).iter().any(|unit| {
+                end <= unit.source.end
+                    && candidate
+                        .projected
                         .text_tree()
                         .slice(unit.formatted.clone())
                         .as_deref()
                         == Ok(visible.as_str())
             });
             if !survives {
+                generation += 1;
                 // The folded contributor can already contain a supporting
                 // removal of its old list indentation. Rewrite that shared
                 // contributor once, including the consumed indentation.
                 patches.retain(|patch| !(span.source.start <= patch.range.start
                     && patch.range.end <= span.source.end && patch.replacement.is_empty()
                     && !patch.range.is_empty()));
+                added.push(span.source.clone());
                 patches.push(SourcePatch::primary(
                     span.source,
                     document.encoding().encode_fragment(&replacement)?,
                 ));
+                if added.len() > 64 {
+                    patched = OverlapIndex::new(patches.iter().map(|patch| patch.range.clone()));
+                    added.clear();
+                }
             }
         }
     }
@@ -1206,6 +1183,118 @@ impl LocalCandidate<'_> {
     }
 }
 
+/// The physical source lines from a formatted range's start through a
+/// source boundary, before supporting patches widen them.
+fn local_candidate_lines(document: &Document, range: &Range<usize>, boundary: &Range<usize>) -> Option<Range<usize>> {
+    let start = document.projection().source_insertion_point(range.start, false)?;
+    let source_lines = &document.state().source_hard_lines;
+    let first = source_lines.line_at_offset(start).and_then(|index| source_lines.get(index))?;
+    let following = source_lines.line_at_offset(boundary.end).and_then(|index| source_lines.get(index))?;
+    Some(first.start..following.end)
+}
+
+/// Answers whether any of a fixed set of ranges overlaps a query range in
+/// logarithmic time, so batches with many edits avoid pairwise scans.
+struct OverlapIndex {
+    starts: Vec<usize>,
+    /// The greatest end among the ranges up to each sorted start.
+    ends: Vec<usize>,
+}
+
+impl OverlapIndex {
+    fn new(ranges: impl Iterator<Item = Range<usize>>) -> Self {
+        let mut ranges = ranges.collect::<Vec<_>>();
+        ranges.sort_by_key(|range| range.start);
+        let mut end = 0;
+        let ends = ranges.iter().map(|range| { end = end.max(range.end); end }).collect();
+        Self { starts: ranges.into_iter().map(|range| range.start).collect(), ends }
+    }
+
+    /// Whether some range starts before `range` ends and ends after it starts.
+    fn overlaps(&self, range: &Range<usize>) -> bool {
+        let before = self.starts.partition_point(|start| *start < range.end);
+        before.checked_sub(1).is_some_and(|last| self.ends[last] > range.start)
+    }
+}
+
+/// A local candidate band, projected once for one set of patches.
+struct ProjectedLocalBand {
+    source_start: usize,
+    /// Each local patch's end with the total length change of the patches
+    /// ending at or before it, ordered by end.
+    shifts: Vec<(usize, isize)>,
+    projected: crate::document::projection::FormattedDocument,
+    /// The projection's provenance ordered by source start.
+    units: Vec<crate::document::projection::ProvenanceSpan>,
+}
+
+impl ProjectedLocalBand {
+    /// Where an original source range starts in the patched band.
+    fn patched_start(&self, source: &Range<usize>) -> Result<usize, DocumentError> {
+        let before = self.shifts.partition_point(|(end, _)| *end <= source.start);
+        let delta = before.checked_sub(1).map_or(0, |index| self.shifts[index].1);
+        (source.start - self.source_start).checked_add_signed(delta).ok_or(DocumentError::AmbiguousProjection)
+    }
+
+    fn units_starting_at(&self, start: usize) -> &[crate::document::projection::ProvenanceSpan] {
+        let first = self.units.partition_point(|unit| unit.source.start < start);
+        let last = first + self.units[first..].partition_point(|unit| unit.source.start == start);
+        &self.units[first..last]
+    }
+}
+
+/// Reuses a projected local band while its lines and patches are unchanged.
+/// A batch such as a case change across one long paragraph inspects many
+/// contributors in the same band; projecting it for each contributor would
+/// make the batch quadratic in the paragraph's length.
+#[derive(Default)]
+struct LocalBandCache {
+    entry: Option<((Range<usize>, usize), Option<ProjectedLocalBand>)>,
+}
+
+impl LocalBandCache {
+    /// `generation` must change whenever `patches` changes.
+    fn project(
+        &mut self,
+        document: &Document,
+        range: &Range<usize>,
+        boundary: &Range<usize>,
+        patches: &[SourcePatch],
+        generation: usize,
+    ) -> Result<Option<&ProjectedLocalBand>, DocumentError> {
+        let Some(lines) = local_candidate_lines(document, range, boundary) else {
+            return Ok(None);
+        };
+        let key = (lines, generation);
+        if self.entry.as_ref().is_none_or(|(cached, _)| *cached != key) {
+            let band = project_local_candidate(document, range, boundary, patches, false)?.map(|candidate| {
+                let projected = super::super::projection::project_band(
+                    &candidate.normalized,
+                    super::Format::Markdown,
+                    document.revision(),
+                    0,
+                    candidate.source_len,
+                    candidate.source_start == document.projection().source_content_start(),
+                );
+                let mut units = projected.provenance();
+                units.sort_by_key(|unit| unit.source.start);
+                let mut shifts = candidate.patches.iter()
+                    .map(|patch| (patch.range.end, patch.replacement.len() as isize - patch.range.len() as isize))
+                    .collect::<Vec<_>>();
+                shifts.sort_by_key(|(end, _)| *end);
+                let mut total = 0;
+                for (_, shift) in &mut shifts {
+                    total += *shift;
+                    *shift = total;
+                }
+                ProjectedLocalBand { source_start: candidate.source_start, shifts, projected, units }
+            });
+            self.entry = Some((key, band));
+        }
+        Ok(self.entry.as_ref().and_then(|(_, band)| band.as_ref()))
+    }
+}
+
 fn project_local_candidate<'a>(
     document: &Document,
     range: &Range<usize>,
@@ -1226,23 +1315,10 @@ fn project_local_candidate_with_limit<'a>(
 ) -> Result<Option<LocalCandidate<'a>>, DocumentError> {
     let projection = document.projection();
     let source = &document.state().source;
-    let Some(start) = projection.source_insertion_point(range.start, false) else {
-        return Ok(None);
-    };
     let source_lines = &document.state().source_hard_lines;
-    let Some(first) = source_lines
-        .line_at_offset(start)
-        .and_then(|index| source_lines.get(index))
-    else {
+    let Some(mut band) = local_candidate_lines(document, range, boundary) else {
         return Ok(None);
     };
-    let Some(following) = source_lines
-        .line_at_offset(boundary.end)
-        .and_then(|index| source_lines.get(index))
-    else {
-        return Ok(None);
-    };
-    let mut band = first.start..following.end;
     if band.start > band.end || patches.iter().any(|patch| patch.range.start > patch.range.end) {
         // A discontiguous owner (for example another table cell) cannot be
         // simulated as one contiguous local source band.

@@ -11763,6 +11763,7 @@ impl CommandInterpreter {
         if input.is_empty() {
             return Ok(CommandOutput::complete());
         }
+        let floor_at_insertion = self.insert_session.as_ref().is_some_and(|session| session.unit_floor == self.cursor);
         let lines = document.hard_line_snapshot();
         let payload = FormattedTextPayload::new(&lines, input, value.hard_break_offsets().to_vec())
             .expect("insert register payload has validated semantic breaks");
@@ -11831,6 +11832,18 @@ impl CommandInterpreter {
         // including when an explicit rich clipboard fragment was inserted.
         self.typing_style.inherited = None;
         self.finish_typing_caret(document)?;
+        if let Some(session) = self.insert_session.as_mut().filter(|_| floor_at_insertion) {
+            let lines = document.hard_line_snapshot();
+            if !lines.is_grapheme_boundary(session.unit_floor) {
+                // A typed combining mark can join the grapheme before the
+                // insertion. The unit then starts with that grapheme, as
+                // anchors map it when typing spans several events; replay
+                // within one event (`.`) must not keep the interior start.
+                session.unit_floor = lines
+                    .previous_grapheme_boundary(session.unit_floor)
+                    .ok_or(DocumentError::NotGraphemeBoundary(session.unit_floor))?;
+            }
+        }
         if let Some(session) = self.insert_session.as_mut() {
             session.record_inserted_intent(&value, intent, None);
         }
@@ -11908,6 +11921,22 @@ impl CommandInterpreter {
         document: &mut Document,
         value: &RegisterValue,
     ) -> Result<CommandOutput, DocumentError> {
+        let output = self.replace_payload_at_caret(document, value)?;
+        if output.document_changed {
+            // Replace typing writes at the caret, which materializes a
+            // retained source-only row as Insert typing there does. Later
+            // keys, such as Backspace restoring the replaced text, use the
+            // caret and the replace journal rather than the retained row.
+            self.retire_source_destination();
+        }
+        Ok(output)
+    }
+
+    fn replace_payload_at_caret(
+        &mut self,
+        document: &mut Document,
+        value: &RegisterValue,
+    ) -> Result<CommandOutput, DocumentError> {
         let intent = value;
         let previous = self.insert_session.as_ref()
             .and_then(|session| session.replace_journal.last());
@@ -11967,19 +11996,26 @@ impl CommandInterpreter {
                 self.cursor = last.after_cursor;
                 self.note_markdown_typing_exit(document, last.exit_source)?;
             }
+            // A combining mark can join the preceding character, leaving no
+            // grapheme boundary at which to restore the original text.
+            let lines = document.hard_line_snapshot();
+            let has_legal_boundaries = records.iter().all(|record|
+                lines.is_grapheme_boundary(record.before_cursor) && lines.is_grapheme_boundary(record.after_cursor));
             if let Some(session) = self.insert_session.as_mut() {
-                if !continuing {
+                if !continuing || !has_legal_boundaries {
                     session.replace_journal.clear();
                 }
-                session
-                    .replace_journal
-                    .extend(records.into_iter().map(|record| ReplaceJournalEntry {
-                        autoindent: false,
-                        start: record.before_cursor,
-                        inserted: record.inserted.clone(),
-                        original: record.original.clone(),
-                        source_record: Some(record),
-                    }));
+                if has_legal_boundaries {
+                    session
+                        .replace_journal
+                        .extend(records.into_iter().map(|record| ReplaceJournalEntry {
+                            autoindent: false,
+                            start: record.before_cursor,
+                            inserted: record.inserted.clone(),
+                            original: record.original.clone(),
+                            source_record: Some(record),
+                        }));
+                }
                 session.record_inserted_intent(&value, intent, None);
             }
             return Ok(CommandOutput {

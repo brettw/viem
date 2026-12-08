@@ -68,10 +68,11 @@ impl Document {
             // Existing whitespace immediately beside the edit belongs to the
             // cleanup frontier, even if it came from an imported file.
             for span in self.projection().provenance_for_region(&(start..end)) {
-                if patches
-                    .iter()
-                    .any(|patch| ranges_overlap(&patch.range, &span.source))
-                {
+                // Validated patches are ordered and disjoint, so their ends
+                // ascend too: only the last one starting before the span's
+                // end can overlap it.
+                let before = patches.partition_point(|patch| patch.range.start < span.source.end);
+                if before.checked_sub(1).is_some_and(|last| ranges_overlap(&patches[last].range, &span.source)) {
                     continue;
                 }
                 let visible = text

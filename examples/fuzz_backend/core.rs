@@ -299,8 +299,13 @@ fn expected_status(status: &CommandStatus) -> bool {
                     | "no previous visual selection"
                     | "already at the oldest document state"
                     | "already at the newest document state"
+                    | "text object could not be resolved: NotFound"
             ) || message.starts_with("empty register ")
         }
+        // Explicit refusals, such as an unknown Normal command or a table
+        // edit that needs a cell selection; `dispatch` checks they change nothing.
+        CommandStatus::Unsupported(_) => true,
+        CommandStatus::ExError(ExCommandError::Execute(ExExecuteError::NoPreviousSubstitute)) => true,
         CommandStatus::ExError(ExCommandError::Execute(ExExecuteError::Document(error))) => {
             allowed_policy(&CoreError::Document(error.clone()))
         }
@@ -320,7 +325,10 @@ fn dispatch(
         "format":format!("{:?}",core.view_document(view).format()),
         "cursor":core.command_state(view).map(|s|s.cursor()),
         "mode":core.command_state(view).map(|s|format!("{:?}",s.mode()))});
-    match core.handle(view, event) {
+    // Frontends dispatch through `handle_with_layout`, which satisfies exact
+    // layout demands before retrying; plain `handle` leaves them to an
+    // asynchronous scheduler this harness does not have.
+    match core.handle_with_layout(view, event) {
         Err(error) if allowed_policy(&error) => {
             if core.document().source_bytes() != before || core.view_document(view).revision() != revision {
                 return Err(format!("rejected operation changed source: {error:?}"));
@@ -524,16 +532,28 @@ pub fn run(
                     view,
                     offset,
                     extend,
-                } => (
-                    *view,
-                    Some(CoreEvent::PlaceCursor {
-                        document_revision: core.view_document(*views.get(*view).ok_or("invalid view slot")?).revision(),
+                } => {
+                    let id = *views.get(*view).ok_or("invalid view slot")?;
+                    let event = CoreEvent::PlaceCursor {
+                        document_revision: core.view_document(id).revision(),
                         text_offset: *offset,
                         affinity: BoundaryAffinity::Downstream,
                         extend_selection: *extend,
-                    }),
-                    true,
-                ),
+                    };
+                    // The offset was chosen when the action was queued; edits
+                    // queued before it may have moved the boundaries since.
+                    let text = core.view_document(id).text();
+                    if *offset == text.len() || text.grapheme_indices(true).any(|(at, _)| at == *offset) {
+                        (*view, Some(event), true)
+                    } else {
+                        match core.handle_with_layout(id, event) {
+                            Err(CoreError::Document(DocumentError::NotGraphemeBoundary(_) | DocumentError::InvalidRange { .. }))
+                                if core.document().source_bytes() == before => {}
+                            other => return Err(format!("stale place offset {offset} was not rejected: {:?}", other.map(|_| ()))),
+                        }
+                        (*view, None, true)
+                    }
+                }
                 Action::RecycleView {
                     view,
                     width,

@@ -117,3 +117,46 @@ fn tabs_unicode_and_mac_literal_lf_keep_semantic_lines() {
     assert_eq!(view.snapshot().unwrap().rows.len(),3);
     assert_eq!(doc.source_bytes(),bytes);
 }
+
+#[test]
+fn rtl_anchor_columns_never_give_indentation_a_negative_width() {
+    // Bidi reordering can put an anchor's logical column left of its own
+    // indent; the extra columns then take ordinary whitespace cells.
+    for text in ["ا👩‍💻🇨🇦لعربية\n prose ", "العربية\n  العربية", "abc العربية\n      x"] {
+        for (wrap, width) in [(false, 600.), (true, 600.), (true, 108.)] {
+            let (doc, mut engine, mut view) = fixture(text, wrap);
+            view.resize(width, 200.);
+            engine.relayout(&doc, &mut view).unwrap();
+            let snapshot = view.snapshot().unwrap();
+            for row in snapshot.rows.iter() {
+                for cluster in &row.clusters {
+                    assert!(cluster.advance >= 0.0 && cluster.typographic_bounds.width >= 0.0, "{text:?} {width} {cluster:?}");
+                }
+            }
+            let line = text.rfind('\n').unwrap() + 1;
+            let indent = line..text.len() - text[line..].trim_start().len();
+            let indent_width: f32 = snapshot.rows.iter().flat_map(|row| row.clusters.iter())
+                .filter(|cluster| indent.start <= cluster.text_range.start && cluster.text_range.end <= indent.end)
+                .map(|cluster| cluster.advance).sum();
+            assert!(indent_width > 0.0, "{text:?} {width}");
+        }
+    }
+}
+
+#[test]
+fn bidi_anchor_measurement_never_reuses_the_views_wrapped_rows() {
+    use viem_core::{Core, CoreEvent};
+    // A narrow view wraps the anchor line after `<`. The continuation's
+    // alignment target, column 2, is the direction change after `<b`, which
+    // an unwrapped measurement of the anchor line resolves.
+    let text = "<bالعربيةfirst\n  c\n- s\n\n> q\n";
+    let mut core = Core::new(Document::from_bytes(text.as_bytes().to_vec(), Encoding::Utf8, Format::Code).unwrap());
+    let views = [core.add_view(MockTextMeasurementProvider::new(), 80., 400.),
+        core.add_view(MockTextMeasurementProvider::new(), 112., 280.)];
+    for view in views {
+        let document_revision = core.view_document(view).revision();
+        core.handle_with_layout(view, CoreEvent::PlaceCursor {
+            document_revision, text_offset: 0, affinity: BoundaryAffinity::Downstream, extend_selection: false,
+        }).unwrap();
+    }
+}

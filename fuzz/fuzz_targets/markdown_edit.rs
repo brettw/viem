@@ -6,7 +6,7 @@ use libfuzzer_sys::fuzz_target;
 use viem_core::command::{InputEvent, Key};
 use viem_core::document::{Document, Format};
 use viem_core::layout::MockTextMeasurementProvider;
-use viem_core::{Core, CoreEvent};
+use viem_core::{Core, CoreEvent, DocumentMode};
 
 const TEXTS: &[&str] = &[
     "a", " ", "*", "**", "_", "`", "```", "#", "# ", ">", "> ", "- ", "1. ", "[", "]", "(", ")",
@@ -125,9 +125,9 @@ fuzz_target!(|data: &[u8]| {
     };
     let count = usize::from(*count % 24).min(rest.len());
     let (ops, source) = rest.split_at(count);
+    let markdown = selector & 3 <= 1;
     let format = match selector & 3 {
-        0 => Format::Markdown,
-        1 => Format::MarkdownSource,
+        0 | 1 => Format::Markdown,
         2 => Format::Code,
         _ => Format::PlainText,
     };
@@ -137,19 +137,27 @@ fuzz_target!(|data: &[u8]| {
     let mut core = Core::new(document);
     let width = [300., 40., 1200., 5.][usize::from(selector >> 2 & 3)];
     let view = core.add_view(MockTextMeasurementProvider::new(), width, 200.);
+    // Toggle Preview: Markdown, or literal Code with the Markdown language.
+    let toggle_preview = |core: &mut Core<MockTextMeasurementProvider>| {
+        let document = core.view_document(view);
+        let mode = if document.format() == Format::Markdown {
+            DocumentMode::Code("markdown".into())
+        } else {
+            DocumentMode::Markdown
+        };
+        let event = CoreEvent::SetDocumentMode { document: document.id(), revision: document.revision(), mode };
+        let _ = core.handle(view, event);
+    };
+    if selector & 3 == 1 {
+        toggle_preview(&mut core);
+    }
     if selector & 0x10 != 0 {
         let _ = core.handle(view, CoreEvent::Resize { width: width / 3. + 1., height: 90. });
     }
     for &op in ops {
         if op >= 250 {
-            let document = core.document();
-            if document.format().is_markdown() {
-                let event = CoreEvent::SetMarkdownSource {
-                    document: document.id(),
-                    revision: document.revision(),
-                    source: !document.format().is_source_view(),
-                };
-                let _ = core.handle(view, event);
+            if markdown {
+                toggle_preview(&mut core);
             }
             continue;
         }
@@ -162,19 +170,20 @@ fuzz_target!(|data: &[u8]| {
     if std::env::var_os("VIEM_FUZZ_CONSISTENCY").is_none() {
         return;
     }
-    let saved = core.document().source_bytes();
+    let document = core.view_document(view);
+    let saved = document.source_bytes();
     let reopened = Document::from_bytes_with_file_format(
         saved.clone(),
-        core.document().encoding(),
-        core.document().format(),
-        core.document().file_format(),
+        document.encoding(),
+        document.format(),
+        document.file_format(),
     );
     if let Ok(reopened) = reopened {
-        if core.document().text() != reopened.text() {
+        if document.text() != reopened.text() {
             panic!(
                 "saved source does not reproduce the edited projection\nsource: {:?}\nedited: {:?}\nreopened: {:?}",
                 String::from_utf8_lossy(&saved),
-                core.document().text(),
+                document.text(),
                 reopened.text()
             );
         }

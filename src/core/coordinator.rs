@@ -998,6 +998,9 @@ pub struct Core<P: TextMeasurementProvider> {
     views: BTreeMap<ViewId, View<P>>,
     next_view: Option<u64>,
     next_layout_job: Option<u64>,
+    /// Set while one viewport is materialized from several regions, which
+    /// must share one view configuration; syntax publishes before them.
+    syntax_poll_deferred: bool,
     edit_group_owner: Option<ViewId>,
     edit_group_restoration: Option<OpenGroupRestoration>,
     /// Explicit frontend-owned style gesture. It owns the document's sole
@@ -1198,6 +1201,7 @@ impl<P: TextMeasurementProvider> Core<P> {
             views: BTreeMap::new(),
             next_view: Some(1),
             next_layout_job: Some(1),
+            syntax_poll_deferred: false,
             edit_group_owner: None,
             edit_group_restoration: None,
             style_edit_group: None,
@@ -2619,7 +2623,9 @@ impl<P: TextMeasurementProvider> Core<P> {
         cancellation: LayoutCancellationToken,
     ) -> Result<crate::layout::LayoutJobRequest, CoreError> {
         self.focus_view(view_id);
-        self.poll_syntax();
+        if !self.syntax_poll_deferred {
+            self.poll_syntax();
+        }
         if !self.views.contains_key(&view_id) {
             return Err(CoreError::UnknownView(view_id));
         }
@@ -2872,7 +2878,12 @@ impl<P: TextMeasurementProvider> Core<P> {
         allow_automatic_horizontal_focus: bool,
     ) -> Result<(), CoreError> {
         self.poll_syntax();
-        self.with_view_focus(view_id, |core| core.materialize_immediate_viewport_focused(view_id, intent, allow_automatic_horizontal_focus))
+        // Publishing syntax between the regions of one viewport would leave
+        // the earlier regions laid out for a stale configuration.
+        let deferred = std::mem::replace(&mut self.syntax_poll_deferred, true);
+        let result = self.with_view_focus(view_id, |core| core.materialize_immediate_viewport_focused(view_id, intent, allow_automatic_horizontal_focus));
+        self.syntax_poll_deferred = deferred;
+        result
     }
 
     fn materialize_immediate_viewport_focused(
@@ -3288,6 +3299,7 @@ impl<P: TextMeasurementProvider> Core<P> {
                         view.layout.reveal_viewport_top(row, top - prefix)
                     });
                     if rows[0].y > desired_top {
+                        require_joinable_configuration(&candidate, preceding)?;
                         candidate.prepend_long_line_slice(preceding);
                     }
                 }
@@ -3314,6 +3326,7 @@ impl<P: TextMeasurementProvider> Core<P> {
                     )?;
                     let view = self.views.get_mut(&view_id).expect("validated edit view");
                     candidate = compute_layout_job(&mut view.engine, &request, view.immediate_layout_context)?;
+                    require_joinable_configuration(&candidate, &preceding)?;
                     candidate.prepend_adjacent_region(&preceding);
                 }
                 if intent != ImmediateLayoutIntent::RevealCaret {
@@ -3362,6 +3375,7 @@ impl<P: TextMeasurementProvider> Core<P> {
                     )?;
                     let view = self.views.get_mut(&view_id).expect("validated editing view");
                     candidate = compute_layout_job(&mut view.engine, &request, view.immediate_layout_context)?;
+                    require_joinable_configuration(&candidate, &preceding)?;
                     if same_line {
                         candidate.prepend_long_line_slice(&preceding);
                     } else {
@@ -8792,8 +8806,7 @@ fn restore_viewport_anchor<P: TextMeasurementProvider>(
         let Some(snapshot) = view.layout.snapshot() else {
             return Ok(());
         };
-        let geometry = viewport::anchor_geometry(snapshot, anchor)?;
-        let row = &snapshot.rows[geometry.row_index];
+        let row = &snapshot.rows[viewport::anchor_row_index(snapshot, anchor)?];
         anchor.viewport_top(row)
     };
     view.layout.set_viewport_top(requested_top)?;
@@ -14176,4 +14189,22 @@ mod long_line_focus_tests {
         keys(&mut core, view, "$");
         assert_caret_visible(&core, view);
     }
+}
+
+/// Joined regions must share one view configuration. Preparing the next
+/// region polls syntax, which can publish a new presentation and leave the
+/// earlier region stale. Fail the attempt so the bounded layout retry lays
+/// the viewport out again under the new configuration.
+fn require_joinable_configuration(
+    candidate: &LayoutJobCandidate,
+    preceding: &crate::layout::RegionalLayoutSnapshot,
+) -> Result<(), CoreError> {
+    let current = candidate.regional_snapshot().configuration_generation();
+    if preceding.configuration_generation() != current {
+        return Err(LayoutJobInstallRejection::StaleConfiguration {
+            expected: current,
+            actual: preceding.configuration_generation(),
+        }.into());
+    }
+    Ok(())
 }

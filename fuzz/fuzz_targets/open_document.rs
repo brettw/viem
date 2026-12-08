@@ -4,10 +4,10 @@
 use libfuzzer_sys::fuzz_target;
 use viem_core::document::{Document, Encoding, FileFormat, Format};
 
-fn open(selector: u8, bytes: &[u8]) -> Option<(Document, Format)> {
+/// Selector 1 opens Markdown and then shows it with Preview off (literal Code).
+fn open(selector: u8, bytes: &[u8]) -> Option<Document> {
     let format = match selector & 3 {
-        0 => Format::Markdown,
-        1 => Format::MarkdownSource,
+        0 | 1 => Format::Markdown,
         2 => Format::Code,
         _ => Format::PlainText,
     };
@@ -31,14 +31,20 @@ fn open(selector: u8, bytes: &[u8]) -> Option<(Document, Format)> {
         (None, Some(f)) => Document::from_bytes_detect_encoding_with_file_format(bytes, format, f),
         (None, None) => Document::from_bytes_detect_encoding(bytes, format),
     };
-    document.ok().map(|document| (document, format))
+    let mut document = document.ok()?;
+    if selector & 3 == 1 {
+        document
+            .set_view_format(Format::Code)
+            .expect("a freshly opened Markdown document must show its source");
+    }
+    Some(document)
 }
 
 fuzz_target!(|data: &[u8]| {
     let Some((&selector, bytes)) = data.split_first() else {
         return;
     };
-    let Some((mut document, format)) = open(selector, bytes) else {
+    let Some(mut document) = open(selector, bytes) else {
         return;
     };
     // Identity: opening without an edit reproduces the exact artifact.
@@ -46,13 +52,17 @@ fuzz_target!(|data: &[u8]| {
     let text_len = document.text().len();
     let _ = document.decoding_diagnostics();
     let _ = document.prepare_html_export().render();
-    if matches!(format, Format::Markdown | Format::MarkdownSource) {
-        let source = format == Format::MarkdownSource;
-        if document.set_markdown_source(!source).is_ok() {
-            assert_eq!(document.source_bytes(), bytes, "view switch must preserve bytes");
+    // Toggling Preview reprojects the same source and never converts it.
+    if selector & 3 <= 1 {
+        let (shown, other) = match document.format() {
+            Format::Markdown => (Format::Markdown, Format::Code),
+            _ => (Format::Code, Format::Markdown),
+        };
+        if document.set_view_format(other).is_ok() {
+            assert_eq!(document.source_bytes(), bytes, "Preview toggle must preserve bytes");
             let _ = document.prepare_html_export().render();
-            let _ = document.set_markdown_source(source);
-            assert_eq!(document.source_bytes(), bytes, "view switch must preserve bytes");
+            let _ = document.set_view_format(shown);
+            assert_eq!(document.source_bytes(), bytes, "Preview toggle must preserve bytes");
         }
     }
     let _ = text_len;

@@ -24,6 +24,29 @@ pub(super) fn anchor_geometry(
     }
 }
 
+/// The row that places a viewport anchor vertically. A horizontally sparse
+/// snapshot, such as an unwrapped long line scrolled away from the anchor,
+/// lacks the anchor's horizontal geometry but still holds its row exactly.
+pub(super) fn anchor_row_index(
+    snapshot: &LayoutSnapshot,
+    anchor: ViewportTextAnchor,
+) -> Result<usize, LayoutError> {
+    match anchor_geometry(snapshot, anchor) {
+        Err(LayoutError::OutsideMaterializedCoverage)
+            if snapshot.coverage.contains_text_offset(anchor.anchor.offset()) =>
+        {
+            let offset = anchor.anchor.offset();
+            let downstream = anchor.anchor.affinity() == BoundaryAffinity::Downstream;
+            snapshot.rows.iter().position(|row| {
+                let range = &row.text_range;
+                range.start <= offset && offset <= range.end
+                    && (range.is_empty() || if downstream { offset < range.end } else { range.start < offset })
+            }).ok_or(LayoutError::OutsideMaterializedCoverage)
+        }
+        result => result.map(|geometry| geometry.row_index),
+    }
+}
+
 /// Delayed syntax metrics may pin a visible caret's baseline. Ordinary edits
 /// retain the viewport text anchor instead.
 /// Capture only a caret that is actually on screen in the displayed revision.
@@ -97,8 +120,7 @@ pub(super) fn reveal_anchored_row<P: TextMeasurementProvider>(
     anchor: ViewportTextAnchor,
 ) -> Result<(), LayoutError> {
     let snapshot = view.layout.snapshot().ok_or(LayoutError::NoRows)?;
-    let geometry = anchor_geometry(snapshot, anchor)?;
-    let row = &snapshot.rows[geometry.row_index];
+    let row = &snapshot.rows[anchor_row_index(snapshot, anchor)?];
     let top = view.layout.reveal_viewport_top(row, view.layout.viewport_top());
     view.layout.set_viewport_top(top)
 }

@@ -142,6 +142,33 @@ fn typing_before_a_thematic_rule_keeps_its_interrupting_boundary() {
 }
 
 #[test]
+fn opening_a_paragraph_after_a_thematic_rule_keeps_the_rule() {
+    // A break opened after the rule leaves an empty remainder beside it, which
+    // must not retire the rule as typed text at its boundary would.
+    let mut document =
+        Document::from_bytes(b"---\npara".to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
+    document
+        .apply_model_request(ModelRequest::ApplyTextEdits {
+            document: document.id(),
+            revision: document.revision(),
+            edits: vec![TextEdit::new(1..1, "\n")],
+        })
+        .unwrap();
+    assert_eq!(document.source_bytes(), b"---\n\n\n\npara");
+    assert_eq!(document.text(), "\n\npara");
+    for (keys, caret) in [("O", 1), ("i\n", 2)] {
+        let mut editor = crate::support::Editor::open("---\npara", Format::Markdown);
+        editor.place_at("para");
+        editor.type_keys(keys);
+        assert_eq!(editor.source(), "---\n\n\n\npara", "{keys:?}");
+        assert!(editor.document().projection().blocks()[0].thematic_break, "{keys:?}");
+        assert_eq!(editor.core.command_state(editor.view).unwrap().cursor(), caret, "{keys:?}");
+        crate::support::assert_reopens_as_displayed(editor.document(), keys);
+        crate::support::assert_exact_undo_redo(&mut editor, "---\npara", "---\n\n\n\npara", keys);
+    }
+}
+
+#[test]
 fn empty_paragraph_typing_keeps_separator_patches_and_neighbor_work_bounded() {
     for neighbor_len in [16, 40_000, 100_000] {
         // One leading ending is trivia; a pair retains the empty paragraph.

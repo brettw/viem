@@ -24,6 +24,16 @@ impl CommandInterpreter {
     /// Mark endpoints chosen by a semantic command. These are valid
     /// only in the revision that command published, never a later edit.
     pub(super) fn set_affected_change_marks(&mut self, document: &Document, start: usize, end: usize) {
+        // An edit beside a combining mark, such as a join onto a line that
+        // begins with one, can end inside the grapheme it creates. The marks
+        // cover that whole grapheme.
+        let lines = document.hard_line_snapshot();
+        let start = if lines.is_grapheme_boundary(start) { start } else {
+            lines.previous_grapheme_boundary(start).unwrap_or(0)
+        };
+        let end = if lines.is_grapheme_boundary(end) { end } else {
+            lines.next_grapheme_boundary(end).unwrap_or(lines.text_length())
+        };
         let marks = AffectedMarks { start, end };
         self.affected_change_marks = Some((document.revision(), marks));
         self.publish_affected_change_marks(marks);

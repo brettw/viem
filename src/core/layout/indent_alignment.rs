@@ -587,7 +587,11 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
         while let Some((child, anchor, target)) = pending.pop() {
             control.checkpoint()?;
             let delta = self.anchor_body_advance(anchor, target, width, unit, view, style, id, revision, control)?;
-            width += delta;
+            // Bidi reordering can place the target column left of the anchor's
+            // own indent. Indentation never runs backwards, so its additional
+            // columns then take ordinary whitespace cells.
+            let anchor_columns = self.indent_alignment.snapshot.as_ref().unwrap().index.line(anchor).unwrap().columns;
+            width += if delta.is_finite() && delta > 0.0 { delta } else { target.saturating_sub(anchor_columns) as f64 * unit };
             // Bounded disposable geometry; index correctness never depends on it.
             if self.indent_alignment.widths.len() < 2048 { self.indent_alignment.widths.insert(child, width); }
         }
@@ -675,6 +679,9 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
         let styles = projection.resolve_styles(style_range, view.whitespace.format).map_err(LayoutError::DocumentStyle)?;
         let mut anchor_view = view.clone();
         anchor_view.wrap = false;
+        // The view's retained lines have its own wrapping; reusing them here
+        // would return wrapped rows for this unwrapped measurement.
+        anchor_view.cached_lines.clear();
         anchor_view.horizontal_focus_offset = Some(target_caret.end());
         anchor_view.horizontal_anchor_offset = None;
         anchor_view.horizontal_desired_x = None;

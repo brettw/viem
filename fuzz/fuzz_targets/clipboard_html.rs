@@ -10,7 +10,7 @@ use viem_core::command::clipboard::{
 use viem_core::command::{InputEvent, Key, RegisterValue};
 use viem_core::document::{ClipboardFragment, Document, Encoding, FileFormat, Format};
 use viem_core::layout::MockTextMeasurementProvider;
-use viem_core::{Core, CoreEvent};
+use viem_core::{Core, CoreEvent, DocumentMode};
 
 fuzz_target!(|data: &[u8]| {
     let Some((&selector, payload)) = data.split_first() else {
@@ -46,8 +46,7 @@ fuzz_target!(|data: &[u8]| {
         ClipboardContent::from_register(register),
     ));
     let format = match selector >> 1 & 3 {
-        0 => Format::Markdown,
-        1 => Format::MarkdownSource,
+        0 | 1 => Format::Markdown,
         2 => Format::Code,
         _ => Format::PlainText,
     };
@@ -62,6 +61,16 @@ fuzz_target!(|data: &[u8]| {
             .expect("fixture opens");
     let mut core = Core::new(document);
     let view = core.add_view(MockTextMeasurementProvider::new(), 300., 200.);
+    if selector >> 1 & 3 == 1 {
+        // Markdown with Preview off: literal Code with the Markdown language.
+        let document = core.view_document(view);
+        let event = CoreEvent::SetDocumentMode {
+            document: document.id(),
+            revision: document.revision(),
+            mode: DocumentMode::Code("markdown".into()),
+        };
+        core.handle(view, event).expect("Preview turns off");
+    }
     let inputs: &[InputEvent] = if selector & 0x20 == 0 {
         &[InputEvent::Key(Key::PasteClipboard)]
     } else {
@@ -78,12 +87,13 @@ fuzz_target!(|data: &[u8]| {
             CoreEvent::InputWithClipboard { input: input.clone(), clipboard: context.clone() },
         );
     }
-    let saved = core.document().source_bytes();
+    let document = core.view_document(view);
+    let saved = document.source_bytes();
     if let Ok(reopened) =
-        Document::from_bytes_with_file_format(saved, Encoding::Utf8, core.document().format(), FileFormat::Unix)
+        Document::from_bytes_with_file_format(saved, Encoding::Utf8, document.format(), FileFormat::Unix)
     {
         assert_eq!(
-            core.document().text(),
+            document.text(),
             reopened.text(),
             "pasted source must reproduce its projection"
         );
