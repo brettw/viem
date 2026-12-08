@@ -438,13 +438,14 @@ fn two_enters_leave_a_quote_on_the_unterminated_last_line() {
 
 #[test]
 fn a_paragraph_opened_before_an_interrupting_quote_is_an_empty_quoted_paragraph() {
-    // A quote that directly follows a paragraph or heading gives its first
-    // blank row to the quote's first body, so the new empty paragraph needs a
-    // quoted separator on each side.
+    // A quote that directly follows a paragraph, heading or rule gives its
+    // first blank row to the quote's first body, so the new empty paragraph
+    // needs a quoted separator on each side.
     for (source, keys, expected, text, caret) in [
         ("para\n> quote", "O", "para\n>\n> \n>\n> quote", "para\n\nquote", 5),
         ("para\n> quote", "i\n", "para\n>\n> \n>\n> quote", "para\n\nquote", 6),
         ("# h\n> quote", "O", "# h\n>\n> \n>\n> quote", "h\n\nquote", 2),
+        ("---\n> quote", "O", "---\n>\n> \n>\n> quote", "\n\nquote", 1),
     ] {
         let context = format!("{source:?} {keys:?}");
         let mut editor = quote_editor(source);

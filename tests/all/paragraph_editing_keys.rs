@@ -986,3 +986,25 @@ fn every_heading_join_path_folds_a_multi_line_paragraph_onto_the_heading_line() 
         }
     }
 }
+
+#[test]
+fn enter_before_an_html_hard_break_keeps_the_break_in_the_new_paragraph() {
+    // Alone on its row, the retained `<br>` would begin an HTML block, so the
+    // folded ending after it joins the new paragraph's first row instead.
+    for (source, expected) in [
+        ("second <br>\nthird", "second \n\n<br> third"),
+        (" second\n <br>\n 1. \n", " second \n\n<br> 1. \n"),
+    ] {
+        let mut editor = crate::support::Editor::open(source, Format::Markdown);
+        let before = editor.document().text().to_owned();
+        let at = before.find('\n').unwrap();
+        editor.place(at - 1);
+        editor.key(Key::Char('a'));
+        editor.key(Key::Enter);
+        assert_eq!(editor.source(), expected, "{source:?}");
+        assert_eq!(editor.document().text(), format!("{}\n{}", &before[..at], &before[at..]), "{source:?}");
+        assert_eq!(editor.core.command_state(editor.view).unwrap().cursor(), at + 1, "{source:?}");
+        crate::support::assert_reopens_as_displayed(editor.document(), source);
+        crate::support::assert_exact_undo_redo(&mut editor, source, expected, source);
+    }
+}

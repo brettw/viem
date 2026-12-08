@@ -27,6 +27,25 @@ pub(super) fn preserve_retained_literals_in_regions(
     regions: &[Range<usize>],
     patches: &mut Vec<SourcePatch>,
 ) -> Result<(), DocumentError> {
+    // Escaping one character of a run can leave the next one to pair
+    // instead. Each pass that changes anything protects another retained
+    // contributor, which later passes skip.
+    for _ in 0..8 {
+        let before = patches.len();
+        preserve_retained_literals_pass(document, edits, regions, patches)?;
+        if patches.len() == before {
+            break;
+        }
+    }
+    Ok(())
+}
+
+fn preserve_retained_literals_pass(
+    document: &Document,
+    edits: &[TextEdit],
+    regions: &[Range<usize>],
+    patches: &mut Vec<SourcePatch>,
+) -> Result<(), DocumentError> {
     let mut support = Vec::new();
     let mut bands = LocalBandCache::default();
     let selected = OverlapIndex::new(edits.iter().map(|edit| edit.range.clone()));
@@ -127,7 +146,12 @@ pub(super) fn preserve_retained_literals_in_regions(
         let Some(last) = spans.last() else {
             continue;
         };
-        let Some(candidate) = bands.project(document, &(start..end), &last.source, patches, 0)? else {
+        // Inline delimiters pair across a paragraph's folded line endings,
+        // so a marker the edit activates can close an opener on an earlier
+        // row. Check the whole paragraph when it is small.
+        let (band, boundary) = paragraph_band(document, &(start..end), &last.source)
+            .unwrap_or((start..end, last.source.clone()));
+        let Some(candidate) = bands.project(document, &band, &boundary, patches, 0)? else {
             continue;
         };
         let projected = &candidate.projected;
@@ -767,12 +791,17 @@ pub(super) fn preserve_split_literals(
         // continuation line of that paragraph, not only beside the caret.
         let band = list.map_or_else(
             || {
+                let mut end = document.next_grapheme_boundary(edit.range.end).unwrap_or(edit.range.end);
+                // A hard break retained at the new line's start may be a tag
+                // alone on its source row, which would begin an HTML block
+                // there. Check the folded ending after it as well.
+                if projection.hard_breaks_for_region(&(edit.range.end..end)).contains(&edit.range.end) {
+                    end = document.next_grapheme_boundary(end).unwrap_or(end);
+                }
                 document
                     .previous_grapheme_boundary(edit.range.start)
                     .unwrap_or(edit.range.start)
-                    ..document
-                        .next_grapheme_boundary(edit.range.end)
-                        .unwrap_or(edit.range.end)
+                    ..end
             },
             |block| block.range,
         );
@@ -1185,6 +1214,23 @@ impl LocalCandidate<'_> {
 
 /// The physical source lines from a formatted range's start through a
 /// source boundary, before supporting patches widen them.
+/// The formatted range and source boundary of the paragraphs around
+/// `range`, when their source is at most 32 KiB.
+fn paragraph_band(
+    document: &Document,
+    range: &Range<usize>,
+    boundary: &Range<usize>,
+) -> Option<(Range<usize>, Range<usize>)> {
+    let projection = document.projection();
+    let owner = |at: usize| projection.blocks_for_region(&(at..at)).into_iter()
+        .find(|block| block.range.start <= at && at <= block.range.end)
+        .map(|block| block.range.clone());
+    let paragraphs = owner(range.start)?.start..owner(range.end)?.end;
+    let source = projection.source_range(paragraphs.clone())?;
+    (source.len() <= 32768 && boundary.end <= source.end)
+        .then(|| (paragraphs.start..range.end, source.end..source.end))
+}
+
 fn local_candidate_lines(document: &Document, range: &Range<usize>, boundary: &Range<usize>) -> Option<Range<usize>> {
     let start = document.projection().source_insertion_point(range.start, false)?;
     let source_lines = &document.state().source_hard_lines;
@@ -1567,7 +1613,7 @@ pub(super) fn preserve_split_boundaries<'a>(
         // behind it. A preceding fence may contribute only one physical ending.
         if range.is_empty() && range.start == line.start && index > 0 {
             let previous = crate::document::edit_boundary::paragraph_at(document, line.start - 1)?;
-            if previous.as_ref().is_some_and(|block| block.range.is_empty()
+            if previous.as_ref().is_some_and(|block| block.range.is_empty() && !block.thematic_break
                 && !matches!(block.kind, BlockKind::ListItem { .. })) {
                 if let Some(boundary) = hard_boundary_contributor(document, line.start - 1..line.start) {
                     let bytes = document.state().source.bytes_in(boundary.clone())

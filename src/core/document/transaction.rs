@@ -4078,20 +4078,27 @@ impl Document {
         prepared
     }
 
-    /// Literal delimiter characters at a selection's edges can join new
-    /// markers into different runs. Escape those characters, or use passive
-    /// HTML as for a selection with surrounding whitespace, escaping them
-    /// there too only if they would still pair with each other.
+    /// Punctuation at a selection's edges decides whether new markers can
+    /// open and close there, and literal `*` or `_` can join them into
+    /// different runs. Escape those delimiter characters, or use passive HTML
+    /// as for a selection with surrounding whitespace, escaping them there
+    /// too only if they would still pair with each other.
     fn repaired_semantic_style_wraps(
         &self,
         range: &Range<usize>,
         style: SemanticInlineStyle,
     ) -> Result<Vec<Vec<SourcePatch>>, ModelTransactionError> {
+        let selected = self.projection().text_tree().slice(range.clone())
+            .map_err(DocumentError::FormattedTextStorage)?;
+        // Other mismatches belong to the caller's own repairs, such as
+        // spelling a bare link explicitly.
+        let punctuation = |edge: Option<char>| edge.is_some_and(|ch| ch.is_ascii_punctuation());
+        if !punctuation(selected.chars().next()) && !punctuation(selected.chars().last()) {
+            return Ok(Vec::new());
+        }
         let Some(source) = self.projection().source_range(range.clone()) else { return Ok(Vec::new()) };
         let bytes = self.state().source.bytes_in(source.clone()).ok_or(DocumentError::AmbiguousProjection)?;
         let authored = self.encoding().decode_region(&bytes, source.start)?.text;
-        let selected = self.projection().text_tree().slice(range.clone())
-            .map_err(DocumentError::FormattedTextStorage)?;
         let encode = |text: &str| self.encoding().encode_fragment(text);
         let delimiter = |edge: Option<char>| matches!(edge, Some('*' | '_'));
         let (first, last) = (authored.chars().next(), authored.chars().last());
@@ -4110,10 +4117,8 @@ impl Document {
         };
         let marker = preferred_markdown_style_marker(style);
         let (opening, closing) = if style == SemanticInlineStyle::Strong { ("<strong>", "</strong>") } else { ("<em>", "</em>") };
-        // Other mismatches belong to the caller's own repairs, such as
-        // spelling a bare link explicitly.
         if !escape_first && escape_last.is_none() {
-            return Ok(Vec::new());
+            return Ok(vec![wrap(opening, closing, false)?]);
         }
         Ok(vec![wrap(marker, marker, true)?, wrap(opening, closing, false)?, wrap(opening, closing, true)?])
     }

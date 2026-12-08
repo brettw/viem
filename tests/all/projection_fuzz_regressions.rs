@@ -251,3 +251,20 @@ fn replacing_the_last_character_before_a_list_soft_break_with_a_space_keeps_both
     assert_eq!(core.view_document(view).text(), "firs  continuation");
     assert_eq!(reopened_text(core.document()), core.view_document(view).text());
 }
+
+#[test]
+fn punctuation_typed_before_a_literal_marker_keeps_it_literal_across_soft_breaks() {
+    // Typing `<` makes the following `**` able to close an opener earlier in
+    // the paragraph, including on an earlier row or as the spare `*` left by
+    // an emphasis that took only one of its stars.
+    for source in ["**e co **", "**e\nco **", "**e\n_*\nco **", "> **e\n> _*\n> co **"] {
+        let mut document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
+        let at = document.text().find("o *").unwrap();
+        let expected = format!("{}<{}", &document.text()[..at], &document.text()[at + 2..]);
+        document.replace(at..at + 2, "<").unwrap_or_else(|error| panic!("{source:?}: {error:?}"));
+        assert_eq!(document.text(), expected, "{source:?}");
+        assert_eq!(reopened_text(&document), expected, "{source:?}");
+        let source_text = String::from_utf8(document.source_bytes()).unwrap();
+        assert!(source_text.ends_with("c<*\\*"), "{source:?}: {source_text:?}");
+    }
+}

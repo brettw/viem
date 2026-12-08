@@ -209,3 +209,31 @@ fn turning_wrap_off_at_the_end_of_a_giant_line_keeps_that_line_in_view() {
     assert!(layout.snapshot().unwrap().rows.iter()
         .any(|row| row.text_range.len() > 100_000 && row.y < bottom && top < row.y + row.height()));
 }
+
+#[test]
+fn yanking_a_line_opened_after_a_giant_line_reveals_it() {
+    // The edits leave the giant line's height an estimate, which places the
+    // caret's line within that line's first rows. Layout must still reach
+    // the caret's line rather than stop where the giant line fills the view.
+    use viem_core::command::{InputEvent, Key};
+    use viem_core::layout::{BoundaryAffinity, MockTextMeasurementProvider};
+    use viem_core::{Core, CoreEvent};
+    let source = "long wrapped words 👩‍💻 ".repeat(3500);
+    let mut core = Core::new(Document::from_bytes(source.into_bytes(), Encoding::Utf8, Format::PlainText).unwrap());
+    let view = core.add_view(MockTextMeasurementProvider::new(), 240., 400.);
+    core.handle_with_layout(view, CoreEvent::Resize { width: 80., height: 32. }).unwrap();
+    send(&mut core, view, [InputEvent::key('i'), InputEvent::text("é"), InputEvent::text("العربية"),
+        InputEvent::Key(Key::Enter), InputEvent::Key(Key::Backspace), InputEvent::text("العربية"),
+        InputEvent::text("🇨🇦"), InputEvent::Key(Key::Backspace)]);
+    let revision = core.document().revision();
+    core.handle_with_layout(view, CoreEvent::PlaceCursor { document_revision: revision, text_offset: 68167,
+        affinity: BoundaryAffinity::Downstream, extend_selection: false }).unwrap();
+    send(&mut core, view, [InputEvent::Key(Key::Escape), InputEvent::key('o'), InputEvent::text(" prose "),
+        InputEvent::text("中"), InputEvent::text("-"), InputEvent::Key(Key::Backspace), InputEvent::Key(Key::Escape),
+        InputEvent::key('y'), InputEvent::key('y')]);
+    let cursor = core.command_state(view).unwrap().cursor();
+    let layout = core.layout(view).unwrap();
+    let (top, bottom) = (layout.viewport_top(), layout.viewport_top() + layout.height());
+    assert!(layout.snapshot().unwrap().rows.iter().any(|row| row.text_range.start <= cursor
+        && cursor <= row.text_range.end && top < row.y + row.height() && row.y < bottom));
+}

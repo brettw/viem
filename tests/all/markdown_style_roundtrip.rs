@@ -191,10 +191,11 @@ fn clearing_only_part_of_a_projected_style_is_rejected_without_mutation() {
 }
 
 #[test]
-fn styling_a_selection_that_starts_or_ends_with_a_literal_delimiter_keeps_it_literal() {
+fn styling_a_selection_with_punctuation_at_an_edge_keeps_the_text_exact() {
     // New markers beside a literal `*` or `_` would form a different
-    // delimiter run, so the edge character is escaped or the treatment is
-    // spelled as passive HTML, whichever reprojects exactly.
+    // delimiter run, and other edge punctuation can keep them from opening or
+    // closing, so the edge character is escaped or the treatment is spelled
+    // as passive HTML, whichever reprojects exactly.
     for encoding in [Encoding::Utf8, Encoding::Utf16Le] {
         for (source, range, style, expected) in [
             ("a*bc", 1..3, SemanticInlineStyle::Strong, "a<strong>*b</strong>c"),
@@ -203,6 +204,8 @@ fn styling_a_selection_that_starts_or_ends_with_a_literal_delimiter_keeps_it_lit
             ("x_y_", 1..4, SemanticInlineStyle::Strong, "x<strong>\\_y\\_</strong>"),
             ("ab*", 1..3, SemanticInlineStyle::Strong, "a**b\\***"),
             ("*ab", 0..2, SemanticInlineStyle::Emphasis, "*\\*a*b"),
+            // A closing `*` after `<` and before a letter cannot close.
+            ("- <nested", 0..1, SemanticInlineStyle::Emphasis, "- <em><</em>nested"),
         ] {
             let context = format!("{encoding:?} {source:?} {range:?} {style:?}");
             let original = encode_source(encoding, source);

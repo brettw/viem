@@ -3130,8 +3130,18 @@ impl<P: TextMeasurementProvider> Core<P> {
         let mut next_requested_top = requested_top;
 
         loop {
+            // A band stops at a giant line that fills its viewport, so an
+            // estimated height above the focus can leave the focus line out.
+            // Start after the last such line and add its tail in slices.
+            let sliced_line = {
+                let view = &self.views[&view_id];
+                let requirements = inspect_layout_provider(&view.engine);
+                (start..focus_line).rev().find(|&line| self.document.projection().presentation_line_range(line)
+                    .is_some_and(|range| self.lays_out_in_slices(&view.layout, requirements, line, &range)))
+            };
+            let band_start = sliced_line.map_or(start, |line| line + 1);
             let mut region = ViewportLayoutRegion::new(
-                start..end,
+                band_start..end,
                 next_requested_top,
                 viewport_height.max(f32::EPSILON),
             )?;
@@ -3155,6 +3165,11 @@ impl<P: TextMeasurementProvider> Core<P> {
                     .get_mut(&view_id)
                     .expect("view remains attached during serial layout");
                 compute_layout_job(&mut view.engine, &request, view.immediate_layout_context)?
+            };
+            let candidate = if sliced_line.is_some() {
+                viewport::include_preceding_rows(self, view_id, candidate, viewport_height.max(f32::EPSILON))?
+            } else {
+                candidate
             };
             self.install_view_layout_job(view_id, candidate)?;
 
