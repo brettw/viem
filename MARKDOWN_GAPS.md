@@ -13,12 +13,8 @@ in [BUGS.md](BUGS.md).
 - **HTML tables.** Render and edit raw HTML tables, including merged cells and
   row/column spans. They currently retain literal source.
 - **Footnotes.** Add references, note presentation and backlinks.
-- **Emoji shortcodes.** Expand shortcodes, which currently remain literal.
 - **Explicit HTML anchors.** Resolve fragment links to HTML `id`/`name` targets.
-- **Table of contents.** Add a generated table of contents.
-- **Collapsible sections.** Add disclosure controls for `<details>` and
-  `<summary>`; their contents currently remain visible.
-- **HTML alignment.** Honor passive HTML `align` attributes, including on
+- <strong>HTML alignment.</strong> Honor passive HTML `align` attributes, including on
   paragraphs, divisions, headings and images.
 
 ## Authoring and performance
