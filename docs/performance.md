@@ -82,8 +82,7 @@ python3 scripts/measure-mac-startup.py --document AGENTS.md --output target/mac-
   initial state before returning, and pulldown-cmark parses complete input.
 - **Remaining flat-text consumers:** structural formatting, paragraph keys,
   link-context typing, layout-dependent motions and replay still call
-  `Document::text()`. Markdown list editing builds `list_structure()` from the
-  complete block store, retaining a block-record copy per edited snapshot.
+  `Document::text()`.
 - **Structural edits:** guarded bands don't make every Markdown structural edit
   regional (large containers, global references, table-adjacent edits, a blank
   final row). Emptied structural owners use the full fallback.
@@ -91,7 +90,5 @@ python3 scripts/measure-mac-startup.py --document AGENTS.md --output target/mac-
   discovery or a distant cold jump.
 - **Native memory accounting:** the allocator probe omits native shapers, glyph
   storage and syntax trees; there is no whole-app memory measurement.
-- **Typing history cost:** history commits still walk every source piece, so
-  keystroke cost grows slowly with session length.
 - **Lazy table caches:** borrowed table and row lookups can grow caches after
   the allocation ledger records them.
