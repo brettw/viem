@@ -403,6 +403,7 @@ const EXTENSIONS: &[(&str, &str)] = &[
     ("vcxproj", "xml"),
     ("vhd", "vhdl"),
     ("vhdl", "vhdl"),
+    ("viem", "vim"),
     ("vim", "vim"),
     ("vue", "vue"),
     ("webmanifest", "json"),

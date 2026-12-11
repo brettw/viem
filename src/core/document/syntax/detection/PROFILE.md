@@ -1,6 +1,6 @@
 # Portable language detection profile
 
-Profile version 5 uses decoded normalized physical source and never executes Vimscript,
+Profile version 6 uses decoded normalized physical source and never executes Vimscript,
 filetype autocommands, shell commands, regular expressions, or package callbacks.
 An explicit language (including None) precedes modelines, user filename rules,
 bundled filename rules with content disambiguation, shebangs, and finally content
@@ -26,7 +26,8 @@ Viem's bounded native compiler supports every declaration in that syntax file.
 
 Broad `Dockerfile.*`, `Containerfile.*`, `Makefile.*`, and `*vimrc* variants
 run after recognized extensions: `Dockerfile.py` and `vimrc.py` select Python.
-Exact `.exrc`, `_exrc`, and `.netrwhist` names also select Vim. Compound suffixes
+Exact `.exrc`, `_exrc`, and `.netrwhist` names also select Vim, as do the
+case-sensitive `.vim` and `.viem` extensions (including `startup.viem`). Compound suffixes
 include `.cmake.in` and specific MSBuild project `.user` files; generic `.user`,
 `.config`, and `.conf` files are not treated as project XML.
 

@@ -14,6 +14,8 @@ internal sealed partial class Preferences
     public string? Error { get; private set; }
     public event Action? Changed;
     public event Action? RecentChanged;
+    internal SettingsWindow.Category LastSettingsCategory { get; set; } = SettingsWindow.Category.General;
+    public string StartupFilePath { get; }
     public byte[] StartupCommands { get; private set; } = [];
     public Preferences(string? directory = null)
     {
@@ -26,20 +28,21 @@ internal sealed partial class Preferences
         }
         catch (Exception e) { Error = path + ": " + e.Message; writable = false; }
         InitializeThemes(File.Exists(path));
-        string startup = Path.Combine(DirectoryPath, "startup.viem");
+        StartupFilePath = Path.Combine(DirectoryPath, "startup.viem");
         try
         {
-            if (!File.Exists(startup))
+            StartupFilePath = Path.GetFullPath(StartupFilePath);
+            if (!File.Exists(StartupFilePath))
             {
                 Directory.CreateDirectory(DirectoryPath);
-                try { using var file = new FileStream(startup, FileMode.CreateNew, FileAccess.Write, FileShare.Read); }
-                catch (IOException) when (File.Exists(startup)) { } // Another process created it first.
+                try { using var file = new FileStream(StartupFilePath, FileMode.CreateNew, FileAccess.Write, FileShare.Read); }
+                catch (IOException) when (File.Exists(StartupFilePath)) { } // Another process created it first.
             }
-            if (new FileInfo(startup).Length > 1_048_576) throw new InvalidDataException("File is larger than 1 MiB.");
-            StartupCommands = File.ReadAllBytes(startup);
+            if (new FileInfo(StartupFilePath).Length > 1_048_576) throw new InvalidDataException("File is larger than 1 MiB.");
+            StartupCommands = File.ReadAllBytes(StartupFilePath);
             _ = new System.Text.UTF8Encoding(false, true).GetString(StartupCommands);
         }
-        catch (Exception e) { Error = startup + ": " + e.Message; StartupCommands = []; }
+        catch (Exception e) { Error = StartupFilePath + ": " + e.Message; StartupCommands = []; }
     }
     private static JsonObject Read(string path)
     {

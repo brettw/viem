@@ -262,7 +262,20 @@ internal static class StyleAndSettingsTests
         byte[] source = pane.Document.Source(pane.Document.State.document_revision);
         bool priorMarkdownAutodetect = preferences.MarkdownAutodetect;
         try {
-            Check(settings.Categories.Items.Count == 3 && settings.Categories.SelectedIndex == 1 && settings.CurrentPage.Visibility == Visibility.Visible, "settings opens Theme beside a three-category sidebar without Code");
+            Check(settings.Categories.Items.Count == 4 && settings.Categories.SelectedIndex == (int)SettingsWindow.Category.General
+                && settings.CurrentPage.Visibility == Visibility.Visible, "Settings opens on General at first use");
+            string configPath = Path.Combine(preferences.DirectoryPath, "config.json");
+            byte[] beforeSelection = File.ReadAllBytes(configPath);
+            settings.Categories.SelectedIndex = (int)SettingsWindow.Category.View;
+            settings.Close();
+            await window.ShowSettings();
+            settings = window.SettingsInspector!;
+            Check(settings.Categories.SelectedIndex == (int)SettingsWindow.Category.View
+                && File.ReadAllBytes(configPath).SequenceEqual(beforeSelection)
+                && new Preferences(preferences.DirectoryPath).LastSettingsCategory == SettingsWindow.Category.General,
+                "Settings remembers the category only for this run");
+            await window.ShowThemeSettings(); await InputRoutingTests.Settle();
+            Check(settings.Categories.SelectedIndex == (int)SettingsWindow.Category.Theme, "Theme Settings opens Theme explicitly");
             Check(settings.NewTheme.ActualHeight is > 0 and <= 32, "separate settings window inherits compact control density");
             Check(!Children<ComboBox>(settings.RootControl).Any(control => Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(control) == "Status font"),
                 "Settings retires the status font picker in favor of built-in styles");
@@ -295,7 +308,7 @@ internal static class StyleAndSettingsTests
             Check(!settings.DeleteTheme.IsEnabled, "Default has no Revert or Delete action");
             Check(StyleDefaultsLoadingTests.MatchesBuiltInTheme(preferences)
                 && settings.PreviewStatus.FontSize == preferences.StatusStyles.Status.Size, "Default selection restores built-in colors and status typography");
-            for (int index = 0; index < 3; index++) {
+            for (int index = 0; index < settings.Categories.Items.Count; index++) {
                 settings.Categories.SelectedIndex = index; await InputRoutingTests.Settle();
                 Check(await SelfTestRunner.Until(() => settings.CurrentPage.Visibility == Visibility.Visible && settings.CurrentPage.ActualHeight > 0),
                     $"settings sidebar displays category {index + 1}");
@@ -318,13 +331,49 @@ internal static class StyleAndSettingsTests
                 && !Children<Button>(settings.RootControl).Any(b => b.Content as string == "Edit Code Styles…"),
                 "settings has no Code section or Code Styles entrypoint");
             Check(source.AsSpan().SequenceEqual(pane.Document.Source(pane.Document.State.document_revision)), "settings edits do not modify document source");
+            await CheckSettingsFile(window, preferences);
         }
         finally {
-            settings.Close(); File.Delete(discoveredThemePath); Preferences.AtomicWrite(paperPath, priorPaper);
+            window.SettingsInspector?.Close(); File.Delete(discoveredThemePath); Preferences.AtomicWrite(paperPath, priorPaper);
             preferences.Set("editing", "markdownAutodetect", priorMarkdownAutodetect);
             var json = Preferences.ThemeJson(theme);
             preferences.SelectTheme(priorTheme, priorPath);
             preferences.SetSections(new() { ["theme"] = json }); window.Activate(); pane.FocusEditor();
+        }
+    }
+    private static async Task CheckSettingsFile(EditorWindow window, Preferences preferences)
+    {
+        string expected = Path.GetFullPath(Path.Combine(preferences.DirectoryPath, "startup.viem"));
+        var original = window.ActivePane!.Document;
+        var before = App.Instance.Windows.ToHashSet();
+        try
+        {
+            CoreDocument? script = null;
+            for (int count = 1; count <= 2; count++)
+            {
+                await window.ShowSettings();
+                var settings = window.SettingsInspector!;
+                if (count == 1) settings.Categories.SelectedIndex = (int)SettingsWindow.Category.General;
+                await InputRoutingTests.Settle();
+                var field = Children<TextBox>(settings.CurrentPage).Single(box => box.Header as string == "Settings file");
+                field.SelectAll();
+                Check(field.IsReadOnly && field.IsEnabled && field.SelectedText == expected,
+                    "General offers the complete startup script path for copying");
+                var edit = Children<Button>(settings.CurrentPage).Single(button => button.Content as string == "Edit");
+                Check(field.Parent == edit.Parent && Grid.GetColumn(edit) > Grid.GetColumn(field), "Edit sits beside the settings file");
+                new ButtonAutomationPeer(edit).Invoke();
+                Check(await SelfTestRunner.Until(() => window.SettingsInspector == null && App.Instance.Windows.Count == before.Count + count),
+                    "Edit closes Settings and opens a new window");
+                var opened = App.Instance.Windows.Except(before).Select(w => w.ActivePane!.Document).ToArray();
+                script ??= opened.First();
+                Check(window.ActivePane.Document == original && script.FilePath == expected && script.State.format == VIEM_FORMAT_CODE
+                    && opened.All(doc => doc == script), "Edit shares the startup file as Code without replacing the original document");
+            }
+        }
+        finally
+        {
+            foreach (var opened in App.Instance.Windows.Except(before).ToArray())
+                await opened.ClosePane(opened.ActivePane!, force: true);
         }
     }
     internal static async Task FontChecks(EditorPane pane, Preferences preferences)

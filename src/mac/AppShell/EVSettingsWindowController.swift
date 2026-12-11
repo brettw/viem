@@ -17,6 +17,20 @@ private final class EVThemeSettingsSection: NSView {}
 final class EVSettingsWindowController: NSWindowController, NSTableViewDataSource,
   NSTableViewDelegate, NSTextFieldDelegate
 {
+  enum Category: Int, CaseIterable {
+    case general, view, theme, editing
+
+    var labels: (title: String, symbol: String, subtitle: String) {
+      switch self {
+      case .general: ("General", "gearshape", "Restart Viem to apply changes to the settings file.")
+      case .view: ("View", "rectangle.inset.filled", "Set the space around text in every editor view.")
+      case .theme: ("Theme", "paintpalette", "Make a comfortable space for writing. Changes apply to every window.")
+      case .editing: ("Editing", "text.cursor", "Choose how Viem helps while you type. These preferences apply to every document.")
+      }
+    }
+  }
+
+  var openSettingsFile: ((URL) -> Void)?
   private let store: EVThemeStore
   let themeActions: EVThemeActions
   private let themeSelect = NSPopUpButton()
@@ -45,7 +59,7 @@ final class EVSettingsWindowController: NSWindowController, NSTableViewDataSourc
   private var fields: [Int: NSTextField] = [:]
   private let preview = EVThemePreview()
   private let persistenceDiagnostic = NSTextField(wrappingLabelWithString: "")
-  private var selectedCategory = 1
+  private var selectedCategory = Category.general
   private var hasPresented = false
 
   convenience init() { self.init(store: .shared, editingPreferences: .shared) }
@@ -89,11 +103,11 @@ final class EVSettingsWindowController: NSWindowController, NSTableViewDataSourc
   }
 
   func selectThemeCategory() {
-    sidebar.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+    sidebar.selectRowIndexes(IndexSet(integer: Category.theme.rawValue), byExtendingSelection: false)
   }
 
   override func showWindow(_ sender: Any?) {
-    if selectedCategory == 1 && window?.isVisible != true { try? store.restoreMissingBundledThemes() }
+    if selectedCategory == .theme && window?.isVisible != true { try? store.restoreMissingBundledThemes() }
     refresh()
     if !hasPresented { window?.setContentSize(NSSize(width: 800, height: 690)) }
     super.showWindow(sender)
@@ -166,11 +180,11 @@ final class EVSettingsWindowController: NSWindowController, NSTableViewDataSourc
       content.bottomAnchor.constraint(equalTo: root.bottomAnchor),
     ])
     window?.contentView = root
-    sidebar.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+    sidebar.selectRowIndexes(IndexSet(integer: selectedCategory.rawValue), byExtendingSelection: false)
     showCategory()
   }
 
-  func numberOfRows(in tableView: NSTableView) -> Int { 3 }
+  func numberOfRows(in tableView: NSTableView) -> Int { Category.allCases.count }
   func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView?
   {
     // Reused cells stay alive while the table's key-view links can name them.
@@ -187,16 +201,17 @@ final class EVSettingsWindowController: NSWindowController, NSTableViewDataSourc
       cell.alignment = .centerY
       return cell
     }()
+    let labels = Category.allCases[row].labels
     (cell.arrangedSubviews[0] as? NSImageView)?.image = NSImage(
-      systemSymbolName: ["rectangle.inset.filled", "paintpalette", "text.cursor"][row], accessibilityDescription: nil)
+      systemSymbolName: labels.symbol, accessibilityDescription: nil)
       ?? NSImage()
-    (cell.arrangedSubviews[1] as? NSTextField)?.stringValue = ["View", "Theme", "Editing"][row]
+    (cell.arrangedSubviews[1] as? NSTextField)?.stringValue = labels.title
     return cell
   }
   func tableViewSelectionDidChange(_ notification: Notification) {
-    guard sidebar.selectedRow >= 0 else { return }
-    selectedCategory = sidebar.selectedRow
-    if selectedCategory == 1 && window?.isVisible == true { try? store.restoreMissingBundledThemes() }
+    guard let category = Category(rawValue: sidebar.selectedRow) else { return }
+    selectedCategory = category
+    if selectedCategory == .theme && window?.isVisible == true { try? store.restoreMissingBundledThemes() }
     showCategory()
   }
 
@@ -230,15 +245,10 @@ final class EVSettingsWindowController: NSWindowController, NSTableViewDataSourc
     stack.translatesAutoresizingMaskIntoConstraints = false
     scroll.documentView = stack
     stack.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor).isActive = true
-    let title = NSTextField(labelWithString: ["View", "Theme", "Editing"][selectedCategory])
+    let title = label(selectedCategory.labels.title)
     title.font = .systemFont(ofSize: 25, weight: .bold)
     stack.addArrangedSubview(title)
-    let subtitle = NSTextField(
-      wrappingLabelWithString: [
-        "Set the space around text in every editor view.",
-        "Make a comfortable space for writing. Changes apply to every window.",
-        "Choose how Viem helps while you type. These preferences apply to every document.",
-      ][selectedCategory])
+    let subtitle = NSTextField(wrappingLabelWithString: selectedCategory.labels.subtitle)
     subtitle.textColor = .secondaryLabelColor
     stack.addArrangedSubview(subtitle)
     persistenceDiagnostic.textColor = .systemRed
@@ -246,7 +256,26 @@ final class EVSettingsWindowController: NSWindowController, NSTableViewDataSourc
     persistenceDiagnostic.stringValue = store.lastError ?? editingPreferences.lastError ?? ""
     persistenceDiagnostic.isHidden = persistenceDiagnostic.stringValue.isEmpty
     stack.addArrangedSubview(persistenceDiagnostic)
-    if selectedCategory == 0 {
+    if selectedCategory == .general {
+      let path = NSTextField(string: store.configuration.startupFile.url.path)
+      path.isEditable = false
+      path.isSelectable = true
+      path.cell?.usesSingleLineMode = true
+      path.cell?.isScrollable = true
+      path.setAccessibilityLabel("Settings file")
+      path.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+      path.setContentHuggingPriority(.defaultLow, for: .horizontal)
+      let edit = button("Edit", action: #selector(editSettingsFile))
+      let row = NSStackView(views: [path, edit])
+      row.alignment = .centerY
+      row.spacing = 12
+      let group = section("Settings file", views: [row])
+      stack.addArrangedSubview(group)
+      group.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -56).isActive = true
+      row.widthAnchor.constraint(equalTo: group.widthAnchor, constant: -30).isActive = true
+      return
+    }
+    if selectedCategory == .view {
       let margins = NSStackView()
       margins.spacing = 14
       for (index, name) in ["Top", "Left", "Bottom", "Right"].enumerated() {
@@ -265,7 +294,7 @@ final class EVSettingsWindowController: NSWindowController, NSTableViewDataSourc
       refresh()
       return
     }
-    if selectedCategory == 2 {
+    if selectedCategory == .editing {
       let hover = NSButton(checkboxWithTitle: "Caret hover effect", target: self, action: #selector(changeCaretHoverEffect(_:)))
       hover.state = editingPreferences.caretHoverEffect ? .on : .off
       hover.setAccessibilityLabel("Caret hover effect")
@@ -372,12 +401,17 @@ final class EVSettingsWindowController: NSWindowController, NSTableViewDataSourc
     refresh()
   }
 
+  @objc private func editSettingsFile() {
+    close()
+    openSettingsFile?(store.configuration.startupFile.url)
+  }
+
   private func configureKeyViewLoop() {
     // Stack and grid order expresses the form's reading order, including values
     // below the scroll view's visible area. AppKit handles Tab/Backtab, commits
     // the field editor, and skips controls according to keyboard preferences.
     func controls(in view: NSView) -> [NSView] {
-      if let field = view as? NSTextField { return field.isEditable ? [field] : [] }
+      if let field = view as? NSTextField { return field.isSelectable ? [field] : [] }
       if view is NSControl { return [view] }
       if let scroll = view as? NSScrollView {
         return scroll.documentView.map { controls(in: $0) } ?? []
@@ -510,7 +544,7 @@ final class EVSettingsWindowController: NSWindowController, NSTableViewDataSourc
     alignIndentsCheckbox?.state = presentation.alignIndentsToPreviousLine ? .on : .off
     let entries = EVListcharsSettings.displayEntries(presentation.visibleWhitespace.listchars)
     for (key, field) in listcharsFields { field.stringValue = entries[key] ?? "" }
-    if selectedCategory == 2 {
+    if selectedCategory == .editing {
       persistenceDiagnostic.stringValue = error ?? editingPreferences.lastError ?? ""
       persistenceDiagnostic.isHidden = persistenceDiagnostic.stringValue.isEmpty
     }
@@ -622,8 +656,8 @@ final class EVSettingsWindowController: NSWindowController, NSTableViewDataSourc
   }
 
   func showViewCategoryForTesting() {
-    sidebar.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
-    selectedCategory = 0
+    sidebar.selectRowIndexes(IndexSet(integer: Category.view.rawValue), byExtendingSelection: false)
+    selectedCategory = .view
     showCategory()
   }
   private func label(_ text: String) -> NSTextField { NSTextField(labelWithString: text) }
@@ -678,7 +712,7 @@ final class EVSettingsWindowController: NSWindowController, NSTableViewDataSourc
   }
   private func refresh() {
     try? store.ensureCurrentThemeExists()
-    persistenceDiagnostic.stringValue = (selectedCategory == 0 ? viewPreferences.lastError : store.lastError) ?? ""
+    persistenceDiagnostic.stringValue = (selectedCategory == .view ? viewPreferences.lastError : store.lastError) ?? ""
     persistenceDiagnostic.isHidden = persistenceDiagnostic.stringValue.isEmpty
     themeSelect.removeAllItems()
     for theme in store.availableThemes {

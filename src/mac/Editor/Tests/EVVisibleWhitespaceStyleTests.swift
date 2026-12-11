@@ -144,7 +144,7 @@ final class EVVisibleWhitespaceStyleTests: XCTestCase {
         settings.showWindow(nil)
         let settingsWindow = try XCTUnwrap(settings.window)
         let sidebar = try XCTUnwrap(descendants(settingsWindow.contentView).compactMap { $0 as? NSTableView }.first)
-        sidebar.selectRowIndexes(IndexSet(integer: 2), byExtendingSelection: false)
+        sidebar.selectRowIndexes(IndexSet(integer: EVSettingsWindowController.Category.editing.rawValue), byExtendingSelection: false)
         let editStyle = try XCTUnwrap(descendants(settingsWindow.contentView).compactMap { $0 as? NSButton }
             .first { $0.title == "Edit Style…" })
         editStyle.performClick(nil)

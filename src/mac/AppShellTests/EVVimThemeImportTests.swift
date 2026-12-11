@@ -110,6 +110,7 @@ final class EVVimThemeImportTests: XCTestCase {
   func testThemeSettingsImportButtonFollowsRevertAndOpensTheDialog() throws {
     let configuration = EVConfigurationStore(directory: directory())
     let controller = EVSettingsWindowController(store: EVThemeStore(configuration: configuration))
+    controller.selectThemeCategory()
     defer { controller.close() }
     let root = try XCTUnwrap(controller.window?.contentView)
     let row = try XCTUnwrap(descendants(root).compactMap { $0 as? NSStackView }.first {

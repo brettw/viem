@@ -6,12 +6,12 @@ import XCTest
 
 @MainActor
 final class EVVimOpeningTests: XCTestCase {
-    private func checkVimrcPaint(configuration: EVConfigurationStore, directory: URL, command: String = "set") async throws {
+    private func checkVimPaint(configuration: EVConfigurationStore, directory: URL, filename: String, command: String = "set") async throws {
         let backend = EVCoreDocumentBackend(configuration: configuration)
         let document = EVDocument(editorBackend: backend)
         document.recordRecentDocument = { _ in }
         defer { document.close() }
-        let url = directory.appendingPathComponent(".vimrc")
+        let url = directory.appendingPathComponent(filename)
         let source = Data("\(command) number\r\nset expandtab\r\n\" editor settings\r\nlet g:example = 'value'\r\n".utf8)
         try source.write(to: url)
         try document.read(from: url, ofType: "public.data")
@@ -67,13 +67,15 @@ final class EVVimOpeningTests: XCTestCase {
             .write(to: syntaxDirectory.appendingPathComponent("vim.vim"))
         let configuration = EVConfigurationStore(directory: directory.appendingPathComponent("settings"),
           legacyDefaults: nil, bundleResourceURL: resources)
-        try await checkVimrcPaint(configuration: configuration, directory: directory, command: "viemFixtureCommand")
+        try await checkVimPaint(configuration: configuration, directory: directory, filename: ".vimrc", command: "viemFixtureCommand")
     }
 
-    func testBundledVimRuntimePaintsVimrcByDefault() async throws {
+    func testBundledVimRuntimePaintsVimrcAndViemScriptsByDefault() async throws {
         let directory = try directory()
         let configuration = try bundledConfiguration(directory: directory, syntaxFile: "vim.vim")
-        try await checkVimrcPaint(configuration: configuration, directory: directory)
+        for filename in [".vimrc", "startup.viem"] {
+            try await checkVimPaint(configuration: configuration, directory: directory, filename: filename)
+        }
     }
 
     func testBundledMakefileSyntaxOpensAndPaintsWithoutChangingSource() async throws {

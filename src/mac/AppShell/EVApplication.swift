@@ -143,7 +143,7 @@ final class EVApplicationDelegate: NSObject,
     EVApplicationCommandRouting
 {
     private var menuBuilder: EVMenuBuilder?
-    private var settingsWindowController: EVSettingsWindowController?
+    private(set) var settingsWindowController: EVSettingsWindowController?
     private lazy var themeStore = EVThemeStore(configuration: configuration)
     private weak var launchPlaceholderDocument: EVDocument?
     private let configuration: EVConfigurationStore
@@ -306,6 +306,12 @@ final class EVApplicationDelegate: NSObject,
     private func showSettings(_ sender: Any?, selectTheme: Bool) {
         if settingsWindowController == nil {
             settingsWindowController = EVSettingsWindowController(store: themeStore)
+            settingsWindowController?.openSettingsFile = { [weak self] url in
+                do { try self?.loadDocument(at: url).showAdditionalWindow() }
+                catch {
+                    if (error as? CocoaError)?.code != .userCancelled { NSApplication.shared.presentError(error) }
+                }
+            }
         }
         if selectTheme { settingsWindowController?.selectThemeCategory() }
         settingsWindowController?.showWindow(sender)
@@ -409,7 +415,7 @@ final class EVApplicationDelegate: NSObject,
                         return
                     }
                     do {
-                        let document = try loadLaunchDocument(at: url)
+                        let document = try loadDocument(at: url)
                         window = EVDocumentWindowController.openFileDiff(document, initialLine: initialLine, directory: workingDirectory).window
                         initialLine = nil
                     } catch {
@@ -464,7 +470,7 @@ final class EVApplicationDelegate: NSObject,
                 // Build the first surface from the requested document. A blank
                 // surface would be immediately discarded after doing its own
                 // layout, font resolution and native control initialization.
-                preparedFirstDocument = try loadLaunchDocument(at: first)
+                preparedFirstDocument = try loadDocument(at: first)
             } catch {
                 if let blockingToken { EVBlockingEditSessions.shared.fail(blockingToken) }
                 else { launchPlaceholderDocument = createUntitledDocument() }
@@ -491,7 +497,7 @@ final class EVApplicationDelegate: NSObject,
         }
         controller.argumentDocumentOpener = { [weak self] url, completion in
             guard let self else { completion(nil, CocoaError(.userCancelled)); return }
-            do { completion(try self.loadLaunchDocument(at: url), nil) }
+            do { completion(try self.loadDocument(at: url), nil) }
             catch { completion(nil, error) }
         }
         controller.openArgumentList(urls, splitCount: arguments.splitCount,
@@ -521,7 +527,7 @@ final class EVApplicationDelegate: NSObject,
 
     /// CLI launches also work directly from the executable, where an app
     /// bundle's NSDocumentController type registration may not be installed.
-    private func loadLaunchDocument(at url: URL) throws -> EVDocument {
+    private func loadDocument(at url: URL) throws -> EVDocument {
         let url = EVDocumentIdentity.canonicalURL(url)
         if let existing = EVDocumentIdentity.existingDocument(at: url) {
             recordRecentDocument(url)

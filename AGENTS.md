@@ -890,6 +890,9 @@ text, excludes editor furniture, and needs no network resources.
   centrally. Validate complete candidates, write atomically, preserve unknown
   keys (including nested ones), and leave invalid or unsupported files untouched
   with a diagnostic. Settings changes create no source edits or document undo.
+- Settings opens on General at first use and remembers the last selected
+  category across windows for the rest of the run. Never save it to disk.
+  Theme Settings always opens Theme.
 - `editing.markdownFormattedView` (on by default) is the last state set
   explicitly with the Preview toggle, in any view of any document. Documents
   opened later and new windows of a Markdown buffer use it; views that

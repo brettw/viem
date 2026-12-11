@@ -750,6 +750,7 @@ fn newly_recognized_files_open_as_code_without_changing_source_or_explicit_forma
         ("build.bat", "dosbatch"), ("build.BaT", "dosbatch"), ("build.CMD", "dosbatch"),
         ("profile.PS1", "ps1"), ("main.kt", "kotlin"), ("main.scss", "scss"),
         ("module.cmake.in", "cmake"), ("meson.build", "meson"), (".gitignore", "gitignore"),
+        ("startup.viem", "vim"), ("mappings.viem", "vim"),
     ] {
         for (format, automatic, expected_format) in [
             (Format::PlainText, true, Format::Code),

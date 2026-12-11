@@ -39,6 +39,7 @@ internal static class VimRuntimeTests
         await Paint(device, dispatcher, directory, missing, ".vimrc", "set number\r\nset expandtab\r\n\" editor settings\r\nlet g:example = 'value'\r\n", 3);
         if (!missing)
         {
+            await Paint(device, dispatcher, directory, missing, "startup.viem", "set number\r\n", 3);
             // This distribution keyword is generated from shared/debversions.vim.
             await Paint(device, dispatcher, directory, missing, "sources.list", "bookworm\n# vim: ft=debsources\n", 8);
         }

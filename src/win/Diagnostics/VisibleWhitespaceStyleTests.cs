@@ -50,7 +50,7 @@ internal static class VisibleWhitespaceStyleTests
             Check(inspector.DocumentPicker.SelectedIndex == 1, "whitespace routing starts with the ordinary Markdown inspector");
             await window.ShowSettings();
             var settings = window.SettingsInspector!;
-            settings.Categories.SelectedIndex = 2;
+            settings.Categories.SelectedIndex = (int)SettingsWindow.Category.Editing;
             await InputRoutingTests.Settle();
             var button = Children<Button>(settings.RootControl).Single(button => AutomationProperties.GetName(button) == "Edit visible whitespace style");
             new ButtonAutomationPeer(button).Invoke();

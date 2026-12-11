@@ -60,7 +60,7 @@ extension Notification.Name {
 @MainActor
 public final class EVThemeStore {
   public static let shared = EVThemeStore()
-  private let configuration: EVConfigurationStore
+  let configuration: EVConfigurationStore
   public var lastError: String? { configuration.lastError }
   private let center: NotificationCenter
   private var observer: NSObjectProtocol?

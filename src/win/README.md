@@ -179,8 +179,10 @@ The title-bar menu button sits immediately left of the window controls.
 It toggles the top menu bar and remembers its state. The editor, vertically
 stacked panes, status bars and command prompt follow `docs/mac_references`.
 Application windows, menus and dialogs use WinUI compact sizing for keyboard
-and mouse use. Settings has View, Theme and Editing sidebar categories, with a
-live Theme preview.
+and mouse use. Settings opens on General, where you can copy the path to
+`startup.viem` or open it for editing. Viem remembers the selected category
+until you quit. The other categories are View, Theme (with a live preview)
+and Editing.
 Document windows remember their last normal size and position, restore onto an
 available monitor, and cascade additional windows. Maximized, minimized and
 fullscreen bounds do not replace the saved normal frame.

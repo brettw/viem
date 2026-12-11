@@ -15,7 +15,7 @@ final class EVEditingPreferencesTests: XCTestCase {
     settings.showWindow(nil)
     let window = try XCTUnwrap(settings.window)
     let sidebar = try XCTUnwrap(descendants(window.contentView).first { $0 is NSTableView } as? NSTableView)
-    sidebar.selectRowIndexes(IndexSet(integer: 2), byExtendingSelection: false)
+    sidebar.selectRowIndexes(IndexSet(integer: EVSettingsWindowController.Category.editing.rawValue), byExtendingSelection: false)
     let insert = try XCTUnwrap(descendants(window.contentView).first { $0.accessibilityLabel() == "Allow selection in insert mode" } as? NSButton)
     let shift = try XCTUnwrap(descendants(window.contentView).first { $0.accessibilityLabel() == "Use shift-arrow keys to start selection" } as? NSButton)
     XCTAssertEqual(insert.state, .on)
@@ -48,7 +48,7 @@ final class EVEditingPreferencesTests: XCTestCase {
     settings.showWindow(nil)
     let window = try XCTUnwrap(settings.window)
     let sidebar = try XCTUnwrap(descendants(window.contentView).first { $0 is NSTableView } as? NSTableView)
-    sidebar.selectRowIndexes(IndexSet(integer: 2), byExtendingSelection: false)
+    sidebar.selectRowIndexes(IndexSet(integer: EVSettingsWindowController.Category.editing.rawValue), byExtendingSelection: false)
     let checkbox = try XCTUnwrap(descendants(window.contentView).first { $0.accessibilityLabel() == "Caret hover effect" } as? NSButton)
     XCTAssertEqual(checkbox.state, .on)
     checkbox.performClick(nil)
@@ -99,8 +99,8 @@ final class EVEditingPreferencesTests: XCTestCase {
     let window = try XCTUnwrap(settings.window)
     let sidebar = try XCTUnwrap(
       descendants(window.contentView).first { $0 is NSTableView } as? NSTableView)
-    XCTAssertEqual(sidebar.numberOfRows, 3)
-    sidebar.selectRowIndexes(IndexSet(integer: 2), byExtendingSelection: false)
+    XCTAssertEqual(sidebar.numberOfRows, 4)
+    sidebar.selectRowIndexes(IndexSet(integer: EVSettingsWindowController.Category.editing.rawValue), byExtendingSelection: false)
     let checkbox = try XCTUnwrap(
       descendants(window.contentView).first { $0.accessibilityLabel() == "Use smart quotes" }
         as? NSButton)
@@ -156,7 +156,7 @@ final class EVEditingPreferencesTests: XCTestCase {
     let window = try XCTUnwrap(settings.window)
     let sidebar = try XCTUnwrap(
       descendants(window.contentView).first { $0 is NSTableView } as? NSTableView)
-    sidebar.selectRowIndexes(IndexSet(integer: 2), byExtendingSelection: false)
+    sidebar.selectRowIndexes(IndexSet(integer: EVSettingsWindowController.Category.editing.rawValue), byExtendingSelection: false)
     let field = try XCTUnwrap(
       descendants(window.contentView).first { $0.accessibilityLabel() == "Text width (columns)" }
         as? NSTextField)

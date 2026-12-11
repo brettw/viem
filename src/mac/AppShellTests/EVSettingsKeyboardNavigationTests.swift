@@ -4,6 +4,32 @@ import XCTest
 
 @MainActor
 final class EVSettingsKeyboardNavigationTests: XCTestCase {
+  func testSettingsRemembersTheCategoryOnlyForThisRun() throws {
+    let configuration = configuration()
+    let app = EVApplicationDelegate(configuration: configuration)
+    defer { app.settingsWindowController?.close() }
+    app.showSettings(nil)
+    let sidebar = try XCTUnwrap(app.settingsWindowController?.window?.initialFirstResponder as? NSTableView)
+    XCTAssertEqual(sidebar.selectedRow, EVSettingsWindowController.Category.general.rawValue)
+    let config = configuration.directory.appendingPathComponent("config.json")
+    let before = try Data(contentsOf: config)
+    sidebar.selectRowIndexes(IndexSet(integer: EVSettingsWindowController.Category.editing.rawValue),
+      byExtendingSelection: false)
+    app.settingsWindowController?.close()
+    app.showSettings(nil)
+    let reopened = try XCTUnwrap(app.settingsWindowController?.window?.initialFirstResponder as? NSTableView)
+    XCTAssertEqual(reopened.selectedRow, EVSettingsWindowController.Category.editing.rawValue)
+    XCTAssertEqual(try Data(contentsOf: config), before)
+    app.showThemeSettings(nil)
+    XCTAssertEqual(reopened.selectedRow, EVSettingsWindowController.Category.theme.rawValue)
+    app.settingsWindowController?.close()
+    let next = EVApplicationDelegate(configuration: EVConfigurationStore(directory: configuration.directory))
+    defer { next.settingsWindowController?.close() }
+    next.showSettings(nil)
+    let fresh = try XCTUnwrap(next.settingsWindowController?.window?.initialFirstResponder as? NSTableView)
+    XCTAssertEqual(fresh.selectedRow, EVSettingsWindowController.Category.general.rawValue)
+  }
+
   func testEditingOffersEnabledMarkdownAutodetectionAndPersistsClick() throws {
     let configuration = configuration()
     let settings = settings(configuration)
@@ -11,7 +37,7 @@ final class EVSettingsKeyboardNavigationTests: XCTestCase {
     settings.showWindow(nil)
     let window = try XCTUnwrap(settings.window)
     let sidebar = try XCTUnwrap(descendants(window.contentView).compactMap { $0 as? NSTableView }.first)
-    sidebar.selectRowIndexes(IndexSet(integer: 2), byExtendingSelection: false)
+    sidebar.selectRowIndexes(IndexSet(integer: EVSettingsWindowController.Category.editing.rawValue), byExtendingSelection: false)
     let checkbox = try XCTUnwrap(descendants(window.contentView).compactMap { $0 as? NSButton }
       .first { $0.title == "Automatically format typed Markdown" })
     XCTAssertEqual(checkbox.state, .on)
@@ -95,8 +121,8 @@ final class EVSettingsKeyboardNavigationTests: XCTestCase {
     editor.selectAll(nil)
     editor.insertText("37", replacementRange: editor.selectedRange())
     let sidebar = try XCTUnwrap(descendants(window.contentView).compactMap { $0 as? NSTableView }.first)
-    XCTAssertEqual(sidebar.numberOfRows, 3)
-    sidebar.selectRowIndexes(IndexSet(integer: 2), byExtendingSelection: false)
+    XCTAssertEqual(sidebar.numberOfRows, 4)
+    sidebar.selectRowIndexes(IndexSet(integer: EVSettingsWindowController.Category.editing.rawValue), byExtendingSelection: false)
     XCTAssertEqual(configuration.viewMargins.top, 37)
     let width = try field("Text width (columns)", in: window)
     let autoselect = try XCTUnwrap(descendants(window.contentView).compactMap { $0 as? NSButton }

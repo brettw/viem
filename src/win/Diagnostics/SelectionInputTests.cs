@@ -218,7 +218,7 @@ internal static class SelectionInputTests
         }
         try
         {
-            settings.Categories.SelectedIndex = 2;
+            settings.Categories.SelectedIndex = (int)SettingsWindow.Category.Editing;
             settings.Activate();
             await SelfTestRunner.Until(() => settings.RootControl.IsLoaded);
             var insert = Checkboxes(settings.RootControl).Single(box => box.Content as string == "Allow selection in insert mode");

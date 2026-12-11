@@ -10,7 +10,7 @@ pub use profile::{
 };
 
 pub const DETECTION_BYTE_LIMIT: usize = 64 * 1024;
-pub const PROFILE_VERSION: u32 = 5;
+pub const PROFILE_VERSION: u32 = 6;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum LanguageSelection {
     Automatic,
@@ -394,6 +394,8 @@ mod tests {
             ".vimrc.local",
             "vimrc_example.vim",
             "settings.vim",
+            "startup.viem",
+            "mappings.viem",
             ".exrc",
             "_exrc",
             ".netrwhist",
@@ -404,7 +406,7 @@ mod tests {
             assert_eq!(result.language.as_deref(), Some("vim"), "{filename}");
             assert_eq!(result.reason, "bundled filename association", "{filename}");
         }
-        for filename in [".VIMRC", "settings.VIM", "/home/vimrc/notes", "exrc"] {
+        for filename in [".VIMRC", "settings.VIM", "startup.VIEM", "/home/.viem/notes", "/home/vimrc/notes", "exrc"] {
             assert_eq!(
                 detect(&source, filename, &LanguageSelection::Automatic, &[]).language,
                 None,

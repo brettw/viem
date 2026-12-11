@@ -186,7 +186,7 @@ final class EVIndentationPreferencesTests: XCTestCase {
     defer { settings.close() }
     let window = try XCTUnwrap(settings.window)
     let sidebar = try XCTUnwrap(descendants(window.contentView).first { $0 is NSTableView } as? NSTableView)
-    sidebar.selectRowIndexes(IndexSet(integer: 2), byExtendingSelection: false)
+    sidebar.selectRowIndexes(IndexSet(integer: EVSettingsWindowController.Category.editing.rawValue), byExtendingSelection: false)
     func field(_ label: String) throws -> NSTextField {
       try XCTUnwrap(descendants(window.contentView).first { $0.accessibilityLabel() == label } as? NSTextField)
     }

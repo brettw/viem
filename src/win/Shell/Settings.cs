@@ -8,6 +8,8 @@ namespace Viem.Windows.Shell;
 
 internal sealed partial class SettingsWindow : Window
 {
+    internal enum Category { General, View, Theme, Editing }
+
     private readonly Preferences preferences;
     private readonly Grid root = new();
     private readonly ListView categories = new() { SelectionMode = ListViewSelectionMode.Single, Margin = new(8, 0, 8, 0) };
@@ -17,6 +19,7 @@ internal sealed partial class SettingsWindow : Window
     private readonly SolidColorBrush sectionBorder = new();
     private readonly List<ScrollViewer> sections = [];
     private bool loading = true;
+    internal Action<string>? OpenSettingsFile { get; init; }
     internal Action? EditVisibleWhitespaceStyle { get; set; }
 
     internal SettingsWindow(Preferences preferences)
@@ -30,25 +33,29 @@ internal sealed partial class SettingsWindow : Window
         var body = new Grid(); body.RowDefinitions.Add(new() { Height = new(1, GridUnitType.Star) }); body.RowDefinitions.Add(new() { Height = GridLength.Auto });
         body.Children.Add(pages); body.Children.Add(error); Grid.SetRow(error, 1); error.Margin = new(24, 0, 24, 16);
         Grid.SetColumn(body, 1); root.Children.Add(body);
-        BuildView(Page("View", "\uE7F4", "Arrange your writing space."));
-        BuildTheme(Page("Theme", "\uE790"));
-        BuildEditing(Page("Editing", "\uE70F", "Configure typing, indentation, and whitespace."));
+        BuildGeneral(Page(Category.General, "\uE713", "Restart Viem to apply changes to the settings file."));
+        BuildView(Page(Category.View, "\uE7F4", "Arrange your writing space."));
+        BuildTheme(Page(Category.Theme, "\uE790"));
+        BuildEditing(Page(Category.Editing, "\uE70F", "Configure typing, indentation, and whitespace."));
         categories.SelectionChanged += (_, _) => {
-            if (categories.SelectedIndex == 1 && root.IsLoaded) OpenThemeSection();
+            if (categories.SelectedIndex < 0) return;
+            preferences.LastSettingsCategory = (Category)categories.SelectedIndex;
+            if (categories.SelectedIndex == (int)Category.Theme && root.IsLoaded) OpenThemeSection();
             for (int i = 0; i < sections.Count; i++) sections[i].Visibility = i == categories.SelectedIndex ? Visibility.Visible : Visibility.Collapsed;
         };
-        root.Loaded += (_, _) => { if (categories.SelectedIndex == 1) OpenThemeSection(); };
-        categories.SelectedIndex = 1;
+        root.Loaded += (_, _) => { if (categories.SelectedIndex == (int)Category.Theme) OpenThemeSection(); };
+        categories.SelectedIndex = (int)preferences.LastSettingsCategory;
         ApplyAppearance(); preferences.Changed += ApplyAppearance;
         Closed += (_, _) => preferences.Changed -= ApplyAppearance;
         WindowSizing.Resize(this, 800, 730);
         loading = false;
     }
     private void OpenThemeSection() => Commit(() => { preferences.RestoreMissingBundledThemes(); RefreshThemeControls(); });
-    internal void SelectThemeCategory() => categories.SelectedIndex = 1;
+    internal void SelectThemeCategory() => categories.SelectedIndex = (int)Category.Theme;
 
-    private StackPanel Page(string title, string glyph, string? description = null)
+    private StackPanel Page(Category category, string glyph, string? description = null)
     {
+        string title = category.ToString();
         var label = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
         label.Children.Add(new FontIcon { Glyph = glyph, FontSize = 16 }); label.Children.Add(new TextBlock { Text = title });
         categories.Items.Add(new ListViewItem { Content = label });
@@ -87,6 +94,22 @@ internal sealed partial class SettingsWindow : Window
     { var box = new ComboBox { Header = label, ItemsSource = items, SelectedIndex = selected, HorizontalAlignment = HorizontalAlignment.Stretch }; parent.Children.Add(box); box.SelectionChanged += (_, _) => Commit(() => set(box.SelectedIndex)); }
     private void Text(Panel parent, string label, string text, Action<string> set, bool multiline = false)
     { var box = new TextBox { Header = label, Text = text, AcceptsReturn = multiline, TextWrapping = multiline ? TextWrapping.Wrap : TextWrapping.NoWrap, MinHeight = multiline ? 100 : 0 }; parent.Children.Add(box); box.LostFocus += (_, _) => Commit(() => set(box.Text)); }
+    private void BuildGeneral(StackPanel page)
+    {
+        var row = new Grid { ColumnSpacing = 12 };
+        row.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        var path = new TextBox { Header = "Settings file", Text = preferences.StartupFilePath, IsReadOnly = true };
+        var edit = new Button { Content = "Edit", VerticalAlignment = VerticalAlignment.Bottom };
+        edit.Click += (_, _) => {
+            Close();
+            OpenSettingsFile?.Invoke(preferences.StartupFilePath);
+        };
+        row.Children.Add(path);
+        Grid.SetColumn(edit, 1);
+        row.Children.Add(edit);
+        page.Children.Add(row);
+    }
     private void BuildView(StackPanel page)
     {
         page.Children.Add(new TextBlock { Text = "Text margins", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });

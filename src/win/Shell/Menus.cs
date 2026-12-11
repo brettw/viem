@@ -357,7 +357,14 @@ internal sealed partial class EditorWindow
     internal Task ShowThemeSettings() => ShowSettings(selectTheme: true);
     private Task ShowSettings(bool selectTheme)
     {
-        if (settingsWindow == null) { settingsWindow = new SettingsWindow(preferences) { EditVisibleWhitespaceStyle = ShowVisibleWhitespaceStyle }; settingsWindow.Closed += (_, _) => settingsWindow = null; }
+        if (settingsWindow == null)
+        {
+            settingsWindow = new SettingsWindow(preferences) {
+                OpenSettingsFile = path => Safe(() => OpenPath(path, newWindow: true)),
+                EditVisibleWhitespaceStyle = ShowVisibleWhitespaceStyle
+            };
+            settingsWindow.Closed += (_, _) => settingsWindow = null;
+        }
         if (selectTheme) settingsWindow.SelectThemeCategory();
         settingsWindow.Activate(); return Task.CompletedTask;
     }

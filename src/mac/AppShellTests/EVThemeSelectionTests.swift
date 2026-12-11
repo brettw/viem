@@ -48,6 +48,7 @@ final class EVThemeSelectionTests: XCTestCase {
     let configuration = configuration()
     let store = EVThemeStore(configuration: configuration)
     let controller = EVSettingsWindowController(store: store)
+    controller.selectThemeCategory()
     defer { controller.close() }
     let root = try XCTUnwrap(controller.window?.contentView)
     let popup = try XCTUnwrap(descendants(root).compactMap { $0 as? NSPopUpButton }.first { $0.accessibilityLabel() == "Theme" })
@@ -79,6 +80,7 @@ final class EVThemeSelectionTests: XCTestCase {
       to: configuration.themesDirectory.appendingPathComponent("Default.json"))
     try configuration.selectTheme(named: "Default")
     let controller = EVSettingsWindowController(store: EVThemeStore(configuration: configuration))
+    controller.selectThemeCategory()
     defer { controller.close() }
     let popup = try XCTUnwrap(descendants(XCTUnwrap(controller.window?.contentView)).compactMap { $0 as? NSPopUpButton }.first { $0.accessibilityLabel() == "Theme" })
     let defaults = popup.itemArray.filter { $0.title == "Default" }
@@ -103,6 +105,7 @@ final class EVThemeSelectionTests: XCTestCase {
     let builder = EVMenuBuilder(owner: owner, themeStore: store)
     let menu = try XCTUnwrap(builder.buildMainMenu(for: .shared).item(withTitle: "Format")?.submenu?.item(withTitle: "Theme")?.submenu)
     let controller = EVSettingsWindowController(store: store)
+    controller.selectThemeCategory()
     defer { controller.close() }
     let popup = try XCTUnwrap(descendants(XCTUnwrap(controller.window?.contentView)).compactMap { $0 as? NSPopUpButton }.first { $0.accessibilityLabel() == "Theme" })
     XCTAssertEqual(menu.items.filter { $0.title == "Ocean" }.count, 2)
@@ -142,6 +145,7 @@ final class EVThemeSelectionTests: XCTestCase {
   func testReopeningSettingsRefreshesExternalCatalogueChanges() throws {
     let configuration = configuration()
     let controller = EVSettingsWindowController(store: EVThemeStore(configuration: configuration))
+    controller.selectThemeCategory()
     controller.showWindow(nil)
     controller.close()
     defer { controller.close() }
