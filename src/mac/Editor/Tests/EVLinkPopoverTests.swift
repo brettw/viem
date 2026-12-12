@@ -135,19 +135,14 @@ final class EVLinkPopoverTests: XCTestCase {
         _ = try XCTUnwrap(window.screen, "Native dropdown tracking requires WindowServer access; run the test host outside the execution sandbox")
         window.contentView?.layoutSubtreeIfNeeded()
         XCTAssertTrue(window.makeFirstResponder(combo))
-        let location = combo.convert(NSPoint(x: combo.bounds.maxX - 8, y: combo.bounds.midY), to: nil)
-        for (keyCode, characters) in keys.reversed() {
-            let key = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: location, modifierFlags: [], timestamp: 0,
-                windowNumber: window.windowNumber, context: nil, characters: characters,
-                charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode))
-            NSApplication.shared.postEvent(key, atStart: true)
+        let location = combo.convert(NSPoint(x: combo.bounds.midX, y: combo.bounds.midY), to: nil)
+        // Down Arrow in the field opens the native list, as it does for a user.
+        // Current AppKit does not open it for a synthesized click on its button.
+        for (keyCode, characters) in [(UInt16(125), "\u{f701}")] + keys {
+            window.sendEvent(try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: location, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode)))
         }
-        let up = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseUp, location: location, modifierFlags: [], timestamp: 0,
-            windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 0))
-        NSApplication.shared.postEvent(up, atStart: true)
-        let down = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: location, modifierFlags: [], timestamp: 0,
-            windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
-        combo.mouseDown(with: down)
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
     }
 

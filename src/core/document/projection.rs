@@ -3836,6 +3836,10 @@ impl FormattedDocument {
         &self.style_sheet
     }
 
+    pub(crate) fn style_sheet_arc(&self) -> &Arc<StyleSheet> {
+        &self.style_sheet
+    }
+
     pub(crate) fn layout_style_sheet(&self) -> &StyleSheet {
         self.layout_style_sheet_arc()
     }
@@ -3891,12 +3895,12 @@ impl FormattedDocument {
     pub(crate) fn install_configuration_styles(
         &mut self,
         revision: Revision,
-        style_sheet: StyleSheet,
+        style_sheet: impl Into<Arc<StyleSheet>>,
         document_style: DocumentStyleAssignment,
     ) {
         self.comment_context_cache = super::comment_context::prefix_cache(&self.comment_context_cache, usize::MAX);
         self.revision = revision;
-        self.style_sheet = Arc::new(style_sheet);
+        self.style_sheet = style_sheet.into();
         self.document_style = document_style;
     }
 

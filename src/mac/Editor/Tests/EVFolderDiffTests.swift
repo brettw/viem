@@ -216,18 +216,22 @@ final class EVFolderDiffTests: XCTestCase {
             application.helpMenu = previousHelp
         }
         let owner = EVApplicationDelegate()
-        let builder = EVMenuBuilder(owner: owner)
+        // The test process need not own the foreground, so model the window
+        // whose responder chain would receive the menu's actions.
+        var focused: EVDocumentWindowController?
+        let builder = EVMenuBuilder(owner: owner, diffTargetProvider: { _ in focused })
         let menu = try XCTUnwrap(builder.buildMainMenu(for: application).item(withTitle: "Diff")?.submenu)
         let file = menu.items[0], directory = menu.items[1]
 
         ordinary.window?.makeKeyAndOrderFront(nil)
+        focused = ordinary
         builder.menuNeedsUpdate(menu)
         XCTAssertEqual(file.title, "Diff a.txt")
         XCTAssertEqual(file.state, .off)
         XCTAssertEqual(directory.state, .off)
 
         let fileAction = try XCTUnwrap(file.action)
-        XCTAssertTrue(application.sendAction(fileAction, to: nil, from: file))
+        XCTAssertTrue(application.sendAction(fileAction, to: ordinary, from: file))
         let single = try XCTUnwrap(active.windowControllers.compactMap { $0 as? EVDocumentWindowController }
             .first { $0.isDiffWindow })
         windows.append(single)
@@ -239,17 +243,19 @@ final class EVFolderDiffTests: XCTestCase {
         wait(for: [presented], timeout: 20)
         XCTAssertEqual(single.diffMode?.files.map(\.url.lastPathComponent), ["a.txt"])
         single.window?.makeKeyAndOrderFront(nil)
+        focused = single
         builder.menuNeedsUpdate(menu)
         XCTAssertEqual(file.title, "Diff a.txt")
         XCTAssertEqual(file.state, .on)
         XCTAssertEqual(directory.state, .off)
-        XCTAssertTrue(application.sendAction(fileAction, to: nil, from: file))
+        XCTAssertTrue(application.sendAction(fileAction, to: single, from: file))
         XCTAssertFalse(single.diffMode?.isEnabled ?? false)
 
         let folder = root.appendingPathComponent("sub")
         let comparison = try XCTUnwrap(diff(folder, from: ordinary))
         let document = try XCTUnwrap(comparison.activeDocument)
         comparison.window?.makeKeyAndOrderFront(nil)
+        focused = comparison
         builder.menuNeedsUpdate(menu)
         XCTAssertEqual(comparison.diffMode?.files.count, 1)
         XCTAssertEqual(file.title, "Diff b.txt")
@@ -257,7 +263,7 @@ final class EVFolderDiffTests: XCTestCase {
         XCTAssertEqual(directory.title, EVDiffFolder.menuTitle(forDirectory: folder.path))
         XCTAssertEqual(directory.state, .on)
 
-        XCTAssertTrue(application.sendAction(try XCTUnwrap(directory.action), to: nil, from: directory))
+        XCTAssertTrue(application.sendAction(try XCTUnwrap(directory.action), to: comparison, from: directory))
         XCTAssertFalse(comparison.diffMode?.isEnabled ?? false)
         XCTAssertTrue(document.windowControllers.contains { controller in
             guard let controller = controller as? EVDocumentWindowController else { return false }

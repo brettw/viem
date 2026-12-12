@@ -1309,3 +1309,27 @@ fn native_linewise_rich_donor_replaces_character_selection_above_the_joined_line
     exact_history(&mut commands, &mut document, b"abcdef", expected);
 }
 
+
+#[test]
+fn external_markdown_pastes_formatted_under_every_packaged_theme() {
+    // A theme restyles the destination, so the pasted Markdown's appearance
+    // must be verified under that theme rather than the built-in sheet.
+    let mut themes = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/themes")).unwrap()
+        .map(|entry| entry.unwrap().path()).collect::<Vec<_>>();
+    themes.sort();
+    assert!(themes.len() >= 5, "{themes:?}");
+    for path in themes {
+        let theme: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let styles = serde_json::to_vec(&theme["styles"]["markdown"]).unwrap();
+        for (pasted, expected) in [("**bold**", "left **bold**right"), ("*a*\n\n**b**", "left *a*\n\n**b**right")] {
+            let mut document = Document::from_bytes(b"left right".to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
+            assert_eq!(document.initialize_style_defaults(&styles).unwrap(), Vec::<String>::new(), "{path:?}");
+            let mut commands = CommandInterpreter::new();
+            key(&mut commands, &mut document, Key::Char('i'));
+            assert!(commands.set_cursor(&document, 5));
+            paste(&mut commands, &mut document, &external(pasted));
+            assert_eq!(String::from_utf8_lossy(&document.source_bytes()), expected, "{path:?}");
+            exact_history(&mut commands, &mut document, b"left right", expected.as_bytes());
+        }
+    }
+}

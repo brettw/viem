@@ -160,3 +160,24 @@ fn selection_option_abi_validates_utf8_values_and_output_regions() {
     );
     assert_eq!(viem_core_destroy(core), ViemStatus::Ok);
 }
+
+#[test]
+fn ex_option_names_have_distinct_ids() {
+    // Frontends dispatch option effects by name alone, so two names sharing an
+    // ID make one option's listing or change look like the other's.
+    let mut seen = std::collections::BTreeMap::new();
+    for line in include_str!("../../include/viem_core.h").lines() {
+        let Some(rest) = line.trim_end().strip_prefix("#define VIEM_EX_OPTION_") else { continue };
+        let Some((name, value)) = rest.split_once(' ') else { continue };
+        if name.starts_with("VALUE_") {
+            continue;
+        }
+        let value: u32 = value.trim_end_matches('u').parse().unwrap();
+        if let Some(previous) = seen.insert(value, name) {
+            panic!("VIEM_EX_OPTION_{previous} and VIEM_EX_OPTION_{name} share ID {value}");
+        }
+    }
+    assert!(seen.len() >= 25, "{seen:?}");
+    assert_eq!(seen[&VIEM_EX_OPTION_SHIFTSELECT], "SHIFTSELECT");
+    assert_eq!(seen[&VIEM_EX_OPTION_NUMBER], "NUMBER");
+}

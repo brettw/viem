@@ -19,6 +19,7 @@ public final class EVMenuBuilder: NSObject, NSMenuDelegate {
     private let styleMenuProvider: @MainActor () -> (any EVStyleMenuProviding)?
     private var headingMenu: NSMenu?
     private let documentModeProvider: @MainActor () -> (any EVDocumentModeMenuProviding)?
+    private let diffTargetProvider: @MainActor (NSMenuItem?) -> EVDocumentWindowController?
     private var fileMenu: NSMenu?
     private var formatMenu: NSMenu?
     private var insertTableMenu: NSMenu?
@@ -41,7 +42,8 @@ public final class EVMenuBuilder: NSObject, NSMenuDelegate {
         },
         styleMenuProvider: (@MainActor () -> (any EVStyleMenuProviding)?)? = nil,
         themeStore: EVThemeStore? = nil,
-        documentModeProvider: (@MainActor () -> (any EVDocumentModeMenuProviding)?)? = nil
+        documentModeProvider: (@MainActor () -> (any EVDocumentModeMenuProviding)?)? = nil,
+        diffTargetProvider: (@MainActor (NSMenuItem?) -> EVDocumentWindowController?)? = nil
     ) {
         self.owner = owner
         self.themeActions = EVThemeActions(store: themeStore ?? .shared)
@@ -55,6 +57,11 @@ public final class EVMenuBuilder: NSObject, NSMenuDelegate {
             return windows.compactMap {
                 ($0.windowController as? EVDocumentWindowController)?.editorSurface as? any EVDocumentModeMenuProviding
             }.first
+        }
+        // The window that would receive the Diff menu's responder actions.
+        self.diffTargetProvider = diffTargetProvider ?? { item in
+            NSApplication.shared.target(forAction: #selector(EVDocumentWindowController.diffCurrentFile(_:)),
+                                        to: nil, from: item) as? EVDocumentWindowController
         }
         super.init()
     }
@@ -105,8 +112,7 @@ public final class EVMenuBuilder: NSObject, NSMenuDelegate {
             return
         }
         if menu === diffMenu {
-            let target = NSApplication.shared.target(forAction: #selector(EVDocumentWindowController.diffCurrentFile(_:)),
-                                                     to: nil, from: diffFileItem) as? EVDocumentWindowController
+            let target = diffTargetProvider(diffFileItem)
             let document = target?.activeDocument
             let name = document.map { $0.fileURL?.lastPathComponent ?? "Untitled" } ?? "File"
             let folder = target?.comparedDirectory

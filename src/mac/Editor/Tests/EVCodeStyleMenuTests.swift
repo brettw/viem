@@ -46,6 +46,12 @@ final class EVCodeStyleMenuTests: XCTestCase {
                 viem_code_replace_style_json(raw.bindMemory(to: UInt8.self).baseAddress, UInt64(raw.count))
             }
         }
+        // Start from the built-in sheet: an installed theme may define
+        // Keyword.directive, which would no longer be generated ancestry.
+        let builtIn = Data(#"{"version":3}"#.utf8)
+        XCTAssertEqual(builtIn.withUnsafeBytes { raw in
+            viem_code_replace_style_json(raw.bindMemory(to: UInt8.self).baseAddress, UInt64(raw.count))
+        }, UInt32(VIEM_STATUS_OK))
         try EVCoreStyleBridge.materializeCodeStyle(name: "Keyword.directive.define")
         let snapshot = try EVCoreStyleBridge.copyStyleSheet(core: nil)
         let leaf = try XCTUnwrap(snapshot.definitions.first { $0.name == "Keyword.directive.define" })

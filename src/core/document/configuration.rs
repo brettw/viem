@@ -99,6 +99,19 @@ impl Document {
         Ok(diagnostics)
     }
 
+    /// Style a pristine scratch document with `source`'s prose stylesheet, so
+    /// content parsed here resolves exactly as it would there. The sheet is
+    /// shared, not reparsed from the application defaults.
+    pub(super) fn share_prose_styles(&mut self, source: &Document) {
+        let mut state = self.state().clone();
+        let assignment = state.projection.document_style().clone();
+        state.projection.install_configuration_styles(
+            state.revision, source.projection().style_sheet_arc().clone(), assignment);
+        let state = Arc::new(state);
+        self.history.initialize_projection(lineage::HistoryState::recording(&state));
+        self.lineages = lineage::Lineages::single(lineage::LiveLineage::new(state));
+    }
+
     /// Replace application defaults in an edited document. Source declarations,
     /// exact positions, the source revision and all history records are kept.
     /// Replacing the installed defaults with identical bytes changes nothing.

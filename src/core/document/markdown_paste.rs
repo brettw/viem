@@ -130,7 +130,7 @@ impl Document {
         }
         if partial {
             let source = paste.source(&paste.units);
-            let (fragment, text) = markdown_fragment(source)?;
+            let (fragment, text) = markdown_fragment(self, source)?;
             if text == source {
                 return Ok(None);
             }
@@ -266,7 +266,7 @@ impl Document {
         at: usize,
         source: &str,
     ) -> Result<Option<(PreparedModelTransaction, usize)>, ModelTransactionError> {
-        let (fragment, text) = markdown_fragment(source)?;
+        let (fragment, text) = markdown_fragment(self, source)?;
         let prepared = if text == source {
             let payload = FormattedTextPayload::new(&self.hard_line_snapshot(), &text, Vec::new())
                 .map_err(|_| DocumentError::FormattedPayloadCannotReproject)?;
@@ -665,17 +665,20 @@ fn list_marker(line: &str) -> Option<(bool, char)> {
     (rest.is_empty() || rest.starts_with([' ', '\t'])).then_some((ordered, delimiter))
 }
 
-/// A rich fragment of one pasted paragraph, for inline insertion. A
-/// paragraph's edge spaces and tabs are not Markdown, but pasted inline they
-/// separate the text from its neighbors, so they stay visible.
-fn markdown_fragment(source: &str) -> Result<(crate::document::ClipboardFragment, String), DocumentError> {
+/// A rich fragment of one pasted paragraph, for inline insertion, parsed
+/// alone under `destination`'s stylesheet so that verifying the paste compares
+/// appearances under one theme. A paragraph's edge spaces and tabs are not
+/// Markdown, but pasted inline they separate the text from its neighbors, so
+/// they stay visible.
+fn markdown_fragment(destination: &Document, source: &str) -> Result<(crate::document::ClipboardFragment, String), DocumentError> {
     let body = source.trim_matches([' ', '\t']);
     let start = source.len() - source.trim_start_matches([' ', '\t']).len();
     let protect = |edge: &str| edge.chars().map(|ch| if ch == '\t' { "&#9;" } else { "&#32;" }).collect::<String>();
     let source = if body.is_empty() { source.to_owned() } else {
         format!("{}{body}{}", protect(&source[..start]), protect(&source[start + body.len()..]))
     };
-    let document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)?;
+    let mut document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)?;
+    document.share_prose_styles(destination);
     let length = document.projection().text_tree().byte_len();
     let text = document.projection().text_tree().slice(0..length).map_err(DocumentError::FormattedTextStorage)?;
     Ok((document.clipboard_fragment(0..length)?, text))

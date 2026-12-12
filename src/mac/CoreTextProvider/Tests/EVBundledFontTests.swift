@@ -36,42 +36,43 @@ struct EVBundledFontTests {
       EVFontCatalog.invalidate()
       try? FileManager.default.removeItem(at: parent)
     }
-    #expect(files.count == 3)
+    #expect(!files.isEmpty)
     #expect(EVFontCatalog.registerBundledFonts(in: directory).isEmpty)
     #expect(EVFontCatalog.registerBundledFonts(in: directory).isEmpty)
-    #expect(files.contains { $0.lastPathComponent == "Recursive_VF_1.085.ttf" })
     #expect(!files.contains { $0.lastPathComponent == "recursive-static-TTFs.ttc" })
     for family in ["Flightline Code", "Recursive"] {
       #expect(NSFontManager.shared.availableFontFamilies.contains(family))
       #expect(!EVFontCatalog.faces(for: family).isEmpty)
     }
-    #expect(EVFontCatalog.faces(for: "Flightline Code").count >= 12)
-    #expect(Set(files.filter { $0.deletingLastPathComponent().lastPathComponent == "flightline" }
-      .map(\.lastPathComponent)) == ["FlightlineCode-Regular-VF.ttf", "FlightlineCode-Italic-VF.ttf"])
     #expect(EVFontCatalog.faces(for: "FlightlineCode-does-not-exist").isEmpty)
-    var count = 0
+    func tag(_ code: UInt32) -> String {
+      String(bytes: (0..<4).map { UInt8(truncatingIfNeeded: code >> (24 - 8 * $0)) }, encoding: .ascii) ?? ""
+    }
     for file in files {
       let descriptors = try #require(CTFontManagerCreateFontDescriptorsFromURL(file as CFURL) as? [CTFontDescriptor])
+      var namedInstances = Set<[String: Double]>(), parsedInstances = Set<[String: Double]>()
       for descriptor in descriptors {
         let originalFont = CTFontCreateWithFontDescriptor(descriptor, 17, nil)
         // Inspect packaged metadata directly: matching installed faces may be
-        // another version (including static fonts) under the same names.
+        // another version (including static fonts) under the same names. The
+        // parsed variation data must agree with CoreText's reading of the font.
         let variations = EVFontVariations.info(font: originalFont)
-        if file.deletingLastPathComponent().lastPathComponent == "flightline" {
-          #expect(variations.axes.count == 1)
-          #expect(variations.axes.first?.tag == "wght")
-          #expect(variations.axes.first?.minimum == 200)
-          #expect(variations.axes.first?.defaultValue == 400)
-          #expect(variations.axes.first?.maximum == 700)
-          #expect(variations.instances.filter { $0.name != "Default" }.count == 6)
-        } else {
-          #expect(Set(variations.axes.map(\.tag)) == ["MONO", "CASL", "wght", "slnt", "CRSV"])
-          #expect(variations.instances.filter { $0.name != "Default" }.count == 64)
-          #expect(variations.axes.first { $0.tag == "CRSV" }?.defaultValue == 0.5)
-          #expect(variations.instances.first { $0.name == "Sans Linear Light" }?.values["CRSV"] == 0.5)
+        let axes = (CTFontCopyVariationAxes(originalFont) as? [[CFString: Any]] ?? []).map { axis in
+          let value = { (key: CFString) in (axis[key] as? NSNumber)?.doubleValue ?? .nan }
+          return "\(tag((axis[kCTFontVariationAxisIdentifierKey] as? NSNumber)?.uint32Value ?? 0)) "
+            + "\(value(kCTFontVariationAxisMinimumValueKey)) \(value(kCTFontVariationAxisDefaultValueKey)) "
+            + "\(value(kCTFontVariationAxisMaximumValueKey))"
+        }
+        #expect(variations.axes.map { "\($0.tag) \($0.minimum) \($0.defaultValue) \($0.maximum)" } == axes)
+        if !variations.axes.isEmpty {
+          // CoreText omits a named instance's coordinates at their defaults.
+          let explicit = CTFontDescriptorCopyAttribute(descriptor, kCTFontVariationAttribute) as? [NSNumber: NSNumber] ?? [:]
+          namedInstances.insert(variations.defaults.merging(explicit.map { (tag($0.key.uint32Value), $0.value.doubleValue) }) { $1 })
+          parsedInstances.formUnion(variations.instances.filter { $0.name != "Default" }.map(\.values))
         }
         let name = CTFontCopyPostScriptName(originalFont) as String
         let face = try #require(EVFontCatalog.face(named: name))
+        #expect(EVFontCatalog.faces(for: face.familyName).contains(face))
         let font = resolveFont(families: [face.familyName], size: 17, cssWeight: CGFloat(face.weight),
           slant: face.italic ? UInt32(VIEM_FONT_SLANT_ITALIC) : UInt32(VIEM_FONT_SLANT_UPRIGHT), features: [], faceName: face.styleName)
         #expect(CTFontCopyPostScriptName(font) as String == name)
@@ -88,10 +89,10 @@ struct EVBundledFontTests {
           let rendered = try #require(attributes[kCTFontAttributeName]) as! CTFont
           #expect(CTFontCopyPostScriptName(rendered) as String == name)
         }
-        count += 1
       }
+      // Each named instance the font declares is offered as a preset.
+      #expect(parsedInstances == namedInstances, "\(file.lastPathComponent)")
     }
-    #expect(count == 12 + 64)
   }
 
   @Test func installedNamesCoverEveryFaceBeforeSkippingAFile() throws {

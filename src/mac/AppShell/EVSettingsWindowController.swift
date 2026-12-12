@@ -411,7 +411,11 @@ final class EVSettingsWindowController: NSWindowController, NSTableViewDataSourc
     // below the scroll view's visible area. AppKit handles Tab/Backtab, commits
     // the field editor, and skips controls according to keyboard preferences.
     func controls(in view: NSView) -> [NSView] {
-      if let field = view as? NSTextField { return field.isSelectable ? [field] : [] }
+      // Fields, editable or read-only, are key views; labels are not, even
+      // wrapping labels, which AppKit makes selectable.
+      if let field = view as? NSTextField {
+        return field.isSelectable && (field.isEditable || field.isBezeled) ? [field] : []
+      }
       if view is NSControl { return [view] }
       if let scroll = view as? NSScrollView {
         return scroll.documentView.map { controls(in: $0) } ?? []

@@ -81,6 +81,22 @@ final class EVNativeSelectionTests: XCTestCase {
         XCTAssertEqual(surface.viewPresentation.cursor_utf8_offset, 0)
     }
 
+    func testListingOptionsLeavesSharedSelectionPreferencesUnchanged() throws {
+        // `:set all` lists shiftselect before nonumber; the number entry must
+        // not read as a shiftselect change that spreads to every document.
+        let config = configuration()
+        let (first, surface, session, window) = try fixture(configuration: config)
+        let (second, _, _, secondWindow) = try fixture(configuration: config)
+        defer { window.close(); secondWindow.close() }
+        surface.performInput {
+            _ = try session.executeCommandLine("set nonumber")
+            _ = try session.executeCommandLine("set all")
+        }
+        for backend in [first, second] {
+            XCTAssertEqual(try EVSelectionPreferences.read(UInt32(VIEM_EX_OPTION_SHIFTSELECT), from: backend), "1")
+        }
+    }
+
     func testChangingSelectionDefaultsPreservesOtherLiveOverrides() throws {
         let config = configuration()
         try FileManager.default.createDirectory(at: config.directory, withIntermediateDirectories: true)
