@@ -38,7 +38,7 @@
             "font_axes" : {
               "wght" : 300
             },
-            "font_face" : "Normal",
+            "font_face" : "Light",
             "font_families" : [
               "Flightline Code"
             ],
@@ -211,9 +211,9 @@
       ],
       "character_styles" : [
         {
-          "based_on" : null,
-          "id" : "syntax:Comment",
-          "name" : "Comment",
+          "based_on" : "syntax:Keyword",
+          "id" : "implicit:Keyword.directive",
+          "name" : "Keyword.directive",
           "properties" : {
             "background" : null,
             "bold" : null,
@@ -221,6 +221,39 @@
             "font_axes" : null,
             "font_face" : null,
             "font_families" : null,
+            "foreground" : {
+              "alpha" : 1,
+              "blue" : 0,
+              "green" : 0.62963849306106567,
+              "red" : 0
+            },
+            "language" : null,
+            "letter_spacing" : null,
+            "open_type_features" : null,
+            "size" : null,
+            "slant" : null,
+            "strikethrough" : null,
+            "subscript" : null,
+            "superscript" : null,
+            "underline" : null,
+            "weight" : null
+          }
+        },
+        {
+          "based_on" : null,
+          "id" : "syntax:Comment",
+          "name" : "Comment",
+          "properties" : {
+            "background" : null,
+            "bold" : null,
+            "direction" : null,
+            "font_axes" : {
+              "wght" : 300
+            },
+            "font_face" : "Light Italic",
+            "font_families" : [
+              "Flightline Code"
+            ],
             "foreground" : {
               "alpha" : 1,
               "blue" : 0.27807122468948364,
@@ -231,12 +264,12 @@
             "letter_spacing" : null,
             "open_type_features" : null,
             "size" : null,
-            "slant" : "Italic",
+            "slant" : null,
             "strikethrough" : null,
             "subscript" : null,
             "superscript" : null,
             "underline" : null,
-            "weight" : null
+            "weight" : 300
           }
         },
         {
@@ -992,6 +1025,57 @@
           "role" : "Paragraph"
         },
         {
+          "based_on" : "Block quote",
+          "block" : {
+            "alignment" : null,
+            "background" : null,
+            "base_direction" : null,
+            "border_bottom_color" : null,
+            "border_bottom_width" : null,
+            "border_left_color" : null,
+            "border_left_width" : null,
+            "border_right_color" : null,
+            "border_right_width" : null,
+            "border_top_color" : null,
+            "border_top_width" : null,
+            "first_line_indent" : null,
+            "leading_indent" : null,
+            "line_spacing" : null,
+            "margin_bottom" : null,
+            "margin_left" : null,
+            "margin_right" : null,
+            "margin_top" : null,
+            "padding_bottom" : null,
+            "padding_left" : null,
+            "padding_right" : null,
+            "padding_top" : null,
+            "trailing_indent" : null
+          },
+          "character" : {
+            "background" : null,
+            "bold" : null,
+            "direction" : null,
+            "font_axes" : null,
+            "font_face" : null,
+            "font_families" : null,
+            "foreground" : null,
+            "language" : null,
+            "letter_spacing" : null,
+            "open_type_features" : null,
+            "size" : null,
+            "slant" : null,
+            "strikethrough" : null,
+            "subscript" : null,
+            "superscript" : null,
+            "underline" : null,
+            "weight" : null
+          },
+          "id" : "Caution",
+          "name" : "Caution",
+          "next_paragraph_style" : null,
+          "role" : "Quote"
+        },
+        {
           "based_on" : "Paragraph",
           "block" : {
             "alignment" : null,
@@ -1088,7 +1172,7 @@
           },
           "character" : {
             "background" : null,
-            "bold" : false,
+            "bold" : null,
             "direction" : null,
             "font_axes" : {
               "wght" : 700
@@ -1144,11 +1228,15 @@
           },
           "character" : {
             "background" : null,
-            "bold" : true,
+            "bold" : null,
             "direction" : null,
-            "font_axes" : null,
-            "font_face" : null,
-            "font_families" : null,
+            "font_axes" : {
+              "wght" : 700
+            },
+            "font_face" : "Bold",
+            "font_families" : [
+              "Flightline Code"
+            ],
             "foreground" : null,
             "language" : null,
             "letter_spacing" : null,
@@ -1160,7 +1248,7 @@
             "subscript" : null,
             "superscript" : null,
             "underline" : null,
-            "weight" : null
+            "weight" : 700
           },
           "id" : "Heading2",
           "name" : "Heading 2",
@@ -1196,11 +1284,15 @@
           },
           "character" : {
             "background" : null,
-            "bold" : true,
+            "bold" : null,
             "direction" : null,
-            "font_axes" : null,
-            "font_face" : null,
-            "font_families" : null,
+            "font_axes" : {
+              "wght" : 700
+            },
+            "font_face" : "Bold",
+            "font_families" : [
+              "Flightline Code"
+            ],
             "foreground" : null,
             "language" : null,
             "letter_spacing" : null,
@@ -1212,7 +1304,7 @@
             "subscript" : null,
             "superscript" : null,
             "underline" : null,
-            "weight" : null
+            "weight" : 700
           },
           "id" : "Heading3",
           "name" : "Heading 3",
@@ -1248,15 +1340,21 @@
           },
           "character" : {
             "background" : null,
-            "bold" : true,
+            "bold" : null,
             "direction" : null,
-            "font_axes" : null,
-            "font_face" : null,
-            "font_families" : null,
+            "font_axes" : {
+              "wght" : 700
+            },
+            "font_face" : "Bold",
+            "font_families" : [
+              "Flightline Code"
+            ],
             "foreground" : null,
             "language" : null,
             "letter_spacing" : null,
-            "open_type_features" : null,
+            "open_type_features" : {
+
+            },
             "script_position" : null,
             "size" : 18,
             "slant" : null,
@@ -1264,7 +1362,7 @@
             "subscript" : null,
             "superscript" : null,
             "underline" : null,
-            "weight" : null
+            "weight" : 700
           },
           "id" : "Heading4",
           "name" : "Heading 4",
@@ -1302,9 +1400,13 @@
             "background" : null,
             "bold" : null,
             "direction" : null,
-            "font_axes" : null,
-            "font_face" : null,
-            "font_families" : null,
+            "font_axes" : {
+              "wght" : 700
+            },
+            "font_face" : "Bold",
+            "font_families" : [
+              "Flightline Code"
+            ],
             "foreground" : null,
             "language" : null,
             "letter_spacing" : null,
@@ -1354,9 +1456,13 @@
             "background" : null,
             "bold" : null,
             "direction" : null,
-            "font_axes" : null,
-            "font_face" : null,
-            "font_families" : null,
+            "font_axes" : {
+              "wght" : 700
+            },
+            "font_face" : "Bold",
+            "font_families" : [
+              "Flightline Code"
+            ],
             "foreground" : null,
             "language" : null,
             "letter_spacing" : null,
@@ -1427,6 +1533,57 @@
           "role" : "Paragraph"
         },
         {
+          "based_on" : "Block quote",
+          "block" : {
+            "alignment" : null,
+            "background" : null,
+            "base_direction" : null,
+            "border_bottom_color" : null,
+            "border_bottom_width" : null,
+            "border_left_color" : null,
+            "border_left_width" : null,
+            "border_right_color" : null,
+            "border_right_width" : null,
+            "border_top_color" : null,
+            "border_top_width" : null,
+            "first_line_indent" : null,
+            "leading_indent" : null,
+            "line_spacing" : null,
+            "margin_bottom" : null,
+            "margin_left" : null,
+            "margin_right" : null,
+            "margin_top" : null,
+            "padding_bottom" : null,
+            "padding_left" : null,
+            "padding_right" : null,
+            "padding_top" : null,
+            "trailing_indent" : null
+          },
+          "character" : {
+            "background" : null,
+            "bold" : null,
+            "direction" : null,
+            "font_axes" : null,
+            "font_face" : null,
+            "font_families" : null,
+            "foreground" : null,
+            "language" : null,
+            "letter_spacing" : null,
+            "open_type_features" : null,
+            "size" : null,
+            "slant" : null,
+            "strikethrough" : null,
+            "subscript" : null,
+            "superscript" : null,
+            "underline" : null,
+            "weight" : null
+          },
+          "id" : "Important",
+          "name" : "Important",
+          "next_paragraph_style" : null,
+          "role" : "Quote"
+        },
+        {
           "based_on" : "Paragraph",
           "block" : {
             "alignment" : null,
@@ -1477,6 +1634,57 @@
           "name" : "List item",
           "next_paragraph_style" : null,
           "role" : "ListItem"
+        },
+        {
+          "based_on" : "Block quote",
+          "block" : {
+            "alignment" : null,
+            "background" : null,
+            "base_direction" : null,
+            "border_bottom_color" : null,
+            "border_bottom_width" : null,
+            "border_left_color" : null,
+            "border_left_width" : null,
+            "border_right_color" : null,
+            "border_right_width" : null,
+            "border_top_color" : null,
+            "border_top_width" : null,
+            "first_line_indent" : null,
+            "leading_indent" : null,
+            "line_spacing" : null,
+            "margin_bottom" : null,
+            "margin_left" : null,
+            "margin_right" : null,
+            "margin_top" : null,
+            "padding_bottom" : null,
+            "padding_left" : null,
+            "padding_right" : null,
+            "padding_top" : null,
+            "trailing_indent" : null
+          },
+          "character" : {
+            "background" : null,
+            "bold" : null,
+            "direction" : null,
+            "font_axes" : null,
+            "font_face" : null,
+            "font_families" : null,
+            "foreground" : null,
+            "language" : null,
+            "letter_spacing" : null,
+            "open_type_features" : null,
+            "size" : null,
+            "slant" : null,
+            "strikethrough" : null,
+            "subscript" : null,
+            "superscript" : null,
+            "underline" : null,
+            "weight" : null
+          },
+          "id" : "Note",
+          "name" : "Note",
+          "next_paragraph_style" : null,
+          "role" : "Quote"
         },
         {
           "based_on" : "Paragraph",
@@ -1774,7 +1982,7 @@
             "font_axes" : {
               "wght" : 300
             },
-            "font_face" : "ExtraLight",
+            "font_face" : "Light",
             "font_families" : [
               "Flightline Code"
             ],
@@ -2122,6 +2330,108 @@
           "name" : "Table header",
           "next_paragraph_style" : null,
           "role" : "Paragraph"
+        },
+        {
+          "based_on" : "Block quote",
+          "block" : {
+            "alignment" : null,
+            "background" : null,
+            "base_direction" : null,
+            "border_bottom_color" : null,
+            "border_bottom_width" : null,
+            "border_left_color" : null,
+            "border_left_width" : null,
+            "border_right_color" : null,
+            "border_right_width" : null,
+            "border_top_color" : null,
+            "border_top_width" : null,
+            "first_line_indent" : null,
+            "leading_indent" : null,
+            "line_spacing" : null,
+            "margin_bottom" : null,
+            "margin_left" : null,
+            "margin_right" : null,
+            "margin_top" : null,
+            "padding_bottom" : null,
+            "padding_left" : null,
+            "padding_right" : null,
+            "padding_top" : null,
+            "trailing_indent" : null
+          },
+          "character" : {
+            "background" : null,
+            "bold" : null,
+            "direction" : null,
+            "font_axes" : null,
+            "font_face" : null,
+            "font_families" : null,
+            "foreground" : null,
+            "language" : null,
+            "letter_spacing" : null,
+            "open_type_features" : null,
+            "size" : null,
+            "slant" : null,
+            "strikethrough" : null,
+            "subscript" : null,
+            "superscript" : null,
+            "underline" : null,
+            "weight" : null
+          },
+          "id" : "Tip",
+          "name" : "Tip",
+          "next_paragraph_style" : null,
+          "role" : "Quote"
+        },
+        {
+          "based_on" : "Block quote",
+          "block" : {
+            "alignment" : null,
+            "background" : null,
+            "base_direction" : null,
+            "border_bottom_color" : null,
+            "border_bottom_width" : null,
+            "border_left_color" : null,
+            "border_left_width" : null,
+            "border_right_color" : null,
+            "border_right_width" : null,
+            "border_top_color" : null,
+            "border_top_width" : null,
+            "first_line_indent" : null,
+            "leading_indent" : null,
+            "line_spacing" : null,
+            "margin_bottom" : null,
+            "margin_left" : null,
+            "margin_right" : null,
+            "margin_top" : null,
+            "padding_bottom" : null,
+            "padding_left" : null,
+            "padding_right" : null,
+            "padding_top" : null,
+            "trailing_indent" : null
+          },
+          "character" : {
+            "background" : null,
+            "bold" : null,
+            "direction" : null,
+            "font_axes" : null,
+            "font_face" : null,
+            "font_families" : null,
+            "foreground" : null,
+            "language" : null,
+            "letter_spacing" : null,
+            "open_type_features" : null,
+            "size" : null,
+            "slant" : null,
+            "strikethrough" : null,
+            "subscript" : null,
+            "superscript" : null,
+            "underline" : null,
+            "weight" : null
+          },
+          "id" : "Warning",
+          "name" : "Warning",
+          "next_paragraph_style" : null,
+          "role" : "Quote"
         }
       ],
       "character_styles" : [
@@ -2200,15 +2510,11 @@
             "bold" : null,
             "direction" : null,
             "font_axes" : {
-              "CASL" : 1,
-              "CRSV" : 1,
-              "MONO" : 0,
-              "slnt" : -5,
-              "wght" : 350
+              "wght" : 300
             },
-            "font_face" : "Mono Casual Light",
+            "font_face" : "Light Italic",
             "font_families" : [
-              "Recursive"
+              "Flightline Code"
             ],
             "foreground" : {
               "alpha" : 1,
@@ -2225,7 +2531,7 @@
             "subscript" : null,
             "superscript" : null,
             "underline" : null,
-            "weight" : 350
+            "weight" : 300
           }
         },
         {
@@ -2280,30 +2586,6 @@
             "size" : null,
             "slant" : null,
             "strikethrough" : null,
-            "subscript" : null,
-            "superscript" : null,
-            "underline" : null,
-            "weight" : null
-          }
-        },
-        {
-          "based_on" : null,
-          "id" : "Strikethrough",
-          "name" : "Strikethrough",
-          "properties" : {
-            "background" : null,
-            "bold" : null,
-            "direction" : null,
-            "font_axes" : null,
-            "font_face" : null,
-            "font_families" : null,
-            "foreground" : null,
-            "language" : null,
-            "letter_spacing" : null,
-            "open_type_features" : null,
-            "size" : null,
-            "slant" : null,
-            "strikethrough" : true,
             "subscript" : null,
             "superscript" : null,
             "underline" : null,
@@ -3462,10 +3744,11 @@
         },
         {
           "based_on" : null,
+          "based_on_variant" : "code",
           "block" : {
-            "alignment" : "Start",
+            "alignment" : null,
             "background" : null,
-            "base_direction" : "Natural",
+            "base_direction" : null,
             "border_bottom_color" : null,
             "border_bottom_width" : null,
             "border_left_color" : null,
@@ -3474,15 +3757,13 @@
             "border_right_width" : null,
             "border_top_color" : null,
             "border_top_width" : null,
-            "first_line_indent" : 0,
+            "first_line_indent" : null,
             "leading_indent" : 0,
-            "line_spacing" : {
-              "Multiplier" : 1.1000000238418579
-            },
+            "line_spacing" : null,
             "margin_bottom" : 0,
             "margin_left" : null,
             "margin_right" : null,
-            "margin_top" : 0,
+            "margin_top" : null,
             "padding_bottom" : null,
             "padding_left" : null,
             "padding_right" : null,
@@ -3492,28 +3773,22 @@
           "character" : {
             "background" : null,
             "bold" : null,
-            "direction" : "Natural",
-            "font_axes" : {
-              "wght" : 300
-            },
-            "font_face" : "ExtraLight",
-            "font_families" : [
-              "Flightline Code"
-            ],
+            "direction" : null,
+            "font_axes" : null,
+            "font_face" : null,
+            "font_families" : null,
             "foreground" : null,
             "language" : null,
-            "letter_spacing" : 0,
-            "open_type_features" : {
-
-            },
+            "letter_spacing" : null,
+            "open_type_features" : null,
             "script_position" : "Normal",
-            "size" : 15,
-            "slant" : "Upright",
-            "strikethrough" : false,
+            "size" : null,
+            "slant" : null,
+            "strikethrough" : null,
             "subscript" : null,
             "superscript" : null,
-            "underline" : false,
-            "weight" : 300
+            "underline" : null,
+            "weight" : null
           },
           "id" : "Paragraph",
           "name" : "Base Paragraph",

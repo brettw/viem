@@ -3,139 +3,6 @@
     "code" : {
       "block_styles" : [
         {
-          "based_on" : "Builtin line number",
-          "block" : {
-            "alignment" : null,
-            "background" : null,
-            "base_direction" : null,
-            "border_bottom_color" : null,
-            "border_bottom_width" : null,
-            "border_left_color" : null,
-            "border_left_width" : null,
-            "border_right_color" : {
-              "alpha" : 1,
-              "blue" : 0.94048827886581421,
-              "green" : 0.94048827886581421,
-              "red" : 0.94048827886581421
-            },
-            "border_right_width" : 1,
-            "border_top_color" : null,
-            "border_top_width" : null,
-            "first_line_indent" : null,
-            "leading_indent" : null,
-            "line_spacing" : null,
-            "margin_bottom" : null,
-            "margin_left" : null,
-            "margin_right" : null,
-            "margin_top" : null,
-            "padding_bottom" : null,
-            "padding_left" : null,
-            "padding_right" : null,
-            "padding_top" : null,
-            "trailing_indent" : null
-          },
-          "character" : {
-            "background" : null,
-            "bold" : null,
-            "direction" : null,
-            "font_axes" : null,
-            "font_face" : null,
-            "font_families" : null,
-            "foreground" : {
-              "alpha" : 1,
-              "blue" : 0.94048827886581421,
-              "green" : 0.94048827886581421,
-              "red" : 0.94048827886581421
-            },
-            "language" : null,
-            "letter_spacing" : null,
-            "open_type_features" : null,
-            "size" : null,
-            "slant" : null,
-            "strikethrough" : null,
-            "subscript" : null,
-            "superscript" : null,
-            "underline" : null,
-            "weight" : null
-          },
-          "id" : "Builtin current line number",
-          "name" : "Current line number",
-          "next_paragraph_style" : null,
-          "role" : "Paragraph"
-        },
-        {
-          "based_on" : "Paragraph",
-          "block" : {
-            "alignment" : "End",
-            "background" : {
-              "alpha" : 0.11612207442522049,
-              "blue" : 0.94048827886581421,
-              "green" : 0.94048827886581421,
-              "red" : 0.94048827886581421
-            },
-            "base_direction" : null,
-            "border_bottom_color" : null,
-            "border_bottom_width" : 0,
-            "border_left_color" : null,
-            "border_left_width" : 0,
-            "border_right_color" : {
-              "alpha" : 0.29921790957450867,
-              "blue" : 0.98000001907348633,
-              "green" : 0.93000000715255737,
-              "red" : 0.89999997615814209
-            },
-            "border_right_width" : 1,
-            "border_top_color" : null,
-            "border_top_width" : 0,
-            "first_line_indent" : null,
-            "leading_indent" : null,
-            "line_spacing" : null,
-            "margin_bottom" : 0,
-            "margin_left" : 0,
-            "margin_right" : 0,
-            "margin_top" : 0,
-            "padding_bottom" : 0,
-            "padding_left" : 4,
-            "padding_right" : 4,
-            "padding_top" : 0,
-            "trailing_indent" : null
-          },
-          "character" : {
-            "background" : null,
-            "bold" : false,
-            "direction" : null,
-            "font_axes" : {
-
-            },
-            "font_face" : "",
-            "font_families" : [
-              "system-ui"
-            ],
-            "foreground" : {
-              "alpha" : 0.30309659242630005,
-              "blue" : 0.94048827886581421,
-              "green" : 0.94048827886581421,
-              "red" : 0.94048827886581421
-            },
-            "language" : null,
-            "letter_spacing" : 0,
-            "open_type_features" : {
-
-            },
-            "size" : 11,
-            "slant" : "Upright",
-            "strikethrough" : false,
-            "subscript" : false,
-            "superscript" : false,
-            "underline" : false,
-            "weight" : 400
-          },
-          "id" : "Builtin line number",
-          "name" : "Line number",
-          "next_paragraph_style" : null,
-          "role" : "Paragraph"
-        },
-        {
           "based_on" : null,
           "block" : {
             "alignment" : "Start",
@@ -152,7 +19,7 @@
             "first_line_indent" : 0,
             "leading_indent" : 0,
             "line_spacing" : {
-              "Multiplier" : 1.2000000476837158
+              "Multiplier" : 1.1000000238418579
             },
             "margin_bottom" : 0,
             "margin_left" : null,
@@ -348,6 +215,35 @@
       ],
       "character_styles" : [
         {
+          "based_on" : "syntax:Keyword",
+          "id" : "implicit:Keyword.directive",
+          "name" : "Keyword.directive",
+          "properties" : {
+            "background" : null,
+            "bold" : null,
+            "direction" : null,
+            "font_axes" : null,
+            "font_face" : null,
+            "font_families" : null,
+            "foreground" : {
+              "alpha" : 1,
+              "blue" : 0,
+              "green" : 0.62963849306106567,
+              "red" : 0
+            },
+            "language" : null,
+            "letter_spacing" : null,
+            "open_type_features" : null,
+            "size" : null,
+            "slant" : null,
+            "strikethrough" : null,
+            "subscript" : null,
+            "superscript" : null,
+            "underline" : null,
+            "weight" : null
+          }
+        },
+        {
           "based_on" : null,
           "id" : "syntax:Comment",
           "name" : "Comment",
@@ -516,227 +412,6 @@
               "blue" : 0,
               "green" : 0.62963849306106567,
               "red" : 0
-            },
-            "language" : null,
-            "letter_spacing" : null,
-            "open_type_features" : null,
-            "size" : null,
-            "slant" : null,
-            "strikethrough" : null,
-            "subscript" : null,
-            "superscript" : null,
-            "underline" : null,
-            "weight" : null
-          }
-        },
-        {
-          "based_on" : "syntax:Markup.heading",
-          "id" : "syntax:Markup.heading.1",
-          "name" : "Markup.heading.1",
-          "properties" : {
-            "background" : null,
-            "bold" : null,
-            "direction" : null,
-            "font_axes" : {
-              "CASL" : 0,
-              "CRSV" : 0,
-              "MONO" : 0,
-              "slnt" : 0,
-              "wght" : 700
-            },
-            "font_face" : "Mono Casual Light",
-            "font_families" : [
-              "Recursive"
-            ],
-            "foreground" : null,
-            "language" : null,
-            "letter_spacing" : null,
-            "open_type_features" : null,
-            "size" : 30,
-            "slant" : null,
-            "strikethrough" : null,
-            "subscript" : null,
-            "superscript" : null,
-            "underline" : null,
-            "weight" : 700
-          }
-        },
-        {
-          "based_on" : "syntax:Markup.heading",
-          "id" : "syntax:Markup.heading.2",
-          "name" : "Markup.heading.2",
-          "properties" : {
-            "background" : null,
-            "bold" : null,
-            "direction" : null,
-            "font_axes" : {
-              "CASL" : 0,
-              "CRSV" : 0,
-              "MONO" : 0,
-              "slnt" : 0,
-              "wght" : 500
-            },
-            "font_face" : "Mono Casual Light",
-            "font_families" : [
-              "Recursive"
-            ],
-            "foreground" : null,
-            "language" : null,
-            "letter_spacing" : null,
-            "open_type_features" : null,
-            "size" : 22,
-            "slant" : null,
-            "strikethrough" : null,
-            "subscript" : null,
-            "superscript" : null,
-            "underline" : null,
-            "weight" : 500
-          }
-        },
-        {
-          "based_on" : "syntax:Markup.heading",
-          "id" : "syntax:Markup.heading.3",
-          "name" : "Markup.heading.3",
-          "properties" : {
-            "background" : null,
-            "bold" : null,
-            "direction" : null,
-            "font_axes" : {
-              "CASL" : 0,
-              "CRSV" : 0,
-              "MONO" : 0,
-              "slnt" : 0,
-              "wght" : 500
-            },
-            "font_face" : "Mono Casual Light",
-            "font_families" : [
-              "Recursive"
-            ],
-            "foreground" : null,
-            "language" : null,
-            "letter_spacing" : null,
-            "open_type_features" : null,
-            "size" : 20,
-            "slant" : null,
-            "strikethrough" : null,
-            "subscript" : null,
-            "superscript" : null,
-            "underline" : null,
-            "weight" : 500
-          }
-        },
-        {
-          "based_on" : "syntax:Markup.heading",
-          "id" : "syntax:Markup.heading.4",
-          "name" : "Markup.heading.4",
-          "properties" : {
-            "background" : null,
-            "bold" : null,
-            "direction" : null,
-            "font_axes" : {
-              "CASL" : 0,
-              "CRSV" : 0,
-              "MONO" : 0,
-              "slnt" : 0,
-              "wght" : 500
-            },
-            "font_face" : "Mono Casual Light",
-            "font_families" : [
-              "Recursive"
-            ],
-            "foreground" : null,
-            "language" : null,
-            "letter_spacing" : null,
-            "open_type_features" : null,
-            "size" : 18,
-            "slant" : null,
-            "strikethrough" : null,
-            "subscript" : null,
-            "superscript" : null,
-            "underline" : null,
-            "weight" : 500
-          }
-        },
-        {
-          "based_on" : "syntax:Markup.heading",
-          "id" : "syntax:Markup.heading.5",
-          "name" : "Markup.heading.5",
-          "properties" : {
-            "background" : null,
-            "bold" : null,
-            "direction" : null,
-            "font_axes" : {
-              "CASL" : 0,
-              "CRSV" : 0,
-              "MONO" : 0,
-              "slnt" : 0,
-              "wght" : 500
-            },
-            "font_face" : "Mono Casual Light",
-            "font_families" : [
-              "Recursive"
-            ],
-            "foreground" : null,
-            "language" : null,
-            "letter_spacing" : null,
-            "open_type_features" : null,
-            "size" : 16,
-            "slant" : null,
-            "strikethrough" : null,
-            "subscript" : null,
-            "superscript" : null,
-            "underline" : null,
-            "weight" : 500
-          }
-        },
-        {
-          "based_on" : "syntax:Markup.heading",
-          "id" : "syntax:Markup.heading.6",
-          "name" : "Markup.heading.6",
-          "properties" : {
-            "background" : null,
-            "bold" : null,
-            "direction" : null,
-            "font_axes" : {
-              "CASL" : 0,
-              "CRSV" : 0,
-              "MONO" : 0,
-              "slnt" : 0,
-              "wght" : 500
-            },
-            "font_face" : "Mono Casual Light",
-            "font_families" : [
-              "Recursive"
-            ],
-            "foreground" : null,
-            "language" : null,
-            "letter_spacing" : null,
-            "open_type_features" : null,
-            "size" : 14,
-            "slant" : null,
-            "strikethrough" : null,
-            "subscript" : null,
-            "superscript" : null,
-            "underline" : null,
-            "weight" : 500
-          }
-        },
-        {
-          "based_on" : "syntax:Markup",
-          "id" : "syntax:Markup.link",
-          "name" : "Markup.link",
-          "properties" : {
-            "background" : null,
-            "bold" : null,
-            "direction" : null,
-            "font_axes" : null,
-            "font_face" : null,
-            "font_families" : null,
-            "foreground" : {
-              "alpha" : 1,
-              "blue" : 0.98791807889938354,
-              "green" : 0.58524435758590698,
-              "red" : 0.45607888698577881
             },
             "language" : null,
             "letter_spacing" : null,
@@ -1034,13 +709,8 @@
             "border_bottom_width" : null,
             "border_left_color" : null,
             "border_left_width" : null,
-            "border_right_color" : {
-              "alpha" : 1,
-              "blue" : 0.98000001907348633,
-              "green" : 0.93000000715255737,
-              "red" : 0.89999997615814209
-            },
-            "border_right_width" : 1,
+            "border_right_color" : null,
+            "border_right_width" : null,
             "border_top_color" : null,
             "border_top_width" : null,
             "first_line_indent" : null,
@@ -1063,12 +733,7 @@
             "font_axes" : null,
             "font_face" : null,
             "font_families" : null,
-            "foreground" : {
-              "alpha" : 1,
-              "blue" : 0.98000001907348633,
-              "green" : 0.93000000715255737,
-              "red" : 0.89999997615814209
-            },
+            "foreground" : null,
             "language" : null,
             "letter_spacing" : null,
             "open_type_features" : null,
@@ -1089,23 +754,13 @@
           "based_on" : "Paragraph",
           "block" : {
             "alignment" : "End",
-            "background" : {
-              "alpha" : 0.11592742055654526,
-              "blue" : 1,
-              "green" : 1,
-              "red" : 0.99999994039535522
-            },
+            "background" : null,
             "base_direction" : null,
             "border_bottom_color" : null,
             "border_bottom_width" : 0,
             "border_left_color" : null,
             "border_left_width" : 0,
-            "border_right_color" : {
-              "alpha" : 0.30439814925193787,
-              "blue" : 0.98000001907348633,
-              "green" : 0.93000000715255737,
-              "red" : 0.89999997615814209
-            },
+            "border_right_color" : null,
             "border_right_width" : 1,
             "border_top_color" : null,
             "border_top_width" : 0,
@@ -1123,12 +778,7 @@
             "trailing_indent" : null
           },
           "character" : {
-            "background" : {
-              "alpha" : 0.96477377414703369,
-              "blue" : 0.30716195702552795,
-              "green" : 0.22417145967483521,
-              "red" : 0.38184487819671631
-            },
+            "background" : null,
             "bold" : false,
             "direction" : null,
             "font_axes" : {
@@ -1138,12 +788,7 @@
             "font_families" : [
               "system-ui"
             ],
-            "foreground" : {
-              "alpha" : 0.29543530941009521,
-              "blue" : 0.98000001907348633,
-              "green" : 0.93000000715255737,
-              "red" : 0.89999997615814209
-            },
+            "foreground" : null,
             "language" : null,
             "letter_spacing" : 0,
             "open_type_features" : {
@@ -1232,7 +877,7 @@
             "leading_indent" : 0,
             "line_spacing" : null,
             "margin_bottom" : null,
-            "margin_left" : 0,
+            "margin_left" : null,
             "margin_right" : null,
             "margin_top" : null,
             "padding_bottom" : null,
@@ -1453,17 +1098,9 @@
             "background" : null,
             "bold" : null,
             "direction" : null,
-            "font_axes" : {
-              "CASL" : 0,
-              "CRSV" : 0,
-              "MONO" : 0,
-              "slnt" : 0,
-              "wght" : 350
-            },
-            "font_face" : "Mono Casual Light",
-            "font_families" : [
-              "Recursive"
-            ],
+            "font_axes" : null,
+            "font_face" : null,
+            "font_families" : null,
             "foreground" : null,
             "language" : null,
             "letter_spacing" : null,
@@ -1474,7 +1111,7 @@
             "subscript" : null,
             "superscript" : null,
             "underline" : null,
-            "weight" : 350
+            "weight" : null
           },
           "id" : "Caution",
           "name" : "Caution",
@@ -1774,7 +1411,9 @@
             "foreground" : null,
             "language" : null,
             "letter_spacing" : null,
-            "open_type_features" : null,
+            "open_type_features" : {
+
+            },
             "script_position" : null,
             "size" : 18,
             "slant" : null,
@@ -1820,9 +1459,17 @@
             "background" : null,
             "bold" : null,
             "direction" : null,
-            "font_axes" : null,
-            "font_face" : null,
-            "font_families" : null,
+            "font_axes" : {
+              "CASL" : 0,
+              "CRSV" : 0,
+              "MONO" : 0,
+              "slnt" : 0,
+              "wght" : 700
+            },
+            "font_face" : "Mono Casual Light",
+            "font_families" : [
+              "Recursive"
+            ],
             "foreground" : null,
             "language" : null,
             "letter_spacing" : null,
@@ -1872,9 +1519,17 @@
             "background" : null,
             "bold" : null,
             "direction" : null,
-            "font_axes" : null,
-            "font_face" : null,
-            "font_families" : null,
+            "font_axes" : {
+              "CASL" : 0,
+              "CRSV" : 0,
+              "MONO" : 0,
+              "slnt" : 0,
+              "wght" : 700
+            },
+            "font_face" : "Mono Casual Light",
+            "font_families" : [
+              "Recursive"
+            ],
             "foreground" : null,
             "language" : null,
             "letter_spacing" : null,
@@ -1908,7 +1563,7 @@
             "border_top_color" : null,
             "border_top_width" : null,
             "first_line_indent" : null,
-            "leading_indent" : 50,
+            "leading_indent" : null,
             "line_spacing" : null,
             "margin_bottom" : null,
             "margin_left" : null,
@@ -1918,23 +1573,15 @@
             "padding_left" : null,
             "padding_right" : null,
             "padding_top" : null,
-            "trailing_indent" : 50
+            "trailing_indent" : null
           },
           "character" : {
             "background" : null,
             "bold" : null,
             "direction" : null,
-            "font_axes" : {
-              "CASL" : 0,
-              "CRSV" : 0,
-              "MONO" : 0,
-              "slnt" : 0,
-              "wght" : 350
-            },
-            "font_face" : "Mono Casual Light",
-            "font_families" : [
-              "Recursive"
-            ],
+            "font_axes" : null,
+            "font_face" : null,
+            "font_families" : null,
             "foreground" : null,
             "language" : null,
             "letter_spacing" : null,
@@ -1945,7 +1592,7 @@
             "subscript" : null,
             "superscript" : null,
             "underline" : null,
-            "weight" : 350
+            "weight" : null
           },
           "id" : "Image",
           "name" : "Image",
@@ -2368,7 +2015,6 @@
         },
         {
           "based_on" : null,
-          "based_on_variant" : null,
           "block" : {
             "alignment" : "Start",
             "background" : null,
@@ -4073,12 +3719,7 @@
             "border_bottom_width" : null,
             "border_left_color" : null,
             "border_left_width" : null,
-            "border_right_color" : {
-              "alpha" : 1,
-              "blue" : 0.98000001907348633,
-              "green" : 0.93000000715255737,
-              "red" : 0.89999997615814209
-            },
+            "border_right_color" : null,
             "border_right_width" : null,
             "border_top_color" : null,
             "border_top_width" : null,
@@ -4102,12 +3743,7 @@
             "font_axes" : null,
             "font_face" : null,
             "font_families" : null,
-            "foreground" : {
-              "alpha" : 1,
-              "blue" : 0.98000001907348633,
-              "green" : 0.93000000715255737,
-              "red" : 0.89999997615814209
-            },
+            "foreground" : null,
             "language" : null,
             "letter_spacing" : null,
             "open_type_features" : null,
@@ -4128,23 +3764,13 @@
           "based_on" : "Paragraph",
           "block" : {
             "alignment" : "End",
-            "background" : {
-              "alpha" : 0.11850358545780182,
-              "blue" : 0.94048827886581421,
-              "green" : 0.94048827886581421,
-              "red" : 0.94048827886581421
-            },
+            "background" : null,
             "base_direction" : null,
             "border_bottom_color" : null,
             "border_bottom_width" : 0,
             "border_left_color" : null,
             "border_left_width" : 0,
-            "border_right_color" : {
-              "alpha" : 0.29650858044624329,
-              "blue" : 0.98000001907348633,
-              "green" : 0.93000000715255737,
-              "red" : 0.89999997615814209
-            },
+            "border_right_color" : null,
             "border_right_width" : 1,
             "border_top_color" : null,
             "border_top_width" : 0,
@@ -4172,12 +3798,7 @@
             "font_families" : [
               "system-ui"
             ],
-            "foreground" : {
-              "alpha" : 0.29810997843742371,
-              "blue" : 0.98000001907348633,
-              "green" : 0.93000000715255737,
-              "red" : 0.89999997615814209
-            },
+            "foreground" : null,
             "language" : null,
             "letter_spacing" : 0,
             "open_type_features" : {
@@ -4198,62 +3819,51 @@
         },
         {
           "based_on" : null,
+          "based_on_variant" : "code",
           "block" : {
-            "alignment" : "Start",
+            "alignment" : null,
             "background" : null,
-            "base_direction" : "Natural",
+            "base_direction" : null,
             "border_bottom_color" : null,
-            "border_bottom_width" : 0,
+            "border_bottom_width" : null,
             "border_left_color" : null,
-            "border_left_width" : 0,
+            "border_left_width" : null,
             "border_right_color" : null,
-            "border_right_width" : 0,
+            "border_right_width" : null,
             "border_top_color" : null,
-            "border_top_width" : 0,
-            "first_line_indent" : 0,
+            "border_top_width" : null,
+            "first_line_indent" : null,
             "leading_indent" : 0,
-            "line_spacing" : {
-              "Multiplier" : 1.1000000238418579
-            },
+            "line_spacing" : null,
             "margin_bottom" : 0,
-            "margin_left" : 0,
-            "margin_right" : 0,
-            "margin_top" : 0,
-            "padding_bottom" : 0,
-            "padding_left" : 0,
-            "padding_right" : 0,
-            "padding_top" : 0,
+            "margin_left" : null,
+            "margin_right" : null,
+            "margin_top" : null,
+            "padding_bottom" : null,
+            "padding_left" : null,
+            "padding_right" : null,
+            "padding_top" : null,
             "trailing_indent" : 0
           },
           "character" : {
             "background" : null,
             "bold" : null,
-            "direction" : "Natural",
-            "font_axes" : {
-              "CASL" : 0,
-              "CRSV" : 0,
-              "MONO" : 0,
-              "slnt" : 0,
-              "wght" : 300
-            },
-            "font_face" : "Mono Casual Light",
-            "font_families" : [
-              "Recursive"
-            ],
+            "direction" : null,
+            "font_axes" : null,
+            "font_face" : null,
+            "font_families" : null,
             "foreground" : null,
             "language" : null,
-            "letter_spacing" : 0,
-            "open_type_features" : {
-
-            },
+            "letter_spacing" : null,
+            "open_type_features" : null,
             "script_position" : "Normal",
-            "size" : 16,
-            "slant" : "Upright",
-            "strikethrough" : false,
+            "size" : null,
+            "slant" : null,
+            "strikethrough" : null,
             "subscript" : null,
             "superscript" : null,
-            "underline" : false,
-            "weight" : 300
+            "underline" : null,
+            "weight" : null
           },
           "id" : "Paragraph",
           "name" : "Base Paragraph",

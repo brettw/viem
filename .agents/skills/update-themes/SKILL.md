@@ -69,9 +69,15 @@ Midnight Proportional.
    versus compiled Default comparison. JSON parsing alone does not validate
    Viem's theme schema. Report validation failures or build blockers explicitly;
    do not change source code, fixtures, or tests to force a copied theme to pass.
-5. Report the resolved source directory, updated and unchanged theme names,
-   and validation result. Leave the changes available for review; do not stage,
-   commit, push, build an app bundle, or modify unrelated files unless asked.
+5. After verifying the copies, always run [`$audit-themes`](../audit-themes/SKILL.md).
+   Read and follow that skill for an AI review of all three working Midnight
+   presets, including after a single-theme update or when the files already
+   match. Use the pre-update snapshots to identify what changed. Keep the
+   audit read-only and report any suggested follow-up edits.
+6. Report the resolved source directory, updated and unchanged theme names,
+   core validation result, and audit findings. If the audit could not run,
+   explain what prevented it. Leave the changes available for review. Stage,
+   commit, push, build an app bundle, or modify unrelated files only when asked.
 
 ## Viem-specific behavior
 
