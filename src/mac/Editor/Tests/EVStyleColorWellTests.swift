@@ -105,7 +105,7 @@ final class EVStyleColorWellTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("viem-color-panel-\(UUID().uuidString)")
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
         let typeName = requestedTypeName ?? EVDocument.markdownType
-        let configuration = EVConfigurationStore(directory: directory, legacyDefaults: nil)
+        let configuration = EVConfigurationStore(directory: directory)
         let backend = EVCoreDocumentBackend(configuration: configuration)
         try backend.readUntitled(source: Data(source.utf8), typeName: typeName)
         let surface = try XCTUnwrap(backend.makeEditorSurface() as? EVEditorSurfaceController)

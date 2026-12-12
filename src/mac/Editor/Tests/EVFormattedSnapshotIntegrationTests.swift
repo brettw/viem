@@ -124,7 +124,6 @@ final class EVFormattedSnapshotIntegrationTests: XCTestCase {
         file: StaticString = #filePath,
         line: UInt = #line
     ) {
-        XCTAssertEqual(counters.legacyWholeCopyCalls, 0, file: file, line: line)
         XCTAssertEqual(counters.fullRangeReadCalls, 0, file: file, line: line)
         XCTAssertGreaterThan(counters.snapshotInfoCalls, 0, file: file, line: line)
         XCTAssertGreaterThan(counters.rangeReadCalls, 0, file: file, line: line)

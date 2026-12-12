@@ -678,8 +678,6 @@ pub enum CoreError {
     LayoutMotion(LayoutMotionError),
     LayoutJob(LayoutJobError),
     LayoutInstall(LayoutJobInstallRejection),
-    /// Retained for Rust-facing compatibility with the original placeholder
-    /// protocol. `SetViewportOrigin` no longer produces this error.
     Composition(CompositionError),
     Persistence(PersistenceError),
     HardLineSourceRange(HardLineSourceRangeError),

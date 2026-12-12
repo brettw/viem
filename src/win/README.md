@@ -233,9 +233,7 @@ fullscreen bounds do not replace the saved normal frame.
   and Code document types, then Theme, Edit Styles, and Reload Style Sheet between
   dividers before Word wrap and Align indents to previous line. Indent alignment
   appears unchecked while unavailable and retains its view setting. Reload reads
-  the current theme file and applies its
-  validated styles to open views. The former Style menu and its Paragraph and
-  Character flyouts are removed; formatting shortcuts remain available.
+  the current theme file and applies its validated styles to open views.
   Choosing Code retains the current automatic or explicit language choice.
   File > Code language sits immediately before Text Encoding and lists Auto,
   an Obscure languages flyout, a divider, and the primary languages. Each language
@@ -306,9 +304,7 @@ its font size uses points.
 Filename associations remain supported through
 `code.filenameAssociations` in `config.json`, and syntax load/compiler messages
 remain available through the existing diagnostics mechanisms. Vim syntax always
-uses application resources. Retired `code.vimSyntaxDirectory` values are
-ignored and removed on the next successful settings write; unrelated fields
-survive and resource paths are never saved.
+uses application resources, and resource paths are never saved.
 
 `:set number` (`:set nu`) shows a gutter with physical source line numbers;
 `:set nonumber` hides it. View > Show line numbers toggles the current view's
@@ -324,9 +320,8 @@ Status appearance is configured through the built-in **Status bar** and
 **Status bar command** styles. The status container uses its font, padding,
 colors and borders; command text remains clipped within that container and
 does not change its height. Status styles are shared across stylesheet families
-so all panes retain a consistent status-bar height. Retired appearance values
-are ignored without migration. Ordinary status labels and command input use
-the full font shaping properties. Selectable command output uses native text
+so all panes retain a consistent status-bar height. Ordinary status labels and
+command input use the full font shaping properties. Selectable command output uses native text
 controls, which honor family, face stretch, size, weight, slant and tracking;
 custom variable axes and OpenType features are not applied to that output.
 `test-win.ps1 -Suite Chrome` runs the native gutter and status-style diagnostics.

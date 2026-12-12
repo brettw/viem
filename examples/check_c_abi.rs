@@ -187,8 +187,6 @@ _Static_assert(VIEM_VIEWPORT_STATE_TOP_EXACT == (1u << 2),
     "viewport top exact flag");
 _Static_assert(VIEM_VIEWPORT_STATE_HAS_LAYOUT == (1u << 3),
     "viewport layout identity flag");
-_Static_assert(VIEM_VIEWPORT_STATE_LINEBREAK == (1u << 4),
-    "viewport linebreak flag");
 _Static_assert(VIEM_FILE_FORMAT_ORIGIN_DETECTED == 1u,
     "detected file-format origin");
 _Static_assert(VIEM_FILE_FORMAT_ORIGIN_FORCED == 2u,

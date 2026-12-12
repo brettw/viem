@@ -52,7 +52,7 @@ fn clipboard_import_is_passive_styled_and_uses_dedicated_format_tags() {
 }
 
 #[test]
-fn clipboard_import_validates_aliasing_and_retired_document_formats_are_invalid() {
+fn clipboard_import_validates_aliasing_and_unknown_document_formats_are_invalid() {
     let source = b"<p>x</p>";
     let mut required = 99;
     unsafe {
@@ -101,7 +101,7 @@ fn clipboard_import_validates_aliasing_and_retired_document_formats_are_invalid(
             ),
             ViemStatus::InvalidArgument
         );
-        for format in [3, 6] {
+        for format in [0, 99] {
             let options = ViemDocumentOptions {
                 format,
                 ..Default::default()

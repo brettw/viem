@@ -38,7 +38,7 @@ public final class EVConfigurationStore {
   var activeThemeDiskData: Data?
   private var reloadingFromDisk = false
 
-  public init(directory: URL? = nil, legacyDefaults: UserDefaults? = nil,
+  public init(directory: URL? = nil,
               manager: FileManager = .default,
               environment: [String: String] = ProcessInfo.processInfo.environment,
               homeDirectory: URL? = nil,
@@ -47,9 +47,6 @@ public final class EVConfigurationStore {
     self.bundleResourceURL = bundleResourceURL
     let profile = EVProfileDirectory.resolve(directory: directory, environment: environment,
       homeDirectory: homeDirectory ?? manager.homeDirectoryForCurrentUser)
-    // Injected directories are isolated (tests, previews, portable profiles):
-    // never consume the real application's legacy preferences there.
-    let legacy = legacyDefaults ?? (profile.usesDefaultDirectory && homeDirectory == nil ? UserDefaults.standard : nil)
     self.directory = profile.url
     let file = self.directory.appendingPathComponent("config.json")
     let newProfile = !manager.fileExists(atPath: file.path)
@@ -57,19 +54,6 @@ public final class EVConfigurationStore {
     do {
       if manager.fileExists(atPath: file.path) {
         root = try Self.normalized(Self.readObject(Data(contentsOf: file)))
-      } else {
-        if let value = legacy?.object(forKey: "EVEditing.SmartQuotes.v1") as? Bool {
-          root["editing"] = ["smartQuotes": value]
-        }
-        if let value = legacy?.object(forKey: "EVShowStatusBar") as? Bool {
-          root["appearance"] = ["showStatusBar": value]
-        }
-        if root.count > 1 {
-          try write(root, to: file)
-          ["EVEditing.SmartQuotes.v1", "EVShowStatusBar"].forEach {
-            legacy?.removeObject(forKey: $0)
-          }
-        }
       }
     } catch {
       lastError = error.localizedDescription
@@ -343,12 +327,6 @@ public final class EVConfigurationStore {
       let exists = manager.fileExists(atPath: url.path)
       if exists { candidate = try Self.normalized(Self.readObject(Data(contentsOf: url))) }
       let changed = try mutation(&candidate)
-      // This removed preference never controls resource lookup. Retire old
-      // values on the next settings write while retaining unrelated fields.
-      if var code = candidate["code"] as? [String: Any] {
-        code.removeValue(forKey: "vimSyntaxDirectory")
-        candidate["code"] = code
-      }
       candidate = try Self.normalized(candidate)
       if changed || !exists { try write(candidate, to: url) }
       root = candidate

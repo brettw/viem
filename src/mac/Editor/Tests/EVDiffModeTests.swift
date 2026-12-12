@@ -14,7 +14,7 @@ final class EVDiffModeTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("viem-diff-mode-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
-        return EVConfigurationStore(directory: directory, legacyDefaults: nil)
+        return EVConfigurationStore(directory: directory)
     }
 
     private func backend(_ source: String, type: String? = nil, filename: String = "/tmp/viem-diff.rs") throws -> EVCoreDocumentBackend {

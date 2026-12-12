@@ -37,7 +37,6 @@ fn dark_scheme_uses_midnight_and_maps_editor_and_chrome_colors() {
     assert_eq!(hex(&appearance["background"]), "#101418");
     assert_eq!(hex(&appearance["caret"]), "#58a6ff");
     assert_eq!((hex(&appearance["selection"]), appearance["selection"]["alpha"].as_f64()), ("#264f78".into(), Some(1.0)));
-    assert!(theme["styles"].get("rtf").is_none());
     for family in ["text", "markdown", "code"] {
         let status = block(&theme, family, "Status bar");
         assert_eq!(hex(&status["character"]["foreground"]), "#c9d1d9");

@@ -62,7 +62,7 @@ final class EVBlockStyleEditorTests: XCTestCase {
     private func makeEditor() throws -> (EVCoreDocumentBackend, EVEditorSurfaceController, EVStyleEditorViewController) {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("viem-block-editor-\(UUID().uuidString)")
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
-        let configuration = EVConfigurationStore(directory: directory, legacyDefaults: nil)
+        let configuration = EVConfigurationStore(directory: directory)
         let backend = EVCoreDocumentBackend(configuration: configuration)
         try backend.readUntitled(source: Data("> First paragraph\n>\n> Second paragraph\n>\n> > Nested quote".utf8), typeName: EVDocument.markdownType)
         let surface = try XCTUnwrap(backend.makeEditorSurface() as? EVEditorSurfaceController)

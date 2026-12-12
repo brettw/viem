@@ -67,8 +67,6 @@ Viem always uses its bundled syntax files. The frontend resolves the bundle's
 current installation path at runtime and passes it through the existing C ABI.
 Includes stay within the bundled syntax directory and its pinned autoload
 dependency directory. There is no directory preference or
-associated settings UI, and resource paths are never persisted.
-
-The retired `code.vimSyntaxDirectory` key is ignored and removed on the next
-settings write; unrelated settings remain intact. Missing resources report a
-diagnostic while editing and bundled Tree-sitter remain available.
+associated settings UI, and resource paths are never persisted. Missing
+resources report a diagnostic while editing and bundled Tree-sitter remain
+available.

@@ -11,10 +11,8 @@ final class EVDefaultStyleIntegrationTests: XCTestCase {
 
   private func configuration() throws -> EVConfigurationStore {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("viem-style-defaults-\(UUID().uuidString)")
-    let suite = "viem-style-defaults-\(UUID().uuidString)"
-    let legacy = try XCTUnwrap(UserDefaults(suiteName: suite))
-    addTeardownBlock { try? FileManager.default.removeItem(at: directory); legacy.removePersistentDomain(forName: suite) }
-    return EVConfigurationStore(directory: directory, legacyDefaults: legacy)
+    addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+    return EVConfigurationStore(directory: directory)
   }
 
   func testDefaultThemeStyleEditsRemainInMemoryAndAreClonedByNewTheme() throws {

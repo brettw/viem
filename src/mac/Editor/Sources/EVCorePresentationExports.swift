@@ -70,11 +70,6 @@ struct EVFormattedAccessCounters: Equatable {
     var utf8ToUTF16BatchCalls: UInt64 = 0
     var utf16ToUTF8BatchCalls: UInt64 = 0
     var pointInfoCalls: UInt64 = 0
-
-    /// The legacy whole-projection entry point is intentionally absent from
-    /// the implementation. Keeping this explicit makes regression tests say
-    /// exactly what they protect.
-    let legacyWholeCopyCalls: UInt64 = 0
 }
 
 /// Successful immutable payload copies across the Swift/C boundary, separate

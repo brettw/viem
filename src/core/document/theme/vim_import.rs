@@ -201,8 +201,6 @@ pub fn import_vim_colorscheme(name: &str, source: &[u8]) -> Result<VimThemeImpor
     let chrome = Chrome { palette: &palette, search, status, line_number, current_line_number };
 
     let styles = theme["styles"].as_object_mut().ok_or("Invalid built-in theme")?;
-    // Obsolete stylesheet families are not read and would keep stale colors.
-    styles.retain(|family, _| matches!(family.as_str(), "text" | "markdown" | "code"));
     for family in ["text", "markdown", "code"] {
         let sheet = styles.get_mut(family).ok_or("Invalid built-in theme")?;
         chrome.apply(sheet, family == "code")?;

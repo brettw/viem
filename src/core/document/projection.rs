@@ -5775,27 +5775,7 @@ pub(crate) fn splice_line_local_projection(
         source_ordered: true,
         decoding_diagnostics,
         markdown_code_presentation: None,
-        style_sheet: {
-            let mut sheet = previous.style_sheet.clone();
-            if let Some(level) = regional
-                .style_sheet
-                .block_styles()
-                .filter_map(|style| {
-                    style
-                        .id
-                        .0
-                        .strip_prefix("List")
-                        .and_then(|number| number.parse::<u16>().ok())
-                })
-                .max()
-            {
-                let required = StyleId(format!("List{level}"));
-                if sheet.block_style(&required).is_none() {
-                    Arc::make_mut(&mut sheet).ensure_list_level(level);
-                }
-            }
-            sheet
-        },
+        style_sheet: previous.style_sheet.clone(),
         document_style: previous.document_style.clone(),
         source_content_start: previous.source_content_start,
         source_content_end: new_source_content_end,

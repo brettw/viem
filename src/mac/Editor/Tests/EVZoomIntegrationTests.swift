@@ -9,7 +9,7 @@ final class EVZoomIntegrationTests: XCTestCase {
     private func configuration() -> EVConfigurationStore {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("viem-zoom-\(UUID().uuidString)")
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
-        return EVConfigurationStore(directory: directory, legacyDefaults: nil)
+        return EVConfigurationStore(directory: directory)
     }
 
     func testMenuStopsSaturateAtTwentyFiveAndFiveHundredPercentWithoutEditing() throws {
@@ -104,18 +104,18 @@ final class EVZoomIntegrationTests: XCTestCase {
         try backend.readUntitled(source: Data("Replacement".utf8), typeName: EVDocument.plainTextType)
         XCTAssertEqual(first.zoomScale, 1.1)
         XCTAssertEqual(second.zoomScale, 1.25)
-        let reopened = EVConfigurationStore(directory: config.directory, legacyDefaults: nil)
+        let reopened = EVConfigurationStore(directory: config.directory)
         XCTAssertEqual(reopened.zoomScale, 1.25)
         let restarted = EVCoreDocumentBackend(configuration: reopened)
         let restored = try XCTUnwrap(restarted.makeEditorSurface() as? EVEditorSurfaceController)
         restored.loadViewIfNeeded()
         XCTAssertEqual(restored.zoomScale, 1.25)
         restored.perform(menuCommand: .actualSize, sender: nil)
-        XCTAssertEqual(EVConfigurationStore(directory: config.directory, legacyDefaults: nil).zoomScale, 1)
+        XCTAssertEqual(EVConfigurationStore(directory: config.directory).zoomScale, 1)
         try reopened.setZoomScale(2)
         let generation = restored.viewportState.configuration_generation
         restored.perform(menuCommand: .actualSize, sender: nil)
-        XCTAssertEqual(EVConfigurationStore(directory: config.directory, legacyDefaults: nil).zoomScale, 1,
+        XCTAssertEqual(EVConfigurationStore(directory: config.directory).zoomScale, 1,
             "An explicit Actual Size choice updates the default even in a view already at 100%")
         XCTAssertEqual(restored.viewportState.configuration_generation, generation)
         XCTAssertEqual(first.zoomScale, 1.1)

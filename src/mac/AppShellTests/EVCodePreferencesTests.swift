@@ -17,8 +17,7 @@ final class EVCodePreferencesTests: XCTestCase {
     XCTAssertTrue(FileManager.default.fileExists(atPath: configuration.directory.appendingPathComponent("config.json").path))
     try configuration.setSmartQuotes(true)
     let file = configuration.directory.appendingPathComponent("config.json")
-    let stored = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
-    XCTAssertNil((stored["code"] as? [String: Any])?["vimSyntaxDirectory"])
+    XCTAssertFalse(String(decoding: try Data(contentsOf: file), as: UTF8.self).contains("Moved Viem"))
     let movedResources = configuration.directory.appendingPathComponent("Other Folder/Éditeur.app/Contents/Resources")
     let reopened = EVConfigurationStore(directory: configuration.directory, bundleResourceURL: movedResources)
     let expected = movedResources.appendingPathComponent("vim/runtime/syntax").path
@@ -30,27 +29,6 @@ final class EVCodePreferencesTests: XCTestCase {
     XCTAssertNotNil(EVCodePreferences(configuration: reopened).bundledSyntaxDiagnostic)
     try FileManager.default.createDirectory(atPath: expected, withIntermediateDirectories: true)
     XCTAssertNil(EVCodePreferences(configuration: reopened).bundledSyntaxDiagnostic)
-  }
-
-  func testRetiredSyntaxDirectoryValuesAreIgnoredAndRemovedOnSettingsWrite() throws {
-    let configuration = fixture()
-    try FileManager.default.createDirectory(at: configuration.directory, withIntermediateDirectories: true)
-    let file = configuration.directory.appendingPathComponent("config.json")
-    let resources = configuration.directory.appendingPathComponent("Resources")
-    let oldValues: [Any] = ["/custom/syntax", "", NSNull(), false]
-    for oldValue in oldValues {
-      let original = try JSONSerialization.data(withJSONObject: ["version": 1,
-        "code": ["vimSyntaxDirectory": oldValue, "future": 42]])
-      try original.write(to: file)
-      let reopened = EVConfigurationStore(directory: configuration.directory, bundleResourceURL: resources)
-      XCTAssertNil(reopened.lastError)
-      XCTAssertEqual(reopened.bundledVimSyntaxDirectory, resources.appendingPathComponent("vim/runtime/syntax").path)
-      XCTAssertEqual(try Data(contentsOf: file), original, "Loading a profile must not rewrite it")
-      try reopened.setSmartQuotes(true)
-      let stored = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
-      XCTAssertNil((stored["code"] as? [String: Any])?["vimSyntaxDirectory"])
-      XCTAssertEqual((stored["code"] as? [String: Any])?["future"] as? Int, 42)
-    }
   }
 
   func testFilenameAssociationsPersistInOrderAndRejectInvalidUpdatesAtomically() throws {
@@ -104,7 +82,7 @@ final class EVCodePreferencesTests: XCTestCase {
     let linked = Data(#"{"version":3,"character_styles":[],"suppressed_character_ids":["syntax:Todo"]}"#.utf8)
     for (data, expectedCount) in [(customized, 1), (linked, 0), (customized, 1), (linked, 0)] {
       try configuration.saveCodeStyleSheet(data)
-      let reopened = EVConfigurationStore(directory: configuration.directory, legacyDefaults: nil)
+      let reopened = EVConfigurationStore(directory: configuration.directory)
       let saved = try XCTUnwrap(reopened.codeStyleSheet())
       XCTAssertEqual(try reopened.styleDefaults(named: "code"), saved)
       let object = try XCTUnwrap(JSONSerialization.jsonObject(with: saved) as? [String: Any])

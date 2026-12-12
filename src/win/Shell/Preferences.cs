@@ -167,9 +167,6 @@ internal sealed partial class Preferences
         var candidate = File.Exists(path) ? Read(path) : (JsonObject)root.DeepClone();
         var previous = skipUnchanged ? candidate.DeepClone() : null;
         edit(candidate);
-        // Ignore retired values of any JSON type, including externally merged
-        // profiles, and remove the key only as part of a successful write.
-        (candidate["code"] as JsonObject)?.Remove("vimSyntaxDirectory");
         candidate = (JsonObject)JsonNode.Parse(candidate.ToJsonString())!;
         candidate = Normalize(candidate);
         if (!skipUnchanged || !JsonNode.DeepEquals(previous, candidate))

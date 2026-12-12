@@ -1970,8 +1970,6 @@ fn typed_view_options_are_local_or_shared_and_fail_atomically() {
         unsafe { viem_core_view_viewport_state(core.handle, second, &mut second_state) },
         ViemStatus::Ok
     );
-    assert_ne!(first_state.flags & VIEM_VIEWPORT_STATE_LINEBREAK, 0);
-    assert_ne!(second_state.flags & VIEM_VIEWPORT_STATE_LINEBREAK, 0);
     assert_eq!(first_state.scale, 1.0);
     assert_eq!(second_state.scale, 1.0);
 
@@ -2025,8 +2023,6 @@ fn typed_view_options_are_local_or_shared_and_fail_atomically() {
         unsafe { viem_core_view_viewport_state(core.handle, second, &mut second_state) },
         ViemStatus::Ok
     );
-    assert_ne!(first_state.flags & VIEM_VIEWPORT_STATE_LINEBREAK, 0);
-    assert_ne!(second_state.flags & VIEM_VIEWPORT_STATE_LINEBREAK, 0);
 
     let before = document_state(&core);
     let invalid = ViemSetFileFormat {
@@ -2100,8 +2096,6 @@ fn typed_view_options_are_local_or_shared_and_fail_atomically() {
     );
     assert_eq!(first_state.document_revision, shared.document_revision);
     assert_eq!(second_state.document_revision, shared.document_revision);
-    assert_ne!(first_state.flags & VIEM_VIEWPORT_STATE_LINEBREAK, 0);
-    assert_ne!(second_state.flags & VIEM_VIEWPORT_STATE_LINEBREAK, 0);
 
     assert_eq!(viem_core_view_remove(core.handle, first), ViemStatus::Ok);
     assert_eq!(viem_core_view_remove(core.handle, second), ViemStatus::Ok);

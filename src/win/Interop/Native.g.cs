@@ -1590,7 +1590,6 @@ internal static unsafe partial class Native
     public const uint VIEM_EX_FRONTEND_READ_SOURCE = (1u << 14);
     public const uint VIEM_EX_OPTION_WRAP = 1u;
     public const uint VIEM_EX_OPTION_NUMBER = 24u;
-    public const uint VIEM_EX_OPTION_LINEBREAK = 2u;
     public const uint VIEM_EX_OPTION_FILE_FORMAT = 3u;
     public const uint VIEM_EX_OPTION_FILE_FORMATS = 4u;
     public const uint VIEM_EX_OPTION_IGNORECASE = 5u;
@@ -1641,7 +1640,6 @@ internal static unsafe partial class Native
     public const uint VIEM_VIEWPORT_STATE_MAXIMUM_LEFT_EXACT = (1u << 1);
     public const uint VIEM_VIEWPORT_STATE_TOP_EXACT = (1u << 2);
     public const uint VIEM_VIEWPORT_STATE_HAS_LAYOUT = (1u << 3);
-    public const uint VIEM_VIEWPORT_STATE_LINEBREAK = (1u << 4);
     public const uint VIEM_VIEWPORT_STATE_MAXIMUM_TOP_EXACT = (1u << 5);
     public const uint VIEM_STYLE_NAMESPACE_BLOCK = 1u;
     public const uint VIEM_STYLE_NAMESPACE_CHARACTER = 2u;

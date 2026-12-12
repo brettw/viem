@@ -80,43 +80,6 @@ fn diff_groups_have_sparse_aliases_that_follow_explicit_family_colors() {
 }
 
 #[test]
-fn legacy_diff_definitions_keep_their_saved_identity_color_and_clears() {
-    let color = Color { red: 0.3, green: 0.5, blue: 0.7, alpha: 1. };
-    for (name, saved_id, alias) in [
-        ("DiffAdd", "implicit:DiffAdd", Some("Added")),
-        ("DiffDelete", "custom:removals", Some("Removed")),
-        ("DiffChange", "implicit:DiffChange", Some("Changed")),
-        ("Added", "implicit:Added", None),
-        ("Removed", "custom:Removed", None),
-        ("Changed", "implicit:Changed", None),
-    ] {
-        for foreground in [None, Some(color)] {
-            let saved = CharacterStyle {
-                id: StyleId(saved_id.into()),
-                based_on: None,
-                properties: CharacterProperties { foreground, bold: Some(false), ..Default::default() },
-            };
-            let file = File {
-                version: 3, block_styles: vec![],
-                character_styles: vec![CharacterEntry { name: name.into(), style: saved.clone() }],
-                suppressed_character_ids: BTreeSet::new(),
-            };
-            let sheet = parse_json(&serde_json::to_vec(&file).unwrap()).unwrap();
-            assert_eq!(resolve_name(&sheet, name), Some(&saved.id));
-            assert_eq!(sheet.character_styles[&saved.id], saved, "{name}");
-            assert!(!sheet.character_styles.contains_key(&id(name)));
-            if let Some(alias) = alias {
-                assert_eq!(sheet.character_styles[&id(alias)].based_on, Some(saved.id.clone()));
-                assert_eq!(resolved(&sheet, alias), resolved(&sheet, name));
-            }
-            let reloaded = parse_json(&export_snapshot(&sheet).unwrap()).unwrap();
-            assert_eq!(sheet.character_styles, reloaded.character_styles);
-            assert_eq!(sheet.character_metadata, reloaded.character_metadata);
-        }
-    }
-}
-
-#[test]
 fn diff_defaults_preserve_suppressed_names_and_reject_duplicate_saved_definitions() {
     let file = File {
         version: 3, block_styles: vec![], character_styles: vec![],

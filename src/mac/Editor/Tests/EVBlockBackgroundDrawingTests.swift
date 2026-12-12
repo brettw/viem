@@ -178,7 +178,7 @@ final class EVBlockBackgroundDrawingTests: XCTestCase {
     private func makeSurface(_ source: String, typeName requestedType: String? = nil) throws -> EVEditorSurfaceController {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("viem-background-\(UUID().uuidString)")
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
-        let backend = EVCoreDocumentBackend(configuration: EVConfigurationStore(directory: directory, legacyDefaults: nil))
+        let backend = EVCoreDocumentBackend(configuration: EVConfigurationStore(directory: directory))
         try backend.readUntitled(source: Data(source.utf8), typeName: requestedType ?? EVDocument.markdownType)
         let surface = try XCTUnwrap(backend.makeEditorSurface() as? EVEditorSurfaceController)
         surface.loadViewIfNeeded()

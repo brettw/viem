@@ -23,7 +23,7 @@ final class EVBlockExitTests: XCTestCase {
 
     private func configuration() throws -> EVConfigurationStore {
         if let configuration = Self.sharedConfiguration { return configuration }
-        let configuration = EVConfigurationStore(directory: Self.profileDirectory, legacyDefaults: nil)
+        let configuration = EVConfigurationStore(directory: Self.profileDirectory)
         try EVStyleTestFixtures.configure(configuration, declarations: [
             (.baseParagraph, .paragraphFirstLineIndent, .float(0)),
             (.baseParagraph, .paragraphLeadingIndent, .float(0)),

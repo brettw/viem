@@ -7,7 +7,7 @@ final class EVRecentFilesTests: XCTestCase {
   private func fixture() -> EVConfigurationStore {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("viem-recent-files-\(UUID().uuidString)")
     addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
-    return EVConfigurationStore(directory: directory, legacyDefaults: nil)
+    return EVConfigurationStore(directory: directory)
   }
 
   private func file(_ configuration: EVConfigurationStore, _ name: String) -> URL {
@@ -23,7 +23,7 @@ final class EVRecentFilesTests: XCTestCase {
     for url in files { try configuration.recordRecentDocument(url) }
     var expected = Array(files.reversed().prefix(10)).map(canonical)
     XCTAssertEqual(configuration.recentDocumentURLs, expected)
-    let reopened = EVConfigurationStore(directory: configuration.directory, legacyDefaults: nil)
+    let reopened = EVConfigurationStore(directory: configuration.directory)
     XCTAssertEqual(reopened.recentDocumentURLs, expected)
     try reopened.recordRecentDocument(files[6])
     expected.removeAll { $0 == canonical(files[6]) }
@@ -53,7 +53,7 @@ final class EVRecentFilesTests: XCTestCase {
     XCTAssertEqual(configuration.recentDocumentURLs, [canonical(original), canonical(other)])
     try configuration.recordRecentDocument(hard)
     XCTAssertEqual(configuration.recentDocumentURLs, [canonical(hard), canonical(other)])
-    let reopened = EVConfigurationStore(directory: configuration.directory, legacyDefaults: nil)
+    let reopened = EVConfigurationStore(directory: configuration.directory)
     XCTAssertEqual(reopened.recentDocumentURLs.count, 2)
     try reopened.recordRecentDocument(original)
     XCTAssertEqual(reopened.recentDocumentURLs, [canonical(original), canonical(other)])
@@ -64,15 +64,15 @@ final class EVRecentFilesTests: XCTestCase {
     try FileManager.default.createDirectory(at: configuration.directory, withIntermediateDirectories: true)
     let settings = configuration.directory.appendingPathComponent("config.json")
     try Data(#"{"version":1,"future":{"enabled":true},"appearance":{"futureAccent":42}}"#.utf8).write(to: settings)
-    let first = EVConfigurationStore(directory: configuration.directory, legacyDefaults: nil)
-    let second = EVConfigurationStore(directory: configuration.directory, legacyDefaults: nil)
+    let first = EVConfigurationStore(directory: configuration.directory)
+    let second = EVConfigurationStore(directory: configuration.directory)
     let files = (0..<4).map { file(configuration, "\($0).txt") }
     try first.recordRecentDocument(files[0])
     try second.recordRecentDocument(files[1])
     try first.recordRecentDocument(files[2])
     XCTAssertEqual(first.recentDocumentURLs, [files[2], files[1], files[0]].map(canonical))
     try second.clearRecentDocuments()
-    XCTAssertTrue(EVConfigurationStore(directory: configuration.directory, legacyDefaults: nil).recentDocumentURLs.isEmpty)
+    XCTAssertTrue(EVConfigurationStore(directory: configuration.directory).recentDocumentURLs.isEmpty)
     try first.recordRecentDocument(files[3])
     XCTAssertEqual(first.recentDocumentURLs, [canonical(files[3])], "A stale store must not resurrect cleared entries")
     try second.setShowStatusBar(false)
@@ -88,7 +88,7 @@ final class EVRecentFilesTests: XCTestCase {
     let first = file(configuration, "first.txt")
     let second = file(configuration, "second.txt")
     try configuration.recordRecentDocument(first)
-    let stale = EVConfigurationStore(directory: configuration.directory, legacyDefaults: nil)
+    let stale = EVConfigurationStore(directory: configuration.directory)
     try configuration.recordRecentDocument(second)
     let settings = configuration.directory.appendingPathComponent("config.json")
     // Keep distinct formatting and an old modification date: a redundant
@@ -134,7 +134,7 @@ final class EVRecentFilesTests: XCTestCase {
       let settings = configuration.directory.appendingPathComponent("config.json")
       let invalid = try JSONSerialization.data(withJSONObject: ["version": 1, "recentDocuments": value])
       try invalid.write(to: settings)
-      let reopened = EVConfigurationStore(directory: configuration.directory, legacyDefaults: nil)
+      let reopened = EVConfigurationStore(directory: configuration.directory)
       XCTAssertNotNil(reopened.lastError)
       XCTAssertTrue(reopened.recentDocumentURLs.isEmpty)
       XCTAssertThrowsError(try reopened.recordRecentDocument(file(configuration, "valid.txt")))

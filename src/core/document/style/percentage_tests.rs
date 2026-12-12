@@ -218,7 +218,7 @@ fn percentage_size_validation_is_atomic_and_base_paragraph_disallows_relative_si
 }
 
 #[test]
-fn percentage_size_configuration_round_trip_preserves_sparse_units_and_legacy_points() {
+fn percentage_size_configuration_round_trip_preserves_sparse_units_and_points() {
     let sheet = sample_sheet();
     let bytes = sheet
         .default_configuration_json(&DocumentStyleAssignment::new(sheet.base_paragraph.clone()))

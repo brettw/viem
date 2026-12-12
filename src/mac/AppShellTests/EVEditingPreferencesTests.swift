@@ -60,12 +60,9 @@ final class EVEditingPreferencesTests: XCTestCase {
   }
 
   func testSmartQuotesDefaultsOnPersistsAndNotifiesOnlyOnChanges() throws {
-    let suite = "viem-editing-test-\(UUID().uuidString)"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
     let configDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("viem-config-test-\(UUID().uuidString)")
     addTeardownBlock { try? FileManager.default.removeItem(at: configDirectory) }
-    let configuration = EVConfigurationStore(directory: configDirectory, legacyDefaults: defaults)
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let configuration = EVConfigurationStore(directory: configDirectory)
     let center = NotificationCenter()
     let preferences = EVEditingPreferences(configuration: configuration, center: center)
     var changes = 0
@@ -75,22 +72,19 @@ final class EVEditingPreferencesTests: XCTestCase {
     defer { center.removeObserver(observer) }
     XCTAssertTrue(preferences.smartQuotes)
     preferences.setSmartQuotes(false)
-    XCTAssertFalse(EVEditingPreferences(configuration: EVConfigurationStore(directory: configDirectory, legacyDefaults: defaults)).smartQuotes)
+    XCTAssertFalse(EVEditingPreferences(configuration: EVConfigurationStore(directory: configDirectory)).smartQuotes)
     XCTAssertEqual(changes, 1)
     preferences.setSmartQuotes(false)
     XCTAssertEqual(changes, 1)
     preferences.setSmartQuotes(true)
-    XCTAssertTrue(EVEditingPreferences(configuration: EVConfigurationStore(directory: configDirectory, legacyDefaults: defaults)).smartQuotes)
+    XCTAssertTrue(EVEditingPreferences(configuration: EVConfigurationStore(directory: configDirectory)).smartQuotes)
     XCTAssertEqual(changes, 2)
   }
 
   func testEditingCategoryCheckboxUpdatesPreferenceWithoutChangingTheme() throws {
-    let suite = "viem-editing-settings-\(UUID().uuidString)"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
     let configDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("viem-config-test-\(UUID().uuidString)")
     addTeardownBlock { try? FileManager.default.removeItem(at: configDirectory) }
-    let configuration = EVConfigurationStore(directory: configDirectory, legacyDefaults: defaults)
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let configuration = EVConfigurationStore(directory: configDirectory)
     let preferences = EVEditingPreferences(configuration: configuration)
     let theme = EVThemeStore(configuration: configuration)
     let settings = EVSettingsWindowController(store: theme, editingPreferences: preferences)
@@ -116,12 +110,9 @@ final class EVEditingPreferencesTests: XCTestCase {
   }
 
   func testTextWidthDefaultsToEightyPersistsRejectsZeroAndNotifiesOnlyOnChanges() throws {
-    let suite = "viem-editing-width-\(UUID().uuidString)"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
     let configDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("viem-config-test-\(UUID().uuidString)")
     addTeardownBlock { try? FileManager.default.removeItem(at: configDirectory) }
-    let configuration = EVConfigurationStore(directory: configDirectory, legacyDefaults: defaults)
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let configuration = EVConfigurationStore(directory: configDirectory)
     let center = NotificationCenter()
     let preferences = EVEditingPreferences(configuration: configuration, center: center)
     var changes = 0
@@ -137,17 +128,14 @@ final class EVEditingPreferencesTests: XCTestCase {
     XCTAssertFalse(preferences.setTextWidth(0))
     XCTAssertEqual(preferences.textWidth, 72)
     XCTAssertEqual(changes, 1)
-    XCTAssertEqual(EVEditingPreferences(configuration: EVConfigurationStore(directory: configDirectory, legacyDefaults: defaults)).textWidth, 72)
+    XCTAssertEqual(EVEditingPreferences(configuration: EVConfigurationStore(directory: configDirectory)).textWidth, 72)
     XCTAssertTrue(preferences.smartQuotes)
   }
 
   func testEditingCategoryTextWidthFieldValidatesAndFollowsPreference() throws {
-    let suite = "viem-editing-width-settings-\(UUID().uuidString)"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
     let configDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("viem-config-test-\(UUID().uuidString)")
     addTeardownBlock { try? FileManager.default.removeItem(at: configDirectory) }
-    let configuration = EVConfigurationStore(directory: configDirectory, legacyDefaults: defaults)
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let configuration = EVConfigurationStore(directory: configDirectory)
     let preferences = EVEditingPreferences(configuration: configuration)
     let theme = EVThemeStore(configuration: configuration)
     let settings = EVSettingsWindowController(store: theme, editingPreferences: preferences)

@@ -179,7 +179,7 @@ final class EVDocumentReplacementTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("viem-document-replacement-\(UUID().uuidString)")
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
-        let configuration = EVConfigurationStore(directory: directory, legacyDefaults: nil)
+        let configuration = EVConfigurationStore(directory: directory)
         let backend = EVCoreDocumentBackend(configuration: configuration)
         try backend.read(source: Data("original".utf8), typeName: EVDocument.plainTextType,
                          origin: .file(path: "original.txt", automaticCode: false))

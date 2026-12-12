@@ -41,8 +41,7 @@ final class EVVimOpeningTests: XCTestCase {
         var checkout = URL(fileURLWithPath: #filePath)
         for _ in 0..<5 { checkout.deleteLastPathComponent() }
         let resources = checkout.appendingPathComponent(".build/Viem.app/Contents/Resources")
-        let configuration = EVConfigurationStore(directory: directory.appendingPathComponent("settings"),
-          legacyDefaults: nil, bundleResourceURL: resources)
+        let configuration = EVConfigurationStore(directory: directory.appendingPathComponent("settings"), bundleResourceURL: resources)
         let syntax = URL(fileURLWithPath: configuration.bundledVimSyntaxDirectory).appendingPathComponent(syntaxFile)
         _ = try Data(contentsOf: syntax)
         return configuration
@@ -65,8 +64,7 @@ final class EVVimOpeningTests: XCTestCase {
         // the paint, instead of Code mode alone or another syntax provider.
         try Data("syn keyword viemVimFixture viemFixtureCommand\nhi def link viemVimFixture Statement\n".utf8)
             .write(to: syntaxDirectory.appendingPathComponent("vim.vim"))
-        let configuration = EVConfigurationStore(directory: directory.appendingPathComponent("settings"),
-          legacyDefaults: nil, bundleResourceURL: resources)
+        let configuration = EVConfigurationStore(directory: directory.appendingPathComponent("settings"), bundleResourceURL: resources)
         try await checkVimPaint(configuration: configuration, directory: directory, filename: ".vimrc", command: "viemFixtureCommand")
     }
 
@@ -119,8 +117,7 @@ final class EVVimOpeningTests: XCTestCase {
         let quotedPath = original.path.replacingOccurrences(of: "'", with: "''")
         let syntax = "if expand('%') ==# '\(quotedPath)'\n  syn keyword Comment token\nelse\n  syn keyword Constant token\nendif\n"
         try Data(syntax.utf8).write(to: syntaxDirectory.appendingPathComponent("vim.vim"))
-        let configuration = EVConfigurationStore(directory: directory.appendingPathComponent("settings"),
-          legacyDefaults: nil, bundleResourceURL: resources)
+        let configuration = EVConfigurationStore(directory: directory.appendingPathComponent("settings"), bundleResourceURL: resources)
         let backend = EVCoreDocumentBackend(configuration: configuration)
         let document = EVDocument(editorBackend: backend)
         document.recordRecentDocument = { _ in }

@@ -53,7 +53,7 @@ final class EVStyleEditorHierarchyTests: XCTestCase {
     private func isolatedConfiguration() -> EVConfigurationStore {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("viem-style-hierarchy-\(UUID().uuidString)")
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
-        return EVConfigurationStore(directory: directory, legacyDefaults: nil)
+        return EVConfigurationStore(directory: directory)
     }
 
     private func button(_ label: String, in editor: EVStyleEditorViewController) throws -> NSButton {

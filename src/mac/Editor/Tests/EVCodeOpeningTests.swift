@@ -10,8 +10,7 @@ final class EVCodeOpeningTests: XCTestCase {
     private func backend(bundleResourceURL: URL? = Bundle.main.resourceURL) -> EVCoreDocumentBackend {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("viem-code-open-\(UUID().uuidString)")
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
-        return EVCoreDocumentBackend(configuration: EVConfigurationStore(directory: directory,
-            legacyDefaults: nil, bundleResourceURL: bundleResourceURL))
+        return EVCoreDocumentBackend(configuration: EVConfigurationStore(directory: directory, bundleResourceURL: bundleResourceURL))
     }
 
     private func assertRustKeywordIsHighlighted(
@@ -145,7 +144,7 @@ final class EVCodeOpeningTests: XCTestCase {
         }
     }
 
-    func testNativeHTMLDataAndLegacyRecoveryOpenAsCode() throws {
+    func testNativeHTMLDataOpensAsCode() throws {
         let backend = backend()
         let document = EVDocument(editorBackend: backend)
         defer { document.close() }
@@ -158,15 +157,6 @@ final class EVCodeOpeningTests: XCTestCase {
             XCTAssertEqual(document.writableTypes(for: .saveAsOperation), [EVDocument.plainTextType])
             XCTAssertEqual(try document.data(ofType: EVDocument.plainTextType), source)
             XCTAssertFalse(backend.persistenceState.isDirty)
-        }
-        for legacy in ["html", "htmlSource"] {
-            let format = try JSONDecoder().decode(EVSourceFormat.self, from: Data("\"\(legacy)\"".utf8))
-            try backend.restoreRecovery(EVRecoverySnapshot(source: source, format: format,
-                encoding: UInt32(VIEM_ENCODING_UTF8), fileFormat: UInt32(VIEM_FILE_FORMAT_DOS),
-                documentID: 1, documentRevision: 1))
-            XCTAssertEqual(backend.sourceFormat, .code)
-            XCTAssertEqual(try backend.serializedSource(typeName: EVDocument.plainTextType), source)
-            XCTAssertTrue(backend.persistenceState.isRecovered)
         }
     }
 
@@ -350,8 +340,7 @@ final class EVCodeOpeningTests: XCTestCase {
         EVEditorComposition.install()
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("viem-new-file-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let configuration = EVConfigurationStore(directory: directory.appendingPathComponent("profile"),
-            legacyDefaults: nil, bundleResourceURL: Bundle.main.resourceURL)
+        let configuration = EVConfigurationStore(directory: directory.appendingPathComponent("profile"), bundleResourceURL: Bundle.main.resourceURL)
         EVFrontendRegistry.install { EVCoreDocumentBackend(configuration: configuration) }
         addTeardownBlock { @MainActor in
             EVFrontendRegistry.install { EVCoreDocumentBackend() }

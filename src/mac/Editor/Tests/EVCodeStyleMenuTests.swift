@@ -9,7 +9,7 @@ final class EVCodeStyleMenuTests: XCTestCase {
     private func surface() throws -> EVEditorSurfaceController {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("viem-code-style-menu-\(UUID().uuidString)")
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
-        let backend = EVCoreDocumentBackend(configuration: EVConfigurationStore(directory: directory, legacyDefaults: nil))
+        let backend = EVCoreDocumentBackend(configuration: EVConfigurationStore(directory: directory))
         try backend.read(source: Data("fn main() { let count = 42; }\n".utf8),
                          typeName: EVDocument.codeType, origin: .file(path: "main.rs", automaticCode: false))
         let surface = try XCTUnwrap(backend.makeEditorSurface() as? EVEditorSurfaceController)

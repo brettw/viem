@@ -36,7 +36,6 @@ internal static class StyleDefaultsLoadingTests
         ThemeFilenamesAndDeletion(preferences, directory, customPath, midnight);
         VimThemeImport(preferences, directory);
         InvalidThemeFallback(preferences, directory);
-        RetiredProfileFields(directory, midnight);
         preferences.SelectTheme("Custom");
         var window = new EditorWindow(preferences);
         App.Instance.Windows.Add(window);
@@ -279,52 +278,6 @@ internal static class StyleDefaultsLoadingTests
         root["selectedTheme"] = "Missing";
         Write(Path.Combine(directory, "config.json"), root);
         Check(new Preferences(directory).SelectedTheme == null, "a missing selected theme falls back to Default");
-    }
-
-    private static void RetiredProfileFields(string directory, byte[] midnight)
-    {
-        string legacyDirectory = Path.Combine(directory, "legacy");
-        Directory.CreateDirectory(legacyDirectory);
-        string legacyConfigPath = Path.Combine(legacyDirectory, "config.json");
-        var legacyConfig = new JsonObject {
-            ["version"] = 1, ["theme"] = new JsonObject { ["statusFontSize"] = "obsolete", ["foreground"] = false },
-            ["editing"] = new JsonObject { ["smartQuotes"] = true }, ["future"] = 99
-        };
-        Write(legacyConfigPath, legacyConfig);
-        byte[] legacyConfigBytes = File.ReadAllBytes(legacyConfigPath);
-        string[] retiredStyleFiles = ["text_style.json", "markdown_style.json", "code_style.json"];
-        foreach (string file in retiredStyleFiles) File.WriteAllText(Path.Combine(legacyDirectory, file), "obsolete stylesheet");
-        var ignored = new Preferences(legacyDirectory);
-        Check(ignored.SelectedTheme == null && MatchesBuiltInTheme(ignored) && ignored.SmartQuotes && ignored.Error == null
-            && ignored.ThemeNames.Length == 0 && !Directory.Exists(ignored.ThemesDirectory)
-            && File.ReadAllBytes(legacyConfigPath).SequenceEqual(legacyConfigBytes)
-            && retiredStyleFiles.All(file => File.ReadAllText(Path.Combine(legacyDirectory, file)) == "obsolete stylesheet"),
-            "old appearance and top-level stylesheet files are ignored without importing, validating, or rewriting them");
-        ignored.Set("editing", "smartQuotes", JsonValue.Create(false));
-        Check(!new Preferences(legacyDirectory).SmartQuotes
-            && JsonNode.DeepEquals(Read(legacyConfigPath)["theme"], legacyConfig["theme"])
-            && Read(legacyConfigPath)["future"]!.GetValue<int>() == 99,
-            "obsolete appearance data does not block preference edits and is preserved as an unknown config field");
-
-        Directory.CreateDirectory(ignored.ThemesDirectory);
-        string importedPath = Path.Combine(ignored.ThemesDirectory, "Imported.json");
-        var currentTheme = JsonNode.Parse(midnight)!;
-        Status(currentTheme)["character"]!["size"] = 16;
-        Write(importedPath, currentTheme);
-        ignored.SelectTheme("Imported");
-        var selected = new Preferences(legacyDirectory);
-        Check(selected.SelectedTheme == "Imported" && selected.SelectedThemePath == importedPath && selected.StatusStyles.Status.Size == 16
-            && selected.Error == null && selected.ThemeNames.SequenceEqual(new[] { "Imported" })
-            && JsonNode.DeepEquals(Read(legacyConfigPath)["theme"], legacyConfig["theme"]),
-            "a current-format theme named Imported loads normally despite obsolete profile data");
-
-        string freshDirectory = Path.Combine(directory, "legacy-styles-only");
-        Directory.CreateDirectory(freshDirectory);
-        foreach (string file in retiredStyleFiles) File.WriteAllText(Path.Combine(freshDirectory, file), "obsolete stylesheet");
-        var fresh = new Preferences(freshDirectory);
-        Check(fresh.SelectedTheme == "Midnight" && fresh.ThemeNames.SequenceEqual(new[] { "Midnight", "Midnight Mono", "Midnight Proportional", "Paper", "Typewriter" }) && fresh.Error == null
-            && retiredStyleFiles.All(file => File.ReadAllText(Path.Combine(freshDirectory, file)) == "obsolete stylesheet"),
-            "obsolete top-level styles do not suppress fresh-profile presets or create an Imported theme");
     }
 }
 #endif

@@ -14,7 +14,7 @@ final class EVFunctionKeyMappingTests: XCTestCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try Data(startup.utf8).write(to: directory.appendingPathComponent("startup.viem"))
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
-        let configuration = EVConfigurationStore(directory: directory, legacyDefaults: nil)
+        let configuration = EVConfigurationStore(directory: directory)
         let backend = EVCoreDocumentBackend(configuration: configuration)
         let document = EVDocument(editorBackend: backend)
         try document.read(from: Data("first line\nsecond line".utf8), ofType: EVDocument.plainTextType)

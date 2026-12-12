@@ -50,7 +50,7 @@ final class EVCodeStyleInheritanceTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("viem-code-style-inheritance-\(UUID().uuidString)")
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
-        return EVConfigurationStore(directory: directory, legacyDefaults: nil)
+        return EVConfigurationStore(directory: directory)
     }
 
     private func definition(named name: String, in snapshot: EVStyleSheetSnapshot) throws -> EVStyleDefinition {

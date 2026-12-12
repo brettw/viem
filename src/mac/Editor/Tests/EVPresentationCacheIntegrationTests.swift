@@ -259,7 +259,7 @@ final class EVPresentationCacheIntegrationTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("viem-presentation-cache-\(UUID().uuidString)")
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
-        let configuration = EVConfigurationStore(directory: directory, legacyDefaults: nil)
+        let configuration = EVConfigurationStore(directory: directory)
         let backend = EVCoreDocumentBackend(configuration: configuration)
         try backend.readUntitled(source: Data(text.utf8), typeName: type)
         let surface = try XCTUnwrap(backend.makeEditorSurface() as? EVEditorSurfaceController)

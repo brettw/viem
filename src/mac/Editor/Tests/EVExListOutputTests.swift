@@ -10,7 +10,7 @@ final class EVExListOutputTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("viem-list-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let backend = EVCoreDocumentBackend(configuration: EVConfigurationStore(directory: directory, legacyDefaults: nil))
+        let backend = EVCoreDocumentBackend(configuration: EVConfigurationStore(directory: directory))
         let first = "A\tB\0\u{1}\n\u{1b}\u{1f}\u{7f}\u{85}"
         let source = Data((first + "\rcafé 👩‍💻\r").utf8)
         try backend.restoreRecovery(EVRecoverySnapshot(source: source, format: .plainText,
@@ -38,7 +38,7 @@ final class EVExListOutputTests: XCTestCase {
         XCTAssertFalse(surface.canUndo)
 
         // Unix interpretation leaves an interior CR as literal line content.
-        let unixBackend = EVCoreDocumentBackend(configuration: EVConfigurationStore(directory: directory, legacyDefaults: nil))
+        let unixBackend = EVCoreDocumentBackend(configuration: EVConfigurationStore(directory: directory))
         try unixBackend.restoreRecovery(EVRecoverySnapshot(source: Data("A\rB\n".utf8), format: .plainText,
             encoding: UInt32(VIEM_ENCODING_UTF8), fileFormat: UInt32(VIEM_FILE_FORMAT_UNIX),
             documentID: 2, documentRevision: 1))

@@ -36,12 +36,9 @@ final class EVEditingAssistanceIntegrationTests: XCTestCase {
     XCTAssertEqual(try backend.formattedText(), "")
   }
   func testLiveSmartQuotePreferenceOnlyAffectsSubsequentTypedInput() throws {
-    let suite = "viem-assistance-native-\(UUID().uuidString)"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
     let configDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("viem-config-test-\(UUID().uuidString)")
     addTeardownBlock { try? FileManager.default.removeItem(at: configDirectory) }
-    let configuration = EVConfigurationStore(directory: configDirectory, legacyDefaults: defaults)
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let configuration = EVConfigurationStore(directory: configDirectory)
     let preferences = EVEditingPreferences(configuration: configuration)
     preferences.setSmartQuotes(false)
     let backend = EVCoreDocumentBackend()

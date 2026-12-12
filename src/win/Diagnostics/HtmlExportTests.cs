@@ -82,10 +82,6 @@ internal static class HtmlExportTests
                 "untitled documents export without adopting a source path");
         }
         finally { await window.ClosePane(untitled); }
-
-        foreach (string legacy in new[] { "html", "htmlSource" })
-            Check(new RecoverySnapshot(source, legacy, 1, 1, 1, 1).Format == VIEM_FORMAT_CODE,
-                "legacy " + legacy + " recovery uses Code without changing source bytes");
     }
 }
 #endif

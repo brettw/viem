@@ -11,7 +11,7 @@ final class EVCodeStyleLayoutTests: XCTestCase {
     private func configuration() throws -> EVConfigurationStore {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("viem-code-style-layout-\(UUID().uuidString)")
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
-        let configuration = EVConfigurationStore(directory: directory, legacyDefaults: nil)
+        let configuration = EVConfigurationStore(directory: directory)
         try EVStyleTestFixtures.configure(configuration, format: .code, declarations: [
             (.baseParagraph, .characterSize, .float(14)),
             (.baseParagraph, .characterFontFamilies, .stringList(["system-ui"])),

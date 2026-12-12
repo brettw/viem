@@ -8,7 +8,7 @@ import XCTest
 final class EVSharedDocumentCloseTests: XCTestCase {
     private func fixture() throws -> (EVCoreDocumentBackend, EVDocument, EVDocumentWindowController) {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let configuration = EVConfigurationStore(directory: directory, legacyDefaults: nil)
+        let configuration = EVConfigurationStore(directory: directory)
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
         let backend = EVCoreDocumentBackend(configuration: configuration)
         let document = EVDocument(editorBackend: backend)

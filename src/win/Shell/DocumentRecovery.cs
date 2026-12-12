@@ -15,7 +15,7 @@ namespace Viem.Windows.Shell;
 // slot may be replaced or removed. The source file is never autosaved in place.
 internal sealed record RecoverySnapshot(byte[] source, string format, uint encoding, uint fileFormat, ulong documentID, ulong documentRevision)
 {
-    [System.Text.Json.Serialization.JsonIgnore] public uint Format => format switch { "markdown" => 2, "markdownSource" or "html" or "htmlSource" or "code" => 7, _ => 1 };
+    [System.Text.Json.Serialization.JsonIgnore] public uint Format => format switch { "markdown" => 2, "code" => 7, _ => 1 };
     public static RecoverySnapshot Capture(CoreDocument doc)
     { var s = doc.State; return new(doc.Source(s.document_revision), s.format switch { 2 => "markdown", 7 => "code", _ => "plainText" }, s.encoding, s.file_format, s.document_id, s.document_revision); }
 }

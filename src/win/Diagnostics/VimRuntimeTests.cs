@@ -29,13 +29,6 @@ internal static class VimRuntimeTests
 
         string directory = Path.Combine(profile, "vim-settings");
         Directory.CreateDirectory(directory);
-        string config = Path.Combine(directory, "config.json");
-        RetiredRuntimeSetting(directory, config);
-        var legacyProfile = JsonNode.Parse(File.ReadAllText(config))!;
-        legacyProfile["code"]!["vimSyntaxDirectory"] = Path.Combine(directory, "external syntax");
-        Directory.CreateDirectory(legacyProfile["code"]!["vimSyntaxDirectory"]!.GetValue<string>());
-        File.WriteAllText(Path.Combine(legacyProfile["code"]!["vimSyntaxDirectory"]!.GetValue<string>(), "vim.vim"), "\" Deliberately supplies no highlighting.\n");
-        File.WriteAllText(config, legacyProfile.ToJsonString());
         await Paint(device, dispatcher, directory, missing, ".vimrc", "set number\r\nset expandtab\r\n\" editor settings\r\nlet g:example = 'value'\r\n", 3);
         if (!missing)
         {
@@ -158,27 +151,6 @@ internal static class VimRuntimeTests
         finally {
             App.Instance.Windows.Remove(window);
             window.Close();
-        }
-    }
-
-    private static void RetiredRuntimeSetting(string directory, string config)
-    {
-        // An invalid JSON type in the retired setting must not invalidate the profile.
-        foreach (JsonNode legacy in new JsonNode[] { JsonValue.Create("C:\\unused-vim")!, new JsonObject { ["obsolete"] = true } })
-        {
-            var original = new JsonObject { ["version"] = 1, ["future"] = 42, ["code"] = new JsonObject {
-                ["vimSyntaxDirectory"] = legacy, ["future"] = "preserved", ["filenameAssociations"] = new JsonArray() } };
-            File.WriteAllText(config, original.ToJsonString());
-            var preferences = new Preferences(directory);
-            Check(preferences.Error == null && JsonNode.DeepEquals(JsonNode.Parse(File.ReadAllText(config)), original),
-                "legacy syntax directory is ignored without writing on read");
-            preferences.Set("editing", "smartQuotes", true);
-            var saved = JsonNode.Parse(File.ReadAllText(config))!;
-            Check(!((JsonObject)saved["code"]!).ContainsKey("vimSyntaxDirectory")
-                && saved["future"]!.GetValue<int>() == 42 && saved["code"]!["future"]!.GetValue<string>() == "preserved"
-                && saved["code"]!["filenameAssociations"] is JsonArray
-                && !File.ReadAllText(config).Contains(BundledVimRuntime.SyntaxDirectory),
-                "settings writes retire only the syntax directory and never persist resource paths");
         }
     }
 }

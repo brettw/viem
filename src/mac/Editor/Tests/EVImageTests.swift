@@ -602,7 +602,7 @@ final class EVImageTests: XCTestCase {
         for type in [EVDocument.markdownType] {
             let directory = FileManager.default.temporaryDirectory.appendingPathComponent("viem-image-style-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: directory) }
-            let configuration = EVConfigurationStore(directory: directory, legacyDefaults: nil)
+            let configuration = EVConfigurationStore(directory: directory)
             let source = "![alt](https://example.invalid/image.png)"
             let (backend, surface, window) = try editor(source, type: type, configuration: configuration)
             defer { surface.imagePopover.close(); window.close() }

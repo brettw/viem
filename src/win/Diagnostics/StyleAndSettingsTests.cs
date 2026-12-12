@@ -277,8 +277,6 @@ internal static class StyleAndSettingsTests
             await window.ShowThemeSettings(); await InputRoutingTests.Settle();
             Check(settings.Categories.SelectedIndex == (int)SettingsWindow.Category.Theme, "Theme Settings opens Theme explicitly");
             Check(settings.NewTheme.ActualHeight is > 0 and <= 32, "separate settings window inherits compact control density");
-            Check(!Children<ComboBox>(settings.RootControl).Any(control => Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(control) == "Status font"),
-                "Settings retires the status font picker in favor of built-in styles");
             File.WriteAllBytes(discoveredThemePath, priorPaper);
             byte[] beforeDiscovery = File.ReadAllBytes(Path.Combine(preferences.DirectoryPath, "config.json"));
             settings.ThemePicker.IsDropDownOpen = true; await InputRoutingTests.Settle();

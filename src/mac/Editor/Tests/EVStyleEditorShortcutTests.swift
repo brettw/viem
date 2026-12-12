@@ -27,7 +27,7 @@ final class EVStyleEditorShortcutTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("viem-style-menu-validation-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
-        let configuration = EVConfigurationStore(directory: directory, legacyDefaults: nil)
+        let configuration = EVConfigurationStore(directory: directory)
         let backend = EVCoreDocumentBackend(configuration: configuration)
         try backend.read(source: Data("text".utf8), typeName: EVDocument.codeType, origin: .file(path: "notes.md", automaticCode: false))
         let surface = try XCTUnwrap(backend.makeEditorSurface() as? EVEditorSurfaceController)
@@ -56,7 +56,7 @@ final class EVStyleEditorShortcutTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("viem-insert-heading-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
-        let configuration = EVConfigurationStore(directory: directory, legacyDefaults: nil)
+        let configuration = EVConfigurationStore(directory: directory)
         let backend = EVCoreDocumentBackend(configuration: configuration)
         let original = Data("Words".utf8)
         try backend.readUntitled(source: original, typeName: EVDocument.markdownType)
@@ -147,7 +147,7 @@ final class EVStyleEditorShortcutTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("viem-style-shortcut-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
-        let configuration = EVConfigurationStore(directory: directory, legacyDefaults: nil)
+        let configuration = EVConfigurationStore(directory: directory)
         let backend = EVCoreDocumentBackend(configuration: configuration)
         let source = Data("# Title `code` tail\n\nBody".utf8)
         try backend.readUntitled(source: source, typeName: EVDocument.markdownType)

@@ -48,7 +48,6 @@ fn generated_families_are_four_levels_and_deeper_source_is_preserved() {
         let document = open(source, format);
         let sheet = document.projection().style_sheet();
         assert_eq!(sheet.block_styles().filter(|style| style.id.is_internal_list()).count(), 8);
-        assert!(!sheet.block_styles().any(|style| (1..=4).any(|level| style.id.0 == format!("List{level}"))));
         assert_eq!(document.source_bytes(), source.as_bytes());
         assert_eq!(levels(&document), [(false,0),(true,1),(false,2),(true,3),(false,4)]);
         let names = document.projection().blocks().iter().map(|block| block.style.0.as_str()).collect::<Vec<_>>();

@@ -174,7 +174,7 @@ final class EVSmartQuoteIngressTests: XCTestCase {
     private func makeSurface(_ source: String, type: String) throws -> (EVCoreDocumentBackend, EVEditorSurfaceController, EVCoreViewSession) {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("viem-quotes-native-\(UUID().uuidString)")
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
-        let configuration = EVConfigurationStore(directory: directory, legacyDefaults: nil)
+        let configuration = EVConfigurationStore(directory: directory)
         try configuration.setSmartQuotes(true)
         let backend = EVCoreDocumentBackend(configuration: configuration)
         try backend.readUntitled(source: Data(source.utf8), typeName: type)

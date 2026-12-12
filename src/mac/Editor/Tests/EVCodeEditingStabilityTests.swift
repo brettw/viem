@@ -89,7 +89,7 @@ final class EVCodeEditingStabilityTests: XCTestCase {
                              includeComments: Bool = true) throws -> Fixture {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("viem-code-edit-stability-\(UUID().uuidString)")
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
-        let configuration = EVConfigurationStore(directory: directory, legacyDefaults: nil,
+        let configuration = EVConfigurationStore(directory: directory,
             bundleResourceURL: highlighting ? Bundle.main.resourceURL : directory.appendingPathComponent("missing-resources"))
         try EVStyleTestFixtures.configure(configuration, format: .code, declarations: [
             (.baseParagraph, .characterSize, .float(14)),

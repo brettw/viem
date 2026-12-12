@@ -212,7 +212,7 @@ final class EVBackgroundWorkTests: XCTestCase {
     private func makeBackend() -> EVCoreDocumentBackend {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("viem-background-work-\(UUID().uuidString)")
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
-        return EVCoreDocumentBackend(configuration: EVConfigurationStore(directory: directory, legacyDefaults: nil))
+        return EVCoreDocumentBackend(configuration: EVConfigurationStore(directory: directory))
     }
 
     private func drainMainQueue() async {

@@ -9,7 +9,7 @@ final class EVCodeStylesTests: XCTestCase {
     private func configuration() -> EVConfigurationStore {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("viem-code-style-\(UUID().uuidString)")
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
-        return EVConfigurationStore(directory: directory, legacyDefaults: nil)
+        return EVConfigurationStore(directory: directory)
     }
 
     func testUnknownCodeThemeExtensionsPreserveContinuousEditUndo() throws {

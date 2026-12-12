@@ -148,7 +148,7 @@ struct EVPrelayoutBenchmark {
         for _ in 0..<5 { checkout.deleteLastPathComponent() }
         let resources = checkout.appendingPathComponent(".build/Viem.app/Contents/Resources")
         let backend = EVCoreDocumentBackend(configuration:
-            EVConfigurationStore(directory: directory, legacyDefaults: nil, bundleResourceURL: resources))
+            EVConfigurationStore(directory: directory, bundleResourceURL: resources))
         let opened = CFAbsoluteTimeGetCurrent()
         if let filename {
             try backend.read(source: Data(source.utf8), typeName: typeName, origin: .file(path: filename, automaticCode: true))

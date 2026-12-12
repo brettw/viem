@@ -10,7 +10,7 @@ final class EVNativeSelectionTests: XCTestCase {
 
     private func configuration() -> EVConfigurationStore {
         EVConfigurationStore(directory: FileManager.default.temporaryDirectory
-            .appendingPathComponent("viem-select-\(UUID().uuidString)"), legacyDefaults: nil)
+            .appendingPathComponent("viem-select-\(UUID().uuidString)"))
     }
 
     private func fixture(_ text: String = "one two\nlast", configuration: EVConfigurationStore? = nil) throws

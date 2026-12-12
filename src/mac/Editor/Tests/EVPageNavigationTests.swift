@@ -52,7 +52,7 @@ import XCTest
 
     private func check(type: String, width: CGFloat, height: CGFloat, entry: String) throws {
         let configuration = EVConfigurationStore(directory: FileManager.default.temporaryDirectory
-            .appendingPathComponent("viem-page-\(UUID().uuidString)"), legacyDefaults: nil)
+            .appendingPathComponent("viem-page-\(UUID().uuidString)"))
         let backend = EVCoreDocumentBackend(configuration: configuration)
         try backend.readUntitled(source: Data(source.utf8), typeName: type)
         let view = try XCTUnwrap(backend.makeEditorSurface() as? EVEditorSurfaceController)

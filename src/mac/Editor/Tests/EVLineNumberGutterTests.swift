@@ -12,7 +12,7 @@ final class EVLineNumberGutterTests: XCTestCase {
         -> (EVCoreDocumentBackend, EVEditorSurfaceController, EVCoreViewSession) {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("viem-line-numbers-\(UUID().uuidString)")
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
-        let configuration = EVConfigurationStore(directory: directory, legacyDefaults: nil)
+        let configuration = EVConfigurationStore(directory: directory)
         try EVStyleTestFixtures.configure(configuration, format: format, declarations: [
             (.baseParagraph, .characterSize, .float(14)),
             (.baseParagraph, .characterFontFamilies, .stringList(["system-ui"])),

@@ -543,7 +543,6 @@ pub const VIEM_EX_FRONTEND_READ_SOURCE: u32 = 1 << 14;
 
 pub const VIEM_EX_OPTION_WRAP: u32 = 1;
 pub const VIEM_EX_OPTION_NUMBER: u32 = 24;
-pub const VIEM_EX_OPTION_LINEBREAK: u32 = 2;
 pub const VIEM_EX_OPTION_FILE_FORMAT: u32 = 3;
 pub const VIEM_EX_OPTION_FILE_FORMATS: u32 = 4;
 pub const VIEM_EX_OPTION_IGNORECASE: u32 = 5;
@@ -1146,7 +1145,6 @@ pub const VIEM_VIEWPORT_STATE_WRAP: u32 = 1 << 0;
 pub const VIEM_VIEWPORT_STATE_MAXIMUM_LEFT_EXACT: u32 = 1 << 1;
 pub const VIEM_VIEWPORT_STATE_TOP_EXACT: u32 = 1 << 2;
 pub const VIEM_VIEWPORT_STATE_HAS_LAYOUT: u32 = 1 << 3;
-pub const VIEM_VIEWPORT_STATE_LINEBREAK: u32 = 1 << 4;
 pub const VIEM_VIEWPORT_STATE_MAXIMUM_TOP_EXACT: u32 = 1 << 5;
 
 /// Current presentation origin and the exact dependency identity observed in
@@ -4627,8 +4625,6 @@ fn summarize_viewport_state(
     if state.wrap() {
         flags |= VIEM_VIEWPORT_STATE_WRAP;
     }
-    // Reserved compatibility flag: wrapping always uses Unicode word boundaries.
-    flags |= VIEM_VIEWPORT_STATE_LINEBREAK;
     let maximum_left = if let Some(maximum_left) = state.maximum_left() {
         flags |= VIEM_VIEWPORT_STATE_MAXIMUM_LEFT_EXACT;
         maximum_left
@@ -5813,7 +5809,7 @@ fn export_style_sheet_snapshot(sheet: &crate::document::StyleSheet, identity: Vi
         }
 
         let is_base_paragraph = style.id == sheet.base_paragraph;
-        let mut flags = if style.id.is_internal_list() || style.id.legacy_list_level().is_some() {
+        let mut flags = if style.id.is_internal_list() {
             VIEM_STYLE_DEFINITION_INTERNAL_LIST
         } else {
             0

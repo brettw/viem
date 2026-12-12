@@ -47,7 +47,7 @@ final class EVBlockingEditIntegrationTests: XCTestCase {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             originalDocuments = Set(NSDocumentController.shared.documents.map(ObjectIdentifier.init))
             let configuration = EVConfigurationStore(
-                directory: directory.appendingPathComponent("profile", isDirectory: true), legacyDefaults: nil)
+                directory: directory.appendingPathComponent("profile", isDirectory: true))
             delegate = EVApplicationDelegate(configuration: configuration,
                 launchArguments: launchArguments, launchDirectory: directory,
                 blockingCompletion: initialCaller?.completion)

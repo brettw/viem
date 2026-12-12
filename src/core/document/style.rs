@@ -128,13 +128,6 @@ impl StyleId {
         None
     }
 
-    pub(crate) fn legacy_list_level(&self) -> Option<u16> {
-        self.0
-            .strip_prefix("List")
-            .and_then(|n| n.parse::<u16>().ok())
-            .filter(|level| (1..=256).contains(level) && self.0 == format!("List{level}"))
-    }
-
     pub fn is_internal(&self) -> bool {
         self.builtin_block_display_name().is_some() || self.internal_character_display_name().is_some()
     }
@@ -158,16 +151,6 @@ impl StyleId {
             "Builtin diff removed line" => Some("Removed line"),
             "Builtin diff collapsed context" => Some("Collapsed context"),
             _ => None,
-        }
-    }
-
-    /// Previously saved gutter records used the stable ID as the display name.
-    /// Normalize only that fixed metadata while retaining their declarations.
-    pub(crate) fn normalize_saved_builtin_block_name(&self, name: &mut String) {
-        if matches!(self.0.as_str(), "Builtin line number" | "Builtin current line number")
-            && *name == self.0
-        {
-            *name = self.builtin_block_display_name().unwrap().into();
         }
     }
 }
@@ -1698,49 +1681,6 @@ impl StyleSheet {
             },
             u16::from(zero_based_level).min(3) + 1
         ))
-    }
-
-    /// Restore a legacy ListN baseline while reading a saved legacy rule.
-    pub(crate) fn ensure_list_level(&mut self, level: u16) {
-        let first = self
-            .block_styles
-            .get(&StyleId("List1".into()))
-            .or_else(|| self.block_styles.get(&StyleId::from("BulletedList1")))
-            .map(|style| style.block.clone())
-            .unwrap_or_default();
-        let step = first.leading_indent.filter(|value| *value != 0.0).unwrap_or(32.0);
-        for level in 1..=level {
-            let id = StyleId(format!("List{level}"));
-            if self.block_styles.contains_key(&id)
-                || self.deleted_configuration_blocks.contains(&id)
-            {
-                continue;
-            }
-            self.block_styles.insert(
-                id.clone(),
-                BlockStyle {
-                    id: id.clone(),
-                    based_on: Some(self.base_paragraph.clone()),
-                    next_paragraph_style: None,
-                    role: BlockRole::Paragraph,
-                    character: CharacterProperties::default(),
-                    block: BlockProperties {
-                        leading_indent: Some(step * f32::from(level)),
-                        first_line_indent: Some(first.first_line_indent.unwrap_or(0.0)),
-                        margin_top: first.margin_top,
-                        margin_bottom: first.margin_bottom,
-                        ..Default::default()
-                    },
-                },
-            );
-            self.block_metadata.insert(
-                id,
-                StyleDefinitionMetadata {
-                    display_name: format!("List Level {level}"),
-                    origin: StyleDefinitionOrigin::GeneratedConfiguration,
-                },
-            );
-        }
     }
 
     pub fn block_style_metadata(&self, id: &StyleId) -> Option<&StyleDefinitionMetadata> {
@@ -5033,13 +4973,12 @@ mod chrome_tests {
     }
 
     #[test]
-    fn saved_gutter_labels_normalize_metadata_without_losing_declarations() {
+    fn saved_gutter_declarations_load_with_their_display_names() {
         let sheet = StyleSheet::plain_text();
         let mut saved: serde_json::Value = serde_json::from_slice(&sheet.default_configuration_json(
             &DocumentStyleAssignment::new(sheet.base_paragraph.clone())).unwrap()).unwrap();
         for entry in saved["block_styles"].as_array_mut().unwrap() {
             if matches!(entry["id"].as_str(), Some("Builtin line number" | "Builtin current line number")) {
-                entry["name"] = entry["id"].clone();
                 entry["character"] = serde_json::json!({"size":19,"bold":true});
                 entry["block"] = serde_json::json!({"padding_left":7,"border_right_width":2});
             }

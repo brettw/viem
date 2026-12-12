@@ -85,7 +85,7 @@ final class EVBaseParagraphStyleEditorTests: XCTestCase {
     private func isolatedConfiguration() throws -> EVConfigurationStore {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("viem-base-paragraph-\(UUID().uuidString)")
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
-        let configuration = EVConfigurationStore(directory: directory, legacyDefaults: nil)
+        let configuration = EVConfigurationStore(directory: directory)
         // These control tests need a family with available faces, independently
         // of the preset font and whether bundled fonts were registered by an app.
         for format in [EVSourceFormat.markdown, .code] {

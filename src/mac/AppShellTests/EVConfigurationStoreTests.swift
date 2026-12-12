@@ -17,13 +17,13 @@ final class EVConfigurationStoreTests: XCTestCase {
     XCTAssertThrowsError(try EVConfigurationStore.normalized(["version": 1, "windows": ["showMenu": 1]]))
   }
   func testMarkdownAutodetectDefaultsOnPersistsAndUpdatesLivePreferences() throws {
-    let (directory, legacy) = try fixture()
-    let store = EVConfigurationStore(directory: directory, legacyDefaults: legacy)
+    let directory = fixture()
+    let store = EVConfigurationStore(directory: directory)
     let preferences = EVEditingPreferences(configuration: store)
     XCTAssertTrue(preferences.markdownAutodetect)
     preferences.setMarkdownAutodetect(false)
     XCTAssertFalse(preferences.markdownAutodetect)
-    let reopened = EVConfigurationStore(directory: directory, legacyDefaults: legacy)
+    let reopened = EVConfigurationStore(directory: directory)
     XCTAssertFalse(reopened.markdownAutodetect)
     try reopened.setSmartQuotes(true)
     try reopened.setMarkdownAutodetect(true)
@@ -32,40 +32,38 @@ final class EVConfigurationStoreTests: XCTestCase {
   }
 
   func testSmartHomeDefaultsOnAndPersistsToLivePreferences() throws {
-    let (directory, legacy) = try fixture()
-    let store = EVConfigurationStore(directory: directory, legacyDefaults: legacy)
+    let directory = fixture()
+    let store = EVConfigurationStore(directory: directory)
     let preferences = EVEditingPreferences(configuration: store)
     XCTAssertTrue(preferences.smartHome)
     preferences.setSmartHome(false)
     XCTAssertFalse(preferences.smartHome)
-    let reopened = EVConfigurationStore(directory: directory, legacyDefaults: legacy)
+    let reopened = EVConfigurationStore(directory: directory)
     XCTAssertFalse(reopened.smartHome)
     try reopened.setSmartHome(true)
     XCTAssertTrue(preferences.smartHome)
   }
 
   func testInvalidMarkdownAutodetectDoesNotOverwriteSettings() throws {
-    let (directory, legacy) = try fixture()
+    let directory = fixture()
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let file = directory.appendingPathComponent("config.json")
     let before = Data(#"{"version":1,"editing":{"markdownAutodetect":1}}"#.utf8)
     try before.write(to: file)
-    let store = EVConfigurationStore(directory: directory, legacyDefaults: legacy)
+    let store = EVConfigurationStore(directory: directory)
     XCTAssertTrue(store.markdownAutodetect)
     XCTAssertNotNil(store.lastError)
     XCTAssertThrowsError(try store.setMarkdownAutodetect(false))
     XCTAssertEqual(try Data(contentsOf: file), before)
   }
-  private func fixture() throws -> (URL, UserDefaults) {
+  private func fixture() -> URL {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("viem-json-\(UUID().uuidString)")
-    let name = "viem-json-legacy-\(UUID().uuidString)"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
-    addTeardownBlock { try? FileManager.default.removeItem(at: directory); defaults.removePersistentDomain(forName: name) }
-    return (directory, defaults)
+    addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+    return directory
   }
   func testZoomDefaultsAndPersistsWithoutBroadcastingToExistingViews() throws {
-    let (directory, legacy) = try fixture()
-    let store = EVConfigurationStore(directory: directory, legacyDefaults: legacy)
+    let directory = fixture()
+    let store = EVConfigurationStore(directory: directory)
     XCTAssertEqual(store.zoomScale, 1)
     let changed = expectation(description: "Zoom is only a new-view default")
     changed.isInverted = true
@@ -74,7 +72,7 @@ final class EVConfigurationStoreTests: XCTestCase {
     defer { NotificationCenter.default.removeObserver(observer) }
     for scale in [Float(0.25), 1.03, 5, 1] {
       try store.setZoomScale(scale)
-      XCTAssertEqual(EVConfigurationStore(directory: directory, legacyDefaults: legacy).zoomScale, scale)
+      XCTAssertEqual(EVConfigurationStore(directory: directory).zoomScale, scale)
     }
     let file = directory.appendingPathComponent("config.json")
     let saved = try Data(contentsOf: file)
@@ -86,54 +84,54 @@ final class EVConfigurationStoreTests: XCTestCase {
     wait(for: [changed], timeout: 0.01)
   }
   func testInvalidSavedZoomFallsBackWithoutOverwritingSettings() throws {
-    let (directory, legacy) = try fixture()
+    let directory = fixture()
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let file = directory.appendingPathComponent("config.json")
     let before = Data(#"{"version":1,"view":{"zoomScale":false}}"#.utf8)
     try before.write(to: file)
-    let store = EVConfigurationStore(directory: directory, legacyDefaults: legacy)
+    let store = EVConfigurationStore(directory: directory)
     XCTAssertEqual(store.zoomScale, 1)
     XCTAssertNotNil(store.lastError)
     XCTAssertThrowsError(try store.setZoomScale(1.25))
     XCTAssertEqual(try Data(contentsOf: file), before)
   }
   func testUnknownKeysSurviveUpdatesAndIndependentStoresMerge() throws {
-    let (directory, legacy) = try fixture()
+    let directory = fixture()
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let file = directory.appendingPathComponent("config.json")
     try Data(#"{"version":1,"future":{"enabled":true},"editing":{"futureMode":"x","smartQuotes":false}}"#.utf8).write(to: file)
-    let first = EVConfigurationStore(directory: directory, legacyDefaults: legacy)
-    let second = EVConfigurationStore(directory: directory, legacyDefaults: legacy)
+    let first = EVConfigurationStore(directory: directory)
+    let second = EVConfigurationStore(directory: directory)
     try first.setTheme(.midnight); try second.setSmartQuotes(true)
     let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
     XCTAssertEqual((object["future"] as? [String: Bool])?["enabled"], true)
     XCTAssertEqual((object["editing"] as? [String: Any])?["futureMode"] as? String, "x")
-    let reopened = EVConfigurationStore(directory: directory, legacyDefaults: legacy)
+    let reopened = EVConfigurationStore(directory: directory)
     XCTAssertEqual(reopened.theme, .midnight); XCTAssertTrue(reopened.smartQuotes)
   }
   func testMarkdownFormattedViewDefaultsOnAndPersistsWithoutLosingOtherPreferences() throws {
-    let (directory, legacy) = try fixture()
-    let store = EVConfigurationStore(directory: directory, legacyDefaults: legacy)
+    let directory = fixture()
+    let store = EVConfigurationStore(directory: directory)
     XCTAssertTrue(store.markdownFormattedView)
     try store.setSmartQuotes(true)
     try store.setMarkdownFormattedView(true)
-    let reopened = EVConfigurationStore(directory: directory, legacyDefaults: legacy)
+    let reopened = EVConfigurationStore(directory: directory)
     XCTAssertTrue(reopened.markdownFormattedView)
     XCTAssertTrue(reopened.smartQuotes)
     try reopened.setMarkdownFormattedView(false)
-    XCTAssertFalse(EVConfigurationStore(directory: directory, legacyDefaults: legacy).markdownFormattedView)
+    XCTAssertFalse(EVConfigurationStore(directory: directory).markdownFormattedView)
     let object = try XCTUnwrap(JSONSerialization.jsonObject(with:
       Data(contentsOf: directory.appendingPathComponent("config.json"))) as? [String: Any])
     XCTAssertEqual((object["editing"] as? [String: Any])?["markdownFormattedView"] as? Bool, false)
   }
   func testInvalidMarkdownFormattedViewValuesAreRejectedWithoutOverwriting() throws {
     for value in ["1", "0", "\"true\"", "null", "[]"] {
-      let (directory, legacy) = try fixture()
+      let directory = fixture()
       try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
       let file = directory.appendingPathComponent("config.json")
       let before = Data(#"{"version":1,"editing":{"markdownFormattedView":\#(value)}}"#.utf8)
       try before.write(to: file)
-      let store = EVConfigurationStore(directory: directory, legacyDefaults: legacy)
+      let store = EVConfigurationStore(directory: directory)
       XCTAssertTrue(store.markdownFormattedView)
       XCTAssertNotNil(store.lastError)
       XCTAssertThrowsError(try store.setMarkdownFormattedView(true))
@@ -142,19 +140,19 @@ final class EVConfigurationStoreTests: XCTestCase {
   }
   func testInvalidVersionValuesAndMalformedJSONAreNeverOverwritten() throws {
     for text in [#"{"version":2}"#, #"{"version":true}"#, #"{"version":1,"editing":{"smartQuotes":1}}"#, "{broken"] {
-      let (directory, legacy) = try fixture()
+      let directory = fixture()
       try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
       let file = directory.appendingPathComponent("config.json")
       let before = Data(text.utf8); try before.write(to: file)
-      let store = EVConfigurationStore(directory: directory, legacyDefaults: legacy)
+      let store = EVConfigurationStore(directory: directory)
       XCTAssertNotNil(store.lastError); XCTAssertTrue(store.smartQuotes)
       XCTAssertThrowsError(try store.setSmartQuotes(true))
       XCTAssertEqual(try Data(contentsOf: file), before)
     }
   }
   func testWriteFailureDoesNotPublishSettingsChange() throws {
-    let (directory, legacy) = try fixture()
-    let store = EVConfigurationStore(directory: directory, legacyDefaults: legacy)
+    let directory = fixture()
+    let store = EVConfigurationStore(directory: directory)
     try FileManager.default.removeItem(at: directory)
     try Data("obstruction".utf8).write(to: directory)
     let preferences = EVEditingPreferences(configuration: store)
@@ -163,8 +161,8 @@ final class EVConfigurationStoreTests: XCTestCase {
     XCTAssertEqual(try Data(contentsOf: directory), Data("obstruction".utf8))
   }
   func testInvalidExternalConfigurationChangeIsReportedWithoutPublishing() throws {
-    let (directory, legacy) = try fixture()
-    let store = EVConfigurationStore(directory: directory, legacyDefaults: legacy)
+    let directory = fixture()
+    let store = EVConfigurationStore(directory: directory)
     try store.setSmartQuotes(true)
     let file = directory.appendingPathComponent("config.json")
     let external = Data(#"{"version":2,"future":true}"#.utf8)
@@ -175,13 +173,13 @@ final class EVConfigurationStoreTests: XCTestCase {
     XCTAssertEqual(try Data(contentsOf: file), external)
   }
   func testTextWidthDefaultsToEightyPersistsAndPreservesUnrelatedSettings() throws {
-    let (directory, legacy) = try fixture()
-    let store = EVConfigurationStore(directory: directory, legacyDefaults: legacy)
+    let directory = fixture()
+    let store = EVConfigurationStore(directory: directory)
     XCTAssertEqual(store.textWidth, 80)
     try store.setSmartQuotes(true)
     try store.setTextWidth(72)
     XCTAssertEqual(store.textWidth, 72)
-    let reopened = EVConfigurationStore(directory: directory, legacyDefaults: legacy)
+    let reopened = EVConfigurationStore(directory: directory)
     XCTAssertEqual(reopened.textWidth, 72); XCTAssertTrue(reopened.smartQuotes)
     XCTAssertThrowsError(try reopened.setTextWidth(0))
     XCTAssertEqual(reopened.textWidth, 72)
@@ -192,25 +190,25 @@ final class EVConfigurationStoreTests: XCTestCase {
   }
   func testInvalidTextWidthValuesAreRejectedWithoutOverwriting() throws {
     for value in ["0", "-1", "1.5", "true", "\"80\"", "4294967296", "null"] {
-      let (directory, legacy) = try fixture()
+      let directory = fixture()
       try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
       let file = directory.appendingPathComponent("config.json")
       let before = Data(#"{"version":1,"editing":{"textWidth":\#(value)}}"#.utf8); try before.write(to: file)
-      let store = EVConfigurationStore(directory: directory, legacyDefaults: legacy)
+      let store = EVConfigurationStore(directory: directory)
       XCTAssertNotNil(store.lastError, value); XCTAssertEqual(store.textWidth, 80, value)
       XCTAssertThrowsError(try store.setTextWidth(72), value)
       XCTAssertEqual(try Data(contentsOf: file), before, value)
     }
-    let (directory, legacy) = try fixture()
+    let directory = fixture()
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let file = directory.appendingPathComponent("config.json")
     try Data(#"{"version":1,"editing":{"textWidth":4294967295}}"#.utf8).write(to: file)
-    let store = EVConfigurationStore(directory: directory, legacyDefaults: legacy)
+    let store = EVConfigurationStore(directory: directory)
     XCTAssertNil(store.lastError); XCTAssertEqual(store.textWidth, UInt32.max)
   }
   func testThemeStyleSheetsAreFormatSpecificVersionedAndPreserveUnknownData() throws {
-    let (directory, legacy) = try fixture()
-    let store = EVConfigurationStore(directory: directory, legacyDefaults: legacy)
+    let directory = fixture()
+    let store = EVConfigurationStore(directory: directory)
     XCTAssertNotNil(try store.styleDefaults(named: "text"))
     var original = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(store.styleDefaults(named: "markdown"))) as? [String: Any])
     original["future"] = 42

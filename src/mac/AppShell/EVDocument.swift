@@ -9,16 +9,6 @@ public enum EVSourceFormat: String, CaseIterable, Equatable, Sendable, Codable {
 
     public var isMarkdown: Bool { self == .markdown }
 
-    public init(from decoder: any Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        let value = try container.decode(String.self)
-        if ["html", "htmlSource", "markdownSource"].contains(value) { self = .code; return }
-        guard let format = Self(rawValue: value) else {
-            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown document format")
-        }
-        self = format
-    }
-
     public var displayName: String {
         switch self {
         case .plainText: "Plain Text"

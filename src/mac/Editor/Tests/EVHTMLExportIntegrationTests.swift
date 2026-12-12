@@ -10,7 +10,7 @@ final class EVHTMLExportIntegrationTests: XCTestCase {
     private func surface(_ source: String, type: String, filename: String = "") throws -> EVEditorSurfaceController {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("viem-html-export-core-\(UUID().uuidString)")
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
-        let configuration = EVConfigurationStore(directory: directory, legacyDefaults: nil)
+        let configuration = EVConfigurationStore(directory: directory)
         try EVStyleTestFixtures.configure(configuration, declarations: [
             (.baseParagraph, .characterWeight, .unsigned(400)),
         ])

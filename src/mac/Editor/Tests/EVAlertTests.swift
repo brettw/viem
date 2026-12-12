@@ -9,7 +9,7 @@ final class EVAlertTests: XCTestCase {
     private func surface(_ source: String) throws -> (EVCoreDocumentBackend, EVEditorSurfaceController) {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("viem-alert-\(UUID().uuidString)")
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
-        let backend = EVCoreDocumentBackend(configuration: EVConfigurationStore(directory: directory, legacyDefaults: nil))
+        let backend = EVCoreDocumentBackend(configuration: EVConfigurationStore(directory: directory))
         try backend.readUntitled(source: Data(source.utf8), typeName: EVDocument.markdownType)
         let surface = try XCTUnwrap(backend.makeEditorSurface() as? EVEditorSurfaceController)
         surface.loadViewIfNeeded()

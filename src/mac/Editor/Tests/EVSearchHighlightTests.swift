@@ -16,7 +16,7 @@ final class EVSearchHighlightTests: XCTestCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try Data((settings + "\n").utf8).write(to: directory.appendingPathComponent("startup.viem"))
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
-        let backend = EVCoreDocumentBackend(configuration: EVConfigurationStore(directory: directory, legacyDefaults: nil))
+        let backend = EVCoreDocumentBackend(configuration: EVConfigurationStore(directory: directory))
         try backend.readUntitled(source: Data(source.utf8), typeName: EVDocument.plainTextType)
         return (backend, try makeSurface(backend))
     }

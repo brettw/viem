@@ -119,7 +119,7 @@ final class EVViewMarginIntegrationTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("viem-startup-margins-\(UUID().uuidString)")
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
-        let configuration = EVConfigurationStore(directory: directory, legacyDefaults: nil)
+        let configuration = EVConfigurationStore(directory: directory)
         let margins = EVViewMargins(top: 23, left: 31, bottom: 17, right: 29)
         try configuration.setViewMargins(margins)
         try saveMarkdownSize(18, configuration: configuration)

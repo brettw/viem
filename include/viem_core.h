@@ -447,7 +447,6 @@ ViemStatus viem_external_file_review_finish(
 
 #define VIEM_EX_OPTION_WRAP 1u
 #define VIEM_EX_OPTION_NUMBER 24u
-#define VIEM_EX_OPTION_LINEBREAK 2u
 #define VIEM_EX_OPTION_FILE_FORMAT 3u
 #define VIEM_EX_OPTION_FILE_FORMATS 4u
 #define VIEM_EX_OPTION_IGNORECASE 5u
@@ -908,8 +907,6 @@ typedef struct ViemViewportOrigin {
 #define VIEM_VIEWPORT_STATE_MAXIMUM_LEFT_EXACT (1u << 1)
 #define VIEM_VIEWPORT_STATE_TOP_EXACT (1u << 2)
 #define VIEM_VIEWPORT_STATE_HAS_LAYOUT (1u << 3)
-/* Reserved compatibility flag, always set: wrapping uses word boundaries. */
-#define VIEM_VIEWPORT_STATE_LINEBREAK (1u << 4)
 #define VIEM_VIEWPORT_STATE_MAXIMUM_TOP_EXACT (1u << 5)
 
 /* Explicit replacement recovery hints in zero-based logical hard-line and

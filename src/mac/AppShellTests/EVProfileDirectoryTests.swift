@@ -8,18 +8,15 @@ final class EVProfileDirectoryTests: XCTestCase {
     let home = URL(fileURLWithPath: "/Users/writer", isDirectory: true)
     let normal = EVProfileDirectory.resolve(environment: [:], homeDirectory: home)
     XCTAssertEqual(normal.url.path, "/Users/writer/.viem")
-    XCTAssertTrue(normal.usesDefaultDirectory)
 
     let environment = ["VIEM_CONFIG_DIR": "/tmp/viem alternate profile"]
     let alternate = EVProfileDirectory.resolve(environment: environment, homeDirectory: home)
     XCTAssertEqual(alternate.url.path, "/tmp/viem alternate profile")
-    XCTAssertFalse(alternate.usesDefaultDirectory)
 
     let explicit = EVProfileDirectory.resolve(
       directory: URL(fileURLWithPath: "/tmp/viem-explicit", isDirectory: true),
       environment: environment, homeDirectory: home)
     XCTAssertEqual(explicit.url.path, "/tmp/viem-explicit")
-    XCTAssertFalse(explicit.usesDefaultDirectory)
   }
 
   func testSettingsAndStylesUseTheResolvedProfile() throws {

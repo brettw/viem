@@ -176,7 +176,7 @@ final class EVStyleEditorTests: XCTestCase {
     private func styleConfiguration() throws -> EVConfigurationStore {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("viem-style-editor-\(UUID().uuidString)")
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
-        let configuration = EVConfigurationStore(directory: directory, legacyDefaults: nil)
+        let configuration = EVConfigurationStore(directory: directory)
         try EVStyleTestFixtures.configure(configuration, declarations: [
             (.baseParagraph, .characterSize, .float(14)),
             (.baseParagraph, .characterFontFamilies, .stringList(["system-ui"])),

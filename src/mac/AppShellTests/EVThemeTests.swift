@@ -6,12 +6,9 @@ import XCTest
 @MainActor
 final class EVThemeTests: XCTestCase {
   func testThemePersistsSeparatelyAndRejectsInvalidSettings() throws {
-    let name = "com.viem.tests.theme.\(UUID().uuidString)"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
     let configDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("viem-config-test-\(UUID().uuidString)")
     addTeardownBlock { try? FileManager.default.removeItem(at: configDirectory) }
-    let configuration = EVConfigurationStore(directory: configDirectory, legacyDefaults: defaults)
-    defer { defaults.removePersistentDomain(forName: name) }
+    let configuration = EVConfigurationStore(directory: configDirectory)
     let center = NotificationCenter()
     let store = EVThemeStore(configuration: configuration, center: center)
     var notifications = 0
@@ -23,7 +20,7 @@ final class EVThemeTests: XCTestCase {
     theme.caret = EVThemeColor(0.2, 0.3, 0.4)
     store.update(theme)
     XCTAssertEqual(notifications, 1)
-    XCTAssertEqual(EVThemeStore(configuration: EVConfigurationStore(directory: configDirectory, legacyDefaults: defaults)).theme, theme)
+    XCTAssertEqual(EVThemeStore(configuration: EVConfigurationStore(directory: configDirectory)).theme, theme)
     let generation = store.generation
     store.update(theme)
     var invalid = theme
@@ -38,14 +35,11 @@ final class EVThemeTests: XCTestCase {
   }
 
   func testMalformedSavedThemeFallsBackAndSettingsWindowFits() throws {
-    let name = "com.viem.tests.theme.\(UUID().uuidString)"
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
     let configDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("viem-config-test-\(UUID().uuidString)")
     addTeardownBlock { try? FileManager.default.removeItem(at: configDirectory) }
-    let configuration = EVConfigurationStore(directory: configDirectory, legacyDefaults: defaults)
-    defer { defaults.removePersistentDomain(forName: name) }
+    let configuration = EVConfigurationStore(directory: configDirectory)
     try Data("invalid json".utf8).write(to: XCTUnwrap(configuration.selectedThemeURL))
-    let reopened = EVConfigurationStore(directory: configDirectory, legacyDefaults: defaults)
+    let reopened = EVConfigurationStore(directory: configDirectory)
     XCTAssertNotNil(reopened.lastError)
     let store = EVThemeStore(configuration: reopened)
     XCTAssertEqual(store.theme, .midnight)
@@ -69,7 +63,7 @@ final class EVThemeTests: XCTestCase {
       window.contentLayoutRect.height / 2)
   }
 
-  func testStatusChromeResolvesSparseInheritanceAndIgnoresRemovedAppearanceKeys() throws {
+  func testStatusChromeResolvesSparseInheritance() throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("viem-theme-chrome-\(UUID().uuidString)")
     addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
     let configuration = EVConfigurationStore(directory: directory)
@@ -82,16 +76,6 @@ final class EVThemeTests: XCTestCase {
     XCTAssertEqual(store.chromeStyles.statusCommand.font.pointSize, 18)
     XCTAssertEqual(store.chromeStyles.statusCommand.topBorder.width, 0)
     XCTAssertEqual(EVThemeStore(configuration: EVConfigurationStore(directory: directory)).chromeStyles.statusBar.font.pointSize, 18)
-    let file = try XCTUnwrap(configuration.selectedThemeURL)
-    var root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
-    var appearance = try XCTUnwrap(root["theme"] as? [String: Any])
-    appearance["statusFontSize"] = 999
-    appearance["statusFontFamily"] = "missing font"
-    root["theme"] = appearance
-    try JSONSerialization.data(withJSONObject: root).write(to: file)
-    let reopened = EVConfigurationStore(directory: directory)
-    XCTAssertNil(reopened.lastError)
-    XCTAssertEqual(EVThemeStore(configuration: reopened).chromeStyles.statusBar.font.pointSize, 18)
   }
 
   func testStatusStyleEditsFromMarkdownPublishAllFamiliesAtomically() throws {

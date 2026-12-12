@@ -90,7 +90,7 @@ final class EVCodeScrollingTests: XCTestCase {
         let resources = checkout.appendingPathComponent(".build/Viem.app/Contents/Resources")
         _ = try Data(contentsOf: resources.appendingPathComponent("vim/runtime/syntax/rust.vim"))
         let backend = EVCoreDocumentBackend(configuration:
-            EVConfigurationStore(directory: directory, legacyDefaults: nil, bundleResourceURL: resources))
+            EVConfigurationStore(directory: directory, bundleResourceURL: resources))
         try backend.read(source: source, typeName: EVDocument.plainTextType,
                          origin: .file(path: filename, automaticCode: true))
         XCTAssertEqual(backend.sourceFormat, .code)

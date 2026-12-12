@@ -345,7 +345,7 @@ final class EVCoreStateMenuIntegrationTests: XCTestCase {
     func testZoomIsExactViewLocalLayoutStateAndActualSizeRestoresOne() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("viem-view-zoom-\(UUID().uuidString)")
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
-        let backend = EVCoreDocumentBackend(configuration: EVConfigurationStore(directory: directory, legacyDefaults: nil))
+        let backend = EVCoreDocumentBackend(configuration: EVConfigurationStore(directory: directory))
         try backend.readUntitled(
             source: Data("A proportional sentence that wraps differently under magnification.".utf8),
             typeName: "public.plain-text"

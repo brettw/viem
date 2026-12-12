@@ -64,7 +64,7 @@ final class EVVariableFontIntegrationTests: XCTestCase {
     private func fixture(family: String = "Recursive", face: String = "", weight: UInt32 = 400) throws -> (EVConfigurationStore, EVCoreDocumentBackend, EVEditorSurfaceController, EVThemeStyleSession, EVStyleEditorViewController) {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("viem-variable-font-\(UUID().uuidString)")
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
-        let config = EVConfigurationStore(directory: directory, legacyDefaults: nil)
+        let config = EVConfigurationStore(directory: directory)
         try config.createTheme(named: "Variable")
         let styles = try EVThemeStyleSession(configuration: config, format: .plainText)
         try styles.edit(key: .baseParagraph, expected: styles.snapshot().identity,
