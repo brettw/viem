@@ -4,6 +4,7 @@ import argparse
 import datetime
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 import subprocess
@@ -37,13 +38,27 @@ def split_swift_arguments(arguments):
     return build, test
 
 
-def artifact_roots(bin_dir, profile, package, require=True):
-    roots = [ROOT / 'target' / profile / 'libviem_core.a', bin_dir / 'ViemPackageTests.xctest']
+def test_targets(manifest=ROOT / 'Package.swift'):
+    """Test target names, read without `swift package dump-package` (seconds per call)."""
+    names = re.findall(r'\.testTarget\(\s*name:\s*"([^"]+)"', manifest.read_text())
+    if not names: raise RuntimeError(f'no test targets found in {manifest}')
+    return names
+
+
+def artifact_roots(bin_dir, profile, package, targets, require=True):
+    """SwiftPM's deprecated native build system links one combined test
+    bundle; its default Swift Build backend links one bundle per test target."""
+    roots = [ROOT / 'target' / profile / 'libviem_core.a']
     roots += [bin_dir / name for name in ('Viem', 'viem-cli', 'blocking-viem')]
     if package: roots.append(ROOT / '.build/Viem.app')
-    if require and any(not path.exists() for path in roots):
+    combined = [bin_dir / 'ViemPackageTests.xctest']
+    separate = [bin_dir / f'{name}.xctest' for name in targets]
+    if not require:
+        return [str(path) for path in roots + combined + separate]
+    bundles = next((layout for layout in (separate, combined) if all(path.exists() for path in layout)), None)
+    if bundles is None or any(not path.exists() for path in roots):
         raise RuntimeError('native build did not produce required artifacts')
-    return [str(path) for path in roots]
+    return [str(path) for path in roots + bundles]
 
 
 def artifact_inventory(roots):
@@ -93,15 +108,21 @@ def main():
     report.parent.mkdir(parents=True, exist_ok=True)
     manifest = {'started': datetime.datetime.now().isoformat(), 'phases': []}
     def save(): report.write_text(json.dumps(manifest, indent=2) + '\n')
-    def run(name, argv):
+    def run(name, argv, stdout_only=False):
+        """Stream output to the console and the phase log and return it. With
+        stdout_only, stderr (such as SwiftPM deprecation warnings) goes only to
+        the log, so the result is exactly the command's standard output."""
         started = time.monotonic()
         log = report.parent / f'native-{name}.log'
         print(f'[native/{name}] {" ".join(argv)}', flush=True)
+        lines = []
         with log.open('w') as output:
-            process = subprocess.Popen(argv, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            process = subprocess.Popen(argv, cwd=ROOT, stdout=subprocess.PIPE,
+                                       stderr=output if stdout_only else subprocess.STDOUT,
                                        text=True, **child_options())
             try:
                 for line in process.stdout:
+                    lines.append(line)
                     output.write(line); output.flush(); print(line, end='', flush=True)
                 code = process.wait()
             finally:
@@ -111,7 +132,12 @@ def main():
                                    'exit': code, 'log': str(log)})
         save()
         if code: raise RuntimeError(f'native {name} failed (exit {code}); see {log}')
-        return log.read_text()
+        return ''.join(lines)
+    def swift_bin_dir(name):
+        path = run(name, ['swift', 'build', '--disable-sandbox', '--show-bin-path', *build_args], stdout_only=True).strip()
+        if not path or '\n' in path or not Path(path).is_absolute():
+            raise RuntimeError(f'native {name}: unexpected bin path output {path!r}')
+        return Path(path)
     try:
         with build_lock() as lock, tempfile.TemporaryDirectory(prefix='viem-tests-config-') as config:
             manifest['lock'] = lock
@@ -134,8 +160,8 @@ def main():
                 prior_valid, prior_reason = cache_matches(cache, cache.get('identity')) if cache.get('roots') else (True, '')
                 if not prior_valid:
                     print(f'[native/artifacts] rebuilding generated outputs: {prior_reason}', flush=True)
-                    current_bin = run('locate-damaged-artifacts', ['swift', 'build', '--disable-sandbox', '--show-bin-path', *build_args]).strip()
-                    roots = artifact_roots(Path(current_bin), profile, not options.no_package, require=False)
+                    roots = artifact_roots(swift_bin_dir('locate-damaged-artifacts'), profile,
+                                           not options.no_package, test_targets(), require=False)
                     discard_generated_outputs(roots)
                 run('abi', ['cargo', 'run', '--locked', '--profile', profile, '--example', 'check_c_abi'])
                 run('rust', ['cargo', 'build', '--locked', '--profile', profile])
@@ -153,10 +179,10 @@ def main():
                         if arg in ('-c', '--configuration') and index + 1 < len(build_args): configuration = build_args[index + 1]
                     run('package', ['scripts/build-mac-app.sh', configuration])
                 run('test-build', ['swift', 'build', '--disable-sandbox', '--build-tests', *build_args])
-                bin_path = run('locate-artifacts', ['swift', 'build', '--disable-sandbox', '--show-bin-path', *build_args]).strip()
+                bin_path = swift_bin_dir('locate-artifacts')
                 if input_identity('native') != identity['source']:
                     raise RuntimeError('native inputs changed during build; artifacts were not certified')
-                roots = artifact_roots(Path(bin_path), profile, not options.no_package)
+                roots = artifact_roots(bin_path, profile, not options.no_package, test_targets())
                 paths = artifact_inventory(roots)
                 cache = {'identity': identity, 'roots': roots, 'paths': paths, 'artifact_digest': digest_files(paths), 'rust_link': rust_link}
                 cache_file.parent.mkdir(parents=True, exist_ok=True)

@@ -65,6 +65,28 @@ class ValidationTests(unittest.TestCase):
         with self.assertRaises(ValueError): native.split_swift_arguments(['--skip-build'])
         with self.assertRaises(ValueError): native.split_swift_arguments(['--filter'])
 
+    def test_artifacts_accept_combined_or_per_target_test_bundles_but_not_a_partial_set(self):
+        self.assertEqual(native.test_targets(), ['ViemBlockingTransportTests', 'ViemAppShellTests',
+                                                 'ViemCoreTextProviderTests', 'ViemEditorTests'])
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(native, 'ROOT', Path(directory)):
+            root = Path(directory)
+            (root / 'target/profile').mkdir(parents=True)
+            (root / 'target/profile/libviem_core.a').write_bytes(b'core')
+            for layout in ('combined', 'separate'):
+                bin_dir = root / layout; bin_dir.mkdir()
+                for name in ('Viem', 'viem-cli', 'blocking-viem'): (bin_dir / name).write_bytes(b'binary')
+                bundles = ['ViemPackageTests'] if layout == 'combined' else ['A', 'B']
+                for name in bundles: (bin_dir / f'{name}.xctest').mkdir()
+                roots = native.artifact_roots(bin_dir, 'profile', False, ['A', 'B'])
+                self.assertEqual(sorted(Path(path).name for path in roots if path.endswith('.xctest')),
+                                 [f'{name}.xctest' for name in bundles])
+                every = native.artifact_roots(bin_dir, 'profile', False, ['A', 'B'], require=False)
+                self.assertEqual({Path(path).name for path in every if path.endswith('.xctest')},
+                                 {'ViemPackageTests.xctest', 'A.xctest', 'B.xctest'})
+            (root / 'separate/B.xctest').rmdir()
+            with self.assertRaises(RuntimeError):
+                native.artifact_roots(root / 'separate', 'profile', False, ['A', 'B'])
+
     def test_input_identity_includes_untracked_sources_and_ignores_notes(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
