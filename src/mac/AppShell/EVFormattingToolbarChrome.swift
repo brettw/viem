@@ -50,12 +50,13 @@ final class EVFormattingToolbarChrome: NSObject {
   private weak var window: NSWindow?
   private weak var surface: (any EVEditorSurface)?
   private let configuration: EVConfigurationStore
-  private let toggleAccessory = NSTitlebarAccessoryViewController()
-  private let toolbarAccessory = NSTitlebarAccessoryViewController()
-  let toggleButton = NSButton()
+  private(set) var hasPreparedControls = false
+  private lazy var toggleAccessory = NSTitlebarAccessoryViewController()
+  private lazy var toolbarAccessory = NSTitlebarAccessoryViewController()
+  private(set) lazy var toggleButton = NSButton()
   // Markdown with Preview off has no toolbar; this button takes the
   // toolbar toggle's place and turns Preview back on.
-  let previewButton = NSButton()
+  private(set) lazy var previewButton = NSButton()
   private var installedView: NSView?
   private var updating = false
   private var configurationObserver: NSObjectProtocol?
@@ -64,6 +65,17 @@ final class EVFormattingToolbarChrome: NSObject {
     self.window = window
     self.configuration = configuration
     super.init()
+    configurationObserver = NotificationCenter.default.addObserver(
+      forName: .viemConfigurationDidChange, object: configuration, queue: .main
+    ) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self, let surface = self.surface else { return }
+        self.synchronize(surface: surface)
+      }
+    }
+  }
+
+  private func prepareControls(in window: NSWindow) {
     toggleAccessory.layoutAttribute = .right
     toggleAccessory.view = NSView(frame: NSRect(x: 0, y: 0, width: 42, height: 28))
     toggleButton.frame = NSRect(x: 3, y: 2, width: 30, height: 24)
@@ -97,14 +109,7 @@ final class EVFormattingToolbarChrome: NSObject {
     toggleAccessory.view.addSubview(previewButton)
     toolbarAccessory.layoutAttribute = .bottom
     toolbarAccessory.view = NSView(frame: NSRect(x: 0, y: 0, width: window.frame.width, height: 42))
-    configurationObserver = NotificationCenter.default.addObserver(
-      forName: .viemConfigurationDidChange, object: configuration, queue: .main
-    ) { [weak self] _ in
-      MainActor.assumeIsolated {
-        guard let self, let surface = self.surface else { return }
-        self.synchronize(surface: surface)
-      }
-    }
+    hasPreparedControls = true
   }
 
   deinit {
@@ -121,11 +126,13 @@ final class EVFormattingToolbarChrome: NSObject {
     let provider = surface as? any EVFormattingToolbarProviding
     let preview = provider?.formattingToolbarFormat == .markdown
     guard let provider, preview || provider.isLiteralMarkdown else {
+      guard hasPreparedControls else { return }
       remove(toolbarAccessory, from: window)
       remove(toggleAccessory, from: window)
       detachToolbarView()
       return
     }
+    if !hasPreparedControls { prepareControls(in: window) }
     install(toggleAccessory, in: window)
     toggleButton.isHidden = !preview
     previewButton.isHidden = preview

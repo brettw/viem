@@ -2055,6 +2055,9 @@ final class EVDocumentContentViewController: NSViewController,
     // AppKit retains an old bounds dimension when a previously zero-sized
     // view is autoresized. Keep collapsed editor geometry exact as well.
     if editorView.bounds.size != editorView.frame.size { editorView.setBoundsSize(editorView.frame.size) }
+    // The pane is sized before it joins the window. Keep its frames current,
+    // but let the first attached layout flush both subtrees at display scale.
+    guard view.window != nil else { return }
     statusBar.layoutSubtreeIfNeeded()
     editorView.layoutSubtreeIfNeeded()
   }

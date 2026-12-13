@@ -1,5 +1,6 @@
 import AppKit
 import CViemCore
+import Metal
 import UniformTypeIdentifiers
 
 @MainActor
@@ -47,6 +48,12 @@ public enum EVApplication {
         // registration with AppKit startup, before any editor measures text.
         let fonts = DispatchWorkItem(block: registerBundledFonts)
         DispatchQueue.global(qos: .userInitiated).async(execute: fonts)
+        // AppKit enumerates Metal devices synchronously when it creates the
+        // first window's backing store. Start discovery during launch and
+        // leave device selection and window creation to AppKit.
+        DispatchQueue.global(qos: .userInitiated).async {
+            _ = MTLCopyAllDevices()
+        }
         let directory = URL(fileURLWithPath: request.workingDirectory, isDirectory: true)
         var firstDiff: EVDiffFilePreparation?
         if let filename = launchArguments.filenames.first {

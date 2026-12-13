@@ -49,10 +49,40 @@ without counting colored rows.
 
 The remaining 167 ms before document opening includes about 93 ms
 through NSApplication creation and 74 ms until the document starts
-opening. After reading the document, creating its window took another
-84 ms and showing it through first draw took 36 ms. These are elapsed
-times and include AppKit work. Profile the window creation interval
-before deciding how much of it can be removed.
+opening.
+
+### First window on macOS
+
+AppKit enumerated Metal devices on the main thread while creating the
+first window's backing store. Starting discovery during launch cut the
+median native window initializer from 29 to 21 ms in eight instrumented
+launches per variant. AppKit still chooses the device.
+
+The editor now gets its frame before joining the window and waits until
+attachment to force layout. Ordinary opens went from three editor layouts
+to one before first draw. Code and Text also skip building the Markdown
+title bar controls until a view needs them.
+
+Paired release launches against b21bbfb0 used the same 5,000-line file
+and isolated profiles. Times are median milliseconds.
+
+| Scenario | Pairs | Before | After | Faster pairs |
+|---|---:|---:|---:|---:|
+| Ordinary open, C++ | 15 | 305.8 | 295.0 | 12 |
+| Ordinary open, syntax off | 15 | 300.0 | 286.4 | 14 |
+| All diff cases, C++ | 30 | 377.3 | 369.8 | 25 |
+| All diff cases, syntax off | 30 | 367.0 | 359.4 | 24 |
+
+For ordinary highlighted opens, the interval from document read to
+window creation fell from 83.7 to 67.9 ms. Showing the window through
+first draw rose from 35.6 to 41.3 ms. The combined interval fell from
+120.1 to 110.7 ms. Syntax waits stayed at 1.8 ms. Median peak footprint
+in five separate launches per build was 69.9 and 69.8 MiB respectively.
+
+All diff pairs matched on pane sizes, alignment and visible colored rows.
+With syntax off, 4 of 30 diff launches before and 7 of 30 after refreshed
+again between showing the window and first draw. Those refreshes added
+no further editor layouts or syntax waits.
 
 ## Size the gutters before the first macOS diff layout
 

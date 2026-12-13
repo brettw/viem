@@ -110,6 +110,26 @@ final class EVDocumentWindowControllerTests: XCTestCase {
     }
   }
 
+  func testPaneSizesEditorBeforeAttachmentAndFlushesLayoutOnceAttached() {
+    let surface = Surface()
+    let pane = EVDocumentContentViewController(editorSurface: surface)
+    let editor = surface.viewController.view
+    let frame = NSRect(x: 0, y: 0, width: 600, height: 400)
+    pane.view.frame = frame
+    editor.needsLayout = true
+    pane.layoutContent()
+    XCTAssertEqual(editor.frame.width, frame.width)
+    XCTAssertEqual(editor.frame.maxY, frame.maxY)
+    XCTAssertTrue(editor.needsLayout)
+
+    let window = NSWindow(contentRect: frame, styleMask: .titled, backing: .buffered, defer: false)
+    defer { window.orderOut(nil) }
+    window.contentView = pane.view
+    editor.needsLayout = true
+    pane.layoutContent()
+    XCTAssertFalse(editor.needsLayout)
+  }
+
   func testInitialShowUsesRequestedContentSizeAndFillsCanvasAboveStatusBar() throws {
     try preservingStatusBarDefault {
       let document = EVDocument()

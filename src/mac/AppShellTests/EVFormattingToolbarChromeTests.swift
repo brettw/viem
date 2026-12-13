@@ -23,6 +23,24 @@ final class EVFormattingToolbarChromeTests: XCTestCase {
     func presentation(for menuCommand: EVMenuCommand) -> EVMenuItemPresentation { .enabled }
   }
 
+  func testCodeDefersTitleBarControlsUntilLiteralMarkdownNeedsPreview() {
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600),
+      styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+    defer { window.orderOut(nil) }
+    let chrome = EVFormattingToolbarChrome(window: window, configuration: .shared)
+    let surface = Surface()
+    surface.formattingToolbarFormat = .code
+    chrome.synchronize(surface: surface)
+    XCTAssertFalse(chrome.hasPreparedControls)
+    XCTAssertTrue(window.titlebarAccessoryViewControllers.isEmpty)
+
+    surface.isLiteralMarkdown = true
+    chrome.synchronize(surface: surface)
+    XCTAssertTrue(chrome.hasPreparedControls)
+    XCTAssertFalse(chrome.previewButton.isHidden)
+    XCTAssertTrue(chrome.previewButton.window === window)
+  }
+
   func testVisibilityFollowsFormatPersistsAndDoesNotLeakAcrossPanes() throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
