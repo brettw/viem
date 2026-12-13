@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 
 @MainActor
 public enum EVApplication {
-    public static func run() {
+    public static func run(registerBundledFonts: @escaping @Sendable () -> Void) {
         // Viem owns argv, including its lazy argument list and Vim flags.
         // Otherwise AppKit also turns those arguments into native open-file
         // callbacks during finishLaunching(), creating one window per file.
@@ -43,6 +43,10 @@ public enum EVApplication {
             exit(EXIT_FAILURE)
         }
         EVStartupPerformance.mark("instance.ready")
+        // Only the primary process needs the fonts. Overlap Core Text
+        // registration with AppKit startup, before any editor measures text.
+        let fonts = DispatchWorkItem(block: registerBundledFonts)
+        DispatchQueue.global(qos: .userInitiated).async(execute: fonts)
         let directory = URL(fileURLWithPath: request.workingDirectory, isDirectory: true)
         var firstDiff: EVDiffFilePreparation?
         if let filename = launchArguments.filenames.first {
@@ -60,6 +64,8 @@ public enum EVApplication {
         }
         let application = NSApplication.shared
         EVStartupPerformance.mark("application.created")
+        fonts.wait()
+        EVStartupPerformance.mark("fonts.registered")
         let delegate = EVApplicationDelegate(launchArguments: launchArguments,
             launchDirectory: directory, firstDiff: firstDiff,
             blockingCompletion: blockingCompletion, launchCompletion: launchCompletion)

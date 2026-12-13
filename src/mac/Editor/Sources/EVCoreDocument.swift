@@ -643,8 +643,10 @@ public final class EVCoreDocumentBackend: EVDocumentBackend {
         backgroundWork = work
         work.wake.request()
         source.removeAll(keepingCapacity: false)
-        _ = try documentState()
-        if isStylePreview { return }
+        if isStylePreview {
+            _ = try documentState()
+            return
+        }
         configureSyntax()
         EVStartupPerformance.mark("core.syntax.configured")
         try configureOptional("text width") {
@@ -667,6 +669,8 @@ public final class EVCoreDocumentBackend: EVDocumentBackend {
                     : viem_core_initialize_reloaded_code_detection(core, $0.baseAddress, UInt64($0.count), previous)
             }, operation: "Detect code language")
         }
+        // Publish the initial format once. Otherwise automatic detection
+        // looks like a later Text-to-Code switch and reloads the theme.
         _ = try documentState()
         let defaultStyleFile = configuration.selectedThemeURL ?? configuration.themesDirectory.appendingPathComponent("Default")
         do {

@@ -453,6 +453,14 @@ public final class EVMenuBuilder: NSObject, NSMenuDelegate {
         code.showsStateColumn = true
         codeModeMenu = code
         code.addItem(documentModeItem("Auto (Plain Text)", choice: .automatic))
+        let codeItem = submenuItem("Code language", submenu: code)
+        codeModeItem = codeItem
+        obscureCodeModeMenu = nil
+        obscureCodeModeItem = nil
+        return codeItem
+    }
+
+    private func populateCodeLanguages(in code: NSMenu) {
         let obscure = NSMenu(title: "Obscure languages")
         obscure.delegate = self
         obscure.showsStateColumn = true
@@ -467,9 +475,6 @@ public final class EVMenuBuilder: NSObject, NSMenuDelegate {
         for language in EVCodeLanguage.primaryLanguages {
             code.addItem(documentModeItem(language.name, choice: .code(language.id)))
         }
-        let codeItem = submenuItem("Code language", submenu: code)
-        codeModeItem = codeItem
-        return codeItem
     }
 
     /// Diff mode. The window controller handles these.
@@ -541,6 +546,11 @@ public final class EVMenuBuilder: NSObject, NSMenuDelegate {
 
     private func updateDocumentModes() {
         let state = documentModeProvider()?.currentDocumentMode()
+        // At launch there is no document. Build the language choices once
+        // on the first update with a target, before the parent starts tracking.
+        if state != nil, obscureCodeModeMenu == nil, let codeModeMenu {
+            populateCodeLanguages(in: codeModeMenu)
+        }
         codeModeItem?.state = state?.format == "code" ? .on : .off
         codeModeItem?.isEnabled = state != nil
         obscureCodeModeItem?.isEnabled = state != nil

@@ -9,7 +9,7 @@ import CViemCore
 @Suite("Bundled desktop fonts", .serialized)
 @MainActor
 struct EVBundledFontTests {
-  @Test func relocatedResourcesExposeEveryFaceToPickerAndShaper() throws {
+  @Test func relocatedResourcesExposeEveryFaceToPickerAndShaper() async throws {
     var root = URL(fileURLWithPath: #filePath)
     for _ in 0..<5 { root.deleteLastPathComponent() }
     let original = root.appendingPathComponent("assets/fonts")
@@ -37,7 +37,8 @@ struct EVBundledFontTests {
       try? FileManager.default.removeItem(at: parent)
     }
     #expect(!files.isEmpty)
-    #expect(EVFontCatalog.registerBundledFonts(in: directory).isEmpty)
+    let failures = await Task.detached { EVFontCatalog.registerBundledFonts(in: directory) }.value
+    #expect(failures.isEmpty)
     #expect(EVFontCatalog.registerBundledFonts(in: directory).isEmpty)
     #expect(!files.contains { $0.lastPathComponent == "recursive-static-TTFs.ttc" })
     for family in ["Flightline Code", "Recursive"] {

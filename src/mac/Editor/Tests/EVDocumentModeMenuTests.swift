@@ -147,18 +147,19 @@ final class EVDocumentModeMenuTests: XCTestCase {
             }
         }
         let provider = Provider()
-        provider.state = EVDocumentModeState(documentId: 7, documentRevision: 1, format: "code",
-            automatic: false, language: "zig", detectedLanguage: "zig", detectedName: "Zig")
         let owner = Owner()
         let builder = EVMenuBuilder(owner: owner, documentModeProvider: { provider })
         let main = builder.buildMainMenu(for: .shared)
         let file = try XCTUnwrap(main.item(withTitle: "File")?.submenu)
         let format = try XCTUnwrap(main.item(withTitle: "Format")?.submenu)
         let languages = try XCTUnwrap(file.item(withTitle: "Code language")?.submenu)
+        XCTAssertEqual(languages.items.map(\.title), ["Auto (Plain Text)"])
+        provider.state = EVDocumentModeState(documentId: 7, documentRevision: 1, format: "code",
+            automatic: false, language: "zig", detectedLanguage: "zig", detectedName: "Zig")
+        builder.menuWillOpen(file)
         let obscureItem = try XCTUnwrap(languages.item(withTitle: "Obscure languages"))
         let obscure = try XCTUnwrap(obscureItem.submenu)
         let zig = try XCTUnwrap(obscure.item(withTitle: "Zig"))
-        builder.menuWillOpen(file)
         provider.state = EVDocumentModeState(documentId: 7, documentRevision: 2, format: "code",
             automatic: false, language: "python", detectedLanguage: "zig", detectedName: "Zig")
         builder.menuWillOpen(languages)

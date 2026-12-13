@@ -1,5 +1,59 @@
 # Speed up diff opening
 
+## Ordinary C++ opening on macOS
+
+A 5,000-line C++ file spent about 2 ms waiting for syntax highlighting
+at startup. Most of the wait happened before opening the document.
+In six instrumented baseline launches, the median time from app entry
+to document opening was 192 ms.
+
+- Registering bundled fonts took 11 ms. Only the primary process needs
+  them. It now registers them while AppKit starts and finishes before
+  any document or editor can use them.
+- Building the Code language list took about 4 ms, plus AppKit's cost
+  of installing and updating the items. The initial menu keeps Auto.
+  The first menu update with a document adds the choices and captures
+  that document's revision before tracking starts.
+- Automatic C++ detection took under 0.1 ms but looked like a later
+  switch from Text to Code. The editor prepared the same theme data
+  twice, about 6 ms each time. It now reads the initial document state
+  after detection. Later format changes still update styles.
+- Deferring the native window moved work into showing it and increased
+  the syntax wait. The window still follows its existing creation path.
+
+### Paired release results
+
+Median milliseconds from process launch to first draw for the same
+5,000-line C++ file. Each pair ran both builds in random order with
+fresh processes and isolated profiles. The previous build was 47b04bad.
+
+| Scenario | Pairs | Before | After | Faster pairs |
+|---|---:|---:|---:|---:|
+| Ordinary open, C++ | 15 | 332.2 | 317.6 | 15 |
+| Ordinary open, syntax off | 15 | 328.4 | 308.6 | 15 |
+| All diff cases, C++ | 30 | 404.5 | 389.4 | 27 |
+| All diff cases, syntax off | 30 | 392.0 | 371.9 | 29 |
+
+For ordinary highlighted opens, the median time from app entry to
+document opening fell from 178 to 167 ms. Reading and configuring the
+document fell from 24 to 18 ms. The syntax wait stayed at 1.8 ms.
+Across all 90 launches the longest wait for fonts after creating
+NSApplication was under 0.02 ms. In five separate launches per build,
+median peak footprint for an ordinary highlighted open went from
+71.3 to 70.1 MiB.
+
+The six diff cases each ran five times per highlighting setting.
+Pane sizes, alignment and visible colored row counts matched the
+previous build. The ordinary-open trace measures the syntax wait
+without counting colored rows.
+
+The remaining 167 ms before document opening includes about 93 ms
+through NSApplication creation and 74 ms until the document starts
+opening. After reading the document, creating its window took another
+84 ms and showing it through first draw took 36 ms. These are elapsed
+times and include AppKit work. Profile the window creation interval
+before deciding how much of it can be removed.
+
 ## Size the gutters before the first macOS diff layout
 
 A new file comparison now measures the live gutter before creating the
