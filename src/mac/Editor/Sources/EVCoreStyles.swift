@@ -475,12 +475,7 @@ extension Notification.Name {
 
 @MainActor
 extension EVCoreDocumentBackend {
-    static func themeStyleDefaults(variant: EVSourceFormat, variants: [String: Data]) throws -> Data {
-        var values: [String: Any] = [:]
-        for (key, bytes) in variants where !bytes.isEmpty {
-            values[key] = try JSONSerialization.jsonObject(with: bytes)
-        }
-        let input = try JSONSerialization.data(withJSONObject: values, options: [.sortedKeys])
+    nonisolated static func themeStyleDefaults(variant: EVSourceFormat, input: Data) throws -> Data {
         let family: UInt32 = variant == .plainText ? 1 : variant == .code ? 7 : 2
         return try input.withUnsafeBytes { raw in
             let bytes = raw.bindMemory(to: UInt8.self).baseAddress

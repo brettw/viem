@@ -32,7 +32,12 @@ public final class EVConfigurationStore {
   let manager: FileManager
   let bundleResourceURL: URL?
 
-  var activeTheme: [String: Any] = [:]
+  // Includes in-memory script changes and inherited styles from other
+  // families, both of which can change without changing the selected file.
+  public private(set) var themeRevision: UInt64 = 0
+  var activeTheme: [String: Any] = [:] {
+    didSet { themeRevision += 1 }
+  }
   var activeThemeName: String?
   var activeThemeFile: URL?
   var activeThemeDiskData: Data?
@@ -297,15 +302,29 @@ public final class EVConfigurationStore {
   }
   public func styleDefaults(named name: String) throws -> Data? {
     guard Self.styleNames.contains(name) else { throw invalid("Unknown style format") }
-    let value: Any?
-    if let configured = (activeTheme["styles"] as? [String: Any])?[name] {
-      value = configured
-    } else {
-      value = (try EVThemeFile.builtin()["styles"] as? [String: Any])?[name]
-    }
-    guard let value else { return nil }
+    guard let value = try styleValue(named: name) else { return nil }
     return try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
   }
+
+  private func styleValue(named name: String) throws -> Any? {
+    if let value = (activeTheme["styles"] as? [String: Any])?[name] { return value }
+    return (try EVThemeFile.builtin()["styles"] as? [String: Any])?[name]
+  }
+
+  /// Pass the three style families to the core together. The core emits the
+  /// canonical context, so the transient input needs no key sorting.
+  public func styleVariantsJSON(overriding replacement: (name: String, data: Data)? = nil) throws -> Data {
+    var variants: [String: Any] = [:]
+    for name in Self.styleNames {
+      if let replacement, replacement.name == name {
+        if !replacement.data.isEmpty { variants[name] = try JSONSerialization.jsonObject(with: replacement.data) }
+      } else {
+        variants[name] = try styleValue(named: name)
+      }
+    }
+    return try JSONSerialization.data(withJSONObject: variants)
+  }
+
   public func saveStyleDefaults(_ data: Data, named name: String) throws {
     try saveThemeStyles(data, named: name)
   }

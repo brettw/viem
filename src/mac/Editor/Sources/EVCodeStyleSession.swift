@@ -1,5 +1,6 @@
 import AppKit
 import CViemCore
+import Synchronization
 import ViemAppShell
 
 extension Notification.Name {
@@ -12,6 +13,7 @@ final class EVCodeStyleSession: EVStyleSettingsSession {
     var sourceFormat: EVSourceFormat { .code }
     private static var initializedDirectory: URL?
     private static var initializedThemeFile: URL?
+    private static var initializedThemeRevision: UInt64?
     private static var initializedData: Data?
     private static var initializedOwnData: Data?
     private static var configurationObserver: NSObjectProtocol?
@@ -57,23 +59,60 @@ final class EVCodeStyleSession: EVStyleSettingsSession {
 
     deinit { if let changeObserver { NotificationCenter.default.removeObserver(changeObserver) } }
 
+    private final class Preparation: Sendable {
+        let configuration: EVConfigurationStore
+        let revision: UInt64
+        let result = Mutex<Data?>(nil)
+
+        @MainActor init(_ configuration: EVConfigurationStore) {
+            self.configuration = configuration
+            revision = configuration.themeRevision
+        }
+    }
+    private static var launchPreparation: Preparation?
+
+    /// The first document opens synchronously inside AppKit launch. Publish
+    /// only immutable bytes here so it can check readiness without waiting
+    /// for a main-queue callback or for a worker still in flight.
+    @discardableResult
+    static func prepareForLaunch(configuration: EVConfigurationStore) -> Task<Void, Never>? {
+        guard let input = try? configuration.styleVariantsJSON() else { return nil }
+        let preparation = Preparation(configuration)
+        launchPreparation = preparation
+        return Task.detached(priority: .userInitiated) {
+            guard let data = try? EVCoreDocumentBackend.themeStyleDefaults(variant: .code, input: input),
+                  !Task.isCancelled else { return }
+            preparation.result.withLock { $0 = data }
+        }
+    }
+
     static func initialize(configuration: EVConfigurationStore) throws {
         let directory = configuration.directory.standardizedFileURL
         let file = configuration.selectedThemeURL?.standardizedFileURL
-        let data = try configuration.themeStyleDefaults(for: .code)
+        let changedTarget = initializedDirectory != directory || initializedThemeFile != file
+            || currentConfiguration !== configuration
+        let revision = configuration.themeRevision
+        let preparation = launchPreparation
+        launchPreparation = nil
+        if !changedTarget, initializedThemeRevision == revision, initializationError == nil { return }
+        var prepared: Data?
+        if let preparation, preparation.configuration === configuration, preparation.revision == revision {
+            prepared = preparation.result.withLock { $0 }
+        }
+        let data = try prepared ?? configuration.themeStyleDefaults(for: .code)
         let ownData = try configuration.codeStyleSheet() ?? Data()
         if publishingConfiguration === configuration {
             // The core already owns this edit. Saved themes can retain unknown
             // JSON members that the core exporter intentionally does not emit.
             initializedData = data
             initializedOwnData = ownData
+            initializedThemeRevision = revision
             initializationError = nil
             return
         }
-        let changedTarget = initializedDirectory != directory || initializedThemeFile != file
-            || currentConfiguration !== configuration
         if !changedTarget, initializedData == data {
             if let initializationError { throw NSError(domain: "ViemCodeStyle", code: 1, userInfo: [NSLocalizedDescriptionKey: initializationError]) }
+            initializedThemeRevision = revision
             return
         }
         initializedDirectory = directory
@@ -102,6 +141,7 @@ final class EVCodeStyleSession: EVStyleSettingsSession {
             if !same || dependenciesChanged { try replaceGlobalJSON(data, contextualized: true) }
             initializedData = data
             initializedOwnData = ownData
+            initializedThemeRevision = revision
             initializationError = nil
             if changedTarget || !same || dependenciesChanged {
                 NotificationCenter.default.post(name: .viemGlobalCodeStyleDidChange, object: configuration,

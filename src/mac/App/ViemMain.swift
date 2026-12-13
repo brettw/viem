@@ -10,7 +10,7 @@ struct ViemMain {
         EVStartupPerformance.mark("main")
         EVEditorComposition.install()
         EVStartupPerformance.mark("composition.installed")
-        EVApplication.run {
+        EVApplication.run(prepareCodeStyles: EVEditorComposition.prepareCodeStyles) {
             guard let resources = Bundle.main.resourceURL else { return }
             for failure in EVFontCatalog.registerBundledFonts(in: resources.appendingPathComponent("fonts")) {
                 NSLog("Bundled font: %@", failure)

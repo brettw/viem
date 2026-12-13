@@ -2,10 +2,12 @@ import AppKit
 import CViemCore
 import Metal
 import UniformTypeIdentifiers
+import ViemCoreTextProvider
 
 @MainActor
 public enum EVApplication {
-    public static func run(registerBundledFonts: @escaping @Sendable () -> Void) {
+    public static func run(prepareCodeStyles: (EVConfigurationStore) -> Void,
+                           registerBundledFonts: @escaping @Sendable () -> Void) {
         // Viem owns argv, including its lazy argument list and Vim flags.
         // Otherwise AppKit also turns those arguments into native open-file
         // callbacks during finishLaunching(), creating one window per file.
@@ -69,6 +71,11 @@ public enum EVApplication {
                 prepareLaunchSyntax(for: url, diff: launchArguments.diff, configuration: .shared)
             }
         }
+        let families = launchFontFamilies(configuration: .shared)
+        fonts.notify(queue: .global(qos: .userInitiated)) {
+            for family in families { _ = EVFontCatalog.faces(for: family) }
+        }
+        prepareCodeStyles(.shared)
         let application = NSApplication.shared
         EVStartupPerformance.mark("application.created")
         fonts.wait()
@@ -101,6 +108,23 @@ public enum EVApplication {
             application.activate()
             application.run()
         }
+    }
+
+    // These are discovery hints only. The actual status bar and editor still
+    // resolve inheritance and fallback against the current theme.
+    static func launchFontFamilies(configuration: EVConfigurationStore) -> [String] {
+        guard let styles = configuration.activeTheme["styles"] as? [String: Any] else { return [] }
+        var families: [String] = []
+        for (name, id) in [("text", "Status bar"), ("code", "Paragraph")] {
+            guard let sheet = styles[name] as? [String: Any],
+                  let blocks = sheet["block_styles"] as? [[String: Any]],
+                  let block = blocks.first(where: { $0["id"] as? String == id }),
+                  let character = block["character"] as? [String: Any],
+                  let names = character["font_families"] as? [String],
+                  let family = names.first, !families.contains(family) else { continue }
+            families.append(family)
+        }
+        return families
     }
 
     // Only the primary process's first file can use the cold-start overlap.
@@ -204,7 +228,8 @@ final class EVApplicationDelegate: NSObject,
 {
     private var menuBuilder: EVMenuBuilder?
     private(set) var settingsWindowController: EVSettingsWindowController?
-    private lazy var themeStore = EVThemeStore(configuration: configuration)
+    private lazy var themeStore = configuration === EVConfigurationStore.shared
+        ? EVThemeStore.shared : EVThemeStore(configuration: configuration)
     private weak var launchPlaceholderDocument: EVDocument?
     private let configuration: EVConfigurationStore
     private var firstDiff: EVDiffFilePreparation?

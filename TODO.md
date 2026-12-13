@@ -84,6 +84,44 @@ With syntax off, 4 of 30 diff launches before and 7 of 30 after refreshed
 again between showing the window and first draw. Those refreshes added
 no further editor layouts or syntax waits.
 
+### Theme and font preparation on macOS
+
+The launch interval labelled menu creation included resolving the status
+bar style. In ten instrumented runs, that work took 25 of 33 ms. A second
+probe traced about 23 ms to the first lookup of Recursive. Discovering the
+configured status bar and Code font families after font registration lets
+that lookup overlap AppKit startup. The menu commands remain available
+at launch.
+
+The style families now cross the native bridge as one JSON object.
+In nine instrumented launches, preparing the Code context alongside
+AppKit reduced foreground style setup from 4.7 to 3.1 ms at an upfront
+snapshot cost of 0.6 ms. The second diff pane can reuse the initialized
+stylesheet as long as the configuration and theme revision still match.
+
+Paired release launches against 463465f5 used the same 5,000-line file
+and isolated profiles. Times are median milliseconds to first draw.
+
+| Scenario | Pairs | Before | After | Faster pairs |
+|---|---:|---:|---:|---:|
+| Ordinary open, C++ | 15 | 292.9 | 267.9 | 15 |
+| Ordinary open, syntax off | 15 | 292.0 | 269.9 | 15 |
+| All diff cases, C++ | 30 | 380.8 | 337.8 | 30 |
+| All diff cases, syntax off | 30 | 370.2 | 334.0 | 30 |
+
+For ordinary highlighted opens, the menu interval fell from 34.7 to
+10.8 ms and Code style setup fell from 8.5 to 3.2 ms. The syntax wait
+rose from 1.8 to 4.1 ms. Median peak footprint over five separate
+launches per build went from 65.6 to 65.2 MiB. For highlighted diffs,
+the second pane's Code style setup fell from 5.8 to 0.01 ms. All diff
+pairs matched on geometry, alignment and visible colored rows.
+
+The gain depends on the configured fonts. In six additional pairs per
+theme, ordinary highlighted opens fell from 300 to 265 ms with Midnight,
+298 to 273 ms with Midnight Proportional, and 283 to 271 ms with Paper.
+The new build was faster in 17 of those 18 pairs. The slower launch
+spent 405 ms before entering the app's main function.
+
 ## Size the gutters before the first macOS diff layout
 
 A new file comparison now measures the live gutter before creating the

@@ -5,6 +5,20 @@ import XCTest
 
 @MainActor
 final class EVThemeTests: XCTestCase {
+  func testLaunchFontDiscoveryUsesDistinctFirstChoicesFromTheCurrentTheme() {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let config = EVConfigurationStore(directory: directory)
+    func sheet(_ id: String, _ families: [String]) -> [String: Any] {
+      ["block_styles": [["id": id, "character": ["font_families": families]]]]
+    }
+    let text = sheet("Status bar", ["Status", "Fallback"])
+    config.activeTheme = ["styles": ["text": text, "code": sheet("Paragraph", ["Editor"])]]
+    XCTAssertEqual(EVApplication.launchFontFamilies(configuration: config), ["Status", "Editor"])
+    config.activeTheme = ["styles": ["text": text, "code": sheet("Paragraph", ["Status"])]]
+    XCTAssertEqual(EVApplication.launchFontFamilies(configuration: config), ["Status"])
+  }
+
   func testThemePersistsSeparatelyAndRejectsInvalidSettings() throws {
     let configDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("viem-config-test-\(UUID().uuidString)")
     addTeardownBlock { try? FileManager.default.removeItem(at: configDirectory) }

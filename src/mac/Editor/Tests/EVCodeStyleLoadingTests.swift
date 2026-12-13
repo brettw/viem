@@ -1,5 +1,5 @@
 import AppKit
-import ViemAppShell
+@testable import ViemAppShell
 import XCTest
 @testable import ViemEditor
 
@@ -9,6 +9,52 @@ final class EVCodeStyleLoadingTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("viem-code-theme-loading-\(UUID().uuidString)")
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
         return EVConfigurationStore(directory: directory)
+    }
+
+    func testPreparedStylesMatchFreshInitializationWithMissingFamilies() async throws {
+        let config = configuration()
+        try config.applyScriptCodeOption("guifont", value: "Menlo:h17")
+        let code = try XCTUnwrap(config.codeStyleSheet())
+        config.activeTheme = ["styles": ["code": try JSONSerialization.jsonObject(with: code)]]
+        let launch = try XCTUnwrap(EVCodeStyleSession.prepareForLaunch(configuration: config))
+        await launch.value
+        let session = try EVCodeStyleSession(configuration: config)
+        XCTAssertNil(session.lastError)
+        XCTAssertEqual(try session.snapshot().definition(for: .baseParagraph)?
+            .properties[.characterSize]?.declared, .float(17))
+        let prepared = try EVCodeStyleSession.exportGlobalJSON()
+        let fresh = configuration()
+        try fresh.applyScriptCodeOption("guifont", value: "Menlo:h23")
+        try EVCodeStyleSession.initialize(configuration: fresh)
+        try EVCodeStyleSession.initialize(configuration: config)
+        XCTAssertEqual(try EVCodeStyleSession.exportGlobalJSON(), prepared)
+    }
+
+    func testPreparedStylesCannotReplaceAnInMemoryChangeToTheSameThemeFile() async throws {
+        let config = configuration()
+        try config.applyScriptCodeOption("guifont", value: "Menlo:h17")
+        let file = try XCTUnwrap(config.selectedThemeURL)
+        let launch = try XCTUnwrap(EVCodeStyleSession.prepareForLaunch(configuration: config))
+        await launch.value
+        try config.applyScriptCodeOption("guifont", value: "Menlo:h23")
+        XCTAssertEqual(config.selectedThemeURL, file)
+        let session = try EVCodeStyleSession(configuration: config)
+        XCTAssertEqual(try session.snapshot().definition(for: .baseParagraph)?
+            .properties[.characterSize]?.declared, .float(23))
+    }
+
+    func testAnotherProfileRejectsPreparedStylesAndKeepsItsRevisionOnRepeatedInitialization() async throws {
+        let first = configuration()
+        let second = configuration()
+        try first.applyScriptCodeOption("guifont", value: "Menlo:h17")
+        try second.applyScriptCodeOption("guifont", value: "Menlo:h23")
+        let launch = try XCTUnwrap(EVCodeStyleSession.prepareForLaunch(configuration: first))
+        await launch.value
+        let session = try EVCodeStyleSession(configuration: second)
+        let initial = try session.snapshot()
+        XCTAssertEqual(initial.definition(for: .baseParagraph)?.properties[.characterSize]?.declared, .float(23))
+        try EVCodeStyleSession.initialize(configuration: second)
+        XCTAssertEqual(try session.snapshot().identity, initial.identity)
     }
 
     func testMalformedSelectedThemeFallsBackWithoutRewritingTheFile() throws {

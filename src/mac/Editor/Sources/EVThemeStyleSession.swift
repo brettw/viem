@@ -12,12 +12,8 @@ extension EVConfigurationStore {
     /// The immutable family context is runtime-only. Core exports retain just
     /// this variant's own sparse declarations and its named parent reference.
     func themeStyleDefaults(for format: EVSourceFormat, overriding ownStyles: Data? = nil) throws -> Data {
-        var variants: [String: Data] = [:]
-        for name in ["text", "markdown", "code"] {
-            if let data = try styleDefaults(named: name) { variants[name] = data }
-        }
-        if let ownStyles { variants[format.defaultStyleName] = ownStyles }
-        return try EVCoreDocumentBackend.themeStyleDefaults(variant: format, variants: variants)
+        let input = try styleVariantsJSON(overriding: ownStyles.map { (format.defaultStyleName, $0) })
+        return try EVCoreDocumentBackend.themeStyleDefaults(variant: format, input: input)
     }
 }
 
