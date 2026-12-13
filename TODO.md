@@ -122,6 +122,44 @@ theme, ordinary highlighted opens fell from 300 to 265 ms with Midnight,
 The new build was faster in 17 of those 18 pairs. The slower launch
 spent 405 ms before entering the app's main function.
 
+### Between menu installation and opening the document on macOS
+
+At cc6816cf the median gap for the 5,000-line C++ file was 38.8 ms in
+15 release launches. Ten fresh launches with extra timestamps measured
+37.3 ms. The measurements below are separate medians.
+
+| Interval | ms |
+|---|---:|
+| Menu installed to return from `finishLaunching()` | 16.6 |
+| Install the instance handler and request activation | 0.4 |
+| Enter `run()` to `applicationDidFinishLaunching` | 19.8 |
+| Viem argument handling and file checks to `document.open.begin` | 0.1 |
+
+AppKit customizes the menu after Viem installs it. In a separate trial,
+asking about Writing Tools availability first took 8.6 ms and left 8.4 ms
+inside `finishLaunching()`. The query moved work within the gap. Stack
+samples also showed an initial display transaction and delivery of the
+open Apple event before the delegate callback. Sampling greatly slowed
+framework loading, so the times above come from runs without a sampler.
+
+Keep the normal delegate ordering. Opening synchronously just before
+`run()` reduced the highlighted file's gap from 39.2 to 17.6 ms. The wait
+from showing its window to first draw rose from 13.6 to 29.1 ms, and
+the syntax wait rose from 2.9 to 8.6 ms. The table shows first draw in
+15 randomized pairs per case. The last column is the median of the
+individual paired savings. Positive values favor opening early.
+
+| Scenario | Normal ms | Early ms | Faster pairs | Paired saving ms |
+|---|---:|---:|---:|---:|
+| Ordinary C++ | 266.8 | 264.0 | 9 | 3.9 |
+| Ordinary, syntax off | 259.3 | 251.0 | 11 | 6.1 |
+| Two distant C++ changes, collapsed | 332.9 | 332.5 | 5 | -5.1 |
+
+For ordinary C++, the median paired time from menu installation through
+first draw increased by 0.4 ms. Queuing the open on the main thread
+before `run()` saved only 0.4 ms from process launch to first draw.
+Neither experiment gave a reliable improvement for highlighted files.
+
 ## Size the gutters before the first macOS diff layout
 
 A new file comparison now measures the live gutter before creating the
