@@ -23,7 +23,7 @@ pub use native::{
     AllocationMetrics,
 };
 
-// Keep this list and package_exists aliases in sync with bundled.rs. Package
+// Keep this list and bundled_slot aliases in sync with bundled.rs. Package
 // changes must also review languages.rs and detection/filenames.rs; see the
 // language maintenance checklist in detection/PROFILE.md. This is the provider
 // inventory, not the complete language catalogue or an extension table.
@@ -115,27 +115,29 @@ pub fn package_for_language(language: &str) -> Result<Arc<TreeSitterPackage>, Tr
     if let Some(package) = registered {
         return Ok(package);
     }
-    // Bundled packages are immutable, so injected children (for example every
-    // C macro body) share one compiled query. Compilation runs outside the lock;
-    // a concurrent duplicate is discarded.
-    static BUNDLED: OnceLock<RwLock<BTreeMap<String, Arc<TreeSitterPackage>>>> = OnceLock::new();
-    let cache = BUNDLED.get_or_init(Default::default);
-    if let Some(package) = cache.read().unwrap_or_else(|e| e.into_inner()).get(language) {
-        return Ok(package.clone());
-    }
-    let package = TreeSitterPackage::bundled(language)?;
-    Ok(cache
-        .write()
-        .unwrap_or_else(|e| e.into_inner())
-        .entry(language.to_owned())
-        .or_insert(package)
-        .clone())
+    let slot = bundled_slot(language)
+        .ok_or_else(|| TreeSitterError::UnsupportedLanguage(language.to_owned()))?;
+    slot.get_or_init(|| TreeSitterPackage::bundled(language)).clone()
+}
+
+// Each immutable bundled package compiles once even when both sides of a
+// diff request it while cold. No registry or map lock is held during query
+// compilation. Keep separate IDs for aliases, as required by the provider.
+type BundledSlot = OnceLock<Result<Arc<TreeSitterPackage>, TreeSitterError>>;
+
+fn bundled_slot(language: &str) -> Option<&'static BundledSlot> {
+    static SLOTS: OnceLock<BTreeMap<&'static str, BundledSlot>> = OnceLock::new();
+    SLOTS.get_or_init(|| {
+        BUNDLED_LANGUAGES.iter().copied()
+            .chain(["cs", "javascriptreact", "typescriptreact"])
+            .map(|id| (id, OnceLock::new()))
+            .collect()
+    }).get(language)
 }
 
 /// Whether a registered or bundled package exists, without compiling it.
 pub fn package_exists(language: &str) -> bool {
-    BUNDLED_LANGUAGES.contains(&language)
-        || matches!(language, "cs" | "javascriptreact" | "typescriptreact")
+    bundled_slot(language).is_some()
         || PACKAGE_REGISTRY
             .get_or_init(Default::default)
             .read()

@@ -89,6 +89,7 @@ public final class EVEditorSurfaceController: NSViewController, EVEditorSurface,
     var diffOpenCollapsedContext: ((UInt64) -> Bool)?
     private(set) var documentState = ViemDocumentState()
     private(set) var presentationRefreshCount: UInt64 = 0
+    var deferringInitialDiffPresentation = false
     private var isRefreshingPresentation = false
     /// Changes only when the immutable text drawing inputs or viewport change.
     /// Selection and caret updates have their own damage tracking in the view.
@@ -364,7 +365,7 @@ public final class EVEditorSurfaceController: NSViewController, EVEditorSurface,
     }
 
     func refreshPresentation(advancingSearch: Bool = true, afterLiveDiffEdit: Bool = false) {
-        guard session != nil, !isRefreshingPresentation else { return }
+        guard session != nil, !deferringInitialDiffPresentation, !isRefreshingPresentation else { return }
         installPresentation(advancingSearch: advancingSearch, afterLiveDiffEdit: afterLiveDiffEdit)
         followCodeWordWrap()
     }
@@ -441,7 +442,15 @@ public final class EVEditorSurfaceController: NSViewController, EVEditorSurface,
 
     /// Give this view `wrap`; in Code, that is also the remembered choice.
     func setWordWrap(_ wrap: Bool) {
-        guard let session, wrapEnabled != wrap else { return }
+        guard let session else { return }
+        if deferringInitialDiffPresentation {
+            do {
+                let enabled = try session.viewportState().flags & UInt32(VIEM_VIEWPORT_STATE_WRAP) != 0
+                if enabled != wrap { _ = try session.setWrap(wrap) }
+            } catch { report(error) }
+            return
+        }
+        guard wrapEnabled != wrap else { return }
         performInput { _ = try session.setWrap(wrap) }
     }
 

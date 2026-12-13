@@ -45,6 +45,14 @@ public protocol EVDiffSessionControlling: AnyObject {
   func end()
 }
 
+/// A new split can set up both views without exporting intermediate frames.
+/// A failed comparison or slow base still needs a usable standalone editor.
+@MainActor
+public protocol EVInitialDiffPresentation: AnyObject {
+  func deferInitialDiffPresentation()
+  func finishInitialDiffPresentation()
+}
+
 /// Line-number control for both sides of a diff.
 @MainActor
 public protocol EVDiffLineNumberControlling: AnyObject {
@@ -1066,10 +1074,15 @@ final class EVDiffModeController: NSObject {
       EVStartupPerformance.mark("diff.base.end")
       pair.baseBackend = baseBackend
       pair.baseSurface = baseSurface
+      if !reused { (baseSurface as? any EVInitialDiffPresentation)?.deferInitialDiffPresentation() }
+      defer { (baseSurface as? any EVInitialDiffPresentation)?.finishInitialDiffPresentation() }
       pane.attachDiffBase(baseSurface, baseFraction: splitFraction) { [weak self] fraction in
         self?.splitFraction = fraction
       }
       pane.setDiffBaseStatus(title: Self.baseStatusTitle(version), fileURL: baseStatusFileURL(for: document, base: version))
+      let numbers = configuration.diffLineNumbers
+      (baseSurface as? any EVDiffLineNumberControlling)?.setShowsLineNumbers(numbers)
+      (surface as? any EVDiffLineNumberControlling)?.setShowsLineNumbers(numbers)
       pane.view.layoutSubtreeIfNeeded()
       pair.session = try backend.beginDiff(base: baseBackend, baseSurface: baseSurface, surface: surface,
                                            aligned: isAligned, collapsed: isCollapsed, editable: editable)
@@ -1078,9 +1091,6 @@ final class EVDiffModeController: NSObject {
         guard let self, let pair, pair === self.activePair, !self.base.isGit || self.singleFile else { return }
         self.refreshStatistics()
       }
-      let numbers = configuration.diffLineNumbers
-      (baseSurface as? any EVDiffLineNumberControlling)?.setShowsLineNumbers(numbers)
-      (surface as? any EVDiffLineNumberControlling)?.setShowsLineNumbers(numbers)
       lastMessage = nil
     } catch {
       lastMessage = error.localizedDescription

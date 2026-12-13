@@ -18,7 +18,13 @@ public enum EVEditorComposition {
             }
             return status == UInt32(VIEM_STATUS_OK) ? nil : "Visible whitespace markers must be printable characters occupying one column, with a valid character style."
         }
-        EVFrontendRegistry.install {
+        EVFrontendRegistry.install(openingFile: { data, url, nativeType in
+            let configuration = EVConfigurationStore.shared
+            let type = EVDocument.defaultOpeningType(for: url, nativeType: nativeType,
+                markdownFormattedView: configuration.markdownFormattedView)
+            return try EVCoreDocumentBackend(opening: data, typeName: type, filename: url.path,
+                allowAutomaticCode: EVDocument.sourceFormat(forTypeName: type) == .plainText, configuration: configuration)
+        }) {
             EVCoreDocumentBackend()
         }
     }

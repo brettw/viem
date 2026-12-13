@@ -95,7 +95,15 @@ public final class EVDocument: NSDocument {
         }
     }
 
-    nonisolated(unsafe) public let editorBackend: any EVDocumentBackend
+    // NSDocument constructs us before it tells us whether it will supply
+    // file contents. Bind the backend once, on first read or untitled use.
+    private var installedBackend: (any EVDocumentBackend)?
+    public var editorBackend: any EVDocumentBackend {
+        if let installedBackend { return installedBackend }
+        let backend = EVFrontendRegistry.makeDocumentBackend()
+        installBackend(backend)
+        return backend
+    }
     private struct ActiveSave {
         let snapshot: EVDocumentSaveSnapshot
         let sourceFormat: EVSourceFormat
@@ -261,7 +269,9 @@ public final class EVDocument: NSDocument {
             retiring = candidates[index].canDelete ? [candidates[index]] : []
         case nil, .readOnly, .editAndDeleteRecovery:
             let bytes = try original.get().bytes
-            if let currentURL = fileURL, EVDocumentIdentity.sameFile(currentURL, target) {
+            if installedBackend == nil, let openFile = EVFrontendRegistry.openFile {
+                installBackend(try openFile(bytes, target, typeName))
+            } else if let currentURL = fileURL, EVDocumentIdentity.sameFile(currentURL, target) {
                 try editorBackend.reload(source: bytes, path: target.path)
             } else {
                 let openingType = Self.defaultOpeningType(for: target, nativeType: typeName,
@@ -443,15 +453,14 @@ public final class EVDocument: NSDocument {
     }
 
     public override convenience init() {
-        self.init(editorBackend: EVFrontendRegistry.makeDocumentBackend())
+        self.init(editorBackend: nil)
     }
 
     /// Dependency-injected construction keeps NSDocument's native read/write
     /// boundary directly testable without changing the production registry.
-    init(editorBackend: any EVDocumentBackend) {
-        self.editorBackend = editorBackend
+    init(editorBackend: (any EVDocumentBackend)?) {
         super.init()
-        configureBackendCallbacks()
+        if let editorBackend { installBackend(editorBackend) }
         recoveryLifecycleObserver = NotificationCenter.default.addObserver(forName: NSApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.flushRecoverySnapshot() }
         }
@@ -848,8 +857,8 @@ public final class EVDocument: NSDocument {
     /// Native types identify the bytes on disk. New Markdown documents use the
     /// last chosen Preview choice: Preview off opens Code, which detects the
     /// Markdown language. Explicit backend reads and recovery keep theirs.
-    static func defaultOpeningType(for url: URL, nativeType typeName: String,
-                                   markdownFormattedView: Bool = true) -> String {
+    public static func defaultOpeningType(for url: URL, nativeType typeName: String,
+                                          markdownFormattedView: Bool = true) -> String {
         let markdownOpeningType = markdownFormattedView ? markdownType : codeType
         return switch url.pathExtension.lowercased() {
         case "md", "markdown", "mdown", "mkd":
@@ -914,7 +923,9 @@ public final class EVDocument: NSDocument {
         return requestedFormat
     }
 
-    private func configureBackendCallbacks() {
+    private func installBackend(_ editorBackend: any EVDocumentBackend) {
+        precondition(installedBackend == nil)
+        installedBackend = editorBackend
         editorBackend.sourceDidChange = { [weak self] in
             self?.updateChangeCount(.changeDone)
             self?.scheduleRecovery()

@@ -129,6 +129,21 @@ public final class EVCoreDocumentBackend: EVDocumentBackend {
         } catch {
             configurationWarning = "Unable to create the initial editor. \(error.localizedDescription)"
         }
+        observeConfiguration()
+    }
+
+    /// Unlike a staged replacement, a newly opened buffer owns its observers
+    /// and publishes diagnostics from the start.
+    convenience init(opening source: Data, typeName: String, filename: String,
+                     allowAutomaticCode: Bool, configuration: EVConfigurationStore) throws {
+        try self.init(preparing: source, typeName: typeName, filename: filename,
+                      allowAutomaticCode: allowAutomaticCode, recoveryInterpretation: nil,
+                      reloading: 0, configuration: configuration)
+        observeConfiguration()
+        refreshSyntaxDiagnostics()
+    }
+
+    private func observeConfiguration() {
         codeObservers.append(NotificationCenter.default.addObserver(forName: .viemGlobalCodeStyleDidChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }

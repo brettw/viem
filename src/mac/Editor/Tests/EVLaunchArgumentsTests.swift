@@ -83,6 +83,31 @@ final class EVLaunchArgumentsTests: XCTestCase {
         }
     }
 
+    func testOpeningFileBuildsOneBackendFromSourceAndReusesItOnReload() throws {
+        let fixture = try LaunchFixture()
+        defer { fixture.close(); EVEditorComposition.install() }
+        let file = try fixture.write("main.cpp", text: "int a;\n")
+        let open = try XCTUnwrap(EVFrontendRegistry.openFile)
+        var opens = 0
+        EVFrontendRegistry.install(openingFile: { bytes, url, type in
+            opens += 1
+            return try open(bytes, url, type)
+        }) {
+            XCTFail("Opening a file must not create an empty backend")
+            return EVCoreDocumentBackend()
+        }
+        fixture.process(try EVLaunchArguments.parse(["main.cpp"]))
+        let document = try fixture.document(at: file)
+        let backend = document.editorBackend
+        XCTAssertEqual(backend.sourceFormat, .code)
+        XCTAssertEqual(try backend.recoverySnapshot().source, Data("int a;\n".utf8))
+        try Data("int b;\n".utf8).write(to: file)
+        try document.read(from: file, ofType: EVDocument.plainTextType)
+        XCTAssertIdentical(document.editorBackend, backend)
+        XCTAssertEqual(try backend.recoverySnapshot().source, Data("int b;\n".utf8))
+        XCTAssertEqual(opens, 1)
+    }
+
     func testDiffLaunchCreatesOneComparisonWindowPerFile() async throws {
         let fixture = try LaunchFixture()
         defer { fixture.close() }
@@ -128,6 +153,7 @@ final class EVLaunchArgumentsTests: XCTestCase {
             guard let window else { XCTFail("missing window"); gate.continuation.finish(); return }
             XCTAssertTrue(window.window?.isVisible == true)
             XCTAssertIdentical(window.editorSurface.viewController.view.window, window.window)
+            XCTAssertNotNil((window.editorSurface as? EVEditorSurfaceController)?.layoutSnapshot)
             XCTAssertNil(window.documentContentController.diffBaseSurface)
             window.diffMode?.didPresent = { [weak window] in
                 XCTAssertEqual(window?.diffMode?.base, .unstaged)

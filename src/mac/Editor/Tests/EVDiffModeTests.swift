@@ -64,6 +64,34 @@ final class EVDiffModeTests: XCTestCase {
         return (surface, base, baseSurface, session)
     }
 
+    func testInitialSplitDefersBothPresentationsUntilConfiguredAndCompared() throws {
+        let live = try backend("a\nb\nc\n")
+        try live.configuration.setCodeWordWrap(true)
+        try live.configuration.setZoomScale(1.25)
+        let base = try XCTUnwrap(try live.makeDiffBase(source: Data("a\nB\nc\n".utf8)) as? EVCoreDocumentBackend)
+        let left = try XCTUnwrap(base.makeEditorSurface(display: .diff) as? EVEditorSurfaceController)
+        let right = try XCTUnwrap(live.makeEditorSurface(display: .diff) as? EVEditorSurfaceController)
+        for view in [left, right] {
+            view.deferInitialDiffPresentation()
+            view.loadViewIfNeeded()
+            view.view.frame = NSRect(x: 0, y: 0, width: 480, height: 260)
+            view.viewDidLayout()
+            view.setShowsLineNumbers(true)
+            XCTAssertEqual(view.presentationRefreshCount, 0)
+        }
+        let comparison = try live.beginDiff(base: base, baseSurface: left, surface: right,
+                                             aligned: true, collapsed: false, editable: true)
+        defer { comparison.end() }
+        for view in [left, right] {
+            XCTAssertEqual(try backgroundLines(view), [1])
+            XCTAssertTrue(view.showsLineNumbers)
+            XCTAssertGreaterThan(view.lineNumberGutterWidth, 0)
+            XCTAssertTrue(view.wrapEnabled)
+            XCTAssertEqual(view.zoomScale, 1.25)
+            XCTAssertEqual(view.presentationRefreshCount, 1)
+        }
+    }
+
     func testChangedLinesShowOnBothSidesAndFollowTyping() throws {
         let new = try backend("a\nb\nc\n")
         let (surface, _, baseSurface, session) = try begin(new, base: "a\nB\nc\n")

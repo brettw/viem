@@ -37,11 +37,15 @@ extension EVCoreDocumentBackend: EVDiffBackend {
     public func makeDiffBase(source: Data, reusing previous: (any EVDocumentBackend)?) throws -> any EVDocumentBackend {
         // Refilling the previous base replaces its core under the surfaces it
         // already has; its comparison must have ended first.
-        let base = (previous as? EVCoreDocumentBackend) ?? EVCoreDocumentBackend(configuration: configuration)
-        // The document's filename selects the same language as the document;
-        // the base itself is never bound to that file.
-        try base.read(source: source, typeName: EVDocument.codeType,
-                      origin: openingFilename.isEmpty ? .untitled : .file(path: openingFilename, automaticCode: true))
+        let base: EVCoreDocumentBackend
+        if let previous = previous as? EVCoreDocumentBackend {
+            base = previous
+            try base.read(source: source, typeName: EVDocument.codeType,
+                          origin: openingFilename.isEmpty ? .untitled : .file(path: openingFilename, automaticCode: true))
+        } else {
+            base = try EVCoreDocumentBackend(opening: source, typeName: EVDocument.codeType,
+                filename: openingFilename, allowAutomaticCode: !openingFilename.isEmpty, configuration: configuration)
+        }
         try base.setReadOnly(true)
         try checkedDiff(viem_core_set_modifiable(base.core, 0), operation: "Protect the diff base")
         return base
@@ -97,7 +101,7 @@ final class EVCoreDiffSession: EVDiffSessionControlling {
         self.surface = surface
         self.aligned = aligned
         self.collapsed = collapsed
-        try baseSurface.applyZoom(surface.zoomScale)
+        try baseSurface.applyZoom(surface.session?.viewportState().scale ?? surface.zoomScale)
         // The live view is compared and edited as Code. That is this view's
         // display only: the buffer and its other views, including one in
         // Preview, are unchanged, and nothing enters history.
@@ -240,6 +244,12 @@ final class EVCoreDiffSession: EVDiffSessionControlling {
         guard status == UInt32(VIEM_STATUS_OK) else {
             surface.report(EVCoreFrontendError.core(operation: "Update the diff", status: status))
             return
+        }
+        // Only a successful first sync replaces the fallback presentation.
+        // The forced refresh below exports both sides at their split sizes.
+        if force {
+            surface.deferringInitialDiffPresentation = false
+            baseSurface.deferringInitialDiffPresentation = false
         }
         lastSync = result
         var info = ViemDiffSessionInfo()
@@ -388,6 +398,19 @@ final class EVCoreDiffSession: EVDiffSessionControlling {
             if changed & UInt32(VIEM_DIFF_SCROLL_BASE_CHANGED) != 0 { baseSurface.refreshPresentation() }
             if changed & UInt32(VIEM_DIFF_SCROLL_NEW_CHANGED) != 0 { surface.refreshPresentation() }
         }
+    }
+}
+
+@MainActor
+extension EVEditorSurfaceController: EVInitialDiffPresentation {
+    public func deferInitialDiffPresentation() {
+        deferringInitialDiffPresentation = true
+    }
+
+    public func finishInitialDiffPresentation() {
+        guard deferringInitialDiffPresentation else { return }
+        deferringInitialDiffPresentation = false
+        refreshPresentation()
     }
 }
 

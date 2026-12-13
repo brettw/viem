@@ -563,9 +563,13 @@ extension EVDocumentBackend {
 public enum EVFrontendRegistry {
   private static var documentBackendFactory: (() -> any EVDocumentBackend)?
 
+  private(set) static var openFile: ((Data, URL, String) throws -> any EVDocumentBackend)?
+
   public static func install(
+    openingFile: ((Data, URL, String) throws -> any EVDocumentBackend)? = nil,
     documentBackendFactory: @escaping () -> any EVDocumentBackend
   ) {
+    self.openFile = openingFile
     self.documentBackendFactory = documentBackendFactory
   }
 

@@ -2172,6 +2172,7 @@ extension EVDocumentWindowController: EVDiffModeHost {
       shown = true
       self.diffMode?.reveal = nil
       self.documentContentController.showLiveEditorIfWaiting()
+      (self.editorSurface as? any EVInitialDiffPresentation)?.finishInitialDiffPresentation()
       self.showWindow(nil)
     }
     // Lay out at the window's final size while it is hidden.
@@ -2395,7 +2396,9 @@ extension EVDocumentWindowController: EVDiffModeHost {
     let work = preparation ?? document.fileURL.map {
       EVDiffFilePreparation(url: $0, unsaved: document.editorBackend.persistenceState.isDirty)
     }
-    let target = EVDocumentWindowController(document: document, editorSurface: document.editorBackend.makeEditorSurface(display: .diff),
+    let surface = document.editorBackend.makeEditorSurface(display: .diff)
+    (surface as? any EVInitialDiffPresentation)?.deferInitialDiffPresentation()
+    let target = EVDocumentWindowController(document: document, editorSurface: surface,
                                             diffPlacement: folderDiffPlacement, awaitingDiffBase: true)
     target.markOpensForDiff()
     document.addWindowController(target)
