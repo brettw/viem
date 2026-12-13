@@ -100,6 +100,29 @@ fn syntax_style_name_export_is_read_only_and_checks_output_storage() {
 }
 
 #[test]
+fn launch_syntax_hint_checks_inputs_without_changing_an_open_document() {
+    let core = Core::new();
+    let before = core.state();
+    let prepare = |name: &[u8], json: &[u8]| unsafe {
+        viem_prepare_code_syntax_for_filename(
+            name.as_ptr(), name.len() as u64, json.as_ptr(), json.len() as u64,
+        )
+    };
+    assert_eq!(prepare(b"main.cpp", br#"[{"pattern":"*.cpp","language":"json"}]"#), ViemStatus::Ok);
+    assert_eq!(prepare(b"unknown", b""), ViemStatus::Ok);
+    assert_eq!(prepare(b"\xff", b""), ViemStatus::InvalidUtf8);
+    assert_eq!(prepare(b"a\0b", b""), ViemStatus::InvalidArgument);
+    assert_eq!(prepare(b"x", b"["), ViemStatus::InvalidArgument);
+    assert_eq!(prepare(b"x", br#"[{"pattern":"","language":"c"}]"#), ViemStatus::InvalidArgument);
+    for (name_len, json_len) in [(16385, 0), (0, 131073)] {
+        assert_eq!(unsafe {
+            viem_prepare_code_syntax_for_filename(ptr::null(), name_len, ptr::null(), json_len)
+        }, ViemStatus::InvalidArgument);
+    }
+    assert_eq!(core.state(), before);
+}
+
+#[test]
 fn code_detection_abi_preserves_source_and_clean_history() {
     let core = Core::new();
     let before = core.state();

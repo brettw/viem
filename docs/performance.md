@@ -69,9 +69,12 @@ directory for each run. `summary.json` records medians and individual
 timings in milliseconds. `syntaxAfterSync` is the portion of `syntaxWait`
 spent after installing the comparison. Git listing and loading can overlap
 application startup. `diff.base` measures creating the base buffer and
-editor surface. `baseColoredRows` and `liveColoredRows` count rows with a
-nondefault foreground in each pane’s layout at the live pane’s first draw.
-Later background updates can still add colors.
+editor surface. The `syntax.prepare` events bracket optional filename-based
+query preparation, which overlaps launch and is separate from `syntaxWait`.
+`baseColoredRows` and `liveColoredRows` count rows with a nondefault
+foreground in each pane’s layout, including offscreen rows. To check the
+first frame, compare `baseVisibleColoredRows` with `baseVisibleNonemptyRows`
+and the corresponding `live` counts. Later updates can still add colors.
 
 **Windows** input, drawing and startup profiles; see the
 [Windows guide](../src/win/README.md) for other scenarios:

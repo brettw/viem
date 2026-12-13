@@ -19,13 +19,17 @@ public enum EVStartupPerformance {
         events.append(["name": name, "milliseconds": ((time ?? ProcessInfo.processInfo.systemUptime) - started) * 1_000])
     }
 
+    public typealias DiffRowCounts = (colored: Int, visibleNonempty: Int, visibleColored: Int)
+
     public static func recordDiff(hunks: UInt64, collapsed: Bool, aligned: Bool, language: String?,
                                   rows: Int, firstLine: UInt64, lastLine: UInt64,
-                                  baseColoredRows: Int, liveColoredRows: Int) {
+                                  base: DiffRowCounts, live: DiffRowCounts) {
         guard isEnabled else { return }
         diff = ["hunks": hunks, "collapsed": collapsed, "aligned": aligned, "language": language ?? "none",
                 "rows": rows, "firstLine": firstLine, "lastLine": lastLine,
-                "baseColoredRows": baseColoredRows, "liveColoredRows": liveColoredRows]
+                "baseColoredRows": base.colored, "liveColoredRows": live.colored,
+                "baseVisibleNonemptyRows": base.visibleNonempty, "liveVisibleNonemptyRows": live.visibleNonempty,
+                "baseVisibleColoredRows": base.visibleColored, "liveVisibleColoredRows": live.visibleColored]
     }
 
     public static func firstDraw(document: URL?, width: CGFloat, height: CGFloat) {

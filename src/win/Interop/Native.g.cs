@@ -2340,6 +2340,8 @@ internal static unsafe partial class Native
     [DllImport("viem_core", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     public static extern uint viem_copy_code_languages_json(byte* @output, ulong @capacity, ulong* @required);
     [DllImport("viem_core", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    public static extern uint viem_prepare_code_syntax_for_filename(byte* @filename, ulong @length, byte* @associations, ulong @associations_length);
+    [DllImport("viem_core", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     public static extern uint viem_core_initialize_code_detection(ulong @core, byte* @filename, ulong @length, byte @allow_auto_code);
     [DllImport("viem_core", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     public static extern uint viem_core_initialize_reloaded_code_detection(ulong @core, byte* @filename, ulong @length, ulong @previous);

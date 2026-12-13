@@ -135,6 +135,22 @@ fn bundled_slot(language: &str) -> Option<&'static BundledSlot> {
     }).get(language)
 }
 
+/// A launch hint can populate the immutable query cache before the first
+/// document exists. Normal detection still sees modelines, content and any
+/// explicit selection. No parser or per-document state is created here.
+pub(crate) fn prepare_for_filename(
+    filename: &str,
+    associations: &[super::detection::FilenameAssociation],
+) -> Option<Arc<TreeSitterPackage>> {
+    use super::detection::{bundled_profile, detect_sampled_lines, LanguageSelection};
+
+    let hint = detect_sampled_lines(
+        &[], filename, &LanguageSelection::Automatic, associations, &bundled_profile(),
+    ).language?;
+    bundled_slot(&hint)?;
+    package_for_language(&hint).ok()
+}
+
 /// Whether a registered or bundled package exists, without compiling it.
 pub fn package_exists(language: &str) -> bool {
     bundled_slot(language).is_some()

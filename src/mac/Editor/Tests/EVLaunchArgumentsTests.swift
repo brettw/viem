@@ -83,6 +83,37 @@ final class EVLaunchArgumentsTests: XCTestCase {
         }
     }
 
+    func testSyntaxPreparationSkipsStartupCommandsAndPreview() async throws {
+        let fixture = try LaunchFixture()
+        defer { fixture.close() }
+        let code = try fixture.write("main.cpp", text: "int a;\n")
+        let markdown = try fixture.write("notes.md")
+        let configuration = EVConfigurationStore(directory: fixture.directory)
+        XCTAssertNil(EVApplication.prepareLaunchSyntax(for: markdown, diff: false, configuration: configuration))
+        _ = try fixture.write("startup.viem", text: "autocmd BufReadPost * set syntax=OFF\n")
+        let disabled = EVConfigurationStore(directory: fixture.directory)
+        for diff in [false, true] {
+            XCTAssertNil(EVApplication.prepareLaunchSyntax(for: code, diff: diff, configuration: disabled))
+        }
+    }
+
+    func testModelineOverridesPreparedFilenameLanguage() async throws {
+        let fixture = try LaunchFixture()
+        defer { fixture.close() }
+        let url = try fixture.write("main.cpp", text: "// vim: ft=rust\nfn main() {}")
+        let configuration = EVConfigurationStore(directory: fixture.directory)
+        for diff in [false, true] {
+            let task = try XCTUnwrap(EVApplication.prepareLaunchSyntax(for: url, diff: diff, configuration: configuration))
+            await task.value
+            let backend = try EVCoreDocumentBackend(opening: Data(contentsOf: url), typeName: EVDocument.plainTextType,
+                filename: url.path, allowAutomaticCode: true, configuration: configuration)
+            let mode: EVDocumentModeState = try EVDocumentModeJSON.read { viem_core_copy_document_mode_json(backend.core, $0, $1, $2) }
+            XCTAssertNil(mode.language)
+            XCTAssertEqual(mode.detectedLanguage, "rust")
+            XCTAssertTrue(mode.automatic)
+        }
+    }
+
     func testOpeningFileBuildsOneBackendFromSourceAndReusesItOnReload() throws {
         let fixture = try LaunchFixture()
         defer { fixture.close(); EVEditorComposition.install() }

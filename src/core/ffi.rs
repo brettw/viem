@@ -13646,6 +13646,35 @@ pub unsafe extern "C" fn viem_core_initialize_style_defaults(
     })
 }
 
+unsafe fn filename_associations(
+    json: *const u8, length: u64,
+) -> Result<Vec<crate::document::syntax::detection::FilenameAssociation>, ViemStatus> {
+    if length > 128 * 1024 { return Err(ViemStatus::InvalidArgument); }
+    let bytes = unsafe { input_bytes(json, length)? };
+    if bytes.is_empty() { return Ok(Vec::new()); }
+    serde_json::from_slice(bytes).map_err(|_| ViemStatus::InvalidArgument)
+}
+
+/// # Safety
+/// Both inputs must be readable for their stated lengths for this call.
+/// Query compilation is synchronous and should run on a worker.
+#[no_mangle]
+pub unsafe extern "C" fn viem_prepare_code_syntax_for_filename(
+    filename: *const u8, length: u64, associations: *const u8, associations_length: u64,
+) -> ViemStatus {
+    use crate::document::syntax::{detection, treesitter};
+    ffi_boundary(|| {
+        if length > 16 * 1024 { return Err(ViemStatus::InvalidArgument); }
+        let name = str::from_utf8(unsafe { input_bytes(filename, length)? })
+            .map_err(|_| ViemStatus::InvalidUtf8)?;
+        if name.contains('\0') { return Err(ViemStatus::InvalidArgument); }
+        let table = unsafe { filename_associations(associations, associations_length)? };
+        detection::validate_filename_associations(&table).map_err(|_| ViemStatus::InvalidArgument)?;
+        let _ = treesitter::prepare_for_filename(name, &table);
+        Ok(())
+    })
+}
+
 /// # Safety
 /// filename is a readable UTF-8 slice for this call; detection is bounded.
 #[no_mangle]
@@ -13676,9 +13705,7 @@ pub unsafe extern "C" fn viem_core_configure_syntax(handle:ViemCoreHandle,direct
 #[no_mangle]
 pub unsafe extern "C" fn viem_core_set_code_filename_associations_json(handle:ViemCoreHandle,json:*const u8,length:u64)->ViemStatus {
     ffi_boundary(|| {
-        if length>128*1024 {return Err(ViemStatus::InvalidArgument);}
-        let bytes=unsafe{input_bytes(json,length)?};
-        let associations=if bytes.is_empty(){Vec::new()}else{serde_json::from_slice::<Vec<crate::document::syntax::detection::FilenameAssociation>>(bytes).map_err(|_|ViemStatus::InvalidArgument)?};
+        let associations = unsafe { filename_associations(json, length)? };
         with_core_mut(handle,|core|core.set_code_filename_associations(associations).map_err(|_|ViemStatus::InvalidArgument))
     })
 }

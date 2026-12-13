@@ -146,15 +146,26 @@ final class EVCoreDiffSession: EVDiffSessionControlling {
 
     func recordStartupFrame() {
         guard let baseSurface, let surface else { return }
-        func coloredRows(_ editor: EVEditorSurfaceController) -> Int {
-            guard let rows = editor.layoutSnapshot?.rows, let runs = editor.layoutPaint?.runs else { return 0 }
+        func coverage(_ editor: EVEditorSurfaceController) -> EVStartupPerformance.DiffRowCounts {
+            guard let layout = editor.layoutSnapshot else { return (0, 0, 0) }
+            let runs = editor.layoutPaint?.runs ?? []
+            let top = editor.viewportState.top
+            let bottom = top + layout.info.viewport_height
+            var counts: EVStartupPerformance.DiffRowCounts = (0, 0, 0)
             var index = 0
-            return rows.filter { row in
+            for row in layout.rows {
                 while index < runs.count, runs[index].text_end <= row.text_start { index += 1 }
-                return runs[index...].prefix { $0.text_start < row.text_end }.contains {
+                let colored = runs[index...].prefix { $0.text_start < row.text_end }.contains {
                     $0.paint.flags & UInt32(VIEM_TEXT_PAINT_DEFAULT_FOREGROUND) == 0
                 }
-            }.count
+                if colored { counts.colored += 1 }
+                // The snapshot can include an extra screen of offscreen rows.
+                if row.text_start < row.text_end, row.y < bottom, row.y + row.line_advance > top {
+                    counts.visibleNonempty += 1
+                    if colored { counts.visibleColored += 1 }
+                }
+            }
+            return counts
         }
         var info = ViemDiffSessionInfo()
         // The base explicitly follows the live buffer's effective language,
@@ -166,7 +177,7 @@ final class EVCoreDiffSession: EVDiffSessionControlling {
                 collapsed: info.flags & UInt32(VIEM_DIFF_SESSION_COLLAPSED) != 0,
                 aligned: info.flags & UInt32(VIEM_DIFF_SESSION_ALIGNED) != 0, language: mode.language,
                 rows: rows.count, firstLine: first.hard_line_index + 1, lastLine: last.hard_line_index + 1,
-                baseColoredRows: coloredRows(baseSurface), liveColoredRows: coloredRows(surface))
+                base: coverage(baseSurface), live: coverage(surface))
         }
     }
 

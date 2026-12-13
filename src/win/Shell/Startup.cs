@@ -12,6 +12,27 @@ namespace Viem.Windows.Shell;
 internal sealed partial class EditorWindow
 {
     private bool startupHandled;
+    // The normal open remains authoritative for detection and diagnostics.
+    // Copy preferences on the UI thread before handing the hint to the worker.
+    private static unsafe void PrepareLaunchSyntax(LaunchArguments launch, string directory, Preferences preferences)
+    {
+        var filename = launch.Filenames[0];
+        bool preview = !launch.Diff && preferences.MarkdownFormattedView;
+        byte[] associations = preferences.Associations;
+        _ = Task.Run(() => {
+            try {
+                var path = ResolvePath(filename, directory);
+                if (!File.Exists(path) || (preview && CoreDocument.IsMarkdown(CoreDocument.FormatForPath(path)))) return;
+                byte[] name = Encoding.UTF8.GetBytes(path);
+                fixed (byte* p = name, table = associations)
+                    _ = viem_prepare_code_syntax_for_filename(p, (ulong)name.Length, table, (ulong)associations.Length);
+            }
+            catch (Exception e) when (e is ArgumentException or IOException or NotSupportedException) {
+                // OpenInvocation reports invalid paths.
+            }
+        });
+    }
+
     private static bool HasLaunchFiles()
     {
 #if DEBUG

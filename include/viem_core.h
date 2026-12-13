@@ -2878,6 +2878,12 @@ ViemStatus viem_core_copy_document_mode_json(ViemCoreHandle core, uint8_t *outpu
 ViemStatus viem_core_view_copy_document_mode_json(ViemCoreHandle core, ViemViewId view,
     uint8_t *output, uint64_t capacity, uint64_t *required);
 ViemStatus viem_copy_code_languages_json(uint8_t *output, uint64_t capacity, uint64_t *required);
+/* Optional synchronous launch hint for a worker thread. The bounded UTF-8
+   filename and filename association JSON are borrowed for this call only.
+   Populates shared bundled queries without opening a document or selecting
+   its language. No matching provider is a successful no-op. */
+ViemStatus viem_prepare_code_syntax_for_filename(const uint8_t *filename, uint64_t length,
+    const uint8_t *associations, uint64_t associations_length);
 ViemStatus viem_core_initialize_code_detection(ViemCoreHandle core, const uint8_t *filename, uint64_t length, uint8_t allow_auto_code);
 /* Instead of the call above, for a core created in a reloaded buffer's format
    to replace it: keep the previous core's language choice, and turn Text it

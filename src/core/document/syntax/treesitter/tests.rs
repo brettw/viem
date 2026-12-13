@@ -2,6 +2,21 @@ use super::*;
 use crate::document::FormattedTextTree;
 
 #[test]
+fn launch_hint_uses_filename_policy_and_the_normal_query_cache() {
+    use crate::document::syntax::detection::FilenameAssociation;
+
+    let _registry = package_registry_test_guard();
+    let package = prepare_for_filename("dir/main.cpp", &[]).unwrap();
+    assert_eq!(package.id(), "cpp");
+    assert!(Arc::ptr_eq(&package, &package_for_language("cpp").unwrap()));
+
+    let associations = [FilenameAssociation { pattern: "*.cpp".into(), language: "js".into() }];
+    assert_eq!(prepare_for_filename("dir/main.cpp", &associations).unwrap().id(), "javascript");
+    assert!(prepare_for_filename("notes.unknown-extension", &[]).is_none());
+    assert!(prepare_for_filename("config.vim", &[]).is_none());
+}
+
+#[test]
 fn bundled_query_slots_are_shared_and_bounded_to_known_package_ids() {
     let _registry = package_registry_test_guard();
     let left = std::thread::spawn(|| package_for_language("cpp").unwrap());

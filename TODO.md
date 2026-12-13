@@ -1,5 +1,65 @@
 # Speed up diff opening
 
+## Start Tree-sitter query compilation at launch
+
+The first file on a cold command-line launch supplies a filename hint to
+the existing detector, including configured filename associations. On
+macOS a worker starts alongside Git and AppKit startup. On Windows it
+starts during initial window construction. The worker prepares at most
+one bundled query package in the shared cache. It reads no source,
+creates no parser and makes no selection for the document. Normal
+detection still applies the source markers and explicit language policy.
+
+A nonempty `startup.viem` can change the language or turn off highlighting
+when the file opens. Those profiles conservatively skip the hint, even
+for unrelated commands. Ordinary Markdown Preview, folders, missing files
+and subsequent files in the argument list also skip preparation.
+The 100 ms grace period is unchanged.
+
+### macOS release results
+
+Median milliseconds from process launch to the live pane's first draw
+for the same 5,000-line C++ fixture, five fresh launches per case. The
+baseline already deferred hidden AppKit panels.
+
+| Changes | Context | C++ before | C++ after | Syntax off before | Syntax off after |
+|---|---|---:|---:|---:|---:|
+| Lines 13 and 33 | Collapsed | 488 | 414 | 401 | 409 |
+| Lines 13 and 33 | Expanded | 499 | 421 | 400 | 407 |
+| Lines 13 and 4,973 | Collapsed | 496 | 427 | 414 | 408 |
+| Lines 13 and 4,973 | Expanded | 490 | 418 | 405 | 419 |
+| 249 changes, 20 lines apart | Collapsed | 515 | 440 | 422 | 430 |
+| 249 changes, 20 lines apart | Expanded | 491 | 418 | 407 | 413 |
+| Ordinary open | — | 434 | 332 | 328 | 322 |
+
+- Across 30 highlighted comparisons the median synchronous syntax wait
+  fell from 75.5 to 0.2 ms. The longest was 2.2 ms. Median preparation
+  started 17 ms after app entry and finished at 149 ms. Document opening
+  began at 180 ms. For ordinary opens the median wait fell from 102 to
+  1.8 ms.
+- All 30 comparisons showed color on every visible nonempty row in both
+  panes at first draw. Each pane had 12 such rows with two collapsed
+  changes, 22 with 249 collapsed changes and 27 with context expanded.
+  Total colored rows can differ because layout includes offscreen text.
+- No syntax-off launch scheduled query preparation. Across the 30
+  comparisons with highlighting disabled the median changed from 407 to
+  411 ms. Individual case medians ranged from 6 ms faster to 14 ms slower.
+- A filename hint can leave an unused package cached when a modeline
+  selects another language. In a separate three-launch sample per case,
+  the median peak process footprint for the distant collapsed C++ diff
+  was 87 MiB before and 85 MiB after. A Rust modeline overrode C++ in
+  every run (114 to 94 MiB). A configured association for Rust also
+  worked (98 to 109 MiB). These small samples of whole-process peaks
+  cannot isolate retained query bytes.
+
+## Follow-up
+
+- [ ] Measure the cost of resizing the window for the line number gutter
+  during the first sync. Main-thread samples showed another AppKit layout
+  pass there. Check first draw and alignment at the final window size.
+- [ ] Explore starting preparation after startup commands resolve for
+  profiles that use them. Preserve the effects of file-open autocmds.
+
 ## Hidden editor panels on macOS
 
 Main-thread samples traced split attachment to caret refresh in
@@ -58,15 +118,6 @@ same 5,000-line C++ files. These runs exclude the temporary probes above.
 - With less AppKit work overlapping syntax setup, the median synchronous
   wait across highlighted diffs rose from 19 to 76 ms. The longest wait
   was 87 ms. First draw still improved in all six highlighted scenarios.
-
-## Follow-up
-
-- [ ] Investigate starting bundled query compilation earlier for both
-  comparisons and ordinary code opens. Single C++ opens still wait about
-  100 ms. Respect user overrides and disabled highlighting.
-- [ ] Measure the cost of resizing the window for the line number gutter
-  during the first sync. Main-thread samples showed another AppKit layout
-  pass there. Check first draw and alignment at the final window size.
 
 ## Direct opening and shared query compilation
 

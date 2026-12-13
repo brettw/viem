@@ -50,7 +50,10 @@ internal sealed partial class EditorWindow : Window
     {
         using var startup = Diagnostics.StartupPerformance.Measure("window.initialize");
         this.preferences = preferences;
-        IsDiffWindow = diffWindow || openLaunchFiles && ParseArguments(App.Instance.LaunchInvocation.Arguments).Diff;
+        var launch = openLaunchFiles ? ParseArguments(App.Instance.LaunchInvocation.Arguments) : null;
+        IsDiffWindow = diffWindow || launch?.Diff == true;
+        if (launch is { Error: null, Filenames.Length: > 0 } && preferences.Error == null && preferences.StartupCommands.Length == 0)
+            PrepareLaunchSyntax(launch, App.Instance.LaunchInvocation.Directory, preferences);
         paneGrid.Configure(preferences);
         paneGrid.DragClosedPanes = ForgetDragClosedPanes;
         titleBar.Resources = new ResourceDictionary { Source = new Uri("ms-appx:///Shell/MenuToggleResources.xaml") };

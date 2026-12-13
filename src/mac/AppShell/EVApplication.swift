@@ -1,4 +1,5 @@
 import AppKit
+import CViemCore
 import UniformTypeIdentifiers
 
 @MainActor
@@ -44,11 +45,17 @@ public enum EVApplication {
         EVStartupPerformance.mark("instance.ready")
         let directory = URL(fileURLWithPath: request.workingDirectory, isDirectory: true)
         var firstDiff: EVDiffFilePreparation?
-        if launchArguments.diff, let filename = launchArguments.filenames.first {
-            let url = EVDocumentIdentity.canonicalURL(URL(fileURLWithPath: filename, relativeTo: directory).absoluteURL)
-            var folder: ObjCBool = false
-            if !FileManager.default.fileExists(atPath: url.path, isDirectory: &folder) || !folder.boolValue {
-                firstDiff = EVDiffFilePreparation(url: url, unsaved: false)
+        if let filename = launchArguments.filenames.first {
+            let url = URL(fileURLWithPath: filename, relativeTo: directory).absoluteURL
+            if launchArguments.diff {
+                let canonical = EVDocumentIdentity.canonicalURL(url)
+                var folder: ObjCBool = false
+                if !FileManager.default.fileExists(atPath: canonical.path, isDirectory: &folder) || !folder.boolValue {
+                    firstDiff = EVDiffFilePreparation(url: canonical, unsaved: false)
+                }
+            }
+            if !launchArguments.diff || firstDiff != nil {
+                prepareLaunchSyntax(for: url, diff: launchArguments.diff, configuration: .shared)
             }
         }
         let application = NSApplication.shared
@@ -80,6 +87,37 @@ public enum EVApplication {
             }
             application.activate()
             application.run()
+        }
+    }
+
+    // Only the primary process's first file can use the cold-start overlap.
+    // Startup commands can disable or redirect syntax on BufReadPost. Leave
+    // those profiles to normal detection instead of interpreting scripts here.
+    @discardableResult
+    static func prepareLaunchSyntax(for url: URL, diff: Bool,
+                                    configuration: EVConfigurationStore) -> Task<Void, Never>? {
+        guard configuration.startupFile.text.isEmpty, configuration.startupFile.diagnostics.isEmpty,
+              diff || EVDocument.defaultOpeningType(for: url, nativeType: EVDocument.plainTextType,
+                  markdownFormattedView: configuration.markdownFormattedView) != EVDocument.markdownType,
+              let associations = try? configuration.codeFilenameAssociationsJSON() else { return nil }
+        let tracing = EVStartupPerformance.isEnabled
+        EVStartupPerformance.mark("syntax.prepare.begin")
+        return Task.detached(priority: .userInitiated) {
+            let file = EVDocumentIdentity.canonicalURL(url)
+            var folder: ObjCBool = false
+            if FileManager.default.fileExists(atPath: file.path, isDirectory: &folder), !folder.boolValue {
+                let name = Array(file.path.utf8)
+                _ = name.withUnsafeBufferPointer { path in
+                    associations.withUnsafeBytes { table in
+                        viem_prepare_code_syntax_for_filename(path.baseAddress, UInt64(path.count),
+                            table.bindMemory(to: UInt8.self).baseAddress, UInt64(table.count))
+                    }
+                }
+            }
+            if tracing {
+                let finished = ProcessInfo.processInfo.systemUptime
+                await EVStartupPerformance.mark("syntax.prepare.end", at: finished)
+            }
         }
     }
 
