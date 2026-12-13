@@ -414,8 +414,14 @@ final class EVCoreDiffSession: EVDiffSessionControlling {
 
 @MainActor
 extension EVEditorSurfaceController: EVInitialDiffPresentation {
-    public func deferInitialDiffPresentation() {
+    public func deferInitialDiffPresentation(isBase: Bool, lineNumbers: Bool) {
         deferringInitialDiffPresentation = true
+        guard lineNumbers else { return }
+        loadViewIfNeeded()
+        // The first sync will validate the actual layer, scale and style
+        // identity. Leave sizing to it if the initial snapshot is unavailable.
+        let layer = UInt32(isBase ? VIEM_LINE_NUMBER_DIFF_REMOVED : VIEM_LINE_NUMBER_DIFF_ADDED)
+        _ = try? editorView.synchronizeLineNumberWidth(initialDiffUnderlay: layer)
     }
 
     public func finishInitialDiffPresentation() {

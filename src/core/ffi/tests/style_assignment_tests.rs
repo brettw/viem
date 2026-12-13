@@ -37,6 +37,26 @@ fn markdown_paragraph_assignment_capabilities_match_model_support() {
 }
 
 #[test]
+fn gutter_exports_only_the_two_number_styles_and_rejects_mixed_layers() {
+    let sheet = crate::document::code_style::default_sheet();
+    let export = |layer| export_style_sheet_snapshot(&sheet, code_style_identity(&sheet), Format::Code, layer);
+    let full = export(0).unwrap();
+    assert!(full.definitions.len() > 2);
+    for layer in [VIEM_LINE_NUMBER_PLAIN, VIEM_LINE_NUMBER_DIFF_ADDED, VIEM_LINE_NUMBER_DIFF_REMOVED] {
+        let gutter = export(layer).unwrap();
+        assert_eq!(gutter.info.identity, full.info.identity);
+        assert_eq!(gutter.definitions.len(), 2);
+        for current in [false, true] {
+            assert!(gutter.definitions.iter().any(|d|
+                d.flags & VIEM_STYLE_DEFINITION_LINE_NUMBER != 0
+                    && (d.flags & VIEM_STYLE_DEFINITION_CURRENT_LINE_NUMBER != 0) == current));
+        }
+    }
+    assert!(matches!(export(VIEM_LINE_NUMBER_PLAIN | VIEM_LINE_NUMBER_DIFF_ADDED),
+        Err(ViemStatus::InvalidArgument)));
+}
+
+#[test]
 fn gutter_identity_is_independent_of_content_style_names_and_namespaces() {
     let mut document = Document::from_bytes(b"plain".to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
     let defaults = serde_json::json!({"version":1,

@@ -2031,8 +2031,10 @@ ViemStatus viem_core_mark_saved(ViemCoreHandle core,
 /* Identity only: does not resolve or serialize styles. core=0 selects Code. */
 ViemStatus viem_core_style_sheet_identity(ViemCoreHandle core,
                                           ViemStyleSheetIdentity *out_identity);
-/* gutter_underlay=0 exports the full sheet. VIEM_LINE_NUMBER_DIFF_ADDED
- * or REMOVED exports only the two gutter styles over that diff line. */
+/* Zero exports the full sheet. VIEM_LINE_NUMBER_PLAIN exports only the two
+ * gutter styles. VIEM_LINE_NUMBER_DIFF_ADDED or VIEM_LINE_NUMBER_DIFF_REMOVED
+ * resolves those same styles over the corresponding diff line. */
+#define VIEM_LINE_NUMBER_PLAIN (1u << 4)
 ViemStatus viem_core_style_sheet_info(ViemCoreHandle core, uint32_t gutter_underlay,
                                       ViemStyleSheetInfo *out_info);
 ViemStatus viem_core_copy_style_sheet(

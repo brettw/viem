@@ -5016,7 +5016,7 @@ fn validate_code_style_identity(expected: ViemStyleSheetIdentity, sheet: &crate:
     Ok(())
 }
 fn export_code_style_snapshot(sheet: &crate::document::StyleSheet) -> Result<StyleSheetExport, ViemStatus> {
-    export_style_sheet_snapshot(sheet, code_style_identity(sheet), Format::Code, None)
+    export_style_sheet_snapshot(sheet, code_style_identity(sheet), Format::Code, 0)
 }
 
 /// # Safety
@@ -5700,31 +5700,32 @@ fn generated_style_capabilities(
 }
 
 fn style_sheet_export_for(handle: ViemCoreHandle, expected: Option<ViemStyleSheetIdentity>, gutter: u32) -> Result<StyleSheetExport, ViemStatus> {
-    let underlay = match gutter {
-        0 => None,
-        VIEM_LINE_NUMBER_DIFF_ADDED => Some(StyleId::diff_added_line()),
-        VIEM_LINE_NUMBER_DIFF_REMOVED => Some(StyleId::diff_removed_line()),
-        _ => return Err(ViemStatus::InvalidArgument),
-    };
     if handle == 0 {
         let sheet = crate::document::code_style::snapshot();
         if let Some(identity) = expected { validate_code_style_identity(identity, &sheet)?; }
-        export_style_sheet_snapshot(&sheet, code_style_identity(&sheet), Format::Code, underlay.as_ref())
+        export_style_sheet_snapshot(&sheet, code_style_identity(&sheet), Format::Code, gutter)
     } else {
         with_core(handle, |core| {
             let doc = core.document();
             if let Some(identity) = expected { validate_style_sheet_identity(identity, doc)?; }
-            export_style_sheet_snapshot(doc.projection().style_sheet(), style_sheet_identity(doc), doc.format(), underlay.as_ref())
+            export_style_sheet_snapshot(doc.projection().style_sheet(), style_sheet_identity(doc), doc.format(), gutter)
         })
     }
 }
 
 #[cfg(test)]
 fn export_style_sheet(document: &Document) -> Result<StyleSheetExport, ViemStatus> {
-    export_style_sheet_snapshot(document.projection().style_sheet(), style_sheet_identity(document), document.format(), None)
+    export_style_sheet_snapshot(document.projection().style_sheet(), style_sheet_identity(document), document.format(), 0)
 }
 
-fn export_style_sheet_snapshot(sheet: &crate::document::StyleSheet, identity: ViemStyleSheetIdentity, format: Format, underlay: Option<&StyleId>) -> Result<StyleSheetExport, ViemStatus> {
+fn export_style_sheet_snapshot(sheet: &crate::document::StyleSheet, identity: ViemStyleSheetIdentity, format: Format, gutter: u32) -> Result<StyleSheetExport, ViemStatus> {
+    let underlay = match gutter {
+        0 | VIEM_LINE_NUMBER_PLAIN => None,
+        VIEM_LINE_NUMBER_DIFF_ADDED => Some(StyleId::diff_added_line()),
+        VIEM_LINE_NUMBER_DIFF_REMOVED => Some(StyleId::diff_removed_line()),
+        _ => return Err(ViemStatus::InvalidArgument),
+    };
+    let gutter_only = gutter != 0;
     let assignment = DocumentStyleAssignment::new(sheet.base_paragraph.clone());
     let mut definitions = Vec::new();
     let mut properties = Vec::new();
@@ -5732,11 +5733,11 @@ fn export_style_sheet_snapshot(sheet: &crate::document::StyleSheet, identity: Vi
     let mut dependencies = Vec::new();
     let mut strings = Vec::new();
     definitions
-        .try_reserve(if underlay.is_some() { 2 } else { sheet.block_style_count() + sheet.character_style_count() })
+        .try_reserve(if gutter_only { 2 } else { sheet.block_style_count() + sheet.character_style_count() })
         .map_err(|_| ViemStatus::ResourceExhausted)?;
 
     for style in sheet.block_styles().filter(|style| style.role != BlockRole::Document) {
-        if underlay.is_some() && sheet.builtin_line_number_kind(style).is_none() { continue; }
+        if gutter_only && sheet.builtin_line_number_kind(style).is_none() { continue; }
         let metadata = sheet
             .block_style_metadata(&style.id)
             .ok_or(ViemStatus::CoreFailure)?;
@@ -5788,7 +5789,7 @@ fn export_style_sheet_snapshot(sheet: &crate::document::StyleSheet, identity: Vi
                         &CharacterProperties::default(),
                         None,
                         &CharacterProperties::default(),
-                        underlay,
+                        underlay.as_ref(),
                     )
                     .map_err(style_error_status)?;
                 for property in property_keys.iter().copied() {
@@ -5860,7 +5861,7 @@ fn export_style_sheet_snapshot(sheet: &crate::document::StyleSheet, identity: Vi
         });
     }
 
-    for style in sheet.character_styles().take(if underlay.is_some() { 0 } else { usize::MAX }) {
+    for style in sheet.character_styles().take(if gutter_only { 0 } else { usize::MAX }) {
         let metadata = sheet
             .character_style_metadata(&style.id)
             .ok_or(ViemStatus::CoreFailure)?;

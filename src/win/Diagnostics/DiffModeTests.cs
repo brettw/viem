@@ -641,7 +641,16 @@ internal sealed partial class EditorWindow
                 (folder.diffLeft!, VIEM_LINE_NUMBER_DIFF_REMOVED, "Builtin diff removed line"),
                 (folder.ActivePane!, VIEM_LINE_NUMBER_DIFF_ADDED, "Builtin diff added line") }) {
                 await WaitFor(() => pane.DrawnLineNumbers.Any(n => n.Line == 1));
-                var lineStyle = ChromeStyle.Resolve(pane.View!.Styles(), styleId,
+                var gutterView = pane.View!;
+                var plainNumbers = gutterView.Styles(gutterUnderlay: VIEM_LINE_NUMBER_PLAIN);
+                var changedNumbers = gutterView.Styles(plainNumbers.Identity, underlay);
+                var catalogue = gutterView.Styles(plainNumbers.Identity);
+                Check(plainNumbers.Styles.Length == 2 && changedNumbers.Styles.Length == 2 && catalogue.Styles.Length > 2
+                    && !ReferenceEquals(plainNumbers, changedNumbers)
+                    && ReferenceEquals(plainNumbers, gutterView.Styles(catalogue.Identity, VIEM_LINE_NUMBER_PLAIN))
+                    && ReferenceEquals(changedNumbers, gutterView.Styles(catalogue.Identity, underlay)),
+                    "Each diff side caches both gutter layers independently of the full style sheet");
+                var lineStyle = ChromeStyle.Resolve(catalogue, styleId,
                     ChromeStyle.Fallback(preferences.Theme.Foreground, preferences.Theme.Background));
                 var band = pane.LineNumbersForTesting!.Regions[0];
                 int y = (int)((band.top + band.bottom) / 2 - pane.LineNumbersForTesting.Info.viewport.y);

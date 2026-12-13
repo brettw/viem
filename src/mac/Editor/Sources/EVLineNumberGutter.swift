@@ -124,7 +124,7 @@ final class EVLineNumberGutter: NSView {
             documentID: identity.documentID, metricsGeneration: metricsGeneration, scale: scale,
             themeForeground: foreground, diffUnderlay: diffUnderlay)
         if key == widthKey { return columnWidth }
-        let sheet = try styles(0)
+        let sheet = try styles(UInt32(VIEM_LINE_NUMBER_PLAIN))
         let diffSheet = diffUnderlay == 0 ? nil : try styles(diffUnderlay)
         let normalDefinition = sheet.lineNumberDefinition(current: false)
         normal = Self.style(normalDefinition, scale: scale, themeForeground: foreground.color)

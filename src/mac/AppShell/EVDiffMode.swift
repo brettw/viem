@@ -49,7 +49,7 @@ public protocol EVDiffSessionControlling: AnyObject {
 /// A failed comparison or slow base still needs a usable standalone editor.
 @MainActor
 public protocol EVInitialDiffPresentation: AnyObject {
-  func deferInitialDiffPresentation()
+  func deferInitialDiffPresentation(isBase: Bool, lineNumbers: Bool)
   func finishInitialDiffPresentation()
 }
 
@@ -1074,13 +1074,15 @@ final class EVDiffModeController: NSObject {
       EVStartupPerformance.mark("diff.base.end")
       pair.baseBackend = baseBackend
       pair.baseSurface = baseSurface
-      if !reused { (baseSurface as? any EVInitialDiffPresentation)?.deferInitialDiffPresentation() }
+      let numbers = configuration.diffLineNumbers
+      if !reused {
+        (baseSurface as? any EVInitialDiffPresentation)?.deferInitialDiffPresentation(isBase: true, lineNumbers: numbers)
+      }
       defer { (baseSurface as? any EVInitialDiffPresentation)?.finishInitialDiffPresentation() }
       pane.attachDiffBase(baseSurface, baseFraction: splitFraction) { [weak self] fraction in
         self?.splitFraction = fraction
       }
       pane.setDiffBaseStatus(title: Self.baseStatusTitle(version), fileURL: baseStatusFileURL(for: document, base: version))
-      let numbers = configuration.diffLineNumbers
       (baseSurface as? any EVDiffLineNumberControlling)?.setShowsLineNumbers(numbers)
       (surface as? any EVDiffLineNumberControlling)?.setShowsLineNumbers(numbers)
       pane.view.layoutSubtreeIfNeeded()

@@ -318,6 +318,20 @@ final class EVLineNumberGutterTests: XCTestCase {
         XCTAssertEqual(gutter.digitMeasurementCount, 60)
     }
 
+    func testPlainGutterMatchesFullStyleSheet() throws {
+        for type in [EVDocument.codeType, EVDocument.markdownType] {
+            let backend = EVCoreDocumentBackend()
+            try backend.readUntitled(source: Data("x".utf8), typeName: type)
+            let full = try backend.styleSheetSnapshot()
+            let gutter = try EVCoreStyleBridge.copyStyleSheet(core: backend.core, gutterUnderlay: UInt32(VIEM_LINE_NUMBER_PLAIN))
+            XCTAssertEqual(gutter.identity, full.identity)
+            XCTAssertEqual(gutter.definitions.count, 2)
+            for current in [false, true] {
+                XCTAssertEqual(gutter.lineNumberDefinition(current: current), try XCTUnwrap(full.lineNumberDefinition(current: current)))
+            }
+        }
+    }
+
     func testEditingCodeReusesBothGutterStylesWithoutExportingTheSheet() throws {
         let backend = EVCoreDocumentBackend()
         try backend.readUntitled(source: Data("x".utf8), typeName: EVDocument.codeType)
@@ -342,7 +356,7 @@ final class EVLineNumberGutterTests: XCTestCase {
         let edited = try EVCoreStyleBridge.styleIdentity(core: backend.core)
         XCTAssertNotEqual(edited.documentRevision, original.documentRevision)
         XCTAssertEqual(try width(), initial)
-        XCTAssertEqual(exports, [0, UInt32(VIEM_LINE_NUMBER_DIFF_ADDED)])
+        XCTAssertEqual(exports, [UInt32(VIEM_LINE_NUMBER_PLAIN), UInt32(VIEM_LINE_NUMBER_DIFF_ADDED)])
     }
 
     func testThemeForegroundChangesRefreshPaintWithoutMeasuringDigits() throws {

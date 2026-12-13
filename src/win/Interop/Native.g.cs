@@ -1859,6 +1859,7 @@ internal static unsafe partial class Native
     public const uint VIEM_LIST_CAN_UNINDENT = 2u;
     public const uint VIEM_LIST_CAN_INSERT_PARAGRAPH = 4u;
     public const uint VIEM_COMPOSITION_OVERLAY_ACTIVE = (1u << 0);
+    public const uint VIEM_LINE_NUMBER_PLAIN = (1u << 4);
     public const uint VIEM_SELECTION_ORIGIN_MOUSE = 1u;
     public const uint VIEM_SELECTION_ORIGIN_KEY = 2u;
     public const uint VIEM_SELECTION_ORIGIN_COMMAND = 3u;

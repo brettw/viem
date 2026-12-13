@@ -144,7 +144,7 @@ internal sealed partial class EditorPane
 #if DEBUG
         GutterStyleResolutions++;
 #endif
-        var sheet = View.Styles(identity);
+        var sheet = View.Styles(identity, gutterUnderlay: Interop.Native.VIEM_LINE_NUMBER_PLAIN);
         var fallback = ChromeStyle.Fallback(theme.Foreground, theme.Background);
         var normal = ChromeStyle.ResolveLineNumber(sheet, current: false, fallback);
         var current = ChromeStyle.ResolveLineNumber(sheet, current: true, normal);

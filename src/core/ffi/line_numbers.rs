@@ -7,6 +7,8 @@ pub const VIEM_LINE_NUMBER_REGION_ESTIMATED: u32 = 1;
 pub const VIEM_LINE_NUMBER_REGION_CURRENT: u32 = 1 << 1;
 pub const VIEM_LINE_NUMBER_DIFF_ADDED: u32 = 1 << 2;
 pub const VIEM_LINE_NUMBER_DIFF_REMOVED: u32 = 1 << 3;
+/// Style export selector only, never a region or snapshot flag.
+pub const VIEM_LINE_NUMBER_PLAIN: u32 = 1 << 4;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

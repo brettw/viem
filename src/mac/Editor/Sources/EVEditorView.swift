@@ -325,20 +325,19 @@ class EVEditorView: NSView, @preconcurrency NSTextInputClient {
         lineNumberGutter.frame = NSRect(x: 0, y: 0, width: lineNumberGutterWidth, height: bounds.height)
     }
 
-    func synchronizeLineNumberWidth() throws -> Bool {
+    func synchronizeLineNumberWidth(initialDiffUnderlay: UInt32? = nil) throws -> Bool {
         guard let surface, let session = surface.session else { return false }
-        let enabled = try session.number()
+        let enabled = try initialDiffUnderlay != nil || session.number()
         let width: CGFloat
         if enabled {
             let info = try session.lineNumberInfo()
             let core = surface.backend.core
             let identity = try EVCoreStyleBridge.styleIdentity(core: core)
             let viewport = try session.viewportState()
-            let underlay = info.flags & UInt32(VIEM_LINE_NUMBER_DIFF_ADDED | VIEM_LINE_NUMBER_DIFF_REMOVED)
+            let underlay = initialDiffUnderlay ?? (info.flags & UInt32(VIEM_LINE_NUMBER_DIFF_ADDED | VIEM_LINE_NUMBER_DIFF_REMOVED))
             width = try lineNumberGutter.width(lineCount: info.source_line_count, identity: identity,
                 scale: CGFloat(viewport.scale), metricsGeneration: session.provider.metricsGeneration, diffUnderlay: underlay) { layer in
-                let sheet = layer == 0 ? try surface.backend.styleSheetSnapshot()
-                    : try EVCoreStyleBridge.copyStyleSheet(core: core, gutterUnderlay: layer)
+                let sheet = try EVCoreStyleBridge.copyStyleSheet(core: core, gutterUnderlay: layer)
                 guard sheet.identity == identity else { throw EVStyleBridgeError.core(status: UInt32(VIEM_STATUS_STALE_REVISION)) }
                 return sheet
             }

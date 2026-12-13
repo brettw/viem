@@ -1,5 +1,74 @@
 # Speed up diff opening
 
+## Size the gutters before the first macOS diff layout
+
+A new file comparison now measures the live gutter before creating the
+window and the base gutter before attaching the split. Each uses its own
+physical line count and diff styles. The first comparison still checks
+the actual widths. Both frontends now request just the two line-number
+styles for unchanged rows, as they already did for changed rows.
+
+### Where the resize time went
+
+Six randomized launches per variant with lines 13 and 4,973 changed and
+context collapsed. Times are medians in milliseconds from an instrumented
+release build with C++ highlighting. The window-show interval covers
+AppKit ordering the window between the two placement checks.
+
+| Work | Original | Smaller style export | Smaller export and early sizing |
+|---|---:|---:|---:|
+| Export ordinary gutter styles, both panes | 6.3 | 0.3 | 0.6 |
+| Resize window during first sync | 24.0 | 22.9 | 0 |
+| Show window | 10.3 | 11.1 | 31.4 |
+| Editor refreshes before first draw | 5 | 5 | 3 |
+| Launch to first draw, C++ | 431 | 422 | 422 |
+| Launch to first draw, syntax off | 421 | 416 | 408 |
+
+Most of the apparent 24 ms saving moved into showing the window.
+In a separate trial, early sizing alone changed highlighted first draw
+from 414 to 419 ms. It also made the full style sheet export run again
+when highlighting arrived. Limiting the export made that recheck cheap.
+The combined change avoided two editor refreshes and helped most in the
+syntax-off trial.
+
+### Paired macOS release results
+
+Five fresh launches per build and case on the same 5,000-line C++ fixture.
+Each pair ran back to back in randomized order. The table gives median
+milliseconds from launch to first draw.
+The previous binary matches the one used for the query preparation
+experiment below. Launch times varied between sessions.
+
+| Changes | Context | C++ before | C++ after | Syntax off before | Syntax off after |
+|---|---|---:|---:|---:|---:|
+| Lines 13 and 33 | Collapsed | 404 | 396 | 392 | 379 |
+| Lines 13 and 33 | Expanded | 414 | 394 | 404 | 389 |
+| Lines 13 and 4,973 | Collapsed | 401 | 395 | 397 | 379 |
+| Lines 13 and 4,973 | Expanded | 402 | 393 | 397 | 373 |
+| 249 changes, 20 lines apart | Collapsed | 430 | 410 | 422 | 399 |
+| 249 changes, 20 lines apart | Expanded | 411 | 388 | 393 | 388 |
+| Ordinary open | — | 325 | 331 | 313 | 312 |
+
+- Median launch to first draw across the 30 highlighted comparisons
+  fell from 413 to 396 ms. The new build won 28 of those pairs. With
+  highlighting disabled it won 27 of 30, with medians of 399.5 and 387.2 ms.
+- Median editor layout calls before first draw fell from five to two,
+  and refreshes fell from four to two. The panes matched the previous
+  build in size, starting line, alignment and visible nonempty row counts.
+  Both sides colored every visible nonempty row with highlighting on
+  and none with it off.
+- In five separate launches per build and setting, the distant collapsed
+  comparison's median peak process footprint went from 88.2 to 86.7 MiB
+  with highlighting and 75.0 to 73.4 MiB without it. Whole-process
+  measurements include other startup allocations.
+
+The five ordinary C++ pairs suggested a 6 ms slowdown. In 15 additional
+pairs the medians went from 338 to 334 ms. Across all 20 the median
+within-pair difference was under 0.1 ms, with each build faster ten times.
+For the distant collapsed diff with highlighting, the same 20-pair
+comparison favored the new build 18 times. Median first draw fell from
+410 to 400 ms, with a 9 ms median saving within pairs.
+
 ## Start Tree-sitter query compilation at launch
 
 The first file on a cold command-line launch supplies a filename hint to
@@ -54,9 +123,6 @@ baseline already deferred hidden AppKit panels.
 
 ## Follow-up
 
-- [ ] Measure the cost of resizing the window for the line number gutter
-  during the first sync. Main-thread samples showed another AppKit layout
-  pass there. Check first draw and alignment at the final window size.
 - [ ] Explore starting preparation after startup commands resolve for
   profiles that use them. Preserve the effects of file-open autocmds.
 

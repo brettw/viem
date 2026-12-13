@@ -72,8 +72,9 @@ final class EVDiffModeTests: XCTestCase {
         let left = try XCTUnwrap(base.makeEditorSurface(display: .diff) as? EVEditorSurfaceController)
         let right = try XCTUnwrap(live.makeEditorSurface(display: .diff) as? EVEditorSurfaceController)
         for view in [left, right] {
-            view.deferInitialDiffPresentation()
-            view.loadViewIfNeeded()
+            view.deferInitialDiffPresentation(isBase: view === left, lineNumbers: true)
+            XCTAssertGreaterThan(view.lineNumberGutterWidth, 0)
+            view.lineNumberGutterWidthWillChange = { _, _ in XCTFail("unexpected gutter resize during first sync") }
             view.view.frame = NSRect(x: 0, y: 0, width: 480, height: 260)
             view.viewDidLayout()
             view.setShowsLineNumbers(true)
@@ -83,6 +84,7 @@ final class EVDiffModeTests: XCTestCase {
                                              aligned: true, collapsed: false, editable: true)
         defer { comparison.end() }
         for view in [left, right] {
+            view.lineNumberGutterWidthWillChange = nil
             XCTAssertTrue(view.inlinePopovers.isEmpty)
             XCTAssertNil(view.editorView.completionPopup)
             XCTAssertEqual(try backgroundLines(view), [1])
@@ -92,6 +94,23 @@ final class EVDiffModeTests: XCTestCase {
             XCTAssertEqual(view.zoomScale, 1.25)
             XCTAssertEqual(view.presentationRefreshCount, 1)
         }
+    }
+
+    func testInitialGutterUsesEachFilesPhysicalLineCountAndClearsForStandaloneFallback() throws {
+        let live = try backend(String(repeating: "x\n", count: 9))
+        let base = try live.makeDiffBase(source: Data(String(repeating: "x\n", count: 10).utf8))
+        let left = try XCTUnwrap(base.makeEditorSurface(display: .diff) as? EVEditorSurfaceController)
+        let right = try XCTUnwrap(live.makeEditorSurface(display: .diff) as? EVEditorSurfaceController)
+        left.deferInitialDiffPresentation(isBase: true, lineNumbers: true)
+        right.deferInitialDiffPresentation(isBase: false, lineNumbers: true)
+        XCTAssertGreaterThan(left.lineNumberGutterWidth, right.lineNumberGutterWidth)
+        XCTAssertGreaterThan(right.lineNumberGutterWidth, 0)
+        right.setShowsLineNumbers(false)
+        right.finishInitialDiffPresentation()
+        XCTAssertEqual(right.lineNumberGutterWidth, 0)
+        let unnumbered = try XCTUnwrap(live.makeEditorSurface(display: .diff) as? EVEditorSurfaceController)
+        unnumbered.deferInitialDiffPresentation(isBase: false, lineNumbers: false)
+        XCTAssertEqual(unnumbered.lineNumberGutterWidth, 0)
     }
 
     func testChangedLinesShowOnBothSidesAndFollowTyping() throws {

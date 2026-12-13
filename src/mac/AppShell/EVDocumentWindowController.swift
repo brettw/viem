@@ -82,6 +82,14 @@ public final class EVDocumentWindowController: NSWindowController, EVDocumentHos
     self.placement = placement ?? .shared
     // An injected placement also stands in for diff windows unless one is given.
     self.diffPlacement = diffPlacement ?? placement ?? .sharedDiff
+    var initialSize = Self.initialContentSize
+    if awaitingDiffBase {
+      (editorSurface as? any EVInitialDiffPresentation)?.deferInitialDiffPresentation(
+        isBase: false, lineNumbers: configuration.diffLineNumbers)
+      // Saved placement excludes the live gutter. Include it once in the
+      // native window size, before the split starts laying out either side.
+      initialSize.width += editorSurface.lineNumberGutterWidth
+    }
     let firstPane = EVDocumentContentViewController(editorSurface: editorSurface, configuration: configuration)
     firstPane.awaitingDiffBase = awaitingDiffBase
     firstPane.document = document
@@ -95,17 +103,17 @@ public final class EVDocumentWindowController: NSWindowController, EVDocumentHos
     paneContainer = EVPaneContainer(first: firstPane)
 
     let window = EVDocumentWindow(
-      contentRect: NSRect(origin: .zero, size: Self.initialContentSize),
+      contentRect: NSRect(origin: .zero, size: initialSize),
       styleMask: [.titled, .closable, .miniaturizable, .resizable],
       backing: .buffered,
       defer: false
     )
     let contentView = paneContainer.view
-    contentView.frame = NSRect(origin: .zero, size: Self.initialContentSize)
+    contentView.frame = NSRect(origin: .zero, size: initialSize)
     contentView.translatesAutoresizingMaskIntoConstraints = false
     window.contentView = contentView
     window.contentMinSize = Self.minimumContentSize
-    window.setContentSize(Self.initialContentSize)
+    window.setContentSize(initialSize)
     // Automatic tabbing can replace a just-created window's requested
     // frame with the geometry of an unrelated existing tab group. Viem's
     // initial UI has document windows, not a tab model, so opt out here.
@@ -2397,7 +2405,6 @@ extension EVDocumentWindowController: EVDiffModeHost {
       EVDiffFilePreparation(url: $0, unsaved: document.editorBackend.persistenceState.isDirty)
     }
     let surface = document.editorBackend.makeEditorSurface(display: .diff)
-    (surface as? any EVInitialDiffPresentation)?.deferInitialDiffPresentation()
     let target = EVDocumentWindowController(document: document, editorSurface: surface,
                                             diffPlacement: folderDiffPlacement, awaitingDiffBase: true)
     target.markOpensForDiff()

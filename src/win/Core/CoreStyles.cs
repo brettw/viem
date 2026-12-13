@@ -35,6 +35,7 @@ internal sealed record StyleSheet(ViemStyleSheetIdentity Identity, StyleDefiniti
 internal sealed unsafe partial class CoreView
 {
     private StyleSheet? cachedStyles;
+    private StyleSheet? cachedPlainGutterStyles;
     private StyleSheet? cachedGutterStyles;
     private uint cachedGutterLayer;
     public StyleDefinition[] ParentCandidates(StyleSheet sheet, StyleDefinition child)
@@ -139,13 +140,19 @@ internal sealed unsafe partial class CoreView
 #if DEBUG
     internal int StyleExports { get; private set; }
 #endif
-    public StyleSheet Styles(ViemStyleSheetIdentity? expected = null, uint gutterUnderlay = 0)
+    private ref StyleSheet? StyleCache(uint gutterUnderlay)
     {
-        ref var cache = ref (gutterUnderlay == 0 ? ref cachedStyles : ref cachedGutterStyles);
-        if (gutterUnderlay != 0 && cachedGutterLayer != gutterUnderlay) {
-            cache = null;
+        if (gutterUnderlay == 0) return ref cachedStyles;
+        if (gutterUnderlay == VIEM_LINE_NUMBER_PLAIN) return ref cachedPlainGutterStyles;
+        if (cachedGutterLayer != gutterUnderlay) {
+            cachedGutterStyles = null;
             cachedGutterLayer = gutterUnderlay;
         }
+        return ref cachedGutterStyles;
+    }
+    public StyleSheet Styles(ViemStyleSheetIdentity? expected = null, uint gutterUnderlay = 0)
+    {
+        ref var cache = ref StyleCache(gutterUnderlay);
         // Toolbar callers already queried the exact identity with selected styles.
         // Avoid exporting and allocating the catalogue on every cursor move.
         if (expected is { } identityKey && cache is { } cached && cached.Identity.Equals(identityKey)) return cached;
