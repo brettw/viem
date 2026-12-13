@@ -1,5 +1,73 @@
 # Speed up diff opening
 
+## Hidden editor panels on macOS
+
+Main-thread samples traced split attachment to caret refresh in
+`viewDidMoveToWindow`. Each editor built two hidden Markdown panels, each
+with a form, just to check whether it should show one. Each also created
+a word completion panel during initialization. A C++ diff paid for six
+unused panels. After the window appeared, AppKit spent most of the sampled
+time updating constraints and laying out views during the first Core
+Animation transaction.
+
+In a separate release experiment, five launches per variant used the two
+distant changes with context collapsed and highlighting off. Skipping
+the four Markdown panels cut median first draw from 551 to 422 ms.
+Skipping both completion panels as well took it to 400 ms.
+
+| Phase (ms) | Original | All six panels deferred |
+|---|---:|---:|
+| Attach split to pane | 52.0 | 0.7 |
+| Force status bar layout | 15.1 | 17.7 |
+| Force editor layout | 3.9 | 3.8 |
+| Update status after layout | 0.1 | 0.1 |
+| Window shown to start of editor drawing | 107.1 | 13.8 |
+| Start of editor drawing to live pane's first draw | 1.8 | 1.9 |
+
+Laying out the complete split before attachment and skipping two later
+layout requests gave mixed results once the panels were gone. First draw
+went from 400 to 398 ms with syntax off and from 482 to 487 ms with C++
+highlighting. Keep the existing layout order so the split uses the
+window's backing scale and final geometry.
+
+### Release results
+
+Medians in milliseconds from launch to the live pane's first draw, five
+fresh processes per case. The previous build and the new build used the
+same 5,000-line C++ files. These runs exclude the temporary probes above.
+
+| Changes | Context | C++ before | C++ after | Syntax off before | Syntax off after |
+|---|---|---:|---:|---:|---:|
+| Lines 13 and 33 | Collapsed | 632 | 488 | 587 | 401 |
+| Lines 13 and 33 | Expanded | 623 | 499 | 588 | 400 |
+| Lines 13 and 4,973 | Collapsed | 609 | 496 | 588 | 414 |
+| Lines 13 and 4,973 | Expanded | 624 | 490 | 584 | 405 |
+| 249 changes, 20 lines apart | Collapsed | 647 | 515 | 602 | 422 |
+| 249 changes, 20 lines apart | Expanded | 620 | 491 | 588 | 407 |
+| Ordinary open | — | 527 | 434 | 421 | 328 |
+
+- For distant collapsed changes with syntax off, the interval between
+  loading the views and starting editor layout fell from 70 to 19 ms.
+  The interval from showing the window to first draw fell from 135 to
+  17 ms. The gap against an ordinary open fell from 167 to 85 ms.
+- All 60 comparisons opened aligned at the same pane size as before.
+  All 30 highlighted launches had color on both sides at first draw.
+  Both distant collapsed panes had all 12 nonblank rows colored every
+  time. The 30 syntax-off controls had no colors. The layout snapshot
+  includes offscreen rows, so the full snapshot's color count can vary.
+- With less AppKit work overlapping syntax setup, the median synchronous
+  wait across highlighted diffs rose from 19 to 76 ms. The longest wait
+  was 87 ms. First draw still improved in all six highlighted scenarios.
+
+## Follow-up
+
+- [ ] Investigate starting bundled query compilation earlier for both
+  comparisons and ordinary code opens. Single C++ opens still wait about
+  100 ms. Respect user overrides and disabled highlighting.
+- [ ] Measure the cost of resizing the window for the line number gutter
+  during the first sync. Main-thread samples showed another AppKit layout
+  pass there. Check first draw and alignment at the final window size.
+
 ## Direct opening and shared query compilation
 
 These medians compare the earlier Git and viewport improvements with the
@@ -51,16 +119,6 @@ and both had exact coverage about 195 ms after the first request. They still
 parse the two versions independently. The 100 ms grace period is unchanged.
 These traces used temporary worker instrumentation, separate from the
 release timings above.
-
-## Follow-up
-
-- [ ] Investigate starting bundled query compilation earlier on ordinary
-  code opens. All five ordinary C++ launches still waited about 100 ms.
-  Account for user overrides and disabled highlighting before starting
-  speculative work.
-- [ ] Profile the remaining macOS setup cost. With syntax off, the distant
-  collapsed comparison still took 167 ms longer than an ordinary open.
-  Measure split attachment and window display separately.
 
 ## Earlier results from overlapping Git and limiting visible syntax
 

@@ -154,7 +154,7 @@ class EVEditorView: NSView, @preconcurrency NSTextInputClient {
     private(set) var codeBlockLanguageHoverRect: NSRect?
     private var codeBlockLanguageMenuTarget: (documentID: UInt64, offset: UInt64)?
     private let insertionIndicator = NSTextInsertionIndicator(frame: .zero)
-    private let completionPopup = EVCompletionPopup()
+    private(set) var completionPopup: EVCompletionPopup?
     let documentScrollbars: EVDocumentScrollbars
     let lineNumberGutter = EVLineNumberGutter()
     private(set) var lineNumberGutterWidth: CGFloat = 0
@@ -219,8 +219,8 @@ class EVEditorView: NSView, @preconcurrency NSTextInputClient {
 
     var isDragAutoscrollActive: Bool { dragAutoscrollTimer?.isValid == true }
     var isDocumentInsertionIndicatorVisible: Bool { !insertionIndicator.isHidden }
-    var isCompletionPopupVisible: Bool { completionPopup.isVisible }
-    var completionPopupSelectedIndex: Int? { completionPopup.selectedIndex }
+    var isCompletionPopupVisible: Bool { completionPopup?.isVisible == true }
+    var completionPopupSelectedIndex: Int? { completionPopup?.selectedIndex }
     /// The status line owns the command-line caret.
     var isCommandLineInsertionIndicatorVisible: Bool {
         statusBar?.isCommandCaretShowing ?? false
@@ -411,8 +411,7 @@ class EVEditorView: NSView, @preconcurrency NSTextInputClient {
         if accepted {
             isActiveTextSurface = true
             applyPresentation()
-            surface?.linkPopover.refresh()
-            surface?.imagePopover.refresh()
+            surface?.refreshInlinePopovers()
             surface?.refreshStatusBarActivity()
             if let surface { EVStyleEditorCoordinator.shared.documentDidBecomeActive(surface) }
         }
@@ -424,8 +423,7 @@ class EVEditorView: NSView, @preconcurrency NSTextInputClient {
         let accepted = super.resignFirstResponder()
         if accepted {
             isActiveTextSurface = false
-            if surface?.linkPopover.isEditing != true { surface?.linkPopover.close() }
-            if surface?.imagePopover.isEditing != true { surface?.imagePopover.close() }
+            surface?.closeInlinePopovers(keepingEditors: true)
             stopDragAutoscroll()
             applyPresentation()
             surface?.refreshStatusBarActivity()
@@ -441,9 +439,8 @@ class EVEditorView: NSView, @preconcurrency NSTextInputClient {
         updateCodeBlockLanguageHover()
         if newWindow == nil {
             codeBlockLanguageMenuTarget = nil
-            surface?.linkPopover.close()
-            surface?.imagePopover.close()
-            completionPopup.hide()
+            surface?.closeInlinePopovers()
+            completionPopup?.hide()
             isActiveTextSurface = false
             surface?.completionFocusDidChange()
             stopDragAutoscroll()
@@ -467,8 +464,7 @@ class EVEditorView: NSView, @preconcurrency NSTextInputClient {
         updateCustomCaretPresentation()
         updateInsertionIndicator()
         updateCompletionPopup()
-        surface?.linkPopover.refresh()
-            surface?.imagePopover.refresh()
+        surface?.refreshInlinePopovers()
         invalidatePresentationDamage()
         surface?.refreshStatusBarActivity()
     }
@@ -660,7 +656,7 @@ class EVEditorView: NSView, @preconcurrency NSTextInputClient {
         }
     }
 
-    func hideCompletionPopup() { completionPopup.hide() }
+    func hideCompletionPopup() { completionPopup?.hide() }
 
     private func updateCompletionPopup() {
         guard isCaretActive, !compositionActive, let window,
@@ -668,14 +664,16 @@ class EVEditorView: NSView, @preconcurrency NSTextInputClient {
               let snapshot = surface?.layoutSnapshot,
               completion.hasAnchor,
               completion.info.anchor_layout.isSameLayout(as: snapshot.info.identity)
-        else { completionPopup.hide(); return }
+        else { completionPopup?.hide(); return }
         let rect = completion.info.anchor_rect
         let anchor = NSRect(origin: viewPoint(fromLayoutPoint: CGPoint(x: CGFloat(rect.x), y: CGFloat(rect.y))),
                             size: NSSize(width: CGFloat(rect.width), height: CGFloat(rect.height)))
         let screenAnchor = window.convertToScreen(convert(anchor, to: nil))
-        completionPopup.show(items: completion.items, selectedIndex: completion.selectedIndex,
-                             searching: completion.isSearching, truncated: completion.isTruncated,
-                             at: screenAnchor, in: window, rightToLeft: completion.rightToLeft)
+        let popup = completionPopup ?? EVCompletionPopup()
+        completionPopup = popup
+        popup.show(items: completion.items, selectedIndex: completion.selectedIndex,
+                   searching: completion.isSearching, truncated: completion.isTruncated,
+                   at: screenAnchor, in: window, rightToLeft: completion.rightToLeft)
     }
 
     /// Refresh a newly created/replaced core view as well as live preferences.

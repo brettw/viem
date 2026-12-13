@@ -83,6 +83,8 @@ final class EVDiffModeTests: XCTestCase {
                                              aligned: true, collapsed: false, editable: true)
         defer { comparison.end() }
         for view in [left, right] {
+            XCTAssertTrue(view.inlinePopovers.isEmpty)
+            XCTAssertNil(view.editorView.completionPopup)
             XCTAssertEqual(try backgroundLines(view), [1])
             XCTAssertTrue(view.showsLineNumbers)
             XCTAssertGreaterThan(view.lineNumberGutterWidth, 0)

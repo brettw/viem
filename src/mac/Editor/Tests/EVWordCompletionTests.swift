@@ -45,6 +45,7 @@ import XCTest
         let (backend, surface, window) = try fixture("apple apricot\nap")
         defer { window.close() }
         surface.editorView.insertText("GA", replacementRange: noReplacement)
+        XCTAssertNil(surface.editorView.completionPopup)
         let before = try backend.formattedText()
         surface.editorView.keyDown(with: try control("p"))
         try finishSearch(surface)

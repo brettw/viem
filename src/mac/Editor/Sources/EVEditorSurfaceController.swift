@@ -18,8 +18,9 @@ public final class EVEditorSurfaceController: NSViewController, EVEditorSurface,
     public private(set) var statusBarState = EVStatusBarState()
     public var statusBarStateDidChange: ((EVStatusBarState) -> Void)?
     lazy var formattingToolbar = EVFormattingToolbarView(surface: self)
-    lazy var linkPopover = EVInlineContentPopoverController(surface: self, kind: .link)
-    lazy var imagePopover = EVInlineContentPopoverController(surface: self, kind: .image)
+    private(set) var inlinePopovers: [EVInlineContentKind: EVInlineContentPopoverController] = [:]
+    var linkPopover: EVInlineContentPopoverController { popover(for: .link) }
+    var imagePopover: EVInlineContentPopoverController { popover(for: .image) }
     public weak var documentHostEffectHandler: (any EVDocumentHostEffectHandling)? {
         didSet { applyStartupHostEffects() }
     }
@@ -315,9 +316,32 @@ public final class EVEditorSurfaceController: NSViewController, EVEditorSurface,
         if isViewLoaded, let warning = backend.configurationWarning { publishHostMessage(warning) }
     }
 
+    private func popover(for kind: EVInlineContentKind) -> EVInlineContentPopoverController {
+        if let existing = inlinePopovers[kind] { return existing }
+        let popover = EVInlineContentPopoverController(surface: self, kind: kind)
+        inlinePopovers[kind] = popover
+        return popover
+    }
+
+    // Each popover owns an AppKit panel and its form. Focus and layout events
+    // also reach literal views, including both sides of a diff.
+    func refreshInlinePopovers() {
+        guard documentState.document_id != 0, viewFormat.isMarkdown, viewIfLoaded?.window != nil else {
+            closeInlinePopovers()
+            return
+        }
+        linkPopover.refresh()
+        imagePopover.refresh()
+    }
+
+    func closeInlinePopovers(keepingEditors: Bool = false) {
+        for popover in inlinePopovers.values where !keepingEditors || !popover.isEditing {
+            popover.close()
+        }
+    }
+
     func detachFromCore() {
-        linkPopover.close()
-        imagePopover.close()
+        closeInlinePopovers()
         lastLayoutWarning = ""
         stopSearchPolling()
         completionTimer?.invalidate()
@@ -721,8 +745,7 @@ public final class EVEditorSurfaceController: NSViewController, EVEditorSurface,
             if isViewLoaded {
                 editorView.updateLineNumberPresentation()
                 editorView.applyPresentation()
-                linkPopover.refresh()
-                imagePopover.refresh()
+                refreshInlinePopovers()
             }
             // Warnings are optional presentation data. A warning-copy failure
             // must not suppress an otherwise verified frame or replay input.

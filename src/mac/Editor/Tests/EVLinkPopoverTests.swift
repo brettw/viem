@@ -24,6 +24,17 @@ final class EVLinkPopoverTests: XCTestCase {
         return (backend, surface, window)
     }
 
+    func testCodeFocusAndRemovalLeaveInlinePanelsUncreated() throws {
+        let (_, surface, window) = try editor("int n;", type: EVDocument.codeType)
+        defer { window.close() }
+        XCTAssertEqual(surface.viewFormat, .code)
+        XCTAssertTrue(surface.inlinePopovers.isEmpty)
+        window.makeFirstResponder(nil)
+        window.contentView = nil
+        surface.detachFromCore()
+        XCTAssertTrue(surface.inlinePopovers.isEmpty)
+    }
+
     func testCommandKOpensInsertionOrEditingWithoutChangingExistingLinks() throws {
         for (type, source, selectionLength, text, destination) in [
             (EVDocument.markdownType, "word", 0, "", ""),
