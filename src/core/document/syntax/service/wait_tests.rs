@@ -29,7 +29,7 @@ fn visible_wait_wakes_on_publication_and_does_not_hold_mailbox_lock() {
     let wait = service
         .prepare_wait(
             request.input.clone(),
-            request.range.clone(),
+            vec![request.range.clone()],
             &mut state,
             Instant::now() + SYNTAX_PRESENTATION_WAIT,
         )
@@ -50,7 +50,7 @@ fn visible_wait_wakes_on_publication_and_does_not_hold_mailbox_lock() {
     assert!(service
         .prepare_wait(
             request.input.clone(),
-            request.range,
+            vec![request.range],
             &mut state,
             Instant::now() + SYNTAX_PRESENTATION_WAIT
         )
@@ -89,7 +89,7 @@ fn visible_wait_timeout_and_repaints_share_one_deadline() {
     let wait = service
         .prepare_wait(
             request.input.clone(),
-            request.range.clone(),
+            vec![request.range.clone()],
             &mut state,
             deadline,
         )
@@ -97,7 +97,7 @@ fn visible_wait_timeout_and_repaints_share_one_deadline() {
     let next = service
         .prepare_wait(
             request.input.clone(),
-            request.range.clone(),
+            vec![request.range.clone()],
             &mut state,
             Instant::now() + SYNTAX_PRESENTATION_WAIT,
         )
@@ -114,7 +114,7 @@ fn visible_wait_timeout_and_repaints_share_one_deadline() {
     assert!(service
         .prepare_wait(
             request.input.clone(),
-            request.range.clone(),
+            vec![request.range.clone()],
             &mut state,
             Instant::now() + SYNTAX_PRESENTATION_WAIT
         )
@@ -132,7 +132,7 @@ fn visible_wait_timeout_and_repaints_share_one_deadline() {
     assert!(service
         .prepare_wait(
             request.input,
-            next_range,
+            vec![next_range],
             &mut state,
             Instant::now() + SYNTAX_PRESENTATION_WAIT
         )
@@ -149,7 +149,7 @@ fn alternating_views_cannot_reset_each_others_expired_grace_period() {
     service
         .prepare_wait(
             request.input.clone(),
-            request.range.clone(),
+            vec![request.range.clone()],
             &mut first,
             Instant::now() + SYNTAX_PRESENTATION_WAIT,
         )
@@ -166,7 +166,7 @@ fn alternating_views_cannot_reset_each_others_expired_grace_period() {
     service
         .prepare_wait(
             request.input.clone(),
-            second_range.clone(),
+            vec![second_range.clone()],
             &mut second,
             Instant::now() + SYNTAX_PRESENTATION_WAIT,
         )
@@ -184,7 +184,7 @@ fn alternating_views_cannot_reset_each_others_expired_grace_period() {
         assert!(service
             .prepare_wait(
                 request.input.clone(),
-                request.range.clone(),
+                vec![request.range.clone()],
                 &mut first,
                 Instant::now() + SYNTAX_PRESENTATION_WAIT
             )
@@ -200,7 +200,7 @@ fn alternating_views_cannot_reset_each_others_expired_grace_period() {
         assert!(service
             .prepare_wait(
                 request.input.clone(),
-                second_range.clone(),
+                vec![second_range.clone()],
                 &mut second,
                 Instant::now() + SYNTAX_PRESENTATION_WAIT
             )
@@ -216,7 +216,7 @@ fn continuation_keeps_deadline_and_terminal_failure_stops_waiting() {
     let wait = service
         .prepare_wait(
             request.input.clone(),
-            request.range.clone(),
+            vec![request.range.clone()],
             &mut state,
             Instant::now() + SYNTAX_PRESENTATION_WAIT,
         )
@@ -229,7 +229,7 @@ fn continuation_keeps_deadline_and_terminal_failure_stops_waiting() {
     let next = service
         .prepare_wait(
             request.input.clone(),
-            request.range.clone(),
+            vec![request.range.clone()],
             &mut state,
             Instant::now() + SYNTAX_PRESENTATION_WAIT,
         )
@@ -240,7 +240,7 @@ fn continuation_keeps_deadline_and_terminal_failure_stops_waiting() {
     assert!(service
         .prepare_wait(
             request.input,
-            request.range,
+            vec![request.range],
             &mut state,
             Instant::now() + SYNTAX_PRESENTATION_WAIT
         )
@@ -256,7 +256,7 @@ fn cancellation_supersession_and_close_wake_detached_waiters() {
         let wait = service
             .prepare_wait(
                 request.input.clone(),
-                request.range.clone(),
+                vec![request.range.clone()],
                 &mut state,
                 Instant::now() + SYNTAX_PRESENTATION_WAIT,
             )
@@ -290,7 +290,7 @@ fn waiting_never_makes_stale_results_current() {
     let wait = service
         .prepare_wait(
             request.input.clone(),
-            request.range.clone(),
+            vec![request.range.clone()],
             &mut state,
             Instant::now() + SYNTAX_PRESENTATION_WAIT,
         )
@@ -305,4 +305,28 @@ fn waiting_never_makes_stale_results_current() {
     assert_eq!(service.statistics.stale_rejections, 1);
     assert!(service.cache.is_empty());
     assert_eq!(state.target.as_ref().unwrap().0, request.input.identity());
+}
+
+#[test]
+fn disjoint_regions_continue_one_viewport_wait_without_resetting_it() {
+    let _registry = super::super::treesitter::package_registry_test_guard();
+    let (mut service, request) = active();
+    let mut state = SyntaxWaitState::default();
+    let visible = vec![request.range.clone(), 150..200];
+    let deadline = Instant::now() + SYNTAX_PRESENTATION_WAIT;
+    let first = service
+        .prepare_wait(request.input.clone(), visible.clone(), &mut state, deadline)
+        .unwrap();
+    let mut result = SyntaxResult::missing(&request, "");
+    result.coverage = Coverage::Exact;
+    service.mailbox.lock().unwrap().ready = Some(result);
+    assert!(service.poll(request.input.identity()));
+    let second = service
+        .prepare_wait(request.input.clone(), visible.clone(), &mut state, Instant::now() + SYNTAX_PRESENTATION_WAIT)
+        .unwrap();
+    assert_eq!(second.request.range, 150..200);
+    assert!(first.same_target(&second));
+    assert_eq!(first.deadline, second.deadline);
+    state.target.as_mut().unwrap().3 = Instant::now();
+    assert!(service.prepare_wait(request.input, visible, &mut state, deadline).is_none());
 }

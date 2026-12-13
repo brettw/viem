@@ -606,6 +606,9 @@ impl DiffSession {
         base.focus_view(base_view);
         new.focus_view(new_view);
         new.views.get_mut(&new_view).ok_or(CoreError::UnknownView(new_view))?.diff_typing_line = None;
+        // The base is highlighted in the live buffer's language, however that
+        // was chosen, from the first sync through reloads and later choices.
+        base.follow_code_language(new.code_language_detection().and_then(|detection| detection.language.as_deref()));
         let live_changed = (self.new_document, self.new_revision) != (new.document().id(), new.document().revision())
             || new.views[&new_view].layout.awaits_live_diff(new.document().id(), new.document().revision());
         let sync = self.update(base.document(), new.document());
@@ -620,6 +623,8 @@ impl DiffSession {
             }
         }
         self.relocate_carets = false;
+        let first_frame = self.installed(Side::Base).view != Some(base_view)
+            || self.installed(Side::New).view != Some(new_view);
         self.install(base, base_view, Side::Base, &runs)?;
         self.install(new, new_view, Side::New, &runs)?;
         self.balance(base, base_view, new, new_view)?;
@@ -632,6 +637,13 @@ impl DiffSession {
             // the caret. The base may be anchored to text below growing
             // filler: settle it from the live side before either pane draws.
             self.sync_scroll(base, base_view, new, new_view, Side::New)?;
+        }
+        if first_frame {
+            // Both final viewports are known. Start their workers together
+            // and share the first-paint grace period, whichever paints first.
+            let deadline = std::time::Instant::now() + crate::document::syntax::service::SYNTAX_PRESENTATION_WAIT;
+            base.request_view_syntax(base_view, deadline);
+            new.request_view_syntax(new_view, deadline);
         }
         self.runs = runs;
         let typing = DiffTypingLine::for_caret(base.document(), new, new_view, &self.state);

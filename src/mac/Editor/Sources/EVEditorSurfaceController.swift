@@ -485,7 +485,11 @@ public final class EVEditorSurfaceController: NSViewController, EVEditorSurface,
                 _ = try session.resize(width: size.width, height: size.height)
                 try session.refreshLayoutIfNeeded()
             }
-            if session.optionalPresentation("syntax highlighting", fallback: false, {
+            // Diff layout starts with provisional geometry. Let both workers
+            // run, but spend the paint grace period only on the paired rows.
+            let awaitingDiff = requestedDisplay == .diff && liveDiffSession == nil && baseDiffSession == nil
+                && viewIfLoaded?.window?.isVisible != true
+            if !awaitingDiff, session.optionalPresentation("syntax highlighting", fallback: false, {
                 try backend.waitForSyntax(viewID: session.viewID)
             }) {
                 // A syntax style may change metrics as well as paint. Capture

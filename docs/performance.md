@@ -58,7 +58,20 @@ VIEM_RUST_PROFILE=release swift build -c release --product viem-shape-bench
 ```sh
 scripts/build-mac-app.sh release
 python3 scripts/measure-mac-startup.py --document AGENTS.md --output target/mac-startup
+python3 scripts/measure-mac-diff-startup.py --output target/mac-diff-startup
 ```
+
+The diff runner opens a generated 5,000-line C++ file against a temporary
+Git index. It compares two nearby changes, two distant changes and 249
+separate changes with context collapsed and expanded. It repeats each case
+with syntax disabled and includes ordinary opens. Choose a new output
+directory for each run. `summary.json` records medians and individual
+timings in milliseconds. `syntaxAfterSync` is the portion of `syntaxWait`
+spent after installing the comparison. Git listing and loading can overlap
+application startup. `diff.base` measures creating the base buffer and
+editor surface. `baseColoredRows` and `liveColoredRows` count rows with a
+nondefault foreground in each pane’s layout at the live pane’s first draw.
+Later background updates can still add colors.
 
 **Windows** input, drawing and startup profiles; see the
 [Windows guide](../src/win/README.md) for other scenarios:

@@ -8,14 +8,24 @@ public enum EVStartupPerformance {
     private static let report = environment["VIEM_STARTUP_REPORT"]
     private static let origin = ProcessInfo.processInfo.systemUptime
     private static var events: [[String: Any]] = []
+    private static var diff: [String: Any]?
     private static var completed = false
 
     public static var isEnabled: Bool { report != nil && !completed }
 
-    public static func mark(_ name: String) {
+    public static func mark(_ name: String, at time: TimeInterval? = nil) {
         guard report != nil, !completed, events.count < 256 else { return }
         let started = origin
-        events.append(["name": name, "milliseconds": (ProcessInfo.processInfo.systemUptime - started) * 1_000])
+        events.append(["name": name, "milliseconds": ((time ?? ProcessInfo.processInfo.systemUptime) - started) * 1_000])
+    }
+
+    public static func recordDiff(hunks: UInt64, collapsed: Bool, aligned: Bool, language: String?,
+                                  rows: Int, firstLine: UInt64, lastLine: UInt64,
+                                  baseColoredRows: Int, liveColoredRows: Int) {
+        guard isEnabled else { return }
+        diff = ["hunks": hunks, "collapsed": collapsed, "aligned": aligned, "language": language ?? "none",
+                "rows": rows, "firstLine": firstLine, "lastLine": lastLine,
+                "baseColoredRows": baseColoredRows, "liveColoredRows": liveColoredRows]
     }
 
     public static func firstDraw(document: URL?, width: CGFloat, height: CGFloat) {
@@ -26,12 +36,13 @@ public enum EVStartupPerformance {
         completed = true
         let elapsed = (ProcessInfo.processInfo.systemUptime - origin) * 1_000
         let launchTime = environment["VIEM_STARTUP_LAUNCH_TIME"].flatMap(Double.init)
-        let result: [String: Any] = [
+        var result: [String: Any] = [
             "mainToFirstDrawMilliseconds": elapsed,
             "processToFirstDrawMilliseconds": launchTime.map { (Date.timeIntervalSinceReferenceDate - $0) * 1_000 } ?? elapsed,
             "document": document?.path ?? "", "width": width, "height": height,
-            "events": events,
+            "events": events.sorted { ($0["milliseconds"] as! Double) < ($1["milliseconds"] as! Double) },
         ]
+        result["diff"] = diff
         // Finish the draw before diagnostic I/O and optional profiling exit.
         DispatchQueue.main.async {
             do {

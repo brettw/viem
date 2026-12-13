@@ -75,13 +75,15 @@ public final class EVDocumentWindowController: NSWindowController, EVDocumentHos
   }
 
   public init(document: EVDocument, editorSurface: any EVEditorSurface, placement: EVDocumentWindowPlacement? = nil,
-              diffPlacement: EVDocumentWindowPlacement? = nil, configuration: EVConfigurationStore? = nil) {
+              diffPlacement: EVDocumentWindowPlacement? = nil, configuration: EVConfigurationStore? = nil,
+              awaitingDiffBase: Bool = false) {
     let configuration = configuration ?? .shared
     self.configuration = configuration
     self.placement = placement ?? .shared
     // An injected placement also stands in for diff windows unless one is given.
     self.diffPlacement = diffPlacement ?? placement ?? .sharedDiff
     let firstPane = EVDocumentContentViewController(editorSurface: editorSurface, configuration: configuration)
+    firstPane.awaitingDiffBase = awaitingDiffBase
     firstPane.document = document
     if let owner = Self.instances.compactMap(\.value).first(where: {
       !$0.isClosed && $0.paneContainer.panes.contains(where: { $0.document === document })
@@ -1897,6 +1899,17 @@ final class EVDocumentContentViewController: NSViewController,
   private var diffBaseTitle = ""
   private var diffBaseFileURL: URL?
 
+  // Mount a new file comparison as a split. Only a timeout or failure
+  // should put the live editor in this pane at full width.
+  fileprivate var awaitingDiffBase = false
+
+  fileprivate func showLiveEditorIfWaiting() {
+    guard awaitingDiffBase else { return }
+    awaitingDiffBase = false
+    view.addSubview(liveEditorView, positioned: .below, relativeTo: statusBar)
+    layoutContent()
+  }
+
   func attachDiffBase(_ base: any EVEditorSurface, baseFraction: CGFloat,
                       baseFractionDidChange: @escaping (CGFloat) -> Void) {
     loadViewIfNeeded()
@@ -1904,7 +1917,7 @@ final class EVDocumentContentViewController: NSViewController,
     detachDiffBase()
     diffBaseSurface = base
     addChild(base.viewController)
-    let split = EVDiffSplitView(base: base.viewController.view, document: editorSurface.viewController.view,
+    let split = EVDiffSplitView(base: base.viewController.view, document: liveEditorView,
                                 baseFraction: baseFraction)
     split.translatesAutoresizingMaskIntoConstraints = true
     split.autoresizingMask = []
@@ -1912,6 +1925,7 @@ final class EVDocumentContentViewController: NSViewController,
     split.didLayout = { [weak self] in self?.updateDiffBaseStatus() }
     view.addSubview(split, positioned: .below, relativeTo: statusBar)
     diffSplit = split
+    awaitingDiffBase = false
     base.statusBarStateDidChange = { [weak self] _ in self?.statusStateDidChange() }
     layoutContent()
     statusStateDidChange()
@@ -1962,6 +1976,13 @@ final class EVDocumentContentViewController: NSViewController,
     fatalError("init(coder:) is unavailable")
   }
 
+  private var liveEditorView: NSView {
+    let editorView = editorSurface.viewController.view
+    editorView.translatesAutoresizingMaskIntoConstraints = true
+    editorView.autoresizingMask = []
+    return editorView
+  }
+
   override func loadView() {
     let root = NSView()
     root.clipsToBounds = true
@@ -1971,12 +1992,9 @@ final class EVDocumentContentViewController: NSViewController,
     root.autoresizingMask = [.width, .height]
 
     addChild(editorSurface.viewController)
-    let editorView = editorSurface.viewController.view
-    editorView.translatesAutoresizingMaskIntoConstraints = true
-    editorView.autoresizingMask = []
     statusBar.translatesAutoresizingMaskIntoConstraints = true
     statusBar.autoresizingMask = []
-    root.addSubview(editorView)
+    if !awaitingDiffBase { root.addSubview(liveEditorView) }
     root.addSubview(statusBar)
 
     statusBar.apply(editorSurface.statusBarState)
@@ -2009,7 +2027,6 @@ final class EVDocumentContentViewController: NSViewController,
     loadViewIfNeeded()
     let bounds = view.bounds
     let statusHeight = statusBarHeight
-    let editorView: NSView = diffSplit ?? editorSurface.viewController.view
     statusBar.frame = NSRect(
       x: bounds.minX,
       y: bounds.minY,
@@ -2019,6 +2036,8 @@ final class EVDocumentContentViewController: NSViewController,
     // Explicit pane frames use DIPs throughout, including a status bar that
     // was hidden or belonged to a differently sized split.
     if statusBar.bounds.size != statusBar.frame.size { statusBar.setBoundsSize(statusBar.frame.size) }
+    guard !awaitingDiffBase else { return }
+    let editorView: NSView = diffSplit ?? editorSurface.viewController.view
     editorView.frame = NSRect(
       x: bounds.minX,
       y: bounds.minY + statusHeight,
@@ -2146,19 +2165,21 @@ extension EVDocumentWindowController: EVDiffModeHost {
   /// Show this new diff window once its comparison is ready: its panes and
   /// their bases arrive together instead of a lone pane appearing first. A
   /// slow base still shows the window after `diffRevealTimeout`.
-  private func showWhenDiffReady(enabling enable: (EVDiffModeController) -> Void) {
+  private func showWhenDiffReady(timedOut: Bool = false, enabling enable: (EVDiffModeController) -> Void) {
     var shown = false
     let show = { [weak self] in
       guard !shown, let self, !self.isClosed else { return }
       shown = true
       self.diffMode?.reveal = nil
+      self.documentContentController.showLiveEditorIfWaiting()
       self.showWindow(nil)
     }
     // Lay out at the window's final size while it is hidden.
     if let window, !hasPresentedInitialWindow { prepareInitialFrame(of: window) }
     diffController.reveal = show
     enable(diffController)
-    if diffMode?.isEnabled != true { show() }
+    if timedOut || diffMode?.isEnabled != true { show() }
+    guard !shown else { return }
     DispatchQueue.main.asyncAfter(deadline: .now() + Self.diffRevealTimeout) {
       MainActor.assumeIsolated { show() }
     }
@@ -2336,13 +2357,51 @@ extension EVDocumentWindowController: EVDiffModeHost {
     }
   }
 
-  static func openFileDiff(_ document: EVDocument, initialLine: UInt64? = nil,
-                           directory: URL? = nil) -> EVDocumentWindowController {
+  /// Let the initial Git read race the reveal deadline without occupying
+  /// the main thread. A timeout hands the same task to the visible window.
+  static func openLaunchFileDiff(_ document: EVDocument, initialLine: UInt64?, directory: URL,
+                                 preparation: EVDiffFilePreparation,
+                                 completion: @escaping (EVDocumentWindowController?) -> Void) {
+    guard let url = document.fileURL else { preparation.task.cancel(); completion(nil); return }
+    let dirty = document.editorBackend.persistenceState.isDirty
+    let work: EVDiffFilePreparation
+    if preparation.url == url, preparation.unsaved == dirty {
+      work = preparation
+    } else {
+      // Recovery or an existing hard-link alias can change the input.
+      preparation.task.cancel()
+      work = EVDiffFilePreparation(url: url, unsaved: dirty)
+    }
+    var pending: ((EVDiffFilePreparation.Comparison?) -> Void)? = { ready in
+      guard document.fileURL == url, NSDocumentController.shared.documents.contains(where: { $0 === document }) else {
+        work.task.cancel()
+        completion(nil)
+        return
+      }
+      completion(openFileDiff(document, initialLine: initialLine, directory: directory, preparation: work, ready: ready))
+    }
+    func open(_ ready: EVDiffFilePreparation.Comparison?) {
+      let action = pending
+      pending = nil
+      action?(ready)
+    }
+    Task { @MainActor in open(await work.task.value) }
+    DispatchQueue.main.asyncAfter(deadline: .now() + diffRevealTimeout) { open(nil) }
+  }
+
+  private static func openFileDiff(_ document: EVDocument, initialLine: UInt64? = nil,
+                                   directory: URL? = nil, preparation: EVDiffFilePreparation? = nil,
+                                   ready: EVDiffFilePreparation.Comparison? = nil) -> EVDocumentWindowController {
+    let work = preparation ?? document.fileURL.map {
+      EVDiffFilePreparation(url: $0, unsaved: document.editorBackend.persistenceState.isDirty)
+    }
     let target = EVDocumentWindowController(document: document, editorSurface: document.editorBackend.makeEditorSurface(display: .diff),
-                                            diffPlacement: folderDiffPlacement)
+                                            diffPlacement: folderDiffPlacement, awaitingDiffBase: true)
     target.markOpensForDiff()
     document.addWindowController(target)
-    target.showWhenDiffReady { $0.enableFile(directory: directory) }
+    target.showWhenDiffReady(timedOut: preparation != nil && ready == nil) {
+      $0.enableFile(directory: directory, preparation: work, ready: ready)
+    }
     if let initialLine { target.editorSurface.goToLine(initialLine) }
     return target
   }

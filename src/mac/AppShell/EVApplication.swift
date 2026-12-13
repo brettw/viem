@@ -42,10 +42,19 @@ public enum EVApplication {
             exit(EXIT_FAILURE)
         }
         EVStartupPerformance.mark("instance.ready")
+        let directory = URL(fileURLWithPath: request.workingDirectory, isDirectory: true)
+        var firstDiff: EVDiffFilePreparation?
+        if launchArguments.diff, let filename = launchArguments.filenames.first {
+            let url = EVDocumentIdentity.canonicalURL(URL(fileURLWithPath: filename, relativeTo: directory).absoluteURL)
+            var folder: ObjCBool = false
+            if !FileManager.default.fileExists(atPath: url.path, isDirectory: &folder) || !folder.boolValue {
+                firstDiff = EVDiffFilePreparation(url: url, unsaved: false)
+            }
+        }
         let application = NSApplication.shared
         EVStartupPerformance.mark("application.created")
         let delegate = EVApplicationDelegate(launchArguments: launchArguments,
-            launchDirectory: URL(fileURLWithPath: request.workingDirectory, isDirectory: true),
+            launchDirectory: directory, firstDiff: firstDiff,
             blockingCompletion: blockingCompletion, launchCompletion: launchCompletion)
 
         EVStartupPerformance.mark("configuration.loaded")
@@ -147,6 +156,7 @@ final class EVApplicationDelegate: NSObject,
     private lazy var themeStore = EVThemeStore(configuration: configuration)
     private weak var launchPlaceholderDocument: EVDocument?
     private let configuration: EVConfigurationStore
+    private var firstDiff: EVDiffFilePreparation?
     private let launchArguments: EVLaunchArguments
     private let launchDirectory: URL
     private var initialBlockingCompletion: EVBlockingEditCompletion?
@@ -172,10 +182,11 @@ final class EVApplicationDelegate: NSObject,
 
     init(configuration: EVConfigurationStore? = nil, launchArguments: EVLaunchArguments = EVLaunchArguments(),
          launchDirectory: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true),
-         blockingCompletion: EVBlockingEditCompletion? = nil,
+         firstDiff: EVDiffFilePreparation? = nil, blockingCompletion: EVBlockingEditCompletion? = nil,
          launchCompletion: EVBlockingEditCompletion? = nil) {
         let configuration = configuration ?? .shared
         self.configuration = configuration
+        self.firstDiff = firstDiff
         self.launchArguments = launchArguments
         self.launchDirectory = launchDirectory
         self.initialBlockingCompletion = blockingCompletion
@@ -402,27 +413,35 @@ final class EVApplicationDelegate: NSObject,
             var index = 0
             var initialLine = arguments.initialLine
             func openNextDiff(after lastWindow: NSWindow?) {
-                var window = lastWindow
                 while index < targets.count {
                     let url = targets[index]
                     index += 1
                     var isFolder: ObjCBool = false
                     if FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder), isFolder.boolValue {
-                        let previousWindow = window
                         EVDocumentWindowController.diffFolder(url, from: nil) { target in
-                            openNextDiff(after: target?.window ?? previousWindow)
+                            openNextDiff(after: target?.window ?? lastWindow)
                         }
                         return
                     }
+                    let canonical = EVDocumentIdentity.canonicalURL(url)
+                    let preparation = firstDiff ?? EVDiffFilePreparation(url: canonical,
+                        unsaved: EVDocumentIdentity.existingDocument(at: canonical)?.editorBackend.persistenceState.isDirty == true)
+                    firstDiff = nil
                     do {
-                        let document = try loadDocument(at: url)
-                        window = EVDocumentWindowController.openFileDiff(document, initialLine: initialLine, directory: workingDirectory).window
+                        let document = try loadDocument(at: canonical)
+                        let line = initialLine
                         initialLine = nil
+                        EVDocumentWindowController.openLaunchFileDiff(document, initialLine: line, directory: workingDirectory,
+                            preparation: preparation) { target in
+                            openNextDiff(after: target?.window ?? lastWindow)
+                        }
+                        return
                     } catch {
+                        preparation.task.cancel()
                         if (error as? CocoaError)?.code != .userCancelled { NSApplication.shared.presentError(error) }
                     }
                 }
-                finish(in: window)
+                finish(in: lastWindow)
             }
             openNextDiff(after: nil)
             return

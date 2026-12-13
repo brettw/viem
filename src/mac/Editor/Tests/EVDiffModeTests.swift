@@ -124,8 +124,7 @@ final class EVDiffModeTests: XCTestCase {
         let baseCore = base.core
 
         // Reloading reads the buffer's own format; the compared view stays Code.
-        try new.read(source: Data("first\nreplacement\nthird\n".utf8), typeName: try XCTUnwrap(EVDocument.markdownType),
-                     origin: .reload(path: path))
+        try new.reload(source: Data("first\nreplacement\nthird\n".utf8), path: path)
         XCTAssertEqual(live.viewFormat, .code)
         XCTAssertIdentical(left.session, baseView)
         XCTAssertEqual(base.core, baseCore)
@@ -136,6 +135,51 @@ final class EVDiffModeTests: XCTestCase {
         XCTAssertEqual(try backgroundLines(left), [1])
         comparison.end()
         XCTAssertEqual(new.sourceFormat, .markdown)
+    }
+
+    /// Runs in a surface's current frame that carry a syntax color.
+    private func syntaxRuns(_ surface: EVEditorSurfaceController) -> Int {
+        surface.layoutPaint?.runs.filter { $0.paint.flags & UInt32(VIEM_TEXT_PAINT_DEFAULT_FOREGROUND) == 0 }.count ?? 0
+    }
+
+    /// Waits for the syntax worker's own publication to reach every surface.
+    private func painted(_ surfaces: [EVEditorSurfaceController]) async throws -> Bool {
+        for _ in 0..<500 {
+            if surfaces.allSatisfy({ syntaxRuns($0) > 0 }) { return true }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        return false
+    }
+
+    /// Both sides are colored in the live buffer's language, whether its name,
+    /// a marker or the user chose it, before and after the file is reloaded.
+    func testBothSidesKeepTheLiveLanguageAcrossAReload() async throws {
+        let cases: [(String, String, EVDocumentModeChoice?)] = [
+            ("/tmp/viem-diff-languages/main.rs", "fn main() {}\n", nil),
+            ("/tmp/viem-diff-languages/script", "#!/usr/bin/env python3\nimport os\n", nil),
+            ("/tmp/viem-diff-languages/notes.txt", "def f():\n    return 1\n", .code("python")),
+            ("/tmp/viem-diff-languages/README.md", "# Title\n\n```rust\nfn main() {}\n```\n", nil),
+        ]
+        for (path, original, choice) in cases {
+            let new = try backend(original, type: EVDocument.plainTextType, filename: path)
+            let live = try surface(new)
+            if let choice {
+                let state: EVDocumentModeState = try EVDocumentModeJSON.read {
+                    viem_core_copy_document_mode_json(new.core, $0, $1, $2)
+                }
+                _ = try XCTUnwrap(live.session).setDocumentMode(choice, expected: state)
+            }
+            let base = try XCTUnwrap(try new.makeDiffBase(source: Data(original.utf8)) as? EVCoreDocumentBackend)
+            let left = try surface(base)
+            let comparison = try new.beginDiff(base: base, baseSurface: left, surface: live,
+                                               aligned: true, collapsed: false, editable: true)
+            var both = try await painted([live, left])
+            XCTAssertTrue(both, "\(path): live \(syntaxRuns(live)) and base \(syntaxRuns(left)) runs before reloading")
+            try new.reload(source: Data((original + "\n").utf8), path: path)
+            both = try await painted([live, left])
+            XCTAssertTrue(both, "\(path): live \(syntaxRuns(live)) and base \(syntaxRuns(left)) runs after reloading")
+            comparison.end()
+        }
     }
 
     func testMarkdownPreviewIsComparedAsCodeAndRestoredAfterwards() throws {

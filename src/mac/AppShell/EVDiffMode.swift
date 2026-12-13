@@ -124,6 +124,39 @@ struct EVDiffLoadFailure: Error, Sendable, LocalizedError {
   var errorDescription: String? { message.isEmpty ? "The diff base is unavailable." : message }
 }
 
+/// Start Git independently of AppKit. Only the listing knows the index
+/// path for a rename, so the same worker reads the base after listing.
+struct EVDiffFilePreparation {
+  struct Comparison: Sendable {
+    let files: [EVDiffFile]
+    let loaded: Result<EVDiffBaseLoader.Loaded, EVDiffLoadFailure>?
+    let started, listed, finished: TimeInterval
+  }
+
+  let url: URL
+  let unsaved: Bool
+  let task: Task<Comparison, Never>
+}
+
+extension EVDiffFilePreparation {
+  init(url: URL, unsaved: Bool) {
+    self.url = url
+    self.unsaved = unsaved
+    task = Task.detached(priority: .userInitiated) {
+      let clock = ProcessInfo.processInfo
+      let started = clock.systemUptime
+      let listing = EVDiffBaseLoader.listFilesBlocking(.unstaged, path: url.path, unsaved: unsaved ? [url.path] : [])
+      let listed = clock.systemUptime
+      guard case let .success(entries) = listing, !Task.isCancelled else {
+        return Comparison(files: [], loaded: nil, started: started, listed: listed, finished: listed)
+      }
+      let files = entries.filter { $0.url.standardizedFileURL == url.standardizedFileURL }
+      let loaded = EVDiffBaseLoader.loadBlocking(.unstaged, path: files.first?.baseURL.path ?? url.path)
+      return Comparison(files: files, loaded: loaded, started: started, listed: listed, finished: clock.systemUptime)
+    }
+  }
+}
+
 /// Blocking base-source calls through the core, run off the main thread.
 enum EVDiffBaseLoader {
   struct Loaded: Sendable {
@@ -813,38 +846,44 @@ final class EVDiffModeController: NSObject {
     present()
   }
 
-  func enableFile(directory: URL?) {
+  func enableFile(directory: URL?, preparation: EVDiffFilePreparation?, ready: EVDiffFilePreparation.Comparison?) {
     guard begin() else { return }
     if let directory { self.directory = directory }
     singleFile = true
     hasRepository = false
     scope = nil
-    let url = activeDocument?.fileURL
     generation += 1
     let current = generation
-    // Default to `git diff`, falling back to Last saved outside a repository.
-    guard let url, let document = activeDocument else {
+    guard let document = activeDocument, let url = document.fileURL, let preparation else {
       base = .lastSaved
       isChoosingBase = false
       present()
       return
     }
-    Task { @MainActor in
-      let listed = await EVDiffBaseLoader.listFiles(.unstaged, path: url.path, unsaved: self.unsavedPaths())
-      guard current == self.generation, self.isEnabled else { return }
-      guard self.activeDocument === document else { self.disable(); return }
-      switch listed {
-      case let .success(files):
-        self.hasRepository = true
-        self.selectListedBase(.unstaged, files: files.filter { $0.url.standardizedFileURL == url.standardizedFileURL },
-                              for: document)
-      case .failure:
-        self.base = .lastSaved
-        self.files = [EVDiffFile(url: url, baseURL: url, change: UInt32(VIEM_DIFF_FILE_MODIFIED))]
-        self.isChoosingBase = false
-        self.present()
+    func finish(_ comparison: EVDiffFilePreparation.Comparison) {
+      guard current == generation, isEnabled else { return }
+      guard activeDocument === document, document.fileURL == preparation.url else { disable(); return }
+      EVStartupPerformance.mark("diff.list.begin", at: comparison.started)
+      EVStartupPerformance.mark("diff.list.end", at: comparison.listed)
+      isChoosingBase = false
+      guard let loaded = comparison.loaded else {
+        base = .lastSaved
+        files = [EVDiffFile(url: url, baseURL: url, change: UInt32(VIEM_DIFF_FILE_MODIFIED))]
+        present()
+        return
       }
+      EVStartupPerformance.mark("diff.load.begin", at: comparison.listed)
+      EVStartupPerformance.mark("diff.load.end", at: comparison.finished)
+      hasRepository = true
+      base = .unstaged
+      files = comparison.files
+      if case let .success(value) = loaded {
+        baseCache.store(value, for: .init(base: base, path: basePath(for: document) ?? url.path))
+      }
+      present(prepared: loaded, forFile: url)
     }
+    if let ready { finish(ready) }
+    else { Task { @MainActor in finish(await preparation.task.value) } }
   }
 
   func disable() {
@@ -938,18 +977,18 @@ final class EVDiffModeController: NSObject {
   }
 
   /// Load the base for every pane's document and show the comparisons.
-  func present(readingDisk: Bool = false, loadedBase: Data? = nil, forFile file: URL? = nil) {
+  func present(readingDisk: Bool = false, prepared: EVDiffBaseCache.Result? = nil, forFile file: URL? = nil) {
     guard isEnabled, !isChoosingBase else { return }
     if readingDisk { baseCache.removeAll() }
     syncPairs()
     refreshToolbar()
     for pair in pairs {
       let matches = file == nil || pair.pane?.document?.fileURL?.standardizedFileURL == file?.standardizedFileURL
-      present(pair, readingDisk: readingDisk, loadedBase: matches ? loadedBase : nil)
+      present(pair, readingDisk: readingDisk, prepared: matches ? prepared : nil)
     }
   }
 
-  private func present(_ pair: EVDiffPair, readingDisk: Bool = false, loadedBase: Data? = nil) {
+  private func present(_ pair: EVDiffPair, readingDisk: Bool = false, prepared: EVDiffBaseCache.Result? = nil) {
     guard isEnabled, let pane = pair.pane, let document = pane.document else { return }
     pair.generation += 1
     let current = pair.generation
@@ -957,10 +996,19 @@ final class EVDiffModeController: NSObject {
     pair.surface = pane.editorSurface as AnyObject
     let base = self.base
     let deleted = files.contains { $0.isDeleted && $0.url.path == document.fileURL?.path }
-    if let loadedBase {
-      install(base: loadedBase, from: base, in: pair, editable: !deleted)
-      return
+    func finish(_ loaded: EVDiffBaseCache.Result) {
+      switch loaded {
+      case let .success(result): self.install(base: result.bytes, from: base, in: pair, editable: !deleted)
+      case let .failure(error) where error.noRepository:
+        let saved = (document.editorBackend as? any EVDiffBackend)?.diffSavedSource() ?? Data()
+        self.install(base: saved, from: .lastSaved, in: pair)
+      case let .failure(error):
+        self.lastMessage = error.localizedDescription
+        pair.pane?.editorSurface.showDocumentMessage(error.localizedDescription)
+        self.install(base: Data(), from: base, in: pair, editable: !deleted)
+      }
     }
+    if let prepared { finish(prepared); return }
     if base == .lastSaved, !readingDisk,
        let saved = (document.editorBackend as? any EVDiffBackend)?.diffSavedSource() {
       install(base: saved, from: base, in: pair)
@@ -981,21 +1029,14 @@ final class EVDiffModeController: NSObject {
       install(base: cached.bytes, from: base, in: pair, editable: !deleted)
       return
     }
+    EVStartupPerformance.mark("diff.load.begin")
     let loading = baseCache.load(key)
     Task { @MainActor in
       let loaded = await loading.value
+      EVStartupPerformance.mark("diff.load.end")
       guard current == pair.generation, self.isEnabled, self.pairs.contains(where: { $0 === pair }),
             pair.pane?.document === document else { return }
-      switch loaded {
-      case let .success(result): self.install(base: result.bytes, from: base, in: pair, editable: !deleted)
-      case let .failure(error) where error.noRepository:
-        let saved = (document.editorBackend as? any EVDiffBackend)?.diffSavedSource() ?? Data()
-        self.install(base: saved, from: .lastSaved, in: pair)
-      case let .failure(error):
-        self.lastMessage = error.localizedDescription
-        pair.pane?.editorSurface.showDocumentMessage(error.localizedDescription)
-        self.install(base: Data(), from: base, in: pair, editable: !deleted)
-      }
+      finish(loaded)
     }
   }
 
@@ -1005,6 +1046,7 @@ final class EVDiffModeController: NSObject {
     let surface = pane.editorSurface
     isInstalling = true
     defer { isInstalling = false }
+    EVStartupPerformance.mark("diff.install.begin")
     // Refilling a previous base buffer keeps its view, so the pane's layout
     // does not change between files.
     pair.session?.end()
@@ -1012,6 +1054,7 @@ final class EVDiffModeController: NSObject {
     let previous = pair.baseBackend.map { ($0, pair.baseSurface) } ?? spareBase.map { ($0.backend, Optional($0.surface)) }
     if pair.baseBackend == nil { spareBase = nil }
     do {
+      EVStartupPerformance.mark("diff.base.begin")
       let baseBackend: any EVDocumentBackend
       if let reusing = previous?.0, let made = try? backend.makeDiffBase(source: bytes, reusing: reusing) {
         baseBackend = made
@@ -1019,7 +1062,8 @@ final class EVDiffModeController: NSObject {
         baseBackend = try backend.makeDiffBase(source: bytes, reusing: nil)
       }
       let reused = previous?.0 === baseBackend
-      let baseSurface = (reused ? previous?.1 : nil) ?? baseBackend.makeEditorSurface()
+      let baseSurface = (reused ? previous?.1 : nil) ?? baseBackend.makeEditorSurface(display: .diff)
+      EVStartupPerformance.mark("diff.base.end")
       pair.baseBackend = baseBackend
       pair.baseSurface = baseSurface
       pane.attachDiffBase(baseSurface, baseFraction: splitFraction) { [weak self] fraction in
@@ -1029,6 +1073,7 @@ final class EVDiffModeController: NSObject {
       pane.view.layoutSubtreeIfNeeded()
       pair.session = try backend.beginDiff(base: baseBackend, baseSurface: baseSurface, surface: surface,
                                            aligned: isAligned, collapsed: isCollapsed, editable: editable)
+      EVStartupPerformance.mark("diff.session.ready")
       pair.session?.lineTotalsDidChange = { [weak self, weak pair] in
         guard let self, let pair, pair === self.activePair, !self.base.isGit || self.singleFile else { return }
         self.refreshStatistics()
@@ -1047,6 +1092,7 @@ final class EVDiffModeController: NSObject {
     // Lay out the base before the window first draws, so both sides arrive
     // in one frame.
     if reveal != nil { host?.diffWindow?.contentView?.layoutSubtreeIfNeeded() }
+    EVStartupPerformance.mark("diff.install.end")
     revealWhenReady()
     didPresent?()
   }
@@ -1171,7 +1217,7 @@ final class EVDiffModeController: NSObject {
           self.files = []
           self.isChoosingBase = false
           if document.fileURL == nil { self.hasRepository = false }
-          self.present(loadedBase: loaded.bytes)
+          self.present(prepared: .success(loaded))
         case let .failure(error):
           self.host?.diffActivePane?.editorSurface.showDocumentMessage(error.localizedDescription)
         }
@@ -1233,7 +1279,7 @@ final class EVDiffModeController: NSObject {
           }) { error in
             if let error { cancel(error); return }
             self.isChoosingBase = false
-            self.present(loadedBase: first == nil ? nil : loaded.bytes, forFile: first?.url)
+            self.present(prepared: first == nil ? nil : .success(loaded), forFile: first?.url)
           }
         }
       }

@@ -611,8 +611,18 @@ fn highlighting_settles_when_a_collapsed_diff_spans_background_chunks() {
     for (core, view) in [(&mut base, left), (&mut live, right)] {
         let input = core.syntax_input();
         let chunk_end = complete_syntax_chunk_end(&input, 0);
-        let visible = core.visible_syntax_range(&input, &core.views[&view]);
-        assert!(0 < visible.start && visible.start < chunk_end && chunk_end < visible.end);
+        let mut regions = Vec::new();
+        core.append_visible_code_ranges(&input, &core.views[&view], &mut regions);
+        assert_eq!(regions.len(), 2);
+        assert!(0 < regions[0].start && regions[0].end < chunk_end && chunk_end < regions[1].start);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !regions.iter().all(|range| core.syntax.code.service.covers(&input, range.clone())) {
+            core.syntax.code.input_changed = Some((input.identity(), Instant::now()));
+            core.poll_syntax();
+            assert!(Instant::now() < deadline, "both visible regions must settle");
+            std::thread::yield_now();
+        }
+        assert!(!core.syntax.code.service.covers(&input, regions[0].start..regions[1].end));
         // Enter the idle phase without waiting for the edit-pause timer.
         core.syntax.code.input_changed = Some((input.identity(), Instant::now() - COMPLETE_SYNTAX_EDIT_PAUSE));
         // Frames before the idle phase request the visible text as layout
@@ -699,4 +709,63 @@ fn complete_highlighting_of_a_large_rust_file_keeps_tree_sitter_styles() {
     assert!(runs.iter().any(|run| run.range.contains(&last_comment) && run.name.0.starts_with("Comment")),
         "the last background chunk also retains its Tree-sitter comment style");
     assert!(!core.syntax_diagnostics().contains("slice deadline"), "{}", core.syntax_diagnostics());
+}
+
+/// Laying out one view can collect a finished syntax result and publish it
+/// to every view. The owner still has to hear about it: the next background
+/// service reports the publication, or the buffer's other views keep their
+/// uncolored frames.
+#[test]
+fn syntax_collected_while_laying_out_one_view_is_reported_for_the_others() {
+    let _registry = crate::document::syntax::treesitter::package_registry_test_guard();
+    struct Gated(Arc<(Mutex<bool>, Condvar)>);
+    impl SyntaxProvider for Gated {
+        fn analyze(&mut self, request: &SyntaxRequest, _: &AtomicBool) -> SyntaxResult {
+            let (lock, cv) = &*self.0;
+            let mut open = lock.lock().unwrap();
+            while !*open { open = cv.wait(open).unwrap(); }
+            let mut result = SyntaxResult::missing(request, "gated provider");
+            result.coverage = crate::document::syntax::Coverage::Exact;
+            result.runs.push(crate::document::syntax::SyntaxRun {
+                range: request.range.start..request.range.start + 2,
+                name: crate::document::syntax::SyntaxStyleName("Keyword".into()),
+                origin: "gated provider".into(),
+                priority: 0,
+            });
+            result
+        }
+    }
+    let mut core = Core::<MockTextMeasurementProvider>::new(
+        Document::from_bytes(b"fn main() {}\n".to_vec(), Encoding::Utf8, Format::Code).unwrap(),
+    );
+    core.initialize_code_detection("fixture.rs", false).unwrap();
+    let gate = Arc::new((Mutex::new(false), Condvar::new()));
+    let provider_gate = gate.clone();
+    core.set_syntax_provider_factory(Arc::new(move || Box::new(Gated(provider_gate.clone()))));
+    let (sender, receiver) = mpsc::channel();
+    core.background_work_wake().replace_callback(Some(Arc::new(move || { let _ = sender.send(()); })));
+    let first = core.add_view(MockTextMeasurementProvider::new(), 400., 120.);
+    let second = core.add_view(MockTextMeasurementProvider::new(), 400., 120.);
+    for view in [first, second] {
+        let (_, wait) = core.prepare_view_syntax_wait(view, Instant::now()).unwrap();
+        assert!(wait.is_none(), "the grace period has expired");
+    }
+    while receiver.try_recv().is_ok() {}
+    {
+        let (lock, cv) = &*gate;
+        *lock.lock().unwrap() = true;
+        cv.notify_all();
+    }
+    receiver.recv_timeout(Duration::from_secs(10)).expect("the worker signals its result");
+    assert!(core.syntax.code.service.has_ready_work());
+    // Preparing the first view's layout collects and publishes the result.
+    core.prepare_view_layout_job(
+        first,
+        LayoutJobPriority::ChangedVisibleRows,
+        LayoutJobRegion::Viewport(ViewportLayoutRegion::new(0..1, 0., 120.).unwrap()),
+        LayoutCancellationToken::new(),
+    ).unwrap();
+    assert!(!core.syntax.code.service.has_ready_work(), "layout collected the result");
+    assert!(core.service_background_work().changed, "the publication reaches the owner");
+    assert!(!core.service_background_work().changed, "once");
 }

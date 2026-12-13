@@ -280,10 +280,19 @@ public final class EVCoreDocumentBackend: EVDocumentBackend {
         let (filename, allowAutomaticCode) = switch origin {
         case .untitled: ("", false)
         case let .file(path, automaticCode): (path, automaticCode)
-        case let .reload(path): (path, false)
         }
-        var reloading: ViemCoreHandle = 0
-        if case .reload = origin { reloading = core }
+        try replace(source: source, typeName: typeName, filename: filename, allowAutomaticCode: allowAutomaticCode, reloading: 0)
+    }
+
+    /// Every reload, whatever asked for it, reads the buffer in its own
+    /// format and carries its language choice into the replacement core.
+    public func reload(source: Data, path: String) throws {
+        try replace(source: source, typeName: Self.openingType(for: sourceFormat), filename: path,
+                    allowAutomaticCode: false, reloading: core)
+    }
+
+    private func replace(source: Data, typeName: String, filename: String, allowAutomaticCode: Bool,
+                         reloading: ViemCoreHandle) throws {
         let replacement = try EVCoreDocumentBackend(
             preparing: source, typeName: typeName, filename: filename,
             allowAutomaticCode: allowAutomaticCode, recoveryInterpretation: recoveryInterpretation,
@@ -706,11 +715,15 @@ public final class EVCoreDocumentBackend: EVDocumentBackend {
 
     /// Give newly visible Code one bounded opportunity to acquire its colors
     /// before exporting a frame. The shared core owns the deadline and request
-    /// identity; secondary panes and completion-driven publication never wait again.
+    /// identity, and decides from the view whether it shows highlighted text
+    /// (a diff shows a Text buffer as Code); secondary panes and
+    /// completion-driven publication never wait again.
     func waitForSyntax(viewID: ViemViewId) throws -> Bool {
-        guard core != 0, sourceFormat == .code || sourceFormat == .markdown, !isPublishingSyntaxChange else { return false }
+        guard core != 0, !isPublishingSyntaxChange else { return false }
         var changed: UInt8 = 0
+        EVStartupPerformance.mark("syntax.wait.begin")
         try checked(viem_core_view_wait_for_syntax(core, viewID, &changed), operation: "Prepare syntax paint")
+        EVStartupPerformance.mark("syntax.wait.end")
         if changed != 0 { publishSyntaxChange(excluding: viewID) }
         return changed != 0
     }

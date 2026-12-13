@@ -38,7 +38,7 @@ fn settled_demands_survive_coverage_eviction(coverage: Coverage) {
     service.set_visible_demands(&input, &ranges);
     for range in &ranges {
         service.request(input.clone(), range.clone());
-        assert!(service.prepare_wait(input.clone(), range.clone(), &mut SyntaxWaitState::default(),
+        assert!(service.prepare_wait(input.clone(), vec![range.clone()], &mut SyntaxWaitState::default(),
             Instant::now() + SYNTAX_PRESENTATION_WAIT).is_none());
     }
     assert_eq!(service.statistics.requests, requests, "unchanged views and grace paints stay settled");

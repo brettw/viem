@@ -499,7 +499,9 @@ Deliberate presentation differences from GitHub:
   frontends may wait up to the shared 100 ms grace period for coverage without
   holding core or provider locks, and never restart the wait for the same
   timed-out request. Publish only current results; invalidation includes text
-  predicates, failed matches, context and injections.
+  predicates, failed matches, context and injections. Every publication
+  reaches all of the buffer's views, including one collected while laying out
+  a single view.
 - While new highlighting is pending, surviving text keeps its colors and
   inserted text takes the preceding character's style, so typing never flashes
   existing text unstyled.
@@ -522,8 +524,9 @@ Deliberate presentation differences from GitHub:
 ## Diff mode
 
 - A window compares its editable live buffer with a protected Code base.
-  Diff character styles layer over syntax. Incremental diffs may retain
-  earlier line pairings when several valid alignments exist.
+  The base is highlighted in the live buffer's language, however that was
+  chosen. Diff character styles layer over syntax. Incremental diffs may
+  retain earlier line pairings when several valid alignments exist.
 - The live side is a view that always shows Code; the buffer's format and
   its other views (including one in Preview) never change for a comparison.
   The Diff menu names the active file and the directory, and checks the

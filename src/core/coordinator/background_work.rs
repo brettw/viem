@@ -107,7 +107,9 @@ impl<P: TextMeasurementProvider> Core<P> {
     pub(super) fn service_background_work_at(&mut self, now: Instant) -> BackgroundWorkStatus {
         self.background.wake.acknowledge();
         self.background.now = Some(now);
-        let changed = self.poll_syntax();
+        // A result may already have been collected and published while some
+        // view was laid out; this owner still has to refresh the others.
+        let changed = self.poll_syntax() | self.take_unreported_syntax_analysis();
         self.background.now = None;
         // At this stable owner boundary any usable Code preparation has been
         // adopted. Do not retire it inside adoption itself: a mode switch can

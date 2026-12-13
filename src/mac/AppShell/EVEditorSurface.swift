@@ -500,9 +500,6 @@ public enum EVSourceOrigin: Equatable, Sendable {
   case untitled
   /// `automaticCode` lets a recognized filename or marker open Text as Code.
   case file(path: String, automaticCode: Bool)
-  /// The buffer's own file read again. The read's type keeps the buffer's
-  /// format, and the backend keeps its language choice.
-  case reload(path: String)
 }
 
 /// One source-backed document/buffer. Multiple surfaces may share it.
@@ -520,6 +517,10 @@ public protocol EVDocumentBackend: AnyObject {
   /// A surface whose view shows `display` from the moment it attaches.
   func makeEditorSurface(display: EVViewDisplay) -> any EVEditorSurface
   func read(source: Data, typeName: String, origin: EVSourceOrigin) throws
+  /// Read the buffer's own file again (Revert, `:e` or an external change).
+  /// The buffer itself keeps its format and language choice, so no caller
+  /// can reload it differently.
+  func reload(source: Data, path: String) throws
   func updateFilename(_ filename: String)
   func serializedSource(typeName: String) throws -> Data
   func nativeSaveSnapshot(typeName: String) throws -> EVDocumentSaveSnapshot
@@ -541,6 +542,9 @@ extension EVDocumentBackend {
   public func updateFilename(_ filename: String) {}
   public func readUntitled(source: Data, typeName: String) throws {
     try read(source: source, typeName: typeName, origin: .untitled)
+  }
+  public func reload(source: Data, path: String) throws {
+    try read(source: source, typeName: EVDocument.reopeningType(for: sourceFormat), origin: .file(path: path, automaticCode: false))
   }
   public func nativeSaveSnapshot(typeName: String, sourceByteRange: Range<UInt64>) throws -> EVDocumentSaveSnapshot { throw EVDocumentHostError.preparedWriteUnavailable }
   public func recoverySnapshot() throws -> EVRecoverySnapshot {

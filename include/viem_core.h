@@ -3002,10 +3002,13 @@ typedef struct ViemBackgroundWorkStatus {
 ViemStatus viem_core_set_background_wake(ViemCoreHandle core, const ViemBackgroundWakeCallbacks *callbacks);
 /* Bounded owner-thread collection; does not wait or run providers. Requeue if
  * more_ready, otherwise arm only next_deadline_ms. Worker completion wakes the
- * subscription. Refresh presentation only if changed; diagnostics separately. */
+ * subscription. Refresh every view's presentation only if changed, which also
+ * reports highlighting collected while any one view was laid out since the
+ * last report; diagnostics separately. */
 ViemStatus viem_core_service_background_work(ViemCoreHandle core, ViemBackgroundWorkStatus *status);
 /* Wait up to the shared 100 ms syntax grace period, without holding the core.
- * Materialize the viewport first; refresh invalidated layout when changed.
+ * Materialize the viewport first. When changed, refresh invalidated layout and
+ * the document's other views, as for a changed background service.
  * Repeated presentation of the same timed-out request does not wait again. */
 ViemStatus viem_core_view_wait_for_syntax(ViemCoreHandle core, ViemViewId view, uint8_t *changed);
 ViemStatus viem_core_copy_syntax_diagnostics(ViemCoreHandle core, uint8_t *output, uint64_t capacity, uint64_t *required);

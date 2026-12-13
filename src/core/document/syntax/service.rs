@@ -130,6 +130,7 @@ type Mailbox = Arc<Mutex<Slot>>;
 /// used after releasing the coordinator lease. Condvar waiting releases the
 /// mailbox lock, so provider completion and cancellation remain independent.
 pub struct SyntaxWait {
+    viewport: Vec<Range<usize>>,
     mailbox: Mailbox,
     request: SyntaxRequest,
     cancellation: Arc<AtomicBool>,
@@ -141,7 +142,7 @@ pub struct SyntaxWait {
 /// another view cannot overwrite its deadline.
 #[derive(Default)]
 pub struct SyntaxWaitState {
-    target: Option<(SyntaxInputIdentity, SyntaxConfiguration, Range<usize>, Instant)>,
+    target: Option<(SyntaxInputIdentity, SyntaxConfiguration, Vec<Range<usize>>, Instant)>,
 }
 impl SyntaxWaitState {
     /// Editing text already presented in this view does not expose a cold
@@ -149,32 +150,41 @@ impl SyntaxWaitState {
     /// is retired while the rebased, provisional colors are on screen.
     pub(crate) fn rebase_visible_edit(&mut self, map: &crate::document::PositionMap,
         change: &crate::document::LocalFormattedChange) {
-        let Some((input, _, range, deadline)) = &mut self.target else { return };
+        let Some((input, _, ranges, deadline)) = &mut self.target else { return };
         if input.document != map.document().0 || input.revision != map.source_revision().0
-            || change.old.start != change.new.start || change.old.start < range.start || change.old.end > range.end {
-            return;
+            || change.old.start != change.new.start { return; }
+        let Some(index) = ranges.iter().position(|range|
+            range.start <= change.old.start && change.old.end <= range.end) else { return };
+        ranges[index].end = ranges[index].end - change.old.len() + change.new.len();
+        for range in &mut ranges[index + 1..] {
+            range.start = range.start - change.old.len() + change.new.len();
+            range.end = range.end - change.old.len() + change.new.len();
         }
-        range.end = range.end - change.old.len() + change.new.len();
         input.revision = map.target_revision().0;
         *deadline = Instant::now();
     }
 
-    fn deadline(&mut self, request: &SyntaxRequest, deadline: Instant) -> Instant {
-        if let Some((input, configuration, range, deadline)) = &mut self.target {
-            if *input == request.input.identity() && *configuration == request.configuration
-                && range.start <= request.range.start && request.range.end <= range.end {
-                *range = request.range.clone();
+    fn deadline(&mut self, input: SyntaxInputIdentity, configuration: &SyntaxConfiguration,
+        viewport: &[Range<usize>], deadline: Instant) -> Instant {
+        if let Some((previous, config, ranges, deadline)) = &mut self.target {
+            if *previous == input && config == configuration && viewport.iter().all(|region| {
+                let i = ranges.partition_point(|range| range.end <= region.start);
+                ranges.get(i).is_some_and(|range| range.start <= region.start && region.end <= range.end)
+            }) {
+                if ranges != viewport { *ranges = viewport.to_vec(); }
                 return *deadline;
             }
         }
         let deadline = deadline.min(Instant::now() + SYNTAX_PRESENTATION_WAIT);
-        self.target = Some((request.input.identity(), request.configuration.clone(), request.range.clone(), deadline));
+        self.target = Some((input, configuration.clone(), viewport.to_vec(), deadline));
         deadline
     }
 }
 impl SyntaxWait {
     pub fn same_target(&self, other: &Self) -> bool {
-        self.request.same(&other.request)
+        self.request.input.identity() == other.request.input.identity()
+            && self.request.configuration == other.request.configuration
+            && self.viewport == other.viewport
     }
 
     /// Wait for one publication, cancellation, or the caller's total deadline.
@@ -734,17 +744,22 @@ impl SyntaxService {
     /// Request only missing visible coverage and return a detached wait handle.
     /// Exact empty captures and terminal failure both count as ready: neither
     /// should impose another grace period on subsequent frames.
-    pub fn prepare_wait(&mut self, input: SyntaxInputSnapshot, range: Range<usize>, state: &mut SyntaxWaitState, deadline: Instant) -> Option<SyntaxWait> {
-        let range = Self::request_range(&input, range)?;
-        if range.is_empty() || self.configuration.language.is_none() { return None; }
+    pub fn prepare_wait(&mut self, input: SyntaxInputSnapshot, mut viewport: Vec<Range<usize>>,
+        state: &mut SyntaxWaitState, deadline: Instant) -> Option<SyntaxWait> {
+        if self.configuration.language.is_none() { return None; }
+        for range in &mut viewport {
+            *range = Self::request_range(&input, range.clone())?;
+        }
+        // Keep one deadline for the whole viewport, including regions that
+        // have already published. A continuation waits on the next gap.
+        let deadline = state.deadline(input.identity(), &self.configuration, &viewport, deadline);
+        let range = viewport.iter().find(|range|
+            !range.is_empty() && !self.has_coverage(input.identity(), range))?.clone();
         self.request(input.clone(), range.clone());
-        let request = SyntaxRequest {
-            input, configuration: self.configuration.clone(), range,
-        };
-        let deadline = state.deadline(&request, deadline);
-        if Instant::now() >= deadline || self.has_coverage(request.input.identity(), &request.range) { return None; }
+        if Instant::now() >= deadline { return None; }
+        let request = SyntaxRequest { input, configuration: self.configuration.clone(), range };
         let cancellation = self.mailbox.lock().unwrap_or_else(|e| e.into_inner()).cancellation.clone();
-        Some(SyntaxWait { mailbox: self.mailbox.clone(), request, cancellation, deadline })
+        Some(SyntaxWait { viewport, mailbox: self.mailbox.clone(), request, cancellation, deadline })
     }
     fn refresh_registry_configuration(&mut self) {
         let registry = super::treesitter::package_registry_generation();
@@ -1143,6 +1158,7 @@ mod tests {
         let detached_wait = {
             let slot = service.mailbox.lock().unwrap();
             SyntaxWait {
+                viewport: vec![0..100],
                 mailbox: service.mailbox.clone(),
                 request: SyntaxRequest { input: snapshot.clone(), configuration: service.configuration.clone(), range: 0..100 },
                 cancellation: slot.cancellation.clone(),

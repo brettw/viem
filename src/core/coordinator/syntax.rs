@@ -116,6 +116,10 @@ pub(super) struct CoreSyntax {
     /// Whether `sheet` has any automatic style with non-default metrics,
     /// memoized by its revision.
     metric_styles: Option<(crate::document::StyleSheetRevision, bool)>,
+    /// Finished analysis was published since the owner was last told. Any
+    /// poll may collect a result, including one made while laying out a
+    /// single view, but each publication recolors every view of the buffer.
+    pub(super) unreported_analysis: bool,
 }
 impl Default for CoreSyntax {
     fn default() -> Self {
@@ -134,6 +138,7 @@ impl Default for CoreSyntax {
             view_format_changed: None,
             sheet: code_style::snapshot(),
             metric_styles: None,
+            unreported_analysis: false,
         }
     }
 }
@@ -215,6 +220,18 @@ impl<P: TextMeasurementProvider> Core<P> {
         self.syntax.automatic_mode = selection == LanguageSelection::Automatic;
         self.syntax.selection = selection;
         self.refresh_code_detection();
+    }
+    /// Highlight this buffer's Code in another buffer's language, as a diff
+    /// base follows its live buffer however that language was chosen.
+    pub(super) fn follow_code_language(&mut self, language: Option<&str>) {
+        let following = match (&self.syntax.selection, language) {
+            (LanguageSelection::Language(current), Some(language)) => current == language,
+            (LanguageSelection::None, None) => true,
+            _ => false,
+        };
+        if !following {
+            self.set_code_language(language.map_or(LanguageSelection::None, |language| LanguageSelection::Language(language.to_owned())));
+        }
     }
     /// The buffer's language choice, which survives reading its file again.
     pub fn code_language_policy(&self) -> CodeLanguagePolicy {
@@ -361,6 +378,13 @@ impl<P: TextMeasurementProvider> Core<P> {
         changed
     }
 
+    /// Whether finished analysis was published since the last call, by this
+    /// or any earlier poll. The owner refreshes every view when it is, so a
+    /// result collected during another view's layout still reaches them all.
+    pub(crate) fn take_unreported_syntax_analysis(&mut self) -> bool {
+        std::mem::take(&mut self.syntax.unreported_analysis)
+    }
+
     /// Whether some view of this buffer shows Code, so the buffer's one Code
     /// layer must analyze and publish.
     pub(super) fn code_layer_wanted(&self) -> bool {
@@ -399,14 +423,15 @@ impl<P: TextMeasurementProvider> Core<P> {
         self.syntax.code.service.rebase_input(input.clone(), map, hull);
         let mut requests = Vec::new();
         for view in self.views.values().filter(|view| self.shows_focused_presentation(view)) {
-            let range = self.visible_syntax_range(&input, view);
-            if !requests.contains(&range) { requests.push(range); }
+            self.append_visible_code_ranges(&input, view, &mut requests);
         }
         self.syntax.code.service.set_visible_demands(&input, &requests);
         // Drain completed coverage before enqueueing: requesting first could
         // restart a finished regional query on every publication frame.
         let completed = self.syntax.code.service.poll(input.identity());
-        for range in &requests {
+        // The worker has one pending slot. Keep the other regions as demands
+        // until this one publishes instead of repeatedly replacing that slot.
+        if let Some(range) = requests.iter().find(|range| !self.syntax.code.service.covers(&input, (*range).clone())) {
             self.syntax.code.service.request(input.clone(), range.clone());
         }
         self.request_complete_code_syntax(&input, &requests);
@@ -430,6 +455,7 @@ impl<P: TextMeasurementProvider> Core<P> {
         let delta = self.syntax.code.service.take_publication_delta();
         self.publish_code_presentation(sheet, &delta, completed);
         self.syntax.code.published = Some(publication);
+        self.syntax.unreported_analysis |= completed;
         true
     }
 
@@ -473,12 +499,40 @@ impl<P: TextMeasurementProvider> Core<P> {
     ) -> Result<(bool, Option<crate::document::syntax::service::SyntaxWait>), CoreError> {
         if !self.views.contains_key(&view) { return Err(CoreError::UnknownView(view)); }
         let changed = self.poll_syntax();
+        Ok((changed, self.request_view_syntax(view, deadline)))
+    }
+
+    /// Start the worker for a materialized viewport without publishing
+    /// between the layout of a pair of views and their first paint.
+    pub(super) fn request_view_syntax(&mut self, view: ViewId, deadline: std::time::Instant)
+        -> Option<crate::document::syntax::service::SyntaxWait> {
         self.focus_view(view);
-        if !self.document.format().is_code() { return Ok((changed, None)); }
+        if !self.document.format().is_code() { return None; }
         let input = self.syntax_input();
-        let range = self.visible_syntax_range(&input, &self.views[&view]);
+        let mut ranges = Vec::new();
+        self.append_visible_code_ranges(&input, &self.views[&view], &mut ranges);
         let state = &mut self.views.get_mut(&view).expect("validated view").syntax_wait;
-        Ok((changed, self.syntax.code.service.prepare_wait(input, range, state, deadline)))
+        self.syntax.code.service.prepare_wait(input, ranges, state, deadline)
+    }
+
+    /// A collapsed viewport may span the whole file. Subtract the hidden
+    /// lines even while layout is using its pre-snapshot estimate.
+    fn append_visible_code_ranges(&self, input: &SyntaxInputSnapshot, view: &View<P>,
+        ranges: &mut Vec<std::ops::Range<usize>>) {
+        let mut visible = self.visible_syntax_range(input, view);
+        let hidden = view.layout.elided().runs();
+        if !hidden.is_empty() {
+            let tree = input.text_tree();
+            let first = tree.hard_line_at_byte(visible.start).unwrap_or(0);
+            for gap in &hidden[hidden.partition_point(|run| run.end <= first)..] {
+                let start = tree.hard_line_start(gap.start).unwrap_or(input.byte_len());
+                if start >= visible.end { break; }
+                if visible.start < start { ranges.push(visible.start..start); }
+                visible.start = tree.hard_line_start(gap.end).unwrap_or(input.byte_len());
+                if visible.is_empty() { return; }
+            }
+        }
+        if !visible.is_empty() { ranges.push(visible); }
     }
 
     pub(super) fn visible_syntax_range(&self, input: &SyntaxInputSnapshot, view: &View<P>) -> std::ops::Range<usize> {

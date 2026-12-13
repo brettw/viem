@@ -1,5 +1,6 @@
 use super::*;
 use crate::command::{InputEvent, Key};
+use crate::document::syntax::detection::LanguageSelection;
 use crate::layout::{DecorationKind, MockTextMeasurementProvider};
 
 type TestCore = Core<MockTextMeasurementProvider>;
@@ -225,6 +226,39 @@ fn undo_recomputes_the_diff() {
     session.sync(&mut base, base_view, &mut new, new_view).unwrap();
     assert!(background_lines(&new, new_view).is_empty());
     assert!(session.state().reproduces(&DocumentLines(base.document()), &DocumentLines(new.document())));
+}
+
+#[test]
+fn the_base_is_highlighted_in_the_live_buffers_language_however_it_was_chosen() {
+    let named = |text: &str, filename: &str| {
+        let mut core = Core::new(Document::from_bytes(text.as_bytes().to_vec(), Encoding::Utf8, Format::Code).unwrap());
+        core.initialize_code_detection(filename, false).unwrap();
+        let view = core.add_view(MockTextMeasurementProvider::new(), 600., 400.);
+        (core, view)
+    };
+    let language = |core: &TestCore| core.code_language_detection().and_then(|detection| detection.language.clone());
+    // Nothing in the base's name or text names a language.
+    let (mut base, base_view) = named("def f():\n    return 1\n", "notes.txt");
+    let (mut live, live_view) = named("def f():\n    return 2\n", "notes.txt");
+    assert_eq!(language(&base), None);
+    live.set_code_language(LanguageSelection::Language("python".into()));
+    let mut session = DiffSession::new(base.document(), live.document(), true);
+    session.sync(&mut base, base_view, &mut live, live_view).unwrap();
+    assert_eq!(language(&base).as_deref(), Some("python"));
+    assert_eq!(base.syntax.code.service.configuration.language.as_deref(), Some("python"));
+
+    // A reloaded live buffer keeps its choice, and the base keeps following it.
+    let mut reloaded = Core::<MockTextMeasurementProvider>::new(
+        Document::from_bytes(b"def f():\n    return 3\n".to_vec(), Encoding::Utf8, Format::Code).unwrap());
+    reloaded.initialize_reloaded_code_detection("notes.txt", live.code_language_policy()).unwrap();
+    let reloaded_view = reloaded.add_view(MockTextMeasurementProvider::new(), 600., 400.);
+    reloaded.set_code_language(LanguageSelection::Language("ruby".into()));
+    session.sync(&mut base, base_view, &mut reloaded, reloaded_view).unwrap();
+    assert_eq!(language(&base).as_deref(), Some("ruby"));
+    reloaded.set_code_language(LanguageSelection::None);
+    session.sync(&mut base, base_view, &mut reloaded, reloaded_view).unwrap();
+    assert_eq!(language(&base), None);
+    assert!(!base.document().is_dirty() && base.document().revision() == Revision(0), "a language is no edit");
 }
 
 #[test]

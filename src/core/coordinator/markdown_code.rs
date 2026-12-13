@@ -1112,6 +1112,7 @@ impl<P: TextMeasurementProvider> Core<P> {
         self.syntax.markdown.revision = Some(revision);
         self.syntax.markdown.sheet_revision = Some(code_sheet.revision);
         self.syntax.markdown.document_sheet_revision = Some(document_sheet_revision);
+        self.syntax.unreported_analysis |= completed_analysis;
         // Paint-only publication also retires the snapshot configuration.
         // Materialize it under the language action's numeric-origin policy,
         // before a later ordinary refresh can refine a text anchor's y.

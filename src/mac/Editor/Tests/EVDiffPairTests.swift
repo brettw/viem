@@ -242,4 +242,37 @@ final class EVDiffPairTests: XCTestCase {
             XCTAssertEqual((side as? any EVDiffLineNumberControlling)?.showsLineNumbers, shows)
         }
     }
+
+    /// Runs in a surface's current frame that carry a syntax color.
+    private func syntaxRuns(_ surface: (any EVEditorSurface)?) -> Int {
+        (surface as? EVEditorSurfaceController)?.layoutPaint?.runs
+            .filter { $0.paint.flags & UInt32(VIEM_TEXT_PAINT_DEFAULT_FOREGROUND) == 0 }.count ?? 0
+    }
+
+    private func painted(_ surfaces: [(any EVEditorSurface)?]) -> Bool {
+        let deadline = Date(timeIntervalSinceNow: 10)
+        while surfaces.contains(where: { syntaxRuns($0) == 0 }), Date() < deadline {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
+        }
+        return surfaces.allSatisfy { syntaxRuns($0) > 0 }
+    }
+
+    /// The external-change review's Load File reloads a diff window's live
+    /// buffer through the same path as Revert, keeping both sides colored.
+    func testLoadingAnExternallyChangedFileKeepsBothSidesHighlighted() throws {
+        let root = try repository(["main.rs": "fn main() {}\n"]) {
+            try Data("fn main() { run(); }\n".utf8).write(to: $0.appendingPathComponent("main.rs"))
+        }
+        let window = try diff(root)
+        let document = try XCTUnwrap(window.activeDocument)
+        let pane = window.documentContentController
+        XCTAssertTrue(painted([pane.editorSurface, pane.diffBaseSurface]), "both sides start with syntax paint")
+
+        let url = root.appendingPathComponent("main.rs")
+        try Data("fn main() { run(); }\nfn run() {}\n".utf8).write(to: url)
+        try document.installExternalFileSnapshot(EVExternalFileSnapshot.read(url), from: url)
+        XCTAssertEqual(pane.editorSurface.currentDisplay, .diff)
+        XCTAssertTrue(painted([pane.editorSurface, pane.diffBaseSurface]),
+                      "live \(syntaxRuns(pane.editorSurface)) and base \(syntaxRuns(pane.diffBaseSurface)) runs after loading")
+    }
 }

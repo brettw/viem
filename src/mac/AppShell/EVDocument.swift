@@ -260,17 +260,15 @@ public final class EVDocument: NSDocument {
             // retires only the selected stale file after our backup commits.
             retiring = candidates[index].canDelete ? [candidates[index]] : []
         case nil, .readOnly, .editAndDeleteRecovery:
-            let openingType: String
-            let origin: EVSourceOrigin
+            let bytes = try original.get().bytes
             if let currentURL = fileURL, EVDocumentIdentity.sameFile(currentURL, target) {
-                openingType = Self.reopeningType(for: editorBackend.sourceFormat)
-                origin = .reload(path: target.path)
+                try editorBackend.reload(source: bytes, path: target.path)
             } else {
-                openingType = Self.defaultOpeningType(for: target, nativeType: typeName,
+                let openingType = Self.defaultOpeningType(for: target, nativeType: typeName,
                     markdownFormattedView: editorBackend.prefersMarkdownFormattedView)
-                origin = .file(path: target.path, automaticCode: Self.sourceFormat(forTypeName: openingType) == .plainText)
+                try editorBackend.read(source: bytes, typeName: openingType,
+                    origin: .file(path: target.path, automaticCode: Self.sourceFormat(forTypeName: openingType) == .plainText))
             }
-            try editorBackend.read(source: original.get().bytes, typeName: openingType, origin: origin)
             recovered = false
             retiring = decision == .editAndDeleteRecovery ? candidates : []
         case .cancel: return
@@ -300,8 +298,7 @@ public final class EVDocument: NSDocument {
 
     func installExternalFileSnapshot(_ snapshot: EVExternalFileSnapshot, from url: URL) throws {
         let readOnly = isReadOnly
-        try editorBackend.read(source: snapshot.data, typeName: Self.reopeningType(for: editorBackend.sourceFormat),
-            origin: .reload(path: EVDocumentIdentity.canonicalURL(url).path))
+        try editorBackend.reload(source: snapshot.data, path: EVDocumentIdentity.canonicalURL(url).path)
         if readOnly { try setReadOnly(true) }
         wasRecovered = false
         fileModificationDate = snapshot.modificationDate

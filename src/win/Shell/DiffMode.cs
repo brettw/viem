@@ -218,25 +218,26 @@ internal sealed partial class EditorWindow
         DetachDiff();
     }
 
+    /// Every pane of a reloaded buffer installs its new view the same way. A
+    /// diff's live pane only updates its comparison before the first frame.
     private void InstallReloadedPane(EditorPane pane, CoreDocument document, CoreView? view)
     {
-        if (pane != diffLive) {
-            pane.InstallReplacement(document, view);
-            return;
+        bool live = pane == diffLive;
+        if (live) {
+            ++diffGeneration;
+            diffRequest?.Cancel();
+            branchRequest?.Cancel();
+            // A successful disk read also means a formerly deleted file exists.
+            deletedSide = false;
         }
-        ++diffGeneration;
-        diffRequest?.Cancel();
-        branchRequest?.Cancel();
-        // A successful disk read also means a formerly deleted file exists.
-        deletedSide = false;
         pane.InstallReplacement(document, view, deferPresentation: true);
-        if (comparison != null) {
+        if (live && comparison != null) {
             comparison.ReplaceLiveView(view!);
             syncedSource = null;
             pane.Run(() => SyncDiff());
         }
         pane.FinishReplacement();
-        UpdateDiffToolbar();
+        if (live) UpdateDiffToolbar();
     }
 
     private void ClearDiffCache()

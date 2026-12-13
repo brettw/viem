@@ -112,8 +112,10 @@ final class EVCoreDiffSession: EVDiffSessionControlling {
         }
         var handle: ViemDiffSessionHandle = 0
         let flags = (aligned ? UInt32(VIEM_DIFF_SESSION_ALIGNED) : 0) | (collapsed ? UInt32(VIEM_DIFF_SESSION_COLLAPSED) : 0)
+        EVStartupPerformance.mark("diff.compute.begin")
         try checkedDiff(viem_diff_session_create(base.core, document.core, flags, &handle),
                         operation: "Compare with the diff base")
+        EVStartupPerformance.mark("diff.compute.end")
         self.handle = handle
         surface.liveDiffSession = self
         baseSurface.baseDiffSession = self
@@ -136,6 +138,32 @@ final class EVCoreDiffSession: EVDiffSessionControlling {
         baseSurface.codeWordWrapDidChange = { [weak surface] wrap in surface?.setWordWrap(wrap) }
         sync(force: true)
         mirror(fromNew: true)
+    }
+
+    func recordStartupFrame() {
+        guard let baseSurface, let surface else { return }
+        func coloredRows(_ editor: EVEditorSurfaceController) -> Int {
+            guard let rows = editor.layoutSnapshot?.rows, let runs = editor.layoutPaint?.runs else { return 0 }
+            var index = 0
+            return rows.filter { row in
+                while index < runs.count, runs[index].text_end <= row.text_start { index += 1 }
+                return runs[index...].prefix { $0.text_start < row.text_end }.contains {
+                    $0.paint.flags & UInt32(VIEM_TEXT_PAINT_DEFAULT_FOREGROUND) == 0
+                }
+            }.count
+        }
+        var info = ViemDiffSessionInfo()
+        // The base explicitly follows the live buffer's effective language,
+        // including when the live buffer selected it automatically.
+        if viem_diff_session_info(handle, &info) == UInt32(VIEM_STATUS_OK),
+           let mode = baseSurface.session?.documentModeState(),
+           let rows = surface.layoutSnapshot?.rows, let first = rows.first, let last = rows.last {
+            EVStartupPerformance.recordDiff(hunks: info.hunk_count,
+                collapsed: info.flags & UInt32(VIEM_DIFF_SESSION_COLLAPSED) != 0,
+                aligned: info.flags & UInt32(VIEM_DIFF_SESSION_ALIGNED) != 0, language: mode.language,
+                rows: rows.count, firstLine: first.hard_line_index + 1, lastLine: last.hard_line_index + 1,
+                baseColoredRows: coloredRows(baseSurface), liveColoredRows: coloredRows(surface))
+        }
     }
 
     deinit {
@@ -206,7 +234,9 @@ final class EVCoreDiffSession: EVDiffSessionControlling {
         guard handle != 0, let document, let base, let surface, let baseSurface,
               let newView = surface.session?.viewID, let baseView = baseSurface.session?.viewID else { return }
         var result = UInt32(VIEM_DIFF_SYNC_UNCHANGED)
+        EVStartupPerformance.mark("diff.sync.begin")
         let status = viem_diff_session_sync(handle, base.core, baseView, document.core, newView, &result)
+        EVStartupPerformance.mark("diff.sync.end")
         guard status == UInt32(VIEM_STATUS_OK) else {
             surface.report(EVCoreFrontendError.core(operation: "Update the diff", status: status))
             return

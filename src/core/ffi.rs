@@ -13870,8 +13870,9 @@ pub unsafe extern "C" fn viem_core_view_wait_for_syntax(
             waiting = next;
         }
         // Include a completion that raced with the timeout, without waiting
-        // again or extending the request's grace period.
-        published |= with_core_mut(handle, |core| Ok(core.poll_syntax()))?;
+        // again or extending the request's grace period, and one an earlier
+        // layout already collected without the owner refreshing other views.
+        published |= with_core_mut(handle, |core| Ok(core.poll_syntax() | core.take_unreported_syntax_analysis()))?;
         unsafe { changed.write(u8::from(published)); }
         Ok(())
     })

@@ -519,6 +519,7 @@ class EVEditorView: NSView, @preconcurrency NSTextInputClient {
             drawCustomCaret(snapshot, dirtyRect: dirtyRect, in: context)
             context.restoreGState()
             if EVStartupPerformance.isEnabled, let surface, window?.isVisible == true {
+                surface.liveDiffSession?.recordStartupFrame()
                 EVStartupPerformance.firstDraw(
                     document: surface.documentHostEffectHandler?.documentURL(for: surface),
                     width: bounds.width, height: bounds.height)

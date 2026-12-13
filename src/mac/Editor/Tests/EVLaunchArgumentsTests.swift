@@ -83,20 +83,79 @@ final class EVLaunchArgumentsTests: XCTestCase {
         }
     }
 
-    func testDiffLaunchCreatesOneComparisonWindowPerFile() throws {
+    func testDiffLaunchCreatesOneComparisonWindowPerFile() async throws {
         let fixture = try LaunchFixture()
         defer { fixture.close() }
         let first = try fixture.write("first.txt")
         let second = try fixture.write("--diff")
         let arguments = try EVLaunchArguments.parse(["--diff", "first.txt", "--", "--diff"])
         fixture.process(arguments)
+        let deadline = Date(timeIntervalSinceNow: 10)
+        while fixture.documents.flatMap(\.windowControllers).count < 2 && Date() < deadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
         let firstWindow = try fixture.window(for: fixture.document(at: first))
         let secondWindow = try fixture.window(for: fixture.document(at: second))
         XCTAssertFalse(firstWindow === secondWindow)
         for window in [firstWindow, secondWindow] {
             XCTAssertTrue(window.diffMode?.isEnabled == true)
+            XCTAssertEqual(window.diffMode?.base, .lastSaved)
+            XCTAssertNotNil(window.documentContentController.diffBaseSurface)
             XCTAssertTrue(window.diffMode?.toolbar.fileCountGroup.isHidden == true)
         }
+    }
+
+    func testSlowDiffLaunchShowsLiveViewThenInstallsPendingBaseOnce() throws {
+        let fixture = try LaunchFixture()
+        defer { fixture.close() }
+        let timeout = EVDocumentWindowController.diffRevealTimeout
+        EVDocumentWindowController.diffRevealTimeout = 0
+        defer { EVDocumentWindowController.diffRevealTimeout = timeout }
+        let file = try fixture.write("slow.cpp")
+        fixture.process(try EVLaunchArguments.parse(["slow.cpp"]))
+        let document = try fixture.document(at: file)
+        let url = try XCTUnwrap(document.fileURL)
+        let gate = AsyncStream<Void>.makeStream()
+        let task = Task {
+            for await _ in gate.stream {}
+            return EVDiffFilePreparation.Comparison(files: [], loaded: .success(.init(bytes: Data("index".utf8),
+                exists: true)), started: 0, listed: 0, finished: 0)
+        }
+        let preparation = EVDiffFilePreparation(url: url, unsaved: false, task: task)
+        let presented = expectation(description: "the pending index comparison replaces the temporary live view")
+        EVDocumentWindowController.openLaunchFileDiff(document, initialLine: nil, directory: fixture.directory,
+                                                       preparation: preparation) { window in
+            guard let window else { XCTFail("missing window"); gate.continuation.finish(); return }
+            XCTAssertTrue(window.window?.isVisible == true)
+            XCTAssertIdentical(window.editorSurface.viewController.view.window, window.window)
+            XCTAssertNil(window.documentContentController.diffBaseSurface)
+            window.diffMode?.didPresent = { [weak window] in
+                XCTAssertEqual(window?.diffMode?.base, .unstaged)
+                XCTAssertNotNil(window?.documentContentController.diffBaseSurface)
+                presented.fulfill()
+            }
+            gate.continuation.finish()
+        }
+        wait(for: [presented], timeout: 10)
+        XCTAssertEqual(document.windowControllers.count, 2)
+    }
+
+    func testDiffLaunchDiscardsGitResultAfterDocumentCloses() throws {
+        let fixture = try LaunchFixture()
+        defer { fixture.close() }
+        let url = try fixture.write("closed.cpp")
+        fixture.process(try EVLaunchArguments.parse(["closed.cpp"]))
+        let document = try fixture.document(at: url)
+        let completed = expectation(description: "launch finishes without reopening the document")
+        let preparation = EVDiffFilePreparation(url: try XCTUnwrap(document.fileURL), unsaved: false)
+        EVDocumentWindowController.openLaunchFileDiff(document, initialLine: nil, directory: fixture.directory,
+                                                       preparation: preparation) { window in
+            XCTAssertNil(window)
+            completed.fulfill()
+        }
+        document.close()
+        wait(for: [completed], timeout: 10)
+        XCTAssertNil(EVDocumentWindowController.windowShowing(document: document))
     }
 
     func testInitialLineUsesPhysicalLinesAndClampsWithoutEditing() throws {
