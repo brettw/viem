@@ -130,8 +130,12 @@ impl ElidedLines {
             return false;
         }
         self.runs.remove(index);
-        self.opened.push(run.clone());
+        self.record_opened(run.clone());
         true
+    }
+
+    pub(crate) fn record_opened(&mut self, lines: Range<usize>) {
+        self.opened.push(lines);
     }
 
     pub(crate) fn has_opened(&self) -> bool {

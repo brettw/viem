@@ -40,7 +40,11 @@ pub struct SidePresentation {
     pub text: Vec<(usize, Range<usize>)>,
     /// Sorted by `before_line`.
     pub fillers: Vec<Filler>,
-    /// Hidden runs of unchanged lines, each drawn as one divider.
+    /// Blank filler rows on this side of pure insertions or deletions.
+    /// They have a caret position but no visible source text or number.
+    pub gaps: Vec<usize>,
+    /// Hidden runs of unchanged lines, each drawn as one divider. An
+    /// empty range still draws a divider if its only line became a gap.
     pub collapsed: Vec<Range<usize>>,
 }
 
@@ -64,11 +68,29 @@ impl CollapsibleRun {
 impl DiffState {
     /// One side's presentation. Filler is produced only when `aligned`.
     pub fn presentation(&self, side: Side, aligned: bool) -> SidePresentation {
-        let mut presentation = SidePresentation::default();
+        self.folded_presentation(side, aligned, &[])
+    }
+
+    pub(crate) fn folded_presentation(&self, side: Side, aligned: bool, runs: &[CollapsibleRun]) -> SidePresentation {
+        let count = match side { Side::Base => self.base_line_count(), Side::New => self.new_line_count() };
+        let mut presentation = SidePresentation {
+            collapsed: runs.iter().map(|run| run.side(side).clone()).collect(),
+            ..Default::default()
+        };
         for hunk in self.hunks() {
             let (own, other) = (hunk.side(side).clone(), hunk.side(side.other()).clone());
             if !own.is_empty() {
                 presentation.lines.push(own.clone());
+            } else if !runs.is_empty() {
+                // Only zero context folds the line immediately beside a
+                // change. On its empty side use one row of filler for the
+                // caret, anchored after the change (before it at EOF).
+                let line = own.start.min(count.saturating_sub(1));
+                let index = presentation.collapsed.partition_point(|run| run.end <= line);
+                if let Some(run) = presentation.collapsed.get_mut(index).filter(|run| run.contains(&line)) {
+                    if own.start == count { run.end -= 1; } else { run.start += 1; }
+                    presentation.gaps.push(line);
+                }
             }
             for pair in hunk.pairs.iter() {
                 let (line, spans) = match side {
@@ -105,19 +127,11 @@ impl DiffState {
             }
         };
         let (mut base, mut new) = (0, 0);
-        let mut keep_start = 0;
-        for (hunk_base, hunk_new) in &hunks {
-            // A pure insertion/deletion needs one shared row to carry
-            // the empty side's caret and filler, even at zero context.
-            // Prefer the following row, or the preceding one at EOF.
-            let empty_side = hunk_base.is_empty() || hunk_new.is_empty();
-            let at_end = hunk_base.end == self.base_line_count();
-            let keep_end = context.max(usize::from(empty_side && at_end));
-            push(base, new, hunk_base.start - base, keep_start, keep_end);
-            keep_start = context.max(usize::from(empty_side));
+        for (index, (hunk_base, hunk_new)) in hunks.iter().enumerate() {
+            push(base, new, hunk_base.start - base, if index == 0 { 0 } else { context }, context);
             (base, new) = (hunk_base.end, hunk_new.end);
         }
-        push(base, new, self.base_line_count() - base, keep_start, 0);
+        push(base, new, self.base_line_count() - base, context, 0);
         runs
     }
 }

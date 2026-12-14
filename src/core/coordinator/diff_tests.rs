@@ -721,7 +721,7 @@ fn zero_context_single_change_has_independent_dividers() {
 }
 
 #[test]
-fn zero_context_retains_a_caret_row_on_the_empty_side_of_an_insertion_or_deletion() {
+fn zero_context_shows_only_changed_text_for_insertions_and_deletions() {
     for changed in ["x\na\nb", "a\nx\nb", "a\nb\nx"] {
         for (old, new) in [("a\nb", changed), (changed, "a\nb")] {
             let (mut base, bv) = core(old);
@@ -730,16 +730,70 @@ fn zero_context_retains_a_caret_row_on_the_empty_side_of_an_insertion_or_deletio
             session.set_context_lines(0);
             session.set_collapsed(true);
             session.sync(&mut base, bv, &mut live, lv).unwrap();
-            assert_eq!(shown_lines(&base, bv).len(), if old == changed { 2 } else { 1 });
-            assert_eq!(shown_lines(&live, lv).len(), if new == changed { 2 } else { 1 });
+            let changed_line = changed.lines().position(|line| line == "x").unwrap();
+            for (core, view, text) in [(&mut base, bv, old), (&mut live, lv, new)] {
+                core.set_number(view, true).unwrap();
+                let snapshot = core.layout(view).unwrap().snapshot().unwrap();
+                assert_eq!(snapshot.rows.len(), 1, "{old:?} -> {new:?}");
+                let row = &snapshot.rows[0];
+                let numbers = core.line_number_regions(view).unwrap();
+                if text == changed {
+                    assert_eq!(row.hard_line_index, changed_line);
+                    assert_eq!(&text[row.text_range.clone()], "x");
+                    assert_eq!(numbers.len(), 1);
+                } else {
+                    assert!(row.clusters.is_empty() && row.text_range.is_empty());
+                    assert!(numbers.is_empty());
+                }
+            }
         }
     }
 }
 
 #[test]
-fn zero_context_dividers_stay_level_across_an_insertion() {
-    let (mut base, bv) = core("a\nb\nc");
-    let (mut live, lv) = core("a\nx\nb\nc");
+fn zero_context_opens_the_correct_run_from_either_side_of_an_insertion() {
+    for (side, target, expected) in [(Side::Base, 3, vec![0..2]), (Side::New, 4, vec![0..2]),
+                                      (Side::Base, 0, vec![2..4]), (Side::New, 0, vec![2..4])] {
+        let (mut base, bv) = core("title\n\nheading\nbody");
+        let (mut live, lv) = core("title\n\nadded\n\nheading\nbody");
+        let mut session = DiffSession::new(base.document(), live.document(), true);
+        session.set_context_lines(0);
+        session.set_collapsed(true);
+        session.sync(&mut base, bv, &mut live, lv).unwrap();
+        assert_eq!(shown_lines(&live, lv), [2, 3]);
+        assert!(session.open_collapsed_beside(side, target));
+        session.sync(&mut base, bv, &mut live, lv).unwrap();
+        assert_eq!(session.collapsed_runs().iter().map(|run| run.base.clone()).collect::<Vec<_>>(), expected);
+        if target != 0 {
+            assert_eq!(shown_lines(&live, lv), [2, 3, 4, 5]);
+            let first = &base.layout(bv).unwrap().snapshot().unwrap().rows[0];
+            assert_eq!(first.text_range, 7..14);
+            assert_eq!(first.y, row_top(&live, lv, 4));
+        }
+    }
+}
+
+#[test]
+fn zero_context_moving_into_the_text_behind_a_gap_opens_it_on_both_sides() {
+    let (mut base, bv) = core("removed\nheading");
+    let (mut live, lv) = core("heading");
+    let mut session = DiffSession::new(base.document(), live.document(), true);
+    session.set_context_lines(0);
+    session.set_collapsed(true);
+    session.sync(&mut base, bv, &mut live, lv).unwrap();
+    assert!(live.layout(lv).unwrap().snapshot().unwrap().rows[0].clusters.is_empty());
+    key(&mut live, lv, Key::Char('l'));
+    assert!(live.has_opened_collapsed(lv).unwrap());
+    session.sync(&mut base, bv, &mut live, lv).unwrap();
+    assert!(session.collapsed_runs().is_empty());
+    assert_eq!(shown_lines(&base, bv), [0, 1]);
+    assert_eq!(live.layout(lv).unwrap().snapshot().unwrap().rows[0].text_range, 0..7);
+}
+
+#[test]
+fn zero_context_dividers_stay_level_between_insertions_and_at_eof() {
+    let (mut base, bv) = core("a\nb\nc\nd");
+    let (mut live, lv) = core("a\nx\nb\nc\ny\nz\nd\nend");
     let mut session = DiffSession::new(base.document(), live.document(), true);
     session.set_context_lines(0);
     session.set_collapsed(true);
@@ -752,7 +806,7 @@ fn zero_context_dividers_stay_level_across_an_insertion() {
     };
     let left = bands(&base, bv);
     let right = bands(&live, lv);
-    assert_eq!((left.len(), right.len()), (2, 2));
+    assert_eq!((left.len(), right.len()), (3, 3));
     for (a, b) in left.into_iter().zip(right) {
         assert!((a - b).abs() < 0.01, "base divider at {a}, live at {b}");
     }

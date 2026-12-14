@@ -648,6 +648,7 @@ impl<P: TextMeasurementProvider> Core<P> {
         let has_horizontal_materialization = snapshot.has_horizontal_materialization();
         let mut hard_lines = BTreeMap::<usize, PartialHardLineNumbers>::new();
         for (row_index, row) in snapshot.rows.iter().enumerate() {
+            if diff.is_some_and(|diff| diff.is_gap(row.hard_line_range.start)) { continue; }
             if row.table_cell.is_none() {
                 let line = hard_lines.entry(row.hard_line_index).or_insert_with(|| {
                     PartialHardLineNumbers {

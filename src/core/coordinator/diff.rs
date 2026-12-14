@@ -284,10 +284,15 @@ impl DiffSession {
     /// A hidden line itself unambiguously identifies one of two dividers.
     /// The next sync shows it on both sides. Returns whether a run opened.
     pub fn open_collapsed_beside(&mut self, side: Side, line: usize) -> bool {
-        let Some(run) = self.runs.iter().find(|run| {
+        // Native clicks pass the first line after the divider's owner.
+        // A gap can occupy the first folded line on the empty side.
+        let folded = &self.installed(side).presentation.collapsed;
+        let by_divider = folded.binary_search_by_key(&line, |run| run.start).ok()
+            .and_then(|index| self.runs.get(index));
+        let Some(run) = by_divider.or_else(|| self.runs.iter().find(|run| {
             let own = run.side(side);
             own.start.checked_sub(1) == Some(line) || (own.start == 0 && own.end == line) || own.contains(&line)
-        }) else {
+        })) else {
             return false;
         };
         self.opened.push(run.base.clone());
@@ -325,11 +330,20 @@ impl DiffSession {
     /// or an explicit collapse toggle. Ordinary synchronization (including
     /// edits) keeps its run open. Returns whether a run opened.
     fn keep_caret_visible<P: TextMeasurementProvider>(&mut self, core: &mut Core<P>, view: ViewId, side: Side,
-        runs: &[CollapsibleRun]) -> Result<bool, CoreError> {
+        runs: &[CollapsibleRun], presentation: &SidePresentation) -> Result<bool, CoreError> {
         let Some(line) = core.diff_caret_line(view)? else { return Ok(false) };
         let installed = &self.installed(side).presentation.collapsed;
-        let Some(run) = runs.iter().find(|run| run.side(side).contains(&line)) else { return Ok(false) };
-        let own = run.side(side).clone();
+        let Some(index) = runs.iter().position(|run| run.side(side).contains(&line)) else { return Ok(false) };
+        let run = &runs[index];
+        let own = presentation.collapsed[index].clone();
+        if !own.contains(&line) {
+            let range = core.document().projection().hard_line_range(line);
+            let commands = &core.views[&view].commands;
+            if commands.mode() == Mode::Normal && range.is_some_and(|r| commands.cursor() == r.start) { return Ok(false); }
+            if self.relocate_carets && core.place_diff_caret(view, line)? { return Ok(false); }
+            self.opened.push(run.base.clone());
+            return Ok(true);
+        }
         if installed.contains(&own) {
             return Ok(false);
         }
@@ -418,6 +432,7 @@ impl DiffSession {
         presentation.fillers = presentation.fillers.drain(..)
             .filter_map(|filler| Some(crate::diff::Filler { before_line: edit.map_boundary(filler.before_line)?, ..filler }))
             .collect();
+        presentation.gaps = presentation.gaps.drain(..).filter_map(|line| edit.map_line(line)).collect();
         presentation.collapsed = presentation.collapsed.drain(..).filter_map(|run| edit.map_range(run)).collect();
         let balance = &mut side.balance;
         balance.lines = std::mem::take(&mut balance.lines).into_iter()
@@ -628,18 +643,22 @@ impl DiffSession {
         self.take_opened(base, base_view, Side::Base);
         self.take_opened(new, new_view, Side::New);
         let mut runs = self.current_runs();
+        let mut left = self.state.folded_presentation(Side::Base, self.aligned, &runs);
+        let mut right = self.state.folded_presentation(Side::New, self.aligned, &runs);
         if !runs.is_empty() {
-            let opened = self.keep_caret_visible(base, base_view, Side::Base, &runs)?
-                | self.keep_caret_visible(new, new_view, Side::New, &runs)?;
+            let opened = self.keep_caret_visible(base, base_view, Side::Base, &runs, &left)?
+                | self.keep_caret_visible(new, new_view, Side::New, &runs, &right)?;
             if opened {
                 runs = self.current_runs();
+                left = self.state.folded_presentation(Side::Base, self.aligned, &runs);
+                right = self.state.folded_presentation(Side::New, self.aligned, &runs);
             }
         }
         self.relocate_carets = false;
         let first_frame = self.installed(Side::Base).view != Some(base_view)
             || self.installed(Side::New).view != Some(new_view);
-        self.install(base, base_view, Side::Base, &runs)?;
-        self.install(new, new_view, Side::New, &runs)?;
+        self.install(base, base_view, Side::Base, left)?;
+        self.install(new, new_view, Side::New, right)?;
         self.balance(base, base_view, new, new_view)?;
         self.share_scroll_bounds(base, base_view, new, new_view)?;
         let base_layout = &base.views[&base_view].layout;
@@ -665,10 +684,8 @@ impl DiffSession {
     }
 
     fn install<P: TextMeasurementProvider>(&mut self, core: &mut Core<P>, view: ViewId, side: Side,
-        runs: &[CollapsibleRun]) -> Result<(), CoreError> {
+        presentation: SidePresentation) -> Result<(), CoreError> {
         let row_points = core.diff_filler_line_height(view)?;
-        let mut presentation = self.state.presentation(side, self.aligned);
-        presentation.collapsed = runs.iter().map(|run| run.side(side).clone()).collect();
         let document = (core.document().id(), core.document().revision());
         let installed = self.installed(side);
         let comparable = installed.view == Some(view)
@@ -680,7 +697,8 @@ impl DiffSession {
         // elisions, even when the session's saved presentation still matches.
         let layout = &core.views[&view].layout;
         if comparable && installed.document == Some(document) && installed.presentation == presentation
-            && layout.has_current_diff(document.0, document.1) && layout.elided().runs() == presentation.collapsed {
+            && layout.has_current_diff(document.0, document.1)
+            && layout.elided().runs().iter().eq(presentation.collapsed.iter().filter(|run| !run.is_empty())) {
             return Ok(());
         }
         // Balance found for the lines as they were stays until those lines
@@ -970,6 +988,8 @@ fn layout_input(document: &Document, side: Side, presentation: &SidePresentation
                 filler_before: margin.filler_before,
                 filler_after: margin.filler_after,
                 dividers: margin.dividers,
+                gap: margin.gap,
+                after_divider: margin.after_divider,
             });
         }
     }
@@ -984,6 +1004,8 @@ struct LineMargin {
     filler_before: f32,
     filler_after: f32,
     dividers: crate::layout::DiffDividers,
+    gap: bool,
+    after_divider: f32,
 }
 
 /// Everything that gives one side's lines margins.
@@ -1007,13 +1029,19 @@ impl Margins<'_> {
             for (before, points) in &self.balance.changes {
                 *fillers.entry(*before).or_default() += points;
             }
+            let hidden = |line: usize| {
+                let index = self.presentation.collapsed.partition_point(|run| run.end <= line);
+                self.presentation.collapsed.get(index).is_some_and(|run| run.start <= line)
+            };
             for (before, points) in fillers {
                 let points = points.max(0.0);
                 if points == 0.0 {
                     continue;
                 }
-                if before >= count {
-                    margins.entry(count.saturating_sub(1)).or_default().filler_after += points;
+                if before >= count || hidden(before) {
+                    // At zero context the next unchanged line can be
+                    // hidden. Keep the filler on the last changed line.
+                    margins.entry(before.min(count).saturating_sub(1)).or_default().filler_after += points;
                 } else {
                     margins.entry(before).or_default().filler_before += points;
                 }
@@ -1021,10 +1049,6 @@ impl Margins<'_> {
             // Filler below a line goes above the next one where it is shown,
             // so it adds to a change's filler there instead of collapsing
             // with it.
-            let hidden = |line: usize| {
-                let index = self.presentation.collapsed.partition_point(|run| run.end <= line);
-                self.presentation.collapsed.get(index).is_some_and(|run| run.start <= line)
-            };
             for (line, points) in &self.balance.lines {
                 if line + 1 < count && !hidden(line + 1) {
                     margins.entry(line + 1).or_default().filler_before += points;
@@ -1032,6 +1056,20 @@ impl Margins<'_> {
                     margins.entry(*line).or_default().filler_after += points;
                 }
             }
+        }
+        // The blank row itself accounts for one row of aligned filler.
+        for &line in &self.presentation.gaps {
+            let margin = margins.entry(line).or_default();
+            margin.gap = true;
+            // Insertions on both sides of a single unchanged final line
+            // share this gap. The EOF filler belongs below its divider.
+            if margin.filler_before > 0. {
+                margin.after_divider = margin.filler_after;
+            }
+            // Keep the remaining filler on this row, since the preceding
+            // line may be hidden and cannot carry any top margin.
+            margin.filler_after = (margin.filler_before + margin.filler_after - self.filler_points).max(0.);
+            margin.filler_before = 0.;
         }
         line_dividers(self.presentation, count, &mut margins);
         margins
@@ -1075,7 +1113,7 @@ impl<'a> SideHeights<'a> {
         // begins the laid-out document (as `DiffLayoutInput::band_margins`).
         let mut extra = BTreeMap::<usize, f32>::new();
         for (line, margin) in margins.by_line(count) {
-            let own = margin.filler_after + margin.dividers.count() as f32 * row;
+            let own = margin.filler_after + (margin.dividers.count() + usize::from(margin.gap)) as f32 * row;
             if line == 0 || margin.dividers.before {
                 *extra.entry(line).or_default() += margin.filler_before + own;
             } else {
@@ -1254,7 +1292,7 @@ fn changed_lines(old_margins: Margins, new_margins: Margins, count: usize) -> Ve
     // Lines whose filler or divider differs. Lines that become hidden or
     // shown need nothing here: hiding visits no lines and showing
     // invalidates them.
-    if old.fillers != new.fillers || old.collapsed != new.collapsed
+    if old.fillers != new.fillers || old.gaps != new.gaps || old.collapsed != new.collapsed
         || old_margins.filler_points != new_margins.filler_points || old_margins.balance != new_margins.balance {
         let (old_margins, new_margins) = (old_margins.by_line(count), new_margins.by_line(count));
         for line in old_margins.keys().chain(new_margins.keys()) {
@@ -1386,7 +1424,8 @@ impl<P: TextMeasurementProvider> Core<P> {
     /// opened.
     pub(super) fn open_collapsed_at_caret(&mut self, view_id: ViewId) -> Result<bool, CoreError> {
         let view = self.views.get(&view_id).ok_or(CoreError::UnknownView(view_id))?;
-        if view.layout.elided().is_empty() {
+        let diff = view.layout.presentation_overlays(self.document.id(), self.document.revision()).diff;
+        if view.layout.elided().is_empty() && diff.is_none() {
             return Ok(false);
         }
         let caret = view.search_preview_destination(&self.document).unwrap_or_else(|| view
@@ -1395,7 +1434,17 @@ impl<P: TextMeasurementProvider> Core<P> {
             .map_or(view.commands.cursor(), |position| position.text_offset));
         let projection = self.document.projection();
         let Some(line) = projection.presentation_line_at_offset(caret) else { return Ok(false) };
-        let Some(run) = view.layout.elided().run_at(line) else { return Ok(false) };
+        let Some(run) = view.layout.elided().run_at(line) else {
+            let Some(diff) = diff else { return Ok(false) };
+            let Some(range) = projection.presentation_line_range(line) else { return Ok(false) };
+            if (caret == range.start && view.commands.mode() == Mode::Normal) || !diff.is_gap(range.start) {
+                return Ok(false);
+            }
+            let view = self.views.get_mut(&view_id).expect("validated view");
+            view.layout.open_diff_gap(line, range.start);
+            cancel_active_layout_work(view);
+            return Ok(true);
+        };
         let divider = divider_line(&run, projection.presentation_line_count())
             .and_then(|(line, _)| projection.presentation_line_range(line).map(|range| (line, range.start)));
         let view = self.views.get_mut(&view_id).expect("validated view");

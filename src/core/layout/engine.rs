@@ -3747,6 +3747,16 @@ impl ViewLayout {
         }
     }
 
+    /// A caret entering the source behind a blank diff gap needs its real
+    /// text immediately, even before the peer view synchronizes.
+    pub(crate) fn open_diff_gap(&mut self, line: usize, at: usize) {
+        let Some((document, revision, input)) = self.diff_presentation.clone() else { return };
+        let mut next = (*input).clone();
+        if !next.show_gap_text(at) { return; }
+        self.elided.record_opened(line..line + 1);
+        self.set_diff_presentation(document, revision, Some(std::sync::Arc::new(next)), Some(&[line..line + 1]));
+    }
+
     /// The runs the caret opened since the last call.
     pub(crate) fn take_opened_elided(&mut self) -> Vec<Range<usize>> {
         self.elided.take_opened()
@@ -7079,7 +7089,9 @@ fn decorate_block_row_with(row: &mut VisualRow, paragraph: &ParagraphLayoutStyle
             let y = start_y - (divider.height + divider.filler_before) * scale;
             push_collapsed_divider(row, paragraph, divider, plan, y);
         }
-        if divider.positions.after && last {
+        // A diff gap represents a source paragraph by a single empty
+        // line. Its displayed end can precede the source paragraph's end.
+        if divider.positions.after && !row.wraps_to_next && row.text_range.end == row.hard_line_range.end {
             push_collapsed_divider(row, paragraph, divider, plan, end_y + divider.filler_after * scale);
         }
     }

@@ -985,12 +985,19 @@ fn capture_layout_input(
 ) -> Result<(CapturedLayoutInput, LayoutJobViewConfiguration), LayoutJobError> {
     let cancellation = cancellation.clone();
     let range = region.hard_lines();
+    let diff = view.presentation_overlays(document.id(), document.revision()).diff;
     let line_ranges = (range.clone())
         .map(|hard_line| {
             if cancellation.is_cancelled() {
                 return Err(LayoutJobError::Cancelled);
             }
-            document_line_range(document, hard_line)
+            let mut line = document_line_range(document, hard_line)?;
+            // A zero-context gap needs one caret stop and the normal empty
+            // row metrics. Never shape the unchanged line behind it.
+            if diff.is_some_and(|diff| diff.is_gap(line.start)) {
+                line.end = line.start;
+            }
+            Ok(line)
         })
         .collect::<Result<Vec<_>, LayoutJobError>>()?;
     // The line after the region, whose paragraph decides its trailing spacing.

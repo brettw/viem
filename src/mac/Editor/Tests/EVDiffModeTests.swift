@@ -570,6 +570,20 @@ final class EVDiffModeTests: XCTestCase {
         XCTAssertEqual(try source(live), text)
     }
 
+    func testZeroContextHidesTheHeadingAfterAnInsertionUntilItsDividerOpens() throws {
+        let heading = "## Existing heading"
+        let live = try backend("# Title\n\n## Added\n\n\(heading)\nBody")
+        let (surface, _, base, comparison) = try begin(live, base: "# Title\n\n\(heading)\nBody", collapsed: true)
+        defer { comparison.end() }
+        comparison.setContextLines(0)
+        XCTAssertEqual(try shownLines(surface), [2, 3])
+        XCTAssertTrue(try XCTUnwrap(base.layoutSnapshot).clusters.isEmpty)
+        XCTAssertTrue(surface.diffOpenCollapsedContext?(4) == true)
+        XCTAssertEqual(try shownLines(surface), [2, 3, 4, 5])
+        XCTAssertEqual(try shownLines(base), [2, 3])
+        XCTAssertFalse(try XCTUnwrap(base.layoutSnapshot).clusters.isEmpty)
+    }
+
     func testClickingEitherDividerOfASingleChangedLineOpensOnlyThatRun() throws {
         let live = try backend("a\nnew\nb")
         let (surface, _, base, comparison) = try begin(live, base: "a\nold\nb", collapsed: true)

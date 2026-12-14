@@ -278,6 +278,9 @@ pub(crate) struct DiffMargin {
     pub(crate) filler_before: f32,
     pub(crate) filler_after: f32,
     pub(crate) dividers: super::DiffDividers,
+    pub(crate) gap: bool,
+    /// Portion of filler_after belonging below the bottom band.
+    pub(crate) after_divider: f32,
 }
 
 impl DiffLayoutInput {
@@ -310,6 +313,15 @@ impl DiffLayoutInput {
 
     fn line_style(&self, block: &Block) -> Option<StyleId> {
         self.changes_line_at(block.range.start).then(|| if self.added { StyleId::diff_added_line() } else { StyleId::diff_removed_line() })
+    }
+
+    pub(crate) fn is_gap(&self, at: usize) -> bool {
+        self.margin_index(at).is_some_and(|i| self.margins[i].gap)
+    }
+
+    pub(crate) fn show_gap_text(&mut self, at: usize) -> bool {
+        let Some(index) = self.margin_index(at) else { return false };
+        std::mem::take(&mut self.margins[index].gap)
     }
 
     fn margin_index(&self, at: usize) -> Option<usize> {
@@ -394,6 +406,7 @@ impl DiffLayoutInput {
             line,
             margin_top: self.added_margin(block, false).to_bits(),
             margin_bottom: self.added_margin(block, true).to_bits(),
+            after_divider: margin.after_divider.to_bits(),
             dividers: margin.dividers,
             text: text.iter()
                 .map(|span| span.start.max(block.range.start) - start..span.end.min(block.range.end) - start)
@@ -408,6 +421,7 @@ struct DiffParagraphKey {
     line: bool,
     margin_top: u32,
     margin_bottom: u32,
+    after_divider: u32,
     dividers: super::DiffDividers,
     text: Vec<Range<usize>>,
 }
@@ -419,7 +433,7 @@ fn collapsed_divider(sheet: &StyleSheet, margin: DiffMargin, height: f32) -> sup
         positions: margin.dividers,
         height,
         filler_before: margin.filler_before,
-        filler_after: margin.filler_after,
+        filler_after: margin.filler_after - margin.after_divider,
         background: block.background,
         rules: [
             (block.border_top_width.unwrap_or(0.0), block.border_top_color),
