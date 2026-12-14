@@ -11,6 +11,10 @@ extern "C" {
 uint32_t viem_parse_launch_arguments(const uint8_t *input, uint64_t input_length,
                                    uint8_t *output, uint64_t capacity,
                                    uint64_t *required);
+/* Check whether to prepare bundled queries from the filename before opening
+ * the buffer. No commands execute. Borrowed UTF-8 startup input (at most
+ * 1 MiB) and the writable boolean result must be disjoint. */
+uint32_t viem_startup_allows_syntax_hint(const uint8_t *input, uint64_t length, uint8_t *allowed);
 /* Load UTF-8 startup commands (at most 1 MiB) before creating any views.
  * Valid lines apply even when other lines fail. Diagnostics are synchronous,
  * one-based, and their message bytes are borrowed only during the callback.

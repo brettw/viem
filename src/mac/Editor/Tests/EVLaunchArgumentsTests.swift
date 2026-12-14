@@ -83,17 +83,31 @@ final class EVLaunchArgumentsTests: XCTestCase {
         }
     }
 
-    func testSyntaxPreparationSkipsStartupCommandsAndPreview() async throws {
+    func testSyntaxPreparationSkipsOpenAutocmdsAndPreview() async throws {
         let fixture = try LaunchFixture()
         defer { fixture.close() }
         let code = try fixture.write("main.cpp", text: "int a;\n")
         let markdown = try fixture.write("notes.md")
         let configuration = EVConfigurationStore(directory: fixture.directory)
         XCTAssertNil(EVApplication.prepareLaunchSyntax(for: markdown, diff: false, configuration: configuration))
-        _ = try fixture.write("startup.viem", text: "autocmd BufReadPost * set syntax=OFF\n")
-        let disabled = EVConfigurationStore(directory: fixture.directory)
+        for language in ["OFF", "rust"] {
+            _ = try fixture.write("startup.viem", text: "autocmd BufReadPost * set syntax=\(language)\n")
+            let configured = EVConfigurationStore(directory: fixture.directory)
+            for diff in [false, true] {
+                XCTAssertNil(EVApplication.prepareLaunchSyntax(for: code, diff: diff, configuration: configured))
+            }
+        }
+    }
+
+    func testSimpleStartupSettingsAllowSyntaxPreparation() async throws {
+        let fixture = try LaunchFixture()
+        defer { fixture.close() }
+        let code = try fixture.write("main.cpp", text: "int a;\n")
+        _ = try fixture.write("startup.viem", text: "set number\nnnoremap j gj\n")
+        let configuration = EVConfigurationStore(directory: fixture.directory)
         for diff in [false, true] {
-            XCTAssertNil(EVApplication.prepareLaunchSyntax(for: code, diff: diff, configuration: disabled))
+            let task = try XCTUnwrap(EVApplication.prepareLaunchSyntax(for: code, diff: diff, configuration: configuration))
+            await task.value
         }
     }
 

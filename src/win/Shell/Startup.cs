@@ -19,10 +19,17 @@ internal sealed partial class EditorWindow
         var filename = launch.Filenames[0];
         bool preview = !launch.Diff && preferences.MarkdownFormattedView;
         byte[] associations = preferences.Associations;
+        byte[] startup = preferences.StartupCommands;
         _ = Task.Run(() => {
             try {
                 var path = ResolvePath(filename, directory);
                 if (!File.Exists(path) || (preview && CoreDocument.IsMarkdown(CoreDocument.FormatForPath(path)))) return;
+                if (startup.Length != 0) {
+                    byte allowed = 0;
+                    fixed (byte* commands = startup)
+                        if (viem_startup_allows_syntax_hint(commands, (ulong)startup.Length, &allowed) != VIEM_STATUS_OK || allowed == 0)
+                            return;
+                }
                 byte[] name = Encoding.UTF8.GetBytes(path);
                 fixed (byte* p = name, table = associations)
                     _ = viem_prepare_code_syntax_for_filename(p, (ulong)name.Length, table, (ulong)associations.Length);

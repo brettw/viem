@@ -2,6 +2,41 @@
 //! host resolves them and opens files only after parsing succeeds.
 use serde::Serialize;
 
+/// A filename hint only warms the bundled query cache. Recognize simple
+/// profiles without running any script before its buffer exists. Leave
+/// autocmds, continuations and other script logic to normal startup.
+pub(crate) fn allows_syntax_hint(text: &str) -> bool {
+    use super::ex::{parse_ex, ExAction, SetOperation};
+    use crate::vimscript::commands::command_name;
+
+    // Bound the optional work on the launch thread, even for valid large files.
+    text.len() <= 16 * 1024 && text.lines().all(|line| {
+        let line = line.trim_start_matches([' ', '\t']);
+        if line.is_empty() || line.starts_with('"') {
+            return true;
+        }
+        if line.contains(['|', '\r', '\0']) || line.starts_with('\\') {
+            return false;
+        }
+        match command_name(line.as_bytes()).as_deref() {
+            Some("set" | "setlocal" | "setglobal") => {
+                let Ok(ExAction::Set(set)) = parse_ex(line).map(|command| command.action) else {
+                    return false;
+                };
+                match set.operation {
+                    SetOperation::Options(options) => options.iter().all(|option| {
+                        super::options::resolve(&option.name)
+                            .is_some_and(|option| !matches!(option.name, "syntax" | "filetype"))
+                    }),
+                    SetOperation::ShowAll | SetOperation::ShowChanged => true,
+                }
+            }
+            Some(name) => super::mappings::is_mapping_command(name),
+            None => false,
+        }
+    })
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LaunchArguments {
@@ -87,6 +122,25 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn syntax_hint_accepts_simple_settings_and_deferred_mappings() {
+        assert!(allows_syntax_hint(""));
+        assert!(allows_syntax_hint("  \" notes\r\n\nset number nowrap\r\nsetlocal ts=4\nnnoremap x :set syn=OFF<CR>"));
+    }
+
+    #[test]
+    fn syntax_hint_defers_to_language_changes_and_script_logic() {
+        for text in [
+            "set number syntax=OFF", "setlocal ft=rust", "setglobal syn=cpp",
+            "set filetype=rust", "syntax off", "au BufRead * set syn=OFF",
+            "set number | autocmd BufEnter * set ft=rust", "set number\n  \\ syntax=OFF",
+            "nnoremap x y | set syntax=OFF", "source other.vim", "execute 'set syntax=OFF'",
+        ] {
+            assert!(!allows_syntax_hint(text), "{text}");
+        }
+        assert!(!allows_syntax_hint(&" ".repeat(16 * 1024 + 1)));
+    }
+
     #[test]
     fn diff_flag_respects_the_literal_separator() {
         assert!(parse_launch_arguments(["--diff"]).unwrap().diff);

@@ -5,6 +5,29 @@ use crate::command::startup::parse_launch_arguments;
 pub type ViemStartupDiagnosticCallback =
     Option<unsafe extern "C" fn(*mut c_void, u64, *const u8, u64)>;
 
+/// # Safety
+/// The borrowed UTF-8 input and writable result must be valid and disjoint.
+#[no_mangle]
+pub unsafe extern "C" fn viem_startup_allows_syntax_hint(
+    input: *const u8,
+    length: u64,
+    allowed: *mut u8,
+) -> ViemStatus {
+    ffi_boundary(|| {
+        if length > 1024 * 1024 {
+            return Err(ViemStatus::InvalidArgument);
+        }
+        validate_disjoint_regions(&[
+            typed_pointer_region(input, length)?,
+            typed_pointer_region(allowed, 1)?,
+        ])?;
+        let text = str::from_utf8(unsafe { input_bytes(input, length)? })
+            .map_err(|_| ViemStatus::InvalidUtf8)?;
+        unsafe { allowed.write(u8::from(crate::command::startup::allows_syntax_hint(text))) };
+        Ok(())
+    })
+}
+
 /// Initialize a buffer's startup settings before its first view is created.
 /// Unsupported commands produce diagnostics and later lines still apply.
 /// Callbacks run synchronously after the serial core lease is released; their
@@ -283,6 +306,21 @@ mod tests {
         );
         assert_eq!(viem_core_destroy(captured.handle), ViemStatus::Ok);
     }
+    #[test]
+    fn syntax_hint_checks_borrowed_startup_input() {
+        let mut bytes = *b"set number";
+        let mut allowed = 0;
+        unsafe {
+            let len = bytes.len() as u64;
+            assert_eq!(viem_startup_allows_syntax_hint(bytes.as_ptr(), len, &mut allowed), ViemStatus::Ok);
+            assert_eq!(allowed, 1);
+            assert_eq!(viem_startup_allows_syntax_hint(bytes.as_ptr(), len, bytes.as_mut_ptr()), ViemStatus::InvalidArgument);
+            assert_eq!(viem_startup_allows_syntax_hint(bytes.as_ptr(), len, std::ptr::null_mut()), ViemStatus::NullPointer);
+            bytes[0] = 0xff;
+            assert_eq!(viem_startup_allows_syntax_hint(bytes.as_ptr(), len, &mut allowed), ViemStatus::InvalidUtf8);
+        }
+    }
+
     #[test]
     fn parser_reports_success_errors_and_required_storage() {
         for (input, error) in [

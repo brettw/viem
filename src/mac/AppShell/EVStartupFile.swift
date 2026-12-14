@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import CViemCore
 
 /// One read-only snapshot of the profile's startup commands. The portable core
 /// interprets the text; the frontend only performs bounded file I/O and decoding.
@@ -9,6 +10,17 @@ public struct EVStartupFile: Equatable, Sendable {
   public let diagnostics: [String]
 
   static let maximumBytes = 1024 * 1024
+
+  var allowsSyntaxHint: Bool {
+    guard diagnostics.isEmpty else { return false }
+    if text.isEmpty { return true }
+    var source = text
+    return source.withUTF8 { bytes in
+      var allowed: UInt8 = 0
+      return viem_startup_allows_syntax_hint(bytes.baseAddress, UInt64(bytes.count), &allowed)
+        == UInt32(VIEM_STATUS_OK) && allowed != 0
+    }
+  }
 
   public static func load(directory: URL) -> Self {
     let url = directory.appendingPathComponent("startup.viem")

@@ -52,7 +52,7 @@ internal sealed partial class EditorWindow : Window
         this.preferences = preferences;
         var launch = openLaunchFiles ? ParseArguments(App.Instance.LaunchInvocation.Arguments) : null;
         IsDiffWindow = diffWindow || launch?.Diff == true;
-        if (launch is { Error: null, Filenames.Length: > 0 } && preferences.Error == null && preferences.StartupCommands.Length == 0)
+        if (launch is { Error: null, Filenames.Length: > 0 } && preferences.Error == null)
             PrepareLaunchSyntax(launch, App.Instance.LaunchInvocation.Directory, preferences);
         paneGrid.Configure(preferences);
         paneGrid.DragClosedPanes = ForgetDragClosedPanes;

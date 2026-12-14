@@ -198,6 +198,25 @@ All diff pairs matched on geometry, alignment and visible colored rows.
 Median peak footprint in five separate highlighted launches per build
 was 65.4 MiB before and 64.7 MiB after.
 
+### From showing the window to first draw on macOS
+
+In nine instrumented release launches of the 5,000-line C++ file, the
+median interval was 44.9 ms. Preparing the frame took 5.4 ms, ordering
+the window through AppKit took 23.3 ms and the remaining placement and
+focus work took 2.1 ms. After the first show returned, 11.0 ms passed
+before AppKit called the editor's draw method. Drawing took 3.2 ms,
+including 2.9 ms for text. Main-thread samples during ordering showed
+AppKit laying out the window before making it visible.
+
+The next two show calls together took about 0.3 ms. Skipping them in
+a test build moved median launch to first draw from 269.8 to 271.7 ms.
+Suppressing the two refreshes after VimEnter and GUIEnter reduced the
+refresh count from five to three, with one editor layout in both cases,
+and took 274.0 ms. Disabling animation took 269.4 ms and omitting the
+represented file URL from the active document update took 270.3 ms.
+Each variant ran nine times in randomized order. None justified changing
+window placement, focus or event handling.
+
 ## Size the gutters before the first macOS diff layout
 
 A new file comparison now measures the live gutter before creating the
@@ -277,11 +296,13 @@ one bundled query package in the shared cache. It reads no source,
 creates no parser and makes no selection for the document. Normal
 detection still applies the source markers and explicit language policy.
 
-A nonempty `startup.viem` can change the language or turn off highlighting
-when the file opens. Those profiles conservatively skip the hint, even
-for unrelated commands. Ordinary Markdown Preview, folders, missing files
-and subsequent files in the argument list also skip preparation.
-The 100 ms grace period is unchanged.
+Both frontends ask the core whether a nonempty `startup.viem` permits a
+filename hint. It recognizes comments, ordinary settings and mappings
+without running the script. Profiles with autocmds, explicit syntax or
+filetype settings, other script logic or more than 16 KiB of commands
+skip the hint. Startup commands still run once per buffer. Ordinary
+Markdown Preview, folders, missing files and subsequent files in the
+argument list also skip preparation. The 100 ms grace period is unchanged.
 
 ### macOS release results
 
@@ -319,10 +340,53 @@ baseline already deferred hidden AppKit panels.
   worked (98 to 109 MiB). These small samples of whole-process peaks
   cannot isolate retained query bytes.
 
-## Follow-up
+### Startup commands and file-open autocmds
 
-- [ ] Explore starting preparation after startup commands resolve for
-  profiles that use them. Preserve the effects of file-open autocmds.
+Waiting until the script finishes leaves little time for preparation.
+In an ordinary C++ trace the core finished setup at 142 ms and began
+attaching the first view at 151 ms. Attachment already requests syntax
+before firing BufReadPost. Compiling the C++ queries took about 126 ms
+in isolation. Simple profiles can use the same early start as an empty
+profile, leaving the file's actual language choice to the normal open.
+
+Paired macOS release launches against 74f0a3ab used the same 5,000-line
+C++ file with `set number nowrap` and `nnoremap j gj` in each isolated
+profile. Times are median milliseconds from process launch to first draw.
+
+| Scenario | Pairs | Before | After | Faster pairs |
+|---|---:|---:|---:|---:|
+| Ordinary open | 15 | 373.8 | 271.8 | 15 |
+| Two nearby changes, collapsed | 5 | 418.6 | 328.1 | 5 |
+| Two nearby changes, expanded | 5 | 423.9 | 333.4 | 5 |
+| Two distant changes, collapsed | 5 | 420.0 | 335.0 | 5 |
+| Two distant changes, expanded | 5 | 419.7 | 335.5 | 5 |
+| 249 changes, collapsed | 5 | 428.8 | 352.8 | 5 |
+| 249 changes, expanded | 5 | 421.0 | 333.9 | 5 |
+
+Across all 30 diff pairs, median first draw fell from 420.1 to 334.8 ms.
+Total synchronous syntax waits fell from 91.3 to 0.5 ms for diffs and
+from 105.1 to 0.1 ms for ordinary opens. Both panes colored every visible
+nonempty row at first draw in all 30 comparisons. Pane dimensions, starting
+line and alignment matched. With 249 changes collapsed the snapshot had
+50 rows instead of 52, still with 22 visible nonempty rows per pane.
+
+In five more pairs per case, a comment-only startup file went from 354.2
+to 272.2 ms on ordinary opens. A BufReadPost command disabling syntax on
+the distant collapsed diff went from 317.7 to 316.8 ms. Switching to Rust
+on that event went from 423.6 to 423.8 ms. Both builds selected Rust but
+exhausted the grace period and drew the first frame without colors.
+Neither autocmd scheduled a filename hint.
+
+An empty startup file already used the hint. In 50 ordinary C++ pairs
+the medians were 273.8 and 273.5 ms. The new build was faster 23 times,
+with a median within-pair slowdown of 1.8 ms. The distant collapsed diff
+with the empty file took 340.9 and 339.8 ms in five pairs.
+
+In five separate ordinary launches per build with the settings and mapping,
+median peak process footprint was 66.8 MiB before and 66.7 MiB after.
+When a Rust modeline overrode the C++ filename, the peak went from 85.5
+to 90.2 MiB. An unused C++ query package can remain cached in this case.
+The whole-process peaks include other allocations.
 
 ## Hidden editor panels on macOS
 

@@ -136,12 +136,10 @@ public enum EVApplication {
     }
 
     // Only the primary process's first file can use the cold-start overlap.
-    // Startup commands can disable or redirect syntax on BufReadPost. Leave
-    // those profiles to normal detection instead of interpreting scripts here.
     @discardableResult
     static func prepareLaunchSyntax(for url: URL, diff: Bool,
                                     configuration: EVConfigurationStore) -> Task<Void, Never>? {
-        guard configuration.startupFile.text.isEmpty, configuration.startupFile.diagnostics.isEmpty,
+        guard configuration.startupFile.allowsSyntaxHint,
               diff || EVDocument.defaultOpeningType(for: url, nativeType: EVDocument.plainTextType,
                   markdownFormattedView: configuration.markdownFormattedView) != EVDocument.markdownType,
               let associations = try? configuration.codeFilenameAssociationsJSON() else { return nil }
