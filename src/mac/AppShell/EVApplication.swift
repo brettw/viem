@@ -46,14 +46,21 @@ public enum EVApplication {
             exit(EXIT_FAILURE)
         }
         EVStartupPerformance.mark("instance.ready")
+        let startupQueue = DispatchQueue.global(qos: .userInitiated)
+        // The first display lookup connects to WindowServer. Start it while
+        // loading the profile so NSApplication.shared spends less time waiting.
+        // AppKit still chooses the screen when each window is placed.
+        startupQueue.async {
+            _ = CGMainDisplayID()
+        }
         // Only the primary process needs the fonts. Overlap Core Text
         // registration with AppKit startup, before any editor measures text.
         let fonts = DispatchWorkItem(block: registerBundledFonts)
-        DispatchQueue.global(qos: .userInitiated).async(execute: fonts)
+        startupQueue.async(execute: fonts)
         // AppKit enumerates Metal devices synchronously when it creates the
         // first window's backing store. Start discovery during launch and
         // leave device selection and window creation to AppKit.
-        DispatchQueue.global(qos: .userInitiated).async {
+        startupQueue.async {
             _ = MTLCopyAllDevices()
         }
         let directory = URL(fileURLWithPath: request.workingDirectory, isDirectory: true)
@@ -72,10 +79,11 @@ public enum EVApplication {
             }
         }
         let families = launchFontFamilies(configuration: .shared)
-        fonts.notify(queue: .global(qos: .userInitiated)) {
+        fonts.notify(queue: startupQueue) {
             for family in families { _ = EVFontCatalog.faces(for: family) }
         }
         prepareCodeStyles(.shared)
+        EVStartupPerformance.mark("application.create.begin")
         let application = NSApplication.shared
         EVStartupPerformance.mark("application.created")
         fonts.wait()

@@ -160,6 +160,44 @@ first draw increased by 0.4 ms. Queuing the open on the main thread
 before `run()` saved only 0.4 ms from process launch to first draw.
 Neither experiment gave a reliable improvement for highlighted files.
 
+### Creating NSApplication on macOS
+
+The 85 ms startup milestone included Viem's setup. In eight instrumented
+launches, the median time before calling `NSApplication.shared` was 9.2 ms.
+The call itself took 75.2 ms of elapsed time and 16.4 ms of main-thread
+CPU time. A minimal AppKit executable with no editor or background work
+took 77.5 ms for the same call across 15 launches.
+
+Main-thread samples showed display setup waiting on WindowServer. In a
+separate trial, calling `CGMainDisplayID()` synchronously just before
+AppKit took 43.1 ms and shortened the initializer by about 40 ms. First
+draw barely changed. Starting the lookup on a worker after primary
+process selection let it overlap profile loading and AppKit startup.
+The result is discarded. AppKit still chooses the screen for each window.
+
+In 15 paired trials on the 5,000-line C++ file, the median duration of
+`NSApplication.shared` fell from 74.1 to 64.9 ms. Starting AppKit before
+the existing font, theme and syntax preparations was slower in a separate
+eight-run trial. It delayed first draw from 265 to 334 ms.
+
+Paired release launches against 8a95d611 used the same fixture and
+isolated profiles. Times are median milliseconds to first draw.
+
+| Scenario | Pairs | Before | After | Faster pairs |
+|---|---:|---:|---:|---:|
+| Ordinary open, C++ | 15 | 273.1 | 266.8 | 13 |
+| Ordinary open, syntax off | 15 | 272.9 | 259.8 | 12 |
+| All diff cases, C++ | 30 | 345.5 | 334.9 | 22 |
+| All diff cases, syntax off | 30 | 338.7 | 324.5 | 23 |
+
+For highlighted files the median of the individual paired savings was
+9.6 ms for both ordinary opens and diffs. Time from app entry through
+application creation fell from 86.0 to 77.4 ms on ordinary highlighted
+opens. The new trace separates the call itself, which took 67.7 ms.
+All diff pairs matched on geometry, alignment and visible colored rows.
+Median peak footprint in five separate highlighted launches per build
+was 65.4 MiB before and 64.7 MiB after.
+
 ## Size the gutters before the first macOS diff layout
 
 A new file comparison now measures the live gutter before creating the
