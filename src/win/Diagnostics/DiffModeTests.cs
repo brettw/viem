@@ -246,6 +246,17 @@ internal sealed partial class EditorWindow
         CheckDiff(window.diffToolbar.Collapse.IsChecked == true && editor.Source == source
             && new Preferences(profile.DirectoryPath).Get("diff", "collapseContext", false),
             "collapse updates the toolbar and saved choice without editing the source or switching files");
+        var context = window.diffToolbar.ContextLines;
+        CheckDiff(context.Items.Cast<string>().SequenceEqual(new[] { "0", "1", "2", "3", "6", "12", "24" })
+            && context.SelectedIndex == 3, "context choices default to three lines");
+        context.SelectedIndex = 0;
+        foreach (var pane in new[] { left, live }) {
+            var rows = pane.View!.Layout().Rows;
+            CheckDiff(rows.Length > 0 && rows.All(row => row.hard_line_index == 500),
+                "zero context shows only the changed line in both panes");
+        }
+        CheckDiff(new Preferences(profile.DirectoryPath).Get("diff", "contextLines", -1) == 0
+            && editor.Source == source, "context size persists without editing the source");
     }
 
     private static async Task TestAlignedDiffScroll(Preferences preferences)

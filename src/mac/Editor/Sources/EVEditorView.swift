@@ -2436,7 +2436,9 @@ class EVEditorView: NSView, @preconcurrency NSTextInputClient {
                 && viewRect($0.typographic_bounds).contains(point)
         }), let row = snapshot.rows.first(where: { $0.row_index == item.row_index }) else { return false }
         window?.makeFirstResponder(self)
-        return open(row.hard_line_index)
+        // At zero context a single changed line can have a divider on
+        // both sides. Identify the run by its first hidden line.
+        return open(item.typographic_bounds.y < row.y ? 0 : row.hard_line_index + 1)
     }
 
     override func mouseDown(with event: NSEvent) {

@@ -11,9 +11,10 @@ pub mod presentation;
 pub mod sequence;
 pub mod state;
 
-/// Unchanged lines kept visible beside a change: around collapsed context,
+/// Default unchanged lines kept visible beside a change: around collapsed context,
 /// and above a change too tall to fit in the view when navigating to it.
 pub const DIFF_CONTEXT_LINES: usize = 3;
+pub const DIFF_CONTEXT_CHOICES: [usize; 7] = [0, 1, 2, 3, 6, 12, 24];
 
 pub use inline::InlineSpans;
 pub use presentation::{CollapsibleRun, Filler, Side, SidePresentation};

@@ -17,6 +17,8 @@ internal sealed partial class DiffToolbar : EditorToolbar
     private (ulong Added, ulong Removed)? displayedTotals;
     internal readonly ToggleButton Align = IconButton(new ToggleButton(), "Align Sides");
     internal readonly ToggleButton Collapse = IconButton(new ToggleButton(), "Collapse Context");
+    private static readonly int[] ContextChoices = [0, 1, 2, 3, 6, 12, 24];
+    internal readonly ComboBox ContextLines = Selector(new ComboBox { MinWidth = 64 }, "Context lines");
     private readonly Button previousFile, nextFile, previousChange, nextChange;
     private bool updating;
     private readonly List<DiffBase> choices = [];
@@ -30,6 +32,7 @@ internal sealed partial class DiffToolbar : EditorToolbar
     internal event Action<int>? FileSelected;
     internal event Action<bool>? AlignmentChanged;
     internal event Action<bool>? CollapseChanged;
+    internal event Action<int>? ContextLinesChanged;
 
     internal DiffToolbar(Action choose, Action refresh, Action<int> move, Action<bool> navigate, Action openWindow, Action openFolder, Action openFile) : base("Diff toolbar")
     {
@@ -84,6 +87,11 @@ internal sealed partial class DiffToolbar : EditorToolbar
         SetIcon(Collapse, "M5,1.5 L9,5.5 L13,1.5 M2,8 H16 M5,14.5 L9,10.5 L13,14.5");
         row.Children.Add(Collapse);
         Collapse.Click += (_, _) => CollapseChanged?.Invoke(Collapse.IsChecked == true);
+        row.Children.Add(ContextLines);
+        foreach (int lines in ContextChoices) ContextLines.Items.Add(lines.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        ContextLines.SelectionChanged += (_, _) => {
+            if (!updating && ContextLines.SelectedIndex >= 0) ContextLinesChanged?.Invoke(ContextChoices[ContextLines.SelectedIndex]);
+        };
 
         var changes = Group();
         row.Children.Add(changes);
@@ -121,7 +129,7 @@ internal sealed partial class DiffToolbar : EditorToolbar
     internal const string NoChangesTitle = "no changes";
 
     internal void Update(DiffBase basis, bool git, string[] branches, DiffFile[] entries, int current,
-        string? documentPath, bool aligned, bool collapsed, bool comparing, (ulong Added, ulong Removed) liveTotals, bool useLiveTotals, bool noChanges = false)
+        string? documentPath, bool aligned, bool collapsed, int contextLines, bool comparing, (ulong Added, ulong Removed) liveTotals, bool useLiveTotals, bool noChanges = false)
     {
         updating = true;
         try {
@@ -182,6 +190,7 @@ internal sealed partial class DiffToolbar : EditorToolbar
             previousChange.IsEnabled = nextChange.IsEnabled = comparing;
             Align.IsChecked = aligned;
             Collapse.IsChecked = collapsed;
+            ContextLines.SelectedIndex = Array.IndexOf(ContextChoices, contextLines);
             ShowLineTotals(useLiveTotals ? liveTotals : gitTotals);
         } finally { updating = false; }
     }

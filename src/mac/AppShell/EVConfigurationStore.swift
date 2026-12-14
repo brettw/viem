@@ -148,6 +148,12 @@ public final class EVConfigurationStore {
   public func setDiffCollapseContext(_ collapsed: Bool) throws {
     try update(section: "diff", values: ["collapseContext": collapsed], notify: false)
   }
+  public var diffContextLines: Int {
+    (root["diff"] as? [String: Any])?["contextLines"] as? Int ?? 3
+  }
+  public func setDiffContextLines(_ lines: Int) throws {
+    try update(section: "diff", values: ["contextLines": lines], notify: false)
+  }
   /// Diff mode's saved line-number setting (last explicit choice in diff mode).
   public var diffLineNumbers: Bool { (root["diff"] as? [String: Any])?["lineNumbers"] as? Bool ?? true }
   public func setDiffLineNumbers(_ shows: Bool) throws {

@@ -283,6 +283,20 @@ pub extern "C" fn viem_diff_session_set_collapsed(session: ViemDiffSessionHandle
     })
 }
 
+/// The number of unchanged lines to show beside a change at the next sync.
+#[no_mangle]
+pub extern "C" fn viem_diff_session_set_context_lines(session: ViemDiffSessionHandle, lines: u32) -> ViemStatus {
+    ffi_boundary(|| {
+        if !crate::diff::DIFF_CONTEXT_CHOICES.contains(&(lines as usize)) {
+            return Err(ViemStatus::InvalidArgument);
+        }
+        with_session(session, |session| {
+            session.set_context_lines(lines as usize);
+            Ok(())
+        })
+    })
+}
+
 /// Open the collapsed run whose divider borders `line` on one side. The next
 /// sync shows it on both sides.
 ///

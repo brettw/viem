@@ -610,6 +610,8 @@ pub struct LayoutSnapshot {
     pub default_paint: ResolvedTextPaint,
     pub paint_runs: Vec<PaintStyleRun>,
     pub coverage: LayoutCoverage,
+    // A terminal fold can put the last shown row before the source end.
+    ends_at_fold: bool,
     /// Published geometry is immutable. Command checkpoints share it instead
     /// of cloning every glyph and caret on each key or layout-demand retry.
     pub rows: Arc<Vec<VisualRow>>,
@@ -1672,26 +1674,23 @@ impl LayoutSnapshot {
         Ok(CaretPoint { text_offset: offset, affinity: BoundaryAffinity::Downstream, ..nearest })
     }
 
+    /// Only the actual document edges extend onto the blank canvas. A
+    /// partial viewport or an unfinished wrapped line must still request
+    /// materialization. Text and gutter clicks use the same vertical limits.
+    fn covers_hit_y(&self, y: f32) -> bool {
+        self.coverage.contains_y(y)
+            || self.rows.first().is_some_and(|row| row.text_range.start == 0 && y < row.y)
+            || self.rows.last().is_some_and(|row| {
+                (row.text_range.end == self.text_len || self.ends_at_fold) && y >= row.y + row.height()
+            })
+    }
+
     fn hit_test_row(&self, point: LayoutPoint) -> Result<&VisualRow, LayoutError> {
         if !point.x.is_finite() || !point.y.is_finite() {
             return Err(LayoutError::InvalidGeometry);
         }
-        if !self.coverage.contains_y(point.y) {
-            // The blank canvas before/after the document belongs to its
-            // first/last row. Partial viewport snapshots often contain an
-            // entire short document but retain PartialHardLines coverage.
-            // Only extend hit testing when the actual text endpoint is exact;
-            // missing off-screen text must still request materialization.
-            let before_start = self
-                .rows
-                .first()
-                .is_some_and(|row| row.text_range.start == 0 && point.y < row.y);
-            let after_end = self.rows.last().is_some_and(|row| {
-                row.text_range.end == self.text_len && point.y >= row.y + row.height()
-            });
-            if !before_start && !after_end {
-                return Err(LayoutError::OutsideMaterializedCoverage);
-            }
+        if !self.covers_hit_y(point.y) {
+            return Err(LayoutError::OutsideMaterializedCoverage);
         }
         let cell = self.table_cells.iter().find(|cell| cell.rect.x <= point.x && point.x < cell.rect.x + cell.rect.width
             && cell.rect.y <= point.y && point.y < cell.rect.y + cell.rect.height)
@@ -1733,11 +1732,7 @@ impl LayoutSnapshot {
     /// logical extent remains valid when only its visible glyphs are shaped.
     pub(crate) fn gutter_row(&self, y: f32) -> Result<&VisualRow, LayoutError> {
         if !y.is_finite() { return Err(LayoutError::InvalidGeometry); }
-        if !self.coverage.contains_y(y) {
-            let before = self.rows.first().is_some_and(|row| row.text_range.start == 0 && y < row.y);
-            let after = self.rows.last().is_some_and(|row| row.text_range.end == self.text_len && y >= row.y + row.height());
-            if !before && !after { return Err(LayoutError::OutsideMaterializedCoverage); }
-        }
+        if !self.covers_hit_y(y) { return Err(LayoutError::OutsideMaterializedCoverage); }
         if let Some(cell) = self.table_cells.iter().find(|cell| cell.rect.y <= y && y < cell.rect.y + cell.rect.height) {
             if let Some(row) = self.rows.iter().find(|row| row.table_cell.as_ref()
                 .is_some_and(|candidate| candidate.table_id == cell.table_id && candidate.row == cell.row)) {
@@ -3740,11 +3735,12 @@ impl ViewLayout {
         if !self.elided.open(&run) {
             return;
         }
+        let before = run.start == 0;
         self.show_elided_lines(vec![run]);
         self.bump_configuration(false);
         if let (Some((line, offset)), Some((document, revision, input))) = (divider, self.diff_presentation.clone()) {
             let mut next = (*input).clone();
-            next.remove_divider(offset);
+            next.remove_divider(offset, before);
             if next != *input {
                 self.set_diff_presentation(document, revision, Some(std::sync::Arc::new(next)), Some(&[line..line + 1]));
             }
@@ -3822,6 +3818,7 @@ fn partial_snapshot_from_region(
     let prefix = height_index.prefix_height(region.hard_lines.start)?;
     let mut rows = Vec::new();
     let mut hard_line_text_insets = BTreeMap::new();
+    let mut ends_at_fold = false;
     for line in &region.lines {
         let line_top =
             height_as_layout_unit(height_index.prefix_height(line.hard_line_index)?.height())?;
@@ -3833,6 +3830,7 @@ fn partial_snapshot_from_region(
             let last = line.rows.last().expect("nonempty line");
             let has_final_row = line.height_is_exact && !last.wraps_to_next
                 && last.text_range.end == line.hard_line_range.end;
+            ends_at_fold = has_final_row && ends_document(&line.inputs.paragraph);
             let after_is_exact = has_final_row || line.inputs.next.is_some_and(|(new_paragraph, gap)|
                 !new_paragraph || gap >= 0.);
             let after = if has_final_row {
@@ -3940,6 +3938,7 @@ fn partial_snapshot_from_region(
         canvas_background_is_default: region.canvas_background_is_default,
         default_paint: region.default_paint.clone(),
         paint_runs: region.paint_runs.clone(),
+        ends_at_fold,
         coverage: LayoutCoverage::PartialHardLines {
             hard_lines: region.hard_lines.clone(),
             document_hard_line_count: region.document_hard_line_count,
@@ -7076,9 +7075,12 @@ fn decorate_block_row_with(row: &mut VisualRow, paragraph: &ParagraphLayoutStyle
         }
     }
     if let Some(divider) = &paragraph.block_box.collapsed_divider {
-        if (divider.after && last) || (!divider.after && first) {
-            push_collapsed_divider(row, paragraph, divider, plan,
-                if divider.after { end_y + divider.offset * scale } else { start_y - divider.height * scale });
+        if divider.positions.before && first {
+            let y = start_y - (divider.height + divider.filler_before) * scale;
+            push_collapsed_divider(row, paragraph, divider, plan, y);
+        }
+        if divider.positions.after && last {
+            push_collapsed_divider(row, paragraph, divider, plan, end_y + divider.filler_after * scale);
         }
     }
     row.decorations.append(&mut child_decorations);
@@ -7111,13 +7113,13 @@ fn push_collapsed_divider(row: &mut VisualRow, paragraph: &ParagraphLayoutStyle,
 /// Whether a hard line begins the laid-out document: the first line, or the
 /// first shown line after diff mode collapses the lines before it.
 pub(crate) fn starts_document(hard_line_index: usize, paragraph: &ParagraphLayoutStyle) -> bool {
-    hard_line_index == 0 || paragraph.block_box.collapsed_divider.as_ref().is_some_and(|divider| !divider.after)
+    hard_line_index == 0 || paragraph.block_box.collapsed_divider.as_ref().is_some_and(|divider| divider.positions.before)
 }
 
 /// Whether a paragraph ends the laid-out document although lines follow it:
 /// diff mode collapses every one of them.
 pub(crate) fn ends_document(paragraph: &ParagraphLayoutStyle) -> bool {
-    paragraph.block_box.collapsed_divider.as_ref().is_some_and(|divider| divider.after && divider.document_edge)
+    paragraph.block_box.collapsed_divider.as_ref().is_some_and(|divider| divider.positions.ends_document)
 }
 
 /// The icon is one title em square, vertically centered in the band, in the

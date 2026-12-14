@@ -277,9 +277,7 @@ pub(crate) struct DiffMargin {
     pub(crate) at: usize,
     pub(crate) filler_before: f32,
     pub(crate) filler_after: f32,
-    /// Whether a divider fills the line's bottom (`true`) or top margin,
-    /// and whether its hidden lines reach the start or end of the file.
-    pub(crate) divider: Option<(bool, bool)>,
+    pub(crate) dividers: super::DiffDividers,
 }
 
 impl DiffLayoutInput {
@@ -326,7 +324,8 @@ impl DiffLayoutInput {
     /// The points this paragraph's bottom (`true`) or top margin grows by.
     fn added_margin(&self, block: &Block, after: bool) -> f32 {
         let margin = self.margin(block);
-        let divider = if margin.divider.is_some_and(|divider| divider.0 == after) { self.row_points } else { 0.0 };
+        let has_divider = if after { margin.dividers.after } else { margin.dividers.before };
+        let divider = if has_divider { self.row_points } else { 0.0 };
         (if after { margin.filler_after } else { margin.filler_before }) + divider
     }
 
@@ -350,8 +349,8 @@ impl DiffLayoutInput {
             }
         };
         for margin in &margins[..end] {
-            let own = margin.filler_after + if margin.divider.is_some() { self.row_points } else { 0.0 };
-            if margin.line == 0 || margin.divider.is_some_and(|(after, _)| !after) {
+            let own = margin.filler_after + margin.dividers.count() as f32 * self.row_points;
+            if margin.line == 0 || margin.dividers.before {
                 add(margin.line, margin.filler_before + own);
             } else {
                 add(margin.line - 1, margin.filler_before);
@@ -362,9 +361,15 @@ impl DiffLayoutInput {
     }
 
     /// Stop drawing the divider in the margin of the hard line at `at`.
-    pub(crate) fn remove_divider(&mut self, at: usize) {
+    pub(crate) fn remove_divider(&mut self, at: usize, before: bool) {
         if let Some(index) = self.margin_index(at) {
-            self.margins[index].divider = None;
+            let dividers = &mut self.margins[index].dividers;
+            if before {
+                dividers.before = false;
+            } else {
+                dividers.after = false;
+                dividers.ends_document = false;
+            }
         }
     }
 
@@ -381,7 +386,7 @@ impl DiffLayoutInput {
         let line = self.changes_line_at(start);
         let margin = self.margin(block);
         let text = self.text_in(&block.range);
-        if !line && margin.divider.is_none() && margin.filler_before == 0.0 && margin.filler_after == 0.0 && text.is_empty() {
+        if !line && margin.dividers.count() == 0 && margin.filler_before == 0.0 && margin.filler_after == 0.0 && text.is_empty() {
             return None;
         }
         Some(DiffParagraphKey {
@@ -389,7 +394,7 @@ impl DiffLayoutInput {
             line,
             margin_top: self.added_margin(block, false).to_bits(),
             margin_bottom: self.added_margin(block, true).to_bits(),
-            divider: margin.divider,
+            dividers: margin.dividers,
             text: text.iter()
                 .map(|span| span.start.max(block.range.start) - start..span.end.min(block.range.end) - start)
                 .collect(),
@@ -403,18 +408,18 @@ struct DiffParagraphKey {
     line: bool,
     margin_top: u32,
     margin_bottom: u32,
-    divider: Option<(bool, bool)>,
+    dividers: super::DiffDividers,
     text: Vec<Range<usize>>,
 }
 
 /// The divider band from the sheet's Collapsed context block style.
-fn collapsed_divider(sheet: &StyleSheet, after: bool, document_edge: bool, height: f32, offset: f32) -> super::CollapsedDivider {
+fn collapsed_divider(sheet: &StyleSheet, margin: DiffMargin, height: f32) -> super::CollapsedDivider {
     let block = sheet.block_style(&StyleId::diff_collapsed_context()).map(|style| style.block.clone()).unwrap_or_default();
     super::CollapsedDivider {
-        after,
-        document_edge,
+        positions: margin.dividers,
         height,
-        offset,
+        filler_before: margin.filler_before,
+        filler_after: margin.filler_after,
         background: block.background,
         rules: [
             (block.border_top_width.unwrap_or(0.0), block.border_top_color),
@@ -870,11 +875,10 @@ impl DocumentLayoutStyles {
                         value.language_label = Some(block.language_label());
                         value.language_picker_disabled = !block.code_kind.language_editable();
                     }
-                    if let Some((diff, margin, (after, edge))) = input.diff
+                    if let Some((diff, margin)) = input.diff
                         .map(|diff| (diff, diff.margin(block)))
-                        .and_then(|(diff, margin)| margin.divider.map(|divider| (diff, margin, divider))) {
-                        let offset = if after { margin.filler_after } else { 0.0 };
-                        value.collapsed_divider = Some(collapsed_divider(input.style_sheet, after, edge, diff.row_points, offset));
+                        .filter(|(_, margin)| margin.dividers.count() > 0) {
+                        value.collapsed_divider = Some(collapsed_divider(input.style_sheet, margin, diff.row_points));
                     }
                     value
                 },

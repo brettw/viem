@@ -53,15 +53,16 @@ extension EVCoreDocumentBackend: EVDiffBackend {
 
     public func beginDiff(base: any EVDocumentBackend, baseSurface: any EVEditorSurface,
                           surface: any EVEditorSurface, aligned: Bool, collapsed: Bool,
-                          editable: Bool) throws -> any EVDiffSessionControlling {
+                          contextLines: Int = 3, editable: Bool) throws -> any EVDiffSessionControlling {
         guard let base = base as? EVCoreDocumentBackend,
               let baseSurface = baseSurface as? EVEditorSurfaceController,
               let surface = surface as? EVEditorSurfaceController,
+              let contextLines = UInt32(exactly: contextLines),
               surface.backend === self else {
             throw EVCoreFrontendError.core(operation: "Start diff mode", status: UInt32(VIEM_STATUS_INVALID_ARGUMENT))
         }
         let session = try EVCoreDiffSession(document: self, base: base, baseSurface: baseSurface, surface: surface,
-                                            aligned: aligned, collapsed: collapsed, editable: editable)
+                                            aligned: aligned, collapsed: collapsed, contextLines: contextLines, editable: editable)
         diffSessions.removeAll { $0.value == nil }
         diffSessions.append(WeakDiffSession(session))
         return session
@@ -94,7 +95,7 @@ final class EVCoreDiffSession: EVDiffSessionControlling {
     private var markKeys: [ObjectIdentifier: (layout: ViemLayoutSnapshotIdentity, maximum: CGFloat)] = [:]
 
     init(document: EVCoreDocumentBackend, base: EVCoreDocumentBackend, baseSurface: EVEditorSurfaceController,
-         surface: EVEditorSurfaceController, aligned: Bool, collapsed: Bool, editable: Bool) throws {
+         surface: EVEditorSurfaceController, aligned: Bool, collapsed: Bool, contextLines: UInt32, editable: Bool) throws {
         self.document = document
         self.base = base
         self.baseSurface = baseSurface
@@ -121,6 +122,8 @@ final class EVCoreDiffSession: EVDiffSessionControlling {
                         operation: "Compare with the diff base")
         EVStartupPerformance.mark("diff.compute.end")
         self.handle = handle
+        try checkedDiff(viem_diff_session_set_context_lines(handle, contextLines),
+                        operation: "Set diff context lines")
         surface.liveDiffSession = self
         baseSurface.baseDiffSession = self
         surface.diffPresentationDidRefresh = { [weak self] scrolled, afterLiveEdit in
@@ -215,8 +218,16 @@ final class EVCoreDiffSession: EVDiffSessionControlling {
         mirror(fromNew: true)
     }
 
-    /// Open the collapsed run whose divider, drawn at `line` of one side, was
-    /// clicked, on both sides. False when no run borders that line.
+    func setContextLines(_ lines: Int) {
+        guard handle != 0, let lines = UInt32(exactly: lines),
+              viem_diff_session_set_context_lines(handle, lines) == UInt32(VIEM_STATUS_OK) else { return }
+        if collapsed {
+            sync(force: true)
+            mirror(fromNew: true)
+        }
+    }
+
+    /// Open the run containing or bordering `line` on both sides.
     func openCollapsedContext(isNew: Bool, line: UInt64) -> Bool {
         guard handle != 0 else { return false }
         var opened: UInt32 = 0

@@ -27,19 +27,30 @@ impl Default for BlockBoxStyle {
         border_colors: [None; 4], background: None, foreground: Color { red: 0., green: 0., blue: 0., alpha: 1. }, foreground_is_default: true, language_label: None, language_picker_disabled: false, alert: None, inline_start: 0., inline_end: 0., collapsed_divider: None } }
 }
 
-/// The divider that replaces collapsed unchanged lines: one band of the
-/// Collapsed context style, `height` unscaled points tall, filling the top
-/// (`after` false) or bottom margin of the paragraph beside the hidden lines.
+/// At zero context the same changed line can have both a leading
+/// divider at the start of the document and another divider below it.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct DiffDividers {
+    pub before: bool,
+    pub after: bool,
+    pub ends_document: bool,
+}
+
+impl DiffDividers {
+    pub(crate) fn count(self) -> usize {
+        usize::from(self.before) + usize::from(self.after)
+    }
+}
+
+/// Each collapsed run fills a margin with one band of the shared style.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CollapsedDivider {
-    pub after: bool,
-    /// The hidden lines reach the start (before) or end (after) of the file,
-    /// so this paragraph lays out as the document's first or last.
-    pub document_edge: bool,
+    pub positions: DiffDividers,
     pub height: f32,
-    /// Filler between the paragraph's text and a divider below it, in
-    /// unscaled points, so the divider lines up with its counterpart.
-    pub offset: f32,
+    /// Filler between the text and each divider, in unscaled points,
+    /// so the bands line up on both sides of an insertion or deletion.
+    pub filler_before: f32,
+    pub filler_after: f32,
     pub background: Option<Color>,
     /// Top and bottom rule widths and colors; a missing color is the text's.
     pub rules: [(f32, Option<Color>); 2],

@@ -658,6 +658,107 @@ fn collapsed_context_hides_the_same_equal_runs_on_both_sides_behind_one_divider_
 }
 
 #[test]
+fn blank_canvas_below_a_trailing_fold_hits_the_last_shown_row() {
+    use crate::layout::LayoutPoint;
+    let (mut base, bv) = core("old\na\nb\nc\nd\ne\nf\ng");
+    let (mut live, lv) = core("new\na\nb\nc\nd\ne\nf\ng");
+    let mut session = DiffSession::new(base.document(), live.document(), true);
+    session.set_collapsed(true);
+    session.sync(&mut base, bv, &mut live, lv).unwrap();
+    for (core, view) in [(&base, bv), (&live, lv)] {
+        let snapshot = core.layout(view).unwrap().snapshot().unwrap();
+        let last = snapshot.rows.last().unwrap();
+        assert_eq!(last.hard_line_index, 3);
+        let below = LayoutPoint { x: last.carets[0].x, y: snapshot.viewport_height - 1.0 };
+        let on_row = LayoutPoint { y: last.y + last.height() / 2., ..below };
+        assert_eq!(snapshot.hit_test(below).unwrap(), snapshot.hit_test(on_row).unwrap());
+        assert_eq!(snapshot.hit_test_character(below).unwrap(), snapshot.hit_test_character(on_row).unwrap());
+        assert_eq!(snapshot.gutter_row(below.y).unwrap().hard_line_index, 3);
+    }
+}
+
+#[test]
+fn resizing_context_recomputes_both_panes_without_changing_expansion_or_source() {
+    let (mut base, bv, mut live, lv, mut session) = collapsing(true);
+    for context in [1, 2, 0, 3] {
+        session.set_context_lines(context);
+        session.sync(&mut base, bv, &mut live, lv).unwrap();
+        for (core, view) in [(&base, bv), (&live, lv)] {
+            assert_eq!(shown_lines(core, view), ranges(&[10-context..11+context, 30-context..31+context]));
+        }
+    }
+    session.set_collapsed(false);
+    session.set_context_lines(6);
+    session.sync(&mut base, bv, &mut live, lv).unwrap();
+    assert!(session.collapsed_runs().is_empty());
+    session.set_collapsed(true);
+    session.sync(&mut base, bv, &mut live, lv).unwrap();
+    assert_eq!(session.collapsed_runs().iter().map(|r| r.new.clone()).collect::<Vec<_>>(), [17..24]);
+    assert_eq!(live.document().source_bytes(), lines(40, collapse_lines).as_bytes());
+    assert!(!live.document().is_dirty());
+}
+
+#[test]
+fn zero_context_single_change_has_independent_dividers() {
+    for (target, remaining) in [(0, 2..3), (2, 0..1)] {
+        let (mut base, bv) = core("a\nold\nb");
+        let (mut live, lv) = core("a\nnew\nb");
+        let mut session = DiffSession::new(base.document(), live.document(), true);
+        session.set_collapsed(true);
+        session.set_context_lines(0);
+        session.sync(&mut base, bv, &mut live, lv).unwrap();
+        for (core, view) in [(&base, bv), (&live, lv)] {
+            assert_eq!(shown_lines(core, view), [1]);
+            let snapshot = core.layout(view).unwrap().snapshot().unwrap();
+            assert_eq!(snapshot.rows[0].decorations.iter()
+                .filter(|item| item.kind == DecorationKind::CollapsedContext { rule: false }).count(), 2);
+        }
+        assert!(session.open_collapsed_beside(Side::New, target));
+        session.sync(&mut base, bv, &mut live, lv).unwrap();
+        assert_eq!(session.collapsed_runs().len(), 1);
+        assert_eq!(session.collapsed_runs()[0].base, remaining);
+    }
+}
+
+#[test]
+fn zero_context_retains_a_caret_row_on_the_empty_side_of_an_insertion_or_deletion() {
+    for changed in ["x\na\nb", "a\nx\nb", "a\nb\nx"] {
+        for (old, new) in [("a\nb", changed), (changed, "a\nb")] {
+            let (mut base, bv) = core(old);
+            let (mut live, lv) = core(new);
+            let mut session = DiffSession::new(base.document(), live.document(), true);
+            session.set_context_lines(0);
+            session.set_collapsed(true);
+            session.sync(&mut base, bv, &mut live, lv).unwrap();
+            assert_eq!(shown_lines(&base, bv).len(), if old == changed { 2 } else { 1 });
+            assert_eq!(shown_lines(&live, lv).len(), if new == changed { 2 } else { 1 });
+        }
+    }
+}
+
+#[test]
+fn zero_context_dividers_stay_level_across_an_insertion() {
+    let (mut base, bv) = core("a\nb\nc");
+    let (mut live, lv) = core("a\nx\nb\nc");
+    let mut session = DiffSession::new(base.document(), live.document(), true);
+    session.set_context_lines(0);
+    session.set_collapsed(true);
+    session.sync(&mut base, bv, &mut live, lv).unwrap();
+    let bands = |core: &TestCore, view: ViewId| {
+        let snapshot = core.layout(view).unwrap().snapshot().unwrap();
+        snapshot.rows.iter().flat_map(|row| row.decorations.iter())
+            .filter(|item| item.kind == DecorationKind::CollapsedContext { rule: false })
+            .map(|item| item.typographic_bounds.y).collect::<Vec<_>>()
+    };
+    let left = bands(&base, bv);
+    let right = bands(&live, lv);
+    assert_eq!((left.len(), right.len()), (2, 2));
+    for (a, b) in left.into_iter().zip(right) {
+        assert!((a - b).abs() < 0.01, "base divider at {a}, live at {b}");
+    }
+}
+
+#[test]
 fn a_divider_is_one_default_row_in_the_margin_beside_the_hidden_lines() {
     let (mut base, base_view, mut new, new_view, mut session) = collapsing(true);
     let row = new.default_row_height(new_view).unwrap();

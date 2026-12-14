@@ -522,6 +522,78 @@ final class EVDiffModeTests: XCTestCase {
         XCTAssertTrue(try shownLines(baseSurface).contains(14), "the base opens in the same turn")
     }
 
+    func testClickBelowTrailingFoldHitsLastShownLineInBothPanes() throws {
+        let tail = "\na\nb\nc\nd\ne\nf\ng"
+        let live = try backend("new" + tail)
+        let (surface, _, base, comparison) = try begin(live, base: "old" + tail, collapsed: true)
+        defer { comparison.end() }
+        for side in [surface, base] {
+            let layout = try XCTUnwrap(side.layoutSnapshot)
+            let last = try XCTUnwrap(layout.rows.last)
+            XCTAssertEqual(last.hard_line_index, 3)
+            let point = CGPoint(x: 0, y: CGFloat(layout.info.viewport_height) - 1)
+            let hit = try XCTUnwrap(side.session).hitTest(point, in: layout.info, pointerDown: true)
+            XCTAssertEqual(hit.text_offset, last.text_start)
+        }
+    }
+
+    func testContextPickerChangesBothPanesAndRemembersTheChoiceWhileExpanded() throws {
+        let live = try backend((0..<18).map { "line \($0)" }.joined(separator: "\n"))
+        let configuration = live.configuration
+        let document = EVDocument(editorBackend: live)
+        let surface = try surface(live)
+        type("Ax", into: surface)
+        escape(surface)
+        let text = try source(live)
+        let window = EVDocumentWindowController(document: document, editorSurface: surface, configuration: configuration)
+        let mode = EVDiffModeController(host: window, configuration: configuration)
+        defer { mode.disable(); window.close() }
+        mode.enableFile(directory: nil, preparation: nil, ready: nil)
+        let base = try XCTUnwrap(window.documentContentController.diffBaseSurface as? EVEditorSurfaceController)
+        let picker = mode.toolbar.contextPopup
+        XCTAssertEqual(picker.itemArray.map(\.tag), [0, 1, 2, 3, 6, 12, 24])
+        XCTAssertEqual(picker.selectedItem?.tag, 3)
+        let stack = try XCTUnwrap(mode.toolbar.accessory.view.subviews.compactMap { $0 as? NSStackView }.first)
+        let collapse = try XCTUnwrap(stack.arrangedSubviews.firstIndex(of: mode.toolbar.collapseButton))
+        XCTAssertEqual(stack.arrangedSubviews.firstIndex(of: picker), collapse + 1)
+
+        picker.selectItem(withTag: 1)
+        XCTAssertTrue(picker.sendAction(picker.action, to: picker.target))
+        for side in [surface, base] { XCTAssertEqual(try shownLines(side), [0, 1]) }
+        mode.toggleCollapse()
+        picker.selectItem(withTag: 0)
+        XCTAssertTrue(picker.sendAction(picker.action, to: picker.target))
+        for side in [surface, base] { XCTAssertTrue(try dividerLines(side).isEmpty) }
+        mode.toggleCollapse()
+        for side in [surface, base] { XCTAssertEqual(try shownLines(side), [0]) }
+        XCTAssertEqual(EVConfigurationStore(directory: configuration.directory).diffContextLines, 0)
+        XCTAssertEqual(try source(live), text)
+    }
+
+    func testClickingEitherDividerOfASingleChangedLineOpensOnlyThatRun() throws {
+        let live = try backend("a\nnew\nb")
+        let (surface, _, base, comparison) = try begin(live, base: "a\nold\nb", collapsed: true)
+        let window = NSWindow(contentRect: surface.view.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = surface.view
+        defer { comparison.end(); window.orderOut(nil) }
+        comparison.setContextLines(0)
+        let view = surface.editorView
+        let band = UInt32(VIEM_LAYOUT_DECORATION_COLLAPSED_CONTEXT | VIEM_LAYOUT_DECORATION_BLOCK_BACKGROUND)
+        for index in [1, 0] {
+            let layout = try XCTUnwrap(surface.layoutSnapshot)
+            let dividers = layout.decorations.filter { $0.flags & band == band }
+                .sorted { $0.typographic_bounds.y < $1.typographic_bounds.y }
+            let rect = view.viewRect(try XCTUnwrap(dividers.dropFirst(index).first).typographic_bounds)
+            let point = view.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [],
+                timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+            view.mouseDown(with: event)
+            for side in [surface, base] {
+                XCTAssertEqual(try shownLines(side), index == 1 ? [1, 2] : [0, 1, 2])
+            }
+        }
+    }
+
     func testCollapseContextIsAnIconToggle() {
         let collapse = EVDiffToolbar().collapseButton
         XCTAssertEqual(collapse.title, "")

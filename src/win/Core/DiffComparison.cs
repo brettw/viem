@@ -38,7 +38,7 @@ internal sealed unsafe class DiffComparison : IDisposable
     private CoreView live;
     private ulong handle;
     internal (ulong Added, ulong Removed) LineTotals { get; private set; }
-    internal DiffComparison(CoreView basis, CoreView live, bool aligned, bool collapsed)
+    internal DiffComparison(CoreView basis, CoreView live, bool aligned, bool collapsed, int contextLines)
     {
         this.basis = basis;
         this.live = live;
@@ -48,6 +48,8 @@ internal sealed unsafe class DiffComparison : IDisposable
         uint flags = (aligned ? VIEM_DIFF_SESSION_ALIGNED : 0) | (collapsed ? VIEM_DIFF_SESSION_COLLAPSED : 0);
         Check(viem_diff_session_create(basis.Document.Handle, live.Document.Handle, flags, &session), "Compare documents");
         handle = session;
+        try { SetContextLines(contextLines); }
+        catch { Dispose(); throw; }
     }
     internal void ReplaceLiveView(CoreView replacement) => live = replacement;
     internal void Sync()
@@ -73,6 +75,9 @@ internal sealed unsafe class DiffComparison : IDisposable
     }
     internal void SetCollapsed(bool collapsed) =>
         Check(viem_diff_session_set_collapsed(handle, collapsed ? 1u : 0u), "Collapse diff context");
+
+    internal void SetContextLines(int lines) =>
+        Check(viem_diff_session_set_context_lines(handle, (uint)lines), "Set diff context lines");
 
     internal bool OpenCollapsed(bool fromLive, ulong line)
     {

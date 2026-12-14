@@ -295,6 +295,11 @@ fn application_config_preserves_unknowns_and_sparse_styles_with_shared_defaults(
     assert_eq!(normalize(br#"{"version":1,"code":{"wordWrap":true}}"#).unwrap()["code"]["wordWrap"], true);
     // Diff mode collapses unchanged context until it is turned off explicitly.
     assert_eq!(value["diff"]["collapseContext"], true);
+    assert_eq!(value["diff"]["contextLines"], 3);
+    for lines in [0, 1, 2, 3, 6, 12, 24] {
+        let input = serde_json::json!({"version": 1, "diff": {"contextLines": lines}});
+        assert_eq!(normalize(&serde_json::to_vec(&input).unwrap()).unwrap()["diff"]["contextLines"], lines);
+    }
     assert_eq!(normalize(br#"{"version":1,"diff":{"collapseContext":false}}"#).unwrap()["diff"]["collapseContext"], false);
     for invalid in [
         r#"{"version":true}"#,
@@ -307,6 +312,8 @@ fn application_config_preserves_unknowns_and_sparse_styles_with_shared_defaults(
         r#"{"version":1,"code":{"filenameAssociations":[{"pattern":"*","language":"bad/"}]}}"#,
         r#"{"version":1,"code":{"wordWrap":"off"}}"#,
         r#"{"version":1,"diff":{"collapseContext":1}}"#,
+        r#"{"version":1,"diff":{"contextLines":4}}"#,
+        r#"{"version":1,"diff":{"contextLines":false}}"#,
     ] {
         assert!(normalize(invalid.as_bytes()).is_err(), "{invalid}");
     }

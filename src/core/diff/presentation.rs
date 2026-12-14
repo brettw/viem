@@ -95,10 +95,8 @@ impl DiffState {
             return Vec::new();
         }
         let mut runs = Vec::new();
-        let mut push = |base: usize, new: usize, length: usize, before: bool, after: bool| {
-            let keep_start = if before { context } else { 0 };
-            let keep_end = if after { context } else { 0 };
-            let hidden = length.saturating_sub(keep_start + keep_end);
+        let mut push = |base: usize, new: usize, length: usize, keep_start: usize, keep_end: usize| {
+            let hidden = length.saturating_sub(keep_start).saturating_sub(keep_end);
             if hidden > context {
                 runs.push(CollapsibleRun {
                     base: base + keep_start..base + keep_start + hidden,
@@ -107,11 +105,19 @@ impl DiffState {
             }
         };
         let (mut base, mut new) = (0, 0);
-        for (index, (hunk_base, hunk_new)) in hunks.iter().enumerate() {
-            push(base, new, hunk_base.start - base, index > 0, true);
+        let mut keep_start = 0;
+        for (hunk_base, hunk_new) in &hunks {
+            // A pure insertion/deletion needs one shared row to carry
+            // the empty side's caret and filler, even at zero context.
+            // Prefer the following row, or the preceding one at EOF.
+            let empty_side = hunk_base.is_empty() || hunk_new.is_empty();
+            let at_end = hunk_base.end == self.base_line_count();
+            let keep_end = context.max(usize::from(empty_side && at_end));
+            push(base, new, hunk_base.start - base, keep_start, keep_end);
+            keep_start = context.max(usize::from(empty_side));
             (base, new) = (hunk_base.end, hunk_new.end);
         }
-        push(base, new, self.base_line_count() - base, true, false);
+        push(base, new, self.base_line_count() - base, keep_start, 0);
         runs
     }
 }

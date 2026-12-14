@@ -78,7 +78,7 @@ pub use style::{
     DocumentLayoutStyles, DocumentStyleError, DocumentStyleInput, PaintStyleRun,
     ParagraphLayoutStyle, ResolvedTextPaint,
 };
-pub use block_box::{AlertHeading, BlockBoxStyle, CollapsedDivider, ContainerLayoutStyle};
+pub use block_box::{AlertHeading, BlockBoxStyle, CollapsedDivider, ContainerLayoutStyle, DiffDividers};
 
 #[cfg(test)]
 mod images_tests;

@@ -18,7 +18,7 @@ pub fn defaults() -> Value {
             "indentation":IndentationOptions::default(),"whitespacePresentation":WhitespacePresentationOptions::default()},
         "appearance":{"showStatusBar":true},"windows":{"showMenu":true},
         "code":{"filenameAssociations":[]},
-        "diff":{"alignSides":true,"collapseContext":true,"lineNumbers":true},
+        "diff":{"alignSides":true,"collapseContext":true,"contextLines":crate::diff::DIFF_CONTEXT_LINES,"lineNumbers":true},
         "formattingToolbar":{"plainText":true,"code":true,"markdown":true},"recentDocuments":[]})
 }
 fn fill(value: &mut Value, defaults: Value) {
@@ -97,6 +97,13 @@ pub fn normalize(bytes: &[u8]) -> Result<Value, String> {
             if value[section].get(key).is_some_and(|v| !v.is_boolean()) {
                 return Err(format!("{key} must be Boolean"));
             }
+        }
+    }
+    if let Some(lines) = value["diff"].get("contextLines") {
+        if !lines.as_u64().and_then(|n| usize::try_from(n).ok())
+            .is_some_and(|n| crate::diff::DIFF_CONTEXT_CHOICES.contains(&n))
+        {
+            return Err("Invalid diff contextLines".into());
         }
     }
     if let Some(scale) = value["view"].get("zoomScale") {

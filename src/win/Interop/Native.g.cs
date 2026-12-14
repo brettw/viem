@@ -2427,6 +2427,8 @@ internal static unsafe partial class Native
     [DllImport("viem_core", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     public static extern uint viem_diff_session_set_collapsed(ulong @session, uint @collapsed);
     [DllImport("viem_core", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    public static extern uint viem_diff_session_set_context_lines(ulong @session, uint @lines);
+    [DllImport("viem_core", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     public static extern uint viem_diff_session_open_collapsed(ulong @session, uint @from_new, ulong @line, uint* @out_opened);
     [DllImport("viem_core", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     public static extern uint viem_diff_session_sync(ulong @session, ulong @base_core, ulong @base_view, ulong @new_core, ulong @new_view, uint* @out_sync);

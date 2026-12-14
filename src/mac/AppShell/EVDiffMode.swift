@@ -21,7 +21,7 @@ public protocol EVDiffBackend: AnyObject {
   /// hides unchanged runs from the start, moving a caret out of them.
   func beginDiff(base: any EVDocumentBackend, baseSurface: any EVEditorSurface,
                  surface: any EVEditorSurface, aligned: Bool, collapsed: Bool,
-                 editable: Bool) throws -> any EVDiffSessionControlling
+                 contextLines: Int, editable: Bool) throws -> any EVDiffSessionControlling
 }
 
 extension EVDiffBackend {
@@ -39,6 +39,7 @@ public protocol EVDiffSessionControlling: AnyObject {
   /// Collapse unchanged context, or show it all; either closes every run
   /// the user opened.
   func setCollapsed(_ collapsed: Bool)
+  func setContextLines(_ lines: Int)
   /// Move both sides to the next or previous change, wrapping within the file.
   func navigateChange(next: Bool)
   /// Remove the presentation and restore the document's previous mode.
@@ -455,6 +456,7 @@ final class EVDiffToolbar: NSObject {
   let nextButton = NSButton()
   let alignButton = NSButton()
   let collapseButton = NSButton()
+  let contextPopup = NSPopUpButton(frame: .zero, pullsDown: false)
   let previousChangeButton = NSButton()
   let nextChangeButton = NSButton()
   let openWindowButton = NSButton()
@@ -467,6 +469,7 @@ final class EVDiffToolbar: NSObject {
   var selectFile: ((Int) -> Void)?
   var toggleAlign: (() -> Void)?
   var toggleCollapse: (() -> Void)?
+  var selectContextLines: ((Int) -> Void)?
   var previousChange: (() -> Void)?
   var nextChange: (() -> Void)?
   var openWindow: (() -> Void)?
@@ -609,6 +612,16 @@ final class EVDiffToolbar: NSObject {
     collapseButton.setButtonType(.pushOnPushOff)
     collapseButton.bezelStyle = .accessoryBar
     collapseButton.image = Self.collapseIcon()
+    contextPopup.target = self
+    contextPopup.action = #selector(contextChanged(_:))
+    contextPopup.toolTip = "Lines of context around each change"
+    contextPopup.setAccessibilityLabel("Context lines")
+    contextPopup.refusesFirstResponder = true
+    for lines in [0, 1, 2, 3, 6, 12, 24] {
+      contextPopup.addItem(withTitle: String(lines))
+      contextPopup.lastItem?.tag = lines
+    }
+    contextPopup.setContentCompressionResistancePriority(.required, for: .horizontal)
     for (button, next) in [(previousChangeButton, false), (nextChangeButton, true)] {
       let label = next ? "Next Change" : "Previous Change"
       configure(button, symbol: "circle", label: label,
@@ -641,7 +654,7 @@ final class EVDiffToolbar: NSObject {
     fileCountGroup.setHuggingPriority(.defaultHigh, for: .horizontal)
     stack.setHuggingPriority(.defaultHigh, for: .horizontal)
     for view in [openFolderButton, openFileButton, basePopup, refreshButton, fileCountGroup, addedLines, removedLines, previousButton, nextButton, filePopup, alignButton,
-                 collapseButton, previousChangeButton, nextChangeButton] as [NSView] {
+                 collapseButton, contextPopup, previousChangeButton, nextChangeButton] as [NSView] {
       stack.addArrangedSubview(view)
     }
     stack.setCustomSpacing(3 * stack.spacing, after: refreshButton)
@@ -675,6 +688,9 @@ final class EVDiffToolbar: NSObject {
   }
   @objc private func alignClicked(_ sender: Any?) { toggleAlign?() }
   @objc private func collapseClicked(_ sender: Any?) { toggleCollapse?() }
+  @objc private func contextChanged(_ sender: NSPopUpButton) {
+    if let item = sender.selectedItem { selectContextLines?(item.tag) }
+  }
   @objc private func previousChangeClicked(_ sender: Any?) { previousChange?() }
   @objc private func nextChangeClicked(_ sender: Any?) { nextChange?() }
   @objc private func openWindowClicked(_ sender: Any?) { openWindow?() }
@@ -751,6 +767,7 @@ final class EVDiffModeController: NSObject {
   private(set) var branches: [String] = []
   private(set) var isAligned: Bool
   private(set) var isCollapsed: Bool
+  private(set) var contextLines: Int
   /// An explicitly selected folder; the default Git directory is captured below.
   private(set) var scope: URL?
   /// Git's directory is window-local; ordinary paths still use the application cwd.
@@ -795,6 +812,7 @@ final class EVDiffModeController: NSObject {
     self.configuration = configuration
     isAligned = configuration.diffAlignSides
     isCollapsed = configuration.diffCollapseContext
+    contextLines = configuration.diffContextLines
     super.init()
     toolbar.selectBase = { [weak self] index in self?.selectBase(at: index) }
     toolbar.openFolder = { [weak self] in self?.chooseDirectory() }
@@ -805,6 +823,7 @@ final class EVDiffModeController: NSObject {
     toolbar.selectFile = { [weak self] index in self?.selectFile(at: index) }
     toolbar.toggleAlign = { [weak self] in self?.toggleAlign() }
     toolbar.toggleCollapse = { [weak self] in self?.toggleCollapse() }
+    toolbar.selectContextLines = { [weak self] lines in self?.setContextLines(lines) }
     toolbar.previousChange = { [weak self] in self?.navigateChange(next: false) }
     toolbar.nextChange = { [weak self] in self?.navigateChange(next: true) }
     toolbar.openWindow = { [weak self] in
@@ -832,6 +851,8 @@ final class EVDiffModeController: NSObject {
     isEnabled = true
     isAligned = configuration.diffAlignSides
     isCollapsed = configuration.diffCollapseContext
+    contextLines = configuration.diffContextLines
+    toolbar.contextPopup.selectItem(withTag: contextLines)
     if !window.titlebarAccessoryViewControllers.contains(where: { $0 === toolbar.accessory }) {
       window.addTitlebarAccessoryViewController(toolbar.accessory)
     }
@@ -1088,7 +1109,7 @@ final class EVDiffModeController: NSObject {
       (surface as? any EVDiffLineNumberControlling)?.setShowsLineNumbers(numbers)
       pane.view.layoutSubtreeIfNeeded()
       pair.session = try backend.beginDiff(base: baseBackend, baseSurface: baseSurface, surface: surface,
-                                           aligned: isAligned, collapsed: isCollapsed, editable: editable)
+                                           aligned: isAligned, collapsed: isCollapsed, contextLines: contextLines, editable: editable)
       EVStartupPerformance.mark("diff.session.ready")
       pair.session?.lineTotalsDidChange = { [weak self, weak pair] in
         guard let self, let pair, pair === self.activePair, !self.base.isGit || self.singleFile else { return }
@@ -1408,6 +1429,13 @@ final class EVDiffModeController: NSObject {
     refreshToolbar()
   }
 
+  private func setContextLines(_ lines: Int) {
+    guard contextLines != lines else { return }
+    contextLines = lines
+    try? configuration.setDiffContextLines(lines)
+    for pair in pairs { pair.session?.setContextLines(lines) }
+  }
+
   /// Move both sides of the active pair to the next or previous change.
   func navigateChange(next: Bool) {
     guard isEnabled else { return }
@@ -1581,5 +1609,6 @@ final class EVDiffModeController: NSObject {
     toolbar.nextButton.isEnabled = !files.isEmpty
     toolbar.alignButton.state = isAligned ? .on : .off
     toolbar.collapseButton.state = isCollapsed ? .on : .off
+    toolbar.contextPopup.selectItem(withTag: contextLines)
   }
 }

@@ -568,7 +568,9 @@ internal sealed partial class EditorPane : Grid, IDisposable
             if ((decoration.flags & VIEM_LAYOUT_DECORATION_COLLAPSED_CONTEXT) == 0
                 || !OffsetRect(decoration.typographic_bounds, viewport).Contains(point)) continue;
             foreach (var row in snapshot.Rows)
-                if (row.row_index == decoration.row_index) return row.hard_line_index;
+                if (row.row_index == decoration.row_index)
+                    // A single changed line can border two different runs.
+                    return decoration.typographic_bounds.y < row.y ? 0UL : row.hard_line_index + 1;
         }
         return null;
     }

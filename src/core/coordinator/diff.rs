@@ -188,6 +188,7 @@ pub struct DiffSession {
     aligned: bool,
     /// Whether unchanged runs collapse behind dividers.
     collapsed: bool,
+    context_lines: usize,
     /// Base-side ranges of the collapsible runs the user opened. Keyed by
     /// the read-only base, they survive edits that leave the lines equal.
     opened: Vec<Range<usize>>,
@@ -217,6 +218,7 @@ impl DiffSession {
             new_revision: new.revision(),
             aligned,
             collapsed: false,
+            context_lines: DIFF_CONTEXT_LINES,
             opened: Vec::new(),
             runs: Vec::new(),
             relocate_carets: true,
@@ -262,6 +264,16 @@ impl DiffSession {
         self.opened.clear();
     }
 
+    /// Recompute folds at the next sync, just like an explicit collapse.
+    /// A fully expanded comparison stays expanded until toggled.
+    pub fn set_context_lines(&mut self, lines: usize) {
+        if self.context_lines != lines {
+            self.context_lines = lines;
+            self.opened.clear();
+            self.relocate_carets = self.collapsed;
+        }
+    }
+
     /// The collapsed runs as of the last install.
     pub fn collapsed_runs(&self) -> &[CollapsibleRun] {
         &self.runs
@@ -269,11 +281,12 @@ impl DiffSession {
 
     /// Open the collapsed run whose divider borders `line` on `side`: the
     /// run just after it, or a run at the start of the file just before it.
+    /// A hidden line itself unambiguously identifies one of two dividers.
     /// The next sync shows it on both sides. Returns whether a run opened.
     pub fn open_collapsed_beside(&mut self, side: Side, line: usize) -> bool {
         let Some(run) = self.runs.iter().find(|run| {
             let own = run.side(side);
-            own.start == line + 1 || (own.start == 0 && own.end == line) || own.contains(&line)
+            own.start.checked_sub(1) == Some(line) || (own.start == 0 && own.end == line) || own.contains(&line)
         }) else {
             return false;
         };
@@ -287,7 +300,7 @@ impl DiffSession {
         if !self.collapsed {
             return Vec::new();
         }
-        self.state.collapsible_runs(DIFF_CONTEXT_LINES).into_iter()
+        self.state.collapsible_runs(self.context_lines).into_iter()
             .filter(|run| !self.opened.iter().any(|open| open.start < run.base.end && run.base.start < open.end))
             .collect()
     }
@@ -771,10 +784,10 @@ impl DiffSession {
             let requested = if height <= view_height {
                 block.start + height / 2.0 - view_height / 2.0
             } else {
-                let below_context = block.start - DIFF_CONTEXT_LINES as f64 * new_row;
+                let below_context = block.start - self.context_lines as f64 * new_row;
                 let caret = side_block(new, new_view, new_side, caret_line..caret_line + 1, new_row)?;
                 let caret_shows = caret.end <= below_context + view_height;
-                if view_height / new_row > 4.0 || caret_shows { below_context } else { block.start }
+                if view_height / new_row > self.context_lines as f64 + 1.0 || caret_shows { below_context } else { block.start }
             };
             let left = new.views[&new_view].layout.viewport_left();
             new.materialize_requested_viewport(new_view, left, requested.max(0.0) as f32)?;
@@ -956,7 +969,7 @@ fn layout_input(document: &Document, side: Side, presentation: &SidePresentation
                 at: range.start,
                 filler_before: margin.filler_before,
                 filler_after: margin.filler_after,
-                divider: margin.divider,
+                dividers: margin.dividers,
             });
         }
     }
@@ -970,9 +983,7 @@ fn layout_input(document: &Document, side: Side, presentation: &SidePresentation
 struct LineMargin {
     filler_before: f32,
     filler_after: f32,
-    /// Whether the divider follows the line, and whether its hidden lines
-    /// reach the start or end of the file.
-    divider: Option<(bool, bool)>,
+    dividers: crate::layout::DiffDividers,
 }
 
 /// Everything that gives one side's lines margins.
@@ -1031,7 +1042,13 @@ impl Margins<'_> {
 fn line_dividers(presentation: &SidePresentation, count: usize, margins: &mut BTreeMap<usize, LineMargin>) {
     for run in &presentation.collapsed {
         if let Some((line, after)) = divider_line(run, count) {
-            margins.entry(line).or_default().divider = Some((after, !after || run.end >= count));
+            let dividers = &mut margins.entry(line).or_default().dividers;
+            if after {
+                dividers.after = true;
+                dividers.ends_document = run.end >= count;
+            } else {
+                dividers.before = true;
+            }
         }
     }
 }
@@ -1058,8 +1075,8 @@ impl<'a> SideHeights<'a> {
         // begins the laid-out document (as `DiffLayoutInput::band_margins`).
         let mut extra = BTreeMap::<usize, f32>::new();
         for (line, margin) in margins.by_line(count) {
-            let own = margin.filler_after + if margin.divider.is_some() { row } else { 0.0 };
-            if line == 0 || margin.divider.is_some_and(|(after, _)| !after) {
+            let own = margin.filler_after + margin.dividers.count() as f32 * row;
+            if line == 0 || margin.dividers.before {
                 *extra.entry(line).or_default() += margin.filler_before + own;
             } else {
                 *extra.entry(line - 1).or_default() += margin.filler_before;

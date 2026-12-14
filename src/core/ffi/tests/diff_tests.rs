@@ -48,6 +48,10 @@ fn sessions_sync_both_views_and_map_lines_through_the_abi() {
         assert_eq!(viem_diff_session_create(base, base, 0, &mut session), ViemStatus::InvalidArgument);
         assert_eq!(viem_diff_session_create(base, new, 1 << 5, &mut session), ViemStatus::InvalidArgument);
         assert_eq!(viem_diff_session_create(base, new, VIEM_DIFF_SESSION_ALIGNED, &mut session), ViemStatus::Ok);
+        for lines in [0, 1, 2, 3, 6, 12, 24] {
+            assert_eq!(viem_diff_session_set_context_lines(session, lines), ViemStatus::Ok);
+        }
+        assert_eq!(viem_diff_session_set_context_lines(session, 4), ViemStatus::InvalidArgument);
         let mut sync = 9;
         assert_eq!(viem_diff_session_sync(session, base, base_view.0, new, new_view.0, &mut sync), ViemStatus::Ok);
         assert_eq!(sync, VIEM_DIFF_SYNC_UNCHANGED);

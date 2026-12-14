@@ -3186,10 +3186,14 @@ ViemStatus viem_diff_session_set_aligned(ViemDiffSessionHandle session, uint32_t
 /* Collapse unchanged runs, or show them all; either way every run the user
  * opened closes again. The next sync applies it. */
 ViemStatus viem_diff_session_set_collapsed(ViemDiffSessionHandle session, uint32_t collapsed);
+/* Show 0, 1, 2, 3 (default), 6, 12 or 24 unchanged lines beside changes.
+ * Applied on the next sync without changing the collapse toggle. */
+ViemStatus viem_diff_session_set_context_lines(ViemDiffSessionHandle session, uint32_t lines);
 /* Open the collapsed run whose divider borders the zero-based hard `line` on
  * one side, as a click on a VIEM_LAYOUT_DECORATION_COLLAPSED_CONTEXT
  * decoration of that line's row does: the run after it, or a run at the start
- * of the file before it. out_opened is 1 when a run opened; sync next to show
+ * of the file before it. Pass the first hidden line to distinguish two runs
+ * beside the same row. out_opened is 1 when a run opened; sync next to show
  * it on both sides. */
 ViemStatus viem_diff_session_open_collapsed(ViemDiffSessionHandle session,
     uint32_t from_new, uint64_t line, uint32_t *out_opened);

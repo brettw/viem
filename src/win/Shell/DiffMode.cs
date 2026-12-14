@@ -29,6 +29,7 @@ internal sealed partial class EditorWindow
     private string DiffDirectory => diffDirectory;
     private bool diffStarting;
     private bool singleFileDiff;
+    private int diffContextLines;
     private bool diffEnabled, diffAligned, diffCollapsed, diffGit, mirroring, deletedSide;
     private bool changingNumbers;
     internal bool IsDiffWindow { get; private set; }
@@ -109,11 +110,13 @@ internal sealed partial class EditorWindow
             diffToolbar.FileSelected += index => Safe(() => SelectDiffFile(index));
             diffToolbar.AlignmentChanged += value => Safe(() => { SetDiffAlignment(value); return Task.CompletedTask; });
             diffToolbar.CollapseChanged += value => Safe(() => { SetDiffCollapsed(value); return Task.CompletedTask; });
+            diffToolbar.ContextLinesChanged += lines => Safe(() => { SetDiffContextLines(lines); return Task.CompletedTask; });
             AttachToolbar(diffToolbar, 3);
         }
         diffEnabled = true;
         diffAligned = preferences.Get("diff", "alignSides", true);
         diffCollapsed = preferences.Get("diff", "collapseContext", true);
+        diffContextLines = preferences.Get("diff", "contextLines", 3);
         diffToolbar.Visibility = Visibility.Visible;
         SynchronizeFormattingToolbar();
     }
@@ -526,7 +529,7 @@ internal sealed partial class EditorWindow
         }
         if (leftView.NumberEnabled != numbers) leftView.Number(numbers);
         if (view.NumberEnabled != numbers) view.Number(numbers);
-        comparison = new(leftView, view, diffAligned, diffCollapsed);
+        comparison = new(leftView, view, diffAligned, diffCollapsed, diffContextLines);
         SyncDiff();
         diffLeft.Opacity = 1;
         diffBase = prepared.Basis; diffFiles = prepared.Files; diffGit = prepared.Git;
@@ -561,7 +564,7 @@ internal sealed partial class EditorWindow
             if (prepared.Deleted && !document.IsDirty) { document.ProtectDeletedSide(true); protectedFile = true; }
             if (liveView.NumberEnabled != numbers) liveView.Number(numbers);
             if (baseView.NumberEnabled != numbers) baseView.Number(numbers);
-            next = new(baseView, liveView, diffAligned, diffCollapsed);
+            next = new(baseView, liveView, diffAligned, diffCollapsed, diffContextLines);
             next.Sync();
             if (diffAligned) next.Mirror(true);
         } catch {
@@ -707,6 +710,15 @@ internal sealed partial class EditorWindow
         preferences.Set("diff", "collapseContext", enabled);
         UpdateDiffToolbar();
     }
+    private void SetDiffContextLines(int lines)
+    {
+        if (!diffEnabled || diffContextLines == lines) return;
+        comparison?.SetContextLines(lines);
+        diffContextLines = lines;
+        if (diffCollapsed && comparison != null) SyncDiff();
+        preferences.Set("diff", "contextLines", lines);
+        UpdateDiffToolbar();
+    }
     private void SetLineNumbers(bool enabled)
     {
         changingNumbers = true;
@@ -759,7 +771,7 @@ internal sealed partial class EditorWindow
     {
         menusDirty = true;
         if (diffEnabled) diffToolbar?.Update(diffBase, diffGit, diffBranches, diffFiles, CurrentDiffFile,
-            ActivePane?.Document.FilePath, diffAligned, diffCollapsed, comparison != null, comparison?.LineTotals ?? default,
+            ActivePane?.Document.FilePath, diffAligned, diffCollapsed, diffContextLines, comparison != null, comparison?.LineTotals ?? default,
             UseLiveTotals, noChanges: diffScope != null && diffFiles.Length == 0);
     }
 
