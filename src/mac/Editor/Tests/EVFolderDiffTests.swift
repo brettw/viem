@@ -303,6 +303,28 @@ final class EVFolderDiffTests: XCTestCase {
         XCTAssertFalse(controller === busy)
         XCTAssertEqual(hadBase, true, "both sides appear in the window's first frame")
         XCTAssertTrue(controller.window?.isVisible ?? false)
+        let pane = controller.documentContentController
+        let status = try XCTUnwrap(pane.statusBar.diffBase)
+        let live = pane.editorSurface.viewController.view
+        XCTAssertEqual(status.title, "BASE @ index")
+        XCTAssertGreaterThan(status.width, 0)
+        XCTAssertEqual(status.width, live.convert(live.bounds, to: pane.statusBar).minX, accuracy: 0.5)
+    }
+
+    func testInstallingTheComparisonPreservesBothPopupSelectionsAndEnablesNavigation() throws {
+        let root = try repository()
+        let controller = try XCTUnwrap(diff(root, from: window(text: nil)))
+        let mode = try XCTUnwrap(controller.diffMode)
+        let installed = expectation(description: "fresh comparison installed")
+        mode.didPresent = { installed.fulfill() }
+        mode.present(readingDisk: true)
+        let base = try XCTUnwrap(mode.toolbar.basePopup.selectedItem)
+        let file = try XCTUnwrap(mode.toolbar.filePopup.selectedItem)
+        wait(for: [installed], timeout: 20)
+        XCTAssertTrue(mode.toolbar.basePopup.selectedItem === base)
+        XCTAssertTrue(mode.toolbar.filePopup.selectedItem === file)
+        XCTAssertTrue(mode.toolbar.previousChangeButton.isEnabled)
+        XCTAssertTrue(mode.toolbar.nextChangeButton.isEnabled)
     }
 
     func testANewDiffWindowStartsFromAndRecordsTheDiffFrame() throws {

@@ -30,6 +30,23 @@ final class EVStatusBarStateTests: XCTestCase {
     }
 
     @MainActor
+    func testDiffBasePathRefitsAfterChangingOnlyTheSplitWidth() throws {
+        let bar = EVStatusBarView(frame: NSRect(x: 0, y: 0, width: 900, height: EVStatusBarView.preferredHeight))
+        let path = "/tmp/previous-version.txt"
+        bar.diffBase = .init(title: "BASE", fileURL: URL(fileURLWithPath: path), location: "Ln 1, Col 1", width: 500)
+        bar.layoutSubtreeIfNeeded()
+        let file = try XCTUnwrap(bar.subviews.compactMap { $0 as? NSTextField }.first { $0.stringValue == path })
+        bar.diffBase?.width = 160
+        bar.layoutSubtreeIfNeeded()
+        XCTAssertNotEqual(file.stringValue, path)
+        XCTAssertEqual(file.toolTip, path)
+        bar.diffBase?.width = 500
+        bar.layoutSubtreeIfNeeded()
+        XCTAssertEqual(file.stringValue, path)
+        XCTAssertNil(file.toolTip)
+    }
+
+    @MainActor
     func testDiffBaseSegmentShowsItsWholeTitleFileAndPosition() throws {
         let bar = EVStatusBarView(frame: NSRect(x: 0, y: 0, width: 800, height: EVStatusBarView.preferredHeight))
         bar.diffBase = .init(title: "BASE @ HEAD", fileURL: URL(fileURLWithPath: "/tmp/old.txt"),

@@ -1918,10 +1918,15 @@ final class EVDocumentContentViewController: NSViewController,
     layoutContent()
   }
 
-  func attachDiffBase(_ base: any EVEditorSurface, baseFraction: CGFloat,
+  func attachDiffBase(_ base: any EVEditorSurface, title: String, fileURL: URL?, baseFraction: CGFloat,
                       baseFractionDidChange: @escaping (CGFloat) -> Void) {
     loadViewIfNeeded()
-    guard diffBaseSurface !== base else { return }
+    diffBaseTitle = title
+    diffBaseFileURL = fileURL
+    guard diffBaseSurface !== base else {
+      updateDiffBaseStatus()
+      return
+    }
     detachDiffBase()
     diffBaseSurface = base
     addChild(base.viewController)
@@ -1935,14 +1940,10 @@ final class EVDocumentContentViewController: NSViewController,
     diffSplit = split
     awaitingDiffBase = false
     base.statusBarStateDidChange = { [weak self] _ in self?.statusStateDidChange() }
-    layoutContent()
+    // The caller lays out the whole pane after configuring both gutters.
+    // Avoid flushing the status bar before the split has its final width.
+    layoutContent(flushLayout: false)
     statusStateDidChange()
-  }
-
-  func setDiffBaseStatus(title: String, fileURL: URL?) {
-    diffBaseTitle = title
-    diffBaseFileURL = fileURL
-    updateDiffBaseStatus()
   }
 
   func detachDiffBase() {
@@ -2031,7 +2032,7 @@ final class EVDocumentContentViewController: NSViewController,
 
   var statusBarHeight: CGFloat { statusBar.isHidden ? 0 : statusBar.visiblePreferredHeight }
 
-  func layoutContent() {
+  func layoutContent(flushLayout: Bool = true) {
     loadViewIfNeeded()
     let bounds = view.bounds
     let statusHeight = statusBarHeight
@@ -2057,7 +2058,7 @@ final class EVDocumentContentViewController: NSViewController,
     if editorView.bounds.size != editorView.frame.size { editorView.setBoundsSize(editorView.frame.size) }
     // The pane is sized before it joins the window. Keep its frames current,
     // but let the first attached layout flush both subtrees at display scale.
-    guard view.window != nil else { return }
+    guard flushLayout, view.window != nil else { return }
     statusBar.layoutSubtreeIfNeeded()
     editorView.layoutSubtreeIfNeeded()
   }

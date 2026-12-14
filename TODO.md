@@ -217,6 +217,46 @@ represented file URL from the active document update took 270.3 ms.
 Each variant ran nine times in randomized order. None justified changing
 window placement, focus or event handling.
 
+### Status bar and diff toolbar layout on macOS
+
+The first call to `statusBar.layoutSubtreeIfNeeded()` triggered a window-wide
+constraint update. In six instrumented launches with two distant C++ changes
+and context collapsed, forcing status layout took a median 20.5 ms. Measuring
+the diff toolbar's two popups took 9.6 ms and its icon buttons took 6.6 ms.
+All five calls to the status bar's own layout method totaled 1.1 ms.
+
+Skipping the status bar call moved the work into editor layout, which rose
+from 8.3 to 28.7 ms. Substituting fixed sizes for the native controls moved
+work into showing the window. Borderless popups reduced the time but shrank
+their height from 24 to 16 points. The toolbar keeps its native controls.
+
+The pane now sizes the split and status bar together once both gutters
+are configured. Resizing the split refits the original path without
+resetting the label text first. When the comparison arrives, the toolbar
+updates the change counts and navigation buttons without rebuilding the
+base and file menus.
+
+Paired release trials against acfba77d used fresh processes and isolated
+profiles. Each pair ran both builds in random order. Times are medians in
+milliseconds. Paired saving is the median of the differences within pairs.
+
+| Scenario | Pairs | Before | After | Paired saving | Faster pairs |
+|---|---:|---:|---:|---:|---:|
+| Single-file diff, install comparison | 80 | 56.0 | 53.7 | 2.2 | 76 |
+| Single-file diff, launch to first draw | 80 | 365.1 | 363.8 | <0.1 | 41 |
+| 256-file folder, install comparison | 13 | 47.6 | 37.4 | 11.8 | 13 |
+| 256-file folder, launch to first draw | 13 | 545.9 | 534.6 | 14.9 | 11 |
+
+The single-file runs covered all six C++ diff cases with syntax on and
+off, with ten extra pairs per setting for distant collapsed changes.
+Pane dimensions, alignment, starting line and visible colored row counts
+matched. The improvement in setup did not translate into a reliable
+first-draw gain for one file.
+
+The folder opened the same distant collapsed changes with syntax off.
+The interval from session readiness to the end of installation fell
+from 9.0 to 1.0 ms with the full 256-entry file menu.
+
 ## Size the gutters before the first macOS diff layout
 
 A new file comparison now measures the live gutter before creating the

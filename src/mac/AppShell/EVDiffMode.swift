@@ -1079,10 +1079,11 @@ final class EVDiffModeController: NSObject {
         (baseSurface as? any EVInitialDiffPresentation)?.deferInitialDiffPresentation(isBase: true, lineNumbers: numbers)
       }
       defer { (baseSurface as? any EVInitialDiffPresentation)?.finishInitialDiffPresentation() }
-      pane.attachDiffBase(baseSurface, baseFraction: splitFraction) { [weak self] fraction in
+      pane.attachDiffBase(baseSurface, title: Self.baseStatusTitle(version),
+                          fileURL: baseStatusFileURL(for: document, base: version),
+                          baseFraction: splitFraction) { [weak self] fraction in
         self?.splitFraction = fraction
       }
-      pane.setDiffBaseStatus(title: Self.baseStatusTitle(version), fileURL: baseStatusFileURL(for: document, base: version))
       (baseSurface as? any EVDiffLineNumberControlling)?.setShowsLineNumbers(numbers)
       (surface as? any EVDiffLineNumberControlling)?.setShowsLineNumbers(numbers)
       pane.view.layoutSubtreeIfNeeded()
@@ -1099,7 +1100,9 @@ final class EVDiffModeController: NSObject {
       surface.showDocumentMessage(error.localizedDescription)
       revealWhenReady(regardless: true)
     }
-    if pane === host?.diffActivePane { refreshToolbar() }
+    // The file and base menus already describe the requested comparison.
+    // Installing its session changes only the totals and change navigation.
+    if pane === host?.diffActivePane { refreshSessionControls() }
     prefetchNeighbours()
     // Lay out the base before the window first draws, so both sides arrive
     // in one frame.
@@ -1508,8 +1511,14 @@ final class EVDiffModeController: NSObject {
     toolbar.removedLines.setAccessibilityLabel("\(totals.1) removed lines")
   }
 
-  func refreshToolbar() {
+  private func refreshSessionControls() {
     refreshStatistics()
+    toolbar.previousChangeButton.isEnabled = activePair?.session != nil
+    toolbar.nextChangeButton.isEnabled = activePair?.session != nil
+  }
+
+  func refreshToolbar() {
+    refreshSessionControls()
     toolbar.fileCountGroup.isHidden = files.count <= 1 && !(base.isGit && scope != nil && files.isEmpty)
     toolbar.fileCount.stringValue = String(files.count)
     toolbar.fileCount.setAccessibilityLabel("\(files.count) changed files")
@@ -1572,7 +1581,5 @@ final class EVDiffModeController: NSObject {
     toolbar.nextButton.isEnabled = !files.isEmpty
     toolbar.alignButton.state = isAligned ? .on : .off
     toolbar.collapseButton.state = isCollapsed ? .on : .off
-    toolbar.previousChangeButton.isEnabled = activePair?.session != nil
-    toolbar.nextChangeButton.isEnabled = activePair?.session != nil
   }
 }

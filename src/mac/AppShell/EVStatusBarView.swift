@@ -138,7 +138,11 @@ public final class EVStatusBarView: NSView, NSMenuItemValidation {
   public var diffBase: DiffBase? {
     didSet {
       guard diffBase != oldValue else { return }
-      applyDiffBaseText()
+      // On resize, layoutDiffBaseLabels fits the original path to the new width.
+      if diffBase?.title != oldValue?.title || diffBase?.fileURL != oldValue?.fileURL
+        || diffBase?.location != oldValue?.location {
+        applyDiffBaseText()
+      }
       needsLayout = true
     }
   }
