@@ -288,15 +288,6 @@ final class EVInlineContentPopoverController: NSObject, NSTextFieldDelegate, NSC
         } catch { surface?.report(error) }
     }
 
-    var editorPresentation: EVMenuItemPresentation {
-        guard let surface, surface.commandLine?.prompt == nil, let session = surface.session,
-              surface.documentState.flags & UInt32(VIEM_DOCUMENT_STATE_READ_ONLY) == 0,
-              !session.hasActiveComposition, let selection = try? session.listSelection(),
-              let context = try? readContext(session: session, selection: selection) else { return .disabled }
-        return EVMenuItemPresentation(isEnabled: context.item?.editable == true || context.canInsert,
-            state: context.linked ? .on : .off)
-    }
-
     func performToolbarAction() {
         guard toolbarPresentation.isEnabled, let surface, let session = surface.session else { return }
         do {
@@ -318,25 +309,43 @@ final class EVInlineContentPopoverController: NSObject, NSTextFieldDelegate, NSC
     }
 
     func refresh() {
-        guard !applying else { return }
-        guard let surface, let session = surface.session, let window = surface.editorView.window,
-              surface.viewFormat == .markdown,
-              !session.hasActiveComposition, surface.commandLine?.prompt == nil,
-              let selection = try? session.listSelection() else { close(); return }
-        if kind == .link, !isEditing, (try? session.inlineContentContext(.image).item) != nil { close(); return }
-        if kind == .image ? surface.linkPopover.isEditing : surface.imagePopover.isEditing { close(); return }
-        if let suppressed, !suppressed.isSameSelection(as: selection) { self.suppressed = nil }
-        if isEditing {
-            guard let expected, expected.isSameSelection(as: selection), window === originWindow,
-                  anchorRect(for: context?.item) != nil else { close(); return }
-            position()
+        if let surface { Self.refresh(kind, on: surface) }
+        else { close() }
+    }
+
+    // A focus or layout notification need not allocate a panel. Resolve
+    // its item and visible anchor before requesting the form from the surface.
+    static func refresh(_ kind: EVInlineContentKind, on surface: EVEditorSurfaceController) {
+        let current = surface.inlinePopovers[kind]
+        guard current?.applying != true else { return }
+        guard let session = surface.session, let window = surface.editorView.window,
+              surface.viewFormat == .markdown, !session.hasActiveComposition,
+              surface.commandLine?.prompt == nil, let selection = try? session.listSelection()
+            else { current?.close(); return }
+        let other: EVInlineContentKind = kind == .image ? .link : .image
+        guard surface.inlinePopovers[other]?.isEditing != true else { current?.close(); return }
+        if let suppressed = current?.suppressed, !suppressed.isSameSelection(as: selection) {
+            current?.suppressed = nil
+        }
+        if let current, current.isEditing {
+            guard let expected = current.expected, expected.isSameSelection(as: selection),
+                  window === current.originWindow, anchorRect(for: current.context?.item, on: surface) != nil
+                else { current.close(); return }
+            current.position()
             return
         }
         guard window.isKeyWindow, window.firstResponder === surface.editorView,
-              suppressed?.isSameSelection(as: selection) != true,
-              let next = try? readContext(session: session, selection: selection), let link = next.item,
+              current?.suppressed == nil,
+              let next = try? (current?.readContext(session: session, selection: selection)
+                ?? session.inlineContentContext(kind)), let link = next.item,
               (!surface.hasSelection || (kind == .image && selection.text_start == link.start && selection.text_end == link.end)),
-              let rect = anchorRect(for: link) else { close(); return }
+              kind != .link || (try? session.inlineContentContext(.image).item) == nil,
+              let rect = anchorRect(for: link, on: surface) else { current?.close(); return }
+        surface.popover(for: kind).showSummary(next, item: link, selection: selection, anchor: rect)
+    }
+
+    private func showSummary(_ next: EVInlineContentContext, item link: EVInlineContentContext.Item,
+                             selection: ViemLogicalSelectionIdentity, anchor rect: NSRect) {
         context = next; expected = selection; anchor = rect
         let label = next.reference.map { "\($0.name) → \($0.destination)" }
             ?? (kind == .link ? link.text : EVImageFileLocation.display(link.destination))
@@ -360,7 +369,7 @@ final class EVInlineContentPopoverController: NSObject, NSTextFieldDelegate, NSC
             let current = try readContext(session: session, selection: selection)
             let next = inserting ? current.forInsertion : current
             guard inserting ? next.canInsert : (next.item?.editable == true || next.canInsert),
-                  let rect = anchorRect(for: next.item) else { return }
+                  let rect = Self.anchorRect(for: next.item, on: surface) else { return }
             context = next; expected = selection; suppressed = nil; anchor = rect
             referenceDraft = reference
             beginEditing()
@@ -394,7 +403,7 @@ final class EVInlineContentPopoverController: NSObject, NSTextFieldDelegate, NSC
     private func show(editing: Bool) {
         guard let window = surface?.editorView.window else { return }
         if editing {
-            if kind == .image { surface?.linkPopover.close() } else { surface?.imagePopover.close() }
+            surface?.inlinePopovers[kind == .image ? .link : .image]?.close()
         }
         let animate = isOpen && !isEditing && editing
         isEditing = editing
@@ -420,8 +429,8 @@ final class EVInlineContentPopoverController: NSObject, NSTextFieldDelegate, NSC
         if !editing { panel.orderFront(nil) }
     }
 
-    private func anchorRect(for link: EVInlineContentContext.Item?) -> NSRect? {
-        guard let surface, let snapshot = surface.layoutSnapshot,
+    private static func anchorRect(for link: EVInlineContentContext.Item?, on surface: EVEditorSurfaceController) -> NSRect? {
+        guard let snapshot = surface.layoutSnapshot,
               snapshot.info.identity.document_id == surface.viewPresentation.document_id,
               snapshot.info.identity.document_revision == surface.viewPresentation.document_revision else { return nil }
         let editor = surface.editorView
@@ -452,7 +461,7 @@ final class EVInlineContentPopoverController: NSObject, NSTextFieldDelegate, NSC
 
     private func position() {
         guard let surface, let window = originWindow else { return }
-        if let current = anchorRect(for: context?.item) { anchor = current }
+        if let current = Self.anchorRect(for: context?.item, on: surface) { anchor = current }
         let screenRect = window.convertToScreen(surface.editorView.convert(anchor, to: nil))
         let visible = window.screen?.visibleFrame ?? screenRect.insetBy(dx: -600, dy: -400)
         // Hidden validation rows are detached by the stack during layout.

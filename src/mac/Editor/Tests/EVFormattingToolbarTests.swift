@@ -25,6 +25,16 @@ final class EVFormattingToolbarTests: XCTestCase {
     toolbar.chooseStyle(popup)
   }
 
+  func testControlsHaveTheirNaturalWidthBeforeTitleBarAttachment() throws {
+    let (_, surface) = try surface("Words")
+    let toolbar = surface.formattingToolbar
+    let row = try XCTUnwrap(toolbar.paragraphStyle.superview as? NSStackView)
+    XCTAssertNil(toolbar.window)
+    XCTAssertGreaterThan(row.frame.width, 0)
+    XCTAssertEqual(row.frame.width, row.fittingSize.width, accuracy: 0.01)
+    XCTAssertEqual(row.frame.height, toolbar.bounds.height)
+  }
+
   func testCharacterAndTableGroupsHaveRequestedOrderAndStandardGaps() throws {
     let (_, surface) = try surface("Words")
     let toolbar = surface.formattingToolbar

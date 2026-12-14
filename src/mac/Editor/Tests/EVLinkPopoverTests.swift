@@ -35,6 +35,34 @@ final class EVLinkPopoverTests: XCTestCase {
         XCTAssertTrue(surface.inlinePopovers.isEmpty)
     }
 
+    func testPreviewFocusAndLinkMenuValidationLeavePanelsUncreatedOnProse() throws {
+        let (_, surface, window) = try editor("Words", type: EVDocument.markdownType)
+        defer { window.close() }
+        surface.refreshInlinePopovers()
+        XCTAssertTrue(surface.presentation(for: .insertLink).isEnabled)
+        XCTAssertTrue(surface.inlinePopovers.isEmpty)
+    }
+
+    func testMovingOntoLinkCreatesOnlyItsPanel() throws {
+        let (_, surface, window) = try editor("See [guide](target)", type: EVDocument.markdownType)
+        defer { surface.closeInlinePopovers(); window.close() }
+        XCTAssertTrue(surface.inlinePopovers.isEmpty)
+        surface.editorView.setAccessibilitySelectedTextRange(NSRange(location: 5, length: 0))
+        let popup = try XCTUnwrap(surface.inlinePopovers[.link])
+        XCTAssertTrue(popup.isOpen)
+        popup.openEditor()
+        XCTAssertTrue(popup.isEditing)
+        XCTAssertNil(surface.inlinePopovers[.image])
+    }
+
+    func testLinkedImageCreatesOnlyImagePanel() throws {
+        let (_, surface, window) = try editor("See [![photo](photo.png)](target)", type: EVDocument.markdownType)
+        defer { surface.closeInlinePopovers(); window.close() }
+        surface.editorView.setAccessibilitySelectedTextRange(NSRange(location: 4, length: 0))
+        XCTAssertTrue(try XCTUnwrap(surface.inlinePopovers[.image]).isOpen)
+        XCTAssertNil(surface.inlinePopovers[.link])
+    }
+
     func testCommandKOpensInsertionOrEditingWithoutChangingExistingLinks() throws {
         for (type, source, selectionLength, text, destination) in [
             (EVDocument.markdownType, "word", 0, "", ""),

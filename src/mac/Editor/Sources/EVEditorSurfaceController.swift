@@ -316,7 +316,7 @@ public final class EVEditorSurfaceController: NSViewController, EVEditorSurface,
         if isViewLoaded, let warning = backend.configurationWarning { publishHostMessage(warning) }
     }
 
-    private func popover(for kind: EVInlineContentKind) -> EVInlineContentPopoverController {
+    func popover(for kind: EVInlineContentKind) -> EVInlineContentPopoverController {
         if let existing = inlinePopovers[kind] { return existing }
         let popover = EVInlineContentPopoverController(surface: self, kind: kind)
         inlinePopovers[kind] = popover
@@ -330,8 +330,8 @@ public final class EVEditorSurfaceController: NSViewController, EVEditorSurface,
             closeInlinePopovers()
             return
         }
-        linkPopover.refresh()
-        imagePopover.refresh()
+        EVInlineContentPopoverController.refresh(.link, on: self)
+        EVInlineContentPopoverController.refresh(.image, on: self)
     }
 
     func closeInlinePopovers(keepingEditors: Bool = false) {
@@ -1230,6 +1230,15 @@ public final class EVEditorSurfaceController: NSViewController, EVEditorSurface,
         }
     }
 
+    private var linkEditorPresentation: EVMenuItemPresentation {
+        guard viewFormat.isMarkdown, commandLine?.prompt == nil, let session,
+              documentState.flags & UInt32(VIEM_DOCUMENT_STATE_READ_ONLY) == 0,
+              !session.hasActiveComposition, let context = try? session.inlineContentContext(.link)
+            else { return .disabled }
+        return EVMenuItemPresentation(isEnabled: context.item?.editable == true || context.canInsert,
+            state: context.linked ? .on : .off)
+    }
+
     public func presentation(for menuCommand: EVMenuCommand) -> EVMenuItemPresentation {
         if menuCommand.formattingShortcut != nil, isViewLoaded, !editorView.formattingInputAvailable { return .disabled }
         if isViewLoaded, let presentation = editorView.statusBar?.commandOutputPresentation(for: menuCommand) {
@@ -1319,7 +1328,7 @@ public final class EVEditorSurfaceController: NSViewController, EVEditorSurface,
         case .actualSize:
             .enabled
         case .insertLink:
-            viewFormat.isMarkdown ? linkPopover.editorPresentation : .disabled
+            linkEditorPresentation
         case .reloadStyleSheet:
             .enabled
         case .editStyles:

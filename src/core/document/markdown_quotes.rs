@@ -321,35 +321,14 @@ pub(super) fn classify_with_syntax(input: &NormalizedText, syntax: &super::markd
 pub(super) fn strip(input: &NormalizedText, lines: &[QuoteLine]) -> NormalizedText {
     let mut result = NormalizedText::new(input.encoding);
     result.endings.reserve(input.endings.len());
-    let mut line = 0;
-    let mut ending = 0;
-    for unit in input.units() {
-        while line + 1 < lines.len() && lines[line].range.end < unit.normalized.start {
-            line += 1;
+    let mut start = 0;
+    for line in lines {
+        if line.content_start > line.range.start {
+            result.append_range(input, start..line.range.start);
+            start = line.content_start;
         }
-        if unit.normalized.start < lines[line].content_start {
-            continue;
-        }
-        let start = result.text.len();
-        result.text.push_str(&input.text[unit.normalized.clone()]);
-        let mut next = unit.clone();
-        next.normalized = start..result.text.len();
-        while ending < input.endings.len()
-            && input.endings[ending].normalized.start < unit.normalized.start
-        {
-            ending += 1;
-        }
-        if let Some(source_ending) = input
-            .endings
-            .get(ending)
-            .filter(|ending| ending.normalized == unit.normalized)
-        {
-            let mut next_ending = source_ending.clone();
-            next_ending.normalized = next.normalized.clone();
-            result.endings.push(next_ending);
-        }
-        result.push_unit(next);
     }
+    result.append_range(input, start..input.text.len());
     result
 }
 

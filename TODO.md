@@ -1,5 +1,48 @@
 # Speed up diff opening
 
+## Markdown Preview opening on macOS
+
+Preview used to construct link and image editing panels on every window
+attachment. On a 5,000-line mixed Markdown file that cost 38 ms, then
+AppKit laid out the hidden forms during its first display cycle. In a
+separate seven-pair release experiment, deferring the panels alone cut
+median time to first draw from 510 to 424 ms. Drawing the editor itself
+took about 1 ms. Preview waited less than 1 ms for syntax on this file.
+
+- Focus and menu validation can now check the caret without constructing
+  either panel. An automatic summary needs a visible anchor. An explicit
+  edit still opens the requested form. An image inside a link takes priority
+  when showing a summary.
+- The formatting toolbar now takes its natural width before attachment.
+  In the same experiment this cut first draw from 424 to 412 ms. Laying
+  the controls out manually took 403 ms, but would require maintaining
+  a separate layout for control groups, spacing and visibility.
+- The core skips indented code classification when the grammar contains
+  no indented code. Quote stripping and paragraph folding copy unchanged
+  runs with their source mappings and line endings. Exact normalized
+  offsets can look up the containing run directly.
+
+### Paired release results
+
+Median milliseconds from process launch to first editor draw, comparing
+`e35eeefb` with all three changes. Each document used seven pairs of
+fresh processes with isolated profiles, warm caches, randomized order
+and the toolbar visible. Core creation includes decoding, projection
+and indexing. The mixed file repeats ten-line sections with a heading,
+prose, lists, a task, inline code, a link and a quote.
+
+| Document | First draw before | After | Core before | After |
+|---|---:|---:|---:|---:|
+| Mixed, 100 lines | 466 | 364 | 0.9 | 0.7 |
+| Markdown demo, 419 lines | 482 | 367 | 4.0 | 2.8 |
+| AGENTS.md, 962 lines | 491 | 387 | 10.7 | 6.9 |
+| Mixed, 5,000 lines | 514 | 393 | 46.6 | 26.5 |
+| Tables, 5,000 lines | 513 | 397 | 36.1 | 22.0 |
+| C++ fences, 5,000 lines | 500 | 388 | 26.8 | 13.8 |
+| Prose, 5,000 lines | 523 | 396 | 52.2 | 31.2 |
+| Mixed, 25,000 lines | 739 | 525 | 266.0 | 149.8 |
+| Mixed, 50,000 lines | 1,045 | 711 | 562.1 | 317.0 |
+
 ## Ordinary C++ opening on macOS
 
 A 5,000-line C++ file spent about 2 ms waiting for syntax highlighting

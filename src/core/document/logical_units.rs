@@ -211,7 +211,8 @@ impl NormalizedText {
 
     /// The first unit whose normalized range starts at or after `at`.
     pub(crate) fn unit_at_or_after(&self, at: usize) -> Option<LogicalUnit> {
-        self.unit(self.unit_partition_point(|unit| unit.normalized.start < at))
+        self.unit_starting_at(at)
+            .or_else(|| self.unit(self.unit_partition_point(|unit| unit.normalized.start < at)))
     }
 
     /// The first unit whose source range starts at or after `at`.
@@ -285,26 +286,72 @@ impl NormalizedText {
                 _ => RunKind::Single(None),
             }
         };
+        self.push_run(unit.normalized, unit.source, kind, 1);
+    }
+
+    fn push_run(&mut self, normalized: Range<usize>, source: Range<usize>, kind: RunKind, count: usize) {
         let units = &mut self.units;
-        units.len += 1;
+        let first = units.len;
+        units.len += count;
         if !matches!(kind, RunKind::Single(_)) {
             let scalar_run_bytes = units.scalar_run_bytes;
             if let Some(run) = units.runs.last_mut().filter(|run| {
                 !matches!(run.kind, RunKind::Single(_))
-                    && run.normalized.end == unit.normalized.start && run.source.end == unit.source.start
-                    && unit.normalized.end - run.normalized.start <= if run.kind == RunKind::Ascii && kind == RunKind::Ascii {
+                    && run.normalized.end == normalized.start && run.source.end == source.start
+                    && normalized.end - run.normalized.start <= if run.kind == RunKind::Ascii && kind == RunKind::Ascii {
                         MAPPING_CHUNK_BYTES
                     } else {
                         scalar_run_bytes
                     }
             }) {
-                run.normalized.end = unit.normalized.end;
-                run.source.end = unit.source.end;
+                run.normalized.end = normalized.end;
+                run.source.end = source.end;
                 if kind == RunKind::Scalars { run.kind = RunKind::Scalars; }
                 return;
             }
         }
-        units.runs.push(UnitRun { first: units.len - 1, normalized: unit.normalized, source: unit.source, kind });
+        units.runs.push(UnitRun { first, normalized, source, kind });
+    }
+
+    /// Copy an unchanged span between logical unit boundaries. Markdown
+    /// strips prefixes and folds breaks, leaving most runs intact. Only
+    /// the two cut runs can require recomputing a source boundary.
+    pub(crate) fn append_range(&mut self, input: &Self, range: Range<usize>) {
+        if range.is_empty() { return; }
+        debug_assert_eq!(self.encoding, input.encoding);
+        let base = self.text.len();
+        let offset = |at: usize| base + (at - range.start);
+        self.text.push_str(&input.text[range.clone()]);
+        let first = input.units.run_at(range.start).expect("span starts inside input");
+        for (index, run) in input.units.runs.iter().enumerate().skip(first) {
+            if run.normalized.start >= range.end { break; }
+            let start = run.normalized.start.max(range.start);
+            let end = run.normalized.end.min(range.end);
+            let (source, count) = if start == run.normalized.start && end == run.normalized.end {
+                (run.source.clone(), input.units.count(index))
+            } else {
+                let boundary = |at| {
+                    if at == run.normalized.end { return run.source.end; }
+                    match run.kind {
+                        RunKind::Ascii => run.ascii(at - run.normalized.start).source.start,
+                        RunKind::Scalars => run.source.start
+                            + input.encoding.encoded_text_len(&input.text[run.normalized.start..at]),
+                        RunKind::Single(_) => unreachable!("cannot split an explicit unit"),
+                    }
+                };
+                let count = if run.kind == RunKind::Ascii { end - start }
+                    else { input.text[start..end].chars().count() };
+                (boundary(start)..boundary(end), count)
+            };
+            self.push_run(offset(start)..offset(end), source, run.kind, count);
+        }
+        let first = input.endings.partition_point(|ending| ending.normalized.start < range.start);
+        for ending in &input.endings[first..] {
+            if ending.normalized.start >= range.end { break; }
+            let mut copy = ending.clone();
+            copy.normalized = offset(ending.normalized.start)..offset(ending.normalized.end);
+            self.endings.push(copy);
+        }
     }
 
     /// Keep only content before a normalized offset: text, the units that
@@ -392,6 +439,38 @@ mod tests {
             source += width;
             LogicalUnit { normalized: at..at + ch.len_utf8(), source: source - width..source, decoding_diagnostic: None }
         }).collect()
+    }
+
+    #[test]
+    fn copied_spans_retain_units_and_endings_across_removed_prefixes() {
+        for encoding in [Encoding::Utf8, Encoding::Utf16Le, Encoding::Utf16Be, Encoding::Latin1] {
+            let text = format!("> café\r\n> {}\n> fin", "x".repeat(MAPPING_CHUNK_BYTES + 1));
+            let bytes = encoding.encode_fragment(&text).unwrap();
+            let input = normalize(&encoding.decode(&bytes).unwrap(), FileFormat::Dos);
+            let mut result = NormalizedText::new(encoding);
+            let mut expected = Vec::new();
+            let mut start = 0;
+            for line in input.text.split_inclusive('\n') {
+                let keep = start + 2..start + line.len();
+                let base = result.text.len();
+                for mut unit in input.units().filter(|unit| keep.contains(&unit.normalized.start)) {
+                    unit.normalized = (base + unit.normalized.start - keep.start)
+                        ..(base + unit.normalized.end - keep.start);
+                    expected.push(unit);
+                }
+                result.append_range(&input, keep);
+                start += line.len();
+            }
+            assert_eq!(result.text, input.text.replace("> ", ""));
+            assert_eq!(dense(&result), expected);
+            assert_eq!(result.endings.len(), input.endings.len());
+            for (index, (actual, original)) in result.endings.iter().zip(&input.endings).enumerate() {
+                assert_eq!(actual.source, original.source);
+                assert_eq!(actual.original, original.original);
+                assert_eq!(actual.normalized.start, original.normalized.start - 2 * (index + 1));
+                assert_eq!(&result.text[actual.normalized.clone()], "\n");
+            }
+        }
     }
 
     #[test]

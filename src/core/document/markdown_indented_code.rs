@@ -45,6 +45,10 @@ pub(super) fn classify(input: &NormalizedText) -> Vec<CodeBlock> {
 }
 
 pub(super) fn classify_with_syntax(input: &NormalizedText, syntax: &super::markdown_syntax::Blocks) -> Vec<CodeBlock> {
+    // Only grammar-owned non-fenced ranges can yield indented code.
+    if !syntax.code.iter().any(|code| !code.fenced) {
+        return Vec::new();
+    }
     let quotes = super::markdown_quotes::classify_with_syntax(input, syntax);
     let body = super::markdown_quotes::strip(input, &quotes);
     let lines = super::paragraph_flow::source_lines(&body);

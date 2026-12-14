@@ -364,62 +364,37 @@ fn markdown_projection_with_soft_breaks(
     }
     replacements.sort_by_key(|(range, _, _)| range.start);
     let mut result = NormalizedText::new(input.encoding);
-    let mut replacement_index = 0;
-    let mut units = input.units().peekable();
-    while let Some(unit) = units.next() {
-        if let Some((range, value, hard)) = replacements
-            .get(replacement_index)
-            .filter(|(range, _, _)| range.start == unit.normalized.start)
-        {
-            let mut source_end = unit.source.end;
-            while let Some(next) = units.next_if(|next| next.normalized.start < range.end) {
-                source_end = next.source.end;
-            }
-            let source = unit.source.start..source_end;
-            let normalized = result.text.len()..result.text.len() + value.len();
-            result.text.push_str(value);
-            if !value.is_empty() {
-                result.push_unit(LogicalUnit {
-                    normalized: normalized.clone(),
-                    source: source.clone(),
-                    decoding_diagnostic: None,
-                });
-            }
-            if *hard {
-                result.endings.push(LineEnding {
-                    normalized,
-                    source,
-                    original: input
-                        .endings
-                        .get(
-                            input
-                                .endings
-                                .partition_point(|ending| ending.normalized.end < range.end),
-                        )
-                        .map_or(super::FileFormat::Unix, |ending| ending.original),
-                });
-            }
-            replacement_index += 1;
-        } else {
-            let value = &input.text[unit.normalized.clone()];
-            let normalized = result.text.len()..result.text.len() + value.len();
-            result.text.push_str(value);
-            let at = input
-                .endings
-                .partition_point(|ending| ending.normalized.start < unit.normalized.start);
-            if let Some(ending) = input
-                .endings
-                .get(at)
-                .filter(|ending| ending.normalized == unit.normalized)
-            {
-                let mut ending = ending.clone();
-                ending.normalized = normalized.clone();
-                result.endings.push(ending);
-            }
-            let mut next = unit;
-            next.normalized = normalized;
-            result.push_unit(next);
+    let mut cursor = 0;
+    for (range, value, hard) in replacements {
+        // As in the unit walk, only consume a replacement at its exact
+        // start. An overlapping replacement cannot own a partial span.
+        if range.start < cursor { break; }
+        result.append_range(input, cursor..range.start);
+        cursor = range.end;
+        if value.is_empty() { continue; }
+        let source = input.source_hull(&range).expect("nonempty Markdown separator");
+        let normalized = result.text.len()..result.text.len() + value.len();
+        result.text.push_str(value);
+        result.push_unit(LogicalUnit {
+            normalized: normalized.clone(),
+            source: source.clone(),
+            decoding_diagnostic: None,
+        });
+        if hard {
+            result.endings.push(LineEnding {
+                normalized,
+                source,
+                original: input
+                    .endings
+                    .get(
+                        input
+                            .endings
+                            .partition_point(|ending| ending.normalized.end < range.end),
+                    )
+                    .map_or(super::FileFormat::Unix, |ending| ending.original),
+            });
         }
     }
+    result.append_range(input, cursor..input.text.len());
     (result, explicit)
 }

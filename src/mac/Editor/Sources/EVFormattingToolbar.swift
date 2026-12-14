@@ -139,6 +139,9 @@ final class EVFormattingToolbarView: NSView, NSMenuDelegate {
     formattedView.action = #selector(toggleMarkdownPreview(_:))
     addSubview(formattedView)
     refresh()
+    // Give the stack its natural width before AppKit attaches the title bar.
+    // A zero-width first pass conflicts with the fixed button widths.
+    sizeControlsRow()
     needsLayout = true
   }
 
@@ -181,6 +184,10 @@ final class EVFormattingToolbarView: NSView, NSMenuDelegate {
                                  width: 27, height: 26)
     // Keep natural-width controls fixed and clipped before the view toggle.
     controlsViewport.frame = NSRect(x: 0, y: 0, width: max(0, formattedView.frame.minX - 12), height: bounds.height)
+    sizeControlsRow()
+  }
+
+  private func sizeControlsRow() {
     row.frame = NSRect(x: 0, y: 0, width: row.fittingSize.width, height: bounds.height)
   }
 
