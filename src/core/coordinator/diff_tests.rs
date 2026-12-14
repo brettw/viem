@@ -583,6 +583,129 @@ fn diff_presentation_keeps_syntax_colors_after_highlighting_arrives() {
 
 // Collapsed context.
 
+fn start_diff_syntax_after_timeout(core: &mut TestCore, view: ViewId) -> std::sync::mpsc::Receiver<()> {
+    use crate::document::syntax::detection::LanguageSelection;
+    // Start cold after sync installs the folds. Otherwise sync starts its
+    // own first-paint deadline and may already have colored the viewport.
+    core.set_code_language(LanguageSelection::Language("typescript".into()));
+    core.set_syntax_provider_factory(Arc::new(|| Box::new(Keywords)));
+    let (sender, receiver) = std::sync::mpsc::channel();
+    core.background_work_wake().replace_callback(Some(Arc::new(move || { let _ = sender.send(()); })));
+    let (_, wait) = core.prepare_view_syntax_wait(view, std::time::Instant::now()).unwrap();
+    assert!(wait.is_none());
+    receiver
+}
+
+fn settle_visible_syntax(core: &mut TestCore, receiver: &std::sync::mpsc::Receiver<()>) {
+    for _ in 0..16 {
+        let status = core.service_background_work();
+        if status.more_ready { continue; }
+        if !core.syntax.code.service.has_pending_work() { return; }
+        receiver.recv_timeout(std::time::Duration::from_secs(5)).expect("worker wakes the owner");
+    }
+    panic!("visible highlighting should settle without scrolling");
+}
+
+#[test]
+fn collapsed_diff_highlights_distant_visible_blocks_after_paint_timeout() {
+    use crate::document::syntax::service::MAX_REGION_BYTES;
+    let _registry = crate::document::syntax::treesitter::package_registry_test_guard();
+    let line = format!("// {}\n", "x".repeat(28));
+    let gap = line.repeat(MAX_REGION_BYTES / (2 * line.len()) + 1);
+    let source = |name: &str| format!("let a = {name};\n{gap}let b = {name};\n{gap}let c = {name};\n");
+    let old = source("old");
+    let new = source("new");
+    let (mut base, left) = core(&old);
+    let (mut live, right) = core(&new);
+    let size = || CoreEvent::Resize { width: 1000., height: 800. };
+    base.handle(left, size()).unwrap();
+    live.handle(right, size()).unwrap();
+    let mut session = DiffSession::new(base.document(), live.document(), true);
+    session.set_collapsed(true);
+    session.sync(&mut base, left, &mut live, right).unwrap();
+    for (core, view) in [(&mut base, left), (&mut live, right)] {
+        let layout = core.layout(view).unwrap();
+        let rows = &layout.snapshot().unwrap().rows;
+        assert!(rows.iter().any(|row| row.text_range.contains(&old.rfind("let").unwrap())
+            && row.y < layout.viewport_top() + layout.height()), "shown lines: {:?}", shown_lines(core, view));
+        let receiver = start_diff_syntax_after_timeout(core, view);
+        settle_visible_syntax(core, &receiver);
+    }
+    base.handle(left, size()).unwrap();
+    live.handle(right, size()).unwrap();
+    session.sync(&mut base, left, &mut live, right).unwrap();
+    for (core, view, text) in [(&base, left, old), (&live, right, new)] {
+        let colors = foregrounds(core, view);
+        for (offset, _) in text.match_indices("let") {
+            assert!(colors[offset].is_some(), "missing keyword at {offset}");
+        }
+    }
+}
+
+#[test]
+fn unfolding_diff_highlights_newly_visible_lines_without_scrolling() {
+    let _registry = crate::document::syntax::treesitter::package_registry_test_guard();
+    // Keep the first two folds on screen even when open. The long tail
+    // prevents idle whole-file highlighting from satisfying the test.
+    let tail = "let tail = 123;\n";
+    let count = super::super::prelayout::FULL_PRELAYOUT_SOURCE_BYTES / tail.len() + 1;
+    // Ten equal lines leave four hidden after three context lines on each side.
+    let source = |value: &str| lines(23, |i| {
+        let rhs = if i % 11 == 0 { value } else { "same" };
+        Some(format!("let x{i} = {rhs};"))
+    }) + &tail.repeat(count);
+    let old = source("old");
+    let (mut base, left) = core(&old);
+    let (mut live, right) = core(&source("new"));
+    let size = || CoreEvent::Resize { width: 1000., height: 1000. };
+    base.handle(left, size()).unwrap();
+    live.handle(right, size()).unwrap();
+    let mut session = DiffSession::new(base.document(), live.document(), true);
+    session.set_context_lines(3);
+    session.set_collapsed(true);
+    session.sync(&mut base, left, &mut live, right).unwrap();
+    let left_wake = start_diff_syntax_after_timeout(&mut base, left);
+    let right_wake = start_diff_syntax_after_timeout(&mut live, right);
+    for (core, receiver) in [(&mut base, &left_wake), (&mut live, &right_wake)] {
+        settle_visible_syntax(core, receiver);
+        core.take_background_dependency_wake();
+    }
+    for (single, line) in [(true, 5), (false, 16)] {
+        let offset = old.find(&format!("let x{line} ")).unwrap();
+        for (core, view) in [(&base, left), (&live, right)] {
+            assert!(core.layout(view).unwrap().elided().run_at(line).is_some());
+            assert!(!core.syntax.code.service.runs(core.syntax_input().identity()).iter()
+                .any(|run| run.range.contains(&offset)), "folded line {line} was already colored");
+        }
+        if single {
+            assert!(session.open_collapsed_beside(Side::New, 3));
+        } else {
+            session.set_collapsed(false);
+        }
+        session.sync(&mut base, left, &mut live, right).unwrap();
+        for (core, view, receiver) in [(&mut base, left, &left_wake), (&mut live, right, &right_wake)] {
+            // As on return from the native sync call, only the layout
+            // dependency change and worker completions drive the owner.
+            core.take_background_dependency_wake().expect("unfold wakes the owner").signal();
+            settle_visible_syntax(core, receiver);
+            let runs = core.syntax.code.service.runs(core.syntax_input().identity());
+            core.handle(view, size()).unwrap();
+            let layout = core.layout(view).unwrap();
+            let colors = foregrounds(core, view);
+            let mut revealed = false;
+            for row in layout.snapshot().unwrap().rows.iter() {
+                if row.y < layout.viewport_top() || row.y >= layout.viewport_top() + layout.height() { continue; }
+                let start = row.text_range.start;
+                revealed |= start == offset;
+                assert!(runs.iter().any(|run| run.range.start == start), "missing syntax at {start}");
+                assert!(colors[start].is_some(), "missing paint at {start}");
+            }
+            assert!(revealed, "line {line} is on screen");
+            core.take_background_dependency_wake();
+        }
+    }
+}
+
 fn collapse_lines(line: usize) -> Option<String> {
     Some(if line == 10 || line == 30 { format!("changed {line}") } else { format!("line {line}") })
 }
