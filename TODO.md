@@ -6,9 +6,10 @@ Windows x64, `1f0a829a`, December 16, 2026. This investigation covers
 ordinary files, Git diffs and Markdown Preview. The macOS measurements
 below are historical and come from a different machine.
 
-### What to change first
+### Priorities from the original measurements
 
-1. **Start the first file and Git work while WinUI builds the window.**
+1. **Start the first file and Git work while WinUI builds the window.** Done
+   in [launch preparation](src/win/Shell/LaunchPreparation.cs).
    Window setup spends 263 ms extending the title bar. Moving that call
    earlier showed no consistent gain. Use the time for independent work.
    Keep the window, dialogs, live views and publication on the UI thread.
@@ -23,7 +24,40 @@ below are historical and come from a different machine.
    toolbar refreshes. For large documents, start projection sooner.
    Core creation took 582 ms for 50,000 mixed lines.
 
-### Windows measurements
+### Follow-up on overlapping document preparation
+
+Compared with `cea650db` in five randomized pairs per case, using the same
+Release core, warm caches, isolated profiles and draw endpoints described
+below. Before and after are medians in ms from process start. Savings are
+the median of the five paired differences. The new build won all 25 pairs,
+with substantial variation on smaller files.
+
+| First useful draw | Before | After | Saved | Savings in run order |
+|---|---:|---:|---:|---|
+| C++, 5,000 lines | 834 | 805 | 36 | 42, 48, 36, 3, 7 |
+| Distant C++ changes, both panes | 1,519 | 1,295 | 224 | 160, 224, 434, 135, 245 |
+| Folder, 256 changes, syntax off, both panes | 1,466 | 1,252 | 245 | 330, 213, 215, 245, 261 |
+| Preview, 5,000 mixed lines | 879 | 724 | 125 | 7, 249, 155, 117, 125 |
+| Preview, 50,000 mixed lines | 1,493 | 993 | 446 | 446, 528, 405, 562, 380 |
+
+The interval from entering `OpenPath` to configuring the new document
+fell from 21 to 3 ms for C++ and from 68 to 3 and 623 to 213 ms for the
+two Preview cases. Both kept one geometry export and one draw. Median
+peak working set for large Preview rose from 277 to 282 MiB. Recovery
+discovery still runs at handoff so a newly created slot can prompt.
+Blocking opens wait for the completion pipe. Later arguments stay lazy.
+
+File diff listing started at 77 ms instead of 1,037 ms. The prepared base
+was ready at 315 ms. Keeping the launch guard through live pane attachment
+prevented focus from starting another lookup. All five launches used one
+listing and one base read, with all 12 visible rows colored on each side
+of the installed comparison. Median editor draws through that pair fell
+from seven to five. The initial live draw alone barely changed. Folder
+launches overlap the scoped listing and still open the selected file
+through the usual comparison path. Local reports are under
+`target/windows-validation/overlap-cea650db/final/` until build cleanup.
+
+### Original Windows measurements
 
 Five randomized rounds of 31 cases, each in a fresh process with an
 isolated profile and warm caches. Times are medians in milliseconds.

@@ -56,6 +56,7 @@ internal sealed partial class EditorWindow
                 StyleAndSettingsTests.StartupFontChecks();
                 return Task.CompletedTask;
             }),
+            new("StartupFiles", () => TestStartupFiles(preferences)),
             new("InputRouting", () => InputRoutingTests.Run(initial)),
             new("Zoom", () => InputRoutingTests.RunZoom(initial)),
             new("ZoomPersistence", () => ZoomPersistenceTests.Run(profile)),

@@ -46,14 +46,12 @@ internal sealed partial class EditorWindow : Window
 #endif
     internal nint Hwnd => WinRT.Interop.WindowNative.GetWindowHandle(this);
 
-    public EditorWindow(Preferences preferences, CoreDocument? document = null, DocumentWindowPlacement? placement = null, bool openLaunchFiles = false, bool diffWindow = false, uint? display = null)
+    public EditorWindow(Preferences preferences, CoreDocument? document = null, DocumentWindowPlacement? placement = null, LaunchPreparation? launch = null, bool diffWindow = false, uint? display = null)
     {
         using var startup = Diagnostics.StartupPerformance.Measure("window.initialize");
         this.preferences = preferences;
-        var launch = openLaunchFiles ? ParseArguments(App.Instance.LaunchInvocation.Arguments) : null;
-        IsDiffWindow = diffWindow || launch?.Diff == true;
-        if (launch is { Error: null, Filenames.Length: > 0 } && preferences.Error == null)
-            PrepareLaunchSyntax(launch, App.Instance.LaunchInvocation.Directory, preferences);
+        launchPreparation = launch;
+        IsDiffWindow = diffWindow || launch?.Arguments.Diff == true;
         paneGrid.Configure(preferences);
         paneGrid.DragClosedPanes = ForgetDragClosedPanes;
         titleBar.Resources = new ResourceDictionary { Source = new Uri("ms-appx:///Shell/MenuToggleResources.xaml") };
@@ -106,6 +104,7 @@ internal sealed partial class EditorWindow : Window
         AppWindow.Closing += (_, e) => { if (!closing) { e.Cancel = true; Safe(RequestClose); } };
         Closed += (_, _) => {
             closed = true; preferences.Changed -= ApplyPreferences; preferences.RecentChanged -= RefreshRecentMenu; preferences.ThemesChanged -= RefreshThemeMenu;
+            ReleaseLaunchPreparation();
             folderRequest?.Cancel();
             if (diffEnabled) EndDiff();
             ReleaseMenuAccessKeys();
@@ -119,7 +118,7 @@ internal sealed partial class EditorWindow : Window
         using (Diagnostics.StartupPerformance.Measure("window.menus")) BuildMenus();
         ConfigureMenuAccessKeys();
         ApplyPreferences();
-        if (openLaunchFiles && HasLaunchFiles())
+        if (launch != null && HasLaunchFiles(launch.Arguments))
         {
             // The real document can be opened as soon as the shell is arranged.
             // Do not create and shape an empty editor merely to trigger startup.
@@ -394,7 +393,8 @@ internal sealed partial class EditorWindow : Window
     }
     internal async Task OpenPath(string path, bool split = false, bool force = false, ulong? splitLines = null,
         bool vertical = false, EditorPane? targetPane = null, bool newWindow = false, string? linkFragment = null, bool reuseOpenDocument = false, bool splitBefore = true,
-        bool compareHere = false, long? diffGenerationAtOpen = null, CancellationToken cancellation = default, DiffFileSet? selectedDiff = null)
+        bool compareHere = false, long? diffGenerationAtOpen = null, CancellationToken cancellation = default, DiffFileSet? selectedDiff = null,
+        LaunchPreparation? launch = null)
     {
         using var startup = Diagnostics.StartupPerformance.Measure("document.open");
         var old = targetPane ?? ActivePane;
@@ -463,19 +463,24 @@ internal sealed partial class EditorWindow : Window
         if (await ShowExisting()) return;
         RequireReplacementAllowed();
         byte[] bytes;
-        bool existsOnDisk = pickedFile || File.Exists(path);
-        using (Diagnostics.StartupPerformance.Measure("document.read")) bytes = newWindow && existing.Pane != null ? []
-            : existsOnDisk ? await File.ReadAllBytesAsync(path) : [];
+        using var preparedFile = launch != null && existing.Pane == null && !pickedFile
+            ? await launch.FileFor(path, cancellation) : null;
+        bool existsOnDisk = preparedFile != null || pickedFile || File.Exists(path);
+        using (Diagnostics.StartupPerformance.Measure("document.read")) bytes = preparedFile?.Bytes
+            ?? (newWindow && existing.Pane != null ? [] : existsOnDisk ? await File.ReadAllBytesAsync(path, cancellation) : []);
         ValidateTarget();
         existing = FindExisting();
         if (await ShowExisting()) return;
         RecoverySnapshot? recovered = null; bool readOnly = false;
         RecoveryCandidate[] retireCandidates = [];
+        var preparedCore = preparedFile;
         if (existing.Pane == null)
         {
             var candidates = DocumentRecovery.Candidates(path, preferences.DirectoryPath);
             if (candidates.Length > 0)
             {
+                preparedFile?.Dispose();
+                preparedCore = null;
                 var recoveryCandidate = candidates.FirstOrDefault(c => c.Snapshot != null);
                 bool canDelete = candidates.All(c => c.CanDelete);
                 var labels = new List<string> { "Open Read-Only" };
@@ -503,9 +508,9 @@ internal sealed partial class EditorWindow : Window
         }
         byte[] source = recovered?.source ?? bytes;
         var existingDocument = existing.Pane?.Document;
-        var opening = existingDocument == null
-            ? Task.Run(() => new CoreDocument(source, path, recovered?.Format, recovered?.encoding ?? 0, recovered?.fileFormat ?? 0), cancellation)
-            : null;
+        var opening = existingDocument != null ? null
+            : preparedCore != null ? Task.FromResult(preparedCore.Take())
+            : Task.Run(() => new CoreDocument(source, path, recovered?.Format, recovered?.encoding ?? 0, recovered?.fileFormat ?? 0), cancellation);
         async Task<PreparedDiff> PrepareComparison()
         {
             var selection = selectedDiff ?? await ListDiffFiles(path, diffBase,
@@ -551,7 +556,10 @@ internal sealed partial class EditorWindow : Window
                 doc = existing.Pane.Document;
                 recovered = null; readOnly = false; retireCandidates = [];
             }
-            else doc = ConfigureNewDocument(doc, source, path, missingOnDisk: !existsOnDisk);
+            else {
+                doc = ConfigureNewDocument(doc, source, path, missingOnDisk: !existsOnDisk);
+                if (preparedCore != null) launch!.Adopted(doc, preparedCore);
+            }
         }
         try { ValidateTarget(); RequireReplacementAllowed(); if (split) RequireSplitRoom(splitSource, vertical); }
         catch { if (existing.Pane == null) { savedSources.Remove(doc); doc.Dispose(); } throw; }

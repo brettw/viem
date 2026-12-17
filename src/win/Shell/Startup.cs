@@ -12,6 +12,12 @@ namespace Viem.Windows.Shell;
 internal sealed partial class EditorWindow
 {
     private bool startupHandled;
+    private LaunchPreparation? launchPreparation;
+    private void ReleaseLaunchPreparation()
+    {
+        launchPreparation?.Dispose();
+        launchPreparation = null;
+    }
     // The normal open remains authoritative for detection and diagnostics.
     // Copy preferences on the UI thread before handing the hint to the worker.
     private static unsafe void PrepareLaunchSyntax(LaunchArguments launch, string directory, Preferences preferences)
@@ -40,12 +46,11 @@ internal sealed partial class EditorWindow
         });
     }
 
-    private static bool HasLaunchFiles()
+    private static bool HasLaunchFiles(LaunchArguments arguments)
     {
 #if DEBUG
         if (Diagnostics.FrontendSmokeTests.ReportPath != null) return false;
 #endif
-        var arguments = ParseArguments(App.Instance.LaunchInvocation.Arguments);
         return arguments.Error == null && !arguments.Diff && arguments.Filenames.Length > 0;
     }
     private void BeginFileLaunch()
@@ -58,7 +63,7 @@ internal sealed partial class EditorWindow
     {
         try
         {
-            await OpenInvocation(App.Instance.LaunchInvocation);
+            await OpenInvocation(App.Instance.LaunchInvocation, launchPreparation);
             if (Panes.Count == 0 && !closed) AddPane(NewDocument());
             if (preferences.Error != null) ActivePane?.SetMessage(preferences.Error);
         }
@@ -68,6 +73,7 @@ internal sealed partial class EditorWindow
             if (Panes.Count == 0) AddPane(NewDocument());
             ActivePane?.Report(error);
         }
+        finally { ReleaseLaunchPreparation(); }
     }
     partial void OnPaneReady(EditorPane pane)
     {
@@ -123,16 +129,16 @@ internal sealed partial class EditorWindow
         Activate();
         _ = SetForegroundWindow(Hwnd);
     }
-    private async Task OpenInvocation(OpenInvocation request)
+    private async Task OpenInvocation(OpenInvocation request, LaunchPreparation? launch = null)
     {
-        if (request.CompletionPipe == null) { await OpenArguments(request); return; }
+        if (request.CompletionPipe == null) { await OpenArguments(request, launch); return; }
         BlockingEditSessions.Completion? completion = await BlockingEditSessions.Connect(request.CompletionPipe);
         try
         {
             if (request.Arguments.Length != 1) throw new InvalidDataException("Blocking editing requires one file.");
             string path = ResolvePath(request.Arguments[0], request.Directory);
             if (Directory.Exists(path)) throw new IOException("Blocking editing requires a file, not a directory.");
-            await OpenArguments(request);
+            await OpenArguments(request, launch);
             var document = App.Instance.Windows.SelectMany(w => w.Panes).Select(p => p.Document)
                 .FirstOrDefault(d => d.FilePath is string file && FileIdentity.Same(file, path));
             if (document == null) throw new IOException("The requested file was not opened.");
@@ -146,9 +152,12 @@ internal sealed partial class EditorWindow
         finally { completion?.Dispose(); }
     }
 
-    private async Task OpenArguments(OpenInvocation request)
+    private static LaunchArguments ParseInvocation(OpenInvocation request) =>
+        ParseArguments(request.CompletionPipe == null ? request.Arguments : ["--", .. request.Arguments]);
+
+    private async Task OpenArguments(OpenInvocation request, LaunchPreparation? launch = null)
     {
-        var args = ParseArguments(request.CompletionPipe == null ? request.Arguments : ["--", .. request.Arguments]);
+        var args = launch?.Arguments ?? ParseInvocation(request);
         if (args.Error != null) throw new InvalidOperationException(args.Error);
         if (request.Arguments.Length == 0) return;
         string[] resolved = args.Filenames.Select(p => ResolvePath(p, request.Directory)).ToArray();
@@ -158,14 +167,15 @@ internal sealed partial class EditorWindow
             var errors = new List<string>();
             foreach (string path in resolved.Length == 0 ? new[] { request.Directory } : resolved) {
                 try {
-                    if (Directory.Exists(path)) await DiffFolder(path);
+                    if (Directory.Exists(path)) await DiffFolder(path, launch);
                     else {
-                        await OpenLaunchDiffFile(path, line, request.Directory);
+                        await OpenLaunchDiffFile(path, line, request.Directory, launch);
                         line = null;
                     }
                 } catch (Exception error) when (error is IOException or UnauthorizedAccessException) {
                     errors.Add($"{path}: {error.Message}");
                 }
+                launch = null;
             }
             if (errors.Count != 0) throw new IOException(string.Join(Environment.NewLine, errors));
             return;
@@ -195,7 +205,8 @@ internal sealed partial class EditorWindow
         foreach (string path in paths.Take(split))
         {
             if (first != null && ActivePane != null) paneGrid.Action(ActivePane, 5, args.VerticalSplits ? 1u : 0u, flags: 2);
-            await OpenPath(path, first != null, vertical: args.VerticalSplits, splitBefore: false);
+            await OpenPath(path, first != null, vertical: args.VerticalSplits, splitBefore: false, launch: launch);
+            launch = null;
             paneGrid.Equalize();
             if (closed) return;
             first ??= App.Instance.Windows.SelectMany(w => w.Panes).FirstOrDefault(p => p.Document.FilePath is string file && FileIdentity.Same(file, path));
@@ -223,7 +234,7 @@ internal sealed partial class EditorWindow
     }
     private static bool IsPristine(CoreDocument document) => document.FilePath == null && document.State.source_byte_count == 0 && !document.IsDirty
         && (document.State.flags & (VIEM_DOCUMENT_STATE_CAN_UNDO | VIEM_DOCUMENT_STATE_CAN_REDO)) == 0;
-    private sealed record LaunchArguments(string[] Filenames, int? SplitCount, ulong? InitialLine, bool VerticalSplits, bool Diff, string? Error);
+    internal sealed record LaunchArguments(string[] Filenames, int? SplitCount, ulong? InitialLine, bool VerticalSplits, bool Diff, string? Error);
     private static unsafe LaunchArguments ParseArguments(string[] args)
     {
         using var timing = Diagnostics.StartupPerformance.Measure("arguments.parse");

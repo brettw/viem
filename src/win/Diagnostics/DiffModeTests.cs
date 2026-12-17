@@ -583,9 +583,29 @@ internal sealed partial class EditorWindow
             await File.WriteAllTextAsync(a, "index a"); await Git("add", "sub/a");
             await File.WriteAllTextAsync(a, "live a"); File.Delete(b);
             await File.WriteAllTextAsync(Path.Combine(directory, "outside"), "modified");
+            var request = new OpenInvocation(["--diff", "sub/a"], directory);
+            using (var launch = new LaunchPreparation(request, preferences)) {
+                var live = (await launch.FileForTesting!)!.PendingForTesting!;
+                var basis = (await launch.GitForTesting!)!.Base!.PendingForTesting!;
+                await using var launched = await TestEditor.Open(preferences, "", VIEM_FORMAT_PLAIN_TEXT, placement);
+                var opening = launched.Window.OpenArguments(request, launch);
+                // A CLI window can receive focus as the live canvas attaches.
+                launched.Window.FocusPane(launched.Pane);
+                await opening;
+                Check(launched.Pane.Document == live && launched.Window.diffLeft?.Document == basis
+                    && launched.Window.diffGeneration == 1 && launched.Window.diffFiles.Length == 1 && launched.Window.comparison != null
+                    && live.FormattedText() == "live a" && basis.FormattedText() == "index a",
+                    "Focusing a launching diff adopts both prepared cores with one request limited to the first path");
+            }
             await using var empty = await TestEditor.Open(preferences, "", VIEM_FORMAT_PLAIN_TEXT, placement);
             var folder = empty.Window;
-            await folder.OpenArgumentsForTesting(new(["--diff"], scoped));
+            var folderRequest = new OpenInvocation(["--diff"], scoped);
+            using (var launch = new LaunchPreparation(folderRequest, preferences)) {
+                var listing = await launch.GitForTesting!;
+                await folder.OpenArguments(folderRequest, launch);
+                Check(listing != null && folder.diffFiles == listing.Files,
+                    "A diff with no operands reuses the startup listing scoped to the caller's directory");
+            }
             Check(folder.diffFiles.Length == 2 && SamePath(folder.ActivePane!.Document.FilePath!, a)
                 && folder.diffLeft?.Document.FormattedText() == "index a", "Folder diff reuses a pristine window, scopes the file list, and reads the Git index");
             var (currentFile, _) = await OpenScopeMenu(folder);

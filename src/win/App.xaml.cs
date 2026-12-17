@@ -37,7 +37,10 @@ public partial class App : Application
             broker.Dispose(); Exit(); return;
         }
         EditorWindow window;
-        using (Diagnostics.StartupPerformance.Measure("window.construct")) window = new EditorWindow(Preferences, openLaunchFiles: true);
+        var launch = new EditorWindow.LaunchPreparation(LaunchInvocation, Preferences);
+        try {
+            using (Diagnostics.StartupPerformance.Measure("window.construct")) window = new EditorWindow(Preferences, launch: launch);
+        } catch { launch.Dispose(); throw; }
         Diagnostics.StartupPerformance.Mark("window.constructed");
         Windows.Add(window);
         window.Closed += (_, _) => Windows.Remove(window);
