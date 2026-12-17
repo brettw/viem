@@ -1,4 +1,473 @@
-# Speed up diff opening
+# Speed up editor startup
+
+## Windows startup investigation
+
+Windows x64, `1f0a829a`, December 16, 2026. This investigation covers
+ordinary files, Git diffs and Markdown Preview. The macOS measurements
+below are historical and come from a different machine.
+
+### What to change first
+
+1. **Start the first file and Git work while WinUI builds the window.**
+   Window setup spends 263 ms extending the title bar. Moving that call
+   earlier showed no consistent gain. Use the time for independent work.
+   Keep the window, dialogs, live views and publication on the UI thread.
+   Give workers immutable inputs and discard stale results.
+2. **Install the diff before presenting either pane.** Remove the blank
+   editor, keep the split in place and avoid waiting for syntax on temporary
+   viewports. Measure success when both panes actually show the comparison.
+3. **Finish setup before refreshing an ordinary view.** Apply the final
+   wrapping and gutter policy earlier. Give visible Code analysis more time
+   to run concurrently with native setup.
+4. **Keep Preview's single layout export and draw.** Coalesce the six
+   toolbar refreshes. For large documents, start projection sooner.
+   Core creation took 582 ms for 50,000 mixed lines.
+
+### Windows measurements
+
+Five randomized rounds of 31 cases, each in a fresh process with an
+isolated profile and warm caches. Times are medians in milliseconds.
+The range is the fastest to slowest of the five launches. These are
+elapsed times through the Win2D draw callback, before physical display
+presentation. Overlapping and nested phases cannot be added, and none of
+the timings is a prediction of savings.
+
+| Command-line open | First target draw | Both diff panes ready | Range to useful draw |
+|---|---:|---:|---:|
+| C++, 5,000 lines | 803 | — | 765–839 |
+| Same bytes as Text | 691 | — | 660–800 |
+| Two distant C++ changes, collapsed | 904 | 1,389 | 1,338–1,414 |
+| Markdown Preview, 5,000 mixed lines | 765 | — | 725–804 |
+| Markdown Preview, 50,000 mixed lines | 1,389 | — | 1,253–1,459 |
+
+The built-in trace stops its launch clock at the first draw whose path
+matches the request. For a file diff, that is a normal-looking Code pane
+without the comparison. Across 30 highlighted launches it preceded the
+first usable pair by **468 ms** (range 414–519). The comparison endpoint
+below requires both base and live draw callbacks after sync, presentation
+refresh and base reveal. The first of the two callbacks alone is insufficient.
+
+The counts below distinguish a call to `EditorPane.Refresh`, a miss in the
+view's exported geometry cache, a WinUI layout pass, a Win2D command-list
+build and an editor draw. A fresh export can reuse core layout. Multiple
+refreshes can produce one draw. Through first draw, the ordinary cases
+had no canvas size changes.
+
+### Common costs before opening
+
+Across all 155 launches, median time from process creation to the trace
+origin near `Main` was 24 ms. `App.OnLaunched` ran 44 ms after that origin.
+The first window's base constructor and field initializers took 26 ms.
+The interval from setting `Content` to `window.chromeReady` took **266 ms**.
+Window placement itself took 5.5 ms, status style resolution 13.8 ms,
+menu construction 6.6 ms and `Activate` 29 ms.
+
+**Title bar.** In 21 additional launches with closer timing around
+[window setup](src/win/Shell/EditorWindow.cs), the interval took 264 ms.
+The single assignment `ExtendsContentIntoTitleBar = true` took **263 ms**
+of elapsed time and about 47 ms of UI thread CPU time (coarse
+`GetThreadTimes` samples). `SetTitleBar(titleDrag)` took 0.07 ms.
+The difference warrants a system trace of thread waits, loaded modules
+and work on other threads. The timings alone cannot identify the wait.
+Keep all XAML work on the UI thread. This is a substantial opportunity
+to overlap independent document work even if the call itself must stay.
+
+I tested two changes in an isolated diagnostic build. Each of five rounds
+randomized the three cases and, within each case, the order of three
+launches of the same executable. Early moved the assignment before
+`Content = root`. The control omitted extension, `SetTitleBar` and the
+dependent caption height setting. WinUI rejected setting the height alone
+in a preliminary run. Savings are medians of within-round differences
+from the current order. Negative values mean slower.
+
+| Time to useful draw | Current | Early | Early savings | Control | Control savings |
+|---|---:|---:|---:|---:|---:|
+| C++ | 762 | 766 | 7 | 639 | 123 |
+| Distant collapsed diff, both panes | 1,406 | 1,392 | −2 | 1,232 | 179 |
+| Mixed 5,000-line Preview | 776 | 837 | −81 | 652 | 124 |
+
+Early preserved canvas dimensions but won only 6 of 15 comparisons.
+The control won all 15 (median 124 ms, range 52–234), **with different
+chrome and a 29 DIP shorter canvas**. Font matching rose from 2.6 to
+140 ms as the UI reached the unfinished font workers earlier. Keep the
+current presentation. If pursuing a cheaper title bar path, compare with
+identical client bounds, drag regions, caption buttons, menu access,
+theme, scaling and maximize behavior on Windows 10 and 11. Measure the
+font join and first real input alongside the first draw.
+
+**Pane creation.** In the same runs, the first `EditorPane` constructor
+took 67 ms, including 20 ms before the constructor body and 38 ms in
+the final `ApplyTheme` step. Clipboard subscription took 1.5 ms and
+building the context menu took 0.2 ms. The 15 current-order launches in
+the title bar experiment split [status theme application](src/win/Editor/StatusPresentation.cs)
+further. The first `CanvasDevice.GetSharedDevice()` call took 28.5 ms,
+the font probe 5.2 ms and sizing the mode label 2.6 ms. Investigate
+whether Win2D device initialization can safely overlap launch, as Metal
+discovery did on macOS. Confirm device identity, thread ownership and
+device loss handling first. Keep control creation and attachment on the
+dispatcher. Caching mode widths alone has little potential here.
+
+The [pane stack](src/win/Shell/PaneStackPanel.cs) ran four measure and
+four arrange passes through first draw for ordinary C++ and mixed Preview
+(about 12 ms measuring and under 1 ms arranging). The highlighted distant
+diff ran ten of each through the pair (23 and 2 ms). These are totals in
+that panel's overrides, including children. Instrument the reason for each
+pass before removing the forced layout that supplies the first canvas size.
+
+[Program.Main](src/win/Program.cs) already overlaps preferences and both
+font indices with WinUI startup. System font discovery took 190 ms and
+resource matching 35 ms, ending about 228 ms after entry. All launches
+used three installed designs, loaded no bundled font files and left the
+font picker unloaded. The language menu is already lazy. A new profile
+without a config file installed the bundled themes and spent 52 ms joining
+preferences, versus under 1 ms for ordinary C++. First draw was 814 vs
+803 ms. Count this separately from a repeat launch.
+
+One avoidable repeated cost is [theme preparation](src/win/Shell/PreferencesThemes.cs).
+`StatusStyles` builds a temporary empty core to resolve chrome. Each new
+document runs `ApplyCodeStyles` and builds its own context, including a Code
+document that skips applying document defaults. The revision check comes
+after serialization. [CoreThemes.StyleDefaults](src/win/Core/CoreThemes.cs)
+parses the three serialized families and serializes them together again.
+Context construction ran three times (11 ms) for the C++ file and seven
+times (26 ms) for highlighted file diffs. Prepare immutable theme data
+once per theme revision, reuse the combined payload, and check the global
+Code revision before reuse. Preserve cross-family inheritance, startup
+overrides, implicit styles and fallback diagnostics. Distinguish the
+chrome core from an actual blank editor when counting documents.
+
+### Single file
+
+| Case | First draw | File core creation | Initial view add | Foreground syntax calls | Refreshes | Fresh geometry exports |
+|---|---:|---:|---:|---:|---:|---:|
+| Empty editor | 583 | — | 2.5 | 0.1 | 5 | 1 |
+| One-line C++ | 662 | 0.3 | 5.4 | 0.3 | 6 | 2 |
+| 5,000 lines as Text | 691 | 6.9 | 29.8 | 0.1 | 5 | 1 |
+| C++, syntax off | 687 | 7.9 | 27.5 | 0.4 | 6 | 2 |
+| C++, highlighted | 803 | 6.1 | 25.2 | 106.8 | 6 | 2 |
+| C++, highlighted with numbers | 783 | 5.9 | 24.7 | 93.5 | 7 | 2 |
+
+For the highlighted file, `OpenPath` began 457 ms after process start.
+The read including dispatcher resumption took 10 ms, recovery discovery
+2.7 ms, the durable slot claim 7.4 ms and remembering the path 6.8 ms.
+In the additional traces a synchronous continuation observed the read
+task complete after 0.3 ms across cases. Another 10 ms typically passed
+before the UI continuation ran, rising to 30 ms in the highlighted diff.
+Chain private work directly to the read where possible.
+Adding the pane took 86 ms including 12 ms in `paneGrid.UpdateLayout()`.
+The editor drew once in 3.1 ms. Every ordinary case drew once through
+the target frame. A refresh does not imply a new layout or a paint.
+
+- **Start visible analysis sooner.** [PrepareLaunchSyntax](src/win/Shell/Startup.cs)
+  already compiled C++ queries on a worker, starting 71 ms after entry
+  and finishing at 358 ms, before the first view add at 574 ms.
+  This hint does not parse the file. The foreground syntax figure sums
+  calls including polling and publication. The per-request grace period
+  remains 100 ms. Four of five first draws had a nondefault foreground
+  on all 18 nonempty rows. One had none and colored all 18 later.
+  Measure provider setup, parse, coverage and publication separately.
+  Try preparing a bounded initial range on the private document while the
+  pane is built. Revalidate the language, script effects, projection,
+  viewport and source before reuse. Keep the shared deadline and asynchronous
+  fallback. Shortening the wait alone risks more visibly unstyled frames.
+- **Batch presentation during attachment.** [EditorPane.Attach](src/win/Editor/EditorPane.cs)
+  subscribes to changes before taking startup effects. In
+  [CoreView.Send](src/win/Core/CoreView.cs), `publish: false` still calls
+  `Finish`, which notifies the view. Taking effects, VimEnter and GUIEnter
+  can each refresh. Padding refreshes again, then `Attach` explicitly
+  refreshes. `FollowCodeWordWrap` applies remembered wrapping and numbers
+  after a snapshot already exists. Keep each event and its effects, defer
+  redundant presentation notifications and flush once with current state.
+  Supply the effective initial wrap, scale, padding and number policy before
+  the first layout where known. Respect script overrides and split inheritance.
+  Recheck the gutter after final styles and DPI. Numbered launches had two
+  more fresh exports in the next 200 ms despite stable drawn geometry.
+- **Defer heading menu population.** [RefreshStyleMenus](src/win/Shell/Menus.cs)
+  asks for selected styles, a sheet and formatting choices even in Code.
+  It cost 18.5 ms through first draw and 38 ms across a highlighted file
+  diff. Populate at first relevant menu validation, preserving access keys,
+  accessibility and the revision captured for a tracked menu. Measure
+  the first menu open as well.
+
+### Git diff
+
+The [Mac runner's C++ fixture](scripts/measure-mac-diff-startup.py) uses
+167,322 bytes, 5,000 LF lines and one changed numeric literal per hunk.
+These are real `--diff` launches against a local Git index. Live and pair
+times both start at process creation. Alignment is on, with three lines
+of context when collapsed.
+
+| Changed lines | Context | C++ live | C++ pair | Syntax off live | Syntax off pair |
+|---|---|---:|---:|---:|---:|
+| 13 and 33 | Collapsed | 934 | 1,392 | 788 | 1,287 |
+| 13 and 33 | Expanded | 933 | 1,402 | 799 | 1,285 |
+| 13 and 4,973 | Collapsed | 904 | 1,389 | 880 | 1,373 |
+| 13 and 4,973 | Expanded | 922 | 1,373 | 845 | 1,341 |
+| 249 changes, 20 lines apart | Collapsed | 905 | 1,414 | 852 | 1,455 |
+| 249 changes, 20 lines apart | Expanded | 918 | 1,405 | 814 | 1,293 |
+
+Across the 30 highlighted file diffs, Git listing started **946 ms after
+launch**. Listing took 128 ms and loading the base 73 ms. Another 209 ms
+elapsed from the load finishing to comparison creation, including base
+setup and syntax. Creating the comparison took 4.9 ms, core sync 3.4 ms
+and the interval from sync return to both draws 23 ms. The first place
+to work is the scheduling around the comparison.
+
+1. **Remove the placeholder from the normal launch.**
+   [HasLaunchFiles](src/win/Shell/Startup.cs) excludes diffs. The initial
+   blank editor must reach `OnPaneReady` before `OpenLaunchDiffFile`
+   replaces it, waits for the live pane and calls `EnableDiff`.
+   This creates three views plus the separate status-style core. The
+   placeholder also consumes the first application options and enter
+   events. Test their order and target when opening directly into the
+   real Code view. Keep an empty fallback for errors and empty folders.
+2. **Overlap Git with window and live-document setup.** Start a cancellable
+   list for the first operand as soon as the primary invocation is known.
+   Use its selected base path for renames, then load bytes and construct
+   the private base on a worker. [Git load](src/core/diff/base/git.rs)
+   already runs object, attribute and line-ending config reads concurrently.
+   Keep the protected Git command options and limits. Validate scope, base,
+   file identity, unsaved buffers, generation and ownership before installing.
+   The existing `OpenPath` path for a selected comparison already overlaps
+   private live and base work. Reuse it where possible.
+3. **Keep the split stable.** [LoadDiff](src/win/Shell/DiffMode.cs) calls
+   `DetachDiff` on the first live assignment. That removes the splitter
+   just attached by the constructor. `AttachFirstBase` adds it back.
+   [Line numbers](src/win/Editor/LineNumbers.cs) start at zero width and
+   size during refresh. All 60 file diffs painted the live canvas at
+   roughly **709 → 1,405 → 676 → 676** device-independent pixels. Keep
+   the split through first install, reserve each gutter from its own
+   physical line count and both ordinary and diff underlays, then verify
+   actual widths. Keep the existing small style exports.
+4. **Defer initial presentation on both sides.** Every file diff made
+   five pre-install editor draws and rebuilt the drawing cache each time.
+   One was blank, three were live and one was the transparent base.
+   Two more builds drew the pair. Across highlighted runs there were five
+   size-change callbacks, 27–29 refreshes, 14–16 fresh exports and 24
+   median refreshes before comparison creation. The five early draw bodies
+   cost only 6.1 ms total. Avoid the work that feeds them, including
+   speculative layout for discarded widths. A transparent window still
+   runs layout, highlighting and draw callbacks.
+5. **Wait only on final viewports.** Before comparison creation the live
+   and base syntax calls cost 107 and 95 ms respectively. Afterward they
+   totaled 0.4 ms at the median. [Core sync](src/core/coordinator/diff.rs)
+   already makes the base follow the live language, omits folded gaps
+   from demand and starts both final requests under a shared deadline.
+   Use [the Mac presentation deferral](src/mac/Editor/Sources/EVCoreDiffMode.swift)
+   as the model. Let WinUI activate and create resources, separate view
+   readiness from presentation, sync and mirror once, then refresh both.
+   Preserve the 1.5 s slow-base escape and immediate dialog/error reveal.
+   The launch constructor checks `diffWindow` for the hold even though
+   a CLI launch sets `IsDiffWindow` from the arguments. Cover both entry
+   paths and do not block the dispatcher waiting for a canvas to attach.
+
+All 60 pairs matched the expected hunk count, alignment and collapse
+flags, Code format, first hard line and vertical origin. In the first
+installed pair, every nonempty visible row had a nondefault foreground
+in both panes with syntax enabled and none did with it disabled.
+This checks color presence only. Preserve that coverage when removing
+the early waits, since they also give the workers time.
+
+**Why disabling syntax saves less than expected.** Two effects show up
+in the 30 syntax-off file diffs.
+
+- Before comparison creation, live syntax calls fell to 0.4 ms while
+  base calls still took **111 ms**. `PrepareDiff` creates Code from the
+  original path independently of the live startup script, then clears
+  the base file path. In 25 of 30 runs the transparent base drew color
+  on all 16 rows before sync. Only the first sync calls `follow_code_language`.
+  Defer base demand until it inherits the live choice, including explicit
+  None. Check with an override to a different language as well.
+- Refreshes rose to 45 (40–68) and fresh exports to 33 (27–57) through
+  the pair. Another 21 core resizes, 21 fresh exports and one command-list
+  rebuild followed within 200 ms at the median, versus zero of each with
+  syntax enabled.
+  With 249 collapsed changes the syntax-off pair was even slower.
+
+In three additional distant syntax-off diffs, the median number of
+[background change notifications](src/win/Core/BackgroundWork.cs) reaching
+the pane was 20 live and 21 base over the full trace, versus two and zero
+with highlighting. The notification goes through `DocumentChanged` and
+`View.Refresh`. An unavailable layout can trigger a same-size resize
+and a fresh export. This is a separate source of work from XAML resizing.
+
+Check [complete highlighting](src/core/coordinator/syntax.rs) first.
+[The wait](src/core/document/syntax/service.rs) skips a missing language,
+but polling still requests coverage. After 250 ms, files up to 256 KiB
+qualify for line-aligned chunks of about 8 KiB each. The fixture spans
+about 21 chunks. Single-file syntax-off controls at 40,960, 167,322 and
+334,644 bytes produced four, twelve and one notifications respectively
+in the shorter trace. This is a hypothesis about the producer. Trace
+the requested ranges, completion reasons and visible deltas to confirm.
+Test treating None as covered after clearing old styles once. Avoid
+republishing unchanged geometry while preserving required notifications
+to every view, invalidation on language changes and background wakeups.
+
+The 256-file folder control (distant changes plus 255 changed text files,
+collapsed, syntax off) took 1,261 ms. Listing started at 670 ms and took
+233 ms. The toolbar update calls totaled 6 ms. This route lists first,
+then uses `selectedDiff` and `SwitchDiffFile`. It had no early draw of
+the target file, but still drew the blank and base before installation.
+Keep folder and file benchmarks separate.
+
+### Markdown Preview
+
+| Input | Bytes | First draw | File core creation | Initial view add | Foreground syntax calls |
+|---|---:|---:|---:|---:|---:|
+| Mixed, 100 lines | 1,820 | 728 | 1.7 | 30.4 | 0.1 |
+| Markdown demo, 419 lines | 15,863 | 788 | 10.8 | 22.6 | 0.2 |
+| AGENTS.md, 962 lines | 61,789 | 754 | 15.6 | 23.8 | 0.1 |
+| Mixed, 5,000 lines | 92,780 | 765 | 48.6 | 31.6 | 0.1 |
+| Tables, 5,000 lines | 60,000 | 744 | 40.2 | 23.7 | 0.1 |
+| C++ fences, 5,000 lines | 33,322 | 701 | 18.3 | 26.6 | 7.7 |
+| Prose, 5,000 lines | 217,500 | 757 | 67.4 | 14.9 | 0.1 |
+| Mixed, 25,000 lines | 467,780 | 1,036 | 287.0 | 31.3 | 0.1 |
+| Mixed, 50,000 lines | 937,780 | 1,389 | 582.4 | 32.9 | 0.1 |
+
+Across all 45 toolbar-visible launches there was one view add, one
+fresh geometry export, no canvas size change through first draw, one
+command-list build and one draw. Every launch had five presentation
+refreshes and six toolbar refreshes. No link or image popup was built.
+Windows already reserves toolbar space, creates those panels on demand
+and includes the shared Markdown parser improvements from `7af500fc`.
+
+- **Small and medium files.** On mixed 5,000 lines the toolbar took
+  13.3 ms to create and 20.7 ms to refresh, including 17.1 ms on the first
+  refresh. Each editor refresh calls `UpdateTitle`, which synchronizes
+  [the formatting toolbar](src/win/Shell/FormattingToolbarChrome.cs).
+  Coalesce unchanged formatting queries and control updates, including
+  the extra `PaneReady` pass. Invalidate on selection, style, mode,
+  permission and view changes. Keep the final height reserved. Hiding
+  the toolbar took 755 ms versus 765 ms visible, with a taller viewport
+  and overlapping ranges. It also moved style work into the menu.
+  Removing the toolbar would not recover the sum of its timings.
+- **Large files.** Core creation grew by 534 ms from 5,000 to 50,000
+  mixed lines while the first view add stayed near 32 ms. Start the
+  existing private creation earlier. Then measure decode, parse,
+  projection and indexing separately before attempting incremental
+  first display. [Whole-input parsing](docs/performance.md#open-work)
+  still limits opening. A prefix alone cannot decide reference links,
+  open containers or document-level syntax. Keep exact bytes, source
+  mappings, anchors and edits valid from the first interactive frame.
+- **Preview off is a different path.** The same 5,000-line Markdown file
+  opened as source took 1,008 ms with 222 ms across foreground syntax
+  calls. It still paid 53 ms for initial file core creation. Investigate
+  the requested display's initial projection and repeated syntax requests
+  separately. Preserve the buffer's Markdown identity and per-view toggle.
+
+### How to overlap opening safely
+
+- [App.OnLaunched](src/win/App.xaml.cs) knows the invocation and whether
+  this is the primary process before constructing `EditorWindow`. Parse once
+  there and pass the same result through launch. Today the constructor,
+  `HasLaunchFiles` and `OpenArguments` parse it independently. The point of
+  doing this early is to schedule the work. Parsing itself is cheap.
+- For an unambiguous existing first file, start the read and recovery
+  discovery together. [OpenPath](src/win/Shell/EditorWindow.cs) already
+  constructs a private core on a worker. Start that stage when the bytes
+  and recovery decision allow it, without waiting for XAML `Loaded`.
+  Keep one open path that can consume prepared work or do the normal read.
+  Check the file identity and disk version again, then reuse the existing
+  checks for aliases, another window winning the open, generation, closure
+  and cancellation. Dispose unused cores. A changed recovery choice must
+  supersede prepared disk bytes. Never claim a second swap slot.
+- Keep forwarding, blocking opens, directory pickers, missing files,
+  split sizing, initial line jumps and startup script ordering intact.
+  Do not read the rest of the ordinary argument list speculatively.
+  [DocumentRecovery](src/win/Shell/DocumentRecovery.cs) checks up to 200
+  Viem slots and a foreign swap. Its exclusive claim flushes a file.
+  [Preferences.Remember](src/win/Shell/Preferences.cs) reads, normalizes
+  and durably replaces the configuration. If moving these writes, serialize
+  by owner, preserve external edits and handle failure and close explicitly.
+  Start with overlapping reads, which requires no change to durability.
+
+### How to verify a Windows change
+
+- Extend [the Windows startup runner](scripts/test-win-startup.ps1) and
+  [Release trace](src/win/Diagnostics/StartupPerformance.cs) to keep both
+  the first target draw and the first installed pair. Record pane, document,
+  comparison generation, dimensions, top, first line, baseline, hunk count,
+  flags and visible color counts. A draw of a blank, a transparent base or
+  an earlier comparison must never satisfy the pair. Start the observation
+  tail from the useful frame so slow Git cannot fall outside the report.
+- Trace actual measure/arrange, core view adds and resizes, fresh versus
+  cached geometry exports, syntax calls, invalidations, command-list builds
+  and draws separately. Keep a short post-draw sample for late coloring,
+  geometry shifts and input latency. Distinguish focus and caret replay
+  from rebuilding text. Use a separate presentation trace for claims
+  about what reached the display.
+- Compare the same bytes, settings, fonts, DPI and viewport in randomized
+  back-to-back Release pairs. Report individual paired savings, spread and
+  how often each candidate wins. Recheck first-run and previously used
+  profiles, a second-process handoff and immediate typing and scrolling.
+  A shorter internal phase can just move work into activation or the first
+  draw, as several of the Mac experiments below did.
+- Exercise [native tests](src/win/README.md#code-boundaries-and-validation)
+  for startup fonts, chrome, menus and access keys, toolbar, presentation,
+  diff alignment and zoom, blocking edits, directory opens and recovery.
+  Add startup cases for stale work and close during load, a slow or failed
+  Git request, renames and deleted files, no repository, zero context,
+  Markdown in a diff, explicit language overrides and simultaneous views.
+  Verify both panes' cached output against fresh rendering after reflow.
+  Follow the [validation workflow](docs/development-workflow.md) if an
+  experiment changes shared layout, syntax or projection logic.
+
+### Measurement details and reproduction
+
+- Windows 10 build 19045 x64, Xeon E5-1650 v3 at 3.5 GHz, .NET SDK
+  10.0.402, Rust 1.98.1 and Git 2.55.0.windows.5. Release NativeAOT,
+  offline build, installed fonts, one process at a time. The compiler
+  package `Microsoft.DotNet.ILCompiler` 10.0.13 emitted NU1903 during
+  publish. No package changes were made. These results cover primary
+  command-line opens on this machine. A forwarded open, cold boot and a
+  different Windows version or graphics stack need separate measurements.
+- The main matrix used a temporary copy of the Windows frontend with
+  extra timestamps and counters and the same Release core DLL. Each
+  round shuffled all 31 cases (seed 1234). The first run after publishing
+  an executable was excluded. For scale, the rebuilt unmodified executable
+  first drew C++ in 1,912 ms. The first instrumented launch was a distant
+  diff at 1,880 ms live and 2,371 ms paired. These are individual observations.
+- Five more launches per case on the unmodified Release build gave
+  **763 ms** (737–821) for C++, **913 ms** (885–977) for the distant
+  collapsed diff's live draw and **837 ms** (790–862) for mixed 5,000-line
+  Preview. All five diffs changed geometry and neither other case did.
+  These separate batches show why small differences in the tables need
+  a paired experiment. The built-in trace cannot time both diff panes.
+- Use `ProcessMs` for launch time. `FirstDrawMs` starts at the trace
+  origin. For a diff, add the elapsed time from `editor.firstDraw` to
+  the later of the first post-install draws on each side. The probe marked
+  install at the synchronous base reveal and recorded both canvases,
+  including pre-install draws. Color coverage counts nonempty visible
+  rows intersecting a paint run with a nondefault foreground. Trace tails
+  were one second after the target draw, extended to 1.8 seconds for diffs.
+  The 200 ms comparisons start at the useful draw in each case.
+- Launch hidden as in the Windows runner, with distinct `VIEM_CONFIG_DIR`
+  and `VIEM_STARTUP_REPORT` paths, `VIEM_STARTUP_EXIT=1` and the absolute
+  target path in `VIEM_STARTUP_DOCUMENT`. Use default settings with a
+  version 1 config setting `diff.collapseContext` for the case. The new
+  profile control omitted the config. Only syntax-off runs supplied a
+  startup command, `autocmd BufReadPost * set syntax=OFF`. The C++ canvas
+  measured 705 × 429 DIPs, mixed Preview 705 × 387 and each installed
+  diff side about 676 × 387.
+- Generate C++ with `source(set())` from the Mac diff runner and copy
+  the same bytes to a `.txt` file. For each diff, initialize a local
+  repo, stage the unchanged file, then write `source(CHANGES[case])` to
+  the working tree. Run `Viem.exe --diff <path>` with global and system
+  Git settings isolated. Use LF for generated files. Mixed Markdown
+  repeats ten-line units with a numbered heading, formatted paragraph
+  with a link and inline code, three list items including a task, a quote
+  and blank separators. The demo and guide are byte copies of
+  [the demo](docs/markdown_demo.md) and [AGENTS.md](AGENTS.md).
+- Verified all 155 main reports against the expected formats and diff
+  properties and rechecked fixture lengths and hashes. Local traces,
+  generators, the manifest, probe sources and summaries are under
+  `target/windows-validation/launch-1f0a829a/` until build cleanup.
+  The ordinary runner can reproduce a first-draw sample in a new profile.
+
+```powershell
+.\scripts\build-win.ps1 -Configuration Release -Offline
+.\scripts\test-win-startup.ps1 -NoBuild -Runs 5 -ProfileDocument docs/markdown_demo.md
+```
 
 ## Markdown Preview opening on macOS
 
