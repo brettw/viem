@@ -422,7 +422,7 @@ internal sealed partial class EditorWindow
     {
         if (!diffEnabled || ActivePane is not { } live) return;
         // An intervening comparison or base change supersedes the launch.
-        if (diffGeneration != 0) launch = null;
+        if (diffGeneration != (folderOpen == null ? 0 : 1)) launch = null;
         using var request = folderOpen == null ? StartDiffRequest() : null;
         var token = (folderOpen ?? request!).Token;
         try {
@@ -433,8 +433,8 @@ internal sealed partial class EditorWindow
             UpdateDiffToolbar();
             var basis = requested ?? diffBase;
             var original = live.Document;
-            using var initial = launch != null && singleFileDiff && detectRepository
-                ? await launch.GitFor(original.FilePath, original, token) : null;
+            using var initial = launch != null && (folderOpen != null || singleFileDiff && detectRepository)
+                ? await launch.GitFor(original, token) : null;
             var selection = initial != null
                 ? new DiffFileSet(new(VIEM_DIFF_BASE_UNSTAGED), initial.Files, true)
                 : await ListDiffFiles(original.FilePath, basis, listedFiles, detectRepository, probeAvailability, token);
@@ -546,7 +546,7 @@ internal sealed partial class EditorWindow
     {
         var view = live.View!;
         // Enter handlers can still be choosing the live language. The first
-        // sync copies it to the base and starts both highlighting requests.
+        // sync copies it to the base and requests any missing visible syntax.
         await view.StartupComplete.WaitAsync(token);
         token.ThrowIfCancellationRequested();
         bool numbers = preferences.Get("diff", "lineNumbers", true);
@@ -1003,10 +1003,10 @@ internal sealed partial class EditorWindow
             var basis = new DiffBase(VIEM_DIFF_BASE_UNSTAGED);
             bool git = true;
             DiffFile[] files;
-            using var initial = launch != null && diffGeneration == 0
-                ? await launch.GitFor(path, live: null, request.Token) : null;
+            var initial = launch != null && diffGeneration == 0
+                ? await launch.FolderFor(path, request.Token) : null;
             var unsaved = UnsavedPaths();
-            try { files = initial?.Files ?? await Task.Run(() => DiffSources.Files(basis, path, path, unsaved, request.Token)); }
+            try { files = initial ?? await Task.Run(() => DiffSources.Files(basis, path, path, unsaved, request.Token)); }
             catch (DiffSourceException error) when (error.NoRepository) { files = []; git = false; }
             request.Token.ThrowIfCancellationRequested();
             bool pristine = CanReuseForDiff;
@@ -1023,12 +1023,13 @@ internal sealed partial class EditorWindow
                 using var folderOpen = target.StartDiffRequest(request.Token);
                 generation = target.diffGeneration;
                 bool openingFile = target.ActivePane == null && files.Length != 0;
+                if (!openingFile || initial == null || target != this) launch = null;
                 if (openingFile) {
                     // The first live editor owns startup effects and can be
                     // revealed on timeout even while Git is reading the base.
-                    _ = target.Prefetch((basis, files[0].BasePath));
+                    if (launch == null) _ = target.Prefetch((basis, files[0].BasePath));
                     await target.OpenPath(files[0].Path, compareHere: true, diffGenerationAtOpen: generation,
-                        cancellation: folderOpen.Token);
+                        cancellation: folderOpen.Token, launch: launch);
                 }
                 // Only a folder without changes needs an untitled editor.
                 var live = target.ActivePane ?? target.AddPane(target.NewDocument());
@@ -1037,7 +1038,7 @@ internal sealed partial class EditorWindow
                 if (target.ActivePane != live) throw new OperationCanceledException();
                 target.diffLive = live;
                 target.diffStarting = false;
-                await target.LoadDiff(requested: openingFile ? null : basis, listedFiles: files, folderOpen: folderOpen, listedGit: git);
+                await target.LoadDiff(requested: openingFile ? null : basis, listedFiles: files, folderOpen: folderOpen, listedGit: git, launch: launch);
             } catch {
                 if (generation != target.diffGeneration) throw;
                 if (target.diffEnabled && target.comparison == null) target.EndDiff();

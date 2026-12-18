@@ -17,12 +17,14 @@ internal sealed partial class EditorWindow
         private readonly CancellationTokenSource stop = new();
         private Task<Source?>? file;
         private (CoreDocument Document, FileIdentity.Version Version)? opened;
+        private Task<Listing?>? listing;
         private Task<Git?>? git;
         private Task<CanvasDevice?>? drawingDevice;
 
         internal sealed class Source(byte[] bytes, CoreDocument document, FileIdentity.Version? version = null) : IDisposable
         {
             private CoreDocument? pending = document;
+            internal readonly string? Path = document.FilePath;
             internal readonly byte[] Bytes = bytes;
             internal readonly FileIdentity.Version? Version = version;
             internal CoreDocument Take() => Interlocked.Exchange(ref pending, null) ?? throw new OperationCanceledException();
@@ -32,9 +34,16 @@ internal sealed partial class EditorWindow
             public void Dispose() => Interlocked.Exchange(ref pending, null)?.Dispose();
         }
 
-        internal sealed record Git(DiffFile[] Files, string? BasePath, Source? Base) : IDisposable
+        internal sealed record Listing(DiffFile[] Files, bool Folder)
         {
-            public void Dispose() => Base?.Dispose();
+            // Git can join a Windows root to a slash-separated relative
+            // path. Both prepared cores need the same path as OpenPath.
+            internal string? FirstFile { get; } = Folder && Files.Length > 0 ? System.IO.Path.GetFullPath(Files[0].Path) : null;
+        }
+
+        internal sealed record Git(DiffFile[] Files, string BasePath, Source Base) : IDisposable
+        {
+            public void Dispose() => Base.Dispose();
         }
 
         internal LaunchPreparation(OpenInvocation request, Preferences preferences)
@@ -46,21 +55,28 @@ internal sealed partial class EditorWindow
             try { path = first == null ? request.Directory : ResolvePath(first, request.Directory); }
             catch (Exception e) when (e is ArgumentException or IOException or NotSupportedException) { return; }
             var token = stop.Token;
-            if (Arguments.Diff) git = Task.Run(() => ReadGit(path, token), token);
+            var files = Arguments.Diff ? Task.Run(() => ListGit(path, token), token) : null;
+            listing = files;
             var associations = preferences.Error == null && AllowsSyntaxHint(preferences.StartupCommands)
                 ? preferences.Associations : null;
             if (associations != null)
-                PrepareLaunchSyntax(path, !Arguments.Diff && preferences.MarkdownFormattedView, associations, git, token);
-            // Diffs need disjoint ranges after sync. A +line launch may start
-            // far from the beginning. Leave both to the actual viewport.
-            if (Arguments.Diff || Arguments.InitialLine is > 1) associations = null;
-            if (first != null) file = Task.Run(() => ReadFile(path, associations, token), token);
+                PrepareLaunchSyntax(path, !Arguments.Diff && preferences.MarkdownFormattedView, associations, files, token);
+            if (Arguments.InitialLine is > 1) associations = null;
+            // A named live file can start immediately. For a folder, let the
+            // listing start both reads without making either wait for the other.
+            if (files != null) git = Task.Run(() => ReadGit(path, files, associations, token), token);
+            file = Task.Run(() => ReadFile(path, files, associations, token), token);
         }
 
-        private static async Task<Source?> ReadFile(string path, byte[]? associations, CancellationToken token)
+        private static async Task<Source?> ReadFile(string path, Task<Listing?>? listing, byte[]? associations, CancellationToken token)
         {
+            if (!File.Exists(path)) {
+                if (listing == null || await listing.ConfigureAwait(false) is not { FirstFile: { } first }) return null;
+                path = first;
+                if (!File.Exists(path)) return null;
+            }
+            token.ThrowIfCancellationRequested();
             using var timing = StartupPerformance.Measure("launch.file");
-            if (!File.Exists(path)) return null;
             byte[] bytes;
             FileIdentity.Version version;
             using (StartupPerformance.Measure("launch.read"))
@@ -73,24 +89,42 @@ internal sealed partial class EditorWindow
                 await stream.ReadExactlyAsync(bytes, token).ConfigureAwait(false);
             }
             token.ThrowIfCancellationRequested();
-            var document = new CoreDocument(bytes, path);
+            return PrepareSource(bytes, new CoreDocument(bytes, path), associations, token, version);
+        }
+
+        private static Source PrepareSource(byte[] bytes, CoreDocument document, byte[]? associations, CancellationToken token,
+            FileIdentity.Version? version = null)
+        {
+            // The bounded initial request starts the parser. Diff sync still
+            // chooses the live language and requests the actual unfolded ranges.
             if (associations != null && !token.IsCancellationRequested) document.PrepareInitialCodeSyntax(associations);
             return new(bytes, document, version);
         }
 
-        private static Git? ReadGit(string path, CancellationToken token)
+        private static Listing? ListGit(string path, CancellationToken token)
         {
-            using var timing = StartupPerformance.Measure("launch.git");
+            using var timing = StartupPerformance.Measure("launch.list");
             bool folder = Directory.Exists(path);
             if (!folder && !File.Exists(path)) return null;
             var basis = new DiffBase(VIEM_DIFF_BASE_UNSTAGED);
             var files = DiffSources.Files(basis, path, folder ? path : null, [], token);
-            if (folder) return new(files, null, null);
-            files = files.Where(f => SamePath(f.Path, path)).ToArray();
+            return new(folder ? files : files.Where(f => SamePath(f.Path, path)).ToArray(), folder);
+        }
+
+        private static async Task<Git?> ReadGit(string path, Task<Listing?> listing, byte[]? associations, CancellationToken token)
+        {
+            using var timing = StartupPerformance.Measure("launch.git");
+            if (await listing.ConfigureAwait(false) is not { } result) return null;
+            var files = result.Files;
+            if (result.Folder) {
+                if (result.FirstFile == null) return null;
+                path = result.FirstFile;
+            }
+            var basis = new DiffBase(VIEM_DIFF_BASE_UNSTAGED);
             string basePath = files.FirstOrDefault()?.BasePath ?? path;
             byte[] bytes = basePath.Length == 0 ? [] : DiffSources.Load(basis, basePath, token);
             token.ThrowIfCancellationRequested();
-            return new(files, basePath, new(bytes, new CoreDocument(bytes, path, VIEM_FORMAT_CODE)));
+            return new(files, basePath, PrepareSource(bytes, new CoreDocument(bytes, path, VIEM_FORMAT_CODE), associations, token));
         }
 
         // An unavailable hint falls back to the authoritative open, including
@@ -109,8 +143,7 @@ internal sealed partial class EditorWindow
         // device loss. Never wait on this task or close a shared device.
         internal void PrepareDrawingDevice()
         {
-            // A bare --diff starts with a Git listing and no file yet.
-            if (file == null && git == null) return;
+            if (file == null) return;
             drawingDevice = Task.Run(() => {
                 using var timing = StartupPerformance.Measure("launch.drawingDevice");
                 try { return CanvasDevice.GetSharedDevice(); }
@@ -125,12 +158,13 @@ internal sealed partial class EditorWindow
 
         internal async Task<Source?> FileFor(string target, CancellationToken cancellation)
         {
-            if (file == null || target != path) return null;
+            if (file == null) return null;
             var source = await Result(file, cancellation);
             cancellation.ThrowIfCancellationRequested();
             if (stop.IsCancellationRequested) throw new OperationCanceledException();
             file = null;
-            if (source?.Version?.Matches(target) != true) { source?.Dispose(); return null; }
+            if (source == null) return null;
+            if (source.Path != target || source.Version?.Matches(target) != true) { source.Dispose(); return null; }
             return source;
         }
 
@@ -140,15 +174,23 @@ internal sealed partial class EditorWindow
             StartupPerformance.Mark("launch.fileReady");
         }
 
-        internal async Task<Git?> GitFor(string? target, CoreDocument? live, CancellationToken cancellation)
+        internal async Task<DiffFile[]?> FolderFor(string target, CancellationToken cancellation)
         {
-            if (git == null || target == null || target != path || UnsavedPaths().Length != 0) return null;
-            if (live != null && live != opened?.Document) return null;
+            if (listing == null || target != path || UnsavedPaths().Length != 0) return null;
+            var result = await Result(listing, cancellation);
+            cancellation.ThrowIfCancellationRequested();
+            if (stop.IsCancellationRequested) throw new OperationCanceledException();
+            return result is { Folder: true } && UnsavedPaths().Length == 0 ? result.Files : null;
+        }
+
+        internal async Task<Git?> GitFor(CoreDocument live, CancellationToken cancellation)
+        {
+            if (git == null || live != opened?.Document || UnsavedPaths().Length != 0) return null;
             var result = await Result(git, cancellation);
             cancellation.ThrowIfCancellationRequested();
             if (stop.IsCancellationRequested) throw new OperationCanceledException();
-            if (result == null || (live == null) != (result.Base == null) || UnsavedPaths().Length != 0) return null;
-            if (live != null && (live.FilePath != target || opened?.Version.Matches(target) != true)) return null;
+            if (result == null || UnsavedPaths().Length != 0 || live.FilePath is not { } target
+                || result.Base.Path != target || opened?.Version.Matches(target) != true) return null;
             StartupPerformance.Mark("launch.gitReady");
             return result;
         }
@@ -176,6 +218,7 @@ internal sealed partial class EditorWindow
             // The application startup task can live as long as the message
             // loop. It must not retain the adopted document or base bytes.
             file = null;
+            listing = null;
             git = null;
             drawingDevice = null;
             opened = null;

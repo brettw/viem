@@ -543,8 +543,31 @@ internal sealed partial class EditorWindow
             string stagedFolder = Directory.CreateDirectory(Path.Combine(directory, "staged")).FullName;
             string stagedFile = Path.Combine(stagedFolder, "first");
             await File.WriteAllTextAsync(stagedFile, "committed");
-            await Git("add", "sub", "outside", "staged/first");
+            string syntaxFolder = Directory.CreateDirectory(Path.Combine(directory, "syntax")).FullName;
+            string code = Path.Combine(syntaxFolder, "first.cpp");
+            // Stay just above the full-document highlighting threshold. With
+            // no views, only the launch request can produce syntax here.
+            string originalCode = "int value = 1;\n".PadRight(256 * 1024 + 1);
+            await File.WriteAllTextAsync(code, originalCode);
+            await Git("add", "sub", "outside", "staged/first", "syntax/first.cpp");
             await Git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "base");
+            foreach (bool folderLaunch in new[] { false, true }) {
+                await File.WriteAllTextAsync(code, originalCode.Replace("1;", "2;"));
+                var invocation = new OpenInvocation(folderLaunch ? ["--diff"] : ["--diff", "first.cpp"], syntaxFolder);
+                using var launch = new LaunchPreparation(invocation, preferences);
+                var live = (await launch.FileForTesting!)!.PendingForTesting!;
+                var basis = (await launch.GitForTesting!)!.Base.PendingForTesting!;
+                Check(live.FilePath == code && basis.FilePath == code,
+                    $"Both diff cores use the resolved path for the nested file (folder={folderLaunch})");
+                Check(await SelfTestRunner.Until(() => {
+                    live.ServiceBackgroundWork();
+                    basis.ServiceBackgroundWork();
+                    return live.SyntaxStyleNames().Length > 0 && basis.SyntaxStyleNames().Length > 0;
+                }, 10_000), $"Both diff cores prepare syntax before either has a view (folder={folderLaunch})");
+                await File.WriteAllTextAsync(code, originalCode);
+                Check(await launch.FileFor(code, CancellationToken.None) == null && live.Handle == 0,
+                    $"Changing the first diff file discards its prepared syntax (folder={folderLaunch})");
+            }
             await File.WriteAllTextAsync(stagedFile, "staged edit");
             await Git("add", "staged/first");
             await using (var stagedEditor = await TestEditor.Open(preferences, "", VIEM_FORMAT_PLAIN_TEXT, placement)) {
@@ -605,6 +628,8 @@ internal sealed partial class EditorWindow
                 var profile = new Preferences(profilePath);
                 using var launch = new LaunchPreparation(invocation, profile);
                 launch.PrepareDrawingDevice();
+                var preparedLive = (await launch.FileForTesting!)!.PendingForTesting!;
+                var preparedBase = (await launch.GitForTesting!)!.Base.PendingForTesting!;
                 bool entered = CoreView.EnteredGuiForTesting;
                 var timeout = DiffRevealTimeout;
                 DiffRevealTimeout = TimeSpan.FromSeconds(30);
@@ -626,6 +651,8 @@ internal sealed partial class EditorWindow
                     Check(deferred, $"A {kind} diff sizes both gutters without presenting either pane before sync");
                     var live = target.ActivePane!;
                     var basis = target.diffLeft!;
+                    Check(live.Document == preparedLive && basis.Document == preparedBase,
+                        $"A {kind} diff adopts both prepared cores for its first comparison");
                     Check(launch.DrawingDeviceForTesting is { } warmup && await warmup is { } device
                         && device == live.Canvas.Device && device == basis.Canvas.Device,
                         $"Both panes of a {kind} diff use the shared device prepared at launch");
@@ -648,7 +675,7 @@ internal sealed partial class EditorWindow
             }
             using (var launch = new LaunchPreparation(request, preferences)) {
                 var live = (await launch.FileForTesting!)!.PendingForTesting!;
-                var basis = (await launch.GitForTesting!)!.Base!.PendingForTesting!;
+                var basis = (await launch.GitForTesting!)!.Base.PendingForTesting!;
                 await using var launched = await TestEditor.Open(preferences, "", VIEM_FORMAT_PLAIN_TEXT, placement);
                 var opening = launched.Window.OpenArguments(request, launch);
                 // A CLI window can receive focus as the live canvas attaches.

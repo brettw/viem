@@ -19,6 +19,8 @@ below are historical and come from a different machine.
    [diff setup](src/win/Shell/DiffMode.cs) and
    [pane attachment](src/win/Editor/EditorPane.cs). The initial comparison
    keeps the split in place and waits for syntax on the final viewports.
+   [Diff syntax preparation](#follow-up-on-windows-diff-syntax) starts
+   both parsers while WinUI builds the window.
 3. **Finish setup before refreshing an ordinary view.** Implemented in
    [pane attachment](src/win/Editor/EditorPane.cs) and
    [launch preparation](src/win/Shell/LaunchPreparation.cs). The first
@@ -414,6 +416,61 @@ refreshed the base again after a 100 ms syntax wait, with unchanged
 dimensions and no extra draw. Median peak working set was 194.6 MiB
 in both builds. Local reports are under
 `target/windows-validation/title-e5e9e18c/` until build cleanup.
+
+### Follow-up on Windows diff syntax
+
+The first diff sync already requests both visible ranges with a shared
+100 ms deadline. Most of the wait came from starting the parsers late.
+In three randomized rounds of the distant collapsed C++ diff, the median
+combined foreground wait was 93 ms with filename hints alone, 95 ms
+with early analysis of just the live document, 17 ms with just the base
+and 0.8 ms with both.
+
+[Launch preparation](src/win/Shell/LaunchPreparation.cs) now sends the
+same initial request as an ordinary Code open to both private documents.
+It covers at most 100 lines or 8 KiB. For a folder, Git's first listed
+path starts the live and index reads independently. The live side can
+still open while the base loads. The first visible changes may be far
+outside the initial request. [Diff sync](src/core/coordinator/diff.rs)
+still follows the live language after startup commands and requests any
+missing visible ranges, excluding collapsed gaps. The deadline is unchanged.
+
+December 18, 2026. Five randomized pairs per case against `97dd5454`
+using Release x64 NativeAOT, identical Rust DLLs, isolated profiles and
+warm caches. Times are median ms through the later of the two installed
+draws. Saved is the median of paired differences. Wait counts time spent
+in both foreground syntax calls.
+
+| Highlighted C++ diff | Before | After | Saved | Wait, before → after |
+|---|---:|---:|---:|---:|
+| Nearby changes, collapsed | 909 | 753 | 156 | 104.9 → 0.1 |
+| Distant changes, collapsed | 904 | 755 | 171 | 105.1 → 0.7 |
+| 249 changes, expanded | 894 | 794 | 106 | 99.0 → 0.1 |
+| Folder, 256 changes | 879 | 776 | 114 | 95.6 → 4.2 |
+| Same folder, bare `--diff` | 847 | 747 | 113 | 102.1 → 15.8 |
+
+All 25 highlighted pairs improved. Median paired savings were 132 ms
+through both draws and 116 ms from activation. The median wait fell
+from 102.1 to 0.7 ms. Only folder launches waited over 2 ms, up to
+36 ms. They needed the Git listing before either parser could start.
+Both builds colored all 640 nonempty visible rows at first draw. Viewport
+geometry, hunk counts and collapse state matched. Each pane drew once.
+Five earlier launches needed extra geometry exports before these draws.
+Every updated launch exported once per pane. Median peak working set
+rose from 178.8 to 179.5 MiB, with the largest difference on expanded
+diffs (234.6 to 243.5 MiB).
+
+The controls were mixed. Ordinary C++ saved 3 ms and the folder with
+syntax off saved 15 ms in five pairs each. The syntax-off file diff and
+5,000-line Preview were slower by 54 ms and 19 ms respectively. Ten
+additional pairs each gave a tie and an 8 ms slowdown. Across all 15
+pairs per control the median paired slowdowns were 14 ms and 15 ms.
+The file diff lost 26 ms through activation and issued no early syntax
+requests. Preview's file preparation changed by under 1 ms and always
+finished at least 309 ms before activation. The cause of the control
+differences remains uncertain. The extra post-draw geometry exports
+with syntax off remain a separate issue. Reports are under
+`target/windows-validation/diff-syntax-97dd5454/` until build cleanup.
 
 ### Original Windows measurements
 

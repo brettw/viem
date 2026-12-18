@@ -20,15 +20,15 @@ internal sealed partial class EditorWindow
     }
     // The normal open remains authoritative for detection and diagnostics.
     // Copy preferences before the launch worker hands them over to WinUI.
-    private static void PrepareLaunchSyntax(string path, bool preview, byte[] associations, Task<LaunchPreparation.Git?>? git, CancellationToken token)
+    private static void PrepareLaunchSyntax(string path, bool preview, byte[] associations, Task<LaunchPreparation.Listing?>? listing, CancellationToken token)
     {
         _ = Task.Run(async () => {
             try {
                 if (!File.Exists(path)) {
                     // A folder's first filename becomes known on the listing
                     // worker, often well before the live canvas attaches.
-                    if (git == null || await git.ConfigureAwait(false) is not { Base: null, Files.Length: > 0 } folder) return;
-                    path = folder.Files[0].Path;
+                    if (listing == null || await listing.ConfigureAwait(false) is not { FirstFile: { } first }) return;
+                    path = first;
                 }
                 if (token.IsCancellationRequested || (preview && CoreDocument.IsMarkdown(CoreDocument.FormatForPath(path)))) return;
                 PrepareSyntaxHint(path, associations);
