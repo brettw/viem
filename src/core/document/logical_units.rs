@@ -192,6 +192,10 @@ impl NormalizedText {
     /// The unit whose normalized range starts exactly at `at`.
     pub(crate) fn unit_starting_at(&self, at: usize) -> Option<LogicalUnit> {
         let run = &self.units.runs[self.units.run_at(at)?];
+        self.unit_starting_in_run(run, at)
+    }
+
+    fn unit_starting_in_run(&self, run: &UnitRun, at: usize) -> Option<LogicalUnit> {
         match run.kind {
             RunKind::Single(_) => (run.normalized.start == at).then(|| run.single()),
             RunKind::Ascii => Some(run.ascii(at - run.normalized.start)),
@@ -389,6 +393,33 @@ pub(crate) struct Units<'a> {
     source: usize,
 }
 
+impl Units<'_> {
+    /// Consume a unit at an exact normalized boundary. Sequential reads
+    /// need no search, even across runs with discontinuous source ranges.
+    pub(crate) fn next_at(&mut self, at: usize) -> Option<LogicalUnit> {
+        if self.at == at && self.run < self.input.units.runs.len() {
+            return self.next();
+        }
+        let index = self.input.units.run_at(at)?;
+        let unit = self.input.unit_starting_in_run(&self.input.units.runs[index], at)?;
+        self.run = index;
+        self.advance(&unit);
+        Some(unit)
+    }
+
+    fn advance(&mut self, unit: &LogicalUnit) {
+        self.at = unit.normalized.end;
+        self.source = unit.source.end;
+        if self.at == self.input.units.runs[self.run].normalized.end {
+            self.run += 1;
+            if let Some(next) = self.input.units.runs.get(self.run) {
+                self.at = next.normalized.start;
+                self.source = next.source.start;
+            }
+        }
+    }
+}
+
 impl Iterator for Units<'_> {
     type Item = LogicalUnit;
 
@@ -407,16 +438,7 @@ impl Iterator for Units<'_> {
                 }
             }
         };
-        if unit.normalized.end >= run.normalized.end {
-            self.run += 1;
-            if let Some(next) = self.input.units.runs.get(self.run) {
-                self.at = next.normalized.start;
-                self.source = next.source.start;
-            }
-        } else {
-            self.at = unit.normalized.end;
-            self.source = unit.source.end;
-        }
+        self.advance(&unit);
         Some(unit)
     }
 }
@@ -439,6 +461,18 @@ mod tests {
             source += width;
             LogicalUnit { normalized: at..at + ch.len_utf8(), source: source - width..source, decoding_diagnostic: None }
         }).collect()
+    }
+
+    #[test]
+    fn seeking_units_matches_exact_lookups_across_skips_and_rewinds() {
+        for encoding in [Encoding::Utf8, Encoding::Utf16Le, Encoding::Utf16Be] {
+            let bytes = encoding.encode_fragment("aé\r\n😀b").unwrap();
+            let input = normalize(&encoding.decode(&bytes).unwrap(), FileFormat::Dos);
+            let mut units = input.units();
+            for at in [0, 1, 2, 3, 4, 8, 9, 0, 4, 1, 8, 8] {
+                assert_eq!(units.next_at(at), input.unit_starting_at(at));
+            }
+        }
     }
 
     #[test]

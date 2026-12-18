@@ -5,7 +5,7 @@ use std::ops::Range;
 
 #[path = "logical_units.rs"]
 mod logical_units;
-pub(crate) use logical_units::LogicalUnits;
+pub(crate) use logical_units::{LogicalUnits, Units};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FileFormat {

@@ -6861,6 +6861,7 @@ struct MarkdownBuilder<'a> {
     source_syntax: &'a super::markdown_syntax::Blocks,
     source_text: &'a str,
     input: &'a NormalizedText,
+    emission: super::line_endings::Units<'a>,
     output: String,
     inline_hard_breaks: Vec<usize>,
     inline_rules: Vec<usize>,
@@ -6891,6 +6892,7 @@ impl<'a> MarkdownBuilder<'a> {
             source_syntax,
             source_text: &input.text,
             input,
+            emission: input.units(),
             output: String::new(),
             inline_hard_breaks: Vec::new(),
             inline_rules: Vec::new(),
@@ -6909,6 +6911,18 @@ impl<'a> MarkdownBuilder<'a> {
     fn parse_inline(&mut self, start: usize, end: usize) {
         self.html_raw_text = None;
         self.inline_paragraph_start = self.output.len();
+        // Without a grammar opener, an escape, an entity, a code span
+        // or an extended autolink, only source mapping remains. Keep
+        // emitting logical units for folded breaks and decoding errors.
+        let body = &self.source_text[start..end];
+        if !body.bytes().any(|byte| matches!(byte,
+            b'*' | b'_' | b'~' | b'[' | b'<' | b'\\' | b'&' | b'`' | b'@' | b':'))
+            && !body.contains("www.")
+        {
+            self.inline_syntax.clear();
+            self.emit_range(start, end);
+            return;
+        }
         self.inline_syntax = super::markdown_syntax::inlines(self.source_text, start..end, &self.reference_definitions);
         let first_style = self.styles.len();
         let first_rule = self.inline_rules.len();
@@ -7114,7 +7128,14 @@ impl<'a> MarkdownBuilder<'a> {
                     }
                     if self.in_table {
                         let mut point=body.start;
-                        while point<body.end { if self.source_text[point..body.end].starts_with("\\|") { self.emit_escaped(point,point+1); point+=2; } else { self.emit_unit_at(point); point=self.next_boundary(point).unwrap_or(body.end); } }
+                        while point < body.end {
+                            if self.source_text[point..body.end].starts_with("\\|") {
+                                self.emit_escaped(point, point + 1);
+                                point += 2;
+                            } else {
+                                point = self.emit_unit_at(point).unwrap_or(body.end);
+                            }
+                        }
                     } else { self.emit_range(body.start, body.end); }
                 
                     self.push_semantic_style(output_start, SemanticInlineStyle::Code);
@@ -7140,8 +7161,7 @@ impl<'a> MarkdownBuilder<'a> {
                 continue;
             }
 
-            self.emit_unit_at(at);
-            at = self.next_boundary(at).unwrap_or(end);
+            at = self.emit_unit_at(at).unwrap_or(end);
         }
     }
 
@@ -7160,16 +7180,14 @@ impl<'a> MarkdownBuilder<'a> {
                     }
                 }
             }
-            self.emit_unit_at(at);
-            at = self.next_boundary(at).unwrap_or(end);
+            at = self.emit_unit_at(at).unwrap_or(end);
         }
     }
 
     fn emit_range(&mut self, start: usize, end: usize) {
         let mut at = start;
         while at < end {
-            self.emit_unit_at(at);
-            at = self.next_boundary(at).unwrap_or(end);
+            at = self.emit_unit_at(at).unwrap_or(end);
         }
     }
 
@@ -7191,20 +7209,11 @@ impl<'a> MarkdownBuilder<'a> {
         });
     }
 
-    fn emit_unit_at(&mut self, normalized: usize) {
-        let Some((normalized_range, source, decoding_diagnostic)) =
-            self.unit_at(normalized).map(|unit| {
-                (
-                    unit.normalized.clone(),
-                    unit.source.clone(),
-                    unit.decoding_diagnostic,
-                )
-            })
-        else {
-            return;
-        };
+    fn emit_unit_at(&mut self, at: usize) -> Option<usize> {
+        let LogicalUnit { normalized, source, decoding_diagnostic } = self.emission.next_at(at)?;
+        let next = normalized.end;
         let output_start = self.output.len();
-        self.output.push_str(&self.source_text[normalized_range]);
+        self.output.push_str(&self.source_text[normalized]);
         let formatted = output_start..self.output.len();
         self.push_provenance(ProvenanceSpan {
             formatted: formatted.clone(),
@@ -7219,6 +7228,7 @@ impl<'a> MarkdownBuilder<'a> {
                 formatted_range: formatted,
             });
         }
+        Some(next)
     }
 
     fn push_semantic_style(&mut self, output_start: usize, style: SemanticInlineStyle) {
@@ -7928,6 +7938,40 @@ mod tests {
         assert_eq!(candidate.blocks()[1].id, previous.blocks()[0].id);
         assert_eq!(candidate.blocks().last().unwrap().id, previous_last);
         assert_eq!(after, next_id + 1);
+    }
+
+    #[test]
+    fn markdown_plain_paragraphs_keep_encoded_ranges_across_inline_markup() {
+        let source = "café 中文\r\n\r\n**α**β\r\n\r\n尾😀";
+        for encoding in [Encoding::Utf8, Encoding::Utf16Le, Encoding::Utf16Be] {
+            let bytes = encoding.encode_fragment(source).unwrap();
+            let normalized = normalize(&encoding.decode(&bytes).unwrap(), FileFormat::Dos);
+            let projected = project(&normalized, Format::Markdown, Revision(1), 0, bytes.len());
+            assert_eq!(projected.text(), "café 中文\nαβ\n尾😀");
+            for word in ["café 中文", "α", "β", "尾😀"] {
+                let at = projected.text().find(word).unwrap();
+                let start = encoding.encoded_text_len(&source[..source.find(word).unwrap()]);
+                assert_eq!(projected.source_range(at..at + word.len()),
+                    Some(start..start + encoding.encoded_text_len(word)));
+            }
+        }
+    }
+
+    #[test]
+    fn markdown_recognizes_each_inline_construct_in_otherwise_plain_prose() {
+        for (body, visible) in [
+            ("*one*", "one"), ("_two_", "two"), ("~~three~~", "three"),
+            ("`four`", "four"), ("\\!", "!"), ("&amp;", "&"), ("<br>", "\n"),
+            ("[label](dest)", "label"),
+        ] {
+            assert_eq!(markdown(&format!("before {body} after")).text(), format!("before {visible} after"));
+        }
+        for url in ["http://a.b", "https://a.b", "www.a.b", "a@b.c"] {
+            let projected = markdown(&format!("before {url} after"));
+            assert!(projected.style_spans().iter().any(|span|
+                span.application == StyleApplication::Automatic("Link".into())
+                    && &projected.text()[span.range.clone()] == url), "{url}");
+        }
     }
 
     #[test]

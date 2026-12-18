@@ -48,17 +48,17 @@ internal static class CheckboxInteractionTests
                 "Insert contains the toolbar actions in the requested order");
             Check(!menus.Contains("Style"), "the Style top-level menu is removed");
             var heading = (MenuFlyoutSubItem)insert.Items[0];
-            Check(heading.Items.Cast<ToggleMenuFlyoutItem>().Select(item => ((StyleKey)item.Tag).Id)
-                .SequenceEqual(Enumerable.Range(1, 6).Select(level => $"Heading{level}")),
-                "Insert Heading exposes all six catalogue heading levels in order");
             var format = window.Menu.Items.Single(item => item.Title == "Format");
             Check(format.Items.Skip(3).Select(item => item switch { MenuFlyoutItem command => command.Text,
                     MenuFlyoutSubItem submenu => submenu.Text, _ => "separator" })
                 .SequenceEqual(new[] { "separator", "Theme", "Edit Styles…", "Reload Style Sheet", "separator", "Word wrap", "Align indents to previous line" }),
                 "Format places theme and style commands before Word wrap and indent alignment");
-            var heading6 = heading.Items.Cast<ToggleMenuFlyoutItem>().Last();
             var insertPeer = new MenuBarItemAutomationPeer(insert);
             await MenuTestHelpers.Transition(true, () => { insertPeer.Expand(); return Task.CompletedTask; }, heading);
+            Check(heading.Items.Cast<ToggleMenuFlyoutItem>().Select(item => ((StyleKey)item.Tag).Id)
+                .SequenceEqual(Enumerable.Range(1, 6).Select(level => $"Heading{level}")),
+                "Insert Heading exposes all six catalogue heading levels in order");
+            var heading6 = heading.Items.Cast<ToggleMenuFlyoutItem>().Last();
             heading.Focus(FocusState.Programmatic);
             await MenuTestHelpers.Transition(true, () => InputRoutingTests.Key(global::Windows.System.VirtualKey.Right), heading6);
             heading6.Focus(FocusState.Programmatic);

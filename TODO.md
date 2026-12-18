@@ -246,11 +246,9 @@ and exclude Windows setup, configuration, layout and drawing.
 | Opening statistics and history setup | 3.0 | 37.1 |
 | Total document creation | 48.5 | 562.3 |
 
-The largest remaining cost is the line loop in
-[project_markdown_lines](src/core/document/projection.rs). Profile inline
-parsing and source mapping inside that loop before changing the shared
-projector. The first view still uses the complete document, including
-references defined after the viewport.
+The line loop in [project_markdown_lines](src/core/document/projection.rs)
+was the largest cost. See the [follow-up](#follow-up-on-large-markdown-preview)
+for measurements after optimizing inline parsing and source mapping.
 
 ### Follow-up on Win2D device preparation
 
@@ -471,6 +469,47 @@ finished at least 309 ms before activation. The cause of the control
 differences remains uncertain. The extra post-draw geometry exports
 with syntax off remain a separate issue. Reports are under
 `target/windows-validation/diff-syntax-97dd5454/` until build cleanup.
+
+### Follow-up on large Markdown Preview
+
+In five instrumented Release opens of the 50,000-line mixed file, the
+inline grammar took a median 47 ms. Of that, 23 ms went to bodies with
+no recognized grammar spans. Emitting ordinary characters and finding
+the next boundary took 122 ms. Per-character timing inflated the loop
+to 290 ms, so these measurements identify costs but overstate the time
+available to save.
+
+The shared reader now skips inline parsing when the body rules out
+markup, escapes, entities and extended autolinks. It advances through
+the existing source mapping in order and seeks when markup skips input.
+The first view still uses the complete document, including references
+defined after the viewport.
+
+Five randomized Windows pairs per file used the same x64 NativeAOT
+executable with the original or updated Release Rust DLL, warm caches
+and isolated profiles. Times are medians in ms. Preparation overlaps
+window setup. Draw measures process creation through the first editor
+draw. Saved is the median paired difference in draw time.
+
+| Preview input | Preparation before → after | Draw before → after | Saved | Faster draws |
+|---|---:|---:|---:|---:|
+| Mixed, 50,000 lines | 606.5 → 499.5 | 847.6 → 729.5 | 121.5 | 5/5 |
+| Unique paragraphs, 50,000 lines | 643.3 → 501.5 | 901.6 → 743.5 | 160.9 | 5/5 |
+| Mixed, 25,000 lines | 306.3 → 243.4 | 654.3 → 642.6 | 20.9 | 3/5 |
+| Mixed, 5,000 lines | 58.2 → 47.9 | 643.1 → 647.5 | −4.4 | 2/5 |
+| Prose | 68.6 → 31.3 | 647.1 → 639.0 | −7.6 | 2/5 |
+| Tables | 50.5 → 37.2 | 633.1 → 646.5 | 11.9 | 3/5 |
+| Fenced code | 20.2 → 19.6 | 671.8 → 661.4 | 10.5 | 3/5 |
+| Markdown demo | 10.2 → 8.5 | 650.8 → 691.5 | −11.5 | 2/5 |
+
+Preparation improved in 39 of 40 pairs. Numbering the repeated paragraphs,
+list items and link destinations in the large mixed fixture preserved the
+gain. Smaller files showed no consistent first-draw improvement. Both
+builds exported geometry and drew once through first display, with matching
+geometry and visible color counts in every pair. Median peak working set
+changed from 214.4 to 213.7 MiB overall and from 268.1 to 271.7 MiB on
+the large mixed file. Local reports are under
+`target/windows-validation/markdown-5556ba0e/` until build cleanup.
 
 ### Original Windows measurements
 
