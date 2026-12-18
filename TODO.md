@@ -16,7 +16,8 @@ below are historical and come from a different machine.
    [first pane](#follow-up-on-the-first-windows-pane) now uses it for
    the document input control too. [Pane and toolbar preparation](#follow-up-on-windows-pane-measurement-and-toolbars)
    overlaps the vertical scrollbar, diff controls and Markdown toolbar
-   with graphics initialization.
+   with graphics initialization. [Recovery and recent files](#follow-up-on-windows-recovery-and-recent-files)
+   covers the disk work that still follows the open decision.
    Keep the window, dialogs, live views and publication on the UI thread.
    Give workers immutable inputs and discard stale results.
 2. **Install the diff before presenting either pane.** Done in
@@ -683,6 +684,67 @@ ten additional variations, first-frame geometry, format, color counts,
 hunks and collapse state matched. No diff drew document content before
 installation. Reports are under `target/windows-validation/ui-500c60fe/`
 until build cleanup.
+
+### Follow-up on Windows recovery and recent files
+
+The first [recovery claim](src/win/Shell/DocumentRecovery.cs) spent
+about 6 ms flushing the slot and under 1 ms building the record and
+creating the file in a separate three-round trace. A recent-file update
+spent about 4–5 ms writing, flushing and replacing the configuration.
+
+- Check for matching local and profile swap names at open time. A
+  directory with a match still gets the bounded, ordered slot checks.
+  Fall back to individual checks if listing is denied. A foreign Vim
+  swap still triggers the prompt and never supplies recovery bytes.
+- Start one exclusive claim for a validated launch file after the last
+  check for another open view. Overlap its write and flush with document
+  settings, theme setup and the saved-source hash. The dispatcher waits
+  for completion before attaching recovery and publishing the document.
+  An abandoned claim can remove only its unchanged record through a
+  verified file handle. Speculative reads never create slots.
+- [Recent files](src/win/Shell/Preferences.cs) still read and validate
+  the on-disk configuration. Skip the replacement when the edited list
+  matches disk. Compare separately with the published list so external
+  changes still reach the menu. Populate file rows when File opens.
+  A changed list still commits synchronously before open returns.
+
+Two rounds compared instrumented x64 NativeAOT Release builds with
+`73073716` using identical core binaries, isolated profiles, alternating
+launch order and warm file caches. Bookkeeping below sums the dispatcher
+time for discovery, claiming the slot (including any remaining wait)
+and remembering the file. Elapsed times run from process start through
+the first target draw or both installed diff draws. All times are in ms.
+
+Before deferring the recent menu, 38 pairs included eight per primary
+mode. Median paired time saved after activation was 6.7 for C++, 16.2
+for a collapsed diff and 10.1 for mixed Preview. From process start the
+diff and Preview saved 23.2 and 13.2 respectively. C++ took 22.4 longer
+and won only one pair. By activation it was already 20.0 slower.
+
+The final round added more C++ pairs. Both time columns show medians.
+The saving is the median of the individual elapsed-time differences.
+
+| Launch | Bookkeeping | Elapsed | Paired saving | Faster pairs |
+|---|---:|---:|---:|---:|
+| C++ | 18.8 → 7.5 | 554.1 → 539.0 | 29.9 | 8/12 |
+| Distant changes, collapsed | 18.4 → 6.0 | 742.1 → 718.4 | 23.7 | 3/4 |
+| Mixed Preview | 16.7 → 7.1 | 598.9 → 616.4 | 0.0 | 2/4 |
+| C++, already first of ten | 20.3 → 7.3 | 583.2 → 545.6 | 25.8 | 3/4 |
+| C++, new to a full list | 18.3 → 12.6 | 549.8 → 574.0 | −26.3 | 1/4 |
+
+Discovery on a clean open fell from about 2.7 to 0.25. Remembering the
+first of ten took 7.2 → 1.2 and performed no replacement. A new file
+with a full list was slower overall in this small sample, with only
+0.2 saved after activation. The consistent gain was less bookkeeping
+on the dispatcher. Elapsed times and peak working sets were noisier.
+Median peak working set changed by less than 1 MiB for ordinary C++ and
+diff, rose 6.8 MiB for Preview and fell 8.6 MiB for a new file with a
+full list. Preview changed by less than 1 MiB in the first round.
+
+Across all 66 pairs the saved recent order and first-frame checks
+matched, with one flushed recovery claim per launch, no early diff
+paint and no new geometry export in the following 200 ms. Reports
+are in `target/windows-validation/ui-500c60fe/book/` until build cleanup.
 
 ### Original Windows measurements
 

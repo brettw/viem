@@ -23,6 +23,8 @@ internal static class RecoveryCleanupTests
             await fixture.EditDuringBackup();
             await fixture.RecoverAfterDurableReplacement();
             await fixture.DiscardSelectedSnapshots();
+            fixture.SparseSlots();
+            fixture.PendingClaimOwnership();
             fixture.ProtectedOwners();
             fixture.ChangedSnapshot();
             fixture.ReplacedSnapshot();
@@ -194,6 +196,52 @@ internal static class RecoveryCleanupTests
                 check(await replacement.Pending && editCandidates.All(c => !File.Exists(c.Path)) && !doc.IsDirty,
                     "edit and delete recovery file discards every selected stale snapshot and keeps the disk document clean");
             }
+        }
+
+        internal void SparseSlots()
+        {
+            string path = NewPath("sparse [1].viem");
+            string local = WriteRecord(path, StaleRecord(path), ".99");
+            File.SetAttributes(local, FileAttributes.Hidden);
+            WriteRecord(path, StaleRecord(path), ".100");
+            string recovery = Directory.CreateDirectory(Path.Combine(directory, "Recovery")).FullName;
+            string hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes(Path.GetFullPath(path).ToUpperInvariant()))).ToLowerInvariant();
+            string fallback = Path.Combine(recovery, hash + ".99.swp");
+            File.WriteAllBytes(fallback, DocumentRecovery.Encode(StaleRecord(path)));
+            string foreign = Path.Combine(directory, "." + Path.GetFileName(path) + ".swp");
+            File.WriteAllBytes(foreign, DocumentRecovery.Encode(StaleRecord(path)));
+            var found = DocumentRecovery.Candidates(path, directory);
+            check(found.Select(c => c.Path).SequenceEqual(new[] { local, fallback, foreign })
+                && found[0].Snapshot != null && found[1].Snapshot != null && found[2].Record == null,
+                "Recovery finds hidden and sparse local and profile slots in order and leaves foreign swaps opaque");
+            File.Delete(local);
+            check(DocumentRecovery.Candidates(path, directory).Select(c => c.Path).SequenceEqual(new[] { fallback, foreign }),
+                "A matching name outside the slot limit does not hide a profile backup");
+        }
+
+        internal void PendingClaimOwnership()
+        {
+            string path = NewPath("pending");
+            string stale = WriteRecord(path, StaleRecord(path));
+            using (new DocumentRecovery.PendingClaim(path, profile)) { }
+            check(DocumentRecovery.Candidates(path, profile).Single().Path == stale,
+                "Configuration failure releases the unadopted launch slot and retains the existing backup");
+            string changedPath = NewPath("pending-edited");
+            string changed;
+            using (var abandoned = new DocumentRecovery.PendingClaim(changedPath, profile)) {
+                changed = abandoned.SlotForTesting;
+                File.WriteAllText(changed, "different owner");
+            }
+            check(File.ReadAllText(changed) == "different owner",
+                "Abandoning a launch claim retains a slot whose contents changed before cleanup");
+            using var doc = new CoreDocument(File.ReadAllBytes(path), path);
+            using var claim = new DocumentRecovery.PendingClaim(path, profile);
+            using var owner = claim.Attach(doc, dispatcher, _ => { });
+            claim.Dispose();
+            check(DocumentRecovery.Candidates(path, profile).Select(c => c.Path).SequenceEqual(new[] { stale, owner.Slot })
+                && DocumentRecovery.Read(owner.Slot)?.targetPath == path,
+                "A completed launch claim hands exactly one durable slot to the document");
         }
 
         internal void ProtectedOwners()

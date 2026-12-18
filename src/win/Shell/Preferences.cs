@@ -166,20 +166,27 @@ internal sealed partial class Preferences
     {
         if (!writable) throw new InvalidOperationException(Error);
         string path = Path.Combine(DirectoryPath, "config.json");
-        var candidate = File.Exists(path) ? Read(path) : (JsonObject)root.DeepClone();
+        bool exists = File.Exists(path);
+        var candidate = exists ? Read(path) : (JsonObject)root.DeepClone();
+        // Recent edits replace the array. Compare against disk for the write
+        // and against the published settings for the menu notification.
+        var diskRecent = recentOnly ? candidate["recentDocuments"] : null;
         var previous = skipUnchanged ? candidate.DeepClone() : null;
         edit(candidate);
-        candidate = (JsonObject)JsonNode.Parse(candidate.ToJsonString())!;
-        candidate = Normalize(candidate);
-        if (!skipUnchanged || !JsonNode.DeepEquals(previous, candidate))
-            AtomicWrite(path, JsonSerializer.SerializeToUtf8Bytes(candidate, FrontendJsonContext.Indented.JsonObject));
+        if (!recentOnly || !exists || !JsonNode.DeepEquals(diskRecent, candidate["recentDocuments"])) {
+            candidate = (JsonObject)JsonNode.Parse(candidate.ToJsonString())!;
+            candidate = Normalize(candidate);
+            if (!skipUnchanged || !JsonNode.DeepEquals(previous, candidate))
+                AtomicWrite(path, JsonSerializer.SerializeToUtf8Bytes(candidate, FrontendJsonContext.Indented.JsonObject));
+        }
         // Opening a file changes the recent menu, not theme, margins, or layout.
         // Still publish external settings edits merged from disk on this write.
         bool settingsChanged = !recentOnly || root.Select(p => p.Key).Union(candidate.Select(p => p.Key))
             .Where(key => key != "recentDocuments").Any(key => !JsonNode.DeepEquals(root[key], candidate[key]));
+        bool recentChanged = recentOnly && !JsonNode.DeepEquals(root["recentDocuments"], candidate["recentDocuments"]);
         root = candidate;
         if (notify && settingsChanged) Changed?.Invoke();
-        else if (notify && recentOnly) RecentChanged?.Invoke();
+        else if (notify && recentChanged) RecentChanged?.Invoke();
     }
     public static void AtomicWrite(string path, byte[] contents)
     {

@@ -698,14 +698,27 @@ internal static class FrontendSmokeTests
         preferences.Remember(path);
         Check(settingsChanges == 0 && recentChanges == 1 && new Preferences(test).Recent.SequenceEqual(new[] { path }),
             "remembering an open file persists the recent menu without refreshing document settings");
+        using (File.OpenRead(config)) preferences.Remember(path);
+        Check(settingsChanges == 0 && recentChanges == 1,
+            "Reopening the first recent file needs neither a configuration replacement nor a menu refresh");
         var external = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(config))!;
         external["appearance"] = new System.Text.Json.Nodes.JsonObject { ["showStatusBar"] = false };
         File.WriteAllText(config, external.ToJsonString());
-        preferences.Remember(path);
-        Check(settingsChanges == 1 && !preferences.ShowStatus,
-            "recent-file updates still merge and notify externally changed editor settings");
+        using (File.OpenRead(config)) preferences.Remember(path);
+        Check(settingsChanges == 1 && recentChanges == 1 && !preferences.ShowStatus,
+            "An unchanged recent list still publishes externally changed settings without rewriting them");
+        string other = Path.Combine(test, "other.md");
+        external["recentDocuments"] = new System.Text.Json.Nodes.JsonArray(path, other);
+        File.WriteAllText(config, external.ToJsonString());
+        using (File.OpenRead(config)) preferences.Remember(path);
+        Check(settingsChanges == 1 && recentChanges == 2 && preferences.Recent.SequenceEqual(new[] { path, other }),
+            "An external recent list refreshes the menu even when the first path is already current on disk");
+        preferences.Remember(other);
+        Check(settingsChanges == 1 && recentChanges == 3 && new Preferences(test).Recent.SequenceEqual(new[] { other, path }),
+            "Moving a recent path to the front persists the reordered list without duplicates");
         preferences.ClearRecent();
-        Check(settingsChanges == 1 && recentChanges == 2 && new Preferences(test).Recent.Length == 0,
+        using (File.OpenRead(config)) preferences.ClearRecent();
+        Check(settingsChanges == 1 && recentChanges == 4 && new Preferences(test).Recent.Length == 0,
             "clearing recent files updates only the recent menu");
         File.WriteAllText(config, "{\"version\":99}");
         preferences = new Preferences(test);

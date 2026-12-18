@@ -55,6 +55,7 @@ internal static class MenuAccessKeyTests
     internal static async Task Run(Preferences preferences)
     {
         bool originalShowMenu = preferences.ShowMenu;
+        bool seedRecent = preferences.Recent.Length == 0;
         var document = new CoreDocument("alpha\r\nbeta"u8.ToArray(), format: VIEM_FORMAT_PLAIN_TEXT, fileFormat: 2);
         var window = new EditorWindow(preferences, document);
         App.Instance.Windows.Add(window);
@@ -73,6 +74,10 @@ internal static class MenuAccessKeyTests
                 "top-level menu access keys are unique");
             foreach (var menu in window.Menu.Items) CheckScope(menu.Title, menu.Items);
             var file = window.Menu.Items.Single(menu => menu.Title == "File");
+            var recent = file.Items.OfType<MenuFlyoutSubItem>().Single(item => item.Text == "Open Recent");
+            if (seedRecent) preferences.Remember(Path.Combine(preferences.DirectoryPath, "menu.md"));
+            Check(recent.Items.Count == 2 && Label(recent.Items[1]) == "Clear Menu",
+                "Recent file rows wait for the File menu to open");
             var format = window.Menu.Items.Single(menu => menu.Title == "Format");
             var plain = (ToggleMenuFlyoutItem)format.Items[0];
             var code = file.Items.OfType<MenuFlyoutSubItem>().Single(item => item.Text == "Code language");
@@ -90,6 +95,9 @@ internal static class MenuAccessKeyTests
             await InputRoutingTests.Settle();
             ulong revision = document.State.document_revision;
             await InputRoutingTests.Key(VirtualKey.F, alt: true);
+            Check(recent.Items.OfType<MenuFlyoutItem>().SkipLast(1).Select(item => ToolTipService.GetToolTip(item) as string)
+                .SequenceEqual(preferences.Recent) && Label(recent.Items.Last()) == "Clear Menu",
+                "Alt+F populates Open Recent in the current order with full path tooltips and Clear Menu last");
             string afterFile = $"open loaded={open.IsLoaded}, keytip={openKeytipShown}, focus={FocusManager.GetFocusedElement(pane.XamlRoot)?.GetType().Name}";
             await InputRoutingTests.Key(VirtualKey.O);
             Check(opened == 1, "native Alt+F then O invokes File Open exactly once", $"{afterFile}, opened={opened}, text={document.FormattedText()}");
@@ -147,6 +155,7 @@ internal static class MenuAccessKeyTests
         finally
         {
             window.OpenDialogForTesting = null;
+            if (seedRecent) preferences.ClearRecent();
             preferences.Set("windows", "showMenu", originalShowMenu);
             App.Instance.Windows.Remove(window);
             window.Close();

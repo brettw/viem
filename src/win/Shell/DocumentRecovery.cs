@@ -59,17 +59,31 @@ internal sealed class DocumentRecovery : IDisposable
         timer.Tick += BackupDeadline;
         document.Changed += Changed; document.Disposed += Dispose;
     }
-    private static IEnumerable<string> Slots(string path, string profile)
+    private static bool MayHaveSlots(string directory, string prefix)
     {
+        // A filtered directory query avoids probing 100 absent names. If
+        // listing is denied, individual slots may still be readable.
+        try { return Directory.EnumerateFileSystemEntries(directory, prefix + "*.swp").Any(); }
+        catch (DirectoryNotFoundException) { return false; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { return true; }
+    }
+    private static IEnumerable<string> Slots(string path, string profile, bool existingOnly = false)
+    {
+        string directory = Path.GetDirectoryName(path)!;
         string name = "." + Path.GetFileName(path) + ".viem";
-        for (int i = 0; i < 100; i++) yield return Path.Combine(Path.GetDirectoryName(path)!, name + (i == 0 ? "" : "." + i) + ".swp");
+        if (!existingOnly || MayHaveSlots(directory, name))
+            for (int i = 0; i < 100; i++) yield return Path.Combine(directory, name + (i == 0 ? "" : "." + i) + ".swp");
+        directory = Path.Combine(profile, "Recovery");
         string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(path).ToUpperInvariant()))).ToLowerInvariant();
-        for (int i = 0; i < 100; i++) yield return Path.Combine(profile, "Recovery", hash + "." + i + ".swp");
+        if (!existingOnly || MayHaveSlots(directory, hash + "."))
+            for (int i = 0; i < 100; i++) yield return Path.Combine(directory, hash + "." + i + ".swp");
     }
     public static RecoveryCandidate[] Candidates(string path, string profile)
     {
         string foreign = Path.Combine(Path.GetDirectoryName(path)!, "." + Path.GetFileName(path) + ".swp");
-        return Slots(path, profile).Append(foreign).Where(File.Exists).Select(slot => Candidate(slot, path)).ToArray();
+        var candidates = Slots(path, profile, existingOnly: true).Where(File.Exists).Select(slot => Candidate(slot, path)).ToList();
+        if (File.Exists(foreign)) candidates.Add(new(foreign, null, null, null, null));
+        return candidates.ToArray();
     }
     private static RecoveryCandidate Candidate(string path, string target)
     {
@@ -144,6 +158,10 @@ internal sealed class DocumentRecovery : IDisposable
         if (Convert.ToHexString(SHA256.HashData(file)) != candidate.Digest || !OwnerHasExited(candidate.Record!)
             || InspectCandidate(handle) != candidate.Identity)
             throw new IOException("The recovery file or its owner changed; it was retained.");
+        DeleteHandle(handle);
+    }
+    private static void DeleteHandle(SafeFileHandle handle)
+    {
         // Delete the verified handle, never a path that could now name another
         // file. Windows removes its directory entry when this handle closes.
         var disposition = new FileDisposition { Delete = 1 };
@@ -151,6 +169,49 @@ internal sealed class DocumentRecovery : IDisposable
             throw new IOException("Could not delete the old recovery file; it was retained.", new Win32Exception(Marshal.GetLastWin32Error()));
     }
     public static DocumentRecovery Claim(CoreDocument document, string path, string profile, DispatcherQueue dispatcher, Action<Exception> report)
+    {
+        var (slot, record) = ClaimSlot(path, profile);
+        return new(document, slot, record, dispatcher, report);
+    }
+
+    // Only start after choosing the source and checking for a shared document.
+    // The worker owns just the file. Document callbacks and timers stay on the UI thread.
+    internal sealed class PendingClaim(string path, string profile) : IDisposable
+    {
+        private Task<(string Slot, RecoveryRecord Record)>? work = Task.Run(() => ClaimSlot(path, profile));
+#if DEBUG
+        internal string SlotForTesting => work!.GetAwaiter().GetResult().Slot;
+#endif
+
+        internal DocumentRecovery Attach(CoreDocument document, DispatcherQueue dispatcher, Action<Exception> report)
+        {
+            var pending = work ?? throw new ObjectDisposedException(nameof(PendingClaim));
+            var (slot, record) = pending.GetAwaiter().GetResult();
+            var recovery = new DocumentRecovery(document, slot, record, dispatcher, report);
+            work = null;
+            return recovery;
+        }
+
+        public void Dispose()
+        {
+            if (work == null) return;
+            // Configuration failed before handoff. Finish cleanup before the
+            // open returns, even if it was the last window in the process.
+            var pending = work;
+            work = null;
+            try {
+                var (slot, record) = pending.GetAwaiter().GetResult();
+                using var handle = OpenCandidate(slot, delete: true);
+                if (InspectCandidate(handle).Links != 1) return;
+                using var file = new FileStream(handle, FileAccess.Read);
+                byte[] expected = Encode(record);
+                if (file.Length == expected.Length && ReadContents(file).AsSpan().SequenceEqual(expected))
+                    DeleteHandle(handle);
+            } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    private static (string Slot, RecoveryRecord Record) ClaimSlot(string path, string profile)
     {
         double now = (DateTime.UtcNow - Epoch).TotalSeconds;
         var record = new RecoveryRecord(1, Guid.NewGuid(), Environment.ProcessId, Environment.MachineName, Path.GetFullPath(path), now, now, null);
@@ -162,7 +223,7 @@ internal sealed class DocumentRecovery : IDisposable
                 Directory.CreateDirectory(Path.GetDirectoryName(slot)!);
                 using var file = new FileStream(slot, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
                 file.Write(bytes); file.Flush(true);
-                return new(document, slot, record, dispatcher, report);
+                return (slot, record);
             }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }

@@ -20,6 +20,7 @@ internal sealed partial class EditorWindow
     private bool styleMenuRefreshQueued;
     private bool inputTargetRefreshQueued;
     private MenuFlyoutSubItem recentMenu = null!;
+    private string[] recentPaths = [];
     private MenuFlyoutSubItem headingMenu = null!, themeMenu = null!;
     private MenuFlyoutItem undoItem = null!, redoItem = null!;
     private ToggleMenuFlyoutItem wrapItem = null!;
@@ -81,7 +82,8 @@ internal sealed partial class EditorWindow
     private void BuildMenus()
     {
         BuildDocumentModeMenu();
-        recentMenu = Sub("Open Recent", "R");
+        recentMenu = Sub("Open Recent", "R", Separator(), ActionItem("Clear Menu", "C", preferences.ClearRecent));
+        recentMenu.Loaded += (_, _) => RefreshRecentMenu();
         Top("File", "F",
             Item("New", "N", () => { NewWindow(null); return Task.CompletedTask; }), Item("Open…", "O", OpenDialog), recentMenu, Separator(),
             Item("Close", "C", () => ActivePane == null ? Task.CompletedTask : ClosePane(ActivePane)),
@@ -251,11 +253,19 @@ internal sealed partial class EditorWindow
     }
     private void RefreshRecentMenu()
     {
-        if (recentMenu == null) return;
-        recentMenu.Items.Clear();
-        foreach (string path in preferences.Recent)
-        { var item = Item(Path.GetFileName(path), "", () => OpenNative(path)); ToolTipService.SetToolTip(item, path); recentMenu.Items.Add(item); }
-        recentMenu.Items.Add(Separator()); recentMenu.Items.Add(ActionItem("Clear Menu", "C", preferences.ClearRecent));
+        // The File menu loads this row before the submenu can open. Until
+        // then the persisted order may still change during launch.
+        if (!recentMenu.IsLoaded) return;
+        var paths = preferences.Recent;
+        if (recentPaths.SequenceEqual(paths)) return;
+        for (int i = recentPaths.Length - 1; i >= 0; i--) recentMenu.Items.RemoveAt(i);
+        for (int i = 0; i < paths.Length; i++) {
+            string path = paths[i];
+            var item = Item(Path.GetFileName(path), "", () => OpenNative(path));
+            ToolTipService.SetToolTip(item, path);
+            recentMenu.Items.Insert(i, item);
+        }
+        recentPaths = paths;
     }
     private void RefreshStyleMenus()
     {

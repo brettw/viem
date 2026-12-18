@@ -197,11 +197,12 @@ internal sealed partial class EditorWindow : Window
         var doc = new CoreDocument(source ?? [], path, format, encoding, fileFormat, reloading);
         return ConfigureNewDocument(doc, source ?? [], path);
     }
-    private CoreDocument ConfigureNewDocument(CoreDocument doc, byte[] source, string? path, bool missingOnDisk = false)
+    private CoreDocument ConfigureNewDocument(CoreDocument doc, byte[] source, string? path, bool missingOnDisk = false, bool launchOpen = false)
     {
         using var startup = Diagnostics.StartupPerformance.Measure("document.configure");
         try
         {
+            using var claim = launchOpen && path != null ? new DocumentRecovery.PendingClaim(path, preferences.DirectoryPath) : null;
             doc.ConfigureEditingDefaults(preferences.Indentation, preferences.Whitespace, preferences.TextWidth, preferences.Associations);
             string[] diagnostics = [];
             doc.ConfigureForEditing("theme styles", () => diagnostics = preferences.AttachThemeDocument(doc));
@@ -216,7 +217,9 @@ internal sealed partial class EditorWindow : Window
                     if (File.Exists(path) && (File.GetAttributes(path) & FileAttributes.ReadOnly) != 0) doc.SetReadOnly(true);
                 });
                 doc.ConfigureForEditing("recovery backups", () => {
-                    recoveries[doc] = DocumentRecovery.Claim(doc, path, preferences.DirectoryPath, DispatcherQueue, e => ActivePane?.Report(e));
+                    void Report(Exception error) => ActivePane?.Report(error);
+                    recoveries[doc] = claim?.Attach(doc, DispatcherQueue, Report)
+                        ?? DocumentRecovery.Claim(doc, path, preferences.DirectoryPath, DispatcherQueue, Report);
                 });
             }
             doc.Disposed += () => { recoveries.Remove(doc); styleDefaultsWarnings.Remove(doc); missingFileBaselines.Remove(doc); };
@@ -575,7 +578,7 @@ internal sealed partial class EditorWindow : Window
                 recovered = null; readOnly = false; retireCandidates = [];
             }
             else {
-                doc = ConfigureNewDocument(doc, source, path, missingOnDisk: !existsOnDisk);
+                doc = ConfigureNewDocument(doc, source, path, missingOnDisk: !existsOnDisk, launchOpen: preparedCore != null);
                 if (preparedCore != null) launch!.Adopted(doc, preparedCore);
             }
         }
