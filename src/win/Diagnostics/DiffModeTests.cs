@@ -395,9 +395,21 @@ internal sealed partial class EditorWindow
         var firstFrame = new EditorWindow(preferences, placement: placement, diffWindow: true);
         try {
             Check(firstFrame.diffEnabled && firstFrame.diffStarting && firstFrame.diffToolbar?.Visibility == Visibility.Visible
-                && firstFrame.diffSplitter != null && firstFrame.root.ColumnDefinitions[0].Width.IsStar
+                && firstFrame.Panes.Count == 0 && firstFrame.diffSplitter != null && firstFrame.root.ColumnDefinitions[0].Width.IsStar
                 && !firstFrame.AppWindow.IsVisible,
-                "A new diff window has its toolbar and two-column layout before first activation");
+                "A new diff window has its toolbar and split without a placeholder editor before activation");
+            var timer = firstFrame.diffRevealTimer!;
+            timer.Stop();
+            firstFrame.Activate();
+            var waiting = firstFrame.AddPane(firstFrame.NewDocument("slow base"u8.ToArray()));
+            await waiting.Ready;
+            Check(waiting.DeferringDiffPresentation && waiting.DrawingCacheBuilds == 0,
+                "The live canvas can become ready without waiting for a diff base or drawing alone");
+            timer.Interval = TimeSpan.FromMilliseconds(1);
+            timer.Start();
+            await WaitFor(() => waiting.PaintedDocumentForTesting == waiting.Document.State.document_id);
+            Check(firstFrame.comparison == null && !waiting.DeferringDiffPresentation && firstFrame.root.Opacity == 1,
+                "The slow-base deadline makes the live editor usable before Git finishes");
         } finally { firstFrame.closing = true; firstFrame.Close(); }
         try {
             string original = "# Heading\n\n" + string.Join("\n", Enumerable.Range(1, 110).Select(n => $"Line {n}")) + "\n";
@@ -423,7 +435,7 @@ internal sealed partial class EditorWindow
                     });
                 } finally { EditorWindow.DiffRevealTimeout = revealTimeout; }
                 window = App.Instance.Windows.Single(w => w != ordinary && w.comparison != null);
-                Check(!shownAlone && window.root.Opacity == 1 && !window.DiffContentHeldForTesting,
+                Check(!shownAlone && window.root.Opacity == 1 && !window.HoldingDiffContent,
                     "A new diff window shows its content only once both sides are installed");
                 var livePane = window.ActivePane!;
                 var liveView = livePane.View!;
@@ -584,6 +596,52 @@ internal sealed partial class EditorWindow
             await File.WriteAllTextAsync(a, "live a"); File.Delete(b);
             await File.WriteAllTextAsync(Path.Combine(directory, "outside"), "modified");
             var request = new OpenInvocation(["--diff", "sub/a"], directory);
+            await CheckInitialDiff(request, a, "file");
+            await CheckInitialDiff(new(["--diff"], scoped), a, "folder");
+            async Task CheckInitialDiff(OpenInvocation invocation, string expected, string kind) {
+                string profilePath = Directory.CreateDirectory(Path.Combine(preferences.DirectoryPath, "initial-" + kind)).FullName;
+                await File.WriteAllTextAsync(Path.Combine(profilePath, "startup.viem"),
+                    "set timeoutlen=123\nautocmd VimEnter * set scrolloff=2\nautocmd VimEnter * set syntax=cpp\nautocmd GUIEnter * set syntax=rust\n");
+                var profile = new Preferences(profilePath);
+                using var launch = new LaunchPreparation(invocation, profile);
+                bool entered = CoreView.EnteredGuiForTesting;
+                var timeout = DiffRevealTimeout;
+                DiffRevealTimeout = TimeSpan.FromSeconds(30);
+                var target = new EditorWindow(profile, placement: placement, diffWindow: true);
+                DiffRevealTimeout = timeout;
+                App.Instance.Windows.Add(target);
+                try {
+                    var split = target.diffSplitter;
+                    bool deferred = false;
+                    target.BeforeDiffSyncForTesting = (live, basis) => {
+                        deferred = target.HoldingDiffContent && target.diffSplitter == split
+                            && new[] { live, basis }.All(p => p.View?.Display == VIEM_VIEW_DISPLAY_DIFF
+                                && p.DeferringDiffPresentation && p.DrawingCacheBuilds == 0
+                                && p.LineNumbersForTesting == null && p.GutterWidth > 0);
+                    };
+                    CoreView.EnteredGuiForTesting = false;
+                    target.Activate();
+                    await target.OpenArguments(invocation, launch);
+                    Check(deferred, $"A {kind} diff sizes both gutters without presenting either pane before sync");
+                    var live = target.ActivePane!;
+                    var basis = target.diffLeft!;
+                    var liveLanguage = DocumentModes.Read(live.View!).Language;
+                    var baseLanguage = DocumentModes.Read(basis.View!).Language;
+                    Check(profile.ScriptTimeoutLength == 123 && profile.ScriptScrollOff == 2
+                        && SamePath(expected, live.Document.FilePath) && liveLanguage == "rust" && baseLanguage == "rust",
+                        $"A {kind} diff applies startup options, VimEnter and GUIEnter in order to the real live file before language sync");
+                    await WaitFor(() => live.PaintedDocumentForTesting == live.Document.State.document_id
+                        && basis.PaintedDocumentForTesting == basis.Document.State.document_id);
+                    Check(!target.HoldingDiffContent && target.root.Opacity == 1 && basis.Opacity == 1
+                        && target.comparison != null && target.diffSplitter == split,
+                        $"The first {kind} comparison paints both documents in the original split");
+                } finally {
+                    CoreView.EnteredGuiForTesting = entered;
+                    target.closing = true;
+                    target.Close();
+                    App.Instance.Windows.Remove(target);
+                }
+            }
             using (var launch = new LaunchPreparation(request, preferences)) {
                 var live = (await launch.FileForTesting!)!.PendingForTesting!;
                 var basis = (await launch.GitForTesting!)!.Base!.PendingForTesting!;

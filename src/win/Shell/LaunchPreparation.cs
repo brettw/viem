@@ -43,10 +43,10 @@ internal sealed partial class EditorWindow
             if (first == null && !Arguments.Diff) return;
             try { path = first == null ? request.Directory : ResolvePath(first, request.Directory); }
             catch (Exception e) when (e is ArgumentException or IOException or NotSupportedException) { return; }
-            if (first != null && preferences.Error == null) PrepareLaunchSyntax(Arguments, request.Directory, preferences);
             var token = stop.Token;
-            if (first != null) file = Task.Run(() => ReadFile(path, token), token);
             if (Arguments.Diff) git = Task.Run(() => ReadGit(path, token), token);
+            if (preferences.Error == null) PrepareLaunchSyntax(path, preferences, git, token);
+            if (first != null) file = Task.Run(() => ReadFile(path, token), token);
         }
 
         private static async Task<Source?> ReadFile(string path, CancellationToken token)

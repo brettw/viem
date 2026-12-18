@@ -62,13 +62,15 @@ internal sealed partial class EditorWindow
                 Check(pending.Handle == 0 && DocumentRecovery.Candidates(path, preferences.DirectoryPath).Length == 0,
                     "Abandoning a prepared open releases its private core without claiming a slot");
             }
-            using (var launch = new LaunchPreparation(request, preferences)) {
+            foreach (bool diff in new[] { false, true }) {
+                var openingRequest = diff ? new OpenInvocation(["--diff", "first.md"], directory) : request;
+                using var launch = new LaunchPreparation(openingRequest, preferences);
                 var pending = (await launch.FileForTesting!)!.PendingForTesting!;
                 var snapshot = new RecoverySnapshot("# Unsaved\r\n"u8.ToArray(), "markdown", 1, 1, 1, 1);
                 var record = new RecoveryRecord(1, Guid.NewGuid(), int.MaxValue, Environment.MachineName, path, 1, 1, snapshot);
                 File.WriteAllBytes(Path.Combine(directory, ".first.md.viem.swp"), DocumentRecovery.Encode(record));
                 await using var editor = await TestEditor.Open(preferences, "", VIEM_FORMAT_PLAIN_TEXT);
-                var opening = editor.Window.OpenArguments(request, launch);
+                var opening = editor.Window.OpenArguments(openingRequest, launch);
                 ContentDialog? dialog = null;
                 Button? open = null;
                 try {
@@ -80,6 +82,8 @@ internal sealed partial class EditorWindow
                             .FirstOrDefault(b => b.Name == "PrimaryButton" && b.IsLoaded);
                         return open != null;
                     }), "A recovery slot created after preparation still prompts before publication");
+                    if (diff) Check(!editor.Window.HoldingDiffContent && editor.Window.root.Opacity == 1,
+                        "A recovery prompt immediately reveals a launching diff window");
                     var choices = FormattingToolbarTests.Descendants<RadioButtons>(dialog!).Single();
                     choices.SelectedIndex = ((List<string>)choices.ItemsSource).IndexOf("Recover Unsaved Changes");
                     new ButtonAutomationPeer(open!).Invoke();
@@ -89,6 +93,8 @@ internal sealed partial class EditorWindow
                         && document.Source(document.State.document_revision).AsSpan().SequenceEqual(snapshot.source)
                         && editor.Window.HasSavedBaselineForTesting(document, File.ReadAllBytes(path)),
                         "Recovery supersedes the prepared disk core and keeps the disk bytes as the saved baseline");
+                    if (diff) Check(editor.Pane.View!.Display == VIEM_VIEW_DISPLAY_DIFF && editor.Window.comparison != null,
+                        "Recovered Markdown opens in the live Code pane of the comparison");
                 } finally { dialog?.Hide(); }
             }
             using var blocking = new LaunchPreparation(new(["--diff"], directory, "test-pipe"), preferences);

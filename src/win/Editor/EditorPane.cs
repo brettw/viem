@@ -140,11 +140,18 @@ internal sealed partial class EditorPane : Grid, IDisposable
     }
 
     private readonly bool diffBasePane;
+    internal bool DeferringDiffPresentation { get; private set; }
+    internal void PresentDiff()
+    {
+        DeferringDiffPresentation = false;
+        Refresh();
+    }
     public EditorPane(EditorWindow window, CoreDocument document, Preferences preferences, bool diffBasePane = false)
     {
         using var startup = Diagnostics.StartupPerformance.Measure("pane.initialize");
         this.window = window; Document = document; this.preferences = preferences;
         this.diffBasePane = diffBasePane;
+        DeferringDiffPresentation = diffBasePane || window.HoldingDiffContent;
         prompt = new(this, preferences) { Visibility = Visibility.Collapsed };
         RowDefinitions.Add(new() { Height = new(1, GridUnitType.Star) }); RowDefinitions.Add(new() { Height = GridLength.Auto });
         ColumnDefinitions.Add(new() { Width = GridLength.Auto }); ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) }); ColumnDefinitions.Add(new() { Width = GridLength.Auto });
@@ -160,7 +167,7 @@ internal sealed partial class EditorPane : Grid, IDisposable
         inputLayer.IsHitTestVisible = true; input.IsHitTestVisible = false;
         Canvas.CreateResources += (_, _) => { try { Attach(); } catch (Exception error) { ready.TrySetException(error); Report(error); } };
         Canvas.Draw += (_, args) => Run(() => {
-            if (disposed) return;
+            if (disposed || DeferringDiffPresentation) return;
             using (Diagnostics.StartupPerformance.Measure("editor.draw")) Draw(args.DrawingSession);
             scrollbarPaint.Invalidate();
 #if DEBUG
@@ -281,7 +288,13 @@ internal sealed partial class EditorPane : Grid, IDisposable
         preferences.StartupApplicationOptionsApplied = true;
         Run(() => View.TakeStartupEffects(applyStartup));
         if (InitialNumber is { } number) { View.Number(number); InitialNumber = null; keepsInheritedNumbers = true; }
-        ApplyPreferences(); Refresh(); if (IsActive) FocusEditor();
+        ApplyPreferences();
+        if (DeferringDiffPresentation) {
+            viewport = View.Viewport;
+            FollowCodeWordWrap();
+            ReserveDiffGutter();
+        } else Refresh();
+        if (IsActive) FocusEditor();
         ready.TrySetResult(View);
         if (!diffBasePane) window.PaneReady(this);
     }
@@ -701,7 +714,16 @@ internal sealed partial class EditorPane : Grid, IDisposable
         // Estimated document heights cannot identify the actual last row.
         // Let core materialize and clamp at the real end when the thumb reaches it.
         float top = vertical.Maximum > 0 && value >= vertical.Maximum ? float.MaxValue : (float)value;
-        Run(() => { RefreshScrollGeometry(); View.Scroll(View.Viewport.left, top); });
+        Run(() => {
+            RefreshScrollGeometry();
+            View.Scroll(View.Viewport.left, top);
+            // Publishing the aligned peer can measure more wrapped rows and
+            // extend both ranges. Honor an end drag once against that new bound.
+            if (top == float.MaxValue && window.IsDiffWindow) {
+                var aligned = View.Viewport;
+                if (aligned.top < aligned.maximum_top) View.Scroll(aligned.left, top);
+            }
+        });
     }
 
     public void Refresh() => Refresh(afterLiveEdit: false);
@@ -709,7 +731,7 @@ internal sealed partial class EditorPane : Grid, IDisposable
     private void Refresh(bool afterLiveEdit)
     {
         using var measurement = Diagnostics.InputPerformance.Measure("refresh");
-        if (View == null || disposed || installingDocument) return;
+        if (View == null || disposed || installingDocument || DeferringDiffPresentation) return;
         if (refreshing) { refreshPending = true; return; }
         refreshing = true;
         float previousTop = viewport.top;
@@ -855,7 +877,12 @@ internal sealed partial class EditorPane : Grid, IDisposable
             if (!keepsNumbers && View.NumberEnabled != numbers) Run(() => View.Number(numbers));
         }
         else { proseWrap = wrap; return; }
-        if (target != wrap) Run(() => View!.Wrap(target));
+        if (target != wrap) Run(() => {
+            View!.Wrap(target);
+            // A held view skips the Changed refresh that would normally
+            // record this choice. Don't mirror it back as a user change.
+            if (DeferringDiffPresentation) presentedWrap = target;
+        });
     }
 
     /// Give this view `wrap`; in Code, that is also the remembered choice.

@@ -366,9 +366,9 @@ internal sealed partial class EditorPane
         if (diffBaseTitle == title && diffBaseFile == file) return;
         diffBaseTitle = title; diffBaseFile = file;
         mode.Width = Math.Ceiling(Math.Max(mode.Width, MeasureStatusText(title)));
+        mode.Text = title;
         filePathIdentity = null;
-        RefreshStatusFilePath();
-        Refresh();
+        UpdateStatusPresentation(refreshPrompt: false);
     }
 
     internal void RefreshStatusFilePath()

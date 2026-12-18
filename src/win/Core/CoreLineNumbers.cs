@@ -20,10 +20,15 @@ internal sealed unsafe partial class CoreView
             && SameLayout(current.identity, expected.identity) && current.viewport.Equals(expected.viewport)
             && current.flags == expected.flags && current.current_source_line == expected.current_source_line;
     }
-    internal LineNumberSnapshot LineNumbers(ViemLayoutSnapshotIdentity expected)
+    internal ViemLineNumberSnapshotInfo LineNumberInfo()
     {
         var info = new ViemLineNumberSnapshotInfo();
         Check(viem_core_view_line_number_snapshot_info(Document.Handle, Id, &info), "Read line numbers");
+        return info;
+    }
+    internal LineNumberSnapshot LineNumbers(ViemLayoutSnapshotIdentity expected)
+    {
+        var info = LineNumberInfo();
         if (!SameLayout(info.identity, expected)) throw new CoreException(VIEM_STATUS_STALE_REVISION, "Line number geometry changed.");
         var regions = new ViemLineNumberRegion[checked((int)info.region_count)];
         var identity = info.identity; var viewport = info.viewport; ulong count = 0;

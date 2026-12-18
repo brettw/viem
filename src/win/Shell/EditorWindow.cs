@@ -59,7 +59,6 @@ internal sealed partial class EditorWindow : Window
         Diagnostics.StartupPerformance.Mark("window.resourcesReady");
         Title = "Viem";
         using (Diagnostics.StartupPerformance.Measure("window.attachContent")) Content = root;
-        if (diffWindow) HoldDiffContent();
         root.RowDefinitions.Add(new() { Height = GridLength.Auto }); root.RowDefinitions.Add(new() { Height = GridLength.Auto }); root.RowDefinitions.Add(new() { Height = GridLength.Auto }); root.RowDefinitions.Add(new() { Height = new(1, GridUnitType.Star) });
         root.RowDefinitions.Insert(3, new() { Height = GridLength.Auto });
         // The diff base and its splitter, then the panes; the first two are
@@ -118,18 +117,14 @@ internal sealed partial class EditorWindow : Window
         using (Diagnostics.StartupPerformance.Measure("window.menus")) BuildMenus();
         ConfigureMenuAccessKeys();
         ApplyPreferences();
+        if (IsDiffWindow) BeginInitialDiff();
         if (launch != null && HasLaunchFiles(launch.Arguments))
         {
             // The real document can be opened as soon as the shell is arranged.
-            // Do not create and shape an empty editor merely to trigger startup.
             root.Loaded += (_, _) => BeginFileLaunch();
         }
-        else using (Diagnostics.StartupPerformance.Measure("window.initialPane")) AddPane(document ?? NewDocument(), display: display);
-        if (IsDiffWindow) {
-            diffStarting = true;
-            BeginDiff();
-            AttachDiffSplitter();
-        }
+        else if (!diffWindow || document != null)
+            using (Diagnostics.StartupPerformance.Measure("window.initialPane")) AddPane(document ?? NewDocument(), display: display);
         WindowSizing.TrackMinimumSize(this, () => new(Math.Max(480, paneGrid.MinimumSize.Width),
             Math.Max(280, paneGrid.MinimumSize.Height + Math.Max(0, root.ActualHeight - paneGrid.ActualHeight))));
     }
@@ -574,7 +569,7 @@ internal sealed partial class EditorWindow : Window
             else doc.ConfigurationWarning("The previous recovery file was retained because a new recovery backup could not be established.");
         }
         if (readOnly) doc.SetReadOnly(true);
-        uint? recoveredDisplay = recovered == null ? null : CoreDocument.IsMarkdown(recovered.Format) ? VIEM_VIEW_DISPLAY_PREVIEW : VIEM_VIEW_DISPLAY_SOURCE;
+        uint? recoveredDisplay = recovered == null || (IsDiffWindow && !newWindow) ? null : CoreDocument.IsMarkdown(recovered.Format) ? VIEM_VIEW_DISPLAY_PREVIEW : VIEM_VIEW_DISPLAY_SOURCE;
         if (newWindow)
         {
             var window = NewWindow(doc, display: recoveredDisplay);

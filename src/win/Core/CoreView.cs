@@ -157,24 +157,58 @@ internal sealed unsafe partial class CoreView : IDisposable
         fixed (byte* p = bytes) return viem_core_view_send_text_with_host_context(Document.Handle, Id, p, (ulong)bytes.Length, context, outcome, effects);
     });
     private static bool enteredGui;
+#if DEBUG
+    internal static bool EnteredGuiForTesting { get => enteredGui; set => enteredGui = value; }
+#endif
+    private (ulong Token, string? Next)? startupContinuation;
+    private TaskCompletionSource? startupCompletion;
+    internal Task StartupComplete => startupCompletion?.Task ?? Task.CompletedTask;
     public void ResumeScript(ulong token, bool success)
     {
         if (Id == 0 || Document.Handle == 0) return;
-        Send((c, o, e) => viem_core_view_resume_script(Document.Handle, Id, token, success ? 1u : 0u, c, o, e));
+        var pending = startupContinuation;
+        bool startup = pending?.Token == token;
+        try {
+            var effects = Send((c, o, e) => viem_core_view_resume_script(Document.Handle, Id, token, success ? 1u : 0u, c, o, e),
+                publish: !startup);
+            if (startup) ContinueStartup(effects, success ? pending?.Next : null);
+        } catch {
+            if (startup) FinishStartup();
+            throw;
+        }
     }
     public void TakeStartupEffects(bool applyApplicationOptions)
     {
         var effects = Send((c, o, e) => viem_core_view_take_startup_effects(Document.Handle, Id, o, e), publish: false);
-        if (effects != null) {
-            if (!applyApplicationOptions) effects = effects with { Requests = effects.Requests.Where(request =>
-                (request.Value.flags & VIEM_EX_FRONTEND_STARTUP_APPLICATION) == 0).ToArray() };
-            Effects?.Invoke(effects);
+        if (effects != null && !applyApplicationOptions) effects = effects with { Requests = effects.Requests.Where(request =>
+            (request.Value.flags & VIEM_EX_FRONTEND_STARTUP_APPLICATION) == 0).ToArray() };
+        string? next = enteredGui ? null : "VimEnter";
+        enteredGui = true;
+        try { ContinueStartup(effects, next); }
+        catch { FinishStartup(); throw; }
+    }
+    // A host option can suspend a handler until the dispatcher resumes
+    // its script. Finish that handler before sending the next enter event.
+    private void ContinueStartup(HostEffects? effects, string? next)
+    {
+        while (true) {
+            if (effects?.Requests.LastOrDefault(r => r.Value.kind == VIEM_EX_FRONTEND_SCRIPT_CONTINUATION) is { } continuation) {
+                startupCompletion ??= new(TaskCreationOptions.RunContinuationsAsynchronously);
+                startupContinuation = (continuation.Value.window_count, next);
+                Effects?.Invoke(effects);
+                return;
+            }
+            if (effects != null) Effects?.Invoke(effects);
+            if (next == null || Id == 0) break;
+            effects = FireAutocmd(next);
+            next = next == "VimEnter" ? "GUIEnter" : null;
         }
-        if (!enteredGui) {
-            enteredGui = true;
-            if (FireAutocmd("VimEnter") is { } entered) Effects?.Invoke(entered);
-            if (FireAutocmd("GUIEnter") is { } gui) Effects?.Invoke(gui);
-        }
+        FinishStartup();
+    }
+    private void FinishStartup()
+    {
+        startupContinuation = null;
+        startupCompletion?.TrySetResult();
     }
     public void FlushMapping() => Send((c, o, e) => viem_core_view_flush_mapping_with_host_context(Document.Handle, Id, c, o, e));
     public void Command(string keys) { foreach (var rune in keys.EnumerateRunes()) Key(VIEM_KEY_CHARACTER, (uint)rune.Value); }
@@ -409,6 +443,7 @@ internal sealed unsafe partial class CoreView : IDisposable
     public void Dispose()
     {
         if (Id == 0) return;
+        startupCompletion?.TrySetCanceled();
         pendingWork.Stop();
         pendingWork.Tick -= AdvancePendingWork;
         Document.Changed -= SynchronizePendingWork;

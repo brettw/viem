@@ -132,13 +132,28 @@ internal sealed partial class EditorPane
         if (View == null || snapshot == null) return;
         lineNumbers = View.LineNumbers(snapshot.Info.identity);
         if (!lineNumbers.Enabled) { gutterStyleKey = null; SetGutterWidth(0); return; }
+        SizeGutter(lineNumbers.Info, lineNumbers.Info.flags & DiffMask, viewport.scale);
+    }
+
+    // Before sync there are no diff bands yet. Measure the two styles
+    // for this side and validate the actual underlay on the first refresh.
+    private void ReserveDiffGutter()
+    {
+        if (View == null || !View.NumberEnabled) return;
+        uint side = diffBasePane ? Interop.Native.VIEM_LINE_NUMBER_DIFF_REMOVED : Interop.Native.VIEM_LINE_NUMBER_DIFF_ADDED;
+        try { SizeGutter(View.LineNumberInfo(), side, View.Viewport.scale); }
+        catch (Interop.CoreException) { /* The first refresh retries with the synchronized geometry. */ }
+    }
+
+    private void SizeGutter(Interop.ViemLineNumberSnapshotInfo info, uint side, float scale)
+    {
+        if (View == null) return;
         var identity = View.StyleIdentity();
         var theme = preferences.Theme;
-        uint side = lineNumbers.Info.flags & DiffMask;
-        int digits = DecimalDigits(lineNumbers.Info.source_line_count);
-        ulong environment = snapshot.Info.identity.measurement_environment_id, metrics = View.Provider.Generation;
+        int digits = DecimalDigits(info.source_line_count);
+        ulong environment = info.identity.measurement_environment_id, metrics = View.Provider.Generation;
         var key = new GutterStyleKey(identity.document_id, identity.style_sheet_revision, environment, metrics,
-            viewport.scale, side, digits, theme.Foreground, theme.Background);
+            scale, side, digits, theme.Foreground, theme.Background);
         if (gutterStyleKey == key) { lineNumberCanvas.Invalidate(); return; }
 
 #if DEBUG
@@ -148,14 +163,14 @@ internal sealed partial class EditorPane
         var fallback = ChromeStyle.Fallback(theme.Foreground, theme.Background);
         var normal = ChromeStyle.ResolveLineNumber(sheet, current: false, fallback);
         var current = ChromeStyle.ResolveLineNumber(sheet, current: true, normal);
-        lineNumberStyle = normal.Scaled(viewport.scale);
-        currentLineNumberStyle = current.Scaled(viewport.scale);
+        lineNumberStyle = normal.Scaled(scale);
+        currentLineNumberStyle = current.Scaled(scale);
         diffNumberStyle = currentDiffNumberStyle = null;
         if (side != 0) {
             var diffSheet = View.Styles(sheet.Identity, gutterUnderlay: side);
             var changed = ChromeStyle.ResolveLineNumber(diffSheet, current: false, fallback);
-            diffNumberStyle = changed.Scaled(viewport.scale);
-            currentDiffNumberStyle = ChromeStyle.ResolveLineNumber(diffSheet, current: true, changed).Scaled(viewport.scale);
+            diffNumberStyle = changed.Scaled(scale);
+            currentDiffNumberStyle = ChromeStyle.ResolveLineNumber(diffSheet, current: true, changed).Scaled(scale);
         }
         if (numberMetrics != (environment, metrics)) {
             Array.Clear(numberMeasurements);

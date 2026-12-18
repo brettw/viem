@@ -20,30 +20,39 @@ internal sealed partial class EditorWindow
     }
     // The normal open remains authoritative for detection and diagnostics.
     // Copy preferences on the UI thread before handing the hint to the worker.
-    private static unsafe void PrepareLaunchSyntax(LaunchArguments launch, string directory, Preferences preferences)
+    private static void PrepareLaunchSyntax(string path, Preferences preferences, Task<LaunchPreparation.Git?>? git, CancellationToken token)
     {
-        var filename = launch.Filenames[0];
-        bool preview = !launch.Diff && preferences.MarkdownFormattedView;
+        bool preview = git == null && preferences.MarkdownFormattedView;
         byte[] associations = preferences.Associations;
         byte[] startup = preferences.StartupCommands;
-        _ = Task.Run(() => {
+        _ = Task.Run(async () => {
             try {
-                var path = ResolvePath(filename, directory);
-                if (!File.Exists(path) || (preview && CoreDocument.IsMarkdown(CoreDocument.FormatForPath(path)))) return;
-                if (startup.Length != 0) {
-                    byte allowed = 0;
-                    fixed (byte* commands = startup)
-                        if (viem_startup_allows_syntax_hint(commands, (ulong)startup.Length, &allowed) != VIEM_STATUS_OK || allowed == 0)
-                            return;
+                if (!File.Exists(path)) {
+                    // A folder's first filename becomes known on the listing
+                    // worker, often well before the live canvas attaches.
+                    if (git == null || await git.ConfigureAwait(false) is not { Base: null, Files.Length: > 0 } folder) return;
+                    path = folder.Files[0].Path;
                 }
-                byte[] name = Encoding.UTF8.GetBytes(path);
-                fixed (byte* p = name, table = associations)
-                    _ = viem_prepare_code_syntax_for_filename(p, (ulong)name.Length, table, (ulong)associations.Length);
+                if (token.IsCancellationRequested || (preview && CoreDocument.IsMarkdown(CoreDocument.FormatForPath(path)))) return;
+                PrepareSyntaxHint(path, startup, associations);
             }
-            catch (Exception e) when (e is ArgumentException or IOException or NotSupportedException) {
-                // OpenInvocation reports invalid paths.
+            catch (Exception e) when (e is ArgumentException or IOException or NotSupportedException or OperationCanceledException or CoreException) {
+                // The open owns path and Git diagnostics.
             }
-        });
+        }, token);
+    }
+
+    private static unsafe void PrepareSyntaxHint(string path, byte[] startup, byte[] associations)
+    {
+        if (startup.Length != 0) {
+            byte allowed = 0;
+            fixed (byte* commands = startup)
+                if (viem_startup_allows_syntax_hint(commands, (ulong)startup.Length, &allowed) != VIEM_STATUS_OK || allowed == 0)
+                    return;
+        }
+        byte[] name = Encoding.UTF8.GetBytes(path);
+        fixed (byte* p = name, table = associations)
+            _ = viem_prepare_code_syntax_for_filename(p, (ulong)name.Length, table, (ulong)associations.Length);
     }
 
     private static bool HasLaunchFiles(LaunchArguments arguments)
@@ -51,7 +60,7 @@ internal sealed partial class EditorWindow
 #if DEBUG
         if (Diagnostics.FrontendSmokeTests.ReportPath != null) return false;
 #endif
-        return arguments.Error == null && !arguments.Diff && arguments.Filenames.Length > 0;
+        return arguments.Error == null && (arguments.Diff || arguments.Filenames.Length > 0);
     }
     private void BeginFileLaunch()
     {
@@ -70,7 +79,8 @@ internal sealed partial class EditorWindow
         catch (Exception error)
         {
             if (closed) return;
-            if (Panes.Count == 0) AddPane(NewDocument());
+            if (diffStarting && comparison == null) EndDiff();
+            if (Panes.Count == 0) { IsDiffWindow = false; AddPane(NewDocument()); }
             ActivePane?.Report(error);
         }
         finally { ReleaseLaunchPreparation(); }

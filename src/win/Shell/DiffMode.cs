@@ -77,8 +77,9 @@ internal sealed partial class EditorWindow
     // content shows at once when diff mode ends or a dialog needs it.
     internal static TimeSpan DiffRevealTimeout = TimeSpan.FromSeconds(1.5);
     private DispatcherQueueTimer? diffRevealTimer;
+    internal bool HoldingDiffContent => diffRevealTimer != null;
 #if DEBUG
-    internal bool DiffContentHeldForTesting => diffRevealTimer != null;
+    private Action<EditorPane, EditorPane>? BeforeDiffSyncForTesting;
 #endif
 
     private void HoldDiffContent()
@@ -91,11 +92,28 @@ internal sealed partial class EditorWindow
         diffRevealTimer.Start();
     }
 
+    private void BeginInitialDiff()
+    {
+        if (diffEnabled) return;
+        if (!IsDiffWindow) {
+            IsDiffWindow = true;
+            windowPlacement.ApplyDiffFrame(this, cascade: false);
+        }
+        diffStarting = true;
+        HoldDiffContent();
+        BeginDiff();
+        AttachDiffSplitter();
+    }
+
     private void RevealDiffContent()
     {
         if (diffRevealTimer is not { } timer) return;
         diffRevealTimer = null;
         timer.Stop();
+        // A dialog or a slow base releases the live editor independently.
+        // The protected base still waits for the comparison and its language.
+        if (!closed) foreach (var pane in Panes)
+            if (pane.DeferringDiffPresentation) pane.PresentDiff();
         root.Opacity = 1;
     }
 
@@ -168,7 +186,7 @@ internal sealed partial class EditorWindow
         // SetActive must not start a competing base request in that gap.
         diffStarting = true;
         try {
-            BeginDiff();
+            if (!diffEnabled) BeginDiff();
             if (ActivePane is { } pane) {
                 var view = await pane.Ready;
                 if (view.Display != VIEM_VIEW_DISPLAY_DIFF) view.SetDisplay(VIEM_VIEW_DISPLAY_DIFF);
@@ -179,6 +197,7 @@ internal sealed partial class EditorWindow
 
     private void EndDiff()
     {
+        diffStarting = false;
         RevealDiffContent();
         diffEnabled = false;
         ++diffGeneration;
@@ -408,7 +427,7 @@ internal sealed partial class EditorWindow
         var token = (folderOpen ?? request!).Token;
         try {
             if (diffLive != live) {
-                DetachDiff();
+                if (diffLive != null) DetachDiff();
                 diffLive = live;
             }
             UpdateDiffToolbar();
@@ -526,6 +545,10 @@ internal sealed partial class EditorWindow
     private async Task InstallDiff(EditorPane live, PreparedDiff prepared, CancellationToken token)
     {
         var view = live.View!;
+        // Enter handlers can still be choosing the live language. The first
+        // sync copies it to the base and starts both highlighting requests.
+        await view.StartupComplete.WaitAsync(token);
+        token.ThrowIfCancellationRequested();
         bool numbers = preferences.Get("diff", "lineNumbers", true);
         comparison?.Dispose();
         comparison = null;
@@ -539,6 +562,10 @@ internal sealed partial class EditorWindow
         }
         var leftView = await diffLeft!.Ready.WaitAsync(token);
         token.ThrowIfCancellationRequested();
+        // Apply the reserved gutters before the core requests syntax for
+        // the two visible regions. SizeChanged can run during this pass.
+        if (diffLeft.DeferringDiffPresentation) root.UpdateLayout();
+        token.ThrowIfCancellationRequested();
         bool deleted = prepared.Deleted && !live.Document.IsDirty;
         if (deletedSide != deleted) {
             live.Document.ProtectDeletedSide(deleted);
@@ -546,6 +573,9 @@ internal sealed partial class EditorWindow
         }
         if (leftView.NumberEnabled != numbers) leftView.Number(numbers);
         if (view.NumberEnabled != numbers) view.Number(numbers);
+#if DEBUG
+        BeforeDiffSyncForTesting?.Invoke(live, diffLeft);
+#endif
         comparison = new(leftView, view, diffAligned, diffCollapsed, diffContextLines);
         SyncDiff();
         diffLeft.Opacity = 1;
@@ -609,7 +639,7 @@ internal sealed partial class EditorWindow
         diffFiles = prepared.Files; diffBase = prepared.Basis; diffGit = prepared.Git;
         InstallDiffDirectory(prepared);
         live.ClearDiffMarks(); left.ClearDiffMarks();
-        if (firstBase) left.Refresh(); else left.FinishReplacement();
+        if (firstBase) left.PresentDiff(); else left.FinishReplacement();
         live.FinishReplacement();
         left.Opacity = 1;
         RevealDiffContent();
@@ -644,8 +674,8 @@ internal sealed partial class EditorWindow
         mirroring = true;
         try {
             if (diffAligned && !wasMirroring) comparison.Mirror(fromLive);
-            diffLeft.Refresh();
-            diffLive.Refresh();
+            diffLeft.PresentDiff();
+            diffLive.PresentDiff();
         } finally { mirroring = wasMirroring; }
     }
     // A source edit is anchored in the live pane. Even when base filler
@@ -936,24 +966,30 @@ internal sealed partial class EditorWindow
         UpdateDiffToolbar();
     }
 
-    private bool CanReuseForDiff => (!diffEnabled || diffStarting) && Panes.Count == 1 && ActivePane is { } pane && IsPristine(pane.Document);
+    private bool CanReuseForDiff => IsDiffWindow && Panes.Count == 0
+        || (!diffEnabled || diffStarting) && Panes.Count == 1 && ActivePane is { } pane && IsPristine(pane.Document);
+
+    private void CloseUnusedDiffWindow()
+    {
+        if (closed || ActivePane is { } pane && !IsPristine(pane.Document)) return;
+        closing = true;
+        Close();
+    }
 
     private async Task OpenLaunchDiffFile(string path, ulong? line, string directory, LaunchPreparation? launch = null)
     {
         var target = CanReuseForDiff ? this : NewWindow(null, diffWindow: true);
         try {
-            target.IsDiffWindow = true;
+            target.BeginInitialDiff();
             target.diffDirectory = directory;
-            await target.ActivePane!.Ready;
             if (target != this) launch = null;
             await target.OpenPath(path, compareHere: true, launch: launch);
             target.singleFileDiff = true;
-            if (target == this) target.windowPlacement.ApplyDiffFrame(target, cascade: false);
             await target.EnableDiff(launch);
             if (line.HasValue) target.View?.GoToLine(line.Value);
         } catch {
-            if (target != this && target.ActivePane is { } empty && IsPristine(empty.Document))
-                await target.ClosePane(empty, force: true);
+            if (!target.closed && target.diffStarting) target.EndDiff();
+            if (target != this) target.CloseUnusedDiffWindow();
             throw;
         }
     }
@@ -977,26 +1013,35 @@ internal sealed partial class EditorWindow
             var target = pristine ? this : NewWindow(null, diffWindow: true);
             long generation = target.diffGeneration;
             try {
-                await target.ActivePane!.Ready.WaitAsync(request.Token);
-                if (target.diffEnabled) target.EndDiff();
-                target.IsDiffWindow = true;
-                target.View!.SetDisplay(VIEM_VIEW_DISPLAY_DIFF);
-                target.BeginDiff();
-                target.AttachDiffSplitter();
-                if (pristine) target.windowPlacement.ApplyDiffFrame(target, cascade: false);
+                target.BeginInitialDiff();
+                if (target.ActivePane is { } existing) {
+                    var view = await existing.Ready.WaitAsync(request.Token);
+                    if (view.Display != VIEM_VIEW_DISPLAY_DIFF) view.SetDisplay(VIEM_VIEW_DISPLAY_DIFF);
+                }
                 target.diffScope = target.diffDirectory = Path.GetFullPath(path);
-                target.diffStarting = false;
                 target.diffBase = basis;
-                target.diffLive = target.ActivePane;
-                // A folder without changes shows an empty buffer and lists none.
                 using var folderOpen = target.StartDiffRequest(request.Token);
                 generation = target.diffGeneration;
-                await target.LoadDiff(requested: basis, listedFiles: files, folderOpen: folderOpen, listedGit: git);
+                bool openingFile = target.ActivePane == null && files.Length != 0;
+                if (openingFile) {
+                    // The first live editor owns startup effects and can be
+                    // revealed on timeout even while Git is reading the base.
+                    _ = target.Prefetch((basis, files[0].BasePath));
+                    await target.OpenPath(files[0].Path, compareHere: true, diffGenerationAtOpen: generation,
+                        cancellation: folderOpen.Token);
+                }
+                // Only a folder without changes needs an untitled editor.
+                var live = target.ActivePane ?? target.AddPane(target.NewDocument());
+                await live.Ready.WaitAsync(folderOpen.Token);
+                folderOpen.Token.ThrowIfCancellationRequested();
+                if (target.ActivePane != live) throw new OperationCanceledException();
+                target.diffLive = live;
+                target.diffStarting = false;
+                await target.LoadDiff(requested: openingFile ? null : basis, listedFiles: files, folderOpen: folderOpen, listedGit: git);
             } catch {
                 if (generation != target.diffGeneration) throw;
-                if (target.diffEnabled && target.comparison == null && target.diffScope == path) target.EndDiff();
-                if (!pristine && target.ActivePane is { } empty && empty.Document.FilePath == null && !empty.Document.IsDirty)
-                    await target.ClosePane(empty, force: true);
+                if (target.diffEnabled && target.comparison == null) target.EndDiff();
+                if (!pristine) target.CloseUnusedDiffWindow();
                 throw;
             }
         } finally { if (folderRequest == request) folderRequest = null; }

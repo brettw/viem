@@ -14,9 +14,10 @@ below are historical and come from a different machine.
    earlier showed no consistent gain. Use the time for independent work.
    Keep the window, dialogs, live views and publication on the UI thread.
    Give workers immutable inputs and discard stale results.
-2. **Install the diff before presenting either pane.** Remove the blank
-   editor, keep the split in place and avoid waiting for syntax on temporary
-   viewports. Measure success when both panes actually show the comparison.
+2. **Install the diff before presenting either pane.** Done in
+   [diff setup](src/win/Shell/DiffMode.cs) and
+   [pane attachment](src/win/Editor/EditorPane.cs). The initial comparison
+   keeps the split in place and waits for syntax on the final viewports.
 3. **Finish setup before refreshing an ordinary view.** Apply the final
    wrapping and gutter policy earlier. Give visible Code analysis more time
    to run concurrently with native setup.
@@ -56,6 +57,44 @@ from seven to five. The initial live draw alone barely changed. Folder
 launches overlap the scoped listing and still open the selected file
 through the usual comparison path. Local reports are under
 `target/windows-validation/overlap-cea650db/final/` until build cleanup.
+
+### Follow-up on presenting the installed comparison
+
+December 17, 2026. Five randomized pairs per case against `2ac69dcb`
+with warm caches, isolated profiles and the same Release x64 core.
+Times are median ms from process creation through the later of the two
+Win2D draws of the installed comparison. Savings are paired by round.
+The new build won all 30 pairs.
+
+| Diff, both panes | Before | After | Saved | Savings in run order |
+|---|---:|---:|---:|---|
+| Close C++ changes, collapsed | 1,331 | 987 | 330 | 319, 405, 344, 193, 330 |
+| Distant C++ changes, collapsed | 1,320 | 952 | 366 | 401, 320, 368, 366, 294 |
+| 249 C++ changes, expanded | 1,328 | 961 | 346 | 346, 368, 464, 263, 280 |
+| Distant changes, collapsed, syntax off | 1,192 | 878 | 317 | 317, 396, 328, 192, 142 |
+| Folder, 256 changed files | 1,270 | 921 | 369 | 369, 304, 376, 399, 274 |
+| Same folder, syntax off | 1,248 | 866 | 375 | 406, 352, 370, 375, 382 |
+
+All 30 launches created two views and kept the split. Both canvases
+resized for gutters before sync and first drew at 676 DIP. Neither pane
+waited for syntax before comparison creation or drew before installation.
+Median draws through the pair fell from five to two and refreshes from
+24 to two. In 29 runs the panes aligned once and each exported geometry
+once. In one close diff the base reached the 100 ms syntax deadline.
+Two more base exports and alignments ran before its first draw.
+
+Hunk counts, alignment, collapse state, first lines and viewport geometry
+matched the control. Every nonempty visible row had color on both sides
+with highlighting enabled and none did with it disabled. Preparing syntax
+as soon as Git listed the first file fixed late folder coloring in all five
+runs. The live pane can still appear alone after 1.5 seconds or immediately
+for a dialog or error.
+
+With syntax off, the 200 ms after both draws still had a median of 26
+fresh exports and two command-list rebuilds. Both medians were zero with
+highlighting on. See the background notifications investigation below.
+Local reports are under `target/windows-validation/diff-2ac69dcb/verified/`
+until build cleanup.
 
 ### Original Windows measurements
 
