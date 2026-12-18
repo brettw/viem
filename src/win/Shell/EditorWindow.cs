@@ -3,7 +3,6 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Windowing;
 using Viem.Windows.Core;
 using Viem.Windows.Editor;
 using Windows.Storage.Pickers;
@@ -73,16 +72,20 @@ internal sealed partial class EditorWindow : Window
         titleBar.Children.Add(titleDrag); titleDrag.Children.Add(titleText); titleBar.Children.Add(menuToggle); Grid.SetColumn(menuToggle, 1);
         titleBar.Children.Add(toolbarToggle); Grid.SetColumn(toolbarToggle, 2);
         titleBar.Children.Add(previewToggle); Grid.SetColumn(previewToggle, 2);
-        ExtendsContentIntoTitleBar = true; SetTitleBar(titleDrag);
-        Diagnostics.StartupPerformance.Mark("window.chromeReady");
-        // Starting Win2D during title-bar setup delays both. Overlap it
-        // with placement, menus and activation once the title bar is ready.
-        launch?.PrepareDrawingDevice();
+        // WinUI starts its graphics device on a worker. Extending the title
+        // bar can wait on that device, so build the menus and restore the
+        // outer frame first, while the native caption is still in place.
+        using (Diagnostics.StartupPerformance.Measure("window.menus")) BuildMenus();
         windowPlacement = placement ?? App.Instance.WindowPlacement;
         capturePlacement = windowPlacement.Track(this, () => IsDiffWindow ? 0 : paneGrid.OrderedPanes.FirstOrDefault()?.GutterWidth ?? 0, () => IsDiffWindow);
-        WindowSizing.Appearance(this, preferences.Midnight);
         Diagnostics.StartupPerformance.Mark("window.placementReady");
-        AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Standard;
+        using (Diagnostics.StartupPerformance.Measure("window.extendTitleBar")) ExtendsContentIntoTitleBar = true;
+        SetTitleBar(titleDrag);
+        Diagnostics.StartupPerformance.Mark("window.chromeReady");
+        // Starting Win2D during title-bar setup delays both. Overlap it
+        // with the remaining theme setup and activation.
+        launch?.PrepareDrawingDevice();
+        WindowSizing.Appearance(this, preferences.Midnight);
         titleBar.SizeChanged += (_, _) => UpdateCaptionInset();
         AutomationProperties.SetName(menuToggle, "Show menu bar"); ToolTipService.SetToolTip(menuToggle, "Show or hide the menu bar");
         menuToggle.Click += (_, _) => Safe(() => { preferences.Set("windows", "showMenu", menuToggle.IsChecked == true); return Task.CompletedTask; });
@@ -117,7 +120,6 @@ internal sealed partial class EditorWindow : Window
         };
         preferences.Changed += ApplyPreferences;
         preferences.RecentChanged += RefreshRecentMenu; preferences.ThemesChanged += RefreshThemeMenu;
-        using (Diagnostics.StartupPerformance.Measure("window.menus")) BuildMenus();
         ConfigureMenuAccessKeys();
         ApplyPreferences();
         if (IsDiffWindow) BeginInitialDiff();
@@ -149,13 +151,18 @@ internal sealed partial class EditorWindow : Window
     {
         if (updatingPreferences) return;
         updatingPreferences = true;
-        root.RequestedTheme = preferences.Midnight ? ElementTheme.Dark : ElementTheme.Light;
+        bool dark = preferences.Midnight;
+        root.RequestedTheme = dark ? ElementTheme.Dark : ElementTheme.Light;
         root.Background = new SolidColorBrush(preferences.Theme.Background);
         UpdateMenuVisibility();
-        AppWindow.TitleBar.ButtonBackgroundColor = Microsoft.UI.Colors.Transparent;
-        AppWindow.TitleBar.ButtonInactiveBackgroundColor = Microsoft.UI.Colors.Transparent;
-        AppWindow.TitleBar.ButtonForegroundColor = preferences.Midnight ? Microsoft.UI.Colors.White : Microsoft.UI.Colors.Black;
-        titleBar.Background = Menu.Background = new SolidColorBrush(preferences.Midnight ? Theme.Rgb(31, 31, 31) : Theme.Rgb(243, 243, 243));
+        // WinUI normally makes both backgrounds transparent when extending
+        // the title bar. Avoid redundant native caption updates.
+        var caption = AppWindow.TitleBar;
+        if (caption.ButtonBackgroundColor?.A != 0) caption.ButtonBackgroundColor = Microsoft.UI.Colors.Transparent;
+        if (caption.ButtonInactiveBackgroundColor?.A != 0) caption.ButtonInactiveBackgroundColor = Microsoft.UI.Colors.Transparent;
+        var foreground = dark ? Microsoft.UI.Colors.White : Microsoft.UI.Colors.Black;
+        if (caption.ButtonForegroundColor != foreground) caption.ButtonForegroundColor = foreground;
+        titleBar.Background = Menu.Background = new SolidColorBrush(dark ? Theme.Rgb(31, 31, 31) : Theme.Rgb(243, 243, 243));
         SynchronizeFormattingToolbar();
         GlobalSelectionOptions.Configure(preferences.DirectoryPath, preferences.Autoselect, preferences.Shiftselect);
         updatingPreferences = false;

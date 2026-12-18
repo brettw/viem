@@ -61,7 +61,19 @@ internal static class WindowPlacementTests
         try {
             first = Create(preferences, placement);
             Check(WindowFrame.From(first.AppWindow) == initial, "saved document placement is applied before first activation");
+            var caption = first.AppWindow.TitleBar;
+            Check(first.ExtendsContentIntoTitleBar && caption.PreferredHeightOption == TitleBarHeightOption.Standard
+                && caption.ButtonBackgroundColor?.A == 0 && caption.ButtonInactiveBackgroundColor?.A == 0,
+                "restored windows have a standard extended title bar with transparent caption buttons before activation");
             first.Activate(); await first.ActivePane!.Ready; await Task.Delay(100);
+            var original = preferences.Theme.Background;
+            var opposite = preferences.Midnight ? Microsoft.UI.Colors.White : Microsoft.UI.Colors.Black;
+            Check(caption.ButtonForegroundColor == opposite, "caption buttons contrast with the initial theme");
+            preferences.Set("theme", "background", Preferences.ColorJson(opposite));
+            Check(caption.ButtonForegroundColor == (opposite == Microsoft.UI.Colors.White ? Microsoft.UI.Colors.Black : Microsoft.UI.Colors.White)
+                && caption.ButtonBackgroundColor?.A == 0 && caption.ButtonInactiveBackgroundColor?.A == 0,
+                "changing between dark and light themes updates the caption foreground and keeps both backgrounds transparent");
+            preferences.Set("theme", "background", Preferences.ColorJson(original));
             var moved = initial with { X = initial.X + 50, Y = initial.Y + 40, Width = initial.Width + 30, Height = initial.Height + 40 };
             first.AppWindow.MoveAndResize(moved.Native);
             Check(preferences.DocumentWindowFrame == initial, "native move/resize does not synchronously write preferences");

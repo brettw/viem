@@ -10,8 +10,9 @@ below are historical and come from a different machine.
 
 1. **Start the first file and Git work while WinUI builds the window.** Done
    in [launch preparation](src/win/Shell/LaunchPreparation.cs).
-   Window setup spends 263 ms extending the title bar. Moving that call
-   earlier showed no consistent gain. Use the time for independent work.
+   Extending the title bar originally took 263 ms. The
+   [title bar follow-up](#follow-up-on-the-windows-title-bar) uses part
+   of that time for menus and window placement.
    Keep the window, dialogs, live views and publication on the UI thread.
    Give workers immutable inputs and discard stale results.
 2. **Install the diff before presenting either pane.** Done in
@@ -355,6 +356,64 @@ the full set went from 196.1 to 196.3 MiB. The default theme's combined
 input and cached Code and Text contexts total 163 KiB across both
 diff panes. Preview adds 84 KiB. Local reports are under
 `target/windows-validation/theme-3a4dbab8/` until build cleanup.
+
+### Follow-up on the Windows title bar
+
+December 18, 2026, Windows 10 build 19045, 150% scaling, RTX 2060 SUPER.
+The long call is `ExtendsContentIntoTitleBar = true`. In three diagnostic
+launches, 203 of 259 UI thread samples during caption setup showed a
+critical section wait inside `D3D11CreateDevice`, called by
+`Microsoft.UI.Windowing.Core`. Separate samples of Viem's other threads
+showed WinUI initializing the NVIDIA driver while the UI and compositor
+waited in Direct3D. The drag region took about 0.1 ms to register.
+The size of this wait may vary with the graphics driver and Windows version.
+
+[Window setup](src/win/Shell/EditorWindow.cs) now builds the menus and
+restores the outer frame while WinUI prepares graphics. Both operations
+stay on the dispatcher. The window then extends its title bar, sets the
+drag region and starts the Win2D worker, all before activation.
+The new `window.extendTitleBar` timer isolates the setter. The interval
+from `window.attachContent` to `window.chromeReady` now includes menus and
+placement, so compare total window construction and first draw across builds.
+
+[WinUI sets transparent button backgrounds](https://github.com/microsoft/microsoft-ui-xaml/blob/fce9db16349395cd9617ed8dc08ab40df1f46415/src/dxaml/xcp/components/WindowChrome/CWindowChrome.cpp#L65-L87)
+when it first extends the title bar. Viem checks the current colors
+before writing and keeps the [default standard height](https://learn.microsoft.com/en-us/windows/windows-app-sdk/api/winrt/microsoft.ui.windowing.appwindowtitlebar.preferredheightoption?view=windows-app-sdk-2.0).
+In four randomized rounds of eight startup variants, the old redundant
+height and background writes cost a median 8 ms. All 32 C++ launches
+had a 48 px caption, a 207 px right inset and the same canvas geometry.
+Resolving status fonts before extending the title bar reduced the setter
+to 100 ms but introduced a 124 ms font wait. Starting Win2D before
+WinUI made device preparation take 251 ms instead of 28 ms.
+
+Six randomized pairs per input against `e5e9e18c`, Release x64 NativeAOT,
+same Rust DLL, warm caches and isolated profiles. Times are median ms
+from process creation to the first editor draw or both draws of the
+installed comparison. Saved is the median of paired differences.
+
+| First useful draw | Faster pairs | Before | After | Saved |
+|---|---:|---:|---:|---:|
+| C++, 5,000 lines | 4/6 | 553.5 | 539.2 | 14.4 |
+| Same bytes as Text | 5/6 | 613.5 | 558.5 | 55.1 |
+| Distant C++ changes, collapsed | 4/6 | 863.2 | 842.8 | 5.6 |
+| Same diff, syntax off | 5/6 | 762.7 | 740.7 | 48.6 |
+| Folder, 256 changes | 3/6 | 830.5 | 813.4 | 6.4 |
+| Preview, 5,000 mixed lines | 5/6 | 682.1 | 620.7 | 60.7 |
+| Preview, 50,000 mixed lines | 3/6 | 822.7 | 815.5 | −0.4 |
+
+Window construction improved in 35 of 42 pairs, saving a median 23 ms.
+Placement fell from 6.6 to 2.3 ms and applying window preferences from
+7.1 to 2.9 ms. The title bar setter still took 253 ms. First draw
+improved in 29 pairs, saving a median 22 ms. Folder diff and large
+Preview showed no clear win. Preparing the large Markdown file took
+605 and 617 ms respectively and finished after activation in all 12 runs.
+
+Both builds drew once per pane through first display. Geometry, visible
+color counts and hunks matched in all pairs. Two of 18 updated diffs
+refreshed the base again after a 100 ms syntax wait, with unchanged
+dimensions and no extra draw. Median peak working set was 194.6 MiB
+in both builds. Local reports are under
+`target/windows-validation/title-e5e9e18c/` until build cleanup.
 
 ### Original Windows measurements
 
