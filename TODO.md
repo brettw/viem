@@ -18,12 +18,14 @@ below are historical and come from a different machine.
    [diff setup](src/win/Shell/DiffMode.cs) and
    [pane attachment](src/win/Editor/EditorPane.cs). The initial comparison
    keeps the split in place and waits for syntax on the final viewports.
-3. **Finish setup before refreshing an ordinary view.** Apply the final
-   wrapping and gutter policy earlier. Give visible Code analysis more time
-   to run concurrently with native setup.
-4. **Keep Preview's single layout export and draw.** Coalesce the six
-   toolbar refreshes. For large documents, start projection sooner.
-   Core creation took 582 ms for 50,000 mixed lines.
+3. **Finish setup before refreshing an ordinary view.** Implemented in
+   [pane attachment](src/win/Editor/EditorPane.cs) and
+   [launch preparation](src/win/Shell/LaunchPreparation.cs). The first
+   refresh includes wrap, zoom and line numbers. Eligible Code files
+   start syntax analysis while WinUI builds the window.
+4. **Keep Preview's single layout export and draw.** Check whether the two
+   remaining toolbar refreshes can share work. For large documents, start
+   projection sooner. Core creation took 582 ms for 50,000 mixed lines.
 
 ### Follow-up on overlapping document preparation
 
@@ -95,6 +97,47 @@ fresh exports and two command-list rebuilds. Both medians were zero with
 highlighting on. See the background notifications investigation below.
 Local reports are under `target/windows-validation/diff-2ac69dcb/verified/`
 until build cleanup.
+
+### Follow-up on ordinary file opens
+
+December 17, 2026. Five randomized pairs per case against `7285463c`
+with warm caches, isolated profiles and Release x64 NativeAOT builds,
+each with its matching core. Times are median ms from process creation
+through the first Win2D editor draw, or both installed panes for the diff.
+Saved is the median of the paired differences. Text and diff timings
+varied too much to infer a speedup.
+
+| First useful draw | Before | After | Saved | Savings in run order |
+|---|---:|---:|---:|---|
+| C++, 5,000 lines | 799 | 583 | 206 | 158, 258, 217, 168, 206 |
+| Same with line numbers | 755 | 599 | 167 | 196, 137, 116, 248, 167 |
+| Same with syntax off | 716 | 651 | 47 | 47, 30, 56, 129, 11 |
+| Same bytes as Text | 664 | 673 | 1 | 7, −146, −43, 23, 1 |
+| One-line C++ | 656 | 611 | 18 | −6, 18, 10, 71, 122 |
+| Preview, 5,000 mixed lines | 785 | 725 | 60 | 64, 60, 21, 100, −69 |
+| Distant C++ changes, collapsed, both panes | 957 | 901 | 21 | 21, −90, 112, 98, −11 |
+
+Eligible Code opens now queue syntax work for the first 100 lines,
+capped at 8 KiB, while WinUI builds the window.
+The first view still checks coverage with the usual 100 ms grace period.
+For highlighted C++, median foreground syntax time fell from 109 to
+0.07 ms and median peak working set from 197.5 to 191.6 MiB. All 18
+nonempty rows had color on the first draw in all ten launches with
+and without numbers.
+
+Every ordinary launch now took one pane refresh, one fresh geometry export
+and one editor draw. C++ previously took six refreshes (seven with numbers)
+and two exports. Numbered launches also avoided two more exports and a
+command-list rebuild in the next 200 ms. Three extra pairs with wrapping,
+numbers and 150% zoom kept the same geometry and colored all 12 rows.
+Preview toolbar refreshes fell from six to two.
+
+Heading choices now populate on menu validation in Preview. In three
+additional pairs per case, median time from expanding Insert through its
+last item loading went from 34 to 35 ms in Code and 67 to 61 ms in Preview.
+Total menu validation time in Preview rose from 2 to 13 ms. All six
+heading choices were available on first open. Local reports are under
+`target/windows-validation/single-7285463c/{paired,menus}/` until build cleanup.
 
 ### Original Windows measurements
 

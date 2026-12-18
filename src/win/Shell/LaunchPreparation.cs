@@ -45,11 +45,17 @@ internal sealed partial class EditorWindow
             catch (Exception e) when (e is ArgumentException or IOException or NotSupportedException) { return; }
             var token = stop.Token;
             if (Arguments.Diff) git = Task.Run(() => ReadGit(path, token), token);
-            if (preferences.Error == null) PrepareLaunchSyntax(path, preferences, git, token);
-            if (first != null) file = Task.Run(() => ReadFile(path, token), token);
+            var associations = preferences.Error == null && AllowsSyntaxHint(preferences.StartupCommands)
+                ? preferences.Associations : null;
+            if (associations != null)
+                PrepareLaunchSyntax(path, !Arguments.Diff && preferences.MarkdownFormattedView, associations, git, token);
+            // Diffs need disjoint ranges after sync. A +line launch may start
+            // far from the beginning. Leave both to the actual viewport.
+            if (Arguments.Diff || Arguments.InitialLine is > 1) associations = null;
+            if (first != null) file = Task.Run(() => ReadFile(path, associations, token), token);
         }
 
-        private static async Task<Source?> ReadFile(string path, CancellationToken token)
+        private static async Task<Source?> ReadFile(string path, byte[]? associations, CancellationToken token)
         {
             using var timing = StartupPerformance.Measure("launch.file");
             if (!File.Exists(path)) return null;
@@ -65,7 +71,9 @@ internal sealed partial class EditorWindow
                 await stream.ReadExactlyAsync(bytes, token).ConfigureAwait(false);
             }
             token.ThrowIfCancellationRequested();
-            return new(bytes, new CoreDocument(bytes, path), version);
+            var document = new CoreDocument(bytes, path);
+            if (associations != null && !token.IsCancellationRequested) document.PrepareInitialCodeSyntax(associations);
+            return new(bytes, document, version);
         }
 
         private static Git? ReadGit(string path, CancellationToken token)

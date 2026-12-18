@@ -414,6 +414,8 @@ internal unsafe struct ViemViewOptions
     public float @padding_bottom;
     public float @padding_right;
     public uint @display;
+    public float @scale;
+    public uint @disable_code_wrap;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -1338,7 +1340,7 @@ internal unsafe struct ViemDiffScrollbarMark
 
 internal static unsafe partial class Native
 {
-    public const uint VIEM_CORE_ABI_VERSION = 10u;
+    public const uint VIEM_CORE_ABI_VERSION = 11u;
     public const uint VIEM_TEXT_MEASUREMENT_PROVIDER_ABI_VERSION = 4u;
     public const uint VIEM_STATUS_OK = 0u;
     public const uint VIEM_STATUS_INVALID_ARGUMENT = 1u;
@@ -2344,6 +2346,8 @@ internal static unsafe partial class Native
     public static extern uint viem_copy_code_languages_json(byte* @output, ulong @capacity, ulong* @required);
     [DllImport("viem_core", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     public static extern uint viem_prepare_code_syntax_for_filename(byte* @filename, ulong @length, byte* @associations, ulong @associations_length);
+    [DllImport("viem_core", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    public static extern uint viem_core_prepare_initial_code_syntax(ulong @core);
     [DllImport("viem_core", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     public static extern uint viem_core_initialize_code_detection(ulong @core, byte* @filename, ulong @length, byte @allow_auto_code);
     [DllImport("viem_core", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]

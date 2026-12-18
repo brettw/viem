@@ -8,16 +8,17 @@ internal sealed partial class EditorWindow
 {
     [DllImport("user32.dll")] private static extern uint GetDpiForWindow(nint window);
 
-    internal void AdjustForGutter(EditorPane pane, double delta)
+    internal bool AdjustForGutter(EditorPane pane, double delta)
     {
         if (diffEnabled || !double.IsFinite(delta) || Math.Abs(delta) < .01 || !Panes.Contains(pane)
             || Panes.Select(p => p.Document).Distinct().Count() != 1 || PaneStack.Splitters.Count != 0
-            || AppWindow.Presenter is not OverlappedPresenter { State: OverlappedPresenterState.Restored }) return;
+            || AppWindow.Presenter is not OverlappedPresenter { State: OverlappedPresenterState.Restored }) return false;
         double scale = Math.Max(96, GetDpiForWindow(Hwnd)) / 96d;
         var before = WindowFrame.From(AppWindow);
         var area = DocumentWindowPlacement.WorkArea(DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest));
         var next = GutterFrame(before, area, delta * scale, PaneStack.MinimumSize.Width * scale);
         if (next != before) AppWindow.MoveAndResize(next.Native);
+        return delta > 0 && AppWindow.Size.Width == Math.Round(before.Width + delta * scale);
     }
 
     // Preserve the content width first, then its left screen coordinate. Grow

@@ -127,6 +127,9 @@ internal sealed partial class EditorPane : Grid, IDisposable
     private string lastConfigurationWarning = "";
     private readonly HashSet<string> optionalPresentationWarnings = [];
     private readonly TaskCompletionSource<CoreView> ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+#if DEBUG
+    internal int InitialRefreshesForTesting { get; private set; }
+#endif
     internal Task<CoreView> Ready => View is { } current ? Task.FromResult(current) : ready.Task;
     [DllImport("user32.dll")] private static extern uint GetCaretBlinkTime();
     [StructLayout(LayoutKind.Sequential)] private struct PointerScreenPoint { public int X, Y; }
@@ -280,20 +283,28 @@ internal sealed partial class EditorPane : Grid, IDisposable
         InvalidateDrawingCache();
         if (View != null) { ResetImagePreviews(); View.Provider.ResetDevice(Canvas.Device); View.Resize((float)Canvas.ActualWidth, (float)Canvas.ActualHeight); return; }
         var padding = new ViemLayoutInsets { top = preferences.Margin("top"), left = preferences.Margin("left"), bottom = preferences.Margin("bottom"), right = preferences.Margin("right") };
-        using (Diagnostics.StartupPerformance.Measure("editor.createView")) View = new(Document, Canvas.Device, DispatcherQueue, (float)Canvas.ActualWidth, (float)Canvas.ActualHeight, padding, InitialDisplay ?? NewDisplay(Document));
-        if (preferences.ZoomScale != 1) View.SetScale(preferences.ZoomScale);
+        // With a script, capture its actual prose wrapping before applying
+        // Code preferences. Otherwise the first layout can already use them.
+        bool unwrappedCode = preferences.StartupCommands.Length == 0 && !preferences.CodeWordWrap;
+        using (Diagnostics.StartupPerformance.Measure("editor.createView"))
+            View = new(Document, Canvas.Device, DispatcherQueue, (float)Canvas.ActualWidth, (float)Canvas.ActualHeight,
+                padding, InitialDisplay ?? NewDisplay(Document), preferences.ZoomScale, unwrappedCode);
         View.SetHostRegister(35, AlternatePath ?? "");
         View.Changed += Refresh; View.Effects += ApplyEffects; View.ZoomChanged += RememberZoom; View.BackgroundWorkFailed += Report;
-        bool applyStartup = !preferences.StartupApplicationOptionsApplied;
-        preferences.StartupApplicationOptionsApplied = true;
-        Run(() => View.TakeStartupEffects(applyStartup));
-        if (InitialNumber is { } number) { View.Number(number); InitialNumber = null; keepsInheritedNumbers = true; }
-        ApplyPreferences();
-        if (DeferringDiffPresentation) {
+        // Startup effects still run in order. Coalesce the resulting view
+        // notifications until the first snapshot can include every setting.
+        installingDocument = true;
+        try {
+            if (InitialNumber is { } number) { View.Number(number); InitialNumber = null; keepsInheritedNumbers = true; }
             viewport = View.Viewport;
-            FollowCodeWordWrap();
-            ReserveDiffGutter();
-        } else Refresh();
+            FollowCodeWordWrap(unwrappedCode);
+            bool applyStartup = !preferences.StartupApplicationOptionsApplied;
+            preferences.StartupApplicationOptionsApplied = true;
+            Run(() => View.TakeStartupEffects(applyStartup));
+            ApplyPreferences();
+        } finally { installingDocument = false; }
+        if (DeferringDiffPresentation) ReserveDiffGutter();
+        else Refresh();
         if (IsActive) FocusEditor();
         ready.TrySetResult(View);
         if (!diffBasePane) window.PaneReady(this);
@@ -733,6 +744,9 @@ internal sealed partial class EditorPane : Grid, IDisposable
         using var measurement = Diagnostics.InputPerformance.Measure("refresh");
         if (View == null || disposed || installingDocument || DeferringDiffPresentation) return;
         if (refreshing) { refreshPending = true; return; }
+#if DEBUG
+        if (!ready.Task.IsCompleted) InitialRefreshesForTesting++;
+#endif
         refreshing = true;
         float previousTop = viewport.top;
         bool installed = false;
@@ -847,9 +861,9 @@ internal sealed partial class EditorPane : Grid, IDisposable
     // source view.
     private bool? presentedCode;
     private bool presentedWrap = true, proseWrap = true, proseNumbers, keepsInheritedNumbers;
-    private void FollowCodeWordWrap()
+    private void FollowCodeWordWrap(bool initiallyUnwrappedCode = false)
     {
-        if (View == null || disposed || installingDocument) return;
+        if (View == null || disposed) return;
         bool code = View!.State.format == VIEM_FORMAT_CODE;
         bool wrap = (viewport.flags & VIEM_VIEWPORT_STATE_WRAP) != 0;
         bool? previous = presentedCode;
@@ -870,7 +884,7 @@ internal sealed partial class EditorPane : Grid, IDisposable
             if (View.NumberEnabled != proseNumbers) Run(() => View!.Number(proseNumbers));
         }
         else if (code) {
-            proseWrap = wrap; proseNumbers = View.NumberEnabled; target = preferences.CodeWordWrap;
+            proseWrap = initiallyUnwrappedCode || wrap; proseNumbers = View.NumberEnabled; target = preferences.CodeWordWrap;
             bool numbers = diffBasePane || window.IsDiffWindow
                 ? preferences.Get("diff", "lineNumbers", true)
                 : preferences.Get("code", "lineNumbers", View.NumberEnabled);
@@ -881,7 +895,7 @@ internal sealed partial class EditorPane : Grid, IDisposable
             View!.Wrap(target);
             // A held view skips the Changed refresh that would normally
             // record this choice. Don't mirror it back as a user change.
-            if (DeferringDiffPresentation) presentedWrap = target;
+            if (installingDocument || DeferringDiffPresentation) presentedWrap = target;
         });
     }
 

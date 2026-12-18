@@ -118,7 +118,7 @@ use std::str;
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// Version of the C ABI implemented by this library.
-pub const VIEM_CORE_ABI_VERSION: u32 = 10;
+pub const VIEM_CORE_ABI_VERSION: u32 = 11;
 
 /// Adds passive inline image metadata to the context-owned shaping contract.
 /// Image resources share the existing explicit fragment leases and metrics
@@ -1058,6 +1058,8 @@ pub struct ViemViewOptions {
     pub padding_right: f32,
     /// What the view shows of its buffer (`VIEM_VIEW_DISPLAY_*`).
     pub display: u32,
+    pub scale: f32,
+    pub disable_code_wrap: u32,
 }
 
 /// The buffer's default presentation, as a new view of it shows.
@@ -1099,6 +1101,8 @@ impl Default for ViemViewOptions {
             padding_bottom: 0.0,
             padding_right: 0.0,
             display: VIEM_VIEW_DISPLAY_DEFAULT,
+            scale: 0.0,
+            disable_code_wrap: 0,
         }
     }
 }
@@ -7943,6 +7947,8 @@ pub unsafe extern "C" fn viem_core_view_add(
             || options.width < 0.0
             || !options.height.is_finite()
             || options.height < 0.0
+            || options.disable_code_wrap > 1
+            || (options.scale != 0.0 && !crate::layout::valid_zoom_scale(options.scale))
             || [options.padding_top, options.padding_left, options.padding_bottom, options.padding_right]
                 .iter().any(|value| !value.is_finite() || *value < 0.0)
         {
@@ -7962,6 +7968,12 @@ pub unsafe extern "C" fn viem_core_view_add(
                 bottom: options.padding_bottom, right: options.padding_right,
             });
             let presentation = display_from_ffi(core, options.display)?;
+            if options.scale != 0.0 {
+                layout.set_scale(options.scale).map_err(layout_status)?;
+            }
+            if options.disable_code_wrap != 0 && core.document().format_for(presentation).is_code() {
+                layout.set_wrap(false);
+            }
             let view = core
                 .try_add_view_with_presentation(
                     provider,
@@ -13674,6 +13686,14 @@ pub unsafe extern "C" fn viem_prepare_code_syntax_for_filename(
         let _ = treesitter::prepare_for_filename(name, &table);
         Ok(())
     })
+}
+
+#[no_mangle]
+pub extern "C" fn viem_core_prepare_initial_code_syntax(handle: ViemCoreHandle) -> ViemStatus {
+    ffi_boundary(|| with_core_mut(handle, |core| {
+        core.prepare_initial_code_syntax();
+        Ok(())
+    }))
 }
 
 /// # Safety

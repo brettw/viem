@@ -60,7 +60,9 @@ internal static class MarkdownViewPreferenceTests
             var otherPane = other.ActivePane!;
             var otherView = await otherPane.Ready;
             Check(otherView.State.format == VIEM_FORMAT_CODE, "A new window of the same buffer uses the saved Preview choice");
+            Check((otherView.Viewport.flags & VIEM_VIEWPORT_STATE_WRAP) == 0, "A new Markdown source view starts with Code wrapping off");
             otherPane.SetMarkdownPreview(true);
+            Check((otherView.Viewport.flags & VIEM_VIEWPORT_STATE_WRAP) != 0, "Opening directly in source preserves the Preview wrapping default");
             Check(otherView.State.format == VIEM_FORMAT_MARKDOWN && view.State.format == VIEM_FORMAT_CODE,
                 "Two windows of one buffer keep independent Preview states");
             window.Activate(); window.FocusPane(first);

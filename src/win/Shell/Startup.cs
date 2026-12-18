@@ -20,11 +20,8 @@ internal sealed partial class EditorWindow
     }
     // The normal open remains authoritative for detection and diagnostics.
     // Copy preferences on the UI thread before handing the hint to the worker.
-    private static void PrepareLaunchSyntax(string path, Preferences preferences, Task<LaunchPreparation.Git?>? git, CancellationToken token)
+    private static void PrepareLaunchSyntax(string path, bool preview, byte[] associations, Task<LaunchPreparation.Git?>? git, CancellationToken token)
     {
-        bool preview = git == null && preferences.MarkdownFormattedView;
-        byte[] associations = preferences.Associations;
-        byte[] startup = preferences.StartupCommands;
         _ = Task.Run(async () => {
             try {
                 if (!File.Exists(path)) {
@@ -34,7 +31,7 @@ internal sealed partial class EditorWindow
                     path = folder.Files[0].Path;
                 }
                 if (token.IsCancellationRequested || (preview && CoreDocument.IsMarkdown(CoreDocument.FormatForPath(path)))) return;
-                PrepareSyntaxHint(path, startup, associations);
+                PrepareSyntaxHint(path, associations);
             }
             catch (Exception e) when (e is ArgumentException or IOException or NotSupportedException or OperationCanceledException or CoreException) {
                 // The open owns path and Git diagnostics.
@@ -42,14 +39,16 @@ internal sealed partial class EditorWindow
         }, token);
     }
 
-    private static unsafe void PrepareSyntaxHint(string path, byte[] startup, byte[] associations)
+    private static unsafe bool AllowsSyntaxHint(byte[] startup)
     {
-        if (startup.Length != 0) {
-            byte allowed = 0;
-            fixed (byte* commands = startup)
-                if (viem_startup_allows_syntax_hint(commands, (ulong)startup.Length, &allowed) != VIEM_STATUS_OK || allowed == 0)
-                    return;
-        }
+        if (startup.Length == 0) return true;
+        byte allowed = 0;
+        fixed (byte* commands = startup)
+            return viem_startup_allows_syntax_hint(commands, (ulong)startup.Length, &allowed) == VIEM_STATUS_OK && allowed != 0;
+    }
+
+    private static unsafe void PrepareSyntaxHint(string path, byte[] associations)
+    {
         byte[] name = Encoding.UTF8.GetBytes(path);
         fixed (byte* p = name, table = associations)
             _ = viem_prepare_code_syntax_for_filename(p, (ulong)name.Length, table, (ulong)associations.Length);

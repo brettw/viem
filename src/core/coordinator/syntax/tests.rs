@@ -428,6 +428,43 @@ fn language_detection_is_load_time_state_with_explicit_redetection_and_overrides
 }
 
 #[test]
+fn initial_code_syntax_is_adopted_only_for_the_current_language() {
+    let _registry = crate::document::syntax::treesitter::package_registry_test_guard();
+    struct Initial;
+    impl SyntaxProvider for Initial {
+        fn analyze(&mut self, request: &SyntaxRequest, _: &AtomicBool) -> SyntaxResult {
+            let mut result = SyntaxResult::missing(request, "initial coverage");
+            result.coverage = crate::document::syntax::Coverage::Exact;
+            result
+        }
+    }
+    for disable in [false, true] {
+        let mut core = Core::<MockTextMeasurementProvider>::new(Document::new("fn main() {}"));
+        core.prepare_initial_code_syntax();
+        assert_eq!(core.syntax_statistics().requests, 0);
+        core.initialize_code_detection("main.rs", true).unwrap();
+        core.set_syntax_provider_factory(Arc::new(|| Box::new(Initial)));
+        core.prepare_initial_code_syntax();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !core.syntax.code.service.has_ready_work() {
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert_eq!(core.syntax_statistics().publications, 0);
+        if disable { core.set_code_language(LanguageSelection::None); }
+        core.add_view(MockTextMeasurementProvider::new(), 400., 120.);
+        assert_eq!(core.syntax_diagnostics().contains("initial coverage"), !disable);
+        if !disable {
+            assert_eq!(core.syntax_statistics().publications, 1);
+            assert_eq!(core.syntax_statistics().requests, 1, "first view reused the completed request");
+        }
+        let requests = core.syntax_statistics().requests;
+        core.prepare_initial_code_syntax();
+        assert_eq!(core.syntax_statistics().requests, requests);
+    }
+}
+
+#[test]
 fn platform_provider_factory_runs_on_workers_and_publishes_through_the_shared_core() {
     let _registry = crate::document::syntax::treesitter::package_registry_test_guard();
     struct PlatformProvider;

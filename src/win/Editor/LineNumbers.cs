@@ -217,7 +217,14 @@ internal sealed partial class EditorPane
     {
         if (lineNumberCanvas.Width == width) return;
         double old = lineNumberCanvas.Width;
-        window.AdjustForGutter(this, width - old);
+        if (window.AdjustForGutter(this, width - old) && !ready.Task.IsCompleted) {
+            // The native window has already grown, but XAML can arrange
+            // the new gutter once against the old client width. Keep the
+            // measured canvas until that resize reaches the dispatcher.
+            Canvas.MinWidth = Canvas.ActualWidth;
+            if (!DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
+                () => { if (!disposed) Canvas.MinWidth = 0; })) Canvas.MinWidth = 0;
+        }
         lineNumberCanvas.Width = width;
         lineNumberCanvas.Visibility = width > 0 ? Visibility.Visible : Visibility.Collapsed;
         InvalidateMeasure();

@@ -2,6 +2,7 @@
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Viem.Windows.Core;
 using Viem.Windows.Diagnostics;
 using static Viem.Windows.Interop.Native;
 
@@ -23,6 +24,46 @@ internal sealed partial class EditorWindow
         await File.WriteAllBytesAsync(path, original);
         var request = new OpenInvocation(["first.md", "later.txt"], directory);
         try {
+            string codePath = Path.Combine(directory, "initial.cpp");
+            await File.WriteAllTextAsync(codePath, "int main() { return 0; }\n");
+            var codeRequest = new OpenInvocation(["initial.cpp"], directory);
+            foreach (bool scripted in new[] { false, true }) {
+                string profilePath = Directory.CreateDirectory(Path.Combine(directory, scripted ? "scripted" : "defaults")).FullName;
+                if (scripted) await File.WriteAllTextAsync(Path.Combine(profilePath, "startup.viem"),
+                    "autocmd VimEnter * set wrap nonumber\nautocmd GUIEnter * set syntax=rust\n");
+                var profile = new Preferences(profilePath);
+                profile.Set("code", "lineNumbers", true);
+                profile.SetZoomScale(1.5f);
+                await using var editor = await TestEditor.Open(profile, "", VIEM_FORMAT_PLAIN_TEXT);
+                using var launch = new LaunchPreparation(codeRequest, profile);
+                var prepared = (await launch.FileForTesting!)!.PendingForTesting!;
+                bool entered = CoreView.EnteredGuiForTesting;
+                try {
+                    CoreView.EnteredGuiForTesting = false;
+                    await editor.Window.OpenArguments(codeRequest, launch);
+                } finally { CoreView.EnteredGuiForTesting = entered; }
+                var pane = editor.Pane;
+                var view = await pane.Ready;
+                var mode = DocumentModes.Read(view);
+                Check(pane.Document == prepared && pane.InitialRefreshesForTesting == 1 && pane.LastError == null,
+                    $"Prepared Code attaches with one refresh (scripted={scripted}, refreshes={pane.InitialRefreshesForTesting}, error={pane.LastError})");
+                Check(view.Viewport.scale == 1.5f && ((view.Viewport.flags & VIEM_VIEWPORT_STATE_WRAP) != 0) == scripted
+                    && pane.LineNumbersForTesting?.Enabled == !scripted && (pane.GutterWidth > 0) == !scripted,
+                    scripted ? "Enter handlers override saved wrapping and line numbers at startup"
+                             : "The initial Code view uses saved zoom, wrapping and gutter settings");
+                Check(mode.DetectedLanguage == "cpp" && mode.Language == (scripted ? "rust" : null),
+                    scripted ? "GUIEnter overrides the detected language" : "Launch analysis leaves automatic C++ detection intact");
+                if (!scripted) {
+                    await InputRoutingTests.Settle();
+                    Check(pane.Canvas.MinWidth == 0 && view.Layout().Info.viewport_width == (float)pane.Canvas.ActualWidth,
+                        "Adding the initial gutter leaves the canvas free to resize at its measured width");
+                    view.Number(false);
+                    var split = editor.Window.SplitPane(pane, pane.Document);
+                    await split.Ready;
+                    Check(split.InitialRefreshesForTesting == 1 && split.LineNumbersForTesting?.Enabled == false
+                        && split.GutterWidth == 0, "A split inherits hidden numbers before its first refresh");
+                }
+            }
             using (var launch = new LaunchPreparation(request, preferences)) {
                 var prepared = (await launch.FileForTesting!)!.PendingForTesting!;
                 Check(prepared.Handle != 0 && DocumentRecovery.Candidates(path, preferences.DirectoryPath).Length == 0,
@@ -36,6 +77,19 @@ internal sealed partial class EditorWindow
                     && DocumentRecovery.Candidates(path, preferences.DirectoryPath).Length == 1
                     && App.Instance.Arguments.Count == 2 && editor.Window.Panes.Count == 1,
                     "Startup adopts the prepared Markdown core once with exact bytes, one slot and lazy later arguments");
+                var insert = editor.Window.Menu.Items.Single(item => item.Title == "Insert");
+                var peer = new MenuBarItemAutomationPeer(insert);
+                var headings = editor.Window.headingMenu;
+                await MenuTestHelpers.Transition(true, () => { peer.Expand(); return Task.CompletedTask; }, headings);
+                try {
+                    var identity = editor.Pane.View!.StyleIdentity();
+                    Check(headings.IsEnabled && headings.Items.Count == 6
+                        && headings.Items.OfType<ToggleMenuFlyoutItem>().Select(item => item.AccessKey).SequenceEqual(new[] { "1", "2", "3", "4", "5", "6" })
+                        && headings.Items.Cast<ToggleMenuFlyoutItem>().All(item => identity.Equals(item.CommandParameter)),
+                        "Opening Insert in Preview supplies heading access keys and the current style identity");
+                } finally {
+                    await MenuTestHelpers.Transition(false, () => { peer.Collapse(); return Task.CompletedTask; }, headings);
+                }
             }
             foreach (bool replace in new[] { false, true }) {
                 using var launch = new LaunchPreparation(request, preferences);

@@ -103,6 +103,8 @@ fn syntax_style_name_export_is_read_only_and_checks_output_storage() {
 fn launch_syntax_hint_checks_inputs_without_changing_an_open_document() {
     let core = Core::new();
     let before = core.state();
+    assert_eq!(viem_core_prepare_initial_code_syntax(0), ViemStatus::InvalidHandle);
+    assert_eq!(viem_core_prepare_initial_code_syntax(core.0), ViemStatus::Ok);
     let prepare = |name: &[u8], json: &[u8]| unsafe {
         viem_prepare_code_syntax_for_filename(
             name.as_ptr(), name.len() as u64, json.as_ptr(), json.len() as u64,

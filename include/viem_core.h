@@ -8,7 +8,7 @@
 extern "C" {
 #endif
 
-#define VIEM_CORE_ABI_VERSION 10u
+#define VIEM_CORE_ABI_VERSION 11u
 #define VIEM_TEXT_MEASUREMENT_PROVIDER_ABI_VERSION 4u
 
 typedef uint64_t ViemCoreHandle;
@@ -869,6 +869,10 @@ typedef struct ViemViewOptions {
   /* What the view shows of its buffer (VIEM_VIEW_DISPLAY_*). Zero is the
      buffer's default, as a new view of it shows. */
   uint32_t display;
+  /* Initial zoom (zero selects 1.0) and Code wrap default before startup
+     options. disable_code_wrap accepts 0 or 1 and leaves prose unchanged. */
+  float scale;
+  uint32_t disable_code_wrap;
 } ViemViewOptions;
 
 /* What one view shows of its buffer. Views of one buffer may differ: one can
@@ -2886,6 +2890,9 @@ ViemStatus viem_copy_code_languages_json(uint8_t *output, uint64_t capacity, uin
    its language. No matching provider is a successful no-op. */
 ViemStatus viem_prepare_code_syntax_for_filename(const uint8_t *filename, uint64_t length,
     const uint8_t *associations, uint64_t associations_length);
+/* Optionally enqueue bounded syntax analysis after detection on a private
+   Code document. Never waits or publishes. No effect once a view exists. */
+ViemStatus viem_core_prepare_initial_code_syntax(ViemCoreHandle core);
 ViemStatus viem_core_initialize_code_detection(ViemCoreHandle core, const uint8_t *filename, uint64_t length, uint8_t allow_auto_code);
 /* Instead of the call above, for a core created in a reloaded buffer's format
    to replace it: keep the previous core's language choice, and turn Text it

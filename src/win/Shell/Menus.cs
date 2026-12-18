@@ -238,7 +238,9 @@ internal sealed partial class EditorWindow
         insertValidationPrepared = false;
         insertValidationToolbar = null;
         using var measurement = Diagnostics.InputPerformance.Measure("menus");
-        RefreshStyleMenus();
+        // Heading commands are only available in Preview. Capture their
+        // action identities on menu validation, after the editor is ready.
+        if (Rich) RefreshStyleMenus();
         RefreshDocumentModeMenu();
         foreach (var (item, enabled) in validation) { try { item.IsEnabled = enabled(); } catch { item.IsEnabled = false; } }
         foreach (var (item, checkedValue) in checks) { try { item.IsChecked = checkedValue(); } catch { } }
@@ -290,8 +292,8 @@ internal sealed partial class EditorWindow
         {
             uint level = CoreView.HeadingLevel(choices[i].Key)!.Value;
             items[i].Text = choices[i].Name; items[i].AccessKey = level.ToString();
-            items[i].IsEnabled = Rich && choices[i].Enabled;
-            items[i].IsChecked = Rich && choices[i].Selected; items[i].CommandParameter = snapshot.Identity;
+            items[i].IsEnabled = choices[i].Enabled;
+            items[i].IsChecked = choices[i].Selected; items[i].CommandParameter = snapshot.Identity;
             items[i].KeyboardAcceleratorTextOverride = level < 6 ? $"Ctrl+{level}" : "";
         }
         TrackStyleMenuRows();

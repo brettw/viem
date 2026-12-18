@@ -209,7 +209,7 @@ internal sealed partial class EditorWindow : Window
             if (IsWindowActive && pane.View is { } view) pane.Run(() => styleInspector?.FollowActiveView(view));
             pane.FocusEditor();
         }
-        UpdateTitle(); RefreshStyleMenus();
+        UpdateTitle();
         var diagnostics = new List<string>();
         if (styleDefaultsWarnings.Remove(pane.Document, out string? warning)) diagnostics.Add(warning);
         if (pane.Document.StartupDiagnostics.Length > 0) diagnostics.Add(Path.Combine(preferences.DirectoryPath, pane.Document.StartupDiagnostics));
@@ -234,7 +234,7 @@ internal sealed partial class EditorWindow : Window
         if (App.Instance.Windows.SelectMany(w => w.Panes).Any(p => p.Document == doc)) return;
         savedSources.Remove(doc); App.Instance.BlockingEdits.Released(doc); doc.Dispose();
     }
-    internal EditorPane AddPane(CoreDocument doc, int? position = null, int? splitIndex = null, bool vertical = false, EditorPane? replacing = null, bool splitBefore = false, bool focusNewPane = true, uint? display = null)
+    internal EditorPane AddPane(CoreDocument doc, int? position = null, int? splitIndex = null, bool vertical = false, EditorPane? replacing = null, bool splitBefore = false, bool focusNewPane = true, uint? display = null, bool? initialNumber = null)
     {
         using var startup = Diagnostics.StartupPerformance.Measure("pane.construct");
         // Pane indexes below refer to committed views only.
@@ -243,7 +243,7 @@ internal sealed partial class EditorWindow : Window
         // its native resources and first document layout immediately.
         if (focusNewPane) PrepareFormattingToolbar(doc, display);
         AttachPaneDocument(doc);
-        var pane = new EditorPane(this, doc, preferences) { InitialDisplay = display }; pane.Focused += SetActive;
+        var pane = new EditorPane(this, doc, preferences) { InitialDisplay = display, InitialNumber = initialNumber }; pane.Focused += SetActive;
         pane.RememberedArgument = ActivePane?.RememberedArgument ?? ulong.MaxValue;
         // A split keeps its source pane's alternate file, as Vim's windows do.
         pane.AlternatePath = ActivePane?.AlternatePath;
@@ -280,7 +280,7 @@ internal sealed partial class EditorWindow : Window
             listedFiles: diffBase.IsGit && CurrentDiffFile >= 0 ? diffFiles : null));
         if (IsWindowActive && pane.View is { } view) pane.Run(() => styleInspector?.FollowActiveView(view));
         foreach (var item in Panes) item.IsActive = item == pane;
-        UpdateTitle(); RefreshStyleMenus();
+        UpdateTitle();
     }
     private void RebuildPanes(int? splitIndex = null, bool vertical = false, bool splitBefore = false) => paneGrid.Rebuild(Panes, splitIndex, vertical, splitBefore);
     private void SyncPaneOrder() { var next = paneGrid.OrderedPanes.ToArray(); Panes.Clear(); Panes.AddRange(next); }
@@ -295,11 +295,7 @@ internal sealed partial class EditorWindow : Window
     internal EditorPane SplitPane(EditorPane pane, CoreDocument document, ulong? lines = null, bool vertical = false, bool before = true, bool focusNewPane = true)
     {
         RequireSplitRoom(pane, vertical);
-        var added = AddPane(document, Panes.IndexOf(pane) + 1, splitIndex: Panes.IndexOf(pane), vertical: vertical, splitBefore: before, focusNewPane: focusNewPane, display: pane.Document == document ? pane.View?.Display : null);
-        if (pane.View is { } origin) {
-            if (added.View is { } attached) attached.Number(origin.NumberEnabled);
-            else added.InitialNumber = origin.NumberEnabled;
-        }
+        var added = AddPane(document, Panes.IndexOf(pane) + 1, splitIndex: Panes.IndexOf(pane), vertical: vertical, splitBefore: before, focusNewPane: focusNewPane, display: pane.Document == document ? pane.View?.Display : null, initialNumber: pane.View?.NumberEnabled);
         SyncPaneOrder();
         paneGrid.UpdateLayout();
         added.InitialHeightLines = lines; added.InitialVerticalSplit = vertical;

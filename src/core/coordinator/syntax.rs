@@ -20,6 +20,8 @@ const COMPLETE_SYNTAX_EDIT_PAUSE: std::time::Duration = std::time::Duration::fro
 /// and its repeated misses settle the request on fallback colours, which
 /// then replace the exact colours already shown.
 pub(super) const COMPLETE_SYNTAX_CHUNK_BYTES: usize = 8 * 1024;
+const ESTIMATED_VISIBLE_LINES: usize = 80;
+const SYNTAX_MARGIN_LINES: usize = 20;
 
 #[cfg(test)]
 mod filename_tests {
@@ -492,6 +494,23 @@ impl<P: TextMeasurementProvider> Core<P> {
         self.syntax.code.complete_progress = Some((input.identity(), configuration, start));
     }
 
+    /// Give an opening Code document a head start before its first canvas
+    /// exists. Use the same estimated rows as an unmeasured viewport, capped
+    /// at one highlighting chunk even when the first line is enormous.
+    /// Only the normal poll can publish, after checking input and configuration.
+    pub(crate) fn prepare_initial_code_syntax(&mut self) {
+        if !self.views.is_empty() || !self.code_layer_wanted()
+            || self.syntax.code.service.configuration.language.is_none() {
+            return;
+        }
+        let input = self.syntax_input();
+        let tree = input.text_tree();
+        let mut end = tree.hard_line_start(ESTIMATED_VISIBLE_LINES + SYNTAX_MARGIN_LINES)
+            .unwrap_or(input.byte_len()).min(COMPLETE_SYNTAX_CHUNK_BYTES);
+        while end > 0 && !tree.is_char_boundary(end).unwrap_or(false) { end -= 1; }
+        if end > 0 { self.syntax.code.service.request(input, 0..end); }
+    }
+
     /// Capture the current view's syntax request without waiting under the
     /// coordinator lease. Frontends call this after materializing the viewport.
     pub fn prepare_view_syntax_wait(
@@ -549,7 +568,7 @@ impl<P: TextMeasurementProvider> Core<P> {
             .ok()
             .flatten()
             .map(|hit| hit.hard_line() + 1)
-            .unwrap_or(start + 80);
+            .unwrap_or(start + ESTIMATED_VISIBLE_LINES);
         let first_byte = input
             .text_tree()
             .hard_line_start(start.min(input.text_tree().hard_line_count() - 1))
@@ -557,7 +576,7 @@ impl<P: TextMeasurementProvider> Core<P> {
         let mut range = first_byte
             ..input
                 .text_tree()
-                .hard_line_start((last + 20).min(input.text_tree().hard_line_count()))
+                .hard_line_start((last + SYNTAX_MARGIN_LINES).min(input.text_tree().hard_line_count()))
                 .unwrap_or(input.byte_len());
         // A huge wrapped line requests the displayed fragment, never a
         // fabricated whole-line string or an intervening prefix scan.

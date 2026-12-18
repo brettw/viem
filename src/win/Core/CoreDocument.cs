@@ -88,6 +88,14 @@ internal sealed unsafe partial class CoreDocument : IDisposable
         }
         catch { Dispose(); throw; }
     }
+    // A private launch core can already run its syntax worker. Normal open
+    // applies the current settings again and owns all diagnostics.
+    internal void PrepareInitialCodeSyntax(byte[] associations)
+    {
+        fixed (byte* p = associations)
+            if (viem_core_set_code_filename_associations_json(Handle, p, (ulong)associations.Length) == VIEM_STATUS_OK)
+                _ = viem_core_prepare_initial_code_syntax(Handle);
+    }
     public static bool IsMarkdown(uint format) => format == VIEM_FORMAT_MARKDOWN;
     /// <summary>Markdown Preview, or literal Code whose effective language is Markdown.</summary>
     public bool IsMarkdownDocument => (State.flags & VIEM_DOCUMENT_STATE_MARKDOWN_SOURCE) != 0;

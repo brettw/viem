@@ -51,7 +51,8 @@ internal sealed unsafe partial class CoreView : IDisposable
         get { uint display = 0; Check(viem_core_view_display(Document.Handle, Id, &display), "Read view display"); return display; }
     }
     public void SetDisplay(uint display) => Apply(o => viem_core_view_set_display(Document.Handle, Id, display, o));
-    public CoreView(CoreDocument document, CanvasDevice device, DispatcherQueue dispatcher, float width, float height, ViemLayoutInsets padding = default, uint display = VIEM_VIEW_DISPLAY_DEFAULT)
+    public CoreView(CoreDocument document, CanvasDevice device, DispatcherQueue dispatcher, float width, float height, ViemLayoutInsets padding = default, uint display = VIEM_VIEW_DISPLAY_DEFAULT,
+        float scale = 1, bool disableCodeWrap = false)
     {
         Document = document;
         pendingWork = dispatcher.CreateTimer();
@@ -67,6 +68,8 @@ internal sealed unsafe partial class CoreView : IDisposable
             var table = Provider.Table;
             var options = new ViemViewOptions(); options.execution_context = VIEM_LAYOUT_EXECUTION_FRONTEND_MAIN; options.width = Math.Max(1, width); options.height = Math.Max(1, height);
             options.display = display;
+            options.scale = scale;
+            options.disable_code_wrap = disableCodeWrap ? 1u : 0u;
             options.padding_top = padding.top; options.padding_left = padding.left;
             options.padding_bottom = padding.bottom; options.padding_right = padding.right;
             var outcome = new ViemCoreOutcome(); ulong id = 0;

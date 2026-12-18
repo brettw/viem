@@ -1179,6 +1179,33 @@ fn preview_display_is_unsupported_for_a_buffer_that_is_not_markdown() {
 }
 
 #[test]
+fn view_creation_applies_zoom_and_limits_the_wrap_default_to_code() {
+    let mut core = create_core(b"first\nsecond", ViemDocumentOptions::default());
+    let mut context = Box::new(FakeProviderContext::new(core.handle));
+    let provider = provider((&mut *context as *mut FakeProviderContext).cast(), fake_shape_batch);
+    let mut options = ViemViewOptions { scale: 1.5, disable_code_wrap: 1, ..Default::default() };
+    let mut view = 0;
+    let mut outcome = ViemCoreOutcome::default();
+    for display in [VIEM_VIEW_DISPLAY_DEFAULT, VIEM_VIEW_DISPLAY_DIFF] {
+        options.display = display;
+        assert_eq!(unsafe { viem_core_view_add(core.handle, &options, &provider, &mut view, &mut outcome) }, ViemStatus::Ok);
+        let mut viewport = ViemViewportState::default();
+        assert_eq!(unsafe { viem_core_view_viewport_state(core.handle, view, &mut viewport) }, ViemStatus::Ok);
+        assert_eq!(viewport.scale, 1.5);
+        assert_eq!(viewport.flags & VIEM_VIEWPORT_STATE_WRAP != 0, display == VIEM_VIEW_DISPLAY_DEFAULT);
+        assert_eq!(viem_core_view_remove(core.handle, view), ViemStatus::Ok);
+    }
+    for (scale, disable) in [(f32::NAN, 0), (0.1, 0), (1., 2)] {
+        options.scale = scale;
+        options.disable_code_wrap = disable;
+        assert_eq!(unsafe { viem_core_view_add(core.handle, &options, &provider, &mut view, &mut outcome) }, ViemStatus::InvalidArgument);
+        assert_eq!(view, 0);
+    }
+    assert_eq!(viem_core_destroy(core.handle), ViemStatus::Ok);
+    core.handle = 0;
+}
+
+#[test]
 fn view_creation_applies_initial_padding_and_rejects_invalid_values() {
     let mut core = create_core(b"first\nsecond", ViemDocumentOptions::default());
     let mut context = Box::new(FakeProviderContext::new(core.handle));
