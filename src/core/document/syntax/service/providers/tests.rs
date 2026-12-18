@@ -478,6 +478,27 @@ fn name_at(result: &SyntaxResult, text: &str, needle: &str) -> Option<String> {
 }
 
 #[test]
+fn independent_query_ranges_get_their_own_bounded_deadline_retries() {
+    let _registry = treesitter::package_registry_test_guard();
+    let mut provider = BackendProvider::default();
+    let mut req = request("int a;\nint b;\n", "c", 0);
+    let cancelled = AtomicBool::new(false);
+    let generous = TreeSitterBudget { slice_duration: std::time::Duration::from_secs(5), ..Default::default() };
+    // Parse once so the zero deadline applies to the query alone.
+    assert_eq!(provider.analyze_with_budget(&req, &cancelled, &generous).coverage, Coverage::Exact);
+    let expired = TreeSitterBudget { slice_duration: std::time::Duration::ZERO, ..Default::default() };
+    for range in [0..7, 7..14] {
+        req.range = range;
+        for _ in 0..MAX_PRIMARY_DEADLINE_RETRIES {
+            assert!(provider.analyze_with_budget(&req, &cancelled, &expired).continuation);
+        }
+    }
+    let capped = provider.analyze_with_budget(&req, &cancelled, &expired);
+    assert!(!capped.continuation);
+    assert!(capped.diagnostics.iter().any(|message| message.contains("slice deadline")));
+}
+
+#[test]
 fn nvim_cpp_queries_highlight_preprocessor_comments_and_injections() {
     let _registry = treesitter::package_registry_test_guard();
     let text = concat!(

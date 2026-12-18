@@ -32,7 +32,9 @@ below are historical and come from a different machine.
    refresh includes wrap, zoom and line numbers. Eligible Code files
    start syntax analysis while WinUI builds the window. [DirectWrite
    shaping](#follow-up-on-windows-directwrite-shaping) now shares the
-   ink measurement session across fragments in a batch.
+   ink measurement session across fragments in a batch. [Background
+   work](#follow-up-on-windows-background-work) covers highlighting and
+   repeated layout after the first draw.
 4. **Keep Preview's single layout export and draw.** Implemented in
    [process startup](src/win/Program.cs) and the
    [formatting toolbar](src/win/Shell/FormattingToolbar.cs). The primary
@@ -800,6 +802,84 @@ set was 240 → 269 MiB. In one extended C++ pair, both builds settled at
 27.5 seconds with working sets of 315 → 322 MiB. These measurements
 counted the process as settled once it used less than 110 ms of CPU over
 two seconds, sampled every 250 ms after the first six seconds. Reports are in
+`target/windows-validation/ui-500c60fe/shape/` until build cleanup.
+
+### Follow-up on Windows background work
+
+The 5,000-line C++ fixture is 167,322 bytes, below the 256 KiB threshold
+for complete background highlighting and layout. On `cee269b7`, the same
+bytes used 55.2 CPU seconds as C++, 5.4 with syntax off and 3.6 as Text
+in isolated Windows launches. Two costs interacted.
+
+* An 8 KiB [background query](src/core/coordinator/syntax.rs) frequently
+  exceeded Tree-sitter's 4 ms slice. In a separate release probe the first
+  three queries took 1.55–1.80 seconds each including Vim fallback. C++
+  now uses line-aligned chunks of about 2 KiB after visible work. Initial
+  preparation and the visible grace period are unchanged. New primary
+  query ranges have their own bounded retries. When a Vim predicate
+  stops on a deadline, it preserves that reason for the retry decision.
+* When highlighting changed font metrics, indentation alignment could
+  invalidate the whole suffix beyond the indexed lines. Even a fully
+  indexed change spanning more than 128 lines had that effect. A nonblank
+  line starting at column zero breaks this dependency. The
+  [indentation snapshot](src/core/layout/indent_alignment.rs) now finds
+  that boundary in the index or checks the first byte of up to 128 more
+  lines. Without a proven boundary it still invalidates through EOF.
+
+Publishing each small result separately caused 79 geometry exports in
+the first second after drawing C++ and 162 across both panes of a diff.
+Instead, adjacent exact offscreen results publish together at about
+16 KiB or 4,096 runs, with the existing result memory limit. The batch
+also flushes at EOF, on a gap or when a view moves into it. Results for
+an obsolete input or configuration are discarded before publication.
+
+One instrumented pair counted work from launch through idle. The same
+syntax-off control ran 40 layout jobs in both builds.
+
+| Highlighted C++ | Before | After |
+|---|---:|---:|
+| Layout jobs started / installed | 320 / 311 | 53 / 43 |
+| Worker shaping batches | 81,217 | 11,307 |
+| Bytes requested from the shaper | 1,380,860 | 180,098 |
+| Layout worker computation | 21.15 s | 3.21 s |
+| Background work polls | 3,983 | 116 |
+| UI time collecting background work | 605 ms | 86 ms |
+| Syntax notifications | 19 | 11 |
+| Time from first to last syntax notification | 23.14 s | 0.44 s |
+
+Three alternating x64 NativeAOT release pairs without startup tracing
+used the DirectWrite follow-up's idle criterion. The same Windows binary
+loaded each Rust DLL, with isolated profiles and warm caches.
+
+| 5,000-line C++, median | Before | After |
+|---|---:|---:|
+| Process start to idle | 29.76 s | 7.76 s |
+| CPU time to idle | 56.06 s | 6.58 s |
+| Working set at idle | 329 MiB | 317 MiB |
+
+In separate first-draw traces, median elapsed time in three pairs was
+541 → 523 ms for C++, 772 → 729 ms for the distant diff and 591 → 619 ms
+for mixed Preview. The change targets background work. The small sample
+does not establish a first-draw improvement. All 12 pairs including
+nearby changes, disabled syntax and a wrapped, zoomed view with line
+numbers matched on initial geometry, format, visible color counts and
+diff contents. No comparison drew before installation.
+
+Highlighting now finishes during the recorder's first second. That
+concentrates updates near launch. Median geometry exports through that
+interval rose from 1 to 11 for C++ and 3 to 23 for diff. Draws rose
+from 3 to 10 and 6 to 20 respectively. Preview kept one geometry export
+and three draws. Median peak working set during these traces went from
+238 to 219 MiB for C++, 178 to 200 MiB for diff and 237 to 234 MiB
+for Preview.
+
+The diff memory increase persisted through idle. In two untraced repeats
+of the distant diff, time to idle went from 26.51 and 26.77 seconds to
+8.26 and 8.27 seconds. CPU time went from 51.64 and 51.19 seconds to
+4.25 and 4.09 seconds. Settled working sets were 187 and 187 MiB before,
+201 and 198 MiB after. The repeats used a longer shutdown allowance
+because the first baseline launch timed out while closing after sampling.
+Reports are under
 `target/windows-validation/ui-500c60fe/shape/` until build cleanup.
 
 ### Original Windows measurements

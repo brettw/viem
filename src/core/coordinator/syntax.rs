@@ -3,8 +3,8 @@ use crate::document::{
     code_style,
     syntax::{
         detection::{self, Detection, LanguageSelection},
-        service::SyntaxService,
-        SyntaxInputIdentity, SyntaxInputSnapshot,
+        service::{SyntaxResult, SyntaxService, MAX_CACHED_RUN_BYTES},
+        Coverage, SyntaxInputIdentity, SyntaxInputSnapshot,
     },
 };
 use std::sync::Arc;
@@ -20,6 +20,11 @@ const COMPLETE_SYNTAX_EDIT_PAUSE: std::time::Duration = std::time::Duration::fro
 /// and its repeated misses settle the request on fallback colours, which
 /// then replace the exact colours already shown.
 pub(super) const COMPLETE_SYNTAX_CHUNK_BYTES: usize = 8 * 1024;
+// The bundled C++ query regularly exhausts the slice at 8 KiB. Keep the
+// smaller requests confined to idle coverage, after all viewports are ready.
+const CPP_SYNTAX_CHUNK_BYTES: usize = 2 * 1024;
+const MAX_BATCH_BYTES: usize = 16 * 1024;
+const MAX_BATCH_RUNS: usize = 4096;
 const ESTIMATED_VISIBLE_LINES: usize = 80;
 const SYNTAX_MARGIN_LINES: usize = 20;
 
@@ -80,6 +85,9 @@ pub(super) struct CodeLayer {
     /// Finished chunks are never revisited, so evicted coverage entries
     /// cannot make the pass repeat itself.
     complete_progress: Option<(SyntaxInputIdentity, u64, usize)>,
+    /// Contiguous exact results behind all visible requests. They are not
+    /// coverage until published, and never participate in edit rebasing.
+    pending_complete: Option<SyntaxResult>,
     referenced_names: Vec<String>,
     implicit_limited: bool,
 }
@@ -91,9 +99,63 @@ impl Default for CodeLayer {
             published: None,
             input_changed: None,
             complete_progress: None,
+            pending_complete: None,
             referenced_names: Vec::new(),
             implicit_limited: false,
         }
+    }
+}
+
+impl CodeLayer {
+    /// Publish only finished, adjacent offscreen chunks together. A viewport
+    /// moving into the batch must see it before asking for coverage again.
+    fn collect_analysis(&mut self, input: &SyntaxInputSnapshot, visible: &[std::ops::Range<usize>]) -> bool {
+        let id = input.identity();
+        let mut batch = self.pending_complete.take().filter(|b| self.service.is_current(b, id));
+        let intersects = |result: &SyntaxResult| visible.iter()
+            .any(|v| v.start < result.range.end && result.range.start < v.end);
+        let mut ready = self.service.take_ready(id);
+        let can_batch = self.service.configuration.language.as_deref() == Some("cpp")
+            && visible.iter().all(|v| self.service.covers(input, v.clone()))
+            && !batch.as_ref().is_some_and(intersects);
+        if can_batch {
+            let cursor = self.complete_progress
+                .filter(|(identity, generation, _)| *identity == id && *generation == self.service.configuration.generation)
+                .map(|(_, _, offset)| offset);
+            let next = batch.as_ref().map(|b| b.range.end).or(cursor);
+            if let Some(result) = ready.take_if(|r| {
+                next == Some(r.range.start) && !r.range.is_empty()
+                    && r.coverage == Coverage::Exact && !r.continuation
+                    && r.diagnostics.is_empty() && !intersects(r)
+                    && batch.as_ref().is_none_or(|b| b.runs.len() + r.runs.len() <= MAX_BATCH_RUNS
+                        && b.bytes() + r.bytes() <= MAX_CACHED_RUN_BYTES)
+            }) {
+                if let Some(previous) = &mut batch {
+                    previous.range.end = result.range.end;
+                    previous.runs.extend(result.runs);
+                } else {
+                    batch = Some(result);
+                }
+            }
+            // Keep the cursor at the first unpublished byte until the batch
+            // commits. Never defer the tail, a gap or a visible request.
+            if let Some(b) = &batch {
+                let start = b.range.end;
+                if ready.is_none() && start < input.byte_len()
+                    && b.range.len() < MAX_BATCH_BYTES && b.runs.len() < MAX_BATCH_RUNS
+                {
+                    let end = complete_syntax_chunk_end(input, start, self.service.configuration.language.as_deref());
+                    if !self.service.covers(input, start..end) {
+                        self.service.request(input.clone(), start..end);
+                        self.pending_complete = batch;
+                        return false;
+                    }
+                }
+            }
+        }
+        let mut changed = batch.is_some_and(|b| self.service.publish(id, b));
+        if let Some(result) = ready { changed |= self.service.publish(id, result); }
+        changed
     }
 }
 
@@ -322,6 +384,7 @@ impl<P: TextMeasurementProvider> Core<P> {
         service.set_filename(self.syntax.code.service.configuration.filename.clone());
         self.syntax.code.service = service;
         self.syntax.code.complete_progress = None;
+        self.syntax.code.pending_complete = None;
         self.syntax.prepared_code = None;
         self.syntax.markdown = Default::default();
         self.syntax.code.published = None;
@@ -374,6 +437,7 @@ impl<P: TextMeasurementProvider> Core<P> {
             changed |= self.poll_code_syntax();
         } else {
             self.syntax.code.service.cancel();
+            self.syntax.code.pending_complete = None;
             self.syntax.code.published = None;
         }
         self.document.set_focus(previous);
@@ -451,7 +515,10 @@ impl<P: TextMeasurementProvider> Core<P> {
     fn poll_code_analysis(&mut self, input: &SyntaxInputSnapshot) -> bool {
         // Disabling syntax still publishes the cleared runs to every Code
         // view above. There is no visible or idle coverage to request.
-        if self.syntax.code.service.configuration.language.is_none() { return false; }
+        if self.syntax.code.service.configuration.language.is_none() {
+            self.syntax.code.pending_complete = None;
+            return false;
+        }
         let mut requests = Vec::new();
         for view in self.views.values().filter(|view| self.shows_focused_presentation(view)) {
             self.append_visible_code_ranges(input, view, &mut requests);
@@ -459,7 +526,8 @@ impl<P: TextMeasurementProvider> Core<P> {
         self.syntax.code.service.set_visible_demands(input, &requests);
         // Drain completed coverage before enqueueing: requesting first could
         // restart a finished regional query on every publication frame.
-        let completed = self.syntax.code.service.poll(input.identity());
+        let completed = self.syntax.code.collect_analysis(input, &requests);
+        if self.syntax.code.pending_complete.is_some() { return false; }
         // The worker has one pending slot. Keep the other regions as demands
         // until this one publishes instead of repeatedly replacing that slot.
         if let Some(range) = requests.iter().find(|range| !self.syntax.code.service.covers(input, (*range).clone())) {
@@ -492,7 +560,7 @@ impl<P: TextMeasurementProvider> Core<P> {
             _ => 0,
         };
         while start < len {
-            let end = complete_syntax_chunk_end(input, start);
+            let end = complete_syntax_chunk_end(input, start, self.syntax.code.service.configuration.language.as_deref());
             if !self.syntax.code.service.covers(input, start..end) {
                 self.syntax.code.service.request(input.clone(), start..end);
                 break;
@@ -795,13 +863,12 @@ fn code_metrics_changed(
 #[cfg(test)]
 mod tests;
 
-/// The end of the complete-highlighting chunk starting at `start`: the start
-/// of the hard line after the one that reaches `COMPLETE_SYNTAX_CHUNK_BYTES`,
-/// or the end of the document. Always past `start`.
-pub(super) fn complete_syntax_chunk_end(input: &SyntaxInputSnapshot, start: usize) -> usize {
+/// End after the hard line that reaches the query budget, or at EOF.
+pub(super) fn complete_syntax_chunk_end(input: &SyntaxInputSnapshot, start: usize, language: Option<&str>) -> usize {
     let len = input.byte_len();
     let tree = input.text_tree();
-    let reach = start.saturating_add(COMPLETE_SYNTAX_CHUNK_BYTES).min(len);
+    let bytes = if language == Some("cpp") { CPP_SYNTAX_CHUNK_BYTES } else { COMPLETE_SYNTAX_CHUNK_BYTES };
+    let reach = start.saturating_add(bytes).min(len);
     if reach >= len {
         return len;
     }

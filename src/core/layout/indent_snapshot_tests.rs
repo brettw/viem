@@ -183,7 +183,7 @@ fn large_deleted_hull_defers_before_walking_indentation_minima() {
 }
 
 #[test]
-fn broad_metric_ranges_fall_back_without_enumerating_all_indexed_lines() {
+fn broad_metric_ranges_stop_at_an_indexed_zero_indent_root() {
     let document = document(&format!(
         "{}root\n  final",
         "  line\n".repeat(INDENT_SYNC_MAX_LINES + 1)
@@ -193,22 +193,23 @@ fn broad_metric_ranges_fall_back_without_enumerating_all_indexed_lines() {
     let count = document.projection().presentation_line_count();
     assert_eq!(
         snapshot.dependent_end(&(0..INDENT_SYNC_MAX_LINES + 1)),
-        count,
-        "a broad query conservatively reaches EOF even when a later indexed barrier exists"
+        INDENT_SYNC_MAX_LINES + 1,
+        "the next nonblank root is independent of all changed lines"
     );
     assert_eq!(snapshot.dependent_end(&(0..count)), count);
     assert_eq!(snapshot.dependent_end(&(0..0)), 0);
 }
 
 #[test]
-fn unknown_dependency_barrier_reaches_eof_beyond_indexed_prefix() {
+fn syntax_can_find_a_root_beyond_the_indexed_prefix_without_extending_it() {
     let mut document = document("root\n  one\n    two\n      three\n    four\n  five\nzero");
     let mut snapshot = IndentSnapshot::new(projection(&document), 4);
     snapshot
         .ensure(3, &LayoutRunControl::synchronous(&NeverCancelled))
         .unwrap();
     let count = document.projection().presentation_line_count();
-    assert_eq!(snapshot.dependent_end(&(1..2)), count);
+    assert_eq!(snapshot.dependent_end(&(1..2)), 6);
+    assert_eq!(snapshot.index.len(), 3);
     let at = document
         .projection()
         .presentation_line_range(1)
@@ -217,6 +218,21 @@ fn unknown_dependency_barrier_reaches_eof_beyond_indexed_prefix() {
         + 2;
     document.insert(at, "changed ").unwrap();
     assert_eq!(snapshot.synchronize(projection(&document), 4).end, count);
+}
+
+#[test]
+fn unindexed_metric_change_skips_blank_lines_and_stops_at_a_nonblank_root() {
+    let document = document("root\n\n \t\n\tchild\n  deeper\nλ\n  tail");
+    let snapshot = IndentSnapshot::new(projection(&document), 4);
+    assert_eq!(snapshot.dependent_end(&(0..1)), 5);
+    assert_eq!(snapshot.index.len(), 0);
+}
+
+#[test]
+fn an_unindexed_root_past_the_lookup_budget_keeps_the_suffix_dirty() {
+    let document = document(&format!("root\n{}next\n  tail", "  x\n".repeat(INDENT_SYNC_MAX_LINES)));
+    let snapshot = IndentSnapshot::new(projection(&document), 4);
+    assert_eq!(snapshot.dependent_end(&(0..1)), document.projection().presentation_line_count());
 }
 
 #[test]

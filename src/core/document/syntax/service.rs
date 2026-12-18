@@ -88,7 +88,7 @@ impl SyntaxResult {
             continuation: false,
         }
     }
-    fn bytes(&self) -> usize {
+    pub(crate) fn bytes(&self) -> usize {
         self.runs
             .iter()
             .map(|r| std::mem::size_of::<SyntaxRun>() + r.name.0.len() + r.origin.len())
@@ -820,25 +820,36 @@ impl SyntaxService {
         if enqueue { pool().enqueue(&self.mailbox, closed); }
     }
     pub fn poll(&mut self, input: SyntaxInputIdentity) -> bool {
+        let Some(result) = self.take_ready(input) else { return false; };
+        self.publish(input, result)
+    }
+
+    pub(crate) fn take_ready(&mut self, input: SyntaxInputIdentity) -> Option<SyntaxResult> {
         let result = self
             .mailbox
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .ready
-            .take();
-        let Some(result) = result else {
-            return false;
-        };
-        if result.input != input
-            || result.configuration != self.configuration
-            || result.configuration.registry_generation
-                != super::treesitter::package_registry_generation()
-        {
+            .take()?;
+        if !self.is_current(&result, input) {
             self.statistics.stale_rejections += 1;
-            return false;
+            return None;
         }
         self.diagnostics = result.diagnostics.clone();
         if result.continuation && result.coverage == Coverage::Missing {
+            return None;
+        }
+        Some(result)
+    }
+
+    pub(crate) fn is_current(&self, result: &SyntaxResult, input: SyntaxInputIdentity) -> bool {
+        result.input == input && result.configuration == self.configuration
+            && result.configuration.registry_generation == super::treesitter::package_registry_generation()
+    }
+
+    pub(crate) fn publish(&mut self, input: SyntaxInputIdentity, result: SyntaxResult) -> bool {
+        if !self.is_current(&result, input) {
+            self.statistics.stale_rejections += 1;
             return false;
         }
         // A result for coverage the cache does not hold yet is a publication

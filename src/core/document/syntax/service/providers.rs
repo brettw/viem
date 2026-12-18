@@ -53,7 +53,7 @@ pub struct BackendProvider {
     fallback_work: usize,
     capped_query: Option<CappedQuery>,
     capped_parse: Option<CappedQuery>,
-    deadline_retries: usize,
+    deadline_retries: Option<(Range<usize>, usize)>,
     children: Vec<Child>,
     injectable: BTreeMap<String, bool>,
 }
@@ -143,6 +143,17 @@ impl ChildOutput {
 }
 
 impl BackendProvider {
+    // A busy slice in one region must not consume another region's retries.
+    fn retry_deadline(&mut self, range: &Range<usize>) -> bool {
+        let retries = match &self.deadline_retries {
+            Some((previous, count)) if previous == range => *count,
+            _ => 0,
+        };
+        if retries >= MAX_PRIMARY_DEADLINE_RETRIES { return false; }
+        self.deadline_retries = Some((range.clone(), retries + 1));
+        true
+    }
+
     fn configure(&mut self, request: &SyntaxRequest) {
         let registry_generation = treesitter::package_registry_generation();
         if self.configuration.as_ref() == Some(&request.configuration)
@@ -198,6 +209,7 @@ impl BackendProvider {
         } else {
             *self = Self::default();
         }
+        self.deadline_retries = None;
         self.injectable.clear();
         self.registry_generation = registry_generation;
         self.configuration = Some(request.configuration.clone());
@@ -611,7 +623,7 @@ impl BackendProvider {
                 self.capped_parse = None;
             }
             self.primary_capped = preserve_cap;
-            self.deadline_retries = 0;
+            self.deadline_retries = None;
             self.fallback_work = 0;
             self.input = Some(request.input.clone());
             if let Some(capped) = &mut self.capped_query {
@@ -690,11 +702,10 @@ impl BackendProvider {
                 );
                 if output.coverage != Coverage::Exact
                     && matches!(output.diagnostic, Some(TreeSitterError::Limit("slice deadline")))
-                    && self.deadline_retries < MAX_PRIMARY_DEADLINE_RETRIES
+                    && self.retry_deadline(&request.range)
                 {
                     // A missed time slice reflects load, not deterministic
                     // capped work: show ready fallback colors and retry.
-                    self.deadline_retries += 1;
                     let mut result = self.fallback(request, cancelled);
                     // Missing coverage with a continuation is not installed, so
                     // retained colors stay up while the primary is retried.
@@ -704,6 +715,7 @@ impl BackendProvider {
                     result.continuation = true;
                     return result;
                 }
+                self.deadline_retries = None;
                 if output.coverage != Coverage::Exact {
                     self.primary_failure = output.diagnostic.map(|d| d.to_string());
                     self.capped_query = Some(CappedQuery {

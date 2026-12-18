@@ -208,18 +208,27 @@ impl IndentSnapshot {
 
     pub(crate) fn dependent_end(&self, lines: &Range<usize>) -> usize {
         if lines.is_empty() { return lines.end; }
-        // A missing suffix or broad metric publication has no cheap proven
-        // barrier. Invalidate conservatively instead of walking the index.
-        if lines.end >= self.index.len() || lines.len() > INDENT_SYNC_MAX_LINES {
-            return self.projection.presentation_line_count().max(lines.end);
+        // A nonblank zero-indent line starts at x=0 and cuts every earlier
+        // indentation dependency, even for a broad or unindexed change.
+        let maximum = if lines.end <= self.index.len() && lines.len() <= INDENT_SYNC_MAX_LINES {
+            lines.clone().filter_map(|n| self.index.line(n).map(|v| v.columns))
+                .min().unwrap_or(0).saturating_sub(1)
+        } else { 0 };
+        if let Some(end) = self.index.following_with_max(lines.end, maximum) {
+            return end;
         }
-        let threshold = (lines.start..lines.end.min(self.index.len()))
-            .filter_map(|n| self.index.line(n).map(|v| v.columns)).min();
-        // A zero-indent line always has x=0. Its body affects positive-indent
-        // descendants only until the next zero root, even though the logical
-        // anchor forest connects those roots with equal-indentation edges.
-        threshold.and_then(|n| self.index.following_with_max(lines.end, n.saturating_sub(1)))
-            .unwrap_or(self.projection.presentation_line_count()).max(lines.end)
+        // Monospaced layout can leave the index empty. Probe one byte per
+        // line in a bounded suffix without indexing or scanning long indents.
+        let count = self.projection.presentation_line_count();
+        let start = lines.end.max(self.index.len());
+        for line in start..count.min(start.saturating_add(INDENT_SYNC_MAX_LINES)) {
+            let Some(range) = self.projection.presentation_line_range(line) else { break };
+            if !range.is_empty() && matches!(self.projection.text_tree().byte_chunk_at(range.start).first(),
+                Some(byte) if !matches!(*byte, b' ' | b'\t')) {
+                return line;
+            }
+        }
+        count.max(lines.end)
     }
 }
 

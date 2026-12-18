@@ -647,7 +647,7 @@ fn highlighting_settles_when_a_collapsed_diff_spans_background_chunks() {
     diff.sync(&mut base, left, &mut live, right).unwrap();
     for (core, view) in [(&mut base, left), (&mut live, right)] {
         let input = core.syntax_input();
-        let chunk_end = complete_syntax_chunk_end(&input, 0);
+        let chunk_end = complete_syntax_chunk_end(&input, 0, Some("markdown"));
         let mut regions = Vec::new();
         core.append_visible_code_ranges(&input, &core.views[&view], &mut regions);
         assert_eq!(regions.len(), 2);
@@ -682,6 +682,108 @@ fn highlighting_settles_when_a_collapsed_diff_spans_background_chunks() {
 }
 
 #[test]
+fn cpp_background_queries_use_smaller_line_aligned_regions() {
+    let text = "int x;\n".repeat(CPP_SYNTAX_CHUNK_BYTES / 7 + 2);
+    let input = SyntaxInputSnapshot::new(
+        SyntaxInputIdentity { document: 1, revision: 0, generation: 1 },
+        crate::document::FormattedTextTree::try_from_text(text.as_str()).unwrap(),
+    );
+    let end = complete_syntax_chunk_end(&input, 0, Some("cpp"));
+    assert_eq!(end, text.len() - 7);
+    assert_eq!(complete_syntax_chunk_end(&input, end, Some("cpp")), text.len());
+    assert_eq!(complete_syntax_chunk_end(&input, 0, Some("rust")), text.len());
+}
+
+fn wait_for_result(service: &SyntaxService) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !service.has_ready_work() {
+        assert!(Instant::now() < deadline, "background query did not finish");
+        std::thread::yield_now();
+    }
+}
+
+fn pending_cpp_chunk() -> (CodeLayer, SyntaxInputSnapshot, usize) {
+    struct Exact;
+    impl SyntaxProvider for Exact {
+        fn analyze(&mut self, request: &SyntaxRequest, _: &AtomicBool) -> SyntaxResult {
+            use crate::document::syntax::{SyntaxRun, SyntaxStyleName};
+            let mut result = SyntaxResult::missing(request, "");
+            result.diagnostics.clear();
+            result.coverage = Coverage::Exact;
+            result.runs.push(SyntaxRun {
+                range: request.range.start..request.range.start + 1,
+                name: SyntaxStyleName("Identifier".into()),
+                origin: "test".into(),
+                priority: 0,
+            });
+            result
+        }
+    }
+    let text = "x\n".repeat(CPP_SYNTAX_CHUNK_BYTES / 2 + 2);
+    let input = SyntaxInputSnapshot::new(
+        SyntaxInputIdentity { document: 1, revision: 0, generation: 1 },
+        crate::document::FormattedTextTree::try_from_text(text.as_str()).unwrap(),
+    );
+    let mut code = CodeLayer { service: SyntaxService::with_factory(Arc::new(|| Box::new(Exact))), ..Default::default() };
+    code.service.set_language(Some("cpp".into()));
+    let end = complete_syntax_chunk_end(&input, 0, Some("cpp"));
+    code.service.request(input.clone(), 0..end);
+    code.complete_progress = Some((input.identity(), code.service.configuration.generation, 0));
+    wait_for_result(&code.service);
+    assert!(!code.collect_analysis(&input, &[]));
+    assert!(!code.service.covers(&input, 0..end));
+    assert!(code.service.runs(input.identity()).is_empty());
+    (code, input, end)
+}
+
+#[test]
+fn adjacent_exact_cpp_chunks_publish_together_at_eof() {
+    let _registry = crate::document::syntax::treesitter::package_registry_test_guard();
+    let (mut code, input, end) = pending_cpp_chunk();
+    wait_for_result(&code.service);
+    assert!(code.collect_analysis(&input, &[]));
+    assert!(code.service.covers(&input, 0..input.byte_len()));
+    let runs = code.service.runs(input.identity());
+    assert_eq!(runs.iter().map(|r| r.range.clone()).collect::<Vec<_>>(), [0..1, end..end + 1]);
+    assert_eq!(code.service.statistics.publications, 1);
+    assert!(code.pending_complete.is_none() && !code.service.has_pending_work());
+}
+
+#[test]
+fn newly_visible_cpp_chunk_publishes_without_waiting_for_its_neighbor() {
+    let _registry = crate::document::syntax::treesitter::package_registry_test_guard();
+    let (mut code, input, end) = pending_cpp_chunk();
+    code.service.cancel(); // No neighbor result can trigger the publication.
+    code.service.set_visible_demands(&input, &[0..1]);
+    assert!(code.collect_analysis(&input, &[0..1]));
+    assert!(code.service.covers(&input, 0..end));
+    assert!(!code.service.covers(&input, end..input.byte_len()));
+    assert!(code.pending_complete.is_none());
+}
+
+#[test]
+fn pending_cpp_chunks_cannot_publish_after_edit_or_language_change() {
+    let _registry = crate::document::syntax::treesitter::package_registry_test_guard();
+    for edit in [true, false] {
+        let (mut code, mut input, _) = pending_cpp_chunk();
+        wait_for_result(&code.service);
+        if edit {
+            input = SyntaxInputSnapshot::new(
+                SyntaxInputIdentity { revision: 1, ..input.identity() },
+                crate::document::FormattedTextTree::try_from_text("edited").unwrap(),
+            );
+            code.service.rebase_input(input.clone(), None, None);
+        } else {
+            code.service.set_language(Some("rust".into()));
+        }
+        assert!(!code.collect_analysis(&input, &[0..1]));
+        assert!(code.service.runs(input.identity()).is_empty());
+        assert!(code.pending_complete.is_none());
+        assert_eq!(code.service.statistics.publications, 0);
+    }
+}
+
+#[test]
 fn complete_highlighting_chunks_end_at_line_starts() {
     let text: String = (0..2000).map(|line| format!("line {line}\n")).collect();
     let input = SyntaxInputSnapshot::new(
@@ -691,7 +793,7 @@ fn complete_highlighting_chunks_end_at_line_starts() {
     let mut start = 0;
     let mut chunks = 0;
     while start < text.len() {
-        let end = super::complete_syntax_chunk_end(&input, start);
+        let end = super::complete_syntax_chunk_end(&input, start, None);
         assert!(end > start);
         assert!(end == text.len() || text.as_bytes()[end - 1] == b'\n', "chunk ends after a line delimiter");
         assert!(end - start <= COMPLETE_SYNTAX_CHUNK_BYTES + 12);

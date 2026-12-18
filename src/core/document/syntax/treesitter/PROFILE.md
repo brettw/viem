@@ -192,12 +192,15 @@ Child result caches total at most 4 MiB, and total included child input is
 limited to 16 MiB. Host and child parser accounts share a 256 MiB buffer limit.
 Compiled bundled packages are shared, so each injected child reuses one query.
 A query that misses its time slice is retried in later slices, up to three
-times, before it is treated as capped work. The 4 ms slice therefore bounds
-each request's size: complete highlighting of a pre-rendered document is
-requested in line-aligned chunks of about 8 KiB
-(`COMPLETE_SYNTAX_CHUNK_BYTES`), each visited once per input, because a
-single whole-document query can exceed the slice (a 28 KiB Rust file takes
-about 6 ms) and would settle on fallback colours.
+times, before it is treated as capped work. Each new primary query range
+gets its own retries. Complete highlighting of a pre-rendered document uses
+line-aligned chunks of about 8 KiB, or 2 KiB for the more expensive C++
+query. Adjacent exact C++ results outside every viewport can publish
+together, with a target of 16 KiB and a limit of 4,096 runs per merged
+result. A newly visible range takes priority. These bounds keep background
+queries within reach of the 4 ms slice without reducing the initial or
+visible request. A whole-document query can exceed the slice and settle
+on fallback colours.
 
 Actual edits are included even when native structural changed ranges are empty.
 The present implementation conservatively invalidates an edited suffix instead

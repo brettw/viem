@@ -1722,7 +1722,7 @@ fn predicates_match(
                                 .is_match_text_with_control(text, &mut remaining, &mut || {
                                     control.check()
                                 })
-                                .map_err(|_| TreeSitterError::Limit("Vim predicate steps"))?;
+                                .map_err(|_| control.failure().unwrap_or(TreeSitterError::Limit("Vim predicate steps")))?;
                             control.charge_predicate(available - remaining)?;
                             matched
                         }
