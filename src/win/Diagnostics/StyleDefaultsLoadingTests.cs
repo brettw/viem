@@ -37,6 +37,7 @@ internal static class StyleDefaultsLoadingTests
         VimThemeImport(preferences, directory);
         InvalidThemeFallback(preferences, directory);
         preferences.SelectTheme("Custom");
+        CheckThemeContexts(new Preferences(directory));
         var window = new EditorWindow(preferences);
         App.Instance.Windows.Add(window);
         try {
@@ -75,6 +76,58 @@ internal static class StyleDefaultsLoadingTests
             App.Instance.Windows.Remove(window);
             CoreThemes.ReplaceCodeStyles(ownerPreferences.ThemeStyleDefaults(VIEM_FORMAT_CODE));
         }
+    }
+
+    private static unsafe void CheckThemeContexts(Preferences preferences)
+    {
+        static byte[] GlobalCode() => Interop.Abi.Copy(viem_code_export_style_json);
+        preferences.PrepareLaunchTheme();
+        using var first = new CoreDocument([], format: VIEM_FORMAT_CODE);
+        preferences.AttachThemeDocument(first);
+        byte[] expected = GlobalCode();
+        ulong revision = CoreThemes.CodeStyleRevision;
+        using var second = new CoreDocument([], format: VIEM_FORMAT_CODE);
+        preferences.AttachThemeDocument(second);
+        Check(CoreThemes.CodeStyleRevision == revision, "Attaching a second Code pane keeps the installed stylesheet revision");
+
+        byte[] originalCode = preferences.ThemeStyleDefaults(VIEM_FORMAT_CODE);
+        byte[] initial = preferences.ThemeStyleContext(VIEM_FORMAT_CODE);
+        byte[] edited = preferences.ThemeStyleContext(VIEM_FORMAT_CODE);
+        edited[0] = 0;
+        var reset = preferences.ThemeStyleContext(VIEM_FORMAT_CODE, []);
+        Check(JsonNode.Parse(reset)!["_theme_styles"]!["code"] == null
+            && initial.AsSpan().SequenceEqual(preferences.ThemeStyleContext(VIEM_FORMAT_CODE)),
+            "Inspector copies and a tentative reset leave the cached Code context intact");
+        CoreThemes.ReplaceCodeStyles(reset);
+        ulong resetRevision = CoreThemes.CodeStyleRevision;
+        using var text = new CoreDocument([], format: VIEM_FORMAT_PLAIN_TEXT);
+        preferences.AttachThemeDocument(text);
+        Check(CoreThemes.CodeStyleRevision != resetRevision && GlobalCode().AsSpan().SequenceEqual(expected),
+            "A different global Code revision forces reinstallation even when the theme is unchanged");
+
+        var context = preferences.ThemeStyleContext(VIEM_FORMAT_PLAIN_TEXT);
+        int changes = 0;
+        text.Changed += () => changes++;
+        preferences.ReloadCurrentTheme();
+        Check(changes == 0, "Reloading identical theme styles leaves attached documents alone");
+        preferences.ApplyScriptOption("guifont", "Consolas:h21");
+        Check(changes == 1 && !context.AsSpan().SequenceEqual(preferences.ThemeStyleContext(VIEM_FORMAT_PLAIN_TEXT))
+            && !expected.AsSpan().SequenceEqual(GlobalCode()),
+            "A startup Code font override invalidates Text's cross-family context as well");
+
+        var current = preferences.ThemeStyleContext(VIEM_FORMAT_CODE);
+        byte[] applied = GlobalCode();
+        ulong beforeSave = CoreThemes.CodeStyleRevision;
+        bool failed = false;
+        using (File.Open(preferences.SelectedThemePath!, FileMode.Open, FileAccess.Read, FileShare.Read)) {
+            try { preferences.SaveThemeStyles(VIEM_FORMAT_CODE, originalCode); }
+            catch (IOException) { failed = true; }
+        }
+        Check(failed && CoreThemes.CodeStyleRevision != beforeSave && changes == 1
+            && current.AsSpan().SequenceEqual(preferences.ThemeStyleContext(VIEM_FORMAT_CODE))
+            && applied.AsSpan().SequenceEqual(GlobalCode()),
+            "A failed theme save restores installed Code styles without publishing the candidate to attached documents");
+        preferences.ReloadCurrentTheme();
     }
 
     private static void ReloadThemeStyles(Preferences preferences, CoreView view, ulong revision, byte[] source)

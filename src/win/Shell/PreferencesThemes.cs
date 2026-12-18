@@ -8,10 +8,12 @@ namespace Viem.Windows.Shell;
 internal sealed partial class Preferences
 {
     private JsonObject activeTheme = new();
+    private ThemeStyles? activeStyles;
+    private ThemeStyles ActiveStyles => activeStyles ??= new(StyleVariants(activeTheme));
     private readonly Dictionary<CoreDocument, string> themeDocuments = [];
-    private readonly Dictionary<CoreDocument, string> appliedDocumentStyles = [];
+    private readonly Dictionary<CoreDocument, byte[]> appliedDocumentStyles = [];
     private bool applyingTheme;
-    private string? appliedCodeStyles;
+    private byte[]? appliedCodeStyles;
     private ulong appliedCodeRevision;
     public event Action? ThemesChanged;
     public string? SelectedTheme { get; private set; }
@@ -117,33 +119,123 @@ internal sealed partial class Preferences
         string family = StyleFamily(format);
         return ThemeBytes(activeTheme["styles"]?[family] ?? DefaultTheme()["styles"]![family]!);
     }
-    public byte[] ThemeStyleContext(uint format, byte[]? ownStyles = null)
-        => ThemeStyleContext(activeTheme, format, ownStyles);
-    private byte[] ThemeStyleContext(JsonObject theme, uint format, byte[]? ownStyles = null)
+    // Each family can inherit from either of the others. Capture all three
+    // together, including defaults omitted from a sparse theme. An explicit
+    // empty replacement removes that family for the inspector's reset action.
+    private static byte[] StyleVariants(JsonObject theme, string? replace = null, byte[]? ownStyles = null)
     {
-        var variants = new Dictionary<string, byte[]>();
-        foreach (string family in new[] { "text", "markdown", "code" })
-            variants[family] = ThemeBytes(theme["styles"]?[family] ?? DefaultTheme()["styles"]![family]!);
-        if (ownStyles != null) variants[StyleFamily(format)] = ownStyles;
-        return CoreThemes.StyleDefaults(format, variants);
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream)) {
+            writer.WriteStartObject();
+            JsonNode? defaults = null;
+            foreach (string family in new[] { "text", "markdown", "code" }) {
+                if (family == replace && ownStyles != null) {
+                    if (ownStyles.Length > 0) {
+                        writer.WritePropertyName(family);
+                        writer.WriteRawValue(ownStyles);
+                    }
+                    continue;
+                }
+                var sheet = theme["styles"]?[family];
+                if (sheet == null) {
+                    defaults ??= DefaultTheme()["styles"]!;
+                    sheet = defaults[family]!;
+                }
+                writer.WritePropertyName(family);
+                sheet.WriteTo(writer);
+            }
+            writer.WriteEndObject();
+        }
+        return stream.ToArray();
     }
+
+    // Only the immutable JSON crosses to the launch worker. PublicationOnly
+    // lets the dispatcher compute a missing result without waiting or caching
+    // a failed attempt. A new theme owns a separate set of results.
+    private sealed class ThemeStyles
+    {
+        private readonly byte[] variants;
+        private readonly Lazy<byte[]> text, markdown, code;
+        private Task<StyleSheet?>? chrome;
+
+        internal ThemeStyles(byte[] variants)
+        {
+            this.variants = variants;
+            text = ContextFor(VIEM_FORMAT_PLAIN_TEXT);
+            markdown = ContextFor(VIEM_FORMAT_MARKDOWN);
+            code = ContextFor(VIEM_FORMAT_CODE);
+        }
+
+        internal bool Matches(byte[] input) => variants.AsSpan().SequenceEqual(input);
+
+        private Lazy<byte[]> ContextFor(uint format) =>
+            new(() => CoreThemes.StyleDefaults(format, variants), LazyThreadSafetyMode.PublicationOnly);
+
+        internal byte[] Context(uint format) => StyleFamily(format) switch {
+            "code" => code.Value,
+            "markdown" => markdown.Value,
+            _ => text.Value
+        };
+
+        private StyleSheet ReadChromeSheet()
+        {
+            using var document = new CoreDocument([]);
+            document.InitializeStyleDefaults(text.Value);
+            return document.ChromeStyleSheet();
+        }
+
+        internal void Prepare() => chrome = Task.Run(() => {
+            using var timing = Diagnostics.StartupPerformance.Measure("launch.theme");
+            try {
+                _ = code.Value;
+                return ReadChromeSheet();
+            } catch (Exception error) {
+                System.Diagnostics.Debug.WriteLine("Theme preparation: " + error.Message);
+                return null;
+            }
+        });
+
+        internal StyleSheet TakeChromeSheet()
+        {
+            var prepared = chrome;
+            chrome = null;
+            return prepared is { IsCompletedSuccessfully: true, Result: { } sheet } ? sheet : ReadChromeSheet();
+        }
+    }
+
+    internal void PrepareLaunchTheme()
+    {
+        try { ActiveStyles.Prepare(); }
+        catch (Exception error) {
+            // Normal document setup still owns configuration diagnostics.
+            System.Diagnostics.Debug.WriteLine("Theme snapshot: " + error.Message);
+        }
+    }
+
+    // Inspector snapshots may outlive the theme. Keep writable arrays and
+    // tentative edits separate from the bytes shared by editing documents.
+    public byte[] ThemeStyleContext(uint format, byte[]? ownStyles = null) => ownStyles == null
+        ? ActiveStyles.Context(format).ToArray()
+        : CoreThemes.StyleDefaults(format, StyleVariants(activeTheme, StyleFamily(format), ownStyles));
+
     public string[] AttachThemeDocument(CoreDocument document, bool initialize = true)
     {
         if (themeDocuments.ContainsKey(document)) return [];
-        document.ConfigureForEditing("Code styles", () => ApplyCodeStyles(activeTheme));
-        string family = StyleFamily(document.State.format);
-        byte[] styles = ThemeStyleContext(document.State.format);
+        document.ConfigureForEditing("Code styles", () => ApplyCodeStyles(ActiveStyles));
+        uint format = document.State.format;
+        string family = StyleFamily(format);
         string[] diagnostics = [];
-        bool applied = document.ConfigureForEditing("theme styles", () => {
-            diagnostics = family == "code" ? [] : initialize ? document.InitializeStyleDefaults(styles) : document.ReplaceStyleDefaults(styles);
+        if (family != "code") document.ConfigureForEditing("theme styles", () => {
+            byte[] styles = ActiveStyles.Context(format);
+            diagnostics = initialize ? document.InitializeStyleDefaults(styles) : document.ReplaceStyleDefaults(styles);
+            appliedDocumentStyles[document] = styles;
         });
         themeDocuments[document] = family;
-        if (applied) appliedDocumentStyles[document] = family + Convert.ToBase64String(styles);
         document.Changed += () => {
             if (applyingTheme || !themeDocuments.TryGetValue(document, out string? previous)) return;
             string current = StyleFamily(document.State.format);
             if (current != previous) {
-                document.ConfigureForEditing("theme styles", () => ApplyDocumentStyles(document, activeTheme));
+                document.ConfigureForEditing("theme styles", () => ApplyDocumentStyles(document, ActiveStyles));
                 // Retain the format family even on failure so notification does
                 // not recursively retry the same broken theme.
                 themeDocuments[document] = current;
@@ -153,24 +245,33 @@ internal sealed partial class Preferences
         document.Disposed += () => { themeDocuments.Remove(document); appliedDocumentStyles.Remove(document); };
         return diagnostics;
     }
-    private bool ApplyCodeStyles(JsonObject theme)
+    private bool ApplyCodeStyles(ThemeStyles theme)
     {
-        byte[] bytes = ThemeStyleContext(theme, VIEM_FORMAT_CODE);
-        string key = Convert.ToBase64String(bytes);
-        if (key == appliedCodeStyles && appliedCodeRevision == CoreThemes.CodeStyleRevision) return false;
-        CoreThemes.ReplaceCodeStyles(bytes); appliedCodeStyles = key; appliedCodeRevision = CoreThemes.CodeStyleRevision; return true;
+        byte[] bytes = theme.Context(VIEM_FORMAT_CODE);
+        if (appliedCodeStyles != null && appliedCodeRevision == CoreThemes.CodeStyleRevision
+            && bytes.AsSpan().SequenceEqual(appliedCodeStyles)) return false;
+        CoreThemes.ReplaceCodeStyles(bytes);
+        appliedCodeStyles = bytes;
+        appliedCodeRevision = CoreThemes.CodeStyleRevision;
+        return true;
     }
-    private bool ApplyDocumentStyles(CoreDocument document, JsonObject theme)
+    private bool ApplyDocumentStyles(CoreDocument document, ThemeStyles theme)
     {
-        string family = StyleFamily(document.State.format);
-        byte[] styles = ThemeStyleContext(theme, document.State.format);
-        string key = family + Convert.ToBase64String(styles);
-        bool changed = !appliedDocumentStyles.TryGetValue(document, out string? prior) || prior != key;
-        if (family != "code" && changed)
+        uint format = document.State.format;
+        string family = StyleFamily(format);
+        if (family == "code") {
+            themeDocuments[document] = family;
+            return appliedDocumentStyles.Remove(document);
+        }
+        byte[] styles = theme.Context(format);
+        bool changed = !appliedDocumentStyles.TryGetValue(document, out var prior) || !styles.AsSpan().SequenceEqual(prior);
+        if (changed)
             foreach (string diagnostic in document.ReplaceStyleDefaults(styles)) document.ConfigurationWarning(diagnostic);
-        themeDocuments[document] = family; appliedDocumentStyles[document] = key; return changed;
+        themeDocuments[document] = family;
+        appliedDocumentStyles[document] = styles;
+        return changed;
     }
-    private HashSet<CoreDocument> ApplyTheme(JsonObject theme)
+    private HashSet<CoreDocument> ApplyTheme(ThemeStyles theme)
     {
         applyingTheme = true;
         try {
@@ -188,11 +289,15 @@ internal sealed partial class Preferences
     private void PublishTheme(JsonObject candidate, string? name, Action persist, string? path = null)
     {
         CoreThemes.Validate(ThemeBytes(candidate));
-        var previous = activeTheme;
+        // A palette-only edit can keep the contexts. Chrome still resolves
+        // against the new foreground and background after publication.
+        byte[] variants = StyleVariants(candidate);
+        var next = activeStyles != null && activeStyles.Matches(variants) ? activeStyles : new ThemeStyles(variants);
         HashSet<CoreDocument> changed;
-        try { changed = ApplyTheme(candidate); persist(); }
-        catch { ApplyTheme(previous); throw; }
-        activeTheme = candidate; SelectedTheme = name; SelectedThemePath = name == null ? null : path ?? FindTheme(name).Path;
+        try { changed = ApplyTheme(next); persist(); }
+        catch { ApplyTheme(ActiveStyles); throw; }
+        activeTheme = candidate; activeStyles = next;
+        SelectedTheme = name; SelectedThemePath = name == null ? null : path ?? FindTheme(name).Path;
         foreach (var document in changed) document.NotifyChanged();
         PublishThemeNames();
         ThemesChanged?.Invoke(); Changed?.Invoke();

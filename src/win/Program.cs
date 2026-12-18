@@ -30,6 +30,7 @@ internal static class Program
         var preparation = Task.Run(() => {
             var preferences = new Preferences(profile);
             var launch = broker.IsPrimary ? new EditorWindow.LaunchPreparation(request, preferences) : null;
+            if (launch != null) preferences.PrepareLaunchTheme();
             return (preferences, launch);
         });
         using (StartupPerformance.Measure("runtime.comWrappers")) WinRT.ComWrappersSupport.InitializeComWrappers();

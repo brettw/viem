@@ -297,6 +297,65 @@ geometry and hunk counts. Syntax-off diffs still had a median 25 fresh
 exports in the next 200 ms. Local reports are under
 `target/windows-validation/win2d-775b9bce/` until build cleanup.
 
+### Follow-up on Windows theme preparation
+
+[Preferences](src/win/Shell/PreferencesThemes.cs) captures the three
+style families together so a change in a parent family also invalidates
+its dependents. Palette-only changes can reuse identical style data.
+The primary launch prepares Code defaults and the status bar's Text
+stylesheet during window setup. The dispatcher still resolves fonts,
+applies global Code styles and checks the core's Code revision before
+reusing them. A second diff pane no longer needs to serialize the theme.
+
+December 18, 2026. Randomized pairs of Release x64 NativeAOT launches against
+`3a4dbab8` with the same Rust DLL, isolated profiles and warm caches.
+Times are median ms from process creation through the first editor
+draw or both draws of the installed comparison. Saved is the median
+of the paired differences. The last column counts UI-thread time spent
+resolving status styles, attaching theme defaults and handling overrides,
+counting nested calls once.
+
+| First useful draw | Faster pairs | Before | After | Saved | UI theme work, before → after |
+|---|---:|---:|---:|---:|---:|
+| C++, 5,000 lines | 8/10 | 579 | 554 | 23 | 25.0 → 7.6 |
+| Same bytes as Text | 5/10 | 628 | 623 | 1 | 33.7 → 14.7 |
+| Distant C++ changes, collapsed | 7/10 | 905 | 877 | 32 | 32.3 → 7.7 |
+| Folder, 256 changes | 6/10 | 859 | 853 | 3 | 38.7 → 10.8 |
+| Preview, 5,000 mixed lines | 6/10 | 652 | 646 | 14 | 33.8 → 18.9 |
+| Preview, 50,000 mixed lines | 8/20 | 850 | 833 | −2 | 49.6 → 41.4 |
+| C++, Paper | 5/5 | 550 | 528 | 23 | 17.4 → 4.4 |
+| Distant changes, Midnight | 4/5 | 928 | 842 | 97 | 33.1 → 7.7 |
+| C++, startup font and spacing overrides | 4/5 | 681 | 659 | 47 | 64.2 → 37.7 |
+| C++, fresh profile | 2/5 | 545 | 568 | −5 | 24.6 → 7.8 |
+
+The new build won 55 of 90 pairs. Median paired savings were 14 ms
+to first draw and 18 ms of UI-thread theme work. Building the combined
+input took 0.4 ms. The worker took 20 ms and finished at least 215 ms
+before the status bar needed its sheet on every launch. If preparation
+is late or fails, the UI can resolve the current theme immediately.
+
+Foreground context builds fell from three to zero for C++ and Text,
+five to zero for diffs and three to one for Preview. Markdown builds
+its own context on first use. Theme setup for the second diff pane
+fell from 6.9 to 0.02 ms. Each unchanged theme needed one
+combined serialization and one global Code install. The two startup
+overrides (`guifont` and `linespace`) each triggered a new serialization
+and install as intended.
+
+Large Preview showed no clear first-draw improvement. Paired savings
+were −31 and +52 ms in the two five-pair batches and +17 ms in ten
+isolated pairs. File preparation took 614 and 608 ms, respectively,
+in the old and new builds across all 20 pairs. It outlasted status bar
+setup in every run. The earlier projection profile remains relevant.
+
+Both builds drew once per editor pane. Visible color counts, viewport
+geometry and hunk counts matched in every pair. Two of 25 diffs per
+build needed a third geometry export. Median peak working set across
+the full set went from 196.1 to 196.3 MiB. The default theme's combined
+input and cached Code and Text contexts total 163 KiB across both
+diff panes. Preview adds 84 KiB. Local reports are under
+`target/windows-validation/theme-3a4dbab8/` until build cleanup.
+
 ### Original Windows measurements
 
 Five randomized rounds of 31 cases, each in a fresh process with an
@@ -397,18 +456,17 @@ without a config file installed the bundled themes and spent 52 ms joining
 preferences, versus under 1 ms for ordinary C++. First draw was 814 vs
 803 ms. Count this separately from a repeat launch.
 
-One avoidable repeated cost is [theme preparation](src/win/Shell/PreferencesThemes.cs).
-`StatusStyles` builds a temporary empty core to resolve chrome. Each new
-document runs `ApplyCodeStyles` and builds its own context, including a Code
-document that skips applying document defaults. The revision check comes
+In the original [theme preparation](src/win/Shell/PreferencesThemes.cs),
+`StatusStyles` built a temporary empty core to resolve chrome. Each new
+document ran `ApplyCodeStyles` and built its own context, even when a Code
+document skipped applying document defaults. The revision check came
 after serialization. [CoreThemes.StyleDefaults](src/win/Core/CoreThemes.cs)
-parses the three serialized families and serializes them together again.
+parsed the three serialized families and serialized them together again.
 Context construction ran three times (11 ms) for the C++ file and seven
-times (26 ms) for highlighted file diffs. Prepare immutable theme data
-once per theme revision, reuse the combined payload, and check the global
-Code revision before reuse. Preserve cross-family inheritance, startup
-overrides, implicit styles and fallback diagnostics. Distinguish the
-chrome core from an actual blank editor when counting documents.
+times (26 ms) for highlighted file diffs. The
+[theme preparation follow-up](#follow-up-on-windows-theme-preparation)
+measures the remaining work after caching. The temporary chrome core
+has no editor view and is excluded from the blank editor count.
 
 ### Single file
 
