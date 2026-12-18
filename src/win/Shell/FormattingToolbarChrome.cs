@@ -54,6 +54,17 @@ internal sealed partial class EditorWindow
         return toolbar;
     }
 
+    // Use the wait for a large projection to create UI resources on the
+    // dispatcher. The actual document still determines toolbar visibility
+    // after file validation and any recovery prompt.
+    private void PreparePendingPreview(string path)
+    {
+        if (IsDiffWindow || !preferences.MarkdownFormattedView || !preferences.ShowFormattingToolbar(VIEM_FORMAT_MARKDOWN)
+            || !CoreDocument.IsMarkdown(CoreDocument.FormatForPath(path))) return;
+        using var startup = Diagnostics.StartupPerformance.Measure("window.preparePreview");
+        EnsureFormattingToolbar().Visibility = Visibility.Collapsed;
+    }
+
     // Only Markdown Preview has a formatting toolbar.
     private void PrepareFormattingToolbar(CoreDocument document, uint? display = null)
     {

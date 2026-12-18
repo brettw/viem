@@ -19,7 +19,7 @@ internal sealed partial class EditorWindow
         launchPreparation = null;
     }
     // The normal open remains authoritative for detection and diagnostics.
-    // Copy preferences on the UI thread before handing the hint to the worker.
+    // Copy preferences before the launch worker hands them over to WinUI.
     private static void PrepareLaunchSyntax(string path, bool preview, byte[] associations, Task<LaunchPreparation.Git?>? git, CancellationToken token)
     {
         _ = Task.Run(async () => {

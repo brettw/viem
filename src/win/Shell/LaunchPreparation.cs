@@ -1,3 +1,4 @@
+using Microsoft.Graphics.Canvas;
 using Viem.Windows.Core;
 using Viem.Windows.Diagnostics;
 using Viem.Windows.Interop;
@@ -16,7 +17,8 @@ internal sealed partial class EditorWindow
         private readonly CancellationTokenSource stop = new();
         private Task<Source?>? file;
         private (CoreDocument Document, FileIdentity.Version Version)? opened;
-        private readonly Task<Git?>? git;
+        private Task<Git?>? git;
+        private Task<CanvasDevice?>? drawingDevice;
 
         internal sealed class Source(byte[] bytes, CoreDocument document, FileIdentity.Version? version = null) : IDisposable
         {
@@ -101,6 +103,25 @@ internal sealed partial class EditorWindow
             { return null; }
         }
 
+        // Called by the primary after WinRT initialization. Win2D keeps
+        // the shared device weakly, so retain it through attachment. The
+        // UI asks Win2D for the current device as usual, including after
+        // device loss. Never wait on this task or close a shared device.
+        internal void PrepareDrawingDevice()
+        {
+            if (file == null || Arguments.Diff || !CoreDocument.IsMarkdown(CoreDocument.FormatForPath(path))) return;
+            drawingDevice = Task.Run(() => {
+                using var timing = StartupPerformance.Measure("launch.drawingDevice");
+                try { return CanvasDevice.GetSharedDevice(); }
+                catch (Exception error) {
+                    System.Diagnostics.Debug.WriteLine("Drawing device preparation: " + error.Message);
+                    return null;
+                }
+            }, stop.Token);
+        }
+
+        internal bool PreparingFile(string target) => path == target && file is { IsCompleted: false };
+
         internal async Task<Source?> FileFor(string target, CancellationToken cancellation)
         {
             if (file == null || target != path) return null;
@@ -132,6 +153,7 @@ internal sealed partial class EditorWindow
         }
 
 #if DEBUG
+        internal Task<CanvasDevice?>? DrawingDeviceForTesting => drawingDevice;
         internal Task<Source?>? FileForTesting => file;
         internal Task<Git?>? GitForTesting => git;
 #endif
@@ -150,6 +172,12 @@ internal sealed partial class EditorWindow
             stop.Cancel();
             if (file != null) _ = Discard(file);
             if (git != null) _ = Discard(git);
+            // The application startup task can live as long as the message
+            // loop. It must not retain the adopted document or base bytes.
+            file = null;
+            git = null;
+            drawingDevice = null;
+            opened = null;
             stop.Dispose();
         }
     }

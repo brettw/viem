@@ -75,6 +75,9 @@ internal sealed partial class EditorWindow : Window
         titleBar.Children.Add(previewToggle); Grid.SetColumn(previewToggle, 2);
         ExtendsContentIntoTitleBar = true; SetTitleBar(titleDrag);
         Diagnostics.StartupPerformance.Mark("window.chromeReady");
+        // Starting Win2D during title-bar setup delays both. Overlap it
+        // with placement, menus and activation once the title bar is ready.
+        launch?.PrepareDrawingDevice();
         windowPlacement = placement ?? App.Instance.WindowPlacement;
         capturePlacement = windowPlacement.Track(this, () => IsDiffWindow ? 0 : paneGrid.OrderedPanes.FirstOrDefault()?.GutterWidth ?? 0, () => IsDiffWindow);
         WindowSizing.Appearance(this, preferences.Midnight);
@@ -454,6 +457,8 @@ internal sealed partial class EditorWindow : Window
         if (await ShowExisting()) return;
         RequireReplacementAllowed();
         byte[] bytes;
+        if (old == null && existing.Pane == null && !pickedFile && launch?.PreparingFile(path) == true)
+            PreparePendingPreview(path);
         using var preparedFile = launch != null && existing.Pane == null && !pickedFile
             ? await launch.FileFor(path, cancellation) : null;
         bool existsOnDisk = preparedFile != null || pickedFile || File.Exists(path);

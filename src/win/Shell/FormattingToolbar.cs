@@ -74,7 +74,11 @@ internal sealed partial class FormattingToolbar : EditorToolbar
         foreach (var selector in new[] { Paragraph, BlockQuoteAlerts })
         {
             var menu = (MenuFlyout)selector.Flyout;
-            menu.Opening += (_, _) => tracking++;
+            menu.Opening += (_, _) => {
+                // Bind sorted rows once, before native tracking starts.
+                if (selector == Paragraph) Refresh(includeHidden: false, openingParagraph: true);
+                tracking++;
+            };
             menu.Closed += (_, _) => { tracking--; DispatcherQueue.TryEnqueue(Refresh); PopupsClosed?.Invoke(); };
         }
         var character = Group(); row.Children.Add(character);
@@ -244,7 +248,7 @@ internal sealed partial class FormattingToolbar : EditorToolbar
 
     internal void Refresh() => Refresh(includeHidden: false);
 
-    private void Refresh(bool includeHidden)
+    private void Refresh(bool includeHidden, bool openingParagraph = false)
     {
         if (refreshing || !includeHidden && Visibility != Visibility.Visible || View is not { Id: not 0 } view) return;
         using var timing = Diagnostics.InputPerformance.Measure("toolbar.refresh");
@@ -275,7 +279,7 @@ internal sealed partial class FormattingToolbar : EditorToolbar
             selected = view.SelectedNamedStyles();
             sheet = view.Styles(selected.Identity);
             choices = CoreView.StyleChoices(sheet, selected, formatting);
-            if (tracking == 0) { RefreshSelector(Paragraph, 1); }
+            if (openingParagraph || tracking == 0) RefreshParagraphSelector(markdown, openingParagraph);
             foreach (var (action, core) in ToolbarFormatting) Set(action, formatting.State(core), formatting.Enabled(core));
             // An unavailable Code Block toggle stays visible except in tables.
             Set(ToolbarAction.CharacterCode, formatting.State(VIEM_FORMATTING_CODE), formatting.Enabled(VIEM_FORMATTING_CODE), markdown);
@@ -291,7 +295,10 @@ internal sealed partial class FormattingToolbar : EditorToolbar
             bool anyAlert = AlertKinds.Any(alert => AlertAvailable(alert.Kind));
             if (BlockQuoteAlerts.IsEnabled != anyAlert) BlockQuoteAlerts.IsEnabled = anyAlert;
         }
-        catch (Exception error) { pane?.Report(error); }
+        catch (Exception error) {
+            if (openingParagraph) ((MenuFlyout)Paragraph.Flyout).Items.Clear();
+            pane?.Report(error);
+        }
         finally { refreshing = false; }
     }
 
@@ -307,13 +314,21 @@ internal sealed partial class FormattingToolbar : EditorToolbar
         var visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         if (button.Visibility != visibility) button.Visibility = visibility;
     }
-    private void RefreshSelector(DropDownButton button, uint space)
+    private void RefreshParagraphSelector(bool markdown, bool opening)
     {
-        var entries = choices.Where(c => c.Key.Namespace == space
-            && (space != 1 || View?.State.format != VIEM_FORMAT_MARKDOWN
+        var entries = choices.Where(c => c.Key.Namespace == 1
+            && (!markdown
                 || sheet?.Styles.FirstOrDefault(s => s.Key == c.Key) is { } definition
                     && (definition.Has(VIEM_STYLE_CAPABILITY_ASSIGN) || c.Selected && (definition.Native.flags & VIEM_STYLE_DEFINITION_INTERNAL_LIST) != 0))).ToArray();
-        var menu = (MenuFlyout)button.Flyout;
+        var active = entries.FirstOrDefault(c => c.Selected);
+        string title = active?.Name ?? "Mixed";
+        var kind = StyleIcons.Kind(sheet?.Styles.FirstOrDefault(s => s.Key == active?.Key));
+        if (!Equals(Paragraph.Tag, (title, kind))) { Paragraph.Content = StyleIcons.Label(title, kind); Paragraph.Tag = (title, kind); }
+        Paragraph.IsEnabled = entries.Any(c => c.Enabled);
+        if (!opening) return;
+
+        entries = entries.OrderBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
+        var menu = (MenuFlyout)Paragraph.Flyout;
         // Keep native item objects even when the selection becomes Mixed.
         if (!menu.Items.Select(i => i.Tag).SequenceEqual(entries.Select(e => (object)e.Key)))
         {
@@ -321,7 +336,7 @@ internal sealed partial class FormattingToolbar : EditorToolbar
             foreach (var entry in entries)
             {
                 var item = new ToggleMenuFlyoutItem { Tag = entry.Key };
-                item.Icon = StyleIcons.Icon(StyleIcons.Kind(sheet?.Styles.FirstOrDefault(s => s.Key == entry.Key), space));
+                item.Icon = StyleIcons.Icon(StyleIcons.Kind(sheet?.Styles.FirstOrDefault(s => s.Key == entry.Key)));
                 item.Click += (_, _) => {
                     if (item.CommandParameter is not ViemStyleSheetIdentity identity || View is not { } view) return;
                     Run(() => view.ChooseStyle((StyleKey)item.Tag, identity));
@@ -339,11 +354,6 @@ internal sealed partial class FormattingToolbar : EditorToolbar
             if (item.IsEnabled != entry.Enabled) item.IsEnabled = entry.Enabled;
             if (item.IsChecked != entry.Selected) item.IsChecked = entry.Selected;
         }
-        string title = entries.FirstOrDefault(c => c.Selected)?.Name ?? "Mixed";
-        var active = entries.FirstOrDefault(c => c.Selected);
-        var kind = StyleIcons.Kind(sheet?.Styles.FirstOrDefault(s => s.Key == active?.Key), space);
-        if (!Equals(button.Tag, (title, kind))) { button.Content = StyleIcons.Label(title, kind); button.Tag = (title, kind); }
-        button.IsEnabled = entries.Any(c => c.Enabled);
     }
 
     /// <summary>Choosing the selection's only alert kind again restores a plain quote.</summary>

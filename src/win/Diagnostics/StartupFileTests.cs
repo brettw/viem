@@ -65,6 +65,10 @@ internal sealed partial class EditorWindow
                 }
             }
             using (var launch = new LaunchPreparation(request, preferences)) {
+                launch.PrepareDrawingDevice();
+                var device = await launch.DrawingDeviceForTesting!;
+                Check(device != null && device == Microsoft.Graphics.Canvas.CanvasDevice.GetSharedDevice(),
+                    "Markdown preparation warms the same shared drawing device the dispatcher acquires");
                 var prepared = (await launch.FileForTesting!)!.PendingForTesting!;
                 Check(prepared.Handle != 0 && DocumentRecovery.Candidates(path, preferences.DirectoryPath).Length == 0,
                     "Preparing Markdown before window creation leaves recovery ownership unclaimed");
@@ -152,7 +156,8 @@ internal sealed partial class EditorWindow
                 } finally { dialog?.Hide(); }
             }
             using var blocking = new LaunchPreparation(new(["--diff"], directory, "test-pipe"), preferences);
-            Check(!blocking.Arguments.Diff && blocking.FileForTesting == null && blocking.GitForTesting == null,
+            blocking.PrepareDrawingDevice();
+            Check(!blocking.Arguments.Diff && blocking.FileForTesting == null && blocking.GitForTesting == null && blocking.DrawingDeviceForTesting == null,
                 "Blocking edits interpret a leading dash literally and connect before reading the file");
         } finally {
             App.Instance.Arguments.Clear();

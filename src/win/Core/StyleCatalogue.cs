@@ -63,7 +63,6 @@ internal sealed unsafe partial class CoreView
         var choices = sheet.Styles.Where(s => s.Namespace is 1 or 2
             && (s.Native.flags & VIEM_STYLE_DEFINITION_INTERNAL) == 0
             && ((s.Native.flags & VIEM_STYLE_DEFINITION_INTERNAL_LIST) == 0 || matches && s.Id == selected.Paragraph))
-            .OrderBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase)
             .Select(s => new StyleChoice(s.Key, s.Name, (s.Namespace == 2 ? characters : paragraphs) && s.Has(VIEM_STYLE_CAPABILITY_ASSIGN),
                 matches && (s.Namespace == 1 ? !selected.ParagraphMixed && selected.Paragraph == s.Id : !selected.CharacterMixed && selected.Character == s.Id))).ToList();
         choices.Insert(0, new(new(2, ""), "Default Paragraph", characters,

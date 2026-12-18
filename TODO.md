@@ -23,9 +23,12 @@ below are historical and come from a different machine.
    [launch preparation](src/win/Shell/LaunchPreparation.cs). The first
    refresh includes wrap, zoom and line numbers. Eligible Code files
    start syntax analysis while WinUI builds the window.
-4. **Keep Preview's single layout export and draw.** Check whether the two
-   remaining toolbar refreshes can share work. For large documents, start
-   projection sooner. Core creation took 582 ms for 50,000 mixed lines.
+4. **Keep Preview's single layout export and draw.** Implemented in
+   [process startup](src/win/Program.cs) and the
+   [formatting toolbar](src/win/Shell/FormattingToolbar.cs). The primary
+   process starts file preparation during WinUI initialization. Preview
+   updates the toolbar once at attachment and builds paragraph menu rows
+   on first use.
 
 ### Follow-up on overlapping document preparation
 
@@ -138,6 +141,113 @@ last item loading went from 34 to 35 ms in Code and 67 to 61 ms in Preview.
 Total menu validation time in Preview rose from 2 to 13 ms. All six
 heading choices were available on first open. Local reports are under
 `target/windows-validation/single-7285463c/{paired,menus}/` until build cleanup.
+
+### Follow-up on Markdown Preview
+
+December 17, 2026. Five randomized pairs per case against `e61f66f3`,
+with isolated profiles, warm caches, Release x64 NativeAOT builds and the
+same Rust DLL. Before and after are medians in ms from process creation
+through the first Win2D editor draw. Saved is the median of the paired
+differences. The new build was faster in 30 of 40 pairs across the first
+eight cases. The last three rows check other launch settings.
+
+| First draw | Before | After | Saved | Savings in run order |
+|---|---:|---:|---:|---|
+| Mixed, 100 lines | 704 | 671 | 14 | 13, 73, −16, 14, 62 |
+| Mixed, 5,000 lines | 677 | 632 | 45 | 71, 95, 45, 45, −7 |
+| Mixed, 25,000 lines | 679 | 615 | 69 | 1, 62, 70, 88, 69 |
+| Mixed, 50,000 lines | 925 | 855 | 108 | 110, 108, 70, 8, 118 |
+| Markdown demo | 755 | 657 | 98 | 118, −2, 98, 111, 41 |
+| Prose, 5,000 lines | 704 | 609 | 90 | 35, 90, 99, −10, 118 |
+| Tables, 5,000 lines | 677 | 664 | 31 | −110, 31, −87, 78, 38 |
+| C++ fences, 5,000 lines | 684 | 689 | −13 | −13, 129, −43, −5, −34 |
+| Mixed, 5,000 lines, toolbar hidden | 655 | 615 | 33 | 33, 14, 91, 44, 27 |
+| Mixed, 5,000 lines, no config | 716 | 642 | 61 | 61, 154, 37, 115, 3 |
+| Mixed, 5,000 lines, Preview off | 812 | 793 | 20 | 32, 20, 25, −81, −27 |
+
+Tables and fenced code varied enough to warrant ten more pairs each.
+Across all 15 pairs, tables opened faster in ten and saved a median
+31 ms. Fenced C++ opened faster in seven and took a median 5 ms longer.
+The latter spent 28 ms less initializing the pane and 14 ms less on
+the toolbar, but title-bar setup took 25 ms longer. There was no
+consistent improvement in first draw for fenced code.
+
+The primary process starts the first file as soon as the preferences
+worker has read the profile. If the shell is ready before Preview, the
+dispatcher builds the collapsed toolbar while projection finishes.
+File version checks and recovery prompts still precede publication.
+The pane updates the title and toolbar together when ready. The current
+paragraph label and buttons update immediately, while sorting and native
+menu item creation wait until the paragraph selector opens.
+
+Across the 40 Preview pairs, document creation started at 35 ms instead
+of 66 ms. All five 50,000-line launches finished building the toolbar
+before the file was ready. From file handoff to first draw, that case
+fell from 276 to 210 ms. Median peak working set went from 277.5 to
+277.0 MiB.
+
+All 40 kept one initial view layout, one fresh geometry export, one
+command list and one draw, with matching geometry and colored row counts.
+In the next 200 ms both builds rebuilt the command list once for the
+demo and the 100-line file. Neither resized the editor. The demo sometimes
+exported geometry twice during that interval (two runs before, three after).
+
+Toolbar refreshes through first draw fell from two to one, taking 4.0 ms
+instead of 18.2 ms. Hidden toolbars and source mode had none. In five
+extra pairs on the 5,000-line mixed file, the first paragraph menu took
+60 ms to open instead of 50 ms, measured from `ShowAt` to `Opened`.
+All 14 rows loaded with one checked in both builds.
+
+An initial experiment prepared the shared Win2D device on the dispatcher
+only while waiting for a projection. The 50,000-line file saved a median
+60 ms in five pairs. At 25,000 lines the document was ready before the
+window needed it. All five launches were slower (median 22 ms) despite
+spending 13 ms less on toolbar updates. Starting Win2D on a worker during
+title-bar setup also cost time. Across 35 pairs on the seven smaller
+inputs, the title bar took a median 46 ms longer and pane initialization
+saved 33 ms. First draw was 7 ms later.
+
+The revised [launch preparation](src/win/Shell/LaunchPreparation.cs)
+starts device creation on a worker just after title-bar setup for ordinary
+Markdown files. It overlaps window placement, menus and activation.
+[Win2D's shared device lookup](https://github.com/microsoft/Win2D/blob/winappsdk/main/winrt/lib/drawing/CanvasDevice.cpp#L137-L187)
+holds a weak reference and checks for device loss. Preparation keeps the
+device alive through attachment. The dispatcher still acquires the current
+device from Win2D and owns all controls and drawing. The worker finished
+before pane initialization in all 40 Preview runs. Device preparation
+took 39 ms and pane initialization dropped from 44 to 15 ms.
+
+Three extra runs started a second process in the same profile 47–94 ms
+after launching the 50,000-line file. In all three, the primary process
+drew the forwarded file. Only the initial file had a speculative read
+and each document was created once. Local reports are under
+`target/windows-validation/preview-e61f66f3/` until build cleanup.
+
+**Large document breakdown.** Five in-process opens per fixture in an
+instrumented Release copy of the Rust reader. Times are medians in ms.
+The input bytes were already in memory. The rows show selected phases
+and exclude Windows setup, configuration, layout and drawing.
+
+| Reader phase | 5,000 mixed lines | 50,000 mixed lines |
+|---|---:|---:|
+| Detect and decode | 0.1 | 0.5 |
+| Normalize line endings | 1.5 | 14.5 |
+| Parse block syntax and map to source | 3.3 | 32.7 |
+| Quote and list context | 3.9 | 43.0 |
+| Paragraph flow | 6.6 | 78.6 |
+| Project lines, including inline parsing | 18.3 | 215.6 |
+| Build run stores | 1.5 | 15.6 |
+| Install line and table indices | 0.2 | 2.5 |
+| Attach source containers | 5.2 | 67.6 |
+| Assign initial block and line identities | 3.1 | 41.4 |
+| Opening statistics and history setup | 3.0 | 37.1 |
+| Total document creation | 48.5 | 562.3 |
+
+The largest remaining cost is the line loop in
+[project_markdown_lines](src/core/document/projection.rs). Profile inline
+parsing and source mapping inside that loop before changing the shared
+projector. The first view still uses the complete document, including
+references defined after the viewport.
 
 ### Original Windows measurements
 

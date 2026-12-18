@@ -816,7 +816,10 @@ internal sealed partial class EditorPane : Grid, IDisposable
             Microsoft.UI.Xaml.Controls.Canvas.SetLeft(input, Math.Clamp(caretRect.X, 0, Math.Max(0, Canvas.ActualWidth - 2)));
             Microsoft.UI.Xaml.Controls.Canvas.SetTop(input, Math.Clamp(caretRect.Y, 0, Math.Max(0, Canvas.ActualHeight - 24)));
             input.Height = Math.Max(16, caretRect.Height);
-            Canvas.Invalidate(); window.UpdateTitle();
+            Canvas.Invalidate();
+            // PaneReady synchronizes the title and formatting toolbar after
+            // the first refresh. Later refreshes must update them immediately.
+            if (ready.Task.IsCompleted || diffBasePane) window.UpdateTitle();
             installed = true;
             if (previousNumbers is { } prior && lineNumbers is { } current && prior != current.Enabled)
                 window.DiffNumbersChanged(this, current.Enabled);

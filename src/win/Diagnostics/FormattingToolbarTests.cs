@@ -30,6 +30,20 @@ internal static class FormattingToolbarTests
     }
     private static ToggleMenuFlyoutItem Entry(DropDownButton selector, string id) => ((MenuFlyout)selector.Flyout).Items
         .OfType<ToggleMenuFlyoutItem>().Single(i => i.Tag is StyleKey key && key.Id == id);
+    private static async Task<ToggleMenuFlyoutItem[]> ParagraphItems(DropDownButton selector)
+    {
+        var menu = (MenuFlyout)selector.Flyout;
+        menu.ShowAt(selector);
+        try {
+            await InputRoutingTests.Settle();
+            var items = menu.Items.Cast<ToggleMenuFlyoutItem>().ToArray();
+            Check(menu.IsOpen && items.Length > 0 && items.Any(i => i.IsLoaded), "the paragraph selector opens with native style rows");
+            return items;
+        } finally {
+            menu.Hide();
+            await InputRoutingTests.Settle();
+        }
+    }
     private static async Task Choose(DropDownButton selector, string id)
     {
         selector.Focus(FocusState.Programmatic);
@@ -335,8 +349,12 @@ internal static class FormattingToolbarTests
                 && ((Microsoft.UI.Xaml.Shapes.Path)window.ToolbarToggle.Content).Stroke == title.Foreground,
                 "Checked Markdown toggles use the accent fill and title-bar toggles use the neutral fill, with matching icon foregrounds");
             Check(Title(toolbar.Paragraph) == "Heading 1", "toolbar reads the initial named paragraph");
+            Check(((MenuFlyout)toolbar.Paragraph.Flyout).Items.Count == 0, "the initial paragraph label does not need hidden menu rows");
+            var rows = await ParagraphItems(toolbar.Paragraph);
+            Check(rows.Select(i => i.Text).SequenceEqual(rows.Select(i => i.Text).OrderBy(name => name, StringComparer.CurrentCultureIgnoreCase)),
+                "paragraph styles are sorted by label on first open");
             Check(((StackPanel)toolbar.Paragraph.Content).Children.First() is IconElement
-                && ((MenuFlyout)toolbar.Paragraph.Flyout).Items.OfType<ToggleMenuFlyoutItem>().All(i => i.Icon != null),
+                && rows.All(i => i.Icon != null),
                 "toolbar style selectors annotate every style with its type icon");
             var toolbarRow = (StackPanel)toolbar.Viewport.Children.Single();
             var characterGroup = (StackPanel)toolbar.Buttons[ToolbarAction.Bold].Parent;
@@ -353,7 +371,7 @@ internal static class FormattingToolbarTests
             }
             var initialStyles = view.Styles(view.SelectedNamedStyles().Identity);
             var supportedStyles = initialStyles.Styles.Where(s => s.Namespace == 1 && s.Has(VIEM_STYLE_CAPABILITY_ASSIGN)).Select(s => s.Key).ToHashSet();
-            Check(((MenuFlyout)toolbar.Paragraph.Flyout).Items.Select(i => (StyleKey)i.Tag).ToHashSet().SetEquals(supportedStyles),
+            Check(rows.Select(i => (StyleKey)i.Tag).ToHashSet().SetEquals(supportedStyles),
                 "Markdown Preview paragraph selector lists only styles supported for source assignment");
             foreach (var listStyle in initialStyles.Styles.Where(s => (s.Native.flags & VIEM_STYLE_DEFINITION_INTERNAL_LIST) != 0 || s.Native.role == VIEM_STYLE_ROLE_LIST))
                 Check(StyleIcons.Kind(listStyle) == StyleIconKind.Paragraph, "list definitions use paragraph style icons: " + listStyle.Name);
@@ -367,7 +385,7 @@ internal static class FormattingToolbarTests
                 view.Command("j0");
                 await Click(toolbar, action);
                 var list = view.SelectedNamedStyles();
-                var current = ((MenuFlyout)toolbar.Paragraph.Flyout).Items.OfType<ToggleMenuFlyoutItem>()
+                var current = (await ParagraphItems(toolbar.Paragraph))
                     .Single(item => ((StyleKey)item.Tag).Id == list.Paragraph);
                 Check(current.IsChecked && !current.IsEnabled && current.Icon is FontIcon { Glyph: "¶" }
                     && Title(toolbar.Paragraph) == current.Text,
@@ -439,11 +457,12 @@ internal static class FormattingToolbarTests
             view.Command("gg0");
             view.Command("j0");
             Check(Title(toolbar.Paragraph) == "Base Paragraph", "toolbar follows a caret command synchronously");
-            var items = ((MenuFlyout)toolbar.Paragraph.Flyout).Items.ToArray();
+            var items = await ParagraphItems(toolbar.Paragraph);
             var sheet = view.Styles(view.SelectedNamedStyles().Identity);
             view.Command("w");
             Check(State(toolbar, ToolbarAction.CharacterCode) == true, "toolbar tracks the Code character assignment");
-            Check(items.SequenceEqual(((MenuFlyout)toolbar.Paragraph.Flyout).Items) && ReferenceEquals(sheet, view.Styles(view.SelectedNamedStyles().Identity)),
+            var reopened = await ParagraphItems(toolbar.Paragraph);
+            Check(items.SequenceEqual(reopened) && ReferenceEquals(sheet, view.Styles(view.SelectedNamedStyles().Identity)),
                 "cursor movement retains native menu items and the exact stylesheet snapshot");
             view.SelectAll();
             Check(Title(toolbar.Paragraph) == "Mixed", "toolbar selectors show mixed assignments");
@@ -485,18 +504,32 @@ internal static class FormattingToolbarTests
             view.Undo();
         }
 
-        internal Task StaleStyleIdentity()
+        internal async Task StaleStyleIdentity()
         {
             view.Command("j0viw");
             var staleIdentity = view.SelectedNamedStyles().Identity;
-            view.ToggleSemantic(VIEM_SEMANTIC_STYLE_STRONG);
-            ulong afterBold = document.State.document_revision;
-            view.ChooseStyle(new(1, "Heading3"), staleIdentity);
-            Check(document.State.document_revision == afterBold, "stale catalogue actions cannot edit a later source revision");
+            var menu = (MenuFlyout)toolbar.Paragraph.Flyout;
+            menu.ShowAt(toolbar.Paragraph);
+            try {
+                await InputRoutingTests.Settle();
+                var heading = Entry(toolbar.Paragraph, "Heading3");
+                view.ToggleSemantic(VIEM_SEMANTIC_STYLE_STRONG);
+                ulong afterBold = document.State.document_revision;
+                Check(menu.IsOpen && staleIdentity.Equals(heading.CommandParameter),
+                    "an open paragraph menu keeps its original action identity across an edit");
+                view.ChooseStyle((StyleKey)heading.Tag, staleIdentity);
+                Check(document.State.document_revision == afterBold, "stale catalogue actions cannot edit a later source revision");
+            } finally {
+                menu.Hide();
+                await InputRoutingTests.Settle();
+            }
+            var current = view.SelectedNamedStyles().Identity;
+            var rows = await ParagraphItems(toolbar.Paragraph);
+            Check(!current.Equals(staleIdentity) && rows.All(row => current.Equals(row.CommandParameter)),
+                "reopening the paragraph menu binds all actions to the new revision");
             view.Undo();
             view.Key(VIEM_KEY_ESCAPE);
             view.Command("gg0");
-            return Task.CompletedTask;
         }
 
         internal Task UnsupportedInputModes()

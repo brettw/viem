@@ -10,13 +10,17 @@ public partial class App : Application
     internal List<string> Arguments { get; } = [];
     internal Preferences Preferences { get; }
     internal DocumentWindowPlacement WindowPlacement { get; }
-    private InstanceBroker? broker;
+    private readonly InstanceBroker broker;
+    private EditorWindow.LaunchPreparation? preparation;
     internal BlockingEditSessions BlockingEdits { get; } = new();
-    internal OpenInvocation LaunchInvocation { get; private set; } = new([], Environment.CurrentDirectory);
-    internal App(Preferences preferences)
+    internal OpenInvocation LaunchInvocation { get; }
+    internal App(Preferences preferences, InstanceBroker broker, OpenInvocation request, EditorWindow.LaunchPreparation? preparation)
     {
         using var startup = Diagnostics.StartupPerformance.Measure("app.initialize");
         Preferences = preferences;
+        this.broker = broker;
+        LaunchInvocation = request;
+        this.preparation = preparation;
         InitializeComponent();
         if (Diagnostics.StartupPerformance.Enabled) UnhandledException += (_, e) => Diagnostics.StartupPerformance.Failed(e.Exception);
         WindowPlacement = new(Preferences);
@@ -27,17 +31,14 @@ public partial class App : Application
     protected override async void OnLaunched(LaunchActivatedEventArgs args)
     {
         Diagnostics.StartupPerformance.Mark("app.launched");
-        try { LaunchInvocation = OpenInvocation.FromCommandLine(Environment.GetCommandLineArgs().Skip(1).ToArray(), Environment.CurrentDirectory); }
-        catch (Exception error) { _ = MessageBox(0, error.Message, "Viem could not open the file", 0x10); Exit(); return; }
-        using (Diagnostics.StartupPerformance.Measure("instance.broker")) broker = new InstanceBroker(Preferences.DirectoryPath);
-        if (!broker.IsPrimary)
+        if (preparation is not { } launch)
         {
             try { await broker.Redirect(LaunchInvocation); }
-            catch (Exception error) { _ = MessageBox(0, error.Message, "Viem could not open the file", 0x10); }
-            broker.Dispose(); Exit(); return;
+            catch (Exception error) { ShowLaunchError(error); }
+            Exit(); return;
         }
         EditorWindow window;
-        var launch = new EditorWindow.LaunchPreparation(LaunchInvocation, Preferences);
+        preparation = null;
         try {
             using (Diagnostics.StartupPerformance.Measure("window.construct")) window = new EditorWindow(Preferences, launch: launch);
         } catch { launch.Dispose(); throw; }
@@ -50,5 +51,6 @@ public partial class App : Application
             target?.ReceiveInvocation(request);
         }, error => Windows.LastOrDefault()?.ActivePane?.Report(error));
     }
+    internal static void ShowLaunchError(Exception error) => _ = MessageBox(0, error.Message, "Viem could not open the file", 0x10);
     [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] private static extern int MessageBox(nint window, string text, string caption, uint kind);
 }

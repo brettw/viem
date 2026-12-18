@@ -8,6 +8,8 @@ namespace Viem.Windows.Shell;
 
 internal sealed partial class Preferences
 {
+    internal static string DefaultDirectory => Environment.GetEnvironmentVariable("VIEM_CONFIG_DIR")
+        ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".viem");
     public string DirectoryPath { get; }
     private JsonObject root = Normalize(new JsonObject { ["version"] = 1 });
     private bool writable = true;
@@ -20,7 +22,7 @@ internal sealed partial class Preferences
     public Preferences(string? directory = null)
     {
         using var startupTiming = Diagnostics.StartupPerformance.Measure("preferences.read");
-        DirectoryPath = directory ?? Environment.GetEnvironmentVariable("VIEM_CONFIG_DIR") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".viem");
+        DirectoryPath = directory ?? DefaultDirectory;
         string path = Path.Combine(DirectoryPath, "config.json");
         try
         {

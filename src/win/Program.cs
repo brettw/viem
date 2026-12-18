@@ -17,9 +17,21 @@ internal static class Program
     private static void Main(string[] args)
     {
         StartupPerformance.Mark("process.main");
-        // Reading/validating preferences uses only portable state and files.
-        // Overlap it with native WinUI initialization, before creating controls.
-        var preferences = Task.Run(() => new Preferences());
+        OpenInvocation request;
+        try { request = OpenInvocation.FromCommandLine(args, Environment.CurrentDirectory); }
+        catch (Exception error) { App.ShowLaunchError(error); return; }
+
+        // Elect the primary on the thread that owns the mutex. Its worker
+        // can start projecting the first file before WinUI calls OnLaunched.
+        string profile = Preferences.DefaultDirectory;
+        InstanceBroker broker;
+        using (StartupPerformance.Measure("instance.broker")) broker = new InstanceBroker(profile);
+        using var lifetime = broker;
+        var preparation = Task.Run(() => {
+            var preferences = new Preferences(profile);
+            var launch = broker.IsPrimary ? new EditorWindow.LaunchPreparation(request, preferences) : null;
+            return (preferences, launch);
+        });
         using (StartupPerformance.Measure("runtime.comWrappers")) WinRT.ComWrappersSupport.InitializeComWrappers();
         // These agile font indices need COM projections but no XAML controls.
         // Start them before Application.Start so native font discovery overlaps
@@ -29,9 +41,10 @@ internal static class Program
         Application.Start(parameters => {
             StartupPerformance.Mark("application.callback");
             SynchronizationContext.SetSynchronizationContext(new DispatcherQueueSynchronizationContext(DispatcherQueue.GetForCurrentThread()));
-            Preferences initialPreferences;
-            using (StartupPerformance.Measure("preferences.join")) initialPreferences = preferences.GetAwaiter().GetResult();
-            using (StartupPerformance.Measure("application.construct")) _ = new App(initialPreferences);
+            (Preferences preferences, EditorWindow.LaunchPreparation? launch) initial;
+            using (StartupPerformance.Measure("preferences.join")) initial = preparation.GetAwaiter().GetResult();
+            using (StartupPerformance.Measure("application.construct"))
+                _ = new App(initial.preferences, broker, request, initial.launch);
         });
     }
 }
