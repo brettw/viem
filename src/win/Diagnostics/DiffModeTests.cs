@@ -604,6 +604,7 @@ internal sealed partial class EditorWindow
                     "set timeoutlen=123\nautocmd VimEnter * set scrolloff=2\nautocmd VimEnter * set syntax=cpp\nautocmd GUIEnter * set syntax=rust\n");
                 var profile = new Preferences(profilePath);
                 using var launch = new LaunchPreparation(invocation, profile);
+                launch.PrepareDrawingDevice();
                 bool entered = CoreView.EnteredGuiForTesting;
                 var timeout = DiffRevealTimeout;
                 DiffRevealTimeout = TimeSpan.FromSeconds(30);
@@ -625,6 +626,9 @@ internal sealed partial class EditorWindow
                     Check(deferred, $"A {kind} diff sizes both gutters without presenting either pane before sync");
                     var live = target.ActivePane!;
                     var basis = target.diffLeft!;
+                    Check(launch.DrawingDeviceForTesting is { } warmup && await warmup is { } device
+                        && device == live.Canvas.Device && device == basis.Canvas.Device,
+                        $"Both panes of a {kind} diff use the shared device prepared at launch");
                     var liveLanguage = DocumentModes.Read(live.View!).Language;
                     var baseLanguage = DocumentModes.Read(basis.View!).Language;
                     Check(profile.ScriptTimeoutLength == 123 && profile.ScriptScrollOff == 2

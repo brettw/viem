@@ -249,6 +249,54 @@ parsing and source mapping inside that loop before changing the shared
 projector. The first view still uses the complete document, including
 references defined after the viewport.
 
+### Follow-up on Win2D device preparation
+
+The [launch worker](src/win/Shell/LaunchPreparation.cs) now prepares
+Win2D for ordinary files and Git diffs at the same point as Preview,
+just after title-bar setup. A bare `--diff` can start with only a Git
+listing. Both panes use the same shared device. Empty and blocking
+launches skip preparation.
+
+December 18, 2026. Randomized pairs against `775b9bce` with warm caches,
+isolated profiles, Release x64 NativeAOT builds and the same Rust DLL.
+Times are median ms from process creation to the first editor draw or
+the later of the two draws of the installed diff. Saved is the median
+of the paired differences. The Markdown control already prepared Win2D.
+
+| First useful draw | Faster pairs | Before | After | Saved | Savings in run order |
+|---|---:|---:|---:|---:|---|
+| C++, 5,000 lines | 10/10 | 608 | 591 | 29 | 0.4, 33, 61, 7, 52, 5, 59, 38, 25, 14 |
+| Same with line numbers | 3/5 | 605 | 605 | 10 | −39, 39, 29, −1, 10 |
+| Same bytes as Text | 8/10 | 667 | 622 | 39 | 70, 2, −6, 14, −34, 43, 45, 65, 103, 35 |
+| One-line C++ | 4/5 | 646 | 578 | 16 | 16, −4, 7, 96, 80 |
+| Distant C++ changes, collapsed | 5/5 | 910 | 880 | 23 | 62, 20, 28, 23, 10 |
+| Same with syntax off | 5/5 | 889 | 787 | 49 | 126, 134, 49, 22, 42 |
+| Folder, 256 changes | 13/20 | 895 | 864 | 32 | −3, −21, 129, −8, −22, 44, 40, 44, −1, −15, 24, 23, 76, 61, 24, 118, −23, 66, 40, 40 |
+| Bare `--diff` in the same folder | 8/10 | 885 | 867 | 19 | 24, −34, 10, 14, −16, 73, 3, 32, 66, 61 |
+| Preview, 5,000 mixed lines | 3/5 | 641 | 642 | 3 | 83, 3, −10, −89, 39 |
+
+Across the 70 newly eligible launches, device preparation took a median
+30 ms and finished at least 101 ms before first-pane initialization.
+For ordinary files that initialization fell from 45 to 14 ms and for
+file diffs from 49 to 13 ms. Median paired savings to first draw were
+27 and 35 ms respectively. Median peak working set for 5,000-line C++
+rose from 192.1 to 196.0 MiB. File diffs went from 167.5 to 167.3 MiB.
+
+In folder diffs the interval around the asynchronous file read fell
+from 38.5 to 5.8 ms, while first-pane initialization grew from 13.5 to
+18 ms. The explicit folder path won four of the first ten pairs. One
+base pane reached the 100 ms syntax deadline and showed color on six
+of 12 rows at first draw. The next draw colored all 12 rows 71 ms later.
+Ten additional pairs all had full color at first draw. Across both
+folder commands, the median paired saving was 24 ms including the wait
+for all visible rows to have color.
+
+All ordinary files kept one refresh, geometry export and draw. All diffs
+drew each pane once through the first pair, with matching viewport
+geometry and hunk counts. Syntax-off diffs still had a median 25 fresh
+exports in the next 200 ms. Local reports are under
+`target/windows-validation/win2d-775b9bce/` until build cleanup.
+
 ### Original Windows measurements
 
 Five randomized rounds of 31 cases, each in a fresh process with an

@@ -109,7 +109,8 @@ internal sealed partial class EditorWindow
         // device loss. Never wait on this task or close a shared device.
         internal void PrepareDrawingDevice()
         {
-            if (file == null || Arguments.Diff || !CoreDocument.IsMarkdown(CoreDocument.FormatForPath(path))) return;
+            // A bare --diff starts with a Git listing and no file yet.
+            if (file == null && git == null) return;
             drawingDevice = Task.Run(() => {
                 using var timing = StartupPerformance.Measure("launch.drawingDevice");
                 try { return CanvasDevice.GetSharedDevice(); }

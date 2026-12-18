@@ -36,6 +36,7 @@ internal sealed partial class EditorWindow
                 profile.SetZoomScale(1.5f);
                 await using var editor = await TestEditor.Open(profile, "", VIEM_FORMAT_PLAIN_TEXT);
                 using var launch = new LaunchPreparation(codeRequest, profile);
+                launch.PrepareDrawingDevice();
                 var prepared = (await launch.FileForTesting!)!.PendingForTesting!;
                 bool entered = CoreView.EnteredGuiForTesting;
                 try {
@@ -54,6 +55,8 @@ internal sealed partial class EditorWindow
                 Check(mode.DetectedLanguage == "cpp" && mode.Language == (scripted ? "rust" : null),
                     scripted ? "GUIEnter overrides the detected language" : "Launch analysis leaves automatic C++ detection intact");
                 if (!scripted) {
+                    Check(launch.DrawingDeviceForTesting is { } warmup && await warmup == pane.Canvas.Device,
+                        "The initial Code canvas uses the shared device prepared at launch");
                     await InputRoutingTests.Settle();
                     Check(pane.Canvas.MinWidth == 0 && view.Layout().Info.viewport_width == (float)pane.Canvas.ActualWidth,
                         "Adding the initial gutter leaves the canvas free to resize at its measured width");
@@ -155,6 +158,9 @@ internal sealed partial class EditorWindow
                         "Recovered Markdown opens in the live Code pane of the comparison");
                 } finally { dialog?.Hide(); }
             }
+            using var empty = new LaunchPreparation(new([], directory), preferences);
+            empty.PrepareDrawingDevice();
+            Check(empty.DrawingDeviceForTesting == null, "An empty launch skips speculative device preparation");
             using var blocking = new LaunchPreparation(new(["--diff"], directory, "test-pipe"), preferences);
             blocking.PrepareDrawingDevice();
             Check(!blocking.Arguments.Diff && blocking.FileForTesting == null && blocking.GitForTesting == null && blocking.DrawingDeviceForTesting == null,
