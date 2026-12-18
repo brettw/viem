@@ -627,13 +627,12 @@ internal sealed partial class EditorWindow
                     "set timeoutlen=123\nautocmd VimEnter * set scrolloff=2\nautocmd VimEnter * set syntax=cpp\nautocmd GUIEnter * set syntax=rust\n");
                 var profile = new Preferences(profilePath);
                 using var launch = new LaunchPreparation(invocation, profile);
-                launch.PrepareDrawingDevice();
                 var preparedLive = (await launch.FileForTesting!)!.PendingForTesting!;
                 var preparedBase = (await launch.GitForTesting!)!.Base.PendingForTesting!;
                 bool entered = CoreView.EnteredGuiForTesting;
                 var timeout = DiffRevealTimeout;
                 DiffRevealTimeout = TimeSpan.FromSeconds(30);
-                var target = new EditorWindow(profile, placement: placement, diffWindow: true);
+                var target = new EditorWindow(profile, placement: placement, launch: launch, diffWindow: true);
                 DiffRevealTimeout = timeout;
                 App.Instance.Windows.Add(target);
                 try {
@@ -653,9 +652,10 @@ internal sealed partial class EditorWindow
                     var basis = target.diffLeft!;
                     Check(live.Document == preparedLive && basis.Document == preparedBase,
                         $"A {kind} diff adopts both prepared cores for its first comparison");
-                    Check(launch.DrawingDeviceForTesting is { } warmup && await warmup is { } device
-                        && device == live.Canvas.Device && device == basis.Canvas.Device,
-                        $"Both panes of a {kind} diff use the shared device prepared at launch");
+                    Check(launch.DrawingForTesting is { } warmup && await warmup is { } drawing
+                        && drawing.Device == live.Canvas.Device && drawing.Device == basis.Canvas.Device
+                        && target.PreparedStatus(drawing.Device, profile.StatusStyles.Status) == drawing.Metrics,
+                        $"Both panes of a {kind} diff share the prepared device and can reuse its status measurements");
                     var liveLanguage = DocumentModes.Read(live.View!).Language;
                     var baseLanguage = DocumentModes.Read(basis.View!).Language;
                     Check(profile.ScriptTimeoutLength == 123 && profile.ScriptScrollOff == 2

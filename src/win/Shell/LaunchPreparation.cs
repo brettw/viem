@@ -1,6 +1,7 @@
 using Microsoft.Graphics.Canvas;
 using Viem.Windows.Core;
 using Viem.Windows.Diagnostics;
+using Viem.Windows.Editor;
 using Viem.Windows.Interop;
 using static Viem.Windows.Interop.Native;
 
@@ -8,6 +9,9 @@ namespace Viem.Windows.Shell;
 
 internal sealed partial class EditorWindow
 {
+    internal EditorPane.StatusMetrics? PreparedStatus(CanvasDevice device, ChromeStyle style) =>
+        launchPreparation?.StatusFor(device, style);
+
     // Only the primary invocation owns speculative work. No view, script,
     // recovery slot or application preference is attached on these workers.
     internal sealed class LaunchPreparation : IDisposable
@@ -19,7 +23,8 @@ internal sealed partial class EditorWindow
         private (CoreDocument Document, FileIdentity.Version Version)? opened;
         private Task<Listing?>? listing;
         private Task<Git?>? git;
-        private Task<CanvasDevice?>? drawingDevice;
+        internal sealed record Drawing(CanvasDevice Device, ChromeStyle Style, EditorPane.StatusMetrics Metrics);
+        private Task<Drawing?>? drawing;
 
         internal sealed class Source(byte[] bytes, CoreDocument document, FileIdentity.Version? version = null) : IDisposable
         {
@@ -141,18 +146,27 @@ internal sealed partial class EditorWindow
         // the shared device weakly, so retain it through attachment. The
         // UI asks Win2D for the current device as usual, including after
         // device loss. Never wait on this task or close a shared device.
-        internal void PrepareDrawingDevice()
+        internal void PrepareDrawingDevice(ChromeStyle status)
         {
             if (file == null) return;
-            drawingDevice = Task.Run(() => {
-                using var timing = StartupPerformance.Measure("launch.drawingDevice");
-                try { return CanvasDevice.GetSharedDevice(); }
+            var token = stop.Token;
+            drawing = Task.Run(() => {
+                try {
+                    CanvasDevice device;
+                    using (StartupPerformance.Measure("launch.drawingDevice")) device = CanvasDevice.GetSharedDevice();
+                    if (token.IsCancellationRequested) return null;
+                    return new Drawing(device, status, EditorPane.MeasureStatus(device, status));
+                }
                 catch (Exception error) {
                     System.Diagnostics.Debug.WriteLine("Drawing device preparation: " + error.Message);
                     return null;
                 }
-            }, stop.Token);
+            }, token);
         }
+
+        internal EditorPane.StatusMetrics? StatusFor(CanvasDevice device, ChromeStyle style) =>
+            drawing is { IsCompletedSuccessfully: true } task && task.Result is { } ready
+                && ready.Device == device && ready.Style == style ? ready.Metrics : null;
 
         internal bool PreparingFile(string target) => path == target && file is { IsCompleted: false };
 
@@ -196,7 +210,7 @@ internal sealed partial class EditorWindow
         }
 
 #if DEBUG
-        internal Task<CanvasDevice?>? DrawingDeviceForTesting => drawingDevice;
+        internal Task<Drawing?>? DrawingForTesting => drawing;
         internal Task<Source?>? FileForTesting => file;
         internal Task<Git?>? GitForTesting => git;
 #endif
@@ -220,7 +234,7 @@ internal sealed partial class EditorWindow
             file = null;
             listing = null;
             git = null;
-            drawingDevice = null;
+            drawing = null;
             opened = null;
             stop.Dispose();
         }

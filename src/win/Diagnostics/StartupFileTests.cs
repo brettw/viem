@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Viem.Windows.Core;
 using Viem.Windows.Diagnostics;
+using Viem.Windows.Editor;
 using static Viem.Windows.Interop.Native;
 
 namespace Viem.Windows.Shell;
@@ -36,7 +37,7 @@ internal sealed partial class EditorWindow
                 profile.SetZoomScale(1.5f);
                 await using var editor = await TestEditor.Open(profile, "", VIEM_FORMAT_PLAIN_TEXT);
                 using var launch = new LaunchPreparation(codeRequest, profile);
-                launch.PrepareDrawingDevice();
+                launch.PrepareDrawingDevice(profile.StatusStyles.Status);
                 var prepared = (await launch.FileForTesting!)!.PendingForTesting!;
                 bool entered = CoreView.EnteredGuiForTesting;
                 try {
@@ -55,7 +56,7 @@ internal sealed partial class EditorWindow
                 Check(mode.DetectedLanguage == "cpp" && mode.Language == (scripted ? "rust" : null),
                     scripted ? "GUIEnter overrides the detected language" : "Launch analysis leaves automatic C++ detection intact");
                 if (!scripted) {
-                    Check(launch.DrawingDeviceForTesting is { } warmup && await warmup == pane.Canvas.Device,
+                    Check(launch.DrawingForTesting is { } warmup && (await warmup)?.Device == pane.Canvas.Device,
                         "The initial Code canvas uses the shared device prepared at launch");
                     await InputRoutingTests.Settle();
                     Check(pane.Canvas.MinWidth == 0 && view.Layout().Info.viewport_width == (float)pane.Canvas.ActualWidth,
@@ -68,10 +69,17 @@ internal sealed partial class EditorWindow
                 }
             }
             using (var launch = new LaunchPreparation(request, preferences)) {
-                launch.PrepareDrawingDevice();
-                var device = await launch.DrawingDeviceForTesting!;
-                Check(device != null && device == Microsoft.Graphics.Canvas.CanvasDevice.GetSharedDevice(),
+                var style = preferences.StatusStyles.Status;
+                launch.PrepareDrawingDevice(style);
+                var drawing = await launch.DrawingForTesting!;
+                var device = Microsoft.Graphics.Canvas.CanvasDevice.GetSharedDevice();
+                Check(drawing?.Device == device,
                     "Markdown preparation warms the same shared drawing device the dispatcher acquires");
+                Check(launch.StatusFor(device, style) == EditorPane.MeasureStatus(device, style),
+                    "Prepared status height and mode width match foreground measurement");
+                using (var other = new Microsoft.Graphics.Canvas.CanvasDevice())
+                    Check(launch.StatusFor(other, style) == null && launch.StatusFor(device, style with { Size = style.Size + 1 }) == null,
+                        "Changing the device or status font rejects launch measurements");
                 var prepared = (await launch.FileForTesting!)!.PendingForTesting!;
                 Check(prepared.Handle != 0 && DocumentRecovery.Candidates(path, preferences.DirectoryPath).Length == 0,
                     "Preparing Markdown before window creation leaves recovery ownership unclaimed");
@@ -159,11 +167,11 @@ internal sealed partial class EditorWindow
                 } finally { dialog?.Hide(); }
             }
             using var empty = new LaunchPreparation(new([], directory), preferences);
-            empty.PrepareDrawingDevice();
-            Check(empty.DrawingDeviceForTesting == null, "An empty launch skips speculative device preparation");
+            empty.PrepareDrawingDevice(preferences.StatusStyles.Status);
+            Check(empty.DrawingForTesting == null, "An empty launch skips speculative device preparation");
             using var blocking = new LaunchPreparation(new(["--diff"], directory, "test-pipe"), preferences);
-            blocking.PrepareDrawingDevice();
-            Check(!blocking.Arguments.Diff && blocking.FileForTesting == null && blocking.GitForTesting == null && blocking.DrawingDeviceForTesting == null,
+            blocking.PrepareDrawingDevice(preferences.StatusStyles.Status);
+            Check(!blocking.Arguments.Diff && blocking.FileForTesting == null && blocking.GitForTesting == null && blocking.DrawingForTesting == null,
                 "Blocking edits interpret a leading dash literally and connect before reading the file");
         } finally {
             App.Instance.Arguments.Clear();

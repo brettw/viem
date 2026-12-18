@@ -12,7 +12,9 @@ below are historical and come from a different machine.
    in [launch preparation](src/win/Shell/LaunchPreparation.cs).
    Extending the title bar originally took 263 ms. The
    [title bar follow-up](#follow-up-on-the-windows-title-bar) uses part
-   of that time for menus and window placement.
+   of that time for menus and window placement. The
+   [first pane](#follow-up-on-the-first-windows-pane) now uses it for
+   the document input control too.
    Keep the window, dialogs, live views and publication on the UI thread.
    Give workers immutable inputs and discard stale results.
 2. **Install the diff before presenting either pane.** Done in
@@ -561,6 +563,63 @@ launch. Both builds then took over a second to draw, with a median
 paired slowdown of 37 ms. All 29 syntax-off single-file comparisons
 went from 12 fresh exports to one over the full trace. Reports are under
 `target/windows-validation/syntax-off-15713970/` until build cleanup.
+
+### Follow-up on the first Windows pane
+
+The expensive part of constructing a [pane](src/win/Editor/EditorPane.cs)
+often happened before the constructor's first timing scope. Tracing
+individual controls showed about 13 ms for the first WinUI text box in
+a single-file launch. [Window setup](src/win/Shell/EditorWindow.cs)
+now creates the actual input host on the dispatcher during WinUI graphics
+initialization. It stays detached until the first pane takes it.
+
+Warming DirectWrite with a generic string saved about 2 ms on the UI
+thread. Instead, the [Win2D worker](src/win/Shell/LaunchPreparation.cs)
+now measures the [status font and mode labels](src/win/Editor/StatusPresentation.cs)
+using the resolved style. Both sides of a diff can use those two numbers.
+The UI falls back to local measurement if the result is unfinished or
+the device or style has changed. The pane still accounts for its own
+padding, bottom border and diff title.
+
+Skipping the first forced layout alone moved the work into
+[split equalization](src/win/Shell/Startup.cs). A lone pane now takes
+focus at canvas attachment and skips equalization. Splits, replacements
+and panes that attached synchronously still complete focus after layout.
+
+December 18, 2026, Windows x64, 150% scaling. I compared instrumented
+NativeAOT Release builds against `8f3339d4` with fresh profiles and warm
+file caches. Each case had seven randomized pairs and nine alternating
+pairs after tightening input ownership and the synchronous focus check.
+Times are medians in ms from process start to the target draw or both
+installed diff draws. Savings are the median of pairwise differences.
+
+| Launch | Before | After | Paired saving | Faster pairs | Pane measure/arrange passes |
+|---|---:|---:|---:|---:|---:|
+| C++ | 584.3 | 554.3 | 34.0 | 13/16 | 4 → 3 |
+| Distant changes, collapsed | 780.1 | 751.6 | 27.6 | 12/16 | 5 → 5 |
+| 5,000-line mixed Preview | 651.8 | 641.4 | 10.4 | 9/16 | 4 → 3 |
+
+The dispatcher spent a median 9.8 → 1.6 ms applying status styles.
+The worker finished in time in all 48 updated launches. The removed
+layout pass was cheap. Total pane measurement still took about 10–11 ms.
+Time from activation to target draw improved in 41 of 48 pairs, by a
+median 29 ms. End-to-end timing varied more, especially in Preview.
+Median peak working set changed by less than 1 MiB in diffs and fell
+by about 2 MiB in C++ and 3 MiB in Preview.
+
+The three fixtures made 31, 71 and 11 foreground shaping requests
+respectively in both builds. None repeated the same text, range, scale
+and style-run count within a provider before first draw. Both builds
+drew once per pane through that point and exported no new geometry
+in the next 200 ms. Keep the diff gutter resize and final layout check
+until the gutter can be known before attaching the view.
+
+First-frame geometry, color counts, hunks and collapse state matched in
+all 48 pairs and nine extra pairs covering wrapping, line numbers, zoom,
+syntax off, folder and expanded diffs, a hidden toolbar, Midnight, plain
+text and a tiny file. The 100-line hidden-toolbar case still had one
+later export within 200 ms in both builds, with stable geometry.
+Reports are under `target/windows-validation/pane-8f3339d4/` until cleanup.
 
 ### Original Windows measurements
 

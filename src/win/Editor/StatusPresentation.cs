@@ -315,6 +315,24 @@ internal sealed partial class EditorPane
     private double StatusBottomBorder => hidesStatusBottomBorder ? 0 : (statusStyle ?? preferences.StatusStyles.Status).Border.Bottom;
     internal float CommandVerticalInset => ((statusStyle ?? preferences.StatusStyles.Status).Padding.Top - (statusStyle ?? preferences.StatusStyles.Status).Padding.Bottom) / 2;
 
+    internal readonly record struct StatusMetrics(double TextHeight, double ModeWidth);
+    private StatusMetrics? statusMetrics;
+
+    // Only font measurements are independent of the pane. Padding, bottom
+    // border visibility and the diff title are resolved at attachment.
+    internal static StatusMetrics MeasureStatus(CanvasDevice device, ChromeStyle style)
+    {
+        using var timing = Diagnostics.StartupPerformance.Measure("pane.statusMetrics");
+        using var probe = style.Layout(device, "Mg");
+        double width = 0;
+        foreach (string label in new[] { "Recording @W", "NORMAL", "INSERT", "REPLACE", "VISUAL", "V-LINE", "V-BLOCK",
+            "SELECTION", "SELECT", "S-LINE", "S-BLOCK", "COMMAND" }) {
+            using var layout = style.Layout(device, label);
+            width = Math.Max(width, StatusTextBounds(layout).Width);
+        }
+        return new(Math.Ceiling(probe.LayoutBounds.Height), width);
+    }
+
     private void ApplyStatusTheme(bool force = false)
     {
         var styles = preferences.StatusStyles;
@@ -342,16 +360,16 @@ internal sealed partial class EditorPane
             label.CharacterSpacing = (int)Math.Clamp(Math.Round(style.Tracking * 1000d / style.Size), int.MinValue, int.MaxValue);
             label.Foreground = new SolidColorBrush(label == outputText ? style.Foreground : Microsoft.UI.Colors.Transparent);
         }
-        using var statusFontProbe = style.Layout(CanvasDevice.GetSharedDevice(), "Mg");
-        status.Height = Math.Max(1, Math.Ceiling(statusFontProbe.LayoutBounds.Height) + style.Padding.Vertical + style.Border.Top + StatusBottomBorder);
+        var device = CanvasDevice.GetSharedDevice();
+        var metrics = statusMetrics ??= window.PreparedStatus(device, style) ?? MeasureStatus(device, style);
+        status.Height = Math.Max(1, metrics.TextHeight + style.Padding.Vertical + style.Border.Top + StatusBottomBorder);
         outputText.Foreground = outputClose.Foreground = new SolidColorBrush(style.Foreground);
         outputClose.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         locationToggle.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         locationToggle.Foreground = new SolidColorBrush(style.Foreground);
         filePath.FontFamily = statusMeasure.FontFamily = mode.FontFamily;
         filePath.FontSize = statusMeasure.FontSize = mode.FontSize;
-        mode.Width = Math.Ceiling(new[] { "Recording @W", "NORMAL", "INSERT", "REPLACE", "VISUAL", "V-LINE", "V-BLOCK",
-            "SELECTION", "SELECT", "S-LINE", "S-BLOCK", "COMMAND", diffBaseTitle ?? "" }.Max(MeasureStatusText));
+        mode.Width = Math.Ceiling(diffBaseTitle == null ? metrics.ModeWidth : Math.Max(metrics.ModeWidth, MeasureStatusText(diffBaseTitle)));
         UpdateFilePathText();
         UpdateStatusPresentation();
         statusBox.Invalidate(); statusTextCanvas.Invalidate(); prompt.Refresh();

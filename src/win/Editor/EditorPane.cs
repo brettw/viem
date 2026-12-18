@@ -39,7 +39,8 @@ internal sealed partial class EditorPane : Grid, IDisposable
     private readonly EditorWindow window;
     private readonly Preferences preferences;
     internal CanvasControl Canvas { get; } = new() { UseSharedDevice = true };
-    private readonly TextBox input = new() { Width = 2, Height = 24, MinWidth = 0, MinHeight = 0, Opacity = 0.01, AcceptsReturn = true, IsSpellCheckEnabled = false, IsTextPredictionEnabled = false, Padding = new(0), BorderThickness = new(0) };
+    private readonly TextBox input;
+    internal static TextBox CreateInput() => new() { Width = 2, Height = 24, MinWidth = 0, MinHeight = 0, Opacity = 0.01, AcceptsReturn = true, IsSpellCheckEnabled = false, IsTextPredictionEnabled = false, Padding = new(0), BorderThickness = new(0) };
     private readonly Canvas inputLayer = new() { IsHitTestVisible = false };
     private readonly ScrollBar vertical = new() { Orientation = Orientation.Vertical, Width = 14, SmallChange = 30 };
     private readonly ScrollBar horizontal = new() { Orientation = Orientation.Horizontal, Height = 14, SmallChange = 30, Visibility = Visibility.Collapsed };
@@ -149,10 +150,11 @@ internal sealed partial class EditorPane : Grid, IDisposable
         DeferringDiffPresentation = false;
         Refresh();
     }
-    public EditorPane(EditorWindow window, CoreDocument document, Preferences preferences, bool diffBasePane = false)
+    public EditorPane(EditorWindow window, CoreDocument document, Preferences preferences, bool diffBasePane = false, TextBox? preparedInput = null)
     {
         using var startup = Diagnostics.StartupPerformance.Measure("pane.initialize");
         this.window = window; Document = document; this.preferences = preferences;
+        input = preparedInput ?? CreateInput();
         this.diffBasePane = diffBasePane;
         DeferringDiffPresentation = diffBasePane || window.HoldingDiffContent;
         prompt = new(this, preferences) { Visibility = Visibility.Collapsed };

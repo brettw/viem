@@ -15,6 +15,7 @@ internal sealed partial class EditorWindow
     private LaunchPreparation? launchPreparation;
     private void ReleaseLaunchPreparation()
     {
+        launchInput = null;
         launchPreparation?.Dispose();
         launchPreparation = null;
     }
@@ -216,7 +217,7 @@ internal sealed partial class EditorWindow
             if (first != null && ActivePane != null) paneGrid.Action(ActivePane, 5, args.VerticalSplits ? 1u : 0u, flags: 2);
             await OpenPath(path, first != null, vertical: args.VerticalSplits, splitBefore: false, launch: launch);
             launch = null;
-            paneGrid.Equalize();
+            if (Panes.Count > 1) paneGrid.Equalize();
             if (closed) return;
             first ??= App.Instance.Windows.SelectMany(w => w.Panes).FirstOrDefault(p => p.Document.FilePath is string file && FileIdentity.Same(file, path));
         }

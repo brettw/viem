@@ -96,6 +96,7 @@ internal sealed partial class EditorPane
     {
         foreach (var shape in statusTextShapes.Values) shape.Layout.Dispose();
         statusTextShapes.Clear(); statusTextWidths.Clear();
+        statusMetrics = null;
     }
 
     internal static string TrimStatusRight(string text, double width, Func<string, double> measure)

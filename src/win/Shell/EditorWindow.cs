@@ -23,6 +23,7 @@ internal sealed partial class EditorWindow : Window
     private readonly ToggleButton menuToggle = new() { Width = 40, Height = 30, MinHeight = 0, Padding = new(0), BorderThickness = new(0), Content = new FontIcon { Glyph = "\uE700", FontSize = 14 } };
     internal MenuBar Menu { get; } = new();
     private readonly PaneStackPanel paneGrid = new();
+    private TextBox? launchInput;
     internal PaneStackPanel PaneStack => paneGrid;
     internal List<EditorPane> Panes { get; } = [];
     internal EditorPane? ActivePane { get; private set; }
@@ -73,18 +74,21 @@ internal sealed partial class EditorWindow : Window
         titleBar.Children.Add(toolbarToggle); Grid.SetColumn(toolbarToggle, 2);
         titleBar.Children.Add(previewToggle); Grid.SetColumn(previewToggle, 2);
         // WinUI starts its graphics device on a worker. Extending the title
-        // bar can wait on that device, so build the menus and restore the
-        // outer frame first, while the native caption is still in place.
+        // bar can wait on that device, so build the menus and the first
+        // input host and restore the frame while the native caption is in place.
         using (Diagnostics.StartupPerformance.Measure("window.menus")) BuildMenus();
         windowPlacement = placement ?? App.Instance.WindowPlacement;
         capturePlacement = windowPlacement.Track(this, () => IsDiffWindow ? 0 : paneGrid.OrderedPanes.FirstOrDefault()?.GutterWidth ?? 0, () => IsDiffWindow);
         Diagnostics.StartupPerformance.Mark("window.placementReady");
+        bool openFiles = launch != null && HasLaunchFiles(launch.Arguments);
+        if (openFiles)
+            using (Diagnostics.StartupPerformance.Measure("window.input")) launchInput = EditorPane.CreateInput();
         using (Diagnostics.StartupPerformance.Measure("window.extendTitleBar")) ExtendsContentIntoTitleBar = true;
         SetTitleBar(titleDrag);
         Diagnostics.StartupPerformance.Mark("window.chromeReady");
         // Starting Win2D during title-bar setup delays both. Overlap it
         // with the remaining theme setup and activation.
-        launch?.PrepareDrawingDevice();
+        launch?.PrepareDrawingDevice(preferences.StatusStyles.Status);
         WindowSizing.Appearance(this, preferences.Midnight);
         titleBar.SizeChanged += (_, _) => UpdateCaptionInset();
         AutomationProperties.SetName(menuToggle, "Show menu bar"); ToolTipService.SetToolTip(menuToggle, "Show or hide the menu bar");
@@ -123,7 +127,7 @@ internal sealed partial class EditorWindow : Window
         ConfigureMenuAccessKeys();
         ApplyPreferences();
         if (IsDiffWindow) BeginInitialDiff();
-        if (launch != null && HasLaunchFiles(launch.Arguments))
+        if (openFiles)
         {
             // The real document can be opened as soon as the shell is arranged.
             root.Loaded += (_, _) => BeginFileLaunch();
@@ -253,7 +257,10 @@ internal sealed partial class EditorWindow : Window
         // its native resources and first document layout immediately.
         if (focusNewPane) PrepareFormattingToolbar(doc, display);
         AttachPaneDocument(doc);
-        var pane = new EditorPane(this, doc, preferences) { InitialDisplay = display, InitialNumber = initialNumber }; pane.Focused += SetActive;
+        var preparedInput = launchInput;
+        launchInput = null;
+        var pane = new EditorPane(this, doc, preferences, preparedInput: preparedInput) { InitialDisplay = display, InitialNumber = initialNumber };
+        pane.Focused += SetActive;
         pane.RememberedArgument = ActivePane?.RememberedArgument ?? ulong.MaxValue;
         // A split keeps its source pane's alternate file, as Vim's windows do.
         pane.AlternatePath = ActivePane?.AlternatePath;
@@ -270,11 +277,12 @@ internal sealed partial class EditorWindow : Window
         else { Panes.Insert(position ?? Panes.Count, pane); RebuildPanes(splitIndex, vertical, splitBefore); }
         if (focusNewPane) SetActive(pane);
         TrackExternalFile(doc);
-        // Attaching can finish PaneReady before the new pane becomes active.
-        // Complete native focus after layout so an old input host cannot
-        // restore the previous action target when the window is activated.
-        paneGrid.UpdateLayout();
-        if (focusNewPane) FocusPane(pane);
+        // The first pane takes focus when its canvas attaches. Complete focus
+        // here if it already attached, or if an old input host could regain it.
+        if (replacing != null || Panes.Count > 1 || pane.View != null) {
+            paneGrid.UpdateLayout();
+            if (focusNewPane) FocusPane(pane);
+        }
         return pane;
     }
     internal void FocusPane(EditorPane pane, bool keepStatusFocus = false) { SetActive(pane); if (!keepStatusFocus) pane.FocusEditor(); }
