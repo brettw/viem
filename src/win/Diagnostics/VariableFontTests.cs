@@ -186,7 +186,7 @@ internal static class VariableFontTests
             var face = faces.Single(f => f.Name == (italic ? "FlightlineCode-NormalItalic" : "FlightlineCode-Normal"));
             SourceChecks(face, "flightline/" + file);
             var info = FontVariations.For(face);
-            Check(info.Axes.Length == 1 && info.Axes[0] is { Tag: "wght", Minimum: 200, Default: 400, Maximum: 700 }, "Flightline exposes its 200–700 weight axis");
+            Check(info.Axes.Length == 1 && info.Axes[0] is { Tag: "wght", Minimum: 100, Default: 400, Maximum: 700 }, "Flightline exposes its 100–700 weight axis");
             var instances = info.Instances.Where(i => i.Name != "Default").ToArray();
             Check(instances.Length == 6, "each Flightline design exposes six named presets");
             foreach (float weight in new[] { instances[0].Values["wght"], 437f }) {
@@ -267,7 +267,7 @@ internal static class VariableFontTests
                 inspector.FontVariantControl.SelectedItem = FontCatalog.Faces("Flightline Code")
                     .Single(f => (f.Slant != FontStyle.Normal) == italic);
                 var slider = Descendants<Slider>(inspector.RootControl).Single();
-                Check(slider.Minimum == 200 && slider.Maximum == 700 && slider.StepFrequency == 1, "Flightline's inspector weight control covers the design range in integer steps");
+                Check(slider.Minimum == 100 && slider.Maximum == 700 && slider.StepFrequency == 1, "Flightline's inspector weight control covers the design range in integer steps");
                 var presets = ((IEnumerable<object>)inspector.FontVariantControl.ItemsSource).OfType<FontInstance>().ToArray();
                 Check(presets.Length == 7, "Flightline's picker exposes Default and all six named presets");
                 foreach (var preset in new[] { presets[0], presets[^1] }) {
@@ -308,14 +308,14 @@ internal static class VariableFontTests
     {
         // Resolve before opening the picker: discovery must not depend on which
         // path populated the catalogue first, nor on installed static copies.
-        Check(FontCatalog.Resolve("Flightline Code", "Normal")?.Family == "Flightline Code", "portable Flightline family resolves before picker discovery");
+        Check(FontCatalog.Resolve("Flightline Code", "Regular")?.Family == "Flightline Code", "portable Flightline family resolves before picker discovery");
         var faces = FontCatalog.Faces("Flightline Code");
         Check(faces.Length == 2 && faces.Select(f => f.Name).ToHashSet().SetEquals((string[])["FlightlineCode-Normal", "FlightlineCode-NormalItalic"]), "Flightline retains both original variable designs without duplicate installed static faces");
-        var normal = FontCatalog.Match("Flightline Code", "Normal");
-        var italic = FontCatalog.Match("Flightline Code", "Normal Italic");
-        Check(normal is { Slant: FontStyle.Normal, Weight: 400 }
-            && italic is { Slant: FontStyle.Italic, Weight: 400 }, "portable Flightline Normal and Normal Italic identify different designs at the default weight");
-        Check(FontCatalog.Current("Flightline Code", 250, 0) == normal, "a custom variable weight without a subfamily retains the upright catalogue and sliders");
+        var regular = FontCatalog.Match("Flightline Code", "Regular");
+        var italic = FontCatalog.Match("Flightline Code", "Italic");
+        Check(regular is { Slant: FontStyle.Normal, Weight: 400 }
+            && italic is { Slant: FontStyle.Italic, Weight: 400 }, "portable Flightline Regular and Italic identify different designs at the default weight");
+        Check(FontCatalog.Current("Flightline Code", 250, 0) == regular, "a custom variable weight without a subfamily retains the upright catalogue and sliders");
         foreach (var face in faces) {
             var info = FontVariations.For(face);
             bool slanted = face.Slant != FontStyle.Normal;

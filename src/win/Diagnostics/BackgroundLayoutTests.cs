@@ -5,6 +5,8 @@ using System.Text;
 using Microsoft.Graphics.Canvas;
 using Microsoft.UI.Dispatching;
 using Viem.Windows.Core;
+using Viem.Windows.Interop;
+using Viem.Windows.Rendering;
 using static Viem.Windows.Interop.Native;
 
 namespace Viem.Windows.Diagnostics;
@@ -75,6 +77,7 @@ internal static class BackgroundLayoutTests
         await Idle(view);
         Check(view.Provider.LiveResourceCount == 0, "closing with queued or active pre-layout releases all native resources");
 
+        InkSessions(device, dispatcher, Check);
         GlyphInkCache(device, dispatcher);
 
     }
@@ -186,6 +189,35 @@ internal static class BackgroundLayoutTests
             for (int page = 0; page < 3; page++) cold.Key(VIEM_KEY_PAGE_DOWN);
             Check(Pixels(view, device, out drawCalls).AsSpan().SequenceEqual(Pixels(cold, device, out drawCalls)), "worker-prepared styled, bidi and emoji glyphs match foreground pixels");
         }
+    }
+
+    private static unsafe void InkSessions(CanvasDevice device, DispatcherQueue dispatcher, Action<bool, string> check)
+    {
+        using var provider = new DirectWriteProvider(device, dispatcher);
+        using var arena = new NativeArena();
+        var table = provider.Table;
+        var shape = (delegate* unmanaged[Cdecl]<void*, ViemShapeRequest*, ulong, ViemShapeResponse*, ulong, uint>)table.shape_batch;
+        ViemShapeRequest* requests = stackalloc ViemShapeRequest[2];
+        ViemShapeResponse* responses = stackalloc ViemShapeResponse[2];
+        for (int i = 0; i < 2; i++) {
+            var text = arena.Utf8(i == 0 ? "A" : "e\u0301");
+            requests[i] = new() {
+                text = text, text_end = text.length, scale = 1, purpose = VIEM_SHAPE_PURPOSE_METRICS_ONLY,
+                default_style = new() { size = 16, weight = 400 }, metrics_generation = provider.Generation,
+                measurement_environment_id = table.measurement_environment_id
+            };
+        }
+        check(shape(table.context, requests, 2, responses, 2) == VIEM_STATUS_OK && provider.GlyphBoundsQueries >= 2
+            && provider.InkSessionsForTesting == 1 && responses[0].cluster_count == 1 && responses[1].cluster_count == 1
+            && responses[1].clusters[0].text_end == 3,
+            "Two fragments share one ink session while a combining sequence keeps a single cluster");
+        requests[1] = requests[0];
+        check(shape(table.context, requests, 2, responses, 2) == VIEM_STATUS_OK && provider.GlyphBoundsHits >= 2
+            && provider.InkSessionsForTesting == 1, "An all-cached batch needs no drawing session");
+        provider.InvalidateMetrics();
+        requests[0].metrics_generation = provider.Generation;
+        check(shape(table.context, requests, 1, responses, 1) == VIEM_STATUS_OK && provider.InkSessionsForTesting == 2,
+            "A new metrics generation opens a fresh ink session on the same target");
     }
 
     private static void GlyphInkCache(CanvasDevice device, DispatcherQueue dispatcher)

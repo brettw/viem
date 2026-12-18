@@ -61,6 +61,7 @@ internal sealed unsafe partial class DirectWriteProvider : IDisposable
     public int LiveResourceCount => resources.Count;
 #if DEBUG
     internal int FailShapingBatchesForTest;
+    internal int InkSessionsForTesting { get; private set; }
     internal Dictionary<string, float>[] RenderedFontAxes(ulong handle) => resources.TryGetValue(handle, out var resource)
         ? resource.Parts.Select(p => FontVariations.NativeAxes(p.Font)).ToArray() : [];
     private static readonly bool verifyGlyphOrigins = Diagnostics.FrontendSmokeTests.ReportPath != null
@@ -313,7 +314,8 @@ internal sealed unsafe partial class DirectWriteProvider : IDisposable
 #if DEBUG
             if (FailShapingBatchesForTest > 0) { FailShapingBatchesForTest--; throw new InvalidOperationException("Injected native shaping failure."); }
 #endif
-            for (ulong i = 0; i < count; i++) responses[i] = Shape(requests[i]);
+            using var ink = new InkSession(this);
+            for (ulong i = 0; i < count; i++) responses[i] = Shape(requests[i], ink);
             LastError = null;
             return VIEM_STATUS_OK;
         }
@@ -329,9 +331,26 @@ internal sealed unsafe partial class DirectWriteProvider : IDisposable
         }
     }
 
-    private ViemShapeResponse Shape(ViemShapeRequest request)
+    // Only an uncached ink query needs a drawing session. All fragments in
+    // this callback use the same measuring target, owned by this shaper.
+    private sealed class InkSession(DirectWriteProvider provider) : IDisposable
     {
-        var whole = ShapeText(request);
+        private CanvasDrawingSession? session;
+        internal CanvasDrawingSession Get()
+        {
+            if (session != null) return session;
+            using var timing = provider.IsWorker ? default : Diagnostics.InputPerformance.Measure("shape.font.session");
+#if DEBUG
+            provider.InkSessionsForTesting++;
+#endif
+            return session = provider.measurement.CreateDrawingSession();
+        }
+        public void Dispose() => session?.Dispose();
+    }
+
+    private ViemShapeResponse Shape(ViemShapeRequest request, InkSession session)
+    {
+        var whole = ShapeText(request, session);
         if (request.inline_image_count == 0) return whole;
         var intervals = new HashSet<(ulong Start, ulong End)>();
         for (ulong c = 0; c < whole.cluster_count; c++) intervals.Add((whole.clusters[c].text_start, whole.clusters[c].text_end));
@@ -357,7 +376,7 @@ internal sealed unsafe partial class DirectWriteProvider : IDisposable
             part.context_before = image == null && start == request.text_start ? request.context_before : default;
             part.context_after = image == null && end == request.text_end ? request.context_after : default;
             part.inline_images = image; part.inline_image_count = image == null ? 0u : 1u;
-            var shaped = ShapeText(part);
+            var shaped = ShapeText(part, session);
             metrics.ascent = Math.Max(metrics.ascent, shaped.default_metrics.ascent);
             metrics.descent = Math.Max(metrics.descent, shaped.default_metrics.descent);
             metrics.leading = Math.Max(metrics.leading, shaped.default_metrics.leading);
@@ -404,7 +423,7 @@ internal sealed unsafe partial class DirectWriteProvider : IDisposable
         };
     }
 
-    private ViemShapeResponse ShapeText(ViemShapeRequest request)
+    private ViemShapeResponse ShapeText(ViemShapeRequest request, InkSession session)
     {
         if (inkGeneration != Generation) { inkBounds.Clear(); fontMetadata.Clear(); defaultFontTraits.Clear(); inkGeneration = Generation; }
         string before = Text(request.context_before), interior = Text(request.text), after = Text(request.context_after);
@@ -442,9 +461,6 @@ internal sealed unsafe partial class DirectWriteProvider : IDisposable
         using var nativeLayout = new NativeReference(FontVariations.NativeLayout(layout));
         if (nativeLayout.Pointer == 0) throw new InvalidOperationException("The DirectWrite text layout is unavailable.");
         layout.Options = CanvasDrawTextOptions.EnableColorFont;
-        var sessionCpu = IsWorker ? default : Diagnostics.InputPerformance.Measure("shape.font.session");
-        using var measuring = measurement.CreateDrawingSession();
-        sessionCpu.Dispose();
         var applyCpu = IsWorker ? default : Diagnostics.InputPerformance.Measure("shape.font.apply");
         bool variable = ApplyStyle(layout, nativeLayout.Pointer, 0, Math.Max(text.Length, 1), request.default_style, request.scale);
         for (ulong i = 0; i < request.style_run_count; i++)
@@ -474,7 +490,8 @@ internal sealed unsafe partial class DirectWriteProvider : IDisposable
             ascent = Math.Max(0, line.Baseline), descent = Math.Max(0, line.Height - line.Baseline), leading = 0,
             cap_height = defaultTraits.CapHeight * request.default_style.size * request.scale
         };
-        var clusters = new List<ViemShapedCluster>();
+        var nativeClusters = layout.ClusterMetrics;
+        var clusters = new List<ViemShapedCluster>(Math.Min(interior.Length, nativeClusters.Length));
         var images = new Dictionary<ulong, (ulong End, string Destination)>();
         for (ulong i = 0; i < request.inline_image_count; i++)
         {
@@ -489,15 +506,22 @@ internal sealed unsafe partial class DirectWriteProvider : IDisposable
         int start = 0;
         int lineIndex = 0, lineEnd = line.CharacterCount;
         float lineTop = 0;
-        var boundaries = new HashSet<int>(graphemeStarts) { text.Length };
-        var nativeClusters = layout.ClusterMetrics;
+        int boundary = 0;
         var caretStops = new ViemClusterCaretStop[nativeClusters.Length * 2];
         for (int index = 0; index < nativeClusters.Length && start < text.Length; index++)
         {
             int end = start + nativeClusters[index].CharacterCount;
             float advance = nativeClusters[index].Width;
-            while (end < text.Length && !boundaries.Contains(end) && index + 1 < nativeClusters.Length)
-            { index++; end += nativeClusters[index].CharacterCount; advance += nativeClusters[index].Width; }
+            // Both sequences advance in text order. A ligature may span
+            // several graphemes, or one grapheme may need several faces.
+            while (end < text.Length && index + 1 < nativeClusters.Length)
+            {
+                while (boundary < graphemeStarts.Length && graphemeStarts[boundary] < end) boundary++;
+                if (boundary < graphemeStarts.Length && graphemeStarts[boundary] == end) break;
+                index++;
+                end += nativeClusters[index].CharacterCount;
+                advance += nativeClusters[index].Width;
+            }
             int byteStart = map.Utf8(start), byteEnd = map.Utf8(end);
             long globalStart = contextStart + byteStart;
             if (globalStart < (long)request.text_start || globalStart >= (long)request.text_end) { start = end; continue; }
@@ -535,15 +559,22 @@ internal sealed unsafe partial class DirectWriteProvider : IDisposable
             for (ulong r = 0; r < request.style_run_count; r++)
                 if (request.style_runs[r].text_start <= (ulong)globalStart && request.style_runs[r].text_end > (ulong)globalStart) { style = request.style_runs[r].style; styleIndex = (int)r; }
             float baselineOffset = style.baseline_offset * request.scale;
-            if (baselineOffset != 0) parts = parts.Select(p => p with { Offset = p.Offset - new Vector2(0, baselineOffset) }).ToList();
-            float ascent = parts.Count == 0 ? defaultMetrics.ascent : parts.Max(p => p.Metadata.Ascent * p.Size);
-            float descent = parts.Count == 0 ? defaultMetrics.descent : parts.Max(p => p.Metadata.Descent * p.Size);
-            float leading = parts.Count == 0 ? 0 : parts.Max(p => Math.Max(0, p.Metadata.LineGap * p.Size));
+            float ascent = defaultMetrics.ascent, descent = defaultMetrics.descent, capHeight = defaultMetrics.cap_height, leading = 0;
+            for (int i = 0; i < parts.Count; i++)
+            {
+                var part = parts[i];
+                if (baselineOffset != 0) parts[i] = part with { Offset = part.Offset - new Vector2(0, baselineOffset) };
+                var face = part.Metadata;
+                ascent = i == 0 ? face.Ascent * part.Size : Math.Max(ascent, face.Ascent * part.Size);
+                descent = i == 0 ? face.Descent * part.Size : Math.Max(descent, face.Descent * part.Size);
+                capHeight = i == 0 ? face.CapHeight * part.Size : Math.Max(capHeight, face.CapHeight * part.Size);
+                leading = Math.Max(leading, face.LineGap * part.Size);
+            }
             var cluster = new ViemShapedCluster();
             cluster.text_start = (ulong)globalStart;
             cluster.text_end = checked((ulong)(contextStart + byteEnd));
             cluster.advance = Math.Max(0, advance);
-            cluster.metrics = new() { ascent = Math.Max(0, ascent + baselineOffset), descent = Math.Max(0, descent - baselineOffset), leading = leading, cap_height = parts.Count == 0 ? defaultMetrics.cap_height : parts.Max(p => p.Metadata.CapHeight * p.Size) };
+            cluster.metrics = new() { ascent = Math.Max(0, ascent + baselineOffset), descent = Math.Max(0, descent - baselineOffset), leading = leading, cap_height = capHeight };
             cluster.typographic_bounds = new() { y = -ascent - baselineOffset, width = cluster.advance, height = Math.Max(0, ascent + descent) };
             cluster.ink_bounds = cluster.typographic_bounds;
             foreach (var part in parts)
@@ -554,7 +585,7 @@ internal sealed unsafe partial class DirectWriteProvider : IDisposable
                 if (key is { } existing && inkBounds.TryGetValue(existing, out ink)) GlyphBoundsHits++;
                 else
                 {
-                    ink = part.Font.GetGlyphRunBounds(measuring, part.Offset, part.Size, part.Glyphs, false, part.BidiLevel);
+                    ink = part.Font.GetGlyphRunBounds(session.Get(), part.Offset, part.Size, part.Glyphs, false, part.BidiLevel);
                     GlyphBoundsQueries++;
                     if (key is { } fresh && inkBounds.Count < 1024) inkBounds[fresh] = ink;
                 }
@@ -885,7 +916,7 @@ internal readonly record struct GlyphPart(GlyphFontMetadata Metadata, float Size
 [WinRT.GeneratedWinRTExposedType]
 internal sealed partial class GlyphCapture(Func<CanvasFontFace, GlyphFontMetadata> metadataFor) : ICanvasTextRenderer
 {
-    private sealed record Run(Vector2 Point, GlyphFontMetadata? Font, float Size, CanvasGlyph[] Glyphs, uint Bidi, int[] Map, int Start, Dictionary<int, int> Ends, float[] Advances);
+    private sealed record Run(Vector2 Point, GlyphFontMetadata? Font, float Size, CanvasGlyph[] Glyphs, uint Bidi, int[] Map, int Start, int[] Ends, float[] Advances);
     private readonly List<Run> runs = [];
     public int RunCount => runs.Count;
     public GlyphFontMetadata? FirstFont => runs.FirstOrDefault(run => run.Font != null)?.Font;
@@ -902,8 +933,13 @@ internal sealed partial class GlyphCapture(Func<CanvasFontFace, GlyphFontMetadat
                 checked((int)characterIndex), [], [0]));
             return;
         }
-        var boundaries = clusterMapIndices.Distinct().Order().Append(glyphs.Length).ToArray(); var ends = new Dictionary<int, int>();
-        for (int i = 0; i + 1 < boundaries.Length; i++) ends[boundaries[i]] = boundaries[i + 1];
+        // A cluster ends at the next distinct start in glyph order. Text
+        // order can run backwards and several characters can share a start.
+        var ends = new int[glyphs.Length + 1];
+        foreach (int start in clusterMapIndices) ends[start] = 1;
+        int next = glyphs.Length;
+        for (int i = glyphs.Length; i >= 0; i--)
+            if (ends[i] != 0) { ends[i] = next; next = i; }
         var advances = new float[glyphs.Length + 1]; for (int i = 0; i < glyphs.Length; i++) advances[i + 1] = advances[i] + glyphs[i].Advance;
         runs.Add(new(point, metadataFor(fontFace), fontSize, glyphs, bidiLevel, clusterMapIndices, checked((int)characterIndex), ends, advances));
     }

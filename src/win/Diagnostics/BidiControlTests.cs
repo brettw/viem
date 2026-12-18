@@ -21,6 +21,20 @@ internal static class BidiControlTests
             "", "\u200f\u200f", [0, 1], 7, CanvasGlyphOrientation.Upright);
         check(capture.Extract(7, 9, 0, 0).Count == 0 && capture.BidiLevelAt(7) == 1 && capture.BidiLevelAt(8) == 1,
             "glyphless control runs retain bidi levels without indexing or drawing nonexistent glyphs");
+        using (var format = new CanvasTextFormat { FontFamily = "Segoe UI", FontSize = 16 })
+        using (var layout = new CanvasTextLayout(device, "a", format, 100, 100)) {
+            var probe = new GlyphCapture(font => new GlyphFontMetadata(font));
+            layout.DrawToTextRenderer(probe, Vector2.Zero);
+            var face = probe.FirstFont!;
+            var reversed = new GlyphCapture(_ => face);
+            reversed.DrawGlyphRun(Vector2.Zero, face.Font, 16,
+                [new() { Index = 1 }, new() { Index = 2 }, new() { Index = 3 }, new() { Index = 4 }], false, 1,
+                null!, CanvasTextMeasuringMode.Natural, "", "abcd", [3, 1, 1, 0], 5, CanvasGlyphOrientation.Upright);
+            int[] Indices(int start, int end) => reversed.Extract(start, end, 0, 0).Single().Glyphs.Select(g => g.Index).ToArray();
+            check(Indices(5, 6).SequenceEqual(new[] { 4 }) && Indices(6, 8).SequenceEqual(new[] { 2, 3 })
+                && Indices(8, 9).SequenceEqual(new[] { 1 }),
+                "Reversed glyph maps preserve repeated starts and multi-glyph clusters at a nonzero run offset");
+        }
         check(DirectWriteProvider.VisualOrder(new uint[] { 1, 1 }).SequenceEqual(new ulong[] { 1, 0 })
             && DirectWriteProvider.VisualOrder(new uint[] { 0, 1, 2, 2, 1, 0 }).SequenceEqual(new ulong[] { 0, 4, 2, 3, 1, 5 }),
             "embedding levels resolve visual order even when control characters have identical x positions");

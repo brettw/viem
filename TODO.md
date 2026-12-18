@@ -30,7 +30,9 @@ below are historical and come from a different machine.
    [pane attachment](src/win/Editor/EditorPane.cs) and
    [launch preparation](src/win/Shell/LaunchPreparation.cs). The first
    refresh includes wrap, zoom and line numbers. Eligible Code files
-   start syntax analysis while WinUI builds the window.
+   start syntax analysis while WinUI builds the window. [DirectWrite
+   shaping](#follow-up-on-windows-directwrite-shaping) now shares the
+   ink measurement session across fragments in a batch.
 4. **Keep Preview's single layout export and draw.** Implemented in
    [process startup](src/win/Program.cs) and the
    [formatting toolbar](src/win/Shell/FormattingToolbar.cs). The primary
@@ -745,6 +747,60 @@ Across all 66 pairs the saved recent order and first-frame checks
 matched, with one flushed recovery claim per launch, no early diff
 paint and no new geometry export in the following 200 ms. Reports
 are in `target/windows-validation/ui-500c60fe/book/` until build cleanup.
+
+### Follow-up on Windows DirectWrite shaping
+
+The [Windows shaper](src/win/Rendering/DirectWriteProvider.cs) created a
+Win2D drawing session per text fragment. The 5,000-line C++ fixture had
+31 fragments in a typical first layout. Of 874 glyph bounds lookups,
+804 hit the cache. Only the 70 misses needed a session. The shaper now
+opens one on the first miss in a batch and closes it when the callback
+returns, including on failure. Each worker retains its own measuring
+surface. The cache key, size limit and invalidation rules are unchanged.
+
+The shaper also walks grapheme boundaries in text order, finds the next
+distinct cluster start in glyph order without sorting, sizes the cluster
+list up front and collects font metrics in one pass. The run lookups
+themselves were cheap. Detailed timings on a typical C++ open put origin
+lookup and glyph extraction together below 0.5 ms.
+
+Six alternating pairs per primary mode against `d941fdd9`, with isolated
+profiles, warm caches, x64 NativeAOT Release and identical Rust binaries.
+Times are medians in ms. Shaping sums foreground callbacks up to the
+target draw or both installed diff draws. Paired savings are the median
+differences for shaping alone. The elapsed column includes process startup.
+
+| Launch | Shaping | Paired saving | Measurement sessions | Elapsed | Faster draws |
+|---|---:|---:|---:|---:|---:|
+| C++ | 24.0 → 10.4 | 12.9 | 34.5 → 5 | 587.9 → 562.0 | 5/6 |
+| Distant changes, collapsed | 34.6 → 20.5 | 14.5 | 71 → 14 | 749.4 → 733.0 | 4/6 |
+| Mixed Preview | 18.1 → 16.7 | 1.1 | 11 → 5 | 636.5 → 614.6 | 4/6 |
+
+Shaping improved in all 18 pairs. The work counts differed in two C++
+pairs with an extra resize on the baseline and one diff pair with an
+extra fragment. Restricting the comparison to equal counts gave paired
+savings of 11.8 and 13.7 ms respectively. All 27 pairs, including nine
+extra inputs and settings, matched on first-frame geometry, format,
+visible color counts, draw counts and diff content. The elapsed times
+varied more than shaping, especially for Preview.
+
+Separate allocation probes around foreground text shaping showed about
+1,780 → 1,174 KiB for C++, 4,030 → 2,540 KiB for diff and 683 → 566 KiB
+for Preview. These are managed bytes allocated during the calls, including
+probe overhead. Process memory also depends on background work. Through
+the startup recorder's one-second follow-up, median worker batch counts
+rose from 2,176 to 3,394 for C++ and 635 to 868 for Preview. Median peak
+working sets rose from 208 to 237 MiB and 217 to 236 MiB respectively.
+Diff had no worker shaping in that interval and went from 181 to 178 MiB.
+
+In three more pairs without startup tracing, Preview settled at 257 MiB
+in both builds. Median CPU time to settle fell from 5.84 to 4.63 seconds.
+C++ was still using about two cores at 12 seconds, when its median working
+set was 240 → 269 MiB. In one extended C++ pair, both builds settled at
+27.5 seconds with working sets of 315 → 322 MiB. These measurements
+counted the process as settled once it used less than 110 ms of CPU over
+two seconds, sampled every 250 ms after the first six seconds. Reports are in
+`target/windows-validation/ui-500c60fe/shape/` until build cleanup.
 
 ### Original Windows measurements
 
