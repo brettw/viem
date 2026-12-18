@@ -23,7 +23,7 @@ internal sealed partial class EditorWindow : Window
     private readonly ToggleButton menuToggle = new() { Width = 40, Height = 30, MinHeight = 0, Padding = new(0), BorderThickness = new(0), Content = new FontIcon { Glyph = "\uE700", FontSize = 14 } };
     internal MenuBar Menu { get; } = new();
     private readonly PaneStackPanel paneGrid = new();
-    private TextBox? launchInput;
+    private EditorPane.LaunchControls? launchControls, launchBaseControls;
     internal PaneStackPanel PaneStack => paneGrid;
     internal List<EditorPane> Panes { get; } = [];
     internal EditorPane? ActivePane { get; private set; }
@@ -74,15 +74,20 @@ internal sealed partial class EditorWindow : Window
         titleBar.Children.Add(toolbarToggle); Grid.SetColumn(toolbarToggle, 2);
         titleBar.Children.Add(previewToggle); Grid.SetColumn(previewToggle, 2);
         // WinUI starts its graphics device on a worker. Extending the title
-        // bar can wait on that device, so build the menus and the first
-        // input host and restore the frame while the native caption is in place.
+        // bar can wait on that device, so restore the frame and build the
+        // menus and first controls while the native caption is in place.
         using (Diagnostics.StartupPerformance.Measure("window.menus")) BuildMenus();
         windowPlacement = placement ?? App.Instance.WindowPlacement;
         capturePlacement = windowPlacement.Track(this, () => IsDiffWindow ? 0 : paneGrid.OrderedPanes.FirstOrDefault()?.GutterWidth ?? 0, () => IsDiffWindow);
         Diagnostics.StartupPerformance.Mark("window.placementReady");
         bool openFiles = launch != null && HasLaunchFiles(launch.Arguments);
-        if (openFiles)
-            using (Diagnostics.StartupPerformance.Measure("window.input")) launchInput = EditorPane.CreateInput();
+        if (openFiles) {
+            using (Diagnostics.StartupPerformance.Measure("window.paneControls")) launchControls = new();
+            if (IsDiffWindow) {
+                launchBaseControls = new();
+                EnsureDiffToolbar();
+            } else if (launch?.FirstFilePath is { } path) PreparePendingPreview(path);
+        }
         using (Diagnostics.StartupPerformance.Measure("window.extendTitleBar")) ExtendsContentIntoTitleBar = true;
         SetTitleBar(titleDrag);
         Diagnostics.StartupPerformance.Mark("window.chromeReady");
@@ -127,6 +132,10 @@ internal sealed partial class EditorWindow : Window
         ConfigureMenuAccessKeys();
         ApplyPreferences();
         if (IsDiffWindow) BeginInitialDiff();
+#if DEBUG
+        // Native tests drive OpenArguments themselves after activation.
+        if (Diagnostics.FrontendSmokeTests.ReportPath != null) openFiles = false;
+#endif
         if (openFiles)
         {
             // The real document can be opened as soon as the shell is arranged.
@@ -257,9 +266,9 @@ internal sealed partial class EditorWindow : Window
         // its native resources and first document layout immediately.
         if (focusNewPane) PrepareFormattingToolbar(doc, display);
         AttachPaneDocument(doc);
-        var preparedInput = launchInput;
-        launchInput = null;
-        var pane = new EditorPane(this, doc, preferences, preparedInput: preparedInput) { InitialDisplay = display, InitialNumber = initialNumber };
+        var controls = launchControls;
+        launchControls = null;
+        var pane = new EditorPane(this, doc, preferences, controls) { InitialDisplay = display, InitialNumber = initialNumber };
         pane.Focused += SetActive;
         pane.RememberedArgument = ActivePane?.RememberedArgument ?? ulong.MaxValue;
         // A split keeps its source pane's alternate file, as Vim's windows do.
@@ -472,8 +481,6 @@ internal sealed partial class EditorWindow : Window
         if (await ShowExisting()) return;
         RequireReplacementAllowed();
         byte[] bytes;
-        if (old == null && existing.Pane == null && !pickedFile && launch?.PreparingFile(path) == true)
-            PreparePendingPreview(path);
         using var preparedFile = launch != null && existing.Pane == null && !pickedFile
             ? await launch.FileFor(path, cancellation) : null;
         bool existsOnDisk = preparedFile != null || pickedFile || File.Exists(path);

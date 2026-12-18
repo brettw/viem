@@ -168,7 +168,7 @@ internal sealed partial class EditorWindow
             drawing is { IsCompletedSuccessfully: true } task && task.Result is { } ready
                 && ready.Device == device && ready.Style == style ? ready.Metrics : null;
 
-        internal bool PreparingFile(string target) => path == target && file is { IsCompleted: false };
+        internal string? FirstFilePath => Arguments.Diff ? null : path;
 
         internal async Task<Source?> FileFor(string target, CancellationToken cancellation)
         {

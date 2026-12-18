@@ -117,7 +117,7 @@ internal sealed partial class EditorWindow
         root.Opacity = 1;
     }
 
-    private void BeginDiff()
+    private DiffToolbar EnsureDiffToolbar()
     {
         if (diffToolbar == null) {
             diffToolbar = new(() => Safe(ChooseDiffFile), () => Safe(RefreshDiff), step => Safe(() => MoveDiffFile(step)),
@@ -131,11 +131,17 @@ internal sealed partial class EditorWindow
             diffToolbar.ContextLinesChanged += lines => Safe(() => { SetDiffContextLines(lines); return Task.CompletedTask; });
             AttachToolbar(diffToolbar, 3);
         }
+        return diffToolbar;
+    }
+
+    private void BeginDiff()
+    {
+        var toolbar = EnsureDiffToolbar();
         diffEnabled = true;
         diffAligned = preferences.Get("diff", "alignSides", true);
         diffCollapsed = preferences.Get("diff", "collapseContext", true);
         diffContextLines = preferences.Get("diff", "contextLines", 3);
-        diffToolbar.Visibility = Visibility.Visible;
+        toolbar.Visibility = Visibility.Visible;
         SynchronizeFormattingToolbar();
     }
 
@@ -472,7 +478,8 @@ internal sealed partial class EditorWindow
 
     private void AttachFirstBase(PreparedDiff prepared, bool numbers)
     {
-        var left = new EditorPane(this, prepared.Document, preferences, diffBasePane: true) { InitialNumber = numbers, Opacity = 0 };
+        var left = new EditorPane(this, prepared.Document, preferences, launchBaseControls, diffBasePane: true) { InitialNumber = numbers, Opacity = 0 };
+        launchBaseControls = null;
         diffLeft = left;
         prepared.Installed = true;
         AutomationProperties.SetName(left, "Diff base");

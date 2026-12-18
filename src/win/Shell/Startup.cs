@@ -15,7 +15,7 @@ internal sealed partial class EditorWindow
     private LaunchPreparation? launchPreparation;
     private void ReleaseLaunchPreparation()
     {
-        launchInput = null;
+        launchControls = launchBaseControls = null;
         launchPreparation?.Dispose();
         launchPreparation = null;
     }
@@ -56,12 +56,7 @@ internal sealed partial class EditorWindow
     }
 
     private static bool HasLaunchFiles(LaunchArguments arguments)
-    {
-#if DEBUG
-        if (Diagnostics.FrontendSmokeTests.ReportPath != null) return false;
-#endif
-        return arguments.Error == null && (arguments.Diff || arguments.Filenames.Length > 0);
-    }
+        => arguments.Error == null && (arguments.Diff || arguments.Filenames.Length > 0);
     private void BeginFileLaunch()
     {
         if (startupHandled) return;

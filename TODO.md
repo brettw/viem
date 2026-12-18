@@ -14,7 +14,9 @@ below are historical and come from a different machine.
    [title bar follow-up](#follow-up-on-the-windows-title-bar) uses part
    of that time for menus and window placement. The
    [first pane](#follow-up-on-the-first-windows-pane) now uses it for
-   the document input control too.
+   the document input control too. [Pane and toolbar preparation](#follow-up-on-windows-pane-measurement-and-toolbars)
+   overlaps the vertical scrollbar, diff controls and Markdown toolbar
+   with graphics initialization.
    Keep the window, dialogs, live views and publication on the UI thread.
    Give workers immutable inputs and discard stale results.
 2. **Install the diff before presenting either pane.** Done in
@@ -33,7 +35,7 @@ below are historical and come from a different machine.
    [formatting toolbar](src/win/Shell/FormattingToolbar.cs). The primary
    process starts file preparation during WinUI initialization. Preview
    updates the toolbar once at attachment and builds paragraph menu rows
-   on first use.
+   and the table picker on first use.
 
 ### Follow-up on overlapping document preparation
 
@@ -620,6 +622,67 @@ syntax off, folder and expanded diffs, a hidden toolbar, Midnight, plain
 text and a tiny file. The 100-line hidden-toolbar case still had one
 later export within 200 ms in both builds, with stable geometry.
 Reports are under `target/windows-validation/pane-8f3339d4/` until cleanup.
+
+### Follow-up on Windows pane measurement and toolbars
+
+Most of the first [pane measurement](src/win/Shell/PaneStackPanel.cs)
+was WinUI building the vertical scrollbar template. Measuring a detached
+scrollbar did little because the implicit style was still missing.
+[Window setup](src/win/Shell/EditorWindow.cs) now applies WinUI's default
+template to the actual launch scrollbar while the graphics worker runs.
+Diff launches prepare both input hosts and scrollbars and build the
+diff toolbar during that interval.
+
+For one pane, repeated measurement uses the core's minimum dimensions
+and leaves the last arranged frame intact. At 150% scaling the measure
+constraint and the final bounds can differ by a pixel. Updating the core
+on every pass used to alternate between those sizes. A change of bounds,
+status height or split tree still updates the layout. The first pane
+also starts with the correct status border.
+
+For likely Markdown Preview opens with a visible toolbar, the window
+builds the [formatting controls](src/win/Shell/FormattingToolbarChrome.cs)
+in the same interval. The row stays collapsed until the document and
+display mode are known. The table picker, popup and scroll viewer are
+created on the first request from the toolbar or menu.
+
+I also tried attaching an empty base pane alongside the live pane, with
+its canvas ready to accept the validated base. In ten pairs this removed
+a median 37 ms wait but delayed the two completed draws by a median
+30 ms per pair. In another eight randomized rounds, attaching the base
+at activation or at live open added 21 or 29 ms respectively from sync
+to both draws. Preparing just the controls keeps the existing view
+attachment, timeout and cancellation paths.
+
+Instrumented x64 NativeAOT Release launches against `500c60fe` used
+the same core, isolated profiles and warm file caches. Each pair ran
+in alternating order for the fixtures below. The single-file and
+Preview samples include ten pairs before the last diff-only revision
+and two after. Times are medians in ms through the first target draw
+or both installed diff draws. Paired savings use the individual
+differences, so they can differ from the change in medians.
+
+| Launch | Before | After | Paired saving | Faster pairs | Pane measurement |
+|---|---:|---:|---:|---:|---:|
+| C++ | 559.9 | 551.9 | 20.9 | 8/12 | 10.4 → 3.9 |
+| Distant changes, collapsed | 761.0 | 748.0 | 4.8 | 6/10 | 10.6 → 4.1 |
+| Nearby changes | 741.2 | 720.4 | 8.6 | 4/4 | 10.6 → 4.2 |
+| Folder diff | 780.3 | 759.0 | 36.1 | 2/4 | 10.7 → 4.2 |
+| 5,000-line mixed Preview | 619.1 | 607.8 | 8.7 | 7/12 | 10.8 → 4.1 |
+
+The measurement saving was more consistent than elapsed startup time.
+In particular, individual folder pairs ranged from 49 ms slower to
+95 ms faster. Formatting toolbar construction took 10.0 → 7.2 ms
+and refresh took 14.7 → 11.4 ms. The distant diff still waited about
+36 ms for the base canvas. Median peak working set fell 4.3 MiB for
+C++ and rose 0.4 MiB for Preview and 1.1 MiB for the distant diff.
+
+Each case above drew once per pane through the target draw and exported
+no new geometry in the following 200 ms. Across all 52 pairs, including
+ten additional variations, first-frame geometry, format, color counts,
+hunks and collapse state matched. No diff drew document content before
+installation. Reports are under `target/windows-validation/ui-500c60fe/`
+until build cleanup.
 
 ### Original Windows measurements
 

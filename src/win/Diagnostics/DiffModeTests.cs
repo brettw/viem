@@ -637,6 +637,8 @@ internal sealed partial class EditorWindow
                 App.Instance.Windows.Add(target);
                 try {
                     var split = target.diffSplitter;
+                    var liveControls = target.launchControls;
+                    var baseControls = target.launchBaseControls;
                     bool deferred = false;
                     target.BeforeDiffSyncForTesting = (live, basis) => {
                         deferred = target.HoldingDiffContent && target.diffSplitter == split
@@ -650,6 +652,9 @@ internal sealed partial class EditorWindow
                     Check(deferred, $"A {kind} diff sizes both gutters without presenting either pane before sync");
                     var live = target.ActivePane!;
                     var basis = target.diffLeft!;
+                    Check(liveControls?.Vertical == live.VerticalScrollControl && baseControls?.Vertical == basis.VerticalScrollControl
+                        && target.launchControls == null && target.launchBaseControls == null,
+                        $"A {kind} diff consumes the two prepared sets of controls in their respective panes");
                     Check(live.Document == preparedLive && basis.Document == preparedBase,
                         $"A {kind} diff adopts both prepared cores for its first comparison");
                     Check(launch.DrawingForTesting is { } warmup && await warmup is { } drawing

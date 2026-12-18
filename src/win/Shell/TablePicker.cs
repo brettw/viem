@@ -84,11 +84,9 @@ internal sealed class TablePicker
         this.button = button; this.restoreFocus = restoreFocus;
         content.Children.Add(title); content.Children.Add(detail); content.Children.Add(scroll); scroll.Content = grid;
         popup.Child = new Border { Child = content, Background = (Brush)Application.Current.Resources["SolidBackgroundFillColorBaseBrush"], BorderBrush = (Brush)Application.Current.Resources["SurfaceStrokeColorDefaultBrush"], BorderThickness = new(1), CornerRadius = new(8) };
-        button.Pressed = e => Start?.Invoke(e);
         button.Moved = e => Track(button, e); button.Released = e => Release(button, e);
         button.CaptureLost = e => CaptureLost(button, e);
         button.Canceled = _ => Close();
-        button.Click += (_, _) => Start?.Invoke(null);
         grid.PointerPressed += (_, e) => {
             if (!e.GetCurrentPoint(grid).Properties.IsLeftButtonPressed) return;
             toolbarPress = false; dragging = true;
@@ -116,7 +114,6 @@ internal sealed class TablePicker
         timer.Tick += (_, _) => Autoscroll();
         popup.Closed += (_, _) => { timer.Stop(); ReleaseCapture(); accept = null; State = new(); restoreFocus(); Closed?.Invoke(); };
     }
-    internal Action<PointerRoutedEventArgs?>? Start;
     internal void Open(PointerRoutedEventArgs? e, Action<uint, uint> accept, FrameworkElement? anchor = null)
     {
         if (popup.IsOpen) { Close(); return; }

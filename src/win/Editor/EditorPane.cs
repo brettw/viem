@@ -40,9 +40,25 @@ internal sealed partial class EditorPane : Grid, IDisposable
     private readonly Preferences preferences;
     internal CanvasControl Canvas { get; } = new() { UseSharedDevice = true };
     private readonly TextBox input;
-    internal static TextBox CreateInput() => new() { Width = 2, Height = 24, MinWidth = 0, MinHeight = 0, Opacity = 0.01, AcceptsReturn = true, IsSpellCheckEnabled = false, IsTextPredictionEnabled = false, Padding = new(0), BorderThickness = new(0) };
+    private static TextBox CreateInput() => new() { Width = 2, Height = 24, MinWidth = 0, MinHeight = 0, Opacity = 0.01, AcceptsReturn = true, IsSpellCheckEnabled = false, IsTextPredictionEnabled = false, Padding = new(0), BorderThickness = new(0) };
     private readonly Canvas inputLayer = new() { IsHitTestVisible = false };
-    private readonly ScrollBar vertical = new() { Orientation = Orientation.Vertical, Width = 14, SmallChange = 30 };
+    private readonly ScrollBar vertical;
+    private static ScrollBar CreateVertical() => new() { Orientation = Orientation.Vertical, Width = 14, SmallChange = 30 };
+    internal sealed class LaunchControls
+    {
+        internal readonly TextBox Input = CreateInput();
+        internal readonly ScrollBar Vertical = CreateVertical();
+
+        internal LaunchControls()
+        {
+            // Implicit styles only resolve after attachment. Apply WinUI's
+            // own scrollbar template now, leaving actual sizing to the pane.
+            if (Application.Current.Resources.TryGetValue("DefaultScrollBarStyle", out var value) && value is Style style) {
+                Vertical.Style = style;
+                Vertical.ApplyTemplate();
+            }
+        }
+    }
     private readonly ScrollBar horizontal = new() { Orientation = Orientation.Horizontal, Height = 14, SmallChange = 30, Visibility = Visibility.Collapsed };
     private readonly DragCursorGrid status = new() { Height = 28, ColumnSpacing = 5 };
     private readonly TextBlock mode = new() { VerticalAlignment = VerticalAlignment.Center, FontSize = 12 };
@@ -150,11 +166,14 @@ internal sealed partial class EditorPane : Grid, IDisposable
         DeferringDiffPresentation = false;
         Refresh();
     }
-    public EditorPane(EditorWindow window, CoreDocument document, Preferences preferences, bool diffBasePane = false, TextBox? preparedInput = null)
+    public EditorPane(EditorWindow window, CoreDocument document, Preferences preferences, LaunchControls? controls = null, bool diffBasePane = false)
     {
         using var startup = Diagnostics.StartupPerformance.Measure("pane.initialize");
         this.window = window; Document = document; this.preferences = preferences;
-        input = preparedInput ?? CreateInput();
+        input = controls?.Input ?? CreateInput();
+        vertical = controls?.Vertical ?? CreateVertical();
+        // A lone live pane sits at the bottom. Fit adjusts this for splits.
+        hidesStatusBottomBorder = !diffBasePane;
         this.diffBasePane = diffBasePane;
         DeferringDiffPresentation = diffBasePane || window.HoldingDiffContent;
         prompt = new(this, preferences) { Visibility = Visibility.Collapsed };

@@ -18,6 +18,7 @@ internal sealed unsafe partial class PaneStackPanel : Panel, IDisposable
     private readonly Dictionary<EditorPane, ulong> ids = [];
     private readonly Dictionary<ulong, VerticalSplitter> splitters = [];
     private ViemPaneFrame[] frames = [];
+    private (Size Size, double StatusHeight)? singleFit;
     // Views a status drag closed, kept until the drag ends so that dragging
     // back restores them unchanged.
     private readonly HashSet<EditorPane> previewClosed = [];
@@ -29,6 +30,7 @@ internal sealed unsafe partial class PaneStackPanel : Panel, IDisposable
     internal IReadOnlyList<EditorPane> OrderedPanes => frames.Where(f => f.kind == 0).Select(f => ids.First(p => p.Value == f.id).Key).ToArray();
     internal IReadOnlyList<VerticalSplitter> Splitters => splitters.Values.ToArray();
 #if DEBUG
+    internal int LayoutUpdatesForTesting { get; private set; }
     internal double SplitterWidthForTesting(VerticalSplitter splitter)
     {
         ulong id = splitters.Single(entry => ReferenceEquals(entry.Value, splitter)).Key;
@@ -80,15 +82,25 @@ internal sealed unsafe partial class PaneStackPanel : Panel, IDisposable
     {
         if (ids.Count == 0) return;
         foreach (var pane in ids.Keys) pane.SetStatusBottomEdge(!CanDragBar(pane));
+        // For a single pane the status height is the only input besides size.
+        var single = ids.Count == 1 ? ids.Keys.First() : null;
+        if (single != null && singleFit is { } fit && fit.Size.Equals(size) && fit.StatusHeight == single.StatusBarHeight) return;
+#if DEBUG
+        LayoutUpdatesForTesting++;
+#endif
         var chrome = ids.Where(p => !previewClosed.Contains(p.Key)).Select(p => new ViemPaneChrome { id = p.Value, status_height = p.Key.StatusBarHeight }).ToArray();
         fixed (ViemPaneChrome* input = chrome) Check(viem_pane_layout_update(handle, Math.Max(0, size.Width), Math.Max(0, size.Height), input, (ulong)chrome.Length));
         RefreshFrames();
+        if (single != null) singleFit = (size, chrome[0].status_height);
     }
     private void RefreshFrames()
     {
-        var next = new ViemPaneFrame[511]; ViemPaneSnapshot snapshot = default;
+        singleFit = null;
+        // At most one vertical splitter per additional pane.
+        var next = new ViemPaneFrame[Math.Max(1, 2 * ids.Count - 1)]; ViemPaneSnapshot snapshot = default;
         fixed (ViemPaneFrame* output = next) Check(viem_pane_layout_copy(handle, output, (ulong)next.Length, &snapshot));
-        frames = next.Take((int)snapshot.count).ToArray(); MinimumSize = new(snapshot.minimum_width, snapshot.minimum_height);
+        frames = snapshot.count == (ulong)next.Length ? next : next[..(int)snapshot.count];
+        MinimumSize = new(snapshot.minimum_width, snapshot.minimum_height);
         var live = frames.Where(f => f.kind == 1).Select(f => f.id).ToHashSet();
         foreach (ulong id in splitters.Keys.Where(id => !live.Contains(id)).ToArray())
         { var splitter = splitters[id]; Children.Remove(splitter); splitter.Dispose(); splitters.Remove(id); }
@@ -147,6 +159,14 @@ internal sealed unsafe partial class PaneStackPanel : Panel, IDisposable
     protected override Size MeasureOverride(Size availableSize)
     {
         var size = new Size(double.IsFinite(availableSize.Width) ? availableSize.Width : ActualWidth, double.IsFinite(availableSize.Height) ? availableSize.Height : ActualHeight);
+        // At fractional DPI the measure constraint can differ from the
+        // arranged bounds by a pixel. A single pane fills the available
+        // space subject to the core's minimum. Leave the arranged frame
+        // intact until ArrangeOverride supplies the actual new size.
+        if (singleFit is { } fit && ids.Count == 1 && ids.Keys.First() is { } pane && pane.StatusBarHeight == fit.StatusHeight) {
+            pane.Measure(new(Math.Max(size.Width, MinimumSize.Width), Math.Max(size.Height, MinimumSize.Height)));
+            return size;
+        }
         Fit(size);
         foreach (var frame in frames) Control(frame).Measure(new(frame.width, frame.height));
         return size;

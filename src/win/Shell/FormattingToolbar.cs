@@ -37,7 +37,7 @@ internal sealed partial class FormattingToolbar : EditorToolbar
     internal readonly ToggleButton InsertImage = IconButton(new ToggleButton(), "Insert image", Glyph("\uEB9F"));
     internal readonly ToggleButton InsertReference = IconButton(new ToggleButton(), "Reference", "[d]", width: 32);
     internal readonly ToggleButton InsertLink = IconButton(new ToggleButton(), "Link", Glyph("\uE71B"), shortcut: KeyPolicy.FormattingShortcut(NativeAction.Link));
-    private readonly TablePicker tablePicker;
+    private TablePicker? tablePicker;
     private ViemLogicalSelectionIdentity? pickerSelection;
     private StyleSheet? sheet;
     private SelectedStyles? selected;
@@ -46,23 +46,17 @@ internal sealed partial class FormattingToolbar : EditorToolbar
     private bool refreshing;
     private int tracking;
     internal event Action? PopupsClosed;
-    internal bool HasOpenPopup => tracking > 0 || tablePicker.IsOpen;
+    internal bool HasOpenPopup => tracking > 0 || tablePicker?.IsOpen == true;
     private CoreView? View => pane?.View;
 #if DEBUG
     internal ulong BoundViewIdForTesting => View?.Id ?? 0;
+    internal bool TablePickerCreatedForTesting => tablePicker != null;
 #endif
 
     internal FormattingToolbar() : base("Formatting toolbar")
     {
-        tablePicker = new(InsertTable, RestoreEditorFocus);
-        tablePicker.Closed += () => { pickerSelection = null; PopupsClosed?.Invoke(); };
-        tablePicker.Start = e => {
-            if (View is not { } view) return;
-            var context = view.TableContext();
-            if ((context.flags & 1) == 0) return;
-            pickerSelection = context.selection;
-            tablePicker.Open(e, (columns, rows) => { if (View == view) Run(() => view.InsertTable(columns, rows, context.selection)); });
-        };
+        InsertTable.Pressed = e => OpenTablePicker(InsertTable, e);
+        InsertTable.Click += (_, _) => OpenTablePicker(InsertTable);
         Viewport.Children.Add(row);
         SetLayout(Viewport, FormattedView);
         FormattedView.Content = FormattedViewIcon();
@@ -238,7 +232,7 @@ internal sealed partial class FormattingToolbar : EditorToolbar
 
     internal void Synchronize(EditorPane? active, bool visible, bool refresh = true)
     {
-        if (pane != active) { tablePicker.Close(); sheet = null; selected = null; formatting = default; choices = []; }
+        if (pane != active) { tablePicker?.Close(); sheet = null; selected = null; formatting = default; choices = []; }
         pane = active;
         // Reserve the visible toolbar row while the initial view attaches, so
         // its first layout uses the final editor height.
@@ -275,7 +269,7 @@ internal sealed partial class FormattingToolbar : EditorToolbar
             InsertLink.IsEnabled = formatting.Enabled(VIEM_FORMATTING_LINK);
             InsertTable.IsEnabled = formatting.Enabled(VIEM_FORMATTING_TABLE);
             if (pickerSelection is { } expected && (!view.HasFormattingSelection
-                || !CoreView.SameSelection(expected, view.TableContext().selection))) tablePicker.Close();
+                || !CoreView.SameSelection(expected, view.TableContext().selection))) tablePicker?.Close();
             selected = view.SelectedNamedStyles();
             sheet = view.Styles(selected.Identity);
             choices = CoreView.StyleChoices(sheet, selected, formatting);
@@ -376,13 +370,17 @@ internal sealed partial class FormattingToolbar : EditorToolbar
     internal bool ActionSelected(ToolbarAction action)
         => Buttons[action] is ToggleButton { IsChecked: true };
 
-    internal void OpenTablePicker(FrameworkElement anchor)
+    internal void OpenTablePicker(FrameworkElement anchor, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs? press = null)
     {
         if (View is not { } view) return;
         var context = view.TableContext();
         if ((context.flags & 1) == 0) return;
+        if (tablePicker == null) {
+            tablePicker = new(InsertTable, RestoreEditorFocus);
+            tablePicker.Closed += () => { pickerSelection = null; PopupsClosed?.Invoke(); };
+        }
         pickerSelection = context.selection;
-        tablePicker.Open(null, (columns, rows) => {
+        tablePicker.Open(press, (columns, rows) => {
             if (View == view) Run(() => view.InsertTable(columns, rows, context.selection));
         }, anchor);
     }
@@ -435,7 +433,7 @@ internal sealed partial class FormattingToolbar : EditorToolbar
 
     internal bool DismissPopups()
     {
-        tablePicker.Close();
+        tablePicker?.Close();
         ((MenuFlyout)Paragraph.Flyout).Hide();
         ((MenuFlyout)BlockQuoteAlerts.Flyout).Hide();
         return tracking > 0;

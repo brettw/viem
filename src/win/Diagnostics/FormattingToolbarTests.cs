@@ -271,6 +271,16 @@ internal static class FormattingToolbarTests
         bool visible = true;
         return TestEditor.Group("Toolbar", preferences, source, [
             new("AppearanceAndIcons", editor => RunCase(editor, fixture => fixture.AppearanceAndIcons())),
+            new("TablePickerOnDemand", async editor => {
+                var toolbar = editor.Window.Toolbar;
+                Check(!toolbar.TablePickerCreatedForTesting, "The visible toolbar starts without a table picker");
+                try {
+                    new ButtonAutomationPeer(toolbar.InsertTable).Invoke();
+                    Check(await SelfTestRunner.Until(() => toolbar.HasOpenPopup),
+                        "The first table button invocation creates and opens its picker");
+                } finally { toolbar.DismissPopups(); }
+                await InputRoutingTests.Settle();
+            }),
             new("CurrentListStyle", editor => RunCase(editor, fixture => fixture.CurrentListStyle())),
             new("GroupSpacing", editor => RunCase(editor, fixture => fixture.GroupSpacing())),
             new("PreviewRoundTrip", editor => RunCase(editor, fixture => fixture.PreviewRoundTrip())),

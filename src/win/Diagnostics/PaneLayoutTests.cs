@@ -21,6 +21,22 @@ internal static class PaneLayoutTests
     {
         bool showStatus = true;
         return TestEditor.Group("PaneLayout", preferences, "", [
+            new("SinglePaneFit", async editor => {
+                var panel = editor.Window.PaneStack;
+                await InputRoutingTests.Settle();
+                panel.UpdateLayout();
+                int updates = panel.LayoutUpdatesForTesting;
+                panel.InvalidateMeasure();
+                panel.UpdateLayout();
+                Check(updates > 0 && panel.LayoutUpdatesForTesting == updates,
+                    "Repeating a single pane measurement reuses the current split geometry");
+                try {
+                    preferences.Set("appearance", "showStatusBar", false);
+                    panel.UpdateLayout();
+                    Check(editor.Pane.StatusBarHeight == 0 && panel.LayoutUpdatesForTesting > updates,
+                        "Changing status height refits a single pane even at the same window size");
+                } finally { preferences.Set("appearance", "showStatusBar", true); }
+            }),
             new("CountedHorizontalSplit", editor => RunCase(editor, fixture => fixture.CountedHorizontalSplit())),
             new("StatusHover", editor => RunCase(editor, fixture => fixture.StatusHover(), threeRows: true)),
             new("LineUnitsAndResize", editor => RunCase(editor, fixture => fixture.LineUnitsAndResize(), threeRows: true)),
