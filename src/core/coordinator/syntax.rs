@@ -423,20 +423,7 @@ impl<P: TextMeasurementProvider> Core<P> {
             .and_then(|map| self.document.layout_change_between(map.source_revision(), map.target_revision()))
             .map(|change| (change.old, change.new));
         self.syntax.code.service.rebase_input(input.clone(), map, hull);
-        let mut requests = Vec::new();
-        for view in self.views.values().filter(|view| self.shows_focused_presentation(view)) {
-            self.append_visible_code_ranges(&input, view, &mut requests);
-        }
-        self.syntax.code.service.set_visible_demands(&input, &requests);
-        // Drain completed coverage before enqueueing: requesting first could
-        // restart a finished regional query on every publication frame.
-        let completed = self.syntax.code.service.poll(input.identity());
-        // The worker has one pending slot. Keep the other regions as demands
-        // until this one publishes instead of repeatedly replacing that slot.
-        if let Some(range) = requests.iter().find(|range| !self.syntax.code.service.covers(&input, (*range).clone())) {
-            self.syntax.code.service.request(input.clone(), range.clone());
-        }
-        self.request_complete_code_syntax(&input, &requests);
+        let completed = self.poll_code_analysis(&input);
         let mut sheet = code_style::snapshot();
         let style_changed = sheet.revision != self.syntax.sheet.revision;
         let publication = (
@@ -459,6 +446,27 @@ impl<P: TextMeasurementProvider> Core<P> {
         self.syntax.code.published = Some(publication);
         self.syntax.unreported_analysis |= completed;
         true
+    }
+
+    fn poll_code_analysis(&mut self, input: &SyntaxInputSnapshot) -> bool {
+        // Disabling syntax still publishes the cleared runs to every Code
+        // view above. There is no visible or idle coverage to request.
+        if self.syntax.code.service.configuration.language.is_none() { return false; }
+        let mut requests = Vec::new();
+        for view in self.views.values().filter(|view| self.shows_focused_presentation(view)) {
+            self.append_visible_code_ranges(input, view, &mut requests);
+        }
+        self.syntax.code.service.set_visible_demands(input, &requests);
+        // Drain completed coverage before enqueueing: requesting first could
+        // restart a finished regional query on every publication frame.
+        let completed = self.syntax.code.service.poll(input.identity());
+        // The worker has one pending slot. Keep the other regions as demands
+        // until this one publishes instead of repeatedly replacing that slot.
+        if let Some(range) = requests.iter().find(|range| !self.syntax.code.service.covers(input, (*range).clone())) {
+            self.syntax.code.service.request(input.clone(), range.clone());
+        }
+        self.request_complete_code_syntax(input, &requests);
+        completed
     }
 
     /// A document within the pre-rendering threshold is highlighted completely
@@ -526,7 +534,9 @@ impl<P: TextMeasurementProvider> Core<P> {
     pub(super) fn request_view_syntax(&mut self, view: ViewId, deadline: std::time::Instant)
         -> Option<crate::document::syntax::service::SyntaxWait> {
         self.focus_view(view);
-        if !self.document.format().is_code() { return None; }
+        if !self.document.format().is_code() || self.syntax.code.service.configuration.language.is_none() {
+            return None;
+        }
         let input = self.syntax_input();
         let mut ranges = Vec::new();
         self.append_visible_code_ranges(&input, &self.views[&view], &mut ranges);

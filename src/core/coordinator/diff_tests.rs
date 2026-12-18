@@ -241,6 +241,7 @@ fn the_base_is_highlighted_in_the_live_buffers_language_however_it_was_chosen() 
     let (mut base, base_view) = named("def f():\n    return 1\n", "notes.txt");
     let (mut live, live_view) = named("def f():\n    return 2\n", "notes.txt");
     assert_eq!(language(&base), None);
+    assert_eq!(base.syntax_statistics().requests, 0, "no language was detected");
     live.set_code_language(LanguageSelection::Language("python".into()));
     let mut session = DiffSession::new(base.document(), live.document(), true);
     session.sync(&mut base, base_view, &mut live, live_view).unwrap();
@@ -604,6 +605,38 @@ fn settle_visible_syntax(core: &mut TestCore, receiver: &std::sync::mpsc::Receiv
         receiver.recv_timeout(std::time::Duration::from_secs(5)).expect("worker wakes the owner");
     }
     panic!("visible highlighting should settle without scrolling");
+}
+
+#[test]
+fn disabling_diff_syntax_clears_both_panes_without_requesting_empty_coverage() {
+    let _registry = crate::document::syntax::treesitter::package_registry_test_guard();
+    let (mut base, left) = core("let x = 1;\n");
+    let (mut live, right) = core("let x = 2;\n");
+    let mut session = DiffSession::new(base.document(), live.document(), true);
+    session.sync(&mut base, left, &mut live, right).unwrap();
+    for (core, view) in [(&mut base, left), (&mut live, right)] {
+        let receiver = start_diff_syntax_after_timeout(core, view);
+        settle_visible_syntax(core, &receiver);
+        assert_eq!(core.syntax_style_names(), ["Keyword"]);
+        assert_eq!(core.syntax_diagnostics(), "keywords");
+    }
+    let requests = [base.syntax_statistics().requests, live.syntax_statistics().requests];
+    live.set_code_language(LanguageSelection::None);
+    session.sync(&mut base, left, &mut live, right).unwrap();
+    for (core, before) in [(&mut base, requests[0]), (&mut live, requests[1])] {
+        core.service_background_work();
+        assert!(core.document().projection().style_spans().is_empty());
+        assert!(core.syntax_diagnostics().is_empty());
+        let idle = core.service_background_work_at(std::time::Instant::now() + std::time::Duration::from_secs(1));
+        assert!(!idle.changed && !idle.more_ready && idle.next_deadline.is_none());
+        assert_eq!(core.syntax_statistics().requests, before);
+    }
+    live.set_code_language(LanguageSelection::Language("typescript".into()));
+    session.sync(&mut base, left, &mut live, right).unwrap();
+    for (core, before) in [(&mut base, requests[0]), (&mut live, requests[1])] {
+        core.poll_syntax();
+        assert!(core.syntax_statistics().requests > before);
+    }
 }
 
 #[test]

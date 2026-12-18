@@ -466,8 +466,8 @@ pairs per control the median paired slowdowns were 14 ms and 15 ms.
 The file diff lost 26 ms through activation and issued no early syntax
 requests. Preview's file preparation changed by under 1 ms and always
 finished at least 309 ms before activation. The cause of the control
-differences remains uncertain. The extra post-draw geometry exports
-with syntax off remain a separate issue. Reports are under
+differences remains uncertain. See the [syntax-off follow-up](#follow-up-on-disabled-syntax)
+for the separate issue of post-draw geometry exports. Reports are under
 `target/windows-validation/diff-syntax-97dd5454/` until build cleanup.
 
 ### Follow-up on large Markdown Preview
@@ -510,6 +510,57 @@ geometry and visible color counts in every pair. Median peak working set
 changed from 214.4 to 213.7 MiB overall and from 268.1 to 271.7 MiB on
 the large mixed file. Local reports are under
 `target/windows-validation/markdown-5556ba0e/` until build cleanup.
+
+### Follow-up on disabled syntax
+
+A separate Release trace logged the accepted request range, coverage,
+diagnostics and changes to displayed styles. With syntax off, opening
+the 167,322-byte C++ file produced 22 publications. One covered the
+viewport and 21 came from idle requests in line-aligned chunks of
+about 8 KiB. A collapsed diff of the same file produced 48 publications
+across both panes. All 70 results reported missing coverage with no
+styles, diagnostics or visual changes. Each new range still counted as a
+publication and invalidated the presentation.
+
+The [Code coordinator](src/core/coordinator/syntax.rs) now skips visible
+and idle analysis when no language is selected. A language change still
+publishes the cleared styles to all Code views and retires the previous
+diagnostics. Real provider failures with a selected language retain their
+normal coverage and notification behavior.
+
+Five randomized pairs per case used the same x64 NativeAOT executable
+and compared the Release core from `15713970` with the updated DLL.
+Counts below are medians after the first editor draw or both installed
+diff draws. The probe recorded about one second after first draw for
+ordinary files and 1.8 seconds for diffs. Refresh time sums the measured
+pane refresh calls over that interval, including resizes and exports.
+
+| Syntax off | Fresh exports in 200 ms | Fresh exports in full trace after draw | Command-list rebuilds after draw | Refresh time after draw |
+|---|---:|---:|---:|---:|
+| Distant changes, collapsed | 25 → 0 | 46 → 0 | 3 → 0 | 96.9 → 0 ms |
+| Folder, 256 changes | 25 → 0 | 46 → 0 | 3 → 0 | 80.3 → 0 ms |
+| 249 changes, expanded | 24 → 0 | 44 → 0 | 3 → 0 | 74.5 → 0 ms |
+| Single C++ file | 0 → 0 | 11 → 0 | 1 → 0 | 27.6 → 0 ms |
+
+Across the 15 syntax-off diff pairs, median time through both draws
+was 770 ms before and 769 ms after. Eight pairs improved. The first
+200 ms lost a median 25 resizes and two command-list rebuilds. Across
+the full trace each updated diff exported geometry only once per pane.
+The ten highlighted diff pairs retained a median two later exports in
+both builds. Their median time through both draws was 773 and 775 ms.
+First-frame viewport geometry, color counts, hunks and collapse state
+matched across all 40 pairs, including the highlighted single-file and
+Markdown Preview controls.
+
+The syntax-off single file drew later in the first five pairs, by a
+median 38 ms. Twelve more warm pairs gave eight faster draws and a
+median 5 ms saving. Across all 17 warm pairs the median paired slowdown
+was 5 ms, with no clear first-draw benefit. A separate 12-pair test
+alternated launch order and copied each DLL to the same path before
+launch. Both builds then took over a second to draw, with a median
+paired slowdown of 37 ms. All 29 syntax-off single-file comparisons
+went from 12 fresh exports to one over the full trace. Reports are under
+`target/windows-validation/syntax-off-15713970/` until build cleanup.
 
 ### Original Windows measurements
 
@@ -778,17 +829,14 @@ with highlighting. The notification goes through `DocumentChanged` and
 `View.Refresh`. An unavailable layout can trigger a same-size resize
 and a fresh export. This is a separate source of work from XAML resizing.
 
-Check [complete highlighting](src/core/coordinator/syntax.rs) first.
-[The wait](src/core/document/syntax/service.rs) skips a missing language,
-but polling still requests coverage. After 250 ms, files up to 256 KiB
+The [follow-up](#follow-up-on-disabled-syntax) confirmed that
+[complete highlighting](src/core/coordinator/syntax.rs) was responsible.
+[The wait](src/core/document/syntax/service.rs) already skipped a missing
+language, but polling still requested coverage. After 250 ms, files up to 256 KiB
 qualify for line-aligned chunks of about 8 KiB each. The fixture spans
 about 21 chunks. Single-file syntax-off controls at 40,960, 167,322 and
 334,644 bytes produced four, twelve and one notifications respectively
-in the shorter trace. This is a hypothesis about the producer. Trace
-the requested ranges, completion reasons and visible deltas to confirm.
-Test treating None as covered after clearing old styles once. Avoid
-republishing unchanged geometry while preserving required notifications
-to every view, invalidation on language changes and background wakeups.
+in the shorter trace.
 
 The 256-file folder control (distant changes plus 255 changed text files,
 collapsed, syntax off) took 1,261 ms. Listing started at 670 ms and took

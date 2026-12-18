@@ -624,6 +624,8 @@ impl SyntaxService {
 
     pub fn set_language(&mut self, language: Option<String>) {
         if self.configuration.language != language {
+            // No future analysis will replace the previous language's diagnostics.
+            if language.is_none() { self.diagnostics.clear(); }
             self.configuration.language = language;
             self.invalidate_configuration();
         }

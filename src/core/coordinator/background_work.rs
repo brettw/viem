@@ -166,6 +166,23 @@ mod tests {
     }
 
     #[test]
+    fn disabled_code_syntax_needs_no_visible_requests_or_idle_deadline() {
+        let _registry = crate::document::syntax::treesitter::package_registry_test_guard();
+        let (mut core, _) = fixture(Format::Code, b"let answer = 42;");
+        core.set_code_language(crate::document::syntax::detection::LanguageSelection::None);
+        let view = core.add_view(MockTextMeasurementProvider::new(), 400., 120.);
+        let now = Instant::now();
+        let (_, wait) = core.prepare_view_syntax_wait(view, now + Duration::from_secs(1)).unwrap();
+        assert!(wait.is_none());
+        for at in [now, now + Duration::from_secs(1)] {
+            let status = core.service_background_work_at(at);
+            assert!(status.next_deadline.is_none());
+            assert!(!status.more_ready && !status.changed);
+        }
+        assert_eq!(core.syntax_statistics().requests, 0);
+    }
+
+    #[test]
     fn complete_highlighting_deadline_runs_once_then_parks() {
         let _registry = crate::document::syntax::treesitter::package_registry_test_guard();
         let (mut core, receiver) = fixture(Format::Code, b"let answer = 42;");
