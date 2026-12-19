@@ -378,12 +378,23 @@ Tables also retain the inset of their enclosing list or quotation:
 
 ## Table compatibility tests
 
-These cases probe how GitHub renders tables, as groundwork for complete table
-support. They are not all supported by Viem yet. Each case says what GFM and
-GitHub's stylesheet predict; anything GitHub does differently is a finding.
-Compare at several browser widths: GitHub sizes a table to its content up to
-the page width and then is expected to wrap cell text, scrolling the table
-horizontally only when its content cannot get narrow enough.
+Open the rendered repository file on GitHub. Some examples deliberately
+use malformed syntax. Compare the rendered page with the raw file.
+
+1. Try a wide page and a narrow page (about 800 and 320 px of **content**
+   width if possible). Record the browser, revision and actual content width.
+2. Note which cells wrap, where the first break falls and which element
+   scrolls. Resize slowly to find where wrapping gives way to overflow.
+3. For HTML examples inspect the rendered elements. Record missing or
+   rewritten tags and attributes separately from retained ones with no
+   visible effect. Compare computed styles and cell dimensions with the
+   control. A screenshot alone cannot distinguish those cases.
+
+Jump to [wrapping](#width-and-wrapping), [alignment](#alignment),
+[parsing](#structure-and-parsing), [escaping](#escaping-and-inline-content),
+[containers](#tables-in-containers), [spans](#html-tables),
+[HTML attributes](#html-attributes), [nested content](#mixed-and-nested-tables)
+or [HTML repairs](#html-parsing-and-recovery).
 
 ### Width and wrapping
 
@@ -393,20 +404,35 @@ A short table keeps its content width instead of filling the page:
 | --- | --- |
 | 1 | 2 |
 
-Long prose in one column should wrap once the table reaches the page width,
-while the short column keeps its natural width:
+Compare these two tables at the same width. Does the short column stay
+at its natural width? Do the first and last words on each line match
+between Markdown and HTML?
 
 | Term | Description |
 | --- | --- |
-| Wrapping | This description is deliberately long so that the table must decide how to share the available width. When a table's natural width exceeds its container, the browser's automatic table layout gives each column at least its narrowest unbreakable width and divides the remaining space in proportion to each column's natural width. Short columns should therefore stay on one line while this paragraph wraps onto several lines. |
-| Short | Fits on one line. |
+| Route | The first train leaves the station before sunrise. The second train takes the same route an hour later. Both stop at the village by the river before reaching the coast. |
+| Time | Morning |
 
-Two long prose columns share the width roughly in proportion to their natural
-lengths:
+<table>
+<thead><tr><th>Term</th><th>Description</th></tr></thead>
+<tbody>
+<tr><td>Route</td><td>The first train leaves the station before sunrise. The second train takes the same route an hour later. Both stop at the village by the river before reaching the coast.</td></tr>
+<tr><td>Time</td><td>Morning</td></tr>
+</tbody>
+</table>
 
-| Shorter prose | Longer prose |
+How much width does each column get? Both have the same longest word.
+The second contains twice as much text. Compare with the next table,
+where the first column has a wider minimum.
+
+| A | B |
 | --- | --- |
-| This column has a moderately long sentence that would need some wrapping on a narrow window but not much more. | This column has much more text. It keeps going well past the length of the first column so that, if widths are distributed in proportion to natural content width, it will receive noticeably more of the table than its neighbour. It continues with a few more clauses, just to make the difference obvious, and then it ends. |
+| The first train leaves the station before sunrise. The second train takes the same route an hour later. Both stop at the village by the river before reaching the coast. | The first train leaves the station before sunrise. The second train takes the same route an hour later. Both stop at the village by the river before reaching the coast. The first train leaves the station before sunrise. The second train takes the same route an hour later. Both stop at the village by the river before reaching the coast. |
+
+| A | B |
+| --- | --- |
+| The first train leaves the station before sunrise. The second train takes the same route an hour later. Both stop at the village by the river before reaching the coast. | The first train leaves the station before sunrise. The second train takes the same route an hour later. Both stop at the village by the river before reaching the coast. The first train leaves the station before sunrise. The second train takes the same route an hour later. Both stop at the village by the river before reaching the coast. |
+| ABCDEFGHIJKLMNOPQRST | x |
 
 Dash counts in the delimiter row never set column widths:
 
@@ -414,25 +440,80 @@ Dash counts in the delimiter row never set column widths:
 |-|--------------------------------------------------------------------------|
 | x | y |
 
-A long header over short body cells should wrap the header rather than the
-data:
+Does a long header wrap while short body cells stay on a single line?
 
 | A very long column header that describes the values below in far more words than it needs to | Count |
 | --- | ---: |
 | a | 1 |
 | b | 2 |
 
-Unbreakable content cannot wrap. GitHub's `word-wrap: break-word` does not
-reduce a cell's minimum width, so these rows should make the table scroll
-horizontally instead of breaking the text:
+#### Break opportunities
 
-| Kind | Value |
+Each sample gets its own table so a wide value cannot mask wrapping in
+another row. At narrow widths, look for breaks at punctuation, inside a
+word, between code words or only at the marked opportunities.
+
+**Bare URL**
+
+| A | B |
 | --- | --- |
-| Long URL | https://example.com/a/very/long/path/that/keeps/going/without/any/spaces/so/it/cannot/wrap/anywhere/in/the/cell/index.html?query=value&other=another-long-value |
-| Long word | Pneumonoultramicroscopicsilicovolcanoconiosis-Pneumonoultramicroscopicsilicovolcanoconiosis-Pneumonoultramicroscopicsilicovolcanoconiosis |
-| Unspaced code | `a_really_long_identifier_without_any_break_opportunity_at_all_which_should_force_horizontal_scrolling` |
-| Spaced code | `code spans use white-space: break-spaces, so a long code span containing ordinary spaces like this one can still wrap between its words` |
-| Angle autolink | <https://example.com/an/explicit/autolink/that/is/also/very/long/and/has/no/spaces/whatsoever/in/it> |
+| 1 | https://example.com/a/very/long/path/with/many/short/parts/and/a/file/near/the/end/index.html?query=value&other=another-long-value |
+
+**Angle autolink**
+
+| A | B |
+| --- | --- |
+| 1 | <https://example.com/a/very/long/path/with/many/short/parts/and/a/file/near/the/end/index.html?query=value&other=another-long-value> |
+
+**One word**
+
+| A | B |
+| --- | --- |
+| 1 | PneumonoultramicroscopicsilicovolcanoconiosisPneumonoultramicroscopicsilicovolcanoconiosisPneumonoultramicroscopicsilicovolcanoconiosis |
+
+**With hyphens**
+
+| A | B |
+| --- | --- |
+| 1 | Pneumonoultramicroscopicsilicovolcanoconiosis-Pneumonoultramicroscopicsilicovolcanoconiosis-Pneumonoultramicroscopicsilicovolcanoconiosis |
+
+**Unspaced code**
+
+| A | B |
+| --- | --- |
+| 1 | `a_really_long_identifier_without_any_break_opportunity_at_all_which_should_force_horizontal_scrolling` |
+
+**Spaced code**
+
+| A | B |
+| --- | --- |
+| 1 | `a really long identifier without any break opportunity at all which should force horizontal scrolling` |
+
+**Ordinary spaces**
+
+| A | B |
+| --- | --- |
+| 1 | spring summer autumn winter spring summer autumn winter |
+
+**Nonbreaking spaces**
+
+| A | B |
+| --- | --- |
+| 1 | spring&nbsp;summer&nbsp;autumn&nbsp;winter&nbsp;spring&nbsp;summer&nbsp;autumn&nbsp;winter |
+
+**Zero-width spaces**
+
+| A | B |
+| --- | --- |
+| 1 | spring&#8203;summer&#8203;autumn&#8203;winter&#8203;spring&#8203;summer&#8203;autumn&#8203;winter |
+
+**HTML break opportunities**
+
+| A | B |
+| --- | --- |
+| 1 | spring<wbr>summer<wbr>autumn<wbr>winter<wbr>spring<wbr>summer<wbr>autumn<wbr>winter |
+
+#### Many columns and different scripts
 
 Many short columns: do headers wrap before the table scrolls?
 
@@ -454,31 +535,77 @@ combining marks stay whole:
 | Hebrew | זהו משפט בעברית עם 123 מספרים ו־English באמצע. |
 | Emoji | 👩‍👩‍👧‍👦 family, 🇺🇸 flag, 👍🏽 skin tone, ❤️ heart |
 | Combining | e&#x301; versus é, Z̤͔ͧ̑̓ä͖̭̈̇lͮ̒ͫǧ̗͚̚o̙̔ͮ̇͐̇ |
-| Tabular figures | 1,111.11 |
-| Tabular figures | 9,999.99 |
+
+Do these runs of digits end at the same horizontal position? Compare
+`font-variant-numeric` on the table and the surrounding paragraph.
+
+1111111111 and 9999999999
+
+| Digits |
+| :--- |
+| 1111111111 |
+| 9999999999 |
+
+#### Hard breaks and images
 
 Explicit line breaks, including repeated, leading and trailing ones:
 
 | Case | Cell |
 | --- | --- |
+| No break | First Second |
 | One break | First<br>Second |
 | Self-closing | First<br/>Second<br />Third |
 | Two breaks | Paragraph-like<br><br>gap |
 | Leading | <br>After a leading break |
 | Trailing | Before a trailing break<br> |
+| Two trailing | Before two trailing breaks<br><br> |
+| Only break | <br> |
 | Backslash | A trailing backslash\ |
 | Two spaces | Two trailing spaces   |
 
-Images in cells: GitHub caps images at the cell width with `max-width: 100%`.
+Keep `Word style.png` beside this file. Compare the image width with
+the width of its cell and the table's scrollable width. Does the natural
+image shrink before the table starts scrolling? Do two images wrap apart?
 
 | Image | Notes |
 | --- | --- |
-| ![Word style](Word%20style.png) | Natural size, capped by the cell |
-| <img src="Word%20style.png" width="120" alt="Word style"> | HTML width 120 |
-| <img src="Word%20style.png" width="120" alt="Word style"> <img src="Word%20style.png" width="120" alt="Word style"> | Two images side by side |
+| ![Word style](Word%20style.png) | Natural size |
+
+| Image | Notes |
+| --- | --- |
+| <img src="Word%20style.png" width="120" alt="Word style"> | Width 120 |
+
+| Image | Notes |
+| --- | --- |
+| <img src="Word%20style.png" width="120" alt="Word style"> <img src="Word%20style.png" width="120" alt="Word style"> | Two images |
+
+| Image | Notes |
+| --- | --- |
 | text before ![Word style](Word%20style.png) text after | Inline with text |
 
 ### Alignment
+
+Compare the two Xs in each header and body. The first column has no
+alignment. The second explicitly aligns left. Compare the equivalent HTML
+cells and the vertical position of each X beside three lines.
+
+| X | X |
+| --- | :--- |
+| Wide sample text | Wide sample text |
+| X | X |
+
+<table>
+<thead><tr><th>X</th><th align="left">X</th></tr></thead>
+<tbody>
+<tr><td>Wide sample text</td><td align="left">Wide sample text</td></tr>
+<tr><td>X</td><td align="left">X</td></tr>
+</tbody>
+</table>
+
+<table>
+<tr><th>X</th><td>X</td><td>one<br>two<br>three</td></tr>
+<tr><td>Wide sample text</td><td>Wide sample text</td><td>X</td></tr>
+</table>
 
 Every alignment, with wrapped text to show how continuation lines align:
 
@@ -526,11 +653,19 @@ Trailing only | pipes |
 --- | --- |
 a | b |
 
-A single column needs a pipe to be a table:
+Compare a one-column table with a Setext heading and a delimiter with
+only a trailing pipe. Which lines become headings?
 
 | Only |
 | --- |
 | one column |
+
+Setext control
+---
+
+| Only |
+--- |
+| trailing delimiter pipe |
 
 Rows with too few cells are padded; extra cells are dropped:
 
@@ -625,11 +760,12 @@ Empty header cells and an entirely empty header row:
 | --- | --- |
 | no | headers |
 
-Whitespace: cells are trimmed; nonbreaking spaces and tabs are content.
+Compare tabs at cell edges with nonbreaking spaces and a tab between words.
 
 |	Tab	|	Separated	|
 |	---	|	---	|
 |	a	|	b	|
+| a	b | a b |
 | &nbsp;&nbsp;&nbsp;indented with nbsp | trailing nbsp&nbsp;&nbsp;&nbsp; |
 
 ### Escaping and inline content
@@ -644,6 +780,8 @@ code, links and HTML:
 | Unescaped in code | `a | b` |
 | Double backslash | a \\| b |
 | Triple backslash | a \\\| b |
+| Two in code | `a \\| b` |
+| Three in code | `a \\\| b` |
 | Entity | a &#124; b and a &vert; b |
 | In emphasis | **a \| b** |
 | In link text | [a \| b](https://example.com) |
@@ -651,6 +789,29 @@ code, links and HTML:
 | In HTML attribute | <span title="a \| b">hover me</span> |
 | In math | $a \| b$ |
 | Other escapes | \*not emphasis\*, \<not html\>, \`not code\` |
+
+Check the last column for the word END. Does a backslash protect the
+adjacent separator? Compare a space and a numeric entity before the pipe.
+
+| Case | Value | Last |
+| --- | --- | --- |
+| Adjacent | end\| END |
+| Space | end\ | END |
+| Entity | end&#92;| END |
+
+Does a link definition immediately following a row end the table and
+resolve the reference, or become another row? Compare the blank line.
+
+| Ref | Value |
+| --- | --- |
+| A | [first][table-tight] |
+[table-tight]: https://example.com/first
+
+| Ref | Value |
+| --- | --- |
+| B | [second][table-loose] |
+
+[table-loose]: https://example.com/second
 
 Inline formatting and GitHub extensions inside cells:
 
@@ -712,6 +873,12 @@ Lazy continuation: these table lines after the first omit the quote marker.
 | --- | --- |
 | a | b |
 
+Here only the body omits the quote marker. Where does the quote end?
+
+> | Lazy | Body |
+> | --- | --- |
+| outside | or inside |
+
 > [!TIP]
 > A table in an alert:
 >
@@ -730,11 +897,8 @@ Lazy continuation: these table lines after the first omit the quote marker.
 
 ### HTML tables
 
-GitHub keeps `table`, `caption`, `thead`, `tbody`, `tfoot`, `tr`, `th` and `td`,
-and the attributes `align`, `valign`, `width`, `height`, `nowrap`, `colspan`,
-`rowspan`, `scope`, `headers`, `border`, `frame`, `rules`, `span`, `dir`,
-`lang` and `title`. It removes `style`, `class`, `bgcolor`, `cellpadding`,
-`cellspacing`, `col` and `colgroup`.
+Compare the source and the rendered tree for each group. Inspect the
+caption position, header alignment, row order and alternating backgrounds.
 
 A complete table with caption, head, body and foot. Do header cells center?
 
@@ -753,7 +917,15 @@ A complete table with caption, head, body and foot. Do header cells center?
 </tfoot>
 </table>
 
-Column and row spans:
+Does the caption make this small table wider? Compare its position and
+line breaks with the short caption above.
+
+<table>
+<caption>A much longer caption describing the results for the first three quarters of the year</caption>
+<tr><td>Q1</td><td>Q2</td><td>Q3</td></tr>
+</table>
+
+#### Column and row spans
 
 <table>
 <tr><th rowspan="2">Region</th><th colspan="2">2025</th><th colspan="2">2026</th></tr>
@@ -763,8 +935,69 @@ Column and row spans:
 <tr><td>South</td><td colspan="4" align="center">One cell across all four periods</td></tr>
 </table>
 
-Awkward spans: overlap, spans past the edge, `rowspan="0"` (to the end of its
-section) and `colspan="0"` (treated as 1):
+Does the wide cell force both columns to grow? Compare how the extra
+height of the left cell is divided between the two rows on the right.
+
+<table>
+<tr><td>A</td><td>B</td></tr>
+<tr><td colspan="2">The first train leaves the station before sunrise. The second train takes the same route an hour later. Both stop at the village by the river before reaching the coast.</td></tr>
+<tr><td rowspan="2">one<br>two<br>three<br>four<br>five<br>six</td><td>top</td></tr>
+<tr><td>bottom</td></tr>
+</table>
+
+All cells span multiple columns. Check that the middle boundary between
+the two halves stays visible and the outside edges line up.
+
+<table>
+<tr><td colspan="4">One long heading across all four columns</td></tr>
+<tr><td colspan="2">Left</td><td colspan="2">Right</td></tr>
+</table>
+
+#### Row groups and invalid spans
+
+The first body has three rows. Does the zero span stop before B1?
+Does shading restart at B1? The footer comes first in the source.
+
+<table>
+<tfoot><tr><td>Foot</td><td>F1</td></tr></tfoot>
+<tbody>
+<tr><th rowspan="0">A</th><td>A1</td></tr>
+<tr><td>A2</td></tr>
+<tr><td>A3</td></tr>
+</tbody>
+<tbody>
+<tr><th>B</th><td>B1</td></tr>
+<tr><th>B</th><td>B2</td></tr>
+</tbody>
+</table>
+
+Here the first span exceeds its group. Does B appear in the first column?
+Compare zero, negative and nonnumeric column spans against two ordinary cells.
+
+<table>
+<tbody><tr><td rowspan="5">A</td><td>A1</td></tr></tbody>
+<tbody>
+<tr><td>B</td><td>B1</td></tr>
+<tr><td colspan="0">zero</td><td>B2</td></tr>
+<tr><td colspan="-2">negative</td><td>B3</td></tr>
+<tr><td colspan="bad">invalid</td><td>B4</td></tr>
+</tbody>
+</table>
+
+With repeated heads and feet, which groups move, disappear or stay in
+source order? The labels give their original positions.
+
+<table>
+<thead><tr><th>1. Head A</th></tr></thead>
+<tfoot><tr><td>2. Foot A</td></tr></tfoot>
+<tbody><tr><td>3. Body A</td></tr></tbody>
+<thead><tr><th>4. Head B</th></tr></thead>
+<tbody><tr><td>5. Body B</td></tr></tbody>
+<tfoot><tr><td>6. Foot B</td></tr></tfoot>
+</table>
+
+Combined spans and a separate overlap. In the second table, check whether
+both 2 and 4 remain visible and which borders cross.
 
 <table>
 <tr><td rowspan="3">A rowspan 3</td><td>B</td><td>C</td></tr>
@@ -779,71 +1012,339 @@ section) and `colspan="0"` (treated as 1):
 <tr><td colspan="3">4 spans right into 2's cell</td></tr>
 </table>
 
-Rows with different numbers of cells:
+Compare the hole after “a” with an explicit empty cell in the next row.
+Does the longer row add a fourth column?
 
 <table>
 <tr><th>One</th><th>Two</th><th>Three</th></tr>
 <tr><td>a</td></tr>
+<tr><td>a</td><td></td><td></td><td></td></tr>
 <tr><td>a</td><td>b</td><td>c</td><td>d extra column</td></tr>
 </table>
 
-Row headers in the body, `scope`, and `headers`:
+Do the `headers` references still match the rendered IDs? Compare Run
+with the deliberately missing reference on Read. Inspect `scope`,
+`abbr`, `lang`, `title` and `summary` as well.
 
-<table>
-<thead><tr><td></td><th scope="col">Mon</th><th scope="col">Tue</th></tr></thead>
+<table summary="Weekly plan">
+<thead><tr><td></td><th id="day-mon" scope="col" abbr="M">Monday</th><th scope="col">Tuesday</th></tr></thead>
 <tbody>
-<tr><th scope="row">Morning</th><td headers="m">Run</td><td>Rest</td></tr>
-<tr><th scope="row">Evening</th><td>Read</td><td>Write</td></tr>
+<tr><th id="time-am" scope="row">Morning</th><td headers="day-mon time-am" lang="en" title="Outside">Run</td><td>Rest</td></tr>
+<tr><th scope="row">Evening</th><td headers="missing-day">Read</td><td>Write</td></tr>
 </tbody>
 </table>
 
-Presentational attributes: `align` and `valign` on rows and cells, `width` in
-pixels and percent, `height` and `nowrap`:
+### HTML attributes
+
+#### Horizontal and vertical alignment
+
+The body sets right and top alignment. The second row overrides both.
+Compare the first two cells in each row to see which level wins.
 
 <table>
-<tr valign="top"><td width="80">width 80, valign top from the row</td><td width="50%" height="80">width 50%, height 80</td><td valign="bottom">valign bottom</td><td valign="middle">valign middle</td></tr>
-<tr align="right"><td>row align right</td><td align="left">cell align left overrides</td><td align="center">center</td><td align="justify">justify alignment on a cell with enough text to wrap onto more than one line in a narrow column</td></tr>
-<tr><td nowrap>nowrap keeps this long cell on a single line even when the table is wider than the page</td><td colspan="3">Ordinary cell text that may wrap normally.</td></tr>
+<tbody align="right" valign="top">
+<tr><td>Group</td><td align="left" valign="bottom">Cell</td><td>one<br>two<br>three</td></tr>
+<tr align="center" valign="middle"><td>Row</td><td align="left" valign="bottom">Cell</td><td>one<br>two<br>three</td></tr>
+<tr><td>Wide sample text</td><td>Wide sample text</td><td>X</td></tr>
+</tbody>
 </table>
 
-Table-level attributes that GitHub's stylesheet may override: `width="100%"`,
-`align`, `border`, `frame`, `rules`, `dir`, and removed `style`, `bgcolor`,
-`cellpadding` and `class`:
+Compare each position with the default. Do the first baselines of the
+two differently sized samples line up? Check whether justification
+changes spacing on wrapped lines.
 
-<table width="100%">
-<tr><td>width="100%": does the table fill the page?</td><td>b</td></tr>
+<table>
+<tr><td>Default</td><td valign="top">Top</td><td valign="middle">Middle</td><td valign="bottom">Bottom</td><td>one<br>two<br>three<br>four</td></tr>
+<tr><td valign="baseline">Base</td><td valign="baseline"><h3>Large</h3></td><td>Default</td><td>X</td><td>one<br>two<br>three<br>four</td></tr>
 </table>
 
-<table align="center">
-<tr><td>align="center" on the table</td><td>b</td></tr>
+<table>
+<tr><td align="left">The first train leaves the station before sunrise. The second train takes the same route an hour later. Both stop at the village by the river before reaching the coast.</td><td align="justify">The first train leaves the station before sunrise. The second train takes the same route an hour later. Both stop at the village by the river before reaching the coast.</td></tr>
 </table>
 
-<table align="right">
-<tr><td>align="right" on the table</td><td>b</td></tr>
-</table>
+#### Direction
 
-<table border="0" frame="void" rules="none" cellpadding="20" cellspacing="10">
-<tr><td>border 0, frame void, rules none, cellpadding 20</td><td>b</td></tr>
+Compare the position of First and the placement of the digits with and
+without `dir="rtl"` on the table. The third table overrides direction
+inside individual cells.
+
+<table>
+<tr><th>First</th><th>Second</th></tr>
+<tr><td>أولاً 123</td><td>English 123</td></tr>
 </table>
 
 <table dir="rtl">
-<tr><th>أولاً</th><th>ثانياً</th></tr>
-<tr><td>dir="rtl" reverses the column order</td><td>b</td></tr>
+<tr><th>First</th><th>Second</th></tr>
+<tr><td>أولاً 123</td><td>English 123</td></tr>
 </table>
 
-<table style="width: 100%; border: 3px solid red" class="wide" bgcolor="yellow">
-<tr><td style="color: red" bgcolor="yellow">style, class and bgcolor are removed</td><td>b</td></tr>
+<table dir="rtl">
+<tr><th>First</th><th>Second</th></tr>
+<tr><td dir="ltr">أولاً 123</td><td dir="auto">English 123</td></tr>
 </table>
 
-Column groups are removed, so their widths and spans have no effect:
+#### Cell width and height
+
+Compare the same four cells with one change at a time. Measure the
+column widths and row heights at both page sizes.
+
+**Control**
 
 <table>
-<colgroup><col width="300"><col span="2" width="40"></colgroup>
-<tr><td>col width 300</td><td>col 40</td><td>col 40</td></tr>
+<tr><td>A</td><td>B</td></tr>
+<tr><td>1</td><td>2</td></tr>
 </table>
 
-Markdown on the same line as HTML stays literal; Markdown separated by blank
-lines inside a cell is parsed, including block content and a nested pipe table:
+**First cell 240 px wide**
+
+<table>
+<tr><td width="240">A</td><td>B</td></tr>
+<tr><td>1</td><td>2</td></tr>
+</table>
+
+**First cell 75% wide**
+
+<table>
+<tr><td width="75%">A</td><td>B</td></tr>
+<tr><td>1</td><td>2</td></tr>
+</table>
+
+**Conflicting widths of 120 and 240 px in the same column**
+
+<table>
+<tr><td width="120">A</td><td>B</td></tr>
+<tr><td width="240">1</td><td>2</td></tr>
+</table>
+
+**Two 75% columns**
+
+<table>
+<tr><td width="75%">A</td><td width="75%">B</td></tr>
+<tr><td>1</td><td>2</td></tr>
+</table>
+
+**Zero and invalid widths**
+
+<table>
+<tr><td width="0">A</td><td width="bad">B</td></tr>
+<tr><td>1</td><td>2</td></tr>
+</table>
+
+Do width hints change wrapping? Compare two equal columns against a
+fixed first column and then a percentage first column. Look at the line
+breaks as well as the total table width.
+
+<table>
+<tr><td>spring summer autumn winter spring summer autumn winter</td><td>spring summer autumn winter spring summer autumn winter</td></tr>
+</table>
+
+<table>
+<tr><td width="120">spring summer autumn winter spring summer autumn winter</td><td>spring summer autumn winter spring summer autumn winter</td></tr>
+</table>
+
+<table>
+<tr><td width="25%">spring summer autumn winter spring summer autumn winter</td><td>spring summer autumn winter spring summer autumn winter</td></tr>
+</table>
+
+**First cell 80 px tall**
+
+<table>
+<tr><td height="80">A</td><td>B</td></tr>
+<tr><td>1</td><td>2</td></tr>
+</table>
+
+**First row 80 px tall**
+
+<table>
+<tr height="80"><td>A</td><td>B</td></tr>
+<tr><td>1</td><td>2</td></tr>
+</table>
+
+#### No wrapping
+
+Compare ordinary wrapping, bare `nowrap` and `nowrap="false"` in that
+order. Does the explicit break before “Next line” survive in all three?
+
+<table>
+<tr><td>The first train leaves the station before sunrise. The second train takes the same route an hour later. Both stop at the village by the river before reaching the coast.<br>Next line</td><td>X</td></tr>
+</table>
+
+<table>
+<tr><td nowrap>The first train leaves the station before sunrise. The second train takes the same route an hour later. Both stop at the village by the river before reaching the coast.<br>Next line</td><td>X</td></tr>
+</table>
+
+<table>
+<tr><td nowrap="false">The first train leaves the station before sunrise. The second train takes the same route an hour later. Both stop at the village by the river before reaching the coast.<br>Next line</td><td>X</td></tr>
+</table>
+
+#### Table width and placement
+
+Compare the two-row control with a fixed width, a percentage width and
+each alignment. Check whether adjacent text flows beside the table.
+
+**Control**
+
+<table>
+<tr><td>A</td><td>B</td><td>C</td></tr>
+<tr><td>1</td><td>2</td><td>3</td></tr>
+</table>
+
+**Width 480**
+
+<table width="480">
+<tr><td>A</td><td>B</td><td>C</td></tr>
+<tr><td>1</td><td>2</td><td>3</td></tr>
+</table>
+
+**Width 100%**
+
+<table width="100%">
+<tr><td>A</td><td>B</td><td>C</td></tr>
+<tr><td>1</td><td>2</td><td>3</td></tr>
+</table>
+
+**Center**
+
+<table align="center">
+<tr><td>A</td><td>B</td><td>C</td></tr>
+<tr><td>1</td><td>2</td><td>3</td></tr>
+</table>
+
+**Left**
+
+<table align="left">
+<tr><td>A</td><td>B</td><td>C</td></tr>
+<tr><td>1</td><td>2</td><td>3</td></tr>
+</table>
+
+Text following the left-aligned table.
+
+**Right**
+
+<table align="right">
+<tr><td>A</td><td>B</td><td>C</td></tr>
+<tr><td>1</td><td>2</td><td>3</td></tr>
+</table>
+
+Text following the right-aligned table.
+
+#### Borders, spacing and colors
+
+Each table changes one attribute from the control. Inspect the outer
+edge separately from the grid lines between cells.
+
+**Control**
+
+<table>
+<tr><td>A</td><td>B</td><td>C</td></tr>
+<tr><td>1</td><td>2</td><td>3</td></tr>
+</table>
+
+**Border**
+
+<table border="8">
+<tr><td>A</td><td>B</td><td>C</td></tr>
+<tr><td>1</td><td>2</td><td>3</td></tr>
+</table>
+
+**Frame**
+
+<table frame="void">
+<tr><td>A</td><td>B</td><td>C</td></tr>
+<tr><td>1</td><td>2</td><td>3</td></tr>
+</table>
+
+**Rules**
+
+<table rules="none">
+<tr><td>A</td><td>B</td><td>C</td></tr>
+<tr><td>1</td><td>2</td><td>3</td></tr>
+</table>
+
+**Cell padding**
+
+<table cellpadding="30">
+<tr><td>A</td><td>B</td><td>C</td></tr>
+<tr><td>1</td><td>2</td><td>3</td></tr>
+</table>
+
+**Cell spacing**
+
+<table cellspacing="20">
+<tr><td>A</td><td>B</td><td>C</td></tr>
+<tr><td>1</td><td>2</td><td>3</td></tr>
+</table>
+
+**Background**
+
+<table bgcolor="yellow">
+<tr><td>A</td><td>B</td><td>C</td></tr>
+<tr><td>1</td><td>2</td><td>3</td></tr>
+</table>
+
+**Inline style**
+
+<table style="width: 100%; border: 6px solid red">
+<tr><td>A</td><td>B</td><td>C</td></tr>
+<tr><td>1</td><td>2</td><td>3</td></tr>
+</table>
+
+**Class**
+
+<table class="wide">
+<tr><td>A</td><td>B</td><td>C</td></tr>
+<tr><td>1</td><td>2</td><td>3</td></tr>
+</table>
+
+**Cell background, style and class**
+
+<table>
+<tr><td bgcolor="yellow">A</td><td style="color: red">B</td><td class="wide">C</td></tr>
+<tr><td>1</td><td>2</td><td>3</td></tr>
+</table>
+
+**Columns**
+
+Compare the control with a bare `col` and a `colgroup`. Check which
+elements and widths survive and whether B and C share the span.
+
+<table>
+<tr><td>A</td><td>B</td><td>C</td></tr>
+<tr><td>1</td><td>2</td><td>3</td></tr>
+</table>
+
+<table>
+<col width="300">
+<tr><td>A</td><td>B</td><td>C</td></tr>
+<tr><td>1</td><td>2</td><td>3</td></tr>
+</table>
+
+<table>
+<colgroup><col width="300"><col span="2" width="80"></colgroup>
+<tr><td>A</td><td>B</td><td>C</td></tr>
+<tr><td>1</td><td>2</td><td>3</td></tr>
+</table>
+
+### Mixed and nested tables
+
+Compare the same text on the opening line, on the next line and after
+a blank line. Where does emphasis first appear?
+
+<table>
+<tr><td>**same text**</td></tr>
+<tr><td>
+**same text**
+</td></tr>
+<tr><td>
+
+**same text**
+
+</td></tr>
+</table>
+
+In the second cell below, check whether the paragraph, list, quote, code
+block and pipe table stay inside the same outer cell. Does the final row
+remain part of the outer table?
 
 <table>
 <tr>
@@ -855,6 +1356,8 @@ lines inside a cell is parsed, including block content and a nested pipe table:
 - A list
 - inside a cell
 
+> A Markdown quote with *emphasis*.
+
 ```rust
 fn in_a_cell() {}
 ```
@@ -865,7 +1368,16 @@ fn in_a_cell() {}
 
 </td>
 </tr>
+<tr><td>Last row</td><td>Still outside the inner table</td></tr>
 </table>
+
+Can a single line of raw HTML create a nested table inside a pipe cell?
+Check that END and the next row stay in the outer grid.
+
+| A | B | C |
+| --- | --- | --- |
+| Before | <table><tr><td>Inner A</td><td>Inner B</td></tr></table> | END |
+| After | Plain | END |
 
 A nested HTML table, and block HTML inside cells:
 
@@ -879,16 +1391,43 @@ and line breaks</pre></td><td><blockquote>An HTML quote in a cell</blockquote></
 <tr><td><details><summary>Details</summary>Hidden content</details></td><td><h3>Heading in a cell</h3></td></tr>
 </table>
 
-Wrapping in HTML tables should match pipe tables:
+#### Nested widths and preformatted text
+
+Compare plain prose with the same prose in an inner table. Repeat with
+one long word. At narrow widths, does the inner table scroll, does the
+outer table scroll, or do both scroll?
 
 <table>
-<tr><th>Term</th><th>Description</th></tr>
-<tr><td>Wrapping</td><td>This HTML cell is deliberately long so that the table must decide how to share the available width with the narrow column. When the table's natural width exceeds its container, the browser's automatic table layout should wrap this text over several lines while the short column stays on one line, exactly as it does in the equivalent pipe table above.</td></tr>
-<tr><td>Unbreakable</td><td><code>an_html_code_element_without_any_break_opportunity_at_all_which_should_force_horizontal_scrolling</code></td></tr>
+<tr><td>Outer</td><td>The first train leaves the station before sunrise. The second train takes the same route an hour later. Both stop at the village by the river before reaching the coast.</td></tr>
 </table>
 
-HTML parsing repairs: implied `tbody`, omitted end tags, uppercase tags and
-unquoted attributes, and stray text moved before the table:
+<table>
+<tr><td>Outer</td><td><table><tr><td>The first train leaves the station before sunrise. The second train takes the same route an hour later. Both stop at the village by the river before reaching the coast.</td></tr></table></td></tr>
+</table>
+
+<table>
+<tr><td>Outer</td><td>ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZ</td></tr>
+</table>
+
+<table>
+<tr><td>Outer</td><td><table><tr><td>ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZ</td></tr></table></td></tr>
+</table>
+
+Compare inline code with preformatted code containing the same spaces.
+Check for wrapping and a scrollbar inside the code block itself.
+
+<table>
+<tr><td>Outer</td><td><code>The first train leaves the station before sunrise. The second train takes the same route an hour later. Both stop at the village by the river before reaching the coast.</code></td></tr>
+</table>
+
+<table>
+<tr><td>Outer</td><td><pre><code>The first train leaves the station before sunrise. The second train takes the same route an hour later. Both stop at the village by the river before reaching the coast.</code></pre></td></tr>
+</table>
+
+### HTML parsing and recovery
+
+Inspect the implied body, omitted closing tags, uppercase names and
+unquoted alignment. Where does the stray text in the second table go?
 
 <TABLE>
 <TR><TH>Omitted<TH>end tags
@@ -901,8 +1440,7 @@ stray text inside the table element
 <tr><td>a</td><td>b</td></tr>
 </table>
 
-A blank line inside an HTML table splits the HTML block; the rows that follow
-still form part of the same table:
+Do the rows on either side of a blank line still share the same grid?
 
 <table>
 <tr><td>Before the blank line</td></tr>
@@ -910,13 +1448,51 @@ still form part of the same table:
 <tr><td>After the blank line</td></tr>
 </table>
 
-After a blank line, an indented row becomes a code block, which breaks the
-table:
+Compare two and four spaces after a blank line. Check whether the row
+appears as code, where the code lands and whether the final row survives.
+
+<table>
+  <tr><td>Indented two spaces</td></tr>
+
+  <tr><td>Indented two spaces after a blank line</td></tr>
+<tr><td>Final row</td></tr>
+</table>
 
 <table>
   <tr><td>Indented two spaces</td></tr>
 
     <tr><td>Indented four spaces after a blank line</td></tr>
+<tr><td>Final row</td></tr>
+</table>
+
+Does Markdown resume immediately after a closing table tag, or only
+after a blank line? Compare the two lines below the adjacent tables.
+
+<table><tr><td>First table</td></tr></table>
+<table><tr><td>Second table</td></tr></table>
+**Immediately after the closing tag**
+
+**After the blank line**
+
+Check the implied row in the first table and the missing closing table
+tag before the second one. Does the following paragraph stay outside?
+
+<table><td>First</td><td>Implicit row</td></tr>
+<table><tr><td>Second</td><td>Explicit row</td></tr></table>
+
+This paragraph follows both tables.
+
+The closing tags in the attribute, comment, entity and code sample
+should leave the actual table intact. Check for the final row.
+
+<table>
+<tr><td title="</table>">Attribute</td><td><!-- </table> -->Comment</td></tr>
+<tr><td>&lt;/table&gt;</td><td>
+
+`</table>`
+
+</td></tr>
+<tr><td>Final</td><td>Row</td></tr>
 </table>
 
 An HTML table in a list item and in a quote:
@@ -935,8 +1511,17 @@ Empty and degenerate tables:
 
 <table><tr></tr><tr><td></td></tr></table>
 
-Body striping counts rows in each section. In a table without `thead`, the
-header row is row one and the stripes shift:
+Compare this table with and without a separate head. Does the first
+shaded row change when the header belongs to the body?
+
+<table>
+<thead><tr><th>Header</th><th>Row 1</th></tr></thead>
+<tbody>
+<tr><td>Row 2</td><td>striped?</td></tr>
+<tr><td>Row 3</td><td></td></tr>
+<tr><td>Row 4</td><td>striped?</td></tr>
+</tbody>
+</table>
 
 <table>
 <tr><th>Header</th><th>Row 1</th></tr>
