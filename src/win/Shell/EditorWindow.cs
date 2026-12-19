@@ -260,7 +260,7 @@ internal sealed partial class EditorWindow : Window
         if (App.Instance.Windows.SelectMany(w => w.Panes).Any(p => p.Document == doc)) return;
         savedSources.Remove(doc); App.Instance.BlockingEdits.Released(doc); doc.Dispose();
     }
-    internal EditorPane AddPane(CoreDocument doc, int? position = null, int? splitIndex = null, bool vertical = false, EditorPane? replacing = null, bool splitBefore = false, bool focusNewPane = true, uint? display = null, bool? initialNumber = null)
+    internal EditorPane AddPane(CoreDocument doc, int? position = null, int? splitIndex = null, bool vertical = false, EditorPane? replacing = null, bool splitBefore = false, bool focusNewPane = true, uint? display = null, bool? initialNumber = null, bool openingDeletion = false)
     {
         using var startup = Diagnostics.StartupPerformance.Measure("pane.construct");
         // Pane indexes below refer to committed views only.
@@ -272,6 +272,12 @@ internal sealed partial class EditorWindow : Window
         var controls = launchControls;
         launchControls = null;
         var pane = new EditorPane(this, doc, preferences, controls) { InitialDisplay = display, InitialNumber = initialNumber };
+        // A slow Git base may reveal the first live pane as soon as it attaches.
+        if (openingDeletion && !doc.IsDirty) {
+            doc.ProtectDeletedSide(true);
+            diffLive = pane;
+            deletedSide = true;
+        }
         pane.Focused += SetActive;
         pane.RememberedArgument = ActivePane?.RememberedArgument ?? ulong.MaxValue;
         // A split keeps its source pane's alternate file, as Vim's windows do.
@@ -415,7 +421,7 @@ internal sealed partial class EditorWindow : Window
     internal async Task OpenPath(string path, bool split = false, bool force = false, ulong? splitLines = null,
         bool vertical = false, EditorPane? targetPane = null, bool newWindow = false, string? linkFragment = null, bool reuseOpenDocument = false, bool splitBefore = true,
         bool compareHere = false, long? diffGenerationAtOpen = null, CancellationToken cancellation = default, DiffFileSet? selectedDiff = null,
-        LaunchPreparation? launch = null)
+        LaunchPreparation? launch = null, bool openingDeletion = false)
     {
         using var startup = Diagnostics.StartupPerformance.Measure("document.open");
         var old = targetPane ?? ActivePane;
@@ -614,7 +620,8 @@ internal sealed partial class EditorWindow : Window
         {
             int index = old == null ? Panes.Count : Panes.IndexOf(old) + (split ? 1 : 0);
             ulong argument = old?.RememberedArgument ?? ulong.MaxValue;
-            var opened = split && splitSource != null ? SplitPane(splitSource, doc, splitLines, vertical, before: splitBefore) : AddPane(doc, Math.Min(index, Panes.Count), replacing: old, display: recoveredDisplay);
+            var opened = split && splitSource != null ? SplitPane(splitSource, doc, splitLines, vertical, before: splitBefore) : AddPane(doc, Math.Min(index, Panes.Count),
+                replacing: old, display: recoveredDisplay, openingDeletion: openingDeletion && !existsOnDisk);
             opened.RememberedArgument = argument;
         }
         preferences.Remember(path);

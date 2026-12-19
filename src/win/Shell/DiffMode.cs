@@ -79,6 +79,7 @@ internal sealed partial class EditorWindow
     private DispatcherQueueTimer? diffRevealTimer;
     internal bool HoldingDiffContent => diffRevealTimer != null;
 #if DEBUG
+    private Action<EditorPane>? BeforeFolderBaseForTesting;
     private Action<EditorPane, EditorPane>? BeforeDiffSyncForTesting;
 #endif
 
@@ -215,6 +216,20 @@ internal sealed partial class EditorWindow
         singleFileDiff = false;
         diffBase = new(VIEM_DIFF_BASE_LAST_SAVED);
         ClearDiffCache();
+        if (!closed) {
+            // The live pane may already be visible and edited when the first
+            // base fails. Keep it open as an ordinary editor.
+            IsDiffWindow = false;
+            foreach (var pane in Panes.ToArray()) {
+                if (pane.View is not { } view) continue;
+                pane.Run(() => {
+                    if (view.Display != VIEM_VIEW_DISPLAY_DIFF) return;
+                    view.SetDisplay(preferences.InitialDisplay(pane.Document));
+                    if (view.State.format == VIEM_FORMAT_CODE)
+                        view.Number(preferences.Get("code", "lineNumbers", false));
+                });
+            }
+        }
         menusDirty = true;
         SynchronizeFormattingToolbar();
     }
@@ -234,12 +249,12 @@ internal sealed partial class EditorWindow
                 left.Document.Dispose();
             }
             DetachDiffSplitter();
-            if (live?.View is { } view) {
+            if (deletedSide) live!.Document.ProtectDeletedSide(false);
+            deletedSide = false;
+            if (live?.View != null) {
                 live.ClearDiffMarks();
-                if (deletedSide) live.Document.ProtectDeletedSide(false);
                 live.Refresh();
             }
-            deletedSide = false;
         }
     }
 
@@ -395,22 +410,18 @@ internal sealed partial class EditorWindow
     }
 
     private async Task<PreparedDiff> PrepareDiff(string? path, DiffFileSet selection, Func<byte[]?>? savedSource, CancellationToken token,
-        LaunchPreparation.Git? launch = null)
+        LaunchPreparation? launch = null)
     {
         var (basis, files, git, directory) = selection;
         var entry = files.FirstOrDefault(f => SamePath(f.Path, path));
         string basePath = basis.Kind == VIEM_DIFF_BASE_FILE ? basis.Argument : entry?.BasePath ?? path ?? "";
-        CoreDocument document;
-        if (launch?.Base is { } ready && basis.Kind == VIEM_DIFF_BASE_UNSTAGED && launch.BasePath == basePath) {
-            CacheDiffBytes((basis, basePath), ready.Bytes);
-            document = ready.Take();
-        } else {
-            byte[] bytes;
-            if (basis.Kind == VIEM_DIFF_BASE_LAST_SAVED && savedSource?.Invoke() is { } saved) bytes = saved;
-            else if (basePath.Length == 0) bytes = [];
-            else bytes = await LoadDiffBytes(basis, basePath, token);
-            document = await Task.Run(() => new CoreDocument(bytes, path, VIEM_FORMAT_CODE), token);
-        }
+        byte[] bytes;
+        if (basis.Kind == VIEM_DIFF_BASE_LAST_SAVED && savedSource?.Invoke() is { } saved) bytes = saved;
+        else if (basePath.Length == 0) bytes = [];
+        else bytes = await LoadDiffBytes(basis, basePath, token);
+        var initial = launch != null && basis.Kind == VIEM_DIFF_BASE_UNSTAGED && diffLive is { } live
+            ? await launch.TakeBase(live.Document, basePath, bytes, token) : null;
+        var document = initial ?? await Task.Run(() => new CoreDocument(bytes, path, VIEM_FORMAT_CODE), token);
         try {
             token.ThrowIfCancellationRequested();
             document.FilePath = null;
@@ -439,11 +450,7 @@ internal sealed partial class EditorWindow
             UpdateDiffToolbar();
             var basis = requested ?? diffBase;
             var original = live.Document;
-            using var initial = launch != null && (folderOpen != null || singleFileDiff && detectRepository)
-                ? await launch.GitFor(original, token) : null;
-            var selection = initial != null
-                ? new DiffFileSet(new(VIEM_DIFF_BASE_UNSTAGED), initial.Files, true)
-                : await ListDiffFiles(original.FilePath, basis, listedFiles, detectRepository, probeAvailability, token);
+            var selection = await ListDiffFiles(original.FilePath, basis, listedFiles, detectRepository, probeAvailability, token);
             if (listedFiles != null) selection = selection with { Git = listedGit };
             token.ThrowIfCancellationRequested();
             if (live != ActivePane || live.Document != original) return;
@@ -462,7 +469,7 @@ internal sealed partial class EditorWindow
             }
             if (requested != null) ClearDiffCache();
             Func<byte[]?>? saved = refresh ? null : original.SavedSource;
-            using var prepared = await PrepareDiff(original.FilePath, selection, saved, token, initial);
+            using var prepared = await PrepareDiff(original.FilePath, selection, saved, token, launch);
             await live.Ready.WaitAsync(token);
             token.ThrowIfCancellationRequested();
             await InstallDiff(live, prepared, token);
@@ -1010,10 +1017,14 @@ internal sealed partial class EditorWindow
             var basis = new DiffBase(VIEM_DIFF_BASE_UNSTAGED);
             bool git = true;
             DiffFile[] files;
-            var initial = launch != null && diffGeneration == 0
-                ? await launch.FolderFor(path, request.Token) : null;
+            var initial = diffGeneration == 0 ? launch?.FolderHint(path) : null;
             var unsaved = UnsavedPaths();
-            try { files = initial ?? await Task.Run(() => DiffSources.Files(basis, path, path, unsaved, request.Token)); }
+            try {
+                files = await Task.Run(() => {
+                    var current = DiffSources.Files(basis, path, path, unsaved, request.Token);
+                    return initial != null && current.AsSpan().SequenceEqual(initial) ? initial : current;
+                }, request.Token);
+            }
             catch (DiffSourceException error) when (error.NoRepository) { files = []; git = false; }
             request.Token.ThrowIfCancellationRequested();
             bool pristine = CanReuseForDiff;
@@ -1030,13 +1041,13 @@ internal sealed partial class EditorWindow
                 using var folderOpen = target.StartDiffRequest(request.Token);
                 generation = target.diffGeneration;
                 bool openingFile = target.ActivePane == null && files.Length != 0;
-                if (!openingFile || initial == null || target != this) launch = null;
+                if (!openingFile || initial != files || target != this) launch = null;
                 if (openingFile) {
                     // The first live editor owns startup effects and can be
                     // revealed on timeout even while Git is reading the base.
-                    if (launch == null) _ = target.Prefetch((basis, files[0].BasePath));
+                    _ = target.Prefetch((basis, files[0].BasePath));
                     await target.OpenPath(files[0].Path, compareHere: true, diffGenerationAtOpen: generation,
-                        cancellation: folderOpen.Token, launch: launch);
+                        cancellation: folderOpen.Token, launch: launch, openingDeletion: files[0].Change == VIEM_DIFF_FILE_DELETED);
                 }
                 // Only a folder without changes needs an untitled editor.
                 var live = target.ActivePane ?? target.AddPane(target.NewDocument());
@@ -1045,10 +1056,13 @@ internal sealed partial class EditorWindow
                 if (target.ActivePane != live) throw new OperationCanceledException();
                 target.diffLive = live;
                 target.diffStarting = false;
+#if DEBUG
+                target.BeforeFolderBaseForTesting?.Invoke(live);
+#endif
                 await target.LoadDiff(requested: openingFile ? null : basis, listedFiles: files, folderOpen: folderOpen, listedGit: git, launch: launch);
             } catch {
                 if (generation != target.diffGeneration) throw;
-                if (target.diffEnabled && target.comparison == null) target.EndDiff();
+                if (target.diffEnabled) target.EndDiff();
                 if (!pristine) target.CloseUnusedDiffWindow();
                 throw;
             }

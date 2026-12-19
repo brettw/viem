@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Microsoft.Graphics.Canvas;
 using Viem.Windows.Core;
 using Viem.Windows.Diagnostics;
@@ -26,17 +27,21 @@ internal sealed partial class EditorWindow
         internal sealed record Drawing(CanvasDevice Device, ChromeStyle Style, EditorPane.StatusMetrics Metrics);
         private Task<Drawing?>? drawing;
 
-        internal sealed class Source(byte[] bytes, CoreDocument document, FileIdentity.Version? version = null) : IDisposable
+        internal class PreparedCore(CoreDocument document) : IDisposable
         {
             private CoreDocument? pending = document;
             internal readonly string? Path = document.FilePath;
-            internal readonly byte[] Bytes = bytes;
-            internal readonly FileIdentity.Version? Version = version;
             internal CoreDocument Take() => Interlocked.Exchange(ref pending, null) ?? throw new OperationCanceledException();
 #if DEBUG
             internal CoreDocument? PendingForTesting => pending;
 #endif
             public void Dispose() => Interlocked.Exchange(ref pending, null)?.Dispose();
+        }
+
+        internal sealed class Source(byte[] bytes, CoreDocument document, FileIdentity.Version version) : PreparedCore(document)
+        {
+            internal readonly byte[] Bytes = bytes;
+            internal readonly FileIdentity.Version Version = version;
         }
 
         internal sealed record Listing(DiffFile[] Files, bool Folder)
@@ -46,7 +51,7 @@ internal sealed partial class EditorWindow
             internal string? FirstFile { get; } = Folder && Files.Length > 0 ? System.IO.Path.GetFullPath(Files[0].Path) : null;
         }
 
-        internal sealed record Git(DiffFile[] Files, string BasePath, Source Base) : IDisposable
+        internal sealed record Git(DiffFile[] Files, string BasePath, byte[] Digest, PreparedCore Base) : IDisposable
         {
             public void Dispose() => Base.Dispose();
         }
@@ -94,16 +99,15 @@ internal sealed partial class EditorWindow
                 await stream.ReadExactlyAsync(bytes, token).ConfigureAwait(false);
             }
             token.ThrowIfCancellationRequested();
-            return PrepareSource(bytes, new CoreDocument(bytes, path), associations, token, version);
+            return new(bytes, PrepareCore(new CoreDocument(bytes, path), associations, token), version);
         }
 
-        private static Source PrepareSource(byte[] bytes, CoreDocument document, byte[]? associations, CancellationToken token,
-            FileIdentity.Version? version = null)
+        private static CoreDocument PrepareCore(CoreDocument document, byte[]? associations, CancellationToken token)
         {
             // The bounded initial request starts the parser. Diff sync still
             // chooses the live language and requests the actual unfolded ranges.
             if (associations != null && !token.IsCancellationRequested) document.PrepareInitialCodeSyntax(associations);
-            return new(bytes, document, version);
+            return document;
         }
 
         private static Listing? ListGit(string path, CancellationToken token)
@@ -129,7 +133,11 @@ internal sealed partial class EditorWindow
             string basePath = files.FirstOrDefault()?.BasePath ?? path;
             byte[] bytes = basePath.Length == 0 ? [] : DiffSources.Load(basis, basePath, token);
             token.ThrowIfCancellationRequested();
-            return new(files, basePath, PrepareSource(bytes, new CoreDocument(bytes, path, VIEM_FORMAT_CODE), associations, token));
+            // The foreground read owns the bytes for the cache. Keep only a
+            // digest alongside the speculative core until that read finishes.
+            var digest = SHA256.HashData(bytes);
+            var document = PrepareCore(new CoreDocument(bytes, path, VIEM_FORMAT_CODE), associations, token);
+            return new(files, basePath, digest, new(document));
         }
 
         // An unavailable hint falls back to the authoritative open, including
@@ -178,35 +186,34 @@ internal sealed partial class EditorWindow
             if (stop.IsCancellationRequested) throw new OperationCanceledException();
             file = null;
             if (source == null) return null;
-            if (source.Path != target || source.Version?.Matches(target) != true) { source.Dispose(); return null; }
+            if (source.Path != target || !source.Version.Matches(target)) { source.Dispose(); return null; }
             return source;
         }
 
         internal void Adopted(CoreDocument document, Source source)
         {
-            if (source.Version is { } version) opened = (document, version);
+            opened = (document, source.Version);
             StartupPerformance.Mark("launch.fileReady");
         }
 
-        internal async Task<DiffFile[]?> FolderFor(string target, CancellationToken cancellation)
-        {
-            if (listing == null || target != path || UnsavedPaths().Length != 0) return null;
-            var result = await Result(listing, cancellation);
-            cancellation.ThrowIfCancellationRequested();
-            if (stop.IsCancellationRequested) throw new OperationCanceledException();
-            return result is { Folder: true } && UnsavedPaths().Length == 0 ? result.Files : null;
-        }
+        internal DiffFile[]? FolderHint(string target) =>
+            target == path && listing is { IsCompletedSuccessfully: true } task && task.Result is { Folder: true } ready
+                ? ready.Files : null;
 
-        internal async Task<Git?> GitFor(CoreDocument live, CancellationToken cancellation)
+        internal async Task<CoreDocument?> TakeBase(CoreDocument live, string basePath, byte[] bytes, CancellationToken cancellation)
         {
-            if (git == null || live != opened?.Document || UnsavedPaths().Length != 0) return null;
-            var result = await Result(git, cancellation);
+            // Staging can change the index without touching the live file or
+            // even the listing's line counts. Compare the actual Git result,
+            // including checkout line endings, before taking the private core.
+            if (git is not { IsCompletedSuccessfully: true } task || task.Result is not { } ready || ready.BasePath != basePath
+                || live != opened?.Document || UnsavedPaths().Length != 0) return null;
+            bool matches = await Task.Run(() => SHA256.HashData(bytes).AsSpan().SequenceEqual(ready.Digest), cancellation);
             cancellation.ThrowIfCancellationRequested();
             if (stop.IsCancellationRequested) throw new OperationCanceledException();
-            if (result == null || UnsavedPaths().Length != 0 || live.FilePath is not { } target
-                || result.Base.Path != target || opened?.Version.Matches(target) != true) return null;
+            if (!matches || UnsavedPaths().Length != 0 || live.FilePath is not { } target
+                || ready.Base.Path != target || opened?.Version.Matches(target) != true) return null;
             StartupPerformance.Mark("launch.gitReady");
-            return result;
+            return ready.Base.Take();
         }
 
 #if DEBUG

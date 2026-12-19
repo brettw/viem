@@ -568,8 +568,30 @@ internal sealed partial class EditorWindow
                 Check(await launch.FileFor(code, CancellationToken.None) == null && live.Handle == 0,
                     $"Changing the first diff file discards its prepared syntax (folder={folderLaunch})");
             }
-            await File.WriteAllTextAsync(stagedFile, "staged edit");
+            await File.WriteAllTextAsync(stagedFile, "old index");
             await Git("add", "staged/first");
+            await File.WriteAllTextAsync(stagedFile, "staged edit");
+            var namedRequest = new OpenInvocation(["--diff", "first"], stagedFolder);
+            using (var launch = new LaunchPreparation(namedRequest, preferences)) {
+                var prepared = (await launch.GitForTesting!)!;
+                await Git("restore", "--staged", "--", "staged/first");
+                await using var opened = await TestEditor.Open(preferences, "", VIEM_FORMAT_PLAIN_TEXT, placement);
+                await opened.Window.OpenArguments(namedRequest, launch);
+                Check(opened.Window.diffFiles.SequenceEqual(prepared.Files)
+                    && opened.Window.diffLeft!.Document.FormattedText() == "committed"
+                    && opened.Window.ActivePane!.Document.FormattedText() == "staged edit",
+                    "A changed index replaces the prepared base even when the live file and listing are unchanged");
+            }
+            var stagedRequest = new OpenInvocation(["--diff"], stagedFolder);
+            using (var launch = new LaunchPreparation(stagedRequest, preferences)) {
+                var prepared = (await launch.GitForTesting!)!;
+                await Git("add", "staged/first");
+                await using var opened = await TestEditor.Open(preferences, "", VIEM_FORMAT_PLAIN_TEXT, placement);
+                await opened.Window.OpenArguments(stagedRequest, launch);
+                Check(prepared.Files.Length == 1 && opened.Window.diffFiles.Length == 0
+                    && opened.Window.ActivePane!.Document.FilePath == null,
+                    "A fully staged folder discards the prepared listing and its first file");
+            }
             await using (var stagedEditor = await TestEditor.Open(preferences, "", VIEM_FORMAT_PLAIN_TEXT, placement)) {
                 var staged = stagedEditor.Window;
                 await staged.DiffFolder(stagedFolder);
@@ -615,6 +637,49 @@ internal sealed partial class EditorWindow
                 await returned!.ClosePane(returned.ActivePane!, force: true);
             }
             await Git("restore", "--source=HEAD", "--staged", "--worktree", "--", "staged/first");
+            string deletedFolder = Directory.CreateDirectory(Path.Combine(directory, "deletion")).FullName;
+            string deletedPath = Path.Combine(deletedFolder, "first.md");
+            await File.WriteAllTextAsync(deletedPath, "# Deleted");
+            await Git("add", "deletion/first.md");
+            File.Delete(deletedPath);
+            foreach (bool fail in new[] { false, true }) {
+                var target = new EditorWindow(preferences, placement: placement, diffWindow: true);
+                App.Instance.Windows.Add(target);
+                try {
+                    target.Activate();
+                    bool blocked = false;
+                    var failure = new IOException("Test base failure");
+                    target.BeforeFolderBaseForTesting = pane => {
+                        target.RevealDiffContent();
+                        try { pane.View!.Command("o"); }
+                        catch (InvalidOperationException error) when (error.Message.Contains("E21")) { blocked = true; }
+                        Check(blocked && !pane.Document.IsDirty && !pane.DeferringDiffPresentation && target.comparison == null,
+                            "A deleted first file refuses edits when a slow base reveals its live pane");
+                        if (fail) throw failure;
+                    };
+                    try { await target.DiffFolder(deletedFolder); }
+                    catch (IOException error) when (error == failure) { }
+                    var live = target.ActivePane!;
+                    if (!fail) {
+                        Check(blocked && target.deletedSide && target.comparison != null
+                            && target.diffLeft!.Document.FormattedText() == "# Deleted",
+                            "The installed comparison keeps the initial deletion protected");
+                        target.EndDiff();
+                    }
+                    Check(blocked && !target.IsDiffWindow && !target.diffEnabled && target.diffSplitter == null
+                        && target.diffLeft == null && target.diffToolbar?.Visibility == Visibility.Collapsed
+                        && live.View!.Display == VIEM_VIEW_DISPLAY_PREVIEW && SamePath(deletedPath, live.Document.FilePath),
+                        $"Leaving the first folder comparison restores the ordinary Markdown editor (failure={fail})");
+                    live.View!.Command("i"); live.View.Text("editable"); live.View.Key(VIEM_KEY_ESCAPE);
+                    Check(live.Document.IsDirty && live.Document.FormattedText() == "editable",
+                        $"The initial deletion protection is released exactly once (failure={fail})");
+                } finally {
+                    target.closing = true;
+                    target.Close();
+                    App.Instance.Windows.Remove(target);
+                }
+            }
+            await Git("restore", "--staged", "--", "deletion/first.md");
             await File.WriteAllTextAsync(a, "index a"); await Git("add", "sub/a");
             await File.WriteAllTextAsync(a, "live a"); File.Delete(b);
             await File.WriteAllTextAsync(Path.Combine(directory, "outside"), "modified");

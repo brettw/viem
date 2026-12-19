@@ -884,10 +884,13 @@ pub(super) fn complete_syntax_chunk_end(input: &SyntaxInputSnapshot, start: usiz
     let len = input.byte_len();
     let tree = input.text_tree();
     let bytes = if language == Some("cpp") { CPP_SYNTAX_CHUNK_BYTES } else { COMPLETE_SYNTAX_CHUNK_BYTES };
-    let reach = start.saturating_add(bytes).min(len);
+    let mut reach = start.saturating_add(bytes).min(len);
     if reach >= len {
         return len;
     }
+    // The byte budget can split a scalar. Stay on its line instead of
+    // treating a non-boundary as the end of the document.
+    while reach > start && !tree.is_char_boundary(reach).unwrap_or(false) { reach -= 1; }
     tree.hard_line_at_byte(reach)
         .ok()
         .and_then(|line| tree.hard_line_start(line + 1).ok())

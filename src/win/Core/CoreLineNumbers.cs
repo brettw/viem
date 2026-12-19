@@ -18,7 +18,8 @@ internal sealed unsafe partial class CoreView
         var current = new ViemLineNumberSnapshotInfo();
         return viem_core_view_line_number_snapshot_info(Document.Handle, Id, &current) == VIEM_STATUS_OK
             && SameLayout(current.identity, expected.identity) && current.viewport.Equals(expected.viewport)
-            && current.flags == expected.flags && current.current_source_line == expected.current_source_line;
+            && current.flags == expected.flags && current.current_source_line == expected.current_source_line
+            && current.source_line_count == expected.source_line_count && current.region_count == expected.region_count;
     }
     internal ViemLineNumberSnapshotInfo LineNumberInfo()
     {

@@ -694,6 +694,19 @@ fn cpp_background_queries_use_smaller_line_aligned_regions() {
     assert_eq!(complete_syntax_chunk_end(&input, 0, Some("rust")), text.len());
 }
 
+#[test]
+fn background_queries_end_on_the_budget_line_even_inside_a_utf8_character() {
+    for (language, budget) in [("cpp", CPP_SYNTAX_CHUNK_BYTES), ("rust", COMPLETE_SYNTAX_CHUNK_BYTES)] {
+        let prefix = "first\n";
+        let text = format!("{prefix}{}é\nnext\n", "x".repeat(budget - 1));
+        let input = SyntaxInputSnapshot::new(
+            SyntaxInputIdentity { document: 1, revision: 0, generation: 1 },
+            crate::document::FormattedTextTree::try_from_text(text.as_str()).unwrap(),
+        );
+        assert_eq!(complete_syntax_chunk_end(&input, prefix.len(), Some(language)), text.len() - "next\n".len());
+    }
+}
+
 fn wait_for_result(service: &SyntaxService) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while !service.has_ready_work() {

@@ -111,6 +111,46 @@ internal static class PresentationTests
             Check(Draw().AsSpan().SequenceEqual(recovered), $"recovered {export} export matches fresh pixels");
         }
         if (pane.LastError != null) throw pane.LastError;
+        await SyntaxGutter(preferences, Check);
+    }
+
+    private static async Task SyntaxGutter(Preferences preferences, Action<bool, string> check)
+    {
+        // Cross the 2 KiB C++ idle query boundary so more syntax arrives
+        // after the visible request has settled, without scrolling or editing.
+        const string line = "int x;\n";
+        await using var editor = await TestEditor.Open(preferences,
+            string.Concat(Enumerable.Repeat(line, 2048 / line.Length + 2)), VIEM_FORMAT_CODE);
+        var pane = editor.Pane;
+        var view = editor.View;
+        view.Number(true);
+        await InputRoutingTests.Settle();
+        using var surface = new CanvasRenderTarget(pane.Canvas.Device, (float)pane.GutterWidth,
+            (float)pane.Canvas.ActualHeight, pane.Canvas.Dpi);
+        bool painting = false;
+        bool? drawn = null;
+        view.BeforePresentationExport = name => {
+            if (name != "paint" || !editor.Document.IsPublishingSyntaxChange || pane.LineNumbersForTesting is not { } numbers) return;
+            var next = view.LayoutInfo().identity;
+            painting = next.layout_revision == numbers.Info.identity.layout_revision
+                && next.configuration_generation != numbers.Info.identity.configuration_generation;
+        };
+        void Published() {
+            if (!painting || drawn.HasValue) return;
+            using var drawing = surface.CreateDrawingSession();
+            pane.DrawLineNumbersForTesting(drawing);
+            drawn = pane.DrawnLineNumbers.Count > 0;
+        }
+        editor.Document.SyntaxChanged += Published;
+        try {
+            view.SetDocumentMode(VIEM_DOCUMENT_MODE_CODE, "cpp", DocumentModes.Read(view));
+            check(await SelfTestRunner.Until(() => drawn.HasValue, 10_000),
+                "Background syntax advances the displayed configuration without replacing the rows");
+            check(drawn == true, "A queued gutter draw still paints numbers after a syntax-only refresh");
+        } finally {
+            view.BeforePresentationExport = null;
+            editor.Document.SyntaxChanged -= Published;
+        }
     }
 }
 #endif

@@ -396,6 +396,15 @@ internal sealed partial class EditorPane : Grid, IDisposable
                     if (View.RefreshSyntax(previous, viewport, out var current, out bool repaint) is { } next) {
                         snapshot = next;
                         viewport = current;
+                        if (!ReferenceEquals(next, previous) && lineNumbers is { Enabled: true } numbers) {
+                            // Syntax retained the rows. Reuse their gutter bands only
+                            // if the core also confirms the viewport and numbering.
+                            var info = numbers.Info;
+                            info.identity = next.Info.identity;
+                            if (CoreView.SameLayout(numbers.Info.identity, previous.Info.identity) && View.LineNumbersAreCurrent(info))
+                                lineNumbers = numbers with { Info = info };
+                            else RefreshLineNumbers();
+                        }
                         if (!repaint && ReferenceEquals(drawnLayout, previous)) drawnLayout = next;
                         // Keep input identities current immediately. Win2D consumes
                         // the latest colors once at the next draw, even in a burst.

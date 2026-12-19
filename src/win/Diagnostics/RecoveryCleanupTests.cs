@@ -235,6 +235,14 @@ internal static class RecoveryCleanupTests
             }
             check(File.ReadAllText(changed) == "different owner",
                 "Abandoning a launch claim retains a slot whose contents changed before cleanup");
+            string replaced;
+            using (var abandoned = new DocumentRecovery.PendingClaim(NewPath("pending-replaced"), profile)) {
+                replaced = abandoned.SlotForTesting;
+                File.Move(replaced, replaced + ".previous");
+                File.Copy(replaced + ".previous", replaced);
+            }
+            check(File.Exists(replaced) && File.Exists(replaced + ".previous"),
+                "Abandoning a launch claim retains an identical-byte replacement with a different file identity");
             using var doc = new CoreDocument(File.ReadAllBytes(path), path);
             using var claim = new DocumentRecovery.PendingClaim(path, profile);
             using var owner = claim.Attach(doc, dispatcher, _ => { });

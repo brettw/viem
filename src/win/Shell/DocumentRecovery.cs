@@ -170,7 +170,7 @@ internal sealed class DocumentRecovery : IDisposable
     }
     public static DocumentRecovery Claim(CoreDocument document, string path, string profile, DispatcherQueue dispatcher, Action<Exception> report)
     {
-        var (slot, record) = ClaimSlot(path, profile);
+        var (slot, record, _) = ClaimSlot(path, profile);
         return new(document, slot, record, dispatcher, report);
     }
 
@@ -178,7 +178,7 @@ internal sealed class DocumentRecovery : IDisposable
     // The worker owns just the file. Document callbacks and timers stay on the UI thread.
     internal sealed class PendingClaim(string path, string profile) : IDisposable
     {
-        private Task<(string Slot, RecoveryRecord Record)>? work = Task.Run(() => ClaimSlot(path, profile));
+        private Task<ClaimedSlot>? work = Task.Run(() => ClaimSlot(path, profile));
 #if DEBUG
         internal string SlotForTesting => work!.GetAwaiter().GetResult().Slot;
 #endif
@@ -186,7 +186,7 @@ internal sealed class DocumentRecovery : IDisposable
         internal DocumentRecovery Attach(CoreDocument document, DispatcherQueue dispatcher, Action<Exception> report)
         {
             var pending = work ?? throw new ObjectDisposedException(nameof(PendingClaim));
-            var (slot, record) = pending.GetAwaiter().GetResult();
+            var (slot, record, _) = pending.GetAwaiter().GetResult();
             var recovery = new DocumentRecovery(document, slot, record, dispatcher, report);
             work = null;
             return recovery;
@@ -200,18 +200,21 @@ internal sealed class DocumentRecovery : IDisposable
             var pending = work;
             work = null;
             try {
-                var (slot, record) = pending.GetAwaiter().GetResult();
+                var (slot, record, identity) = pending.GetAwaiter().GetResult();
+                if (identity is not { Links: 1 } || (identity.High == 0 && identity.Low == 0)) return;
                 using var handle = OpenCandidate(slot, delete: true);
-                if (InspectCandidate(handle).Links != 1) return;
+                if (InspectCandidate(handle) != identity) return;
                 using var file = new FileStream(handle, FileAccess.Read);
                 byte[] expected = Encode(record);
-                if (file.Length == expected.Length && ReadContents(file).AsSpan().SequenceEqual(expected))
+                if (file.Length == expected.Length && ReadContents(file).AsSpan().SequenceEqual(expected)
+                    && InspectCandidate(handle) == identity)
                     DeleteHandle(handle);
             } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         }
     }
 
-    private static (string Slot, RecoveryRecord Record) ClaimSlot(string path, string profile)
+    private sealed record ClaimedSlot(string Slot, RecoveryRecord Record, RecoveryFileIdentity? Identity);
+    private static ClaimedSlot ClaimSlot(string path, string profile)
     {
         double now = (DateTime.UtcNow - Epoch).TotalSeconds;
         var record = new RecoveryRecord(1, Guid.NewGuid(), Environment.ProcessId, Environment.MachineName, Path.GetFullPath(path), now, now, null);
@@ -223,7 +226,12 @@ internal sealed class DocumentRecovery : IDisposable
                 Directory.CreateDirectory(Path.GetDirectoryName(slot)!);
                 using var file = new FileStream(slot, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
                 file.Write(bytes); file.Flush(true);
-                return (slot, record);
+                // Only this handle proves which file we created. If the file
+                // system cannot identify it, keep the slot on abandonment.
+                RecoveryFileIdentity? identity = null;
+                try { identity = InspectCandidate(file.SafeFileHandle); }
+                catch (IOException) { }
+                return new(slot, record, identity);
             }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
