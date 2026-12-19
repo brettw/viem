@@ -12451,8 +12451,12 @@ impl CommandInterpreter {
                         EditSessionStep::Delete => self.edit_mode_delete(document)?,
                         EditSessionStep::DeleteWord => self.insert_delete_motion(document, EditSessionStep::DeleteWord)?,
                         EditSessionStep::DeleteToLineStart => self.insert_delete_motion(document, EditSessionStep::DeleteToLineStart)?,
-                        EditSessionStep::ListEnter => {
-                            self.handle_edit_mode_key(document, Key::Enter)?
+                        EditSessionStep::ListEnter | EditSessionStep::HardBreak => {
+                            let key = if matches!(step, EditSessionStep::ListEnter) { Key::Enter } else { Key::ShiftEnter };
+                            match self.handle_table_input(document, &InputEvent::Key(key))? {
+                                Some(output) => output,
+                                None => self.handle_edit_mode_key(document, key)?,
+                            }
                         }
                         EditSessionStep::IndentedEnter => {
                             if self.pending_source_destination(document)?.is_some() { self.insert_hidden_source_break(document)? }
@@ -12477,9 +12481,6 @@ impl CommandInterpreter {
                         }
                         EditSessionStep::ListParagraph => {
                             self.handle_edit_mode_key(document, Key::AltEnter)?
-                        }
-                        EditSessionStep::HardBreak => {
-                            self.handle_edit_mode_key(document, Key::ShiftEnter)?
                         }
                         EditSessionStep::ListIndent { unindent } => {
                             self.handle_edit_mode_key(document, if *unindent { Key::BackTab } else { Key::Tab })?

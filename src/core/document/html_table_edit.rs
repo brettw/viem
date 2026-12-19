@@ -46,6 +46,15 @@ impl MarkdownTable {
             .as_ref()
             .map_or(self.columns[col], |h| h.alignment)
     }
+    fn authored_cell_alignment(&self, row: usize, col: usize) -> TableAlignment {
+        if self.html.is_none() {
+            return self.columns[col];
+        }
+        self.rows[row].cells[col]
+            .html
+            .as_ref()
+            .map_or(TableAlignment::Unspecified, |h| h.authored_alignment)
+    }
     pub(crate) fn single_origin(&self, rows: Range<usize>, cols: Range<usize>) -> bool {
         if rows.is_empty()
             || cols.is_empty()
@@ -199,18 +208,27 @@ fn set_attribute(opening: &mut String, key: &str, value: &str) -> ResultOf<()> {
     Ok(())
 }
 
+fn attribute_spelling(opening: &str, key: &str) -> ResultOf<Range<usize>> {
+    let tag = parse_opening(opening)?;
+    let mut values = tag.attribute_ranges.iter().filter(|(k, _)| k == key);
+    let (_, value) = values.next().ok_or(DocumentError::VerificationFailed)?;
+    if values.next().is_some() || value.is_empty() {
+        return Err(unsupported("The cell has an ambiguous HTML attribute."));
+    }
+    let name_end = opening[..value.start]
+        .trim_end_matches([' ', '\t', '\r', '\n', '\x0c', '='])
+        .len();
+    let start = name_end.saturating_sub(key.len());
+    if !opening.get(start..name_end).is_some_and(|s| s.eq_ignore_ascii_case(key)) {
+        return Err(DocumentError::VerificationFailed.into());
+    }
+    Ok(start..value.end)
+}
+
 fn transfer_id(opening: &mut String, donor: &str) -> ResultOf<()> {
     // Keep the authored casing, quotes and entities. In particular a decoded
     // ID can itself contain a quote and cannot be pasted into a quoted value.
-    let tag = parse_opening(donor)?;
-    let value = tag.attribute_range("id").ok_or(DocumentError::VerificationFailed)?;
-    let name_end = donor[..value.start]
-        .trim_end_matches([' ', '\t', '\r', '\n', '\x0c', '='])
-        .len();
-    let attribute = donor
-        .get(name_end.saturating_sub(2)..value.end)
-        .filter(|s| s.get(..2).is_some_and(|name| name.eq_ignore_ascii_case("id")))
-        .ok_or(DocumentError::VerificationFailed)?;
+    let attribute = &donor[attribute_spelling(donor, "id")?];
     // Both <td> and <th> have a two-letter tag name.
     opening.insert_str(3, &format!(" {attribute}"));
     Ok(())
@@ -278,6 +296,14 @@ impl Origin {
         }
         if let Some(value) = self.align.and_then(alignment) {
             set_attribute(&mut text, "align", value)?;
+        } else if self.align == Some(TableAlignment::Unspecified)
+            && old.is_some_and(|h| h.authored_alignment != TableAlignment::Unspecified)
+        {
+            let mut range = attribute_spelling(&text, "align")?;
+            if text[..range.start].ends_with([' ', '\t']) {
+                range.start -= 1;
+            }
+            text.replace_range(range, "");
         }
         Ok(text)
     }
@@ -289,7 +315,9 @@ struct Grid<'a> {
     rows: Vec<Option<usize>>,
     cols: usize,
     cells: Vec<Origin>,
+    new_body: bool,
     transferred_id: Option<(Position, &'a HtmlTableCell)>,
+    merged_content: Vec<Range<usize>>,
     line: String,
 }
 
@@ -336,7 +364,9 @@ impl<'a> Grid<'a> {
             rows: (0..table.rows.len()).map(Some).collect(),
             cols: table.columns.len(),
             cells,
+            new_body: false,
             transferred_id: None,
+            merged_content: Vec::new(),
             line,
         })
     }
@@ -354,8 +384,35 @@ impl<'a> Grid<'a> {
         let Some(raw) = row.source_cells.get(c) else {
             return Ok(String::new());
         };
-        let s = self.doc.table_source_text(raw.clone())?;
-        let text = s.trim_matches([' ', '\t']).replace("\\|", "|");
+        let mut spelling = self.doc.table_source_text(raw.clone())?;
+        if spelling.contains("\\|") {
+            // Only a visible pipe loses the table escape. A backslash in
+            // a hidden href, destination or title belongs to that syntax.
+            let range = &self.table.rows[r].cells[c].range;
+            let projection = self.doc.projection();
+            let visible = projection.text_tree().slice(range.clone())
+                .map_err(DocumentError::FormattedTextStorage)?;
+            let mut cursor = raw.start;
+            let mut result = String::new();
+            for (offset, _) in visible.match_indices('|') {
+                let at = range.start + offset;
+                let source = projection.source_range(at..at + 1)
+                    .ok_or(DocumentError::AmbiguousProjection)?;
+                if source.start < cursor || source.end > raw.end {
+                    return Err(DocumentError::AmbiguousProjection.into());
+                }
+                let original = self.doc.table_source_text(source.clone())?;
+                if let Some(prefix) = original.strip_suffix("\\|") {
+                    result.push_str(&self.doc.table_source_text(cursor..source.start)?);
+                    result.push_str(prefix);
+                    result.push('|');
+                    cursor = source.end;
+                }
+            }
+            result.push_str(&self.doc.table_source_text(cursor..raw.end)?);
+            spelling = result;
+        }
+        let text = spelling.trim_matches([' ', '\t']);
         let mut out = String::new();
         // Text at a cell boundary was inline-only. Protect block starters
         // that would otherwise become a heading, list, quote, fence or rule.
@@ -368,7 +425,7 @@ impl<'a> Grid<'a> {
         {
             out.push('\\');
         }
-        protect_markdown_line_start(&text, &mut out);
+        protect_markdown_line_start(text, &mut out);
         Ok(out)
     }
 
@@ -426,6 +483,7 @@ impl<'a> Grid<'a> {
                     .slice(cell.range.clone())
                     .map_err(DocumentError::FormattedTextStorage)?,
             );
+            self.merged_content.push(cell.range.clone());
         }
         self.cells.retain(|o| {
             (o.row, o.col) == start || !rows.contains(&o.row) || !cols.contains(&o.col)
@@ -452,7 +510,7 @@ impl<'a> Grid<'a> {
             .position(|o| (o.row, o.col) == (r, c))
             .ok_or(DocumentError::VerificationFailed)?;
         let mut next = Origin::empty(r, c, self.cells[idx].header);
-        next.align = Some(self.table.cell_alignment(r, c));
+        next.align = Some(self.table.authored_cell_alignment(r, c));
         let count = if horizontal {
             self.cells[idx].height
         } else {
@@ -533,7 +591,7 @@ impl<'a> Grid<'a> {
             let (r, c) = if row_axis { (at, i) } else { (i, at) };
             let (old_r, old_c) = if row_axis { (index, i) } else { (i, index) };
             let mut cell = Origin::empty(r, c, self.table.cell_header(old_r, old_c));
-            cell.align = Some(self.table.cell_alignment(old_r, old_c));
+            cell.align = Some(self.table.authored_cell_alignment(old_r, old_c));
             caret.get_or_insert((r, c));
             self.cells.push(cell);
         }
@@ -724,10 +782,31 @@ impl<'a> Grid<'a> {
                     tr.push_str(&self.serialize(cell)?);
                 }
                 tr.push_str("</tr>");
-                let at = if insert_before || r == 0 {
-                    self.table.rows[r].source_range.start
+                let at = if self.new_body {
+                    let html = self.table.html.as_ref().ok_or(DocumentError::VerificationFailed)?;
+                    let offset = if let Some(end) = html.empty_body_end {
+                        end
+                    } else {
+                        tr = format!("<tbody>{tr}</tbody>");
+                        html.footer_start.ok_or(DocumentError::VerificationFailed)?
+                    };
+                    let at = self.table.source_range.start + offset;
+                    if let Some(prefix) = self.doc.html_row_prefix(at)? {
+                        tr.push_str(self.doc.file_format().spelling());
+                        tr.push_str(&prefix);
+                    }
+                    at
                 } else {
-                    self.table.rows[r - 1].source_range.end
+                    let before = insert_before || r == 0;
+                    let neighbor = &self.table.rows[if before { r } else { r - 1 }].source_range;
+                    if let Some((lines, prefix)) = self.doc.html_row_lines(neighbor)? {
+                        tr = format!("{prefix}{tr}{}", self.doc.file_format().spelling());
+                        if before { lines.start } else { lines.end }
+                    } else if before {
+                        neighbor.start
+                    } else {
+                        neighbor.end
+                    }
                 };
                 add(at..at, &tr)?;
                 continue;
@@ -784,7 +863,7 @@ impl<'a> Grid<'a> {
                         "Removing this row would discard its attributes.",
                     ));
                 }
-                add(row.source_range.clone(), "")?;
+                add(self.doc.html_row_removal_range(row.source_range.clone())?, "")?;
                 continue;
             }
             for (c, cell) in row.cells.iter().enumerate() {
@@ -844,6 +923,8 @@ impl<'a> Grid<'a> {
                 t.html.is_some() && t.rows.len() == self.rows.len() && t.columns.len() == self.cols
             })
             .ok_or(DocumentError::VerificationFailed)?;
+        let verify_inline = self.table.html.is_none() || !self.merged_content.is_empty();
+        let after = verify_inline.then(|| self.doc.prepared_candidate_document(&prepared)).transpose()?;
         for o in &self.cells {
             let cell = &new.rows[o.row].cells[o.col];
             let h = cell
@@ -879,6 +960,18 @@ impl<'a> Grid<'a> {
             {
                 return Err(unsupported("The table edit would change cell content."));
             }
+            if let Some(after) = &after {
+                if (o.row, o.col) == target && !self.merged_content.is_empty() {
+                    let mut at = cell.range.start;
+                    for old in &self.merged_content {
+                        self.doc.verify_table_inline_content(old, after, at)?;
+                        at += old.len() + 1;
+                    }
+                } else if let Some((r, c)) = o.old {
+                    let old = &self.table.rows[r].cells[c].range;
+                    self.doc.verify_table_inline_content(old, after, cell.range.start)?;
+                }
+            }
         }
         let cell = &new.rows[target.0].cells[target.1];
         let cell = cell
@@ -895,7 +988,149 @@ impl<'a> Grid<'a> {
 }
 
 impl Document {
-    fn table_content_line(&self, table: &MarkdownTable) -> ResultOf<String> {
+    /// The flattened text does not distinguish literal labels, direct links
+    /// and reference uses. Check each original paragraph at its new offset,
+    /// including the cells outside the promoted selection.
+    fn verify_table_inline_content(
+        &self,
+        old: &Range<usize>,
+        after: &Document,
+        at: usize,
+    ) -> ResultOf<()> {
+        let new = at..at + old.len();
+        let relative = |range: &Range<usize>, base: usize| {
+            range.start.checked_sub(base).zip(range.end.checked_sub(base))
+        };
+        let spans = self.projection().style_spans_for_region(old);
+        let actual = after.projection().style_spans_for_region(&new);
+        let changed = || unsupported("This edit would change formatting or links in a table cell.");
+        if spans.len() != actual.len() {
+            return Err(changed());
+        }
+        for (before, current) in spans.iter().zip(&actual) {
+            if before.application != current.application
+                || relative(&before.range, old.start) != relative(&current.range, at)
+            {
+                return Err(changed());
+            }
+            if matches!(&before.application, StyleApplication::Automatic(id) if id.0 == "Link") {
+                let target = |doc: &Document, offset| -> ResultOf<_> {
+                    let point = doc.text_point(offset)?;
+                    if let Some(reference) = doc.projection().inline_references_for_region(&(offset..offset))
+                        .into_iter().find(|r| r.range.contains(&offset))
+                    {
+                        return Ok((reference.destination, reference.title));
+                    }
+                    let link = doc.link_snapshot_at(point)?.ok_or_else(changed)?;
+                    let title = doc.link_title(&link)?;
+                    Ok((link.destination, title))
+                };
+                if target(self, before.range.start)? != target(after, current.range.start)? {
+                    return Err(changed());
+                }
+            }
+        }
+        let references = |projection: &FormattedDocument, body: &Range<usize>| {
+            projection.inline_references_for_region(body).into_iter().map(|r| {
+                (relative(&r.range, body.start), r.name, r.destination, r.title)
+            }).collect::<Vec<_>>()
+        };
+        let images = |projection: &FormattedDocument, body: &Range<usize>| {
+            projection.inline_images_for_region(body).into_iter().map(|image| {
+                (relative(&image.range, body.start), image.text, image.destination,
+                    image.title, image.width, image.height)
+            }).collect::<Vec<_>>()
+        };
+        if references(self.projection(), old) != references(after.projection(), &new)
+            || images(self.projection(), old) != images(after.projection(), &new)
+        {
+            return Err(changed());
+        }
+        Ok(())
+    }
+
+    // A compact table may have thousands of rows on the same physical line.
+    // Check the end of the prefix first so deleting them doesn't repeatedly
+    // decode the whole line. A row may be indented inside a quote or list.
+    fn html_row_prefix(&self, at: usize) -> Result<Option<String>, DocumentError> {
+        let start = self.physical_line_source_range(at)?.start;
+        let tail = start.max(at.saturating_sub(128));
+        let prefix = self.physical_source_text(tail..at)?;
+        let prefix_only = |s: &str| s.bytes().all(|ch| matches!(ch, b' ' | b'\t' | b'>'));
+        if !prefix_only(&prefix) {
+            return Ok(None);
+        }
+        if tail == start {
+            return Ok(Some(prefix));
+        }
+        let prefix = self.physical_source_text(start..at)?;
+        Ok(prefix_only(&prefix).then_some(prefix))
+    }
+
+    fn html_row_lines(
+        &self,
+        row: &Range<usize>,
+    ) -> Result<Option<(Range<usize>, String)>, DocumentError> {
+        let Some(prefix) = self.html_row_prefix(row.start)? else {
+            return Ok(None);
+        };
+        let end = self.physical_line_source_range(row.end.saturating_sub(1))?.end;
+        let suffix = self.physical_source_text(row.end..end)?;
+        if !suffix.strip_suffix('\n').is_some_and(|s| s.trim_matches([' ', '\t']).is_empty()) {
+            return Ok(None);
+        }
+        let start = self.physical_line_source_range(row.start)?.start;
+        Ok(Some((start..end, prefix)))
+    }
+
+    /// Only a standalone row owns its indentation, quote prefix and ending.
+    pub(super) fn html_row_removal_range(
+        &self,
+        row: Range<usize>,
+    ) -> Result<Range<usize>, DocumentError> {
+        Ok(self.html_row_lines(&row)?.map_or(row, |(lines, _)| lines))
+    }
+
+    /// Tab at the end of a footer grows the final body. The explicit row
+    /// controls still insert in their target's group, including a footer.
+    pub(crate) fn prepare_table_tab_append(
+        &self,
+        at: usize,
+        id: u64,
+    ) -> ResultOf<(PreparedModelTransaction, usize)> {
+        let table = self.projection().table_at(at)
+            .filter(|t| t.id == id && !t.rows.is_empty())
+            .ok_or_else(|| unsupported("The table changed."))?;
+        let last = table.rows.len() - 1;
+        let foot = table.rows[last].html.as_ref().is_some_and(|h| h.foot);
+        let after = if foot {
+            table.rows.iter().rposition(|row| {
+                row.html.as_ref().is_some_and(|h| !h.head && !h.foot)
+            }).filter(|_| table.html.as_ref().is_none_or(|h| h.empty_body_end.is_none()))
+        } else {
+            Some(last)
+        };
+        if let Some(row) = after {
+            return self.prepare_table_edit(
+                self.id(),
+                self.revision(),
+                TableEditIntent::InsertRow { table: id, row, after: true },
+            );
+        }
+        let first_footer = table.rows.partition_point(|row| {
+            !row.html.as_ref().is_some_and(|h| h.foot)
+        });
+        let mut grid = Grid::new(self, table)?;
+        let target = grid.insert(true, first_footer, false)?;
+        grid.new_body = true;
+        for cell in grid.cells.iter_mut().filter(|cell| cell.old.is_none()) {
+            cell.header = false;
+            cell.align = None;
+        }
+        grid.finish(target, true, false)
+    }
+
+    pub(super) fn table_content_line(&self, table: &MarkdownTable) -> ResultOf<String> {
         let prefix = if let Some(block) = self
             .projection()
             .blocks_for_region(&(table.range.start..table.range.start))
@@ -1075,7 +1310,7 @@ impl Document {
                         {
                             format!("{gap}{}{gap}", self.table_literal_text(v))
                         } else {
-                            markdown_html_edit::literal_html(v, self.encoding())
+                            self.html_cell_literal(v)
                         });
                         o.expected = Some(v.to_owned());
                     }
@@ -1455,12 +1690,11 @@ impl Document {
             byte(right + 1),
             edge(right.checked_sub(1).and_then(byte)),
         )?;
-        if edit.replacement == " " && word(before) && word(after) {
-            return Ok(" ".to_owned());
-        }
-        Ok(markdown_html_edit::literal_html(
+        Ok(markdown_html_edit::raw_cell_html(
             &edit.replacement,
             self.encoding(),
+            word(before),
+            word(after),
         ))
     }
 }
@@ -1596,7 +1830,7 @@ fn closing_paragraph_offset(tail: &str) -> Option<usize> {
 
 impl Document {
     pub(crate) fn html_cell_literal(&self, text: &str) -> String {
-        markdown_html_edit::literal_html(text, self.encoding())
+        markdown_html_edit::raw_cell_html(text, self.encoding(), false, false)
     }
 
     pub(crate) fn raw_table_prose(&self, range: &Range<usize>) -> bool {

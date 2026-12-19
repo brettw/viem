@@ -149,6 +149,23 @@ final class EVTableEditingTests: XCTestCase {
         XCTAssertEqual(try backend.serializedSource(typeName: EVDocument.markdownType), Data(source.utf8))
     }
 
+    func testDefaultColumnAlignmentRemovesHTMLAlignmentFromTheContextMenu() throws {
+        let source = "<table><tr><td align=\"right\">a</td></tr></table>"
+        let (backend, surface, session) = try surface(source)
+        let interaction = EVTableInteraction(editor: surface.editorView)
+        let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 0))
+        let menu = NSMenu()
+        interaction.appendMenu(to: menu, event: event)
+        let align = try XCTUnwrap(menu.items.first { $0.title == "Column 1 alignment" }?.submenu)
+        XCTAssertEqual(align.items.first { $0.title == "Right" }?.state, .on)
+        align.performActionForItem(at: try XCTUnwrap(align.items.firstIndex { $0.title == "Default" }))
+        XCTAssertEqual(try session.tableContext().alignment, UInt32(VIEM_TABLE_ALIGN_UNSPECIFIED))
+        XCTAssertEqual(try backend.serializedSource(typeName: EVDocument.markdownType), Data("<table><tr><td>a</td></tr></table>".utf8))
+        _ = try session.undo()
+        XCTAssertEqual(try backend.serializedSource(typeName: EVDocument.markdownType), Data(source.utf8))
+    }
+
     func testHoverDismissesWhenSelectionChangesAndContextActionsNameTheirTarget() throws {
         let (_, surface, _) = try surface("| Header | Other |\n| --- | --- |\n| body | value |")
         let editor = surface.editorView
@@ -175,7 +192,7 @@ final class EVTableEditingTests: XCTestCase {
         XCTAssertTrue(menu.items.contains { $0.title == "Insert row below header row" })
         XCTAssertTrue(menu.items.contains { $0.title == "Insert column left of column 1" })
         let align = try XCTUnwrap(menu.items.first { $0.title == "Column 1 alignment" }?.submenu)
-        XCTAssertEqual(align.items.map(\.title), ["Left", "Center", "Right"])
+        XCTAssertEqual(align.items.map(\.title), ["Default", "Left", "Center", "Right"])
     }
 
     func testRowHoverWorksOnBothSidesWithoutChangingSelectionAndKeepsItsTargetIntoWidget() throws {
@@ -422,7 +439,7 @@ final class EVTableEditingTests: XCTestCase {
         interaction.appendMenu(to: menu, event: key)
         XCTAssertFalse(menu.items.contains { $0.title.hasPrefix("Delete row") || $0.title.hasPrefix("Insert row") })
         let align = try XCTUnwrap(menu.items.first { $0.title == "Columns 2–3 alignment" }?.submenu)
-        XCTAssertEqual(align.items.map(\.state), [.off, .off, .off], "Mixed alignments mark no choice")
+        XCTAssertEqual(align.items.map(\.state), [.off, .off, .off, .off], "Mixed alignments mark no choice")
         align.performActionForItem(at: try XCTUnwrap(align.items.firstIndex { $0.title == "Center" }))
         surface.refreshPresentation()
         XCTAssertTrue(String(decoding: try backend.serializedSource(typeName: EVDocument.markdownType), as: UTF8.self)

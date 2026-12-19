@@ -334,6 +334,9 @@ Deliberate presentation differences from GitHub:
 - Table headers follow the alignment of their column's content. A header
   role alone never centers text. Honor explicit alignment in the source.
 - Table rows are never shaded; GitHub's alternate-row shading is omitted.
+- Preserve typed leading, trailing and repeated spaces in raw HTML cells
+  with numeric references. GitHub can collapse these spaces. Keep ordinary
+  interword spaces literal and retain normal wrapping opportunities.
 - Leading YAML front matter between `---` lines appears as a literal, editable
   YAML Code Block labelled `front matter`, with hidden delimiters and a disabled
   language picker. It never controls editor settings, isn't a selectable

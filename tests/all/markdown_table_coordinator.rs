@@ -316,6 +316,60 @@ fn obsolete_table_width_workers_cannot_replace_current_geometry() {
 }
 
 #[test]
+fn nested_insertions_keep_the_second_views_selection_on_the_original_cell() {
+    let source = concat!(
+        "<table><tr><td><table>",
+        "<tr><td>X</td></tr><tr><td>Y</td></tr>",
+        "</table></td><td>B</td></tr></table>"
+    );
+    fn child(core: &Editor) -> &viem_core::document::MarkdownTable {
+        &core.document().projection().tables()[0].rows[0].cells[0]
+            .nested.as_ref().unwrap()[0]
+    }
+    for insert_row in [true, false] {
+        let (mut core, active) = editor(source);
+        let passive = core.add_view(MockTextMeasurementProvider::new(), 500., 300.);
+        let table = child(&core).id;
+        let ids = child(&core).rows.iter()
+            .map(|r| (r.id, r.cells[0].id)).collect::<Vec<_>>();
+        let selection = |row, col| TableSelectionExtent {
+            table, anchor_row: row, active_row: row, anchor_column: col, active_column: col,
+        };
+        core.select_table_cells(passive, core.document().id(), core.document().revision(),
+            Some(selection(1, 0))).unwrap();
+        let intent = if insert_row {
+            TableEditIntent::InsertRow { table, row: 0, after: false }
+        } else {
+            TableEditIntent::InsertColumn { table, column: 0, after: false }
+        };
+        core.handle(active, CoreEvent::TableEdit {
+            document: core.document().id(), revision: core.document().revision(), intent,
+        }).unwrap();
+        let edited = core.document().source_bytes();
+        let verify = |core: &Editor, shifted: bool| {
+            let row = usize::from(shifted && insert_row);
+            let col = usize::from(shifted && !insert_row);
+            let current = child(core);
+            assert_eq!(current.id, table);
+            for (index, (row_id, cell_id)) in ids.iter().enumerate() {
+                assert_eq!(current.rows[index + row].id, *row_id);
+                assert_eq!(current.rows[index + row].cells[col].id, *cell_id);
+            }
+            assert_eq!(core.table_selection(passive).unwrap(), Some(selection(1 + row, col)));
+            let selected = &current.rows[1 + row].cells[col];
+            assert_eq!(&core.document().text()[selected.range.clone()], "Y");
+        };
+        verify(&core, true);
+        core.handle(active, CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo)).unwrap();
+        assert_eq!(core.document().source_bytes(), source.as_bytes());
+        verify(&core, false);
+        core.handle(active, CoreEvent::NavigateHistory(HistoryNavigationRequest::Redo)).unwrap();
+        assert_eq!(core.document().source_bytes(), edited);
+        verify(&core, true);
+    }
+}
+
+#[test]
 fn deleting_selected_cells_in_another_view_retires_the_rectangle() {
     let (mut core, view) = editor(SOURCE);
     let second = core.add_view(MockTextMeasurementProvider::new(), 500., 300.);

@@ -186,7 +186,7 @@ impl Document {
             }
             let at = edit.range.start;
             let syntax = if self.raw_table_prose(&edit.range) {
-                markdown_html_edit::literal_html(&input, self.encoding())
+                self.html_cell_literal(&input)
             } else {
                 self.escape_markdown_source_text(point.offset(), &input)?
             };

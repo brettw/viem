@@ -1820,7 +1820,7 @@ impl FormattedDocument {
         for (new,old) in row.cells.iter_mut().zip(&old.cells) {new.id=old.id;}
         let mut stats=RangeSpliceStats::default();
         table.rows=table.rows.splice_transformed(index..index+1,vec![row],0,0,0,0,&mut stats)?;
-        let source_index=if index==0 {0}else{index+1};
+        let source_index=index + usize::from(table.html.is_none() && index != 0);
         table.source_rows=table.source_rows.splice_transformed(source_index..source_index+1,vec![source_row],0,0,0,0,&mut stats)?;
         self.tables=self.tables.splice_transformed(table_index..table_index+1,vec![table],0,0,0,0,&mut stats)?;
         Some(stats)
@@ -1883,10 +1883,11 @@ impl FormattedDocument {
         while index<self.hard_lines.len() {presentation.push(self.hard_lines.get(index).unwrap());index+=1;}
         self.table_lines=Some(OrderedRangeStore::new(presentation));
     }
-    fn install_table_ids(&mut self, next_id:u64, previous:Option<&Self>) -> Result<u64,BlockIdentityError> {
-        self.install_table_ids_in(next_id, previous.map(|previous|(previous,0..previous.tables.len())), 0..self.tables.len())
+    fn install_table_ids(&mut self, next_id:u64, previous:Option<&Self>, patches: &[super::SourcePatch]) -> Result<u64,BlockIdentityError> {
+        self.install_table_ids_in(next_id, previous.map(|previous|(previous,0..previous.tables.len())), 0..self.tables.len(), patches)
     }
-    fn install_table_ids_in(&mut self, mut next_id:u64, previous:Option<(&Self,Range<usize>)>, indices:Range<usize>) -> Result<u64,BlockIdentityError> {
+    fn install_table_ids_in(&mut self, mut next_id:u64, previous:Option<(&Self,Range<usize>)>, indices:Range<usize>, patches: &[super::SourcePatch]) -> Result<u64,BlockIdentityError> {
+        let mut nested_locations = None;
         let replacing_all = indices == (0..self.tables.len());
         let mut tables = if replacing_all { std::mem::take(&mut self.tables).into_vec() }
             else { self.tables.get_range(&indices).ok_or(BlockIdentityError::InvalidProjection)? };
@@ -1936,7 +1937,9 @@ impl FormattedDocument {
                     if cell.nested.is_some() {
                         let previous = previous_cells.get(&cell.id)
                             .and_then(|(_, row)| row.cells.iter().find(|old| old.id == cell.id));
-                        markdown_html_tables::assign_nested_ids(cell, previous, &mut next_id)?;
+                        let locations = nested_locations.get_or_insert_with(||
+                            markdown_html_tables::NestedLocations::new(patches));
+                        markdown_html_tables::assign_nested_ids(cell, previous, locations, &mut next_id)?;
                     }
                 }
                 row.id=if let Some((_, previous))=old_row {
@@ -2773,7 +2776,7 @@ impl FormattedDocument {
         let next_id = allocate_unassigned_block_ids(&mut blocks, next_id)?;
         super::containers::reconcile(&mut blocks, &[], false);
         self.blocks = OrderedRangeStore::new(blocks);
-        let next_id=self.install_table_ids(next_id,None)?;
+        let next_id=self.install_table_ids(next_id,None,&[])?;
         let next_id = self.assign_initial_hard_line_ids(next_id)?;
         // Initial validation used the construction string. Literal snapshots
         // publish only bounded text buffers; a legacy flat read remains lazy.
@@ -2817,7 +2820,7 @@ impl FormattedDocument {
         super::containers::reconcile(&mut blocks, &previous_blocks, false);
         self.blocks = OrderedRangeStore::new(blocks);
         self.blocks.reuse_equal_chunks(&previous.blocks);
-        self.install_table_ids(u64::MAX,Some(previous))?;
+        self.install_table_ids(u64::MAX,Some(previous),&[])?;
         self.install_unchanged_hard_line_ids(previous)?;
         self.inline_images.reuse_equal_chunks(&previous.inline_images);
         self.inline_references.reuse_equal_chunks(&previous.inline_references);
@@ -2843,6 +2846,7 @@ impl FormattedDocument {
         edits: &[TextEdit],
         position_map: &PositionMap,
         next_id: u64,
+        source_patches: &[super::SourcePatch],
     ) -> Result<u64, BlockIdentityError> {
         if position_map.domain() != PositionDomain::FormattedText
             || position_map.source_revision() != previous.revision
@@ -2919,7 +2923,7 @@ impl FormattedDocument {
         super::containers::reconcile(&mut blocks, &previous_blocks, false);
         self.blocks = OrderedRangeStore::new(blocks);
         self.blocks.reuse_equal_chunks(&previous.blocks);
-        let next_id=self.install_table_ids(next_id,Some(previous))?;
+        let next_id=self.install_table_ids(next_id,Some(previous),source_patches)?;
         let next_id = self.reconcile_hard_line_ids(previous, edits, next_id)?;
         self.inline_images.reuse_equal_chunks(&previous.inline_images);
         self.inline_references.reuse_equal_chunks(&previous.inline_references);
@@ -2933,9 +2937,9 @@ impl FormattedDocument {
     /// explicit until nested/multi-line block transfer is modeled directly.
     pub(crate) fn install_reconciled_format_block_ids(
         &mut self, _format: Format, previous: &Self, edits: &[TextEdit],
-        position_map: &PositionMap, next_id: u64,
+        position_map: &PositionMap, next_id: u64, source_patches: &[super::SourcePatch],
     ) -> Result<u64, BlockIdentityError> {
-        self.install_reconciled_block_ids(previous, edits, position_map, next_id)
+        self.install_reconciled_block_ids(previous, edits, position_map, next_id, source_patches)
     }
 
     /// Reprojection may replace the format's complete style interpretation.
@@ -2946,11 +2950,12 @@ impl FormattedDocument {
         edits: &[TextEdit],
         position_map: &PositionMap,
         next_id: u64,
+        source_patches: &[super::SourcePatch],
     ) -> Result<u64, BlockIdentityError> {
         let parsed_blocks = self.blocks.to_vec();
         let parsed_sheet = self.style_sheet.clone();
         let parsed_document = self.document_style.clone();
-        let next_id = self.install_reconciled_block_ids(previous, edits, position_map, next_id)?;
+        let next_id = self.install_reconciled_block_ids(previous, edits, position_map, next_id, source_patches)?;
         let mut blocks = self.blocks.to_vec();
         for (block, parsed) in blocks.iter_mut().zip(parsed_blocks) {
             if block.direct_formatting != parsed.direct_formatting {
@@ -3048,7 +3053,7 @@ impl FormattedDocument {
             self.blocks.reuse_equal_chunks(&previous.blocks);
             self.hard_lines = OrderedRangeStore::new(lines);
             self.hard_lines.reuse_equal_chunks(&previous.hard_lines);
-            let next_id = self.install_table_ids(next_id, Some(previous))?;
+            let next_id = self.install_table_ids(next_id, Some(previous), &[])?;
             self.rebuild_table_presentation_lines();
             self.inline_images.reuse_equal_chunks(&previous.inline_images);
         self.inline_references.reuse_equal_chunks(&previous.inline_references);
@@ -3093,7 +3098,7 @@ impl FormattedDocument {
         self.blocks = OrderedRangeStore::new(blocks);
         self.blocks.reuse_equal_chunks(&previous.blocks);
         self.rebuild_hard_lines_from_blocks(Some(previous))?;
-        let next_id = self.install_table_ids(next_id, Some(previous))?;
+        let next_id = self.install_table_ids(next_id, Some(previous), &[])?;
         self.rebuild_table_presentation_lines();
         self.inline_images.reuse_equal_chunks(&previous.inline_images);
         self.inline_references.reuse_equal_chunks(&previous.inline_references);
@@ -5943,7 +5948,7 @@ pub(crate) fn splice_line_local_projection(
         old_formatted.end,new_formatted_end,previous.source_content_end,new_source_content_end,&mut range_stats)
         .ok_or(BlockIdentityError::InvalidProjection)?;
     if !regional.tables.is_empty() {
-        *next_projected_block_id=candidate.install_table_ids_in(*next_projected_block_id,Some((previous,table_indices)),changed_tables)?;
+        *next_projected_block_id=candidate.install_table_ids_in(*next_projected_block_id,Some((previous,table_indices)),changed_tables,source_patches)?;
     }
     if let Some(previous_lines)=&previous.table_lines {
         let start=previous_lines.partition_point(|line|line.range.end<old_formatted.start);
@@ -7746,7 +7751,7 @@ mod tests {
         )
         .unwrap();
         after
-            .install_reconciled_block_ids(&before, &edits, &map, next_id)
+            .install_reconciled_block_ids(&before, &edits, &map, next_id, &[])
             .unwrap();
         assert_eq!(after.blocks().len(), COUNT * 2 + 1);
         assert!(after
@@ -7940,7 +7945,7 @@ mod tests {
         .unwrap();
 
         candidate
-            .install_reconciled_block_ids(&previous, &edits, &map, next_id)
+            .install_reconciled_block_ids(&previous, &edits, &map, next_id, &[])
             .unwrap();
         assert_eq!(candidate.document_style, expected_root);
         assert_eq!(candidate.blocks()[0].id, expected_id);
@@ -7976,7 +7981,7 @@ mod tests {
             .unwrap();
 
             candidate
-                .install_reconciled_block_ids(&previous, &[edit], &map, next_id)
+                .install_reconciled_block_ids(&previous, &[edit], &map, next_id, &[])
                 .unwrap();
             assert_eq!(candidate.blocks.len(), 2);
             assert!(candidate.blocks().iter().all(|block| {
@@ -8010,7 +8015,7 @@ mod tests {
         .unwrap();
 
         candidate
-            .install_reconciled_block_ids(&previous, &[edit], &map, next_id)
+            .install_reconciled_block_ids(&previous, &[edit], &map, next_id, &[])
             .unwrap();
         assert_eq!(candidate.blocks()[0].style, StyleId::from("Heading1"));
         assert_eq!(candidate.blocks()[1].style, StyleId::from("Paragraph"));
@@ -8056,7 +8061,7 @@ mod tests {
         .unwrap();
 
         let after = candidate
-            .install_reconciled_block_ids(&previous, &edits, &map, next_id)
+            .install_reconciled_block_ids(&previous, &edits, &map, next_id, &[])
             .unwrap();
         assert_eq!(candidate.blocks.len(), LINES + 2);
         assert_eq!(candidate.blocks()[0].id, next_id);

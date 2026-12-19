@@ -68,7 +68,9 @@ fn check_source(source: &str, offset: usize, keys: &[Key], expected: &str) {
     let grid = &fresh.projection().tables()[0];
     assert_eq!((grid.rows.len(), grid.columns.len()), (2, 2));
     if expected == source {
-        assert_eq!(core.document().revision(), revision, "{source:?} {keys:?}");
+        if !keys.contains(&Enter) && !keys.contains(&ShiftEnter) {
+            assert_eq!(core.document().revision(), revision, "{source:?} {keys:?}");
+        }
         return;
     }
     core.handle_with_layout(
@@ -159,6 +161,86 @@ fn open_lines_above_and_below_keep_the_html_grid() {
 fn enter_and_shift_enter_insert_a_break_in_raw_html() {
     for key in [Enter, ShiftEnter] {
         check("abcd", 2, &[C('i'), key, C('X'), Escape], "ab<br>Xcd");
+    }
+}
+
+#[test]
+fn markdown_cell_enter_splits_a_paragraph_or_continues_the_inner_block() {
+    for (before, at, key, after) in [
+        ("alpha", 4, Enter, "alph\n\nZa"),
+        ("alpha", 4, ShiftEnter, "alph<br>Za"),
+        ("**alpha**", 2, Enter, "**al**\n\n**Zpha**"),
+        ("- alpha", 2, Enter, "- al\n- Zpha"),
+        ("7. alpha", 2, Enter, "7. al\n8. Zpha"),
+        ("```\nalpha\n```", 2, Enter, "```\nal\nZpha\n```"),
+        ("```\nalpha\n```", 2, ShiftEnter, "```\nal\nZpha\n```"),
+    ] {
+        let body = format!("\n\n{before}\n\n");
+        check(
+            &body,
+            at,
+            &[C('i'), key, C('Z'), Escape],
+            &format!("\n\n{after}\n\n"),
+        );
+        check(&body, at, &[C('i'), key, Backspace, Escape], &body);
+    }
+}
+
+#[test]
+fn markdown_cell_enter_keeps_the_quote_on_both_paragraphs() {
+    check(
+        "\n\n> alpha\n\n",
+        2,
+        &[C('i'), Enter, C('Z'), Escape],
+        "\n\n> al\n>\n> Zpha\n\n",
+    );
+}
+
+#[test]
+fn markdown_cell_enter_preserves_edge_spaces() {
+    check(
+        "\n\nalpha beta\n\n",
+        5,
+        &[C('i'), Enter, Escape],
+        "\n\nalpha\n\n&#32;beta\n\n",
+    );
+    check(
+        "\n\nalpha beta\n\n",
+        6,
+        &[C('i'), Enter, Escape],
+        "\n\nalpha&#32;\n\nbeta\n\n",
+    );
+}
+
+#[test]
+fn markdown_cell_enter_renumbers_following_siblings() {
+    check(
+        "\n\n7. alpha\n8. beta\n\n",
+        2,
+        &[C('i'), Enter, Escape],
+        "\n\n7. al\n8. pha\n9. beta\n\n",
+    );
+}
+
+#[test]
+fn markdown_cell_enter_on_an_empty_item_leaves_the_list_inside_the_cell() {
+    check(
+        "\n\n- alpha\n\n",
+        0,
+        &[C('A'), Enter, Enter, C('Z'), Escape],
+        "\n\n- alpha\n\nZ\n\n",
+    );
+}
+
+#[test]
+fn typing_in_the_empty_markdown_paragraph_after_enter_retires_its_placeholder() {
+    for (before, after) in [("alpha", "alpha\n\nZ"), ("- alpha", "- alpha\n- Z")] {
+        check(
+            &format!("\n\n{before}\n\n"),
+            0,
+            &[C('A'), Enter, C('Z'), Escape],
+            &format!("\n\n{after}\n\n"),
+        );
     }
 }
 

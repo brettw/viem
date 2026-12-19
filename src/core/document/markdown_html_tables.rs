@@ -34,9 +34,10 @@ fn marks(input: &NormalizedText, syntax: &Blocks, start: usize) -> Option<(usize
     let first = syntax
         .blocks
         .partition_point(|block| block.range.end <= start);
-    for block in &syntax.blocks[first..] {
+    let mut recovery = None;
+    'blocks: for block in &syntax.blocks[first..] {
         if block.range.end.saturating_sub(start) > MAX_BYTES {
-            return None;
+            break;
         }
         if !matches!(block.role, BlockRole::Html) {
             continue;
@@ -59,7 +60,7 @@ fn marks(input: &NormalizedText, syntax: &Blocks, start: usize) -> Option<(usize
                 // again for each unmatched opener. Within one block the tree
                 // builder recovers adjacent grids together.
                 "table" if cells.as_slice() == [false] && block.range.start > start => {
-                    return None;
+                    break 'blocks;
                 }
                 "table" if cells.last() != Some(&false) => {
                     if cells.len() >= 16 {
@@ -90,8 +91,13 @@ fn marks(input: &NormalizedText, syntax: &Blocks, start: usize) -> Option<(usize
         if cells.is_empty() {
             return (!marks.is_empty()).then_some((block.range.end, marks));
         }
+        // Without a matching close, recover only the first raw HTML block.
+        // A later Markdown paragraph or independent grid is not cell data.
+        recovery.get_or_insert((block.range.end, marks.len()));
     }
-    None
+    let (end, count) = recovery?;
+    marks.truncate(count);
+    Some((end, marks))
 }
 
 struct Element {
@@ -115,7 +121,7 @@ impl Element {
 /// Send the structural tokens to the existing WHATWG tree builder. Cell
 /// contents are projected from their own source below. This avoids making a
 /// second per-scalar DOM copy of long prose or parsing Markdown as markup.
-fn tree(marks: Vec<Mark>) -> Option<Vec<Element>> {
+fn tree(marks: Vec<Mark>, end: usize) -> Option<Vec<Element>> {
     let mut skeleton = String::new();
     for mark in &marks {
         skeleton.push('<');
@@ -128,7 +134,6 @@ fn tree(marks: Vec<Mark>) -> Option<Vec<Element>> {
     let mut rendered = Vec::new();
     let mut stack: Vec<Element> = Vec::new();
     let mut source = marks.into_iter().peekable();
-    let mut at = 0;
     for token in html5_tree::tokens(&skeleton) {
         let TokenKind::Tag(tag) = token.kind else {
             continue;
@@ -140,13 +145,11 @@ fn tree(marks: Vec<Mark>) -> Option<Vec<Element>> {
             .peek()
             .is_some_and(|mark| mark.tag.name == tag.name && mark.tag.end == tag.end);
         let Mark { tag, range } = if matches {
-            let mark = source.next()?;
-            at = mark.range.end;
-            mark
+            source.next()?
         } else {
             // An omitted end tag closes immediately before the following
             // structural tag, including any preceding character data.
-            let point = source.peek().map_or(at, |mark| mark.range.start);
+            let point = source.peek().map_or(end, |mark| mark.range.start);
             Mark {
                 tag,
                 range: point..point,
@@ -189,19 +192,21 @@ fn integer(value: &str) -> Option<u32> {
     })
 }
 fn dimension(tag: &Tag, name: &str) -> Option<u32> {
-    tag.attribute(name)?
-        .trim()
-        .parse::<u32>()
-        .ok()
-        .filter(|&n| n > 0)
+    let value = tag.attribute(name)?.trim();
+    let pixels = value
+        .split_at_checked(value.len().saturating_sub(2))
+        .filter(|(_, unit)| unit.eq_ignore_ascii_case("px"))
+        .map_or(value, |(number, _)| number);
+    pixels.parse::<u32>().ok().filter(|&n| n > 0)
 }
 fn width(tag: &Tag) -> Option<TableWidth> {
-    if let Some(percent) = tag.attribute("width")?.trim().strip_suffix('%') {
-        percent
-            .parse::<u32>()
-            .ok()
-            .filter(|&n| n > 0)
-            .map(TableWidth::Percent)
+    let value = tag.attribute("width")?.trim();
+    if let Some(percent) = value.strip_suffix('%') {
+        if !percent.bytes().all(|ch| ch.is_ascii_digit() || ch == b'.') {
+            return None;
+        }
+        let n = (percent.parse::<f64>().ok()? * 1_000_000.).round();
+        (n.is_finite() && n > 0.).then_some(TableWidth::PercentMillionths(n as u32))
     } else {
         dimension(tag, "width").map(TableWidth::Pixels)
     }
@@ -313,8 +318,13 @@ impl Grid {
                     .is_some_and(|v| v.eq_ignore_ascii_case("rtl")),
                 centered: alignment(&table.tag) == Some(TableAlignment::Center),
                 editable: table.authored(),
+                isolated_rows: false,
+                exit_offset: 0,
+                inside_details: false,
                 caption_back: None,
                 caption_body: None,
+                footer_start: None,
+                empty_body_end: None,
                 prelude_len: 0,
                 column_groups: Vec::new(),
             },
@@ -364,6 +374,14 @@ impl Grid {
             }
             let head = group.tag.name == "thead" && !seen_header;
             let foot = group.tag.name == "tfoot" && !seen_footer;
+            if foot {
+                grid.info.footer_start =
+                    Some(input.source_at(group.opening.start) - input.source_at(table.opening.start));
+            }
+            if group.tag.name == "tbody" {
+                grid.info.empty_body_end = (group.children.is_empty() && group.authored())
+                    .then(|| input.source_at(group.closing.start) - input.source_at(table.opening.start));
+            }
             seen_header |= head;
             seen_footer |= foot;
             groups.push((group_id, group, head, foot));
@@ -397,7 +415,9 @@ impl Grid {
                 }
                 grid.gap(input, group_cursor..tr.opening.start);
                 group_cursor = tr.closing.end;
-                grid.info.editable &= tr.authored();
+                // Explicit starts delimit source even when an optional end
+                // tag is omitted. An implied row has no such boundary.
+                grid.info.editable &= !tr.opening.is_empty();
                 let row = grid.rows.len();
                 let mut cells = Vec::new();
                 let mut column = 0usize;
@@ -408,7 +428,7 @@ impl Grid {
                     }
                     grid.gap(input, row_cursor..cell.opening.start);
                     row_cursor = cell.closing.end;
-                    grid.info.editable &= cell.authored();
+                    grid.info.editable &= !cell.opening.is_empty();
                     while occupied.get(column).is_some_and(|&end| end > row) {
                         column += 1;
                     }
@@ -429,20 +449,26 @@ impl Grid {
                         .and_then(integer)
                         .unwrap_or(1)
                         .clamp(1, 1000) as usize;
-                    let next = column.checked_add(colspan)?;
+                    let mut next = column.checked_add(colspan)?;
                     if next > MAX_SLOTS / total {
                         return None;
                     }
                     if occupied.len() < next {
                         occupied.resize(next, 0usize);
                     }
-                    if occupied[column..next].iter().any(|&end| end > row) {
-                        return None;
+                    // Keep both origins visible on a model error. Clip the
+                    // later rectangle at the first covered slot for display
+                    // only. The ambiguous grid cannot be edited in Preview.
+                    if let Some(free) = occupied[column..next].iter().position(|&end| end > row) {
+                        grid.info.editable = false;
+                        next = column + free;
                     }
+                    let colspan = next - column;
                     occupied[column..next].fill(row + rowspan);
-                    let alignment = [&cell.tag, &tr.tag, &group.tag]
-                        .into_iter()
-                        .find_map(alignment)
+                    let authored_alignment = alignment(&cell.tag);
+                    let alignment = authored_alignment
+                        .or_else(|| alignment(&tr.tag))
+                        .or_else(|| alignment(&group.tag))
                         .unwrap_or_default();
                     let vertical = [&cell.tag, &tr.tag, &group.tag]
                         .into_iter()
@@ -459,6 +485,7 @@ impl Grid {
                         colspan,
                         rowspan,
                         alignment,
+                        authored_alignment: authored_alignment.unwrap_or_default(),
                         vertical,
                         direction: [&cell.tag, &tr.tag, &group.tag, &table.tag]
                             .into_iter()
@@ -519,7 +546,13 @@ impl Grid {
             }
             grid.gap(input, group_cursor..group.closing.start);
         }
-        if grid.columns.is_empty() {
+        // A writer who has only started the first cell still needs the
+        // editable literal fragment. Recover an unclosed table only once a
+        // closing tag or the next origin establishes a real cell boundary.
+        if grid.columns.is_empty()
+            || !table.authored() && !grid.rows.iter().flat_map(|row| &row.cells)
+                .any(|cell| cell.body.end < table.closing.start)
+        {
             return None;
         }
         *budget = budget.checked_sub(total * grid.columns.len())?;
@@ -929,7 +962,7 @@ pub(super) fn project(
 ) -> Option<usize> {
     let input = builder.input;
     let (end, marks) = marks(input, builder.source_syntax, source_start)?;
-    let elements = tree(marks)?;
+    let elements = tree(marks, input.normalized_at(end))?;
     // A caption without a grid is an ordinary visible paragraph. Do not
     // manufacture an editable table slot, or swallow unmatched prose.
     if let [table] = elements.as_slice() {
@@ -978,9 +1011,15 @@ pub(super) fn project(
     if grids.is_empty() {
         return None;
     }
+    let single = grids.len() == 1;
     let mut cursor = input.normalized_at(source_start);
     let mut previous = false;
-    for grid in grids {
+    for mut grid in grids {
+        grid.info.isolated_rows = single
+            && grid.whole.start == cursor
+            && matches!(&input.text[grid.whole.end..input.normalized_at(end)], "" | "\n")
+            && grid.prelude.is_empty()
+            && grid.rows.windows(2).all(|pair| pair[0].whole.end <= pair[1].whole.start);
         if previous {
             builder.grid_boundary(hard);
         }
@@ -989,11 +1028,57 @@ pub(super) fn project(
         tables.push(builder.grid(grid, kind.clone(), quote_depth, hard));
         previous = true;
     }
-    let tail = trim(input, cursor..input.normalized_at(end));
-    if !tail.is_empty() {
+    let mut tail = trim(input, cursor..input.normalized_at(end));
+    let mut end = end;
+    // A single blank line can put the closing div in its own HTML block.
+    // Only cross that separator for a block made entirely of closing divs.
+    if tail.is_empty() {
+        let blocks = &builder.source_syntax.blocks;
+        let next = blocks.partition_point(|block| block.range.start < end);
+        if let Some(block) = blocks.get(next).filter(|block| {
+            matches!(block.role, BlockRole::Html)
+                && block.range.end.saturating_sub(source_start) <= MAX_BYTES
+                // Paragraph flow may already have folded the two physical
+                // endings into a single logical separator.
+                && matches!(&input.text[cursor..input.normalized_at(block.range.start)], "\n" | "\n\n")
+        }) {
+            let closing = trim(input, input.normalized_at(block.range.start)..input.normalized_at(block.range.end));
+            if html::table_wrapper_end(&input.text[closing.clone()]) == Some(closing.len()) {
+                tail = closing;
+                end = block.range.end;
+            }
+        }
+    }
+    // Closing the table's wrappers has no visible line of its own. In
+    // particular, Down at EOF must still see the table as the last block.
+    if let Some(offset) = html::table_wrapper_end(&input.text[tail.clone()]) {
+        let table = tables.last_mut()?;
+        let meta = table.html.as_mut()?;
+        meta.isolated_rows = false;
+        meta.inside_details = offset < tail.len();
+        let after = trim(input, tail.start..tail.start + offset);
+        if !after.is_empty() {
+            meta.exit_offset = input.source_at(after.end) - table.source_range.end;
+        }
+    } else if !tail.is_empty() {
         builder.grid_boundary(hard);
         let start = builder.output.len();
-        builder.grid_content(tail, hard, &mut Vec::new());
+        builder.grid_content(tail.clone(), hard, &mut Vec::new());
+        // An empty paragraph before a disclosure closes has no visible
+        // character to map. Give it a caret between its two authored tags.
+        if builder.output.len() == start {
+            if let Some((before, after)) = input.text[tail.clone()].split_once("<p></p>") {
+                if (before.is_empty() || html::table_wrapper_end(before) == Some(before.len()))
+                    && html::table_wrapper_end(after.trim_start()) == Some(0)
+                {
+                    let at = input.source_at(tail.start + before.len() + "<p>".len());
+                    builder.push_provenance(ProvenanceSpan {
+                        formatted: start..start,
+                        source: at..at,
+                    });
+                }
+            }
+        }
         let mut block = Block::new(
             0,
             start..builder.output.len(),
@@ -1175,7 +1260,7 @@ impl MarkdownBuilder<'_> {
                 }
             }
             if !marks.is_empty() {
-                if let Some(nodes) = tree(marks) {
+                if let Some(nodes) = tree(marks, body.end) {
                     let mut budget = MAX_SLOTS;
                     if let Some(grids) = nodes
                         .iter()
@@ -1263,12 +1348,58 @@ impl MarkdownBuilder<'_> {
     }
 }
 
-/// A nested cell has no separate top-level paragraph ID. Reuse the previous
-/// child's identities when its parent survives a reparse, or allocate from
-/// the document's normal projected identity sequence.
+/// A nested cell has no separate block ID. Its opening tag, like the
+/// opening of a row or child table, survives inserting identical siblings
+/// on either side. Index the source deltas once per affected projection.
+pub(super) struct NestedLocations<'a> {
+    patches: &'a [crate::document::SourcePatch],
+    deltas: Vec<i128>,
+}
+
+impl<'a> NestedLocations<'a> {
+    pub(super) fn new(patches: &'a [crate::document::SourcePatch]) -> Self {
+        let mut deltas = vec![0];
+        for patch in patches {
+            deltas.push(deltas.last().unwrap() + patch.replacement().len() as i128
+                - patch.range().len() as i128);
+        }
+        Self { patches, deltas }
+    }
+
+    fn key(&self, index: usize, start: usize) -> usize {
+        // Unchanged projections and transfers do not supply source patches.
+        if self.patches.is_empty() { index } else { start }
+    }
+
+    fn surviving<'b, T: 'b>(
+        &self,
+        old: impl Iterator<Item = &'b T>,
+        owner: impl Fn(&T) -> Option<Range<usize>>,
+    ) -> std::collections::HashMap<usize, &'b T> {
+        old.enumerate().filter_map(|(index, item)| {
+            if self.patches.is_empty() {
+                return Some((index, item));
+            }
+            let anchor = owner(item)?;
+            let i = self.patches.partition_point(|p| p.range().end <= anchor.start);
+            if let Some(patch) = self.patches.get(i).filter(|p| p.range().start <= anchor.start) {
+                // Changing an opening tag's attributes retains the cell.
+                // Never transfer identity from a removed element to the
+                // next element that slides into its old source position.
+                if patch.range() != anchor || patch.replacement().is_empty() {
+                    return None;
+                }
+            }
+            let at = usize::try_from(anchor.start as i128 + self.deltas[i]).ok()?;
+            Some((at, item))
+        }).collect()
+    }
+}
+
 pub(super) fn assign_nested_ids(
     cell: &mut MarkdownTableCell,
     previous: Option<&MarkdownTableCell>,
+    locations: &NestedLocations<'_>,
     next: &mut u64,
 ) -> Result<(), BlockIdentityError> {
     fn identity(previous: Option<u64>, next: &mut u64) -> Result<u64, BlockIdentityError> {
@@ -1282,18 +1413,35 @@ pub(super) fn assign_nested_ids(
     let Some(nested) = &mut cell.nested else {
         return Ok(());
     };
+    let mut tables = locations.surviving(
+        previous.and_then(|c| c.nested.as_ref()).into_iter().flat_map(|v| v.iter()),
+        |t| Some(t.source_range.start..t.source_range.start),
+    );
     for (index, table) in Arc::make_mut(nested).iter_mut().enumerate() {
-        let old = previous
-            .and_then(|c| c.nested.as_ref())
-            .and_then(|v| v.get(index));
+        let old = tables.remove(&locations.key(index, table.source_range.start));
         table.id = identity(old.map(|t| t.id), next)?;
+        let mut rows = locations.surviving(
+            old.into_iter().flat_map(|t| t.rows.iter()),
+            |r| Some(r.source_range.start..r.source_range.start),
+        );
         for (r, row) in table.rows.iter_mut().enumerate() {
-            let old_row = old.and_then(|t| t.rows.get(r));
+            let old_row = rows.remove(&locations.key(r, row.source_range.start));
             row.id = identity(old_row.map(|r| r.id), next)?;
+            let mut cells = locations.surviving(
+                old_row.into_iter().flat_map(|r| r.cells.iter()),
+                |c| (!c.missing).then(|| c.html.as_ref().map_or_else(
+                    || c.source_range.clone(), |h| h.opening.clone(),
+                )),
+            );
             for (c, child) in row.cells.iter_mut().enumerate() {
-                let old_cell = old_row.and_then(|r| r.cells.get(c));
+                let start = child.html.as_ref().map_or(child.source_range.start, |h| h.opening.start);
+                let old_cell = if child.missing && !locations.patches.is_empty() {
+                    None
+                } else {
+                    cells.remove(&locations.key(c, start))
+                };
                 child.id = identity(old_cell.map(|c| c.id), next)?;
-                assign_nested_ids(child, old_cell, next)?;
+                assign_nested_ids(child, old_cell, locations, next)?;
             }
         }
         table.rows.freeze();

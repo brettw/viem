@@ -158,6 +158,156 @@ fn row_spans_grow_then_move_with_their_content() {
 }
 
 #[test]
+fn resetting_alignment_removes_only_explicit_single_column_overrides() {
+    let source = concat!(
+        "<table><tbody align='right'><tr><th colspan=2 align=center>Head</th></tr>",
+        "<tr><td id=a ALIGN = 'center' width=80>A</td><td align=left>B</td></tr></tbody></table>"
+    );
+    let expected = source.replace(" ALIGN = 'center'", "").replace(" align=left", "");
+    let mut d = doc(source);
+    edit(&mut d, |table| TableEditIntent::SetAlignment {
+        table, columns: 0..2, alignment: TableAlignment::Unspecified,
+    });
+    assert_eq!(d.source_bytes(), expected.as_bytes());
+    let t = &d.projection().tables()[0];
+    assert_eq!(t.rows[0].cells[0].html.as_ref().unwrap().alignment, TableAlignment::Center);
+    assert_eq!(t.columns, [TableAlignment::Right, TableAlignment::Right]);
+    assert!(d.undo());
+    assert_eq!(d.source_bytes(), source.as_bytes());
+    assert!(d.redo());
+    assert_eq!(d.source_bytes(), expected.as_bytes());
+}
+
+#[test]
+fn split_and_insert_copy_authored_alignment_but_keep_header_inference_live() {
+    for (data, split_data, inserted_data) in [
+        (
+            "<tr><td align='center'>B</td></tr>",
+            r#"<tr><td align='center' colspan="2">B</td></tr>"#,
+            r#"<tr><td align='center'>B</td><td align="center"></td></tr>"#,
+        ),
+        (
+            "<tr align=center><td>B</td></tr>",
+            r#"<tr align=center><td colspan="2">B</td></tr>"#,
+            "<tr align=center><td>B</td><td></td></tr>",
+        ),
+    ] {
+        let source = format!("<table><tr><th>A</th></tr>{data}</table>");
+        for (split, body) in [(true, split_data), (false, inserted_data)] {
+            let mut d = doc(&source);
+            edit(&mut d, |table| if split {
+                TableEditIntent::Split { table, row: 0, column: 0, horizontal: false }
+            } else {
+                TableEditIntent::InsertColumn { table, column: 0, after: true }
+            });
+            let expected = format!("<table><tr><th>A</th><th></th></tr>{body}</table>");
+            assert_eq!(d.source_bytes(), expected.as_bytes());
+            for cell in &d.projection().tables()[0].rows[0].cells {
+                assert_eq!(cell.html.as_ref().unwrap().alignment, TableAlignment::Center);
+            }
+            assert!(d.undo());
+            assert_eq!(d.source_bytes(), source.as_bytes());
+        }
+    }
+}
+
+#[test]
+fn standalone_row_edits_keep_indentation_quote_prefixes_and_line_endings() {
+    for (prefix, eol) in [("", "\n"), ("> ", "\n"), ("  ", "\r\n")] {
+        let table = |values: &[&str]| {
+            let mut text = format!("{prefix}<table>{eol}");
+            for value in values {
+                text.push_str(&format!("{prefix}<tr><td>{value}</td></tr>{eol}"));
+            }
+            format!("{text}{prefix}</table>")
+        };
+        let source = table(&["a", "b", "c"]);
+        let mut d = doc(&source);
+        edit(&mut d, |table| TableEditIntent::DeleteRows { table, rows: 1..2 });
+        assert_eq!(d.source_bytes(), table(&["a", "c"]).as_bytes());
+        assert!(d.undo());
+        for (row, after) in [(0, true), (1, false)] {
+            edit(&mut d, |table| TableEditIntent::InsertRow { table, row, after });
+            assert_eq!(d.source_bytes(), table(&["a", "", "b", "c"]).as_bytes());
+            assert!(d.undo());
+            assert_eq!(d.source_bytes(), source.as_bytes());
+        }
+    }
+}
+
+#[test]
+fn explicit_row_insertion_stays_in_the_footer() {
+    let source = "<table><tbody><tr><td>A</td></tr></tbody><tfoot><tr><td>sum</td></tr></tfoot></table>";
+    let mut d = doc(source);
+    edit(&mut d, |table| TableEditIntent::InsertRow { table, row: 1, after: true });
+    assert_eq!(d.source_bytes(), source.replace("</tfoot>", "<tr><td></td></tr></tfoot>").as_bytes());
+    assert!(d.projection().tables()[0].rows[2].html.as_ref().unwrap().foot);
+    assert!(d.undo());
+    assert_eq!(d.source_bytes(), source.as_bytes());
+}
+
+#[test]
+fn tab_from_the_footer_appends_to_the_final_body_and_focuses_the_new_cell() {
+    use viem_core::{
+        command::{InputEvent, Key},
+        document::{BoundaryAffinity, HistoryNavigationRequest},
+        layout::MockTextMeasurementProvider,
+        Core, CoreEvent,
+    };
+    let footer = "<tfoot><tr><th>total</th></tr></tfoot>";
+    let first = "<tbody><tr><td>A</td></tr></tbody>";
+    let head = "<thead><tr><th>H</th></tr></thead>";
+    for (before, body, after) in [
+        (first, "<tbody><tr><td>B</td></tr></tbody>", footer),
+        (footer, first, ""),
+        (head, "", footer),
+        ("", "", footer),
+        (first, "<tbody></tbody>", footer),
+    ] {
+        let source = format!("<table>{before}{body}{after}</table>");
+        let mut core = Core::new(doc(&source));
+        let view = core.add_view(MockTextMeasurementProvider::new(), 600., 400.);
+        let at = core.document().text().find("total").unwrap();
+        core.handle_with_layout(view, CoreEvent::PlaceCursor {
+            document_revision: core.document().revision(),
+            text_offset: at,
+            affinity: BoundaryAffinity::Downstream,
+            extend_selection: false,
+        }).unwrap();
+        for input in [InputEvent::key('i'), InputEvent::Key(Key::Tab)] {
+            core.handle_with_layout(view, CoreEvent::Input(input)).unwrap();
+        }
+        let body = if body.is_empty() { "<tbody></tbody>" } else { body };
+        let body = body.replace("</tbody>", "<tr><td></td></tr></tbody>");
+        let expected = format!("<table>{before}{body}{after}</table>");
+        assert_eq!(core.document().source_bytes(), expected.as_bytes(), "{source}");
+        let rows = &core.document().projection().tables()[0].rows;
+        let added = &rows[rows.len() - 2];
+        assert!(!added.html.as_ref().unwrap().foot);
+        assert_eq!(core.command_state(view).unwrap().cursor(), added.cells[0].range.start);
+        core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape))).unwrap();
+        core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo)).unwrap();
+        assert_eq!(core.document().source_bytes(), source.as_bytes());
+    }
+}
+
+#[test]
+fn html_cell_dimensions_accept_pixel_units_and_fractional_percentages() {
+    use viem_core::document::TableWidth;
+    let source = "<table><tr><td width='80px' height='32px'>a</td><td width='12.5%'>b</td><td width='1em'>c</td></tr></table>";
+    let d = doc(source);
+    let cells = &d.projection().tables()[0].rows[0].cells;
+    assert_eq!(cells[0].html.as_ref().unwrap().width, Some(TableWidth::Pixels(80)));
+    assert_eq!(cells[0].html.as_ref().unwrap().height, Some(32));
+    assert_eq!(cells[1].html.as_ref().unwrap().width, Some(TableWidth::PercentMillionths(12_500_000)));
+    assert_eq!(cells[2].html.as_ref().unwrap().width, None);
+    let html = String::from_utf8(d.prepare_html_export().render().unwrap()).unwrap();
+    assert!(html.contains("width:80px"));
+    assert!(html.contains("width:12.5%"));
+    assert_eq!(d.source_bytes(), source.as_bytes());
+}
+
+#[test]
 fn raw_inline_formatting_preserves_markup_and_undo() {
     use viem_core::document::SemanticInlineStyle::*;
     for (style, tag) in [(Strong, "strong"), (Emphasis, "em"), (Code, "code")] {

@@ -368,3 +368,54 @@ fn continuing_after_spaces_keeps_each_space_and_preserves_authored_entities() {
         assert_eq!(document(source).text(), doc.text());
     }
 }
+
+#[test]
+fn raw_cell_prose_keeps_ordinary_spaces_and_backslashes_literal() {
+    let text = r" de  f\g & <tag> z ";
+    for bulk in [true, false] {
+        let mut doc = document(&table("abc"));
+        let mut at = doc.projection().tables()[0].rows[0].cells[1].range.end;
+        if bulk {
+            doc.insert(at, text).unwrap();
+        } else {
+            for ch in text.chars() {
+                doc.insert(at, &ch.to_string()).unwrap();
+                at += ch.len_utf8();
+            }
+        }
+        let saved = table(r"abc de&#32;&#32;f\g &amp; &lt;tag&gt; z&#32;");
+        assert_eq!(doc.source_bytes(), saved.as_bytes());
+        assert_eq!(document(&saved).text(), format!("left\nabc{text}\nsafe"));
+    }
+}
+
+#[test]
+fn optional_cell_and_row_closes_stay_omitted_when_editing_their_authored_contents() {
+    let source = "<table><tr><td>one<td>two<tr><td>three<td>four</table>";
+    for word in ["one", "two", "three", "four"] {
+        let mut doc = document(source);
+        let at = doc.text().find(word).unwrap() + word.len();
+        doc.insert(at, "!").unwrap();
+        let saved = source.replace(word, &format!("{word}!"));
+        assert_eq!(doc.source_bytes(), saved.as_bytes());
+        assert_eq!(document(&saved).text(), doc.text());
+        assert!(doc.undo());
+        assert_eq!(doc.source_bytes(), source.as_bytes());
+    }
+}
+
+#[test]
+fn damaged_grids_show_each_origin_once_without_exposing_ambiguous_cell_edits() {
+    for (source, expected) in [
+        ("<table><tr><td>a</td><td>b</td></tr>\n\nnext", "a\nb\nnext"),
+        ("<table><tr><td>a<td>b", "a\nb"),
+        ("<table><tr><td>a</td><td rowspan=2>b</td></tr><tr><td colspan=2>c</td></tr></table>", "a\nb\nc"),
+    ] {
+        let mut doc = document(source);
+        assert_eq!(doc.text(), expected, "{source}");
+        let grid = &doc.projection().tables()[0];
+        assert!(!grid.html.as_ref().unwrap().editable);
+        assert!(doc.insert(0, "x").is_err());
+        assert_eq!(doc.source_bytes(), source.as_bytes());
+    }
+}

@@ -193,7 +193,11 @@ coordinates**. In particular a footer can precede a body in source.
   5, 6, 2). Do not sort all groups by tag.
 - Keep actual source contributions, including tags, attributes, whitespace,
   entities and container prefixes. Mark implied structure separately.
-  An implied `tbody` does not prevent editing an authored cell. A missing
+  An implied `tbody` does not prevent editing an authored cell. When row
+  and cell starts are explicit, their optional end tags may stay omitted.
+  Keep an implied row or a recovered unclosed table read-only. Recover an
+  unclosed grid within its raw HTML block once at least one cell has a
+  known end. Until then keep the unfinished fragment editable as source. A missing
   tag supplies no writable bytes. Never infer a source interval from the
   first and last displayed characters.
 - Follow the [HTML table model](https://html.spec.whatwg.org/multipage/tables.html#table-model).
@@ -208,7 +212,8 @@ coordinates**. In particular a footer can precede a body in source.
   widen the grid. A later colspan can intersect an earlier rowspan even
   when its start slot is free. GitHub drew overlapping rectangles with
   both texts visible. Treat this as a model error. Preserve both contents,
-  disable ambiguous targets and fall back locally if needed.
+  clip the later span at the first occupied slot for display and keep
+  that grid read-only.
   No browser-specific overlap painting is required.
 - Use sparse intervals and checked arithmetic. Bound nesting, implied
   cells, span work, text, geometry and retained state. A tiny input with
@@ -345,7 +350,9 @@ the simplest inputs. Separate these responsibilities in the core.
 3. Start with single-column cells across **all** rows. Take the maximum
    minimum and preferred contributions per column. A valid pixel width
    supplies a preference bounded below by the content minimum. Competing
-   pixel hints use the largest. Record the largest percentage separately.
+   pixel hints use the largest. Accept positive integer pixel sizes with
+   or without `px` and fractional percentage widths such as `12.5%`.
+   Record the largest percentage separately.
    Classify columns with percentage first, then pixel, then automatic.
 4. Process colspans in increasing span length. Within a length, compute
    each cell's deficits against the same previous measures, then take
@@ -482,11 +489,17 @@ line within one cell and a physical source line are distinct.
   linewise operator inside an HTML grid affects only the cell text on
   those lines; it never deletes tags, and it is rejected where that text
   spans cells, as cross-cell line operations are in pipe tables.
+  Explicit source ranges for Ex yank and delete can include whole tables
+  and surrounding lines in either line mode. Check every table touched.
+  A partial range must resolve to text in one cell. A tags-only line
+  inside the grid supplies no such text.
 - Left/Right follow existing caret and bidi rules. Cell traversal visits
   each origin once in reading order. Tab/Shift-Tab in pipe cells keep
   their selection, first-cell stop and last-cell append behavior, and
-  HTML cells behave the same way, appending a row as the row controls
-  do. At a nested edge resume in the enclosing
+  HTML cells behave the same way. Tab from the last footer cell appends
+  to the final body and moves to its new row. Create a body before the
+  footer if needed. Explicit row insertion stays in the targeted group.
+  At a nested edge resume in the enclosing
   content. Preserve code and list editing keys inside Markdown blocks.
 - Hit test the innermost cell using current geometry, including padding,
   shared edges, wrapped links, images and checkboxes. Keep row and column
@@ -511,14 +524,17 @@ line within one cell and a physical source line are distinct.
   whole-table selection when a drag reaches into a table from outside.
 - Preserve [table exits](tests/all/markdown_table_exit.rs) and apply them
   to HTML grids too. `o` on the last
-  grid row opens a paragraph after the table. Enter on an empty last
+  grid row opens a paragraph after the table, even in a one-row grid.
+  Use Enter or Shift-Enter to add a line inside that row. Enter on an empty last
   **body** row removes that row and exits. Elsewhere these add cell lines.
   Shift-Enter adds a hard break where representable. Only Insert Down
   past the final displayed line of the last row at document end can open
   a temporary paragraph. Escape or Up before further changes restores the
   clean state. Keep list and quote ownership. Leaving an HTML grid writes
   the paragraph after its closing tag, with the blank line that resumes
-  Markdown. A nested exit opens a paragraph after the nested table inside
+  Markdown. Pass trailing presentation `</div>` tags but stay inside
+  `<details>`. Never move past unrelated content to find a closing tag.
+  A nested exit opens a paragraph after the nested table inside
   its parent cell and never escapes that cell.
 - In a raw HTML cell, Enter, Shift-Enter, `o` and `O` add a line within
   the cell, written as `<br>` (or a literal ending in preformatted text),
@@ -617,9 +633,13 @@ column before or after, delete rows and columns, and set column alignment.
   shrinks spans that cross it. A spanning cell that originates in a deleted
   row or column moves its origin to the next surviving slot, keeping its
   content. Deleting the last row or column removes the table, as for pipes.
-- Column alignment writes `align` on each cell of that column, removing a
-  redundant row or group value only when that doesn't change other cells.
-  A cell covering several columns keeps its own alignment.
+- Column alignment writes `align` on each single-column origin in the
+  column. Default removes its explicit alignment and restores inheritance.
+  Preserve row and group values and multi-column cells. Splitting and
+  inserting cells copy only alignment authored on the cell itself.
+- Keep compact rows compact. For a standalone row preserve the indentation
+  and container prefix on insertion and remove the complete line on
+  deletion, including when Enter removes the final empty row.
 - Pasting a grid of cells into an HTML grid stays rejected; only the
   controls and Tab grow the table.
 
@@ -708,6 +728,11 @@ outside it.
   outside the patch, omitted tags, attributes, comments and hidden bytes.
   Check whitespace collapse and tag activation on both sides. In raw HTML
   use `<br>` for inline breaks and literal endings in preformatted text.
+  Write ordinary interword spaces and backslashes literally. Protect
+  typed spaces at line edges and in repeated runs with `&#32;` so they
+  remain editable. Return a single space to literal spelling when typing
+  continues. GitHub may collapse those references. Never substitute a
+  nonbreaking space, which would also change wrapping.
   Never introduce a blank line that silently switches parsing mode.
 - In Markdown regions keep the inner block's commands, typing context and
   syntax protections. Verify the resulting HTML ownership too. Reserve

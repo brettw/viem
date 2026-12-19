@@ -75,6 +75,27 @@ pub(super) struct Token {
     pub range: Range<usize>,
     pub kind: TokenKind,
 }
+
+/// When only wrapper closes follow a table, a new paragraph can follow
+/// presentation divs but must remain inside a disclosure. Return the byte
+/// offset before the first closing details tag or after the last div.
+pub(super) fn table_wrapper_end(text: &str) -> Option<usize> {
+    if !text.trim_start().starts_with("</") {
+        return None;
+    }
+    let mut end = None;
+    for token in tokenize(text) {
+        match token.kind {
+            TokenKind::Tag(tag) if tag.end && tag.name == "div" => {}
+            TokenKind::Tag(tag) if tag.end && tag.name == "details" => {
+                end.get_or_insert(token.range.start);
+            }
+            TokenKind::Text if text[token.range].trim().is_empty() => {}
+            _ => return None,
+        }
+    }
+    Some(end.unwrap_or(text.len()))
+}
 fn space(c: u8) -> bool {
     matches!(c, b' ' | b'\t' | b'\r' | b'\n' | 12)
 }

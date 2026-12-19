@@ -397,3 +397,36 @@ fn opening_shares_one_block_grammar_pass_across_projection_classifiers() {
         assert_eq!(document.source_bytes(), source.as_bytes());
     }
 }
+
+#[test]
+fn html_cell_typing_reprojects_one_row_even_with_a_large_suffix() {
+    for (encoding, newline, body) in [
+        (Encoding::Utf8, "", "beta"),
+        (Encoding::Utf16Le, "\r\n", "beta"),
+        (Encoding::Utf8, "\r\n", "\r\n\r\nbeta\r\n\r\n"),
+    ] {
+        let row = format!("<tr><td>alpha</td><td>{body}</td></tr>");
+        let rows = format!("{row}{newline}").repeat(256);
+        let source = format!("Start\r\n\r\n<table>{newline}{rows}</table>\r\n\r\n{}", "Unrelated prose.\r\n\r\n".repeat(256));
+        let original = encode_fixture(&source, encoding);
+        let mut doc = Document::from_bytes(original.clone(), encoding, Format::Markdown).unwrap();
+        let table = &doc.projection().tables()[0];
+        let cell = &table.rows[128].cells[1];
+        let id = cell.id;
+        let at = cell.range.start + 2;
+        let (result, work) = measure_document_work(|| doc.insert(at, "λ"));
+        result.unwrap();
+        assert_eq!(work.full_projection_candidates, 0, "{work:?}");
+        assert!(work.projected_formatted_bytes < 32, "{work:?}");
+        assert!(work.source_decoded_bytes < 4096, "{work:?}");
+        assert_eq!(work.formatted_full_materialized_bytes, 0, "{work:?}");
+        assert_eq!(doc.projection().tables()[0].rows[128].cells[1].id, id);
+        let saved = doc.source_bytes();
+        let reopened = Document::from_bytes(saved.clone(), encoding, Format::Markdown).unwrap();
+        same_table_positions(&doc, &reopened);
+        assert!(doc.undo());
+        assert_eq!(doc.source_bytes(), original);
+        assert!(doc.redo());
+        assert_eq!(doc.source_bytes(), saved);
+    }
+}

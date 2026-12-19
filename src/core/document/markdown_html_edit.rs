@@ -82,13 +82,33 @@ pub(super) fn edit_changes_literal_html_grammar(
 }
 
 pub(super) fn literal_html(text: &str, encoding: super::super::Encoding) -> String {
+    encode_html(text, encoding, None)
+}
+
+/// In raw cell prose a backslash has no Markdown meaning. Only protect a
+/// space if it could fold at a line edge or into an adjacent space.
+pub(super) fn raw_cell_html(
+    text: &str,
+    encoding: super::super::Encoding,
+    word_before: bool,
+    word_after: bool,
+) -> String {
+    encode_html(text, encoding, Some((word_before, word_after)))
+}
+
+fn encode_html(text: &str, encoding: super::super::Encoding, cell_edges: Option<(bool, bool)>) -> String {
     let mut output = String::new();
-    for ch in text.chars() {
+    let word = |byte: &u8| !byte.is_ascii_whitespace();
+    for (at, ch) in text.char_indices() {
         match ch {
             '&' => output.push_str("&amp;"),
             '<' => output.push_str("&lt;"),
             '>' => output.push_str("&gt;"),
-            '\\' => output.push_str("&#92;"),
+            '\\' if cell_edges.is_none() => output.push_str("&#92;"),
+            ' ' if cell_edges.is_some_and(|(left, right)| {
+                text.as_bytes()[..at].last().map_or(left, word)
+                    && text.as_bytes().get(at + 1).map_or(right, word)
+            }) => output.push(' '),
             ' ' => output.push_str("&#32;"),
             '\t' => output.push_str("&#9;"),
             '\n' => output.push_str("<br>"),
@@ -417,6 +437,25 @@ impl Document {
         // initial insertion between an empty pair of cell tags.
         if edits.iter().any(|edit| self.projection().table_at(edit.range.start).is_some_and(|t| t.html.is_some())) {
             return Ok(None);
+        }
+        // An empty paragraph after a table inside a disclosure can have a
+        // source-backed caret outside the block's nonempty contributors.
+        // Insert at that precise boundary without converting the grid.
+        if let [edit] = edits {
+            if edit.range.is_empty() && !edit.replacement.contains('\n')
+                && edit.range.start.checked_sub(1).and_then(|at| self.projection().table_at(at))
+                    .is_some_and(|t| t.html.is_some() && t.range.end + 1 == edit.range.start)
+                && self.projection().blocks_for_region(&edit.range).iter()
+                    .any(|b| b.markdown_html && b.range == edit.range)
+            {
+                let seed = self.projection().provenance_touching(&edit.range).into_iter()
+                    .find(|span| span.formatted == edit.range && span.source.is_empty());
+                if let Some(seed) = seed {
+                    let syntax = self.html_cell_literal(&edit.replacement);
+                    let patch = SourcePatch::primary(seed.source, self.encoding().encode_fragment(&syntax)?);
+                    return self.prepare_text_edits_with_patch_policy(edits.to_vec(), Some(vec![patch]), true).map(Some);
+                }
+            }
         }
         if let Some(prepared) = self.prepare_markdown_literal_html_edits(edits)? {
             return Ok(Some(prepared));

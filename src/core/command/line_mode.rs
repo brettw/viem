@@ -1055,7 +1055,7 @@ impl CommandInterpreter {
         }
         let mut extent = extent;
         let in_html_cell = if let Some(source) = &extent.source {
-            if let Some(content) = document.html_table_line_content(source)? {
+            if let Some(content) = document.html_table_line_content(source, false)? {
                 extent.text = content;
                 extent.source = None;
                 true

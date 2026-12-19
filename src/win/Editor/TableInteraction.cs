@@ -226,9 +226,9 @@ internal sealed partial class EditorPane
     private MenuFlyout TableAlignmentMenu(ViemTableContext context)
     {
         var menu = new MenuFlyout();
-        foreach (var (name, alignment, glyph) in new[] { ("Left", 1u, "\uE8E4"), ("Center", 2u, "\uE8E3"), ("Right", 3u, "\uE8E2") }) {
+        foreach (var (name, alignment, glyph) in new[] { ("Default", 0u, "\uE7A7"), ("Left", 1u, "\uE8E4"), ("Center", 2u, "\uE8E3"), ("Right", 3u, "\uE8E2") }) {
             // Columns with different alignments check no choice.
-            var item = new ToggleMenuFlyoutItem { Text = name, IsChecked = Math.Max(1, context.alignment) == alignment, Icon = new FontIcon { Glyph = glyph } };
+            var item = new ToggleMenuFlyoutItem { Text = name, IsChecked = context.alignment == alignment, Icon = new FontIcon { Glyph = glyph } };
             item.Click += (_, _) => PerformTableAction(context, 7, alignment); menu.Items.Add(item);
         }
         return menu;

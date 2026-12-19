@@ -95,10 +95,21 @@ pub(super) fn placeholder_source_range(
     if document.format() != super::Format::Markdown {
         return Ok(None);
     }
-    let Some(block) = super::edit_boundary::paragraph_at(document, at)? else { return Ok(None) };
-    if block.range != (at..at) || !matches!(block.kind, BlockKind::Paragraph | BlockKind::ListItem { .. })
-        || block.markdown_html || super::edit_boundary::is_code_paragraph(document, &block)? {
-        return Ok(None);
+    if let Some(table) = document.projection().table_at(at) {
+        let Some((_, cell)) = table.at_offset(at, None).and_then(|grid| grid.cell_at(at))
+            else { return Ok(None) };
+        let offset = at - cell.range.start;
+        if !cell.html.as_ref().is_some_and(|meta| meta.blocks
+            .get(meta.blocks.partition_point(|block| block.range.end < offset))
+            .is_some_and(|block| block.markdown && block.range == (offset..offset))) {
+            return Ok(None);
+        }
+    } else {
+        let Some(block) = super::edit_boundary::paragraph_at(document, at)? else { return Ok(None) };
+        if block.range != (at..at) || !matches!(block.kind, BlockKind::Paragraph | BlockKind::ListItem { .. })
+            || block.markdown_html || super::edit_boundary::is_code_paragraph(document, &block)? {
+            return Ok(None);
+        }
     }
     // At the end of a terminated document the downstream point is on the
     // empty line after the placeholder, so the upstream point is tried too.

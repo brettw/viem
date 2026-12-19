@@ -46,6 +46,8 @@ mod markdown_table_edit;
 mod html_table_edit;
 #[path = "html_table_join.rs"]
 mod html_table_join;
+#[path = "html_table_break.rs"]
+mod html_table_break;
 #[path = "markdown_table_projection.rs"]
 mod markdown_table_projection;
 #[path = "markdown_paragraph_projection.rs"]
@@ -2537,6 +2539,7 @@ impl Document {
                     &edits,
                     &text_position_map,
                     self.next_projected_block_id,
+                    &source_patches,
                 )
                 .map_err(super::block_identity_document_error)?
         };
@@ -3136,6 +3139,7 @@ impl Document {
                 &text_edits,
                 &text_position_map,
                 self.next_projected_block_id,
+                &source_patches,
             )
             .map_err(super::block_identity_document_error)? };
         let mut prepared = self.prepared(
@@ -4954,6 +4958,7 @@ impl Document {
                 &edits,
                 &map,
                 self.next_projected_block_id,
+                &patches,
             )
             .map_err(super::block_identity_document_error)?;
         let work = ProjectionWorkStatistics::full(&candidate);
@@ -5010,6 +5015,7 @@ impl Document {
                 &edits,
                 &map,
                 self.next_projected_block_id,
+                &[],
             )
             .map_err(super::block_identity_document_error)?;
         let work = ProjectionWorkStatistics::full(&candidate);
@@ -5206,6 +5212,7 @@ impl Document {
                 &edits,
                 &map,
                 self.next_projected_block_id,
+                &source_patches,
             )
             .map_err(super::block_identity_document_error)?;
         let work = ProjectionWorkStatistics::full(&candidate);

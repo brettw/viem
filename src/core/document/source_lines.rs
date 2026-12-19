@@ -372,28 +372,46 @@ impl Document {
     }
     /// Physical rows in a Preview grid may include any number of hidden
     /// tags. Resolve contributors in source order, even for reordered footers.
+    /// A source-addressed range can own complete grids and surrounding
+    /// lines. A cell operator can only edit contributors of one origin.
     /// Never infer a cell by clamping a hidden endpoint into a neighbor.
     pub(crate) fn html_table_line_content(
-        &self, source: &Range<usize>,
+        &self, source: &Range<usize>, allow_complete_grids: bool,
     ) -> Result<Option<Range<usize>>, DocumentError> {
         let projection = self.projection();
         let tables = projection.tables();
         let index = tables.partition_point(|grid| grid.source_range.end <= source.start);
-        let Some(grid) = tables.get(index)
-            .filter(|grid| grid.html.is_some() && grid.source_range.start < source.end)
-        else { return Ok(None); };
         let invalid = DocumentError::UnsupportedTableEdit(
             "Select text within one table cell or use a row action.",
         );
+        let mut partial = None;
+        let mut touched = 0;
+        for i in index..tables.len() {
+            let grid = &tables[i];
+            if grid.source_range.start >= source.end { break; }
+            touched += 1;
+            let Some(html) = &grid.html else { continue };
+            if allow_complete_grids && source.start <= grid.source_range.start
+                && grid.source_range.end <= source.end {
+                continue;
+            }
+            if !html.editable || partial.replace(grid).is_some() {
+                return Err(invalid);
+            }
+        }
+        let Some(grid) = partial else { return Ok(None) };
+        if touched > 1 { return Err(invalid); }
         let mut content: Option<Range<usize>> = None;
+        let mut origin = None;
         for span in projection.provenance_contained_in_source(source) {
             let range = span.formatted;
-            let Some((_, cell)) = grid.cell_at(range.start) else { return Err(invalid) };
+            let Some((owner, true)) = grid.at_offset_with_editability(range.start, None)
+                else { return Err(invalid) };
+            let Some((_, cell)) = owner.cell_at(range.start) else { return Err(invalid) };
+            let id = (owner.id, cell.id);
+            if origin.replace(id).is_some_and(|before| before != id) { return Err(invalid); }
             if range.end > cell.range.end { return Err(invalid); }
             if let Some(previous) = &mut content {
-                if previous.start < cell.range.start || previous.end > cell.range.end {
-                    return Err(invalid);
-                }
                 previous.start = previous.start.min(range.start);
                 previous.end = previous.end.max(range.end);
             } else { content = Some(range); }

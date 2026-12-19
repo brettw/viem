@@ -95,6 +95,95 @@ fn numeric_delete_and_yank_do_not_expand_folded_source_lines() {
 }
 
 #[test]
+fn source_ranges_own_complete_html_grids_in_either_line_mode() {
+    let grid = "<table>\n<tr><td>a</td><td>b</td></tr>\n</table>";
+    let single = "<table><tr><td>one</td></tr></table>";
+    let recovered = "<table><td>one<td>two</table>";
+    let mixed = format!("|x|y|\n|-|-|\n\n{grid}\n\nend");
+    let surrounded = format!("before\n\n{grid}\n\nafter");
+    let both = format!("{single}\n\n{grid}");
+    for (source, address, payload, remaining) in [
+        (single, "%", single, ""),
+        (recovered, "%", recovered, ""),
+        (&both, "%", both.as_str(), ""),
+        (&surrounded, "%", surrounded.as_str(), ""),
+        (&surrounded, "3,5", grid, "before\n\n\nafter"),
+        (&mixed, "4,6", grid, "|x|y|\n|-|-|\n\n\nend"),
+        (&mixed, "1,6", &mixed[..mixed.len() - 5], "\nend"),
+    ] {
+        for mode in [LineMode::Visual, LineMode::PhysicalSource] {
+            let document =
+                Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
+                    .unwrap();
+            let (mut core, view) = editor(document, 400., mode);
+            run(&mut core, view, &format!(":{address}y a"));
+            assert_eq!(
+                core.command_state(view)
+                    .unwrap()
+                    .register('a')
+                    .unwrap()
+                    .text,
+                format!("{payload}\n")
+            );
+            assert_eq!(core.document().source_bytes(), source.as_bytes());
+            run(&mut core, view, &format!(":{address}d"));
+            assert_eq!(
+                core.document().source_bytes(),
+                remaining.as_bytes(),
+                "{mode:?} :{address}d"
+            );
+            assert_eq!(
+                core.command_state(view)
+                    .unwrap()
+                    .register('1')
+                    .unwrap()
+                    .text,
+                format!("{payload}\n")
+            );
+            restored(&mut core, view, source.as_bytes());
+        }
+    }
+}
+
+#[test]
+fn source_ranges_cannot_cut_through_a_later_html_grid_or_select_only_tags() {
+    for source in [
+        "|x|y|\n|-|-|\n\n<table>\n<tr><td>a</td><td>b</td></tr>\n</table>",
+        "<table><tr><td>x</td></tr></table>\n\n\n<table>\n<tr><td>a</td><td>b</td></tr>\n</table>",
+    ] {
+        for mode in [LineMode::Visual, LineMode::PhysicalSource] {
+            for command in [":1,4d", ":1,5d", ":1,5y", ":4d", ":5d", ":6y"] {
+                let document = Document::from_bytes(
+                    source.as_bytes().to_vec(),
+                    Encoding::Utf8,
+                    Format::Markdown,
+                )
+                .unwrap();
+                let revision = document.revision();
+                let (mut core, view) = editor(document, 400., mode);
+                let register = core.command_state(view).unwrap().register('"').cloned();
+                input(&mut core, view, command);
+                let result = core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Enter)));
+                assert!(
+                    result.is_err()
+                        || !matches!(
+                            result.unwrap().command.unwrap().status,
+                            CommandStatus::Complete
+                        ),
+                    "{mode:?} {command}"
+                );
+                assert_eq!(core.document().revision(), revision);
+                assert_eq!(core.document().source_bytes(), source.as_bytes());
+                assert_eq!(
+                    core.command_state(view).unwrap().register('"').cloned(),
+                    register
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn contextual_and_mixed_ranges_delete_only_selected_wrapped_rows() {
     let source = "abc def ghi jkl mno pqr stu vwx\nlast";
     for command in [":.,.+1d", ":1,.+1d"] {

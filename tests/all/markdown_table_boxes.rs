@@ -813,6 +813,8 @@ mod reference {
     fn html_hints_and_span_preferences_obey_intrinsic_minima() {
         for (a, b, width, left, right) in [
             ("120", "", 100., 80., 20.),
+            ("120px", "", 100., 80., 20.),
+            ("37.5%", "80px", 120., 45., 75.),
             ("50%", "80", 120., 60., 60.),
             ("25%", "", 60., 20., 40.),
             ("75%", "75%", 120., 90., 30.),

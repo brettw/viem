@@ -170,3 +170,51 @@ fn nested_exit_opens_a_paragraph_in_the_parent_cell() {
     undo(&mut core, view);
     assert_eq!(source(&core), original);
 }
+
+#[test]
+fn wrapped_table_exits_follow_presentation_divs_but_stay_inside_details() {
+    let table = "<table><tr><td>A</td></tr></table>";
+    for (before, after, suffix) in [
+        ("<div align=\"center\">", "</div>", "</div>\n\nx\n"),
+        ("<div align=\"center\">\n", "\n</div>", "\n</div>\n\nx\n"),
+        ("<div align=\"center\">\n\n", "\n\n</div>", "\n\n</div>\n\nx\n"),
+        ("<details><summary>Note</summary>", "</details>", "<p>x</p></details>"),
+        ("<details>\n<summary>Note</summary>\n", "\n</details>", "<p>x</p>\n</details>"),
+        ("<details><div>", "</div></details>", "</div><p>x</p></details>"),
+    ] {
+        let original = format!("{before}{table}{after}");
+        let (mut core, view) = editor(&original, table_shape(&original).0);
+        assert!(core.document().text().ends_with('A'), "{original}");
+        press(&mut core, view, [InputEvent::key('o'), InputEvent::text("x"), InputEvent::Key(Key::Escape)]);
+        assert_eq!(source(&core), format!("{before}{table}{suffix}"), "{original}");
+        assert!(core.document().text().ends_with("A\nx"));
+        undo(&mut core, view);
+        assert_eq!(source(&core), original);
+    }
+}
+
+#[test]
+fn enter_removes_the_full_empty_html_row_including_its_container_prefix() {
+    for prefix in ["", "> "] {
+        let before = format!("{prefix}<table>\n{prefix}<tr><td>A</td></tr>\n");
+        let original = format!("{before}{prefix}<tr><td></td></tr>\n{prefix}</table>\n");
+        let (mut core, view) = editor(&original, table_shape(&original).0);
+        press(&mut core, view, [InputEvent::key('i'), InputEvent::Key(Key::Enter), InputEvent::text("x")]);
+        assert_eq!(source(&core), format!("{before}{prefix}</table>\n{}\n{prefix}x\n", prefix.trim()));
+        undo(&mut core, view);
+        assert_eq!(source(&core), original);
+    }
+}
+
+#[test]
+fn down_at_a_wrapped_table_opens_and_cancels_the_temporary_paragraph() {
+    for wrap in ["div", "details"] {
+        let original = format!("<{wrap}><table><tr><td>A</td></tr></table></{wrap}>");
+        let (mut core, view) = editor(&original, 0);
+        press(&mut core, view, [InputEvent::key('A'), InputEvent::Key(Key::Down)]);
+        assert_eq!(core.document().text(), "A\n");
+        press(&mut core, view, [InputEvent::Key(Key::Escape)]);
+        assert_eq!(source(&core), original);
+        assert!(!core.document().is_dirty());
+    }
+}

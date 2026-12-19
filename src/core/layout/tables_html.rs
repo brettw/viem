@@ -451,7 +451,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                     width.pixels = px as f32 * view.scale;
                     width.preferred = width.pixels.max(width.minimum);
                 }
-                Some(TableWidth::Percent(p)) => width.share = p as f32 / 100.,
+                Some(TableWidth::PercentMillionths(p)) => width.share = p as f32 / 100_000_000.,
                 _ => {}
             }
             grid.cells[i].natural_width = preferred.max(em) + inset;

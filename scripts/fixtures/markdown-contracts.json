@@ -1,5 +1,13 @@
 {
   "tables": {
+    "Ex ranges across complete grids": "ex_address_regions::source_ranges_own_complete_html_grids_in_either_line_mode",
+    "wrapped table exits": "markdown_table_exit::wrapped_table_exits_follow_presentation_divs_but_stay_inside_details",
+    "Markdown cell Enter": "markdown_table_html_commands::markdown_cell_enter_splits_a_paragraph_or_continues_the_inner_block",
+    "HTML typing locality": "markdown_table_suffix_locality::html_cell_typing_reprojects_one_row_even_with_a_large_suffix",
+    "footer traversal": "markdown_table_html_edit::tab_from_the_footer_appends_to_the_final_body_and_focuses_the_new_cell",
+    "authored alignment": "markdown_table_html_edit::split_and_insert_copy_authored_alignment_but_keep_header_inference_live",
+    "promotion semantics": "markdown_tables::promotion_preserves_inline_styles_and_live_links_inside_and_outside_a_merge",
+    "nested cell identities": "markdown_table_coordinator::nested_insertions_keep_the_second_views_selection_on_the_original_cell",
     "typing at the natural column width": "markdown_table_layout::typing_in_an_auto_sized_cell_never_wraps_while_the_grid_fits",
     "joining styled cell paragraphs": "markdown_table_html_commands::joins_keep_inline_styles_anchors_and_list_owners",
     "crossing a Markdown boundary": "markdown_tables::mixed_html_join_preserves_inline_styles_links_and_neighbors",

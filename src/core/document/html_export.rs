@@ -651,7 +651,9 @@ fn write_table(
             if let Some(width) = meta.and_then(|cell| cell.width) {
                 match width {
                     TableWidth::Pixels(value) => css.push_str(&format!(";width:{value}px")),
-                    TableWidth::Percent(value) => css.push_str(&format!(";width:{value}%")),
+                    TableWidth::PercentMillionths(value) => {
+                        css.push_str(&format!(";width:{}%", value as f64 / 1_000_000.))
+                    }
                 }
             }
             if let Some(height) = meta.and_then(|cell| cell.height) {

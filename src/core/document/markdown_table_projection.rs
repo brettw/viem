@@ -320,19 +320,83 @@ impl Document {
         let Some(first) = edits.first() else {
             return Ok(None);
         };
-        let Some((table, _, _)) = self.projection().table_cell_at(first.range.start) else {
+        let Some((table, _, cell)) = self.projection().table_cell_at(first.range.start) else {
             return Ok(None);
         };
-        if table.html.is_some() || self.projection().blocks_for_region(&table.range).iter()
-            .any(|block| !block.containers.is_empty()) {
-            return Ok(None);
-        }
         let index = table
             .rows
             .partition_point(|row| row.range.start <= first.range.start)
             .saturating_sub(1);
         let row = &table.rows[index];
-        let source_row = &table.source_rows[if index == 0 { 0 } else { index + 1 }];
+        if self.projection().blocks_for_region(&row.range).iter()
+            .any(|block| !block.containers.is_empty()) {
+            return Ok(None);
+        }
+        let html = table.html.is_some();
+        let source_row = &table.source_rows[index + usize::from(!html && index != 0)];
+        let physical_start = if html {
+            let Some(first) = patches.first() else { return Ok(None) };
+            first.range.start
+        } else {
+            source_row.source_range.start
+        };
+        let physical = self.state().source_hard_lines
+            .line_at_offset(physical_start)
+            .ok_or(DocumentError::VerificationFailed)?;
+        let line = self.state().source_hard_lines.get(physical)
+            .ok_or(DocumentError::VerificationFailed)?;
+        // An HTML row can occupy part of a physical line. Only reparse
+        // it alone if the change is confined to character data and cannot
+        // change the surrounding block grammar, slot map or group metadata.
+        let old_range = if let Some(meta) = &table.html {
+            let table_end = rebase_source_boundary(table.source_range.end, patches, Association::AfterInsertion)?;
+            if !meta.editable || !meta.isolated_rows
+                || meta.footer_start.is_some() || meta.empty_body_end.is_some()
+                || table_end.checked_sub(table.source_range.start)
+                    .is_none_or(|size| size > super::super::MAX_HTML_TABLE_BYTES - 4)
+                || (index > 0 && table.rows[index - 1].range.end >= row.range.start)
+                || table.rows.get(index + 1).is_some_and(|next| next.range.start <= row.range.end)
+                || row.cells.iter().any(|c| c.missing || c.nested.is_some()
+                    || c.html.as_ref().is_none_or(|h| h.rowspan != 1 || h.colspan != 1))
+                || edits.iter().any(|edit| edit.range.start < cell.range.start || edit.range.end > cell.range.end)
+                || patches.iter().any(|patch| patch.range.start < cell.source_range.start
+                    || patch.range.end > cell.source_range.end)
+            {
+                return Ok(None);
+            }
+            let body = cell.source_range.start
+                ..rebase_source_boundary(cell.source_range.end, patches, Association::AfterInsertion)?;
+            let bytes = source.bytes_in(body.clone()).ok_or(DocumentError::VerificationFailed)?;
+            let before = self.table_source_text(cell.source_range.clone())?;
+            let after = self.encoding().decode_region(&bytes, body.start)?.text;
+            if cell.html.as_ref().is_some_and(|h| h.markdown) {
+                // First input in a new HTML cell writes a blank-delimited
+                // Markdown paragraph. An ordinary word edit on its sole line
+                // changes neither its block role nor document references.
+                let gap = self.file_format().spelling().repeat(2);
+                let simple = |text: &str| {
+                    text.strip_prefix(&gap).and_then(|s| s.strip_suffix(&gap))
+                        .is_some_and(|s| !s.is_empty() && s.starts_with(char::is_alphabetic)
+                            && s.chars().all(|c| c.is_alphanumeric() || c == ' '))
+                };
+                let (_, content) = self.physical_line_ranges(physical)?;
+                let pad = self.encoding().encoded_text_len(&gap);
+                if !simple(&before) || !simple(&after)
+                    || content != (cell.source_range.start + pad..cell.source_range.end - pad)
+                    || patches.iter().any(|p| p.range.start < content.start || p.range.end > content.end)
+                {
+                    return Ok(None);
+                }
+            } else if before.contains(['<', '\r', '\n']) || after.contains(['<', '\r', '\n']) {
+                return Ok(None);
+            }
+            source_row.source_range.clone()
+        } else {
+            if source_row.source_body.start != source_row.source_range.start {
+                return Ok(None);
+            }
+            source_row.source_body.clone()
+        };
         if edits
             .iter()
             .any(|edit| edit.range.start < row.range.start || edit.range.end > row.range.end)
@@ -340,17 +404,16 @@ impl Document {
                 patch.range.start < source_row.source_body.start
                     || patch.range.end > source_row.source_body.end
             })
-            || source_row.source_body.start != source_row.source_range.start
         {
             return Ok(None);
         }
         let new_start = rebase_source_boundary(
-            source_row.source_body.start,
+            old_range.start,
             patches,
             Association::BeforeInsertion,
         )?;
         let new_end = rebase_source_boundary(
-            source_row.source_body.end,
+            old_range.end,
             patches,
             Association::AfterInsertion,
         )?;
@@ -358,27 +421,28 @@ impl Document {
             .bytes_in(new_start..new_end)
             .ok_or(DocumentError::VerificationFailed)?;
         let decoded = self.encoding().decode_region(&bytes, new_start)?;
-        if decoded.text.contains(['\r', '\n']) {
+        if decoded.text.contains(['\r', '\n'])
+            && (!cell.html.as_ref().is_some_and(|h| h.markdown) || decoded.text.contains('['))
+        {
             return Ok(None);
         }
         let columns = table.columns.len();
-        let header = format!("|{}", " h |".repeat(columns));
-        let delimiter = format!("|{}", " --- |".repeat(columns));
         let ending = self.file_format().spelling();
-        let prefix = if index == 0 {
-            String::new()
+        let (prefix, suffix, stub_index) = if html {
+            ("<table>".to_owned(), "</table>".to_owned(), 0)
         } else {
-            format!("{header}{ending}{delimiter}{ending}")
+            let delimiter = format!("|{}", " --- |".repeat(columns));
+            if index == 0 {
+                (String::new(), format!("{ending}{delimiter}"), 0)
+            } else {
+                let header = format!("|{}", " h |".repeat(columns));
+                (format!("{header}{ending}{delimiter}{ending}"), String::new(), 1)
+            }
         };
         let prefix_bytes = self.encoding().encode_fragment(&prefix)?;
         let mut stub = prefix_bytes.clone();
         stub.extend_from_slice(&bytes);
-        if index == 0 {
-            stub.extend(
-                self.encoding()
-                    .encode_fragment(&format!("{ending}{delimiter}"))?,
-            );
-        }
+        stub.extend(self.encoding().encode_fragment(&suffix)?);
         let decoded = self.encoding().decode_region(&stub, 0)?;
         let normalized = normalize(&decoded, self.file_format());
         let projected = project(&normalized, self.format(), revision, 0, stub.len());
@@ -389,17 +453,17 @@ impl Document {
         else {
             return Ok(None);
         };
-        if parsed_table.rows.len() != if index == 0 { 1 } else { 2 } {
+        if parsed_table.rows.len() != stub_index + 1 || parsed_table.html.is_some() != html {
             return Ok(None);
         }
         let source_delta = new_start as i128 - prefix_bytes.len() as i128;
         let physical_end = rebase_source_boundary(
-            source_row.source_range.end,
+            line.end,
             patches,
             Association::AfterInsertion,
         )?;
         let Some((regional, mut parsed_row, mut parsed_source_row)) =
-            projected.extract_table_row(usize::from(index != 0), source_delta, new_start..new_end)
+            projected.extract_table_row(stub_index, source_delta, new_start..new_end)
         else {
             return Ok(None);
         };
@@ -426,8 +490,24 @@ impl Document {
         parsed_source_row = parsed_source_row
             .with_transform(row.range.start..new_row_end, 0, None)
             .ok_or(DocumentError::VerificationFailed)?;
-        parsed_row.source_range.end = physical_end;
-        parsed_source_row.source_range.end = physical_end;
+        if html {
+            // The stub cannot infer header alignment from other rows or
+            // inherit a group. Only the cell contents and ranges changed.
+            parsed_row.html = row.html.clone();
+            for (new, old) in parsed_row.cells.iter_mut().zip(&row.cells) {
+                let (Some(new), Some(old)) = (&mut new.html, &old.html) else { return Ok(None) };
+                if new.direction != old.direction || new.header != old.header {
+                    return Ok(None);
+                }
+                new.row = index;
+                new.row_header = old.row_header;
+                new.alignment = old.alignment;
+                new.vertical = old.vertical;
+            }
+        } else {
+            parsed_row.source_range.end = physical_end;
+            parsed_source_row.source_range.end = physical_end;
+        }
         let first_line = self
             .projection()
             .hard_line_at_offset(row.range.start)
@@ -439,13 +519,13 @@ impl Document {
         let projected_bytes = regional.text_tree().byte_len();
         let projected_lines = regional.hard_line_count();
         let mut next_id = self.next_projected_block_id;
-        let (mut projection, mut range_work) = splice_line_local_projection(
+        let splice = splice_line_local_projection(
             self.projection(),
             regional,
             revision,
             first_line..last_line + 1,
             row.range.clone(),
-            source_row.source_body.clone(),
+            old_range,
             new_start..new_end,
             target_text.clone(),
             source.len(),
@@ -455,24 +535,22 @@ impl Document {
             patches,
             None,
             &mut next_id,
-        )
-        .map_err(super::super::block_identity_document_error)?;
+        );
+        let (mut projection, mut range_work) = match splice {
+            Err(super::super::BlockIdentityError::InvalidProjection) if html => return Ok(None),
+            result => result.map_err(super::super::block_identity_document_error)?,
+        };
         range_work.add_range_statistics(
             projection
                 .replace_table_row_metadata(table.id, index, parsed_row, parsed_source_row)
                 .ok_or(DocumentError::VerificationFailed)?,
         );
-        let physical = self
-            .state()
-            .source_hard_lines
-            .line_at_offset(source_row.source_range.start)
-            .ok_or(DocumentError::VerificationFailed)?;
         let (source_hard_lines, source_work) = self
             .state()
             .source_hard_lines
             .replace_ranges_with_stats(
                 physical..physical + 1,
-                &[source_row.source_range.start..physical_end],
+                &[line.start..physical_end],
             )
             .ok_or(DocumentError::VerificationFailed)?;
         Ok(Some(TextEditCandidate {

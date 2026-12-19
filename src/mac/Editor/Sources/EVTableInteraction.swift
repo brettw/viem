@@ -370,11 +370,11 @@ final class EVTableInteraction: NSObject, NSMenuDelegate {
     func menuDidClose(_ menu: NSMenu) { popupTracking = false; invalidate() }
     private func alignmentMenu(_ context: ViemTableContext) -> NSMenu {
         let menu = NSMenu(title: Self.alignmentName(context))
-        for (name, symbol, alignment) in [("Left", "text.alignleft", UInt32(1)), ("Center", "text.aligncenter", 2), ("Right", "text.alignright", 3)] {
+        for (name, symbol, alignment) in [("Default", "arrow.counterclockwise", UInt32(0)), ("Left", "text.alignleft", 1), ("Center", "text.aligncenter", 2), ("Right", "text.alignright", 3)] {
             let item = menuItem(name, context: context, action: 7, alignment: alignment)
             item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: name)
             // Columns with different alignments mark no choice.
-            item.state = max(1, context.alignment) == alignment ? .on : .off; menu.addItem(item)
+            item.state = context.alignment == alignment ? .on : .off; menu.addItem(item)
         }
         return menu
     }

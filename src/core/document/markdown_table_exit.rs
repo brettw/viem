@@ -105,8 +105,14 @@ impl Document {
         {
             return Ok(None);
         }
-        if table.id != root.id {
-            let end = table.source_range.end;
+        let exit_at = table.source_range.end + table.html.as_ref().map_or(0, |h| h.exit_offset);
+        let remove_row = if html && remove_empty_row {
+            Some(self.html_row_removal_range(row.source_range.clone())?)
+        } else {
+            None
+        };
+        if table.id != root.id || table.html.as_ref().is_some_and(|h| h.inside_details) {
+            let end = exit_at;
             return Ok(Some(TableExit {
                 tail: if remove_empty_row {
                     row.range.start.saturating_sub(1)..table.range.end
@@ -116,10 +122,10 @@ impl Document {
                 source: end..end,
                 separator: "<p></p>".into(),
                 rows: table.rows.len() - usize::from(remove_empty_row),
-                remove_row: remove_empty_row.then(|| row.source_range.clone()),
+                remove_row,
             }));
         }
-        let position = if html {table.source_range.end.saturating_sub(1)} else {last.source_range.start};
+        let position = if html {exit_at.saturating_sub(1)} else {last.source_range.start};
         let Some(index) = lines.line_at_offset(position) else { return Ok(None) };
         let Some((line, content, terminated)) = self.table_row_line(index) else { return Ok(None) };
         let prefix = &content[..self.markdown_container_prefix_len(&content)];
@@ -143,7 +149,7 @@ impl Document {
         if html {
             // A row and its closing table tag can share a physical line.
             // Delete only the row, and insert the exit after the entire grid.
-            if end != table.source_range.end {
+            if line.start + encoded(content.trim_end_matches([' ', '\t']))? != exit_at {
                 return Ok(None);
             }
             return Ok(Some(TableExit {
@@ -155,7 +161,7 @@ impl Document {
                 source: end..end,
                 separator,
                 rows: table.rows.len() - usize::from(remove_empty_row),
-                remove_row: remove_empty_row.then(|| row.source_range.clone()),
+                remove_row,
             }));
         }
         let (tail, start) = if remove_empty_row {

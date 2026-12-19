@@ -596,7 +596,7 @@ impl Document {
         let map = PositionMap::for_text_snapshots(self.id, self.revision(), revision, current,
             &candidate.projection, splices)?;
         let next_projected_block_id = candidate.projection
-            .install_reconciled_source_block_ids(current, &edits, &map, next_block)
+            .install_reconciled_source_block_ids(current, &edits, &map, next_block, &[])
             .map_err(block_identity_document_error)?;
         Ok(ResolvedHistoryNode { state: Arc::new(candidate), map, next_projected_block_id, followed: true, local: None })
     }

@@ -1299,7 +1299,7 @@ fn html_grid_tracks_origins_group_boundaries_and_effective_hints() {
     let info = |r:usize,c:usize| grid.rows[r].cells[c].html.as_ref().unwrap();
     assert_eq!(info(0,1).alignment, TableAlignment::Right);
     assert_eq!(info(1,1).vertical, TableVerticalAlignment::Top);
-    assert_eq!(info(1,1).width, Some(TableWidth::Percent(25)));
+    assert_eq!(info(1,1).width, Some(TableWidth::PercentMillionths(25_000_000)));
     assert!(info(2,1).nowrap);
     assert_eq!(info(1,0).rowspan, 2);
     assert_eq!(info(3,0).colspan, 2);
@@ -1362,6 +1362,57 @@ fn html_grid_quoted_utf16_retains_physical_source_ranges() {
     assert_eq!(source[cells[0].source_range.clone()], ('猫' as u16).to_le_bytes());
     assert!(cells[1].source_range.is_empty());
     assert_eq!(source, d.source_bytes());
+}
+
+#[test]
+fn promotion_preserves_inline_styles_and_live_links_inside_and_outside_a_merge() {
+    use viem_core::document::{SemanticInlineStyle, StyleApplication};
+    let source = concat!(
+        "| <a href=\"x\\|y\">outside</a> | heading |\n",
+        "| - | - |\n",
+        "| [label][ref] | **bold** [direct](x\\|y) |\n\n[ref]: page.md",
+    );
+    let mut d = doc(source, Format::Markdown);
+    let check = |d: &Document, page: &str| {
+        for (label, expected) in [("outside", "x\\|y"), ("direct", "x|y"), ("label", page)] {
+            let point = d.text_point(d.text().find(label).unwrap()).unwrap();
+            assert_eq!(d.link_at(point).unwrap().as_deref(), Some(expected), "{label}");
+        }
+        let at = d.text().find("bold").unwrap();
+        assert!(d.projection().style_spans().iter().any(|span|
+            span.range == (at..at + 4)
+                && span.application == StyleApplication::Semantic(SemanticInlineStyle::Strong)
+        ));
+    };
+    check(&d, "page.md");
+    let table = d.projection().tables()[0].id;
+    action(&mut d, TableEditIntent::Merge { table, rows: 1..2, columns: 0..2 });
+    let merged = String::from_utf8(d.source_bytes()).unwrap();
+    assert!(merged.contains("<a href=\"x\\|y\">outside</a>"));
+    assert!(merged.contains("[label][ref]"));
+    check(&d, "page.md");
+    check(&doc(&merged, Format::Markdown), "page.md");
+    check(&doc(&merged.replace("[ref]: page.md", "[ref]: new.md"), Format::Markdown), "new.md");
+    assert!(d.undo());
+    assert_eq!(d.source_bytes(), source.as_bytes());
+    assert!(d.redo());
+    assert_eq!(d.source_bytes(), merged.as_bytes());
+    check(&d, "page.md");
+}
+
+#[test]
+fn merge_rejects_a_link_that_would_spread_to_the_next_cell() {
+    let source = "<table><tr><td><a href='page'>label</td><td>z</td></tr></table>";
+    let mut d = doc(source, Format::Markdown);
+    let table = d.projection().tables()[0].id;
+    let revision = d.revision();
+    let intent = TableEditIntent::Merge { table, rows: 0..1, columns: 0..2 };
+    assert!(d.prepare_table_edit(d.id(), revision, intent).is_err());
+    assert_eq!(d.source_bytes(), source.as_bytes());
+    assert_eq!(d.revision(), revision);
+    assert_eq!(d.link_at(d.text_point(0).unwrap()).unwrap().as_deref(), Some("page"));
+    assert_eq!(d.link_at(d.text_point(6).unwrap()).unwrap(), None);
+    assert!(!d.undo());
 }
 
 #[test]

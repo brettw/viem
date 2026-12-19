@@ -766,38 +766,30 @@ impl CommandInterpreter {
                 }
             };
             let table_id = table.id;
-            let mut changed = false;
-            let row_count = table.rows.len();
-            let append_row = target >= row_count * columns;
+            let append_row = target >= table.rows.len() * columns;
             document.end_edit_group();
             document.begin_edit_group();
-            if append_row {
-                let (prepared, _) = document
-                    .prepare_table_edit(
-                        document.id(),
-                        document.revision(),
-                        TableEditIntent::InsertRow {
-                            table: table_id,
-                            row: row_count - 1,
-                            after: true,
-                        },
-                    )
+            let appended = if append_row {
+                let (prepared, caret) = document
+                    .prepare_table_tab_append(self.cursor, table_id)
                     .map_err(command_document_error)?;
                 document
                     .commit_model_transaction(prepared)
                     .map_err(command_document_error)?;
-                changed = true;
-            }
+                Some(caret)
+            } else {
+                None
+            };
             let table = document
                 .projection()
                 .table_by_id(table_id)
                 .or_else(|| document.projection().table_at(range.start))
                 .ok_or(DocumentError::UnsupportedFormatting)?;
-            let next = table
-                .rows
-                .get(target / columns)
-                .and_then(|row| row.cells.get(target % columns))
-                .ok_or(DocumentError::UnsupportedFormatting)?;
+            let next = if let Some(caret) = appended {
+                table.cell_at(caret).map(|(_, cell)| cell)
+            } else {
+                table.rows.get(target / columns).and_then(|row| row.cells.get(target % columns))
+            }.ok_or(DocumentError::UnsupportedFormatting)?;
             let mut next = next;
             while let Some(children) = &next.nested {
                 let child = if backwards {
@@ -836,13 +828,13 @@ impl CommandInterpreter {
                 session.unit_floor = self.cursor;
             }
             return Ok(Some(CommandOutput {
-                document_changed: changed,
+                document_changed: append_row,
                 cursor_moved: true,
                 mode_changed: true,
                 ..CommandOutput::complete()
             }));
         }
-        if matches!(event, InputEvent::Key(Key::Enter | Key::ShiftEnter)) {
+        if let InputEvent::Key(key @ (Key::Enter | Key::ShiftEnter)) = event {
             // Enter on an empty final row replaces it with a paragraph after
             // the table, as Enter on an empty list item leaves its list.
             if self.mode == Mode::Insert && matches!(event, InputEvent::Key(Key::Enter)) {
@@ -853,6 +845,30 @@ impl CommandInterpreter {
                         document_changed: true, cursor_moved: true, ..CommandOutput::complete()
                     }));
                 }
+            }
+            if let Some(prepared) = document.prepare_markdown_cell_break(
+                self.cursor, self.insertion_boundary_affinity(), *key == Key::ShiftEnter,
+            ).map_err(command_document_error)? {
+                let cursor = prepared_cursor(document, &prepared, self.cursor, Association::AfterInsertion)?;
+                let inserted = if cursor == self.cursor { "" } else { "\n" };
+                let record = document.recorded_source_replacement(
+                    &prepared, self.cursor, cursor, inserted.to_owned(), None,
+                ).map_err(command_document_error)?;
+                document.commit_model_transaction(prepared).map_err(command_document_error)?;
+                self.cursor = cursor;
+                if *key == Key::Enter {
+                    document.note_generated_placeholder(cursor);
+                }
+                self.note_paragraph_key(*key);
+                if let Some(session) = self.insert_session.as_mut() {
+                    session.replace_journal.push(ReplaceJournalEntry {
+                        autoindent: false, start: record.before_cursor, inserted: record.inserted.clone(),
+                        original: record.original.clone(), source_record: Some(record),
+                    });
+                }
+                return Ok(Some(CommandOutput {
+                    document_changed: true, cursor_moved: true, ..CommandOutput::complete()
+                }));
             }
             if self.mode == Mode::Replace {
                 return self.insert_indented_break(document).map(Some);

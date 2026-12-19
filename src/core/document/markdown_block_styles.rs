@@ -1990,11 +1990,21 @@ pub(super) fn absorb_blank_line_trivia(
         if !patch.range.is_empty() || patch.part != super::SourcePartId::PRIMARY {
             continue;
         }
+        // A point inside an HTML grid cannot be a top-level blank
+        // paragraph. A compact grid may occupy a single very long line.
+        let at = patch.range.start;
+        let tables = projection.tables();
+        let index_after = tables.partition_point(|table| table.source_range.start < at);
+        if index_after > 0 {
+            let grid = &tables[index_after - 1];
+            if grid.html.is_some() && at < grid.source_range.end {
+                continue;
+            }
+        }
         let inserted = document.encoding().decode_region(&patch.replacement, 0)?;
         if inserted.text.bytes().all(|byte| matches!(byte, b' ' | b'\t')) {
             continue;
         }
-        let at = patch.range.start;
         let Ok(line) = document.physical_line_index_at_source(at) else {
             continue;
         };

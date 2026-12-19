@@ -24,7 +24,8 @@ pub enum TableVerticalAlignment {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TableWidth {
     Pixels(u32),
-    Percent(u32),
+    /// Millionths of a percentage point (12.5% is 12_500_000).
+    PercentMillionths(u32),
 }
 
 pub(crate) const MAX_HTML_TABLE_SLOTS: usize = 65_536;
@@ -36,11 +37,20 @@ pub struct HtmlTable {
     pub centered: bool,
     /// False for recovered trees without a reversible source structure.
     pub editable: bool,
+    /// One grid owns the entire raw block and displays rows in source order.
+    pub(super) isolated_rows: bool,
+    /// Distance from the table end past any closing presentation divs.
+    pub(super) exit_offset: usize,
+    pub(super) inside_details: bool,
     /// Backward offsets from the grid start. The range store packs each
     /// table relative to a chunk origin that can follow its caption.
     pub(super) caption_back: Option<Range<usize>>,
     /// Physical caption contents relative to the opening table tag.
     pub(super) caption_body: Option<Range<usize>>,
+    /// Where a new body can be inserted before a footer, relative to the table.
+    pub(super) footer_start: Option<usize>,
+    /// Closing tag of an empty final tbody, relative to the table.
+    pub(super) empty_body_end: Option<usize>,
     /// Visible caption and foster-parented paragraphs before the grid.
     pub(super) prelude_len: usize,
     pub column_groups: Vec<Range<usize>>,
@@ -91,6 +101,8 @@ pub struct HtmlTableCell {
     pub row_header: bool,
     pub blocks: std::sync::Arc<[HtmlTableBlock]>,
     pub alignment: TableAlignment,
+    /// Only a cell's own attribute can be copied to another opening tag.
+    pub(super) authored_alignment: TableAlignment,
     pub vertical: TableVerticalAlignment,
     pub direction: Option<super::WritingDirection>,
     pub width: Option<TableWidth>,

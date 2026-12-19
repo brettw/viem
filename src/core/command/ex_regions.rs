@@ -55,7 +55,10 @@ pub(super) fn prepare<R: ExRegisterReader + ?Sized>(
     match &command.action {
         ExAction::Delete(arguments) | ExAction::Yank(arguments) => {
             let source = source_range(document, range)?;
-            let cell = source.as_ref().map(|s| document.html_table_line_content(s)).transpose()?.flatten();
+            let physical = range.start.domain == ExLineDomain::PhysicalSource
+                && range.end.domain == ExLineDomain::PhysicalSource;
+            let cell = source.as_ref()
+                .map(|s| document.html_table_line_content(s, physical)).transpose()?.flatten();
             let value = if let Some(content) = &cell {
                 capture_linewise_register(document, content.clone())?
             } else if let Some(source) = &source {
