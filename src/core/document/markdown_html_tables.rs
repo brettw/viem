@@ -1030,8 +1030,8 @@ pub(super) fn project(
     }
     let mut tail = trim(input, cursor..input.normalized_at(end));
     let mut end = end;
-    // A single blank line can put the closing div in its own HTML block.
-    // Only cross that separator for a block made entirely of closing divs.
+    // A blank line can put closing wrappers in their own HTML block.
+    // Only cross that separator for a block made entirely of such tags.
     if tail.is_empty() {
         let blocks = &builder.source_syntax.blocks;
         let next = blocks.partition_point(|block| block.range.start < end);

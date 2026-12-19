@@ -532,8 +532,9 @@ line within one cell and a physical source line are distinct.
   a temporary paragraph. Escape or Up before further changes restores the
   clean state. Keep list and quote ownership. Leaving an HTML grid writes
   the paragraph after its closing tag, with the blank line that resumes
-  Markdown. Pass trailing presentation `</div>` tags but stay inside
-  `<details>`. Never move past unrelated content to find a closing tag.
+  Markdown. Pass trailing `</div>` and `</p>` wrappers but stay inside
+  `<details>`. Keep complete same-line HTML comments visible and open
+  the paragraph after them. Never skip unrelated content to find a closing tag.
   A nested exit opens a paragraph after the nested table inside
   its parent cell and never escapes that cell.
 - In a raw HTML cell, Enter, Shift-Enter, `o` and `O` add a line within

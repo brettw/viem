@@ -42,6 +42,12 @@ fn table_shape(source: &str) -> (usize, usize) {
 fn o_on_the_last_row_opens_a_paragraph_after_the_table() {
     for (original, expected) in [
         ("<table><tr><td>A</td></tr></table>", "<table><tr><td>A</td></tr></table>\n\nx\n"),
+        ("<table><tr><td>A</td></tr></table><!-- note -->",
+            "<table><tr><td>A</td></tr></table><!-- note -->\n\nx\n"),
+        ("<p><table><tr><td>A</td></tr></table></p><!-- one --><!-- two -->\r\n",
+            "<p><table><tr><td>A</td></tr></table></p><!-- one --><!-- two -->\r\n\r\nx\r\n"),
+        ("> <table><tr><td>A</td></tr></table> <!-- note -->\n",
+            "> <table><tr><td>A</td></tr></table> <!-- note -->\n>\n> x\n"),
         ("| a | b |\n| - | - |\n| c | d |\n", "| a | b |\n| - | - |\n| c | d |\n\nx\n"),
         ("| a | b |\n| - | - |\n| c | d |", "| a | b |\n| - | - |\n| c | d |\n\nx\n"),
         ("| a |\r\n| - |\r\n| c |\r\n", "| a |\r\n| - |\r\n| c |\r\n\r\nx\r\n"),
@@ -175,6 +181,8 @@ fn nested_exit_opens_a_paragraph_in_the_parent_cell() {
 fn wrapped_table_exits_follow_presentation_divs_but_stay_inside_details() {
     let table = "<table><tr><td>A</td></tr></table>";
     for (before, after, suffix) in [
+        ("<p>", "</p>", "</p>\n\nx\n"),
+        ("<P align='center'>\n", "\n</P>", "\n</P>\n\nx\n"),
         ("<div align=\"center\">", "</div>", "</div>\n\nx\n"),
         ("<div align=\"center\">\n", "\n</div>", "\n</div>\n\nx\n"),
         ("<div align=\"center\">\n\n", "\n\n</div>", "\n\n</div>\n\nx\n"),
@@ -208,7 +216,7 @@ fn enter_removes_the_full_empty_html_row_including_its_container_prefix() {
 
 #[test]
 fn down_at_a_wrapped_table_opens_and_cancels_the_temporary_paragraph() {
-    for wrap in ["div", "details"] {
+    for wrap in ["p", "div", "details"] {
         let original = format!("<{wrap}><table><tr><td>A</td></tr></table></{wrap}>");
         let (mut core, view) = editor(&original, 0);
         press(&mut core, view, [InputEvent::key('A'), InputEvent::Key(Key::Down)]);
@@ -217,4 +225,48 @@ fn down_at_a_wrapped_table_opens_and_cancels_the_temporary_paragraph() {
         assert_eq!(source(&core), original);
         assert!(!core.document().is_dirty());
     }
+}
+
+#[test]
+fn exiting_after_a_same_line_comment_keeps_the_comment_visible_and_anchored() {
+    let comment = "<!-- café <em>note</em> -->";
+    let table = "<table><tr><td>A</td></tr>";
+    for remove in [false, true] {
+        let empty = if remove { "<tr><td></td><td></td></tr>" } else { "" };
+        let original = format!("{table}{empty}</table>  {comment} \t\n\nnext\n");
+        let (mut core, view) = editor(&original, table_shape(&original).0);
+        let other = core.add_view(MockTextMeasurementProvider::new(), 600., 400.);
+        core.handle_with_layout(other, CoreEvent::PlaceCursor {
+            document_revision: core.document().revision(),
+            text_offset: core.document().text().find("note").unwrap(),
+            affinity: BoundaryAffinity::Downstream,
+            extend_selection: false,
+        }).unwrap();
+        if remove {
+            press(&mut core, view, [InputEvent::key('i'), InputEvent::Key(Key::Enter)]);
+        } else {
+            press(&mut core, view, [InputEvent::key('o')]);
+        }
+        assert_eq!(core.document().text(), format!("A\n{comment}\n\nnext"), "{original}");
+        assert_eq!(core.command_state(view).unwrap().cursor(), "A\n".len() + comment.len() + 1);
+        press(&mut core, view, [InputEvent::text("x"), InputEvent::Key(Key::Escape)]);
+        let expected = format!("{table}</table>  {comment} \t\n\nx\n\nnext\n");
+        assert_eq!(source(&core), expected);
+        assert_eq!(core.document().text(), format!("A\n{comment}\nx\nnext"));
+        assert_eq!(core.command_state(other).unwrap().cursor(), core.document().text().find("note").unwrap());
+        undo(&mut core, view);
+        assert_eq!(source(&core), original);
+        core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Redo)).unwrap();
+        assert_eq!(source(&core), expected);
+    }
+}
+
+#[test]
+fn empty_row_enter_exits_after_the_closing_paragraph() {
+    let original = "<p><table><tr><td>A</td></tr><tr><td></td></tr></table></p>";
+    let (mut core, view) = editor(original, table_shape(original).0);
+    press(&mut core, view, [InputEvent::key('i'), InputEvent::Key(Key::Enter), InputEvent::text("x")]);
+    assert_eq!(source(&core), "<p><table><tr><td>A</td></tr></table></p>\n\nx\n");
+    undo(&mut core, view);
+    assert_eq!(source(&core), original);
 }

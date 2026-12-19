@@ -76,9 +76,13 @@ pub(super) struct Token {
     pub kind: TokenKind,
 }
 
-/// When only wrapper closes follow a table, a new paragraph can follow
-/// presentation divs but must remain inside a disclosure. Return the byte
-/// offset before the first closing details tag or after the last div.
+fn closes_table_wrapper(tag: &Tag) -> bool {
+    tag.end && matches!(tag.name.as_str(), "div" | "p")
+}
+
+/// A paragraph can follow closing presentation wrappers but must remain
+/// inside a disclosure. Return the offset before the first closing details
+/// tag or after the last wrapper.
 pub(super) fn table_wrapper_end(text: &str) -> Option<usize> {
     if !text.trim_start().starts_with("</") {
         return None;
@@ -86,7 +90,7 @@ pub(super) fn table_wrapper_end(text: &str) -> Option<usize> {
     let mut end = None;
     for token in tokenize(text) {
         match token.kind {
-            TokenKind::Tag(tag) if tag.end && tag.name == "div" => {}
+            TokenKind::Tag(tag) if closes_table_wrapper(&tag) => {}
             TokenKind::Tag(tag) if tag.end && tag.name == "details" => {
                 end.get_or_insert(token.range.start);
             }
@@ -96,6 +100,26 @@ pub(super) fn table_wrapper_end(text: &str) -> Option<usize> {
     }
     Some(end.unwrap_or(text.len()))
 }
+
+/// Only complete comments, closing wrappers and horizontal whitespace may
+/// intervene between the table and the end of its physical line. The last
+/// comment's closing delimiter is the last visible source contributor.
+pub(super) fn table_line_comment_end(suffix: &str) -> Option<usize> {
+    let mut end = None;
+    for token in tokenize(suffix) {
+        let text = &suffix[token.range.clone()];
+        match token.kind {
+            TokenKind::Opaque if text.strip_prefix("<!--").is_some_and(|body| body.ends_with("-->")) => {
+                end = Some(token.range.end);
+            }
+            TokenKind::Tag(tag) if closes_table_wrapper(&tag) => {}
+            TokenKind::Text if text.trim_matches([' ', '\t']).is_empty() => {}
+            _ => return None,
+        }
+    }
+    end
+}
+
 fn space(c: u8) -> bool {
     matches!(c, b' ' | b'\t' | b'\r' | b'\n' | 12)
 }

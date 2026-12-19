@@ -1349,6 +1349,22 @@ fn nested_tables_keep_intrinsic_width_and_inner_hit_targets() {
 }
 
 #[test]
+fn physical_dd_cannot_delete_a_tags_only_table_opener() {
+    use viem_core::{command::LineMode, Core, CoreEvent};
+    let source = "<table>\n<tr><td>one</td></tr>\n</table><!-- note -->";
+    let mut core = Core::new(document(source, Format::Markdown));
+    let view = core.add_view(MockTextMeasurementProvider::new(), 400., 300.);
+    core.handle(view, CoreEvent::SetLineMode(LineMode::PhysicalSource)).unwrap();
+    audit_key(&mut core, view, Key::DocumentStart);
+    assert_eq!(core.current_physical_source_line(view).unwrap(), 1);
+    audit_key(&mut core, view, Key::Char('d'));
+    let result = core.handle_with_layout(view, CoreEvent::Input(InputEvent::key('d')));
+    assert!(result.is_err() || !matches!(result.unwrap().command.unwrap().status, CommandStatus::Complete));
+    assert_eq!(core.document().source_bytes(), source.as_bytes());
+    assert!(!core.document().is_dirty());
+}
+
+#[test]
 fn physical_html_row_deletion_keeps_tags_and_rejects_cross_cell_lines() {
     use viem_core::{command::LineMode, Core, CoreEvent};
     for ex in [false, true] {

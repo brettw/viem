@@ -2,14 +2,21 @@
 //! table's quote or list item, and the retained rows stay byte-exact.
 use super::*;
 
-/// A planned exit: the formatted range that becomes one paragraph break, the
-/// source range its separator replaces, and that separator.
+/// The removed grid tail and new break are in pre-edit text coordinates.
+/// A visible comment can separate them even on a single source line.
 struct TableExit {
     tail: Range<usize>,
+    break_at: usize,
     source: Range<usize>,
     separator: String,
     rows: usize,
     remove_row: Option<Range<usize>>,
+}
+
+impl TableExit {
+    fn cursor(&self) -> usize {
+        self.break_at - self.tail.len() + 1
+    }
 }
 
 impl Document {
@@ -20,7 +27,7 @@ impl Document {
         let exit = self.table_exit(at, remove_empty_row).ok()??;
         Some((ModelRequest::ExitTable {
             document: self.id(), revision: self.revision(), at, remove_empty_row,
-        }, exit.tail.start + 1))
+        }, exit.cursor()))
     }
 
     /// Whether `at` is on the last row of a table with nothing after it in
@@ -37,18 +44,29 @@ impl Document {
         let nested = self.projection().table_at(at)
             .is_some_and(|root| root.at_offset(at, None).is_some_and(|inner| inner.id != root.id));
         let separator = self.encoding().encode_fragment(&exit.separator)?;
-        let cursor = exit.tail.start + 1;
+        let cursor = exit.cursor();
         let mut patches = Vec::new();
         if let Some(row) = exit.remove_row {
             patches.push(SourcePatch::primary(row, Vec::new()));
         }
         patches.push(SourcePatch::primary(exit.source, separator));
-        let prepared = self.prepare_exit_split(exit.tail.clone(), patches)?;
+        let prepared = if exit.break_at == exit.tail.end {
+            self.prepare_exit_split(exit.tail.clone(), patches)?
+        } else {
+            // Keep the comment outside both edits so its anchors survive
+            // removal of the empty row and insertion of the new paragraph.
+            let mut edits = Vec::new();
+            if !exit.tail.is_empty() {
+                edits.push(TextEdit::new(exit.tail.clone(), ""));
+            }
+            edits.push(TextEdit::new(exit.break_at..exit.break_at, "\n"));
+            self.prepare_text_edits_with_patch_policy(edits, Some(patches), true)?
+        };
         let PreparedPublication::State(candidate) = &prepared.publication else {
             return Err(DocumentError::VerificationFailed.into());
         };
-        // The table keeps its other rows and ends just before a new empty
-        // paragraph in the table's own containers.
+        // The table keeps its other rows and the new empty paragraph
+        // remains in the table's own containers.
         let projection = &candidate.projection;
         if nested {
             let root = projection
@@ -114,6 +132,7 @@ impl Document {
         if table.id != root.id || table.html.as_ref().is_some_and(|h| h.inside_details) {
             let end = exit_at;
             return Ok(Some(TableExit {
+                break_at: table.range.end,
                 tail: if remove_empty_row {
                     row.range.start.saturating_sub(1)..table.range.end
                 } else {
@@ -149,10 +168,23 @@ impl Document {
         if html {
             // A row and its closing table tag can share a physical line.
             // Delete only the row, and insert the exit after the entire grid.
-            if line.start + encoded(content.trim_end_matches([' ', '\t']))? != exit_at {
-                return Ok(None);
-            }
+            let break_at = if line.start + encoded(content.trim_end_matches([' ', '\t']))? == exit_at {
+                table.range.end
+            } else {
+                let suffix = self.physical_source_text(exit_at..end)?;
+                let Some(last) = super::super::html::table_line_comment_end(&suffix) else {
+                    return Ok(None);
+                };
+                let point = exit_at + encoded(&suffix[..last])?;
+                let mapped = self.projection().map_source_boundary(self.revision(), point, BoundaryAffinity::Upstream)
+                    .map_err(|_| DocumentError::AmbiguousProjection)?;
+                if mapped.formatted_offset <= table.range.end {
+                    return Ok(None);
+                }
+                mapped.formatted_offset
+            };
             return Ok(Some(TableExit {
+                break_at,
                 tail: if remove_empty_row {
                     row.range.start.saturating_sub(1)..table.range.end
                 } else {
@@ -172,6 +204,7 @@ impl Document {
             (table.range.end..table.range.end, end)
         };
         Ok(Some(TableExit {
+            break_at: table.range.end,
             tail,
             source: start..end,
             separator,

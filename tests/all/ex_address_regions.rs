@@ -146,6 +146,24 @@ fn source_ranges_own_complete_html_grids_in_either_line_mode() {
 }
 
 #[test]
+fn a_partial_range_from_prose_into_html_cannot_delete_the_table_opener() {
+    use viem_core::command::{ex_execute::ExExecuteError, ExCommandError};
+    use viem_core::document::DocumentError;
+    let source = "before\n\n<table>\n<tr><td>a</td></tr>\n</table><!-- note -->";
+    for mode in [LineMode::Visual, LineMode::PhysicalSource] {
+        let doc = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
+        let (mut core, view) = editor(doc, 400., mode);
+        input(&mut core, view, ":1,3d");
+        let status = core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Enter)))
+            .unwrap().command.unwrap().status;
+        assert!(matches!(status, CommandStatus::ExError(ExCommandError::Execute(
+            ExExecuteError::Document(DocumentError::UnsupportedTableEdit(_))
+        ))), "{mode:?}: {status:?}");
+        assert_eq!(core.document().source_bytes(), source.as_bytes());
+    }
+}
+
+#[test]
 fn source_ranges_cannot_cut_through_a_later_html_grid_or_select_only_tags() {
     for source in [
         "|x|y|\n|-|-|\n\n<table>\n<tr><td>a</td><td>b</td></tr>\n</table>",

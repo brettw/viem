@@ -39,7 +39,7 @@ pub struct HtmlTable {
     pub editable: bool,
     /// One grid owns the entire raw block and displays rows in source order.
     pub(super) isolated_rows: bool,
-    /// Distance from the table end past any closing presentation divs.
+    /// Distance from the table end past any closing presentation wrappers.
     pub(super) exit_offset: usize,
     pub(super) inside_details: bool,
     /// Backward offsets from the grid start. The range store packs each
