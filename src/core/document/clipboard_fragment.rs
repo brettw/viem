@@ -722,7 +722,12 @@ impl Document {
         if !export.can_insert_rich_source(self.format(), text) {
             return Ok(None);
         }
-        let whole = range == (0..self.projection().text_tree().byte_len());
+        // A sole cell can own all visible text, even after native paste
+        // deletes the selection and leaves a zero-length insertion point.
+        // As in table_text_patches, that is still an edit inside the cell.
+        let whole = range == (0..self.projection().text_tree().byte_len())
+            && !self.projection().table_cell_at(range.start)
+                .is_some_and(|(_, _, cell)| range.end <= cell.range.end);
         // When the destination already supplies exactly the copied inline
         // appearance, plain insertion avoids splitting or respelling its
         // existing delimiters. Source-only semantics need the source path.

@@ -179,6 +179,62 @@ fn raw_inline_formatting_preserves_markup_and_undo() {
 }
 
 #[test]
+fn removing_part_of_a_raw_html_style_keeps_balanced_original_tags() {
+    use viem_core::document::{ModelRequest, SemanticInlineStyle::*};
+    for (tag, style) in [
+        ("strong", Some(Strong)),
+        ("b", Some(Strong)),
+        ("em", Some(Emphasis)),
+        ("i", Some(Emphasis)),
+        ("code", Some(Code)),
+        ("del", None),
+        ("s", None),
+    ] {
+        let wrap = |text: &str| format!("<{tag}>{text}</{tag}>");
+        let table = |body: &str| format!("<table><tr><td>{body}</td><td>z</td></tr></table>");
+        let source = table(&wrap("abc"));
+        for (range, body) in [
+            (0..1, format!("a{}", wrap("bc"))),
+            (1..2, format!("{}b{}", wrap("a"), wrap("c"))),
+            (2..3, format!("{}c", wrap("ab"))),
+        ] {
+            let mut d = doc(&source);
+            let original = d.projection().style_spans().to_vec();
+            assert!(!original.is_empty(), "{source}");
+            if let Some(style) = style {
+                d.set_semantic_style(range.clone(), style, false).unwrap();
+            } else {
+                d.apply_model_request(ModelRequest::SetStrikethrough {
+                    document: d.id(),
+                    revision: d.revision(),
+                    range: range.clone(),
+                    enabled: false,
+                })
+                .unwrap();
+            }
+            let expected = table(&body);
+            assert_eq!(d.source_bytes(), expected.as_bytes(), "{expected}");
+            let reopened = doc(&expected);
+            for current in [&d, &reopened] {
+                assert_eq!(current.text(), "abc\nz");
+                for before in &original {
+                    for at in 0..3 {
+                        let styled = current.projection().style_spans().iter().any(|span| {
+                            span.application == before.application && span.range.contains(&at)
+                        });
+                        assert_eq!(styled, !range.contains(&at), "{expected} at {at}");
+                    }
+                }
+            }
+            assert!(d.undo());
+            assert_eq!(d.source_bytes(), source.as_bytes());
+            assert!(d.redo());
+            assert_eq!(d.source_bytes(), expected.as_bytes());
+        }
+    }
+}
+
+#[test]
 fn raw_html_code_choice_preserves_named_style_for_selection_and_pending_input() {
     use viem_core::command::{InputEvent, Key};
     use viem_core::document::{

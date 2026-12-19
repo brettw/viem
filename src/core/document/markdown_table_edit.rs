@@ -1,7 +1,7 @@
 //! Verified table source transactions. Structural edits patch only affected
 //! rows/cells; original source remains the serialization authority.
 use super::*;
-use crate::document::{BlockKind, MarkdownTable, MarkdownTableCell, TableAlignment, TableEditIntent};
+use crate::document::{BlockKind, MarkdownTable, TableAlignment, TableEditIntent};
 
 pub(super) fn unsupported(reason: &'static str) -> ModelTransactionError {
     DocumentError::UnsupportedTableEdit(reason).into()
@@ -902,53 +902,6 @@ impl Document {
             .join("<br>")
     }
 
-    /// Whitespace references protect a cell's edges. Typing text beside one
-    /// makes it interior, where it is ordinary whitespace again: respell the
-    /// run just before an insertion at the cell's end, or just after one at
-    /// its start, together with the insertion.
-    fn table_interior_whitespace_patches(
-        &self,
-        edit: &TextEdit,
-        cell: &MarkdownTableCell,
-        affinity: Option<BoundaryAffinity>,
-    ) -> Result<Option<Vec<SourcePatch>>, ModelTransactionError> {
-        let blank = |text: &str| text.chars().all(|ch| matches!(ch, ' ' | '\t'));
-        if !edit.range.is_empty() || blank(&edit.replacement) {
-            return Ok(None);
-        }
-        let old = self.projection().text_tree().slice(cell.range.clone())
-            .map_err(DocumentError::FormattedTextStorage)?;
-        let at = edit.range.start - cell.range.start;
-        let run = if blank(&old[at..]) && !edit.replacement.starts_with([' ', '\t']) {
-            let start = old[..at].trim_end_matches([' ', '\t']).len();
-            (!blank(&old[..start])).then_some(start..at)
-        } else if blank(&old[..at]) && !edit.replacement.ends_with([' ', '\t']) {
-            let end = old.len() - old[at..].trim_start_matches([' ', '\t']).len();
-            (!blank(&old[end..])).then_some(at..end)
-        } else {
-            None
-        };
-        let Some(run) = run.filter(|run| !run.is_empty()) else { return Ok(None) };
-        let mut patches = Vec::new();
-        for (offset, ch) in old[run.clone()].char_indices() {
-            let start = cell.range.start + run.start + offset;
-            let source = self.projection().source_range(start..start + ch.len_utf8())
-                .ok_or(DocumentError::AmbiguousProjection)?;
-            if self.table_source_text(source.clone())? != ch.to_string() {
-                patches.push(SourcePatch::primary(source, self.encoding().encode_fragment(&ch.to_string())?));
-            }
-        }
-        if patches.is_empty() {
-            return Ok(None);
-        }
-        let source = super::super::source_edit::insertion_point(self.projection(), edit.range.start, affinity)
-            .ok_or(DocumentError::AmbiguousProjection)?;
-        let preceding = if run.end == at { Some(" ".to_owned()) } else { self.autolink_prefix(source)? };
-        patches.push(SourcePatch::primary(source..source, self.encoding().encode_fragment(
-            &self.table_literal_text_after(preceding.as_deref(), &edit.replacement))?));
-        patches.sort_by_key(|patch| patch.range.start);
-        Ok(Some(patches))
-    }
     fn table_cell_replacement(
         &self,
         table: &MarkdownTable,
@@ -1417,12 +1370,7 @@ impl Document {
         // it from escaping a following cell pipe.
         let literal = edit.replacement.contains(['|', '\n', '\r']) || !in_code && edit.replacement.ends_with('\\');
         if !in_code && !literal {
-            if let Some(patches) = self.table_interior_whitespace_patches(edit, cell, affinity)? {
-                return Ok(Some(patches));
-            }
-            if let Some(patches) = self.table_edge_whitespace_patches(edit, cell, affinity)? {
-                return Ok(Some(patches));
-            }
+            return self.table_whitespace_patches(edit, cell.range.clone(), affinity);
         }
         if !literal {
             return Ok(None);
@@ -1498,47 +1446,72 @@ impl Document {
         }
     }
 
-    /// Deletion/replacement can expose a retained cell space to GFM trimming.
-    /// Protect only those edge contributors, alongside the ordinary text edit.
-    fn table_edge_whitespace_patches(
+    /// Protect whitespace that Markdown would trim at a pipe cell or HTML
+    /// cell paragraph edge. Only whitespace touching the edit can change from
+    /// interior to edge or vice versa, even for a very large cell.
+    pub(super) fn table_whitespace_patches(
         &self,
         edit: &TextEdit,
-        cell: &MarkdownTableCell,
+        content: Range<usize>,
         affinity: Option<BoundaryAffinity>,
     ) -> Result<Option<Vec<SourcePatch>>, ModelTransactionError> {
-        let old = self.projection().text_tree().slice(cell.range.clone())
-            .map_err(DocumentError::FormattedTextStorage)?;
-        let selected = edit.range.start - cell.range.start..edit.range.end - cell.range.start;
-        let mut new = old.clone();
-        new.replace_range(selected.clone(), &edit.replacement);
-        let leading = new.len() - new.trim_start_matches([' ', '\t']).len();
-        let trailing = new.trim_end_matches([' ', '\t']).len().max(leading);
-        if leading == 0 && trailing == new.len() { return Ok(None); }
+        let text = self.projection().text_tree();
+        let blank = |at| matches!(text.byte_chunk_at(at).first(), Some(b' ' | b'\t'));
+        let mut left = edit.range.start;
+        let mut right = edit.range.end;
+        while left > content.start && blank(left - 1) { left -= 1; }
+        while right < content.end && blank(right) { right += 1; }
+        let leading = left == content.start;
+        let trailing = right == content.end;
+        if !leading && !trailing { return Ok(None); }
+
+        let inserted = edit.replacement.as_str();
+        let authored_edge = leading && inserted.starts_with([' ', '\t'])
+            || trailing && inserted.ends_with([' ', '\t']);
+        let only_blanks = inserted.bytes().all(|b| matches!(b, b' ' | b'\t'));
         let mut supporting = Vec::new();
-        for (at, ch) in new.char_indices().filter(|(at, _)| *at < leading || *at >= trailing) {
-            let old_at = if at < selected.start { Some(at) }
-                else if at >= selected.start + edit.replacement.len() {
-                    Some(at + selected.len() - edit.replacement.len())
-                } else { None };
-            let Some(old_at) = old_at else { continue; };
-            let Some(source) = self.projection().source_range(
-                cell.range.start + old_at..cell.range.start + old_at + ch.len_utf8(),
-            ) else { return Err(DocumentError::AmbiguousProjection.into()); };
-            // Existing references already protect their whitespace. Never
-            // canonicalize their spelling or unrelated inline syntax.
-            if self.table_source_text(source.clone())? == ch.to_string() {
-                supporting.push(SourcePatch::primary(source,
-                    self.encoding().encode_fragment(if ch == ' ' { "&#32;" } else { "&#9;" })?));
+        let mut adjust = |run: Range<usize>, protect: bool| -> Result<(), ModelTransactionError> {
+            for at in run {
+                let source = self.projection().source_range(at..at + 1)
+                    .ok_or(DocumentError::AmbiguousProjection)?;
+                let (literal, reference) = if text.byte_chunk_at(at)[0] == b' ' {
+                    (" ", "&#32;")
+                } else {
+                    ("\t", "&#9;")
+                };
+                // Preserve alternative entity spellings. Only restore the
+                // ordinary spelling for references we emit at these edges.
+                let (from, to) = if protect { (literal, reference) } else { (reference, literal) };
+                if self.table_source_text(source.clone())? == from {
+                    supporting.push(SourcePatch::primary(source, self.encoding().encode_fragment(to)?));
+                }
+            }
+            Ok(())
+        };
+        if only_blanks {
+            // Removing the last word can expose spaces on the opposite side.
+            if trailing { adjust(left..edit.range.start, true)?; }
+            if leading { adjust(edit.range.end..right, true)?; }
+        } else if edit.range.is_empty() && !authored_edge {
+            if trailing && !leading && !inserted.starts_with([' ', '\t']) {
+                adjust(left..edit.range.start, false)?;
+            } else if leading && !trailing && !inserted.ends_with([' ', '\t']) {
+                adjust(edit.range.end..right, false)?;
             }
         }
-        let authored_edge = selected.start < leading && !edit.replacement.is_empty()
-            || selected.start + edit.replacement.len() > trailing && !edit.replacement.is_empty();
         if supporting.is_empty() && !authored_edge { return Ok(None); }
         let mut primary = if edit.range.is_empty() {
             let at = super::super::source_edit::insertion_point(self.projection(), edit.range.start, affinity)
                 .ok_or(DocumentError::AmbiguousProjection)?;
+            // When we restore the preceding space, escape a pasted URL
+            // against the new word boundary, not the old entity spelling.
+            let preceding = if !only_blanks && supporting.last().is_some_and(|p| p.range.end == at) {
+                Some(" ".to_owned())
+            } else {
+                self.autolink_prefix(at)?
+            };
             vec![SourcePatch::primary(at..at, self.encoding().encode_fragment(
-                &self.table_literal_text_after(self.autolink_prefix(at)?.as_deref(), &edit.replacement))?)]
+                &self.table_literal_text_after(preceding.as_deref(), inserted))?)]
         } else {
             self.markdown_line_local_text_rewrite_patches(&edit.range, &edit.replacement)?
                 .ok_or(DocumentError::AmbiguousProjection)?
@@ -1554,6 +1527,7 @@ impl Document {
             }
         }
         primary.extend(supporting);
+        primary.sort_by_key(|patch| patch.range.start);
         Ok(Some(primary))
     }
 

@@ -793,6 +793,7 @@ impl MarkdownBuilder<'_> {
                     source_cells.push(info.element.clone());
                     let source = info.opening.end..self.input.source_at(cell.body.end);
                     let mut content_blocks = Vec::new();
+                    let contributors = self.provenance.mark(&self.output);
                     nested =
                         self.cell_with_children(cell.body, cell.nested, hard, &mut content_blocks);
                     for block in &mut content_blocks {
@@ -801,7 +802,13 @@ impl MarkdownBuilder<'_> {
                     if !content_blocks.is_empty() {
                         info.blocks = content_blocks.into();
                     }
-                    if start == self.output.len() {
+                    // An empty wrapper or nested cell may already own the caret.
+                    // A later seed at the cell opening would move typing outside it.
+                    if start == self.output.len()
+                        && !self.provenance.indivisible_since(contributors).any(|span| {
+                            span.formatted == (start..start) && span.source.is_empty()
+                        })
+                    {
                         let point = source.start;
                         self.push_provenance(ProvenanceSpan {
                             formatted: start..start,

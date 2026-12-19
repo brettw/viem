@@ -918,11 +918,6 @@ impl Document {
             if range.end == span.range.end { source.end = content.end; }
             let opening = removal[0].range();
             let closing = removal[1].range();
-            let marker = self
-                .state()
-                .source
-                .bytes_in(opening.clone())
-                .ok_or(DocumentError::AmbiguousProjection)?;
             source.start = source.start.max(content.start);
             source.end = source.end.min(content.end);
             if source.start == content.start {
@@ -949,18 +944,22 @@ impl Document {
                     self.encoding().encode_fragment(html_close)?,
                 ));
             }
+            // Close the retained prefix and reopen the retained suffix.
+            // HTML delimiters differ even when the style is symmetric in
+            // Markdown. Copy each original tag, preserving e.g. <b> vs <strong>.
             if source.start == content.start {
-                patches.push(SourcePatch::primary(opening, Vec::new()));
+                patches.push(SourcePatch::primary(opening.clone(), Vec::new()));
             } else {
-                patches.push(SourcePatch::primary(
-                    source.start..source.start,
-                    marker.clone(),
-                ));
+                let close = self.state().source.bytes_in(closing.clone())
+                    .ok_or(DocumentError::AmbiguousProjection)?;
+                patches.push(SourcePatch::primary(source.start..source.start, close));
             }
             if source.end == content.end {
                 patches.push(SourcePatch::primary(closing, Vec::new()));
             } else {
-                patches.push(SourcePatch::primary(source.end..source.end, marker));
+                let open = self.state().source.bytes_in(opening)
+                    .ok_or(DocumentError::AmbiguousProjection)?;
+                patches.push(SourcePatch::primary(source.end..source.end, open));
             }
         }
         let identity = [TextEdit::new(range.clone(), self.text()[range.clone()].to_owned())];

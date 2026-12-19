@@ -1458,10 +1458,14 @@ pub(crate) fn command_row_span(
     } else { shift_row_index(snapshot, index, delta)? };
     let range = index.min(target)..index.max(target) + 1;
     if let Some(cell) = &snapshot.rows[index].table_cell {
-        if snapshot.rows[range.clone()].iter().any(|row| row.table_cell.as_ref().is_none_or(|other| other.cell_id != cell.cell_id)) {
-            // A contiguous visual-row interval would include unrelated cells
-            // on the same baseline. Structural row deletion has its own
-            // semantic command route; never manufacture that source hull.
+        // The endpoints define the logical edit. A vertically centered
+        // neighbor can be painted between two lines of this same cell.
+        // Exclude only real boundary crossings, including nested grids.
+        let same_cell = |row: &VisualRow| row.table_cell.as_ref()
+            .is_some_and(|other| other.table_id == cell.table_id && other.cell_id == cell.cell_id);
+        if !same_cell(&snapshot.rows[target]) || snapshot.rows[range.clone()].iter().any(|row|
+            !same_cell(row) && cell.text_range.contains(&row.text_range.start))
+        {
             return Err(LayoutMotionError::TableCellBoundary);
         }
     }

@@ -978,6 +978,38 @@ fn rejected_native_paste_keeps_deferred_block_input_and_history_usable() {
 }
 
 #[test]
+fn private_paste_into_the_only_html_cell_preserves_the_grid() {
+    let open = |source: &str| {
+        Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap()
+    };
+    let donor = open("**Word**");
+    let fragment = donor.clipboard_fragment(0..donor.text().len()).unwrap();
+    let context = clipboard(ClipboardContent::from_register(
+        RegisterValue::from_clipboard_fragment(fragment).unwrap(),
+    ));
+    let table = |body: &str| format!("<table><tr><td align='right'>{body}</td></tr></table>");
+    for (body, command) in [("", 'i'), ("x", 'v')] {
+        let source = table(body);
+        let mut document = open(&source);
+        let mut commands = CommandInterpreter::new();
+        key(&mut commands, &mut document, Key::Char(command));
+        paste(&mut commands, &mut document, &context);
+        let edited = table("\n\n**Word**\n\n");
+        assert_eq!(document.source_bytes(), edited.as_bytes());
+        let reopened = open(&edited);
+        for candidate in [&document, &reopened] {
+            assert_eq!(candidate.text(), "Word");
+            assert_eq!(candidate.projection().tables()[0].rows[0].cells[0].range, 0..4);
+            assert!(candidate.projection().style_spans().iter().any(|span|
+                span.range == (0..4)
+                    && span.application == StyleApplication::Semantic(SemanticInlineStyle::Strong)
+            ));
+        }
+        exact_history(&mut commands, &mut document, source.as_bytes(), edited.as_bytes());
+    }
+}
+
+#[test]
 fn native_table_matrix_paste_resumes_replace_and_accepts_an_empty_single_cell() {
     let original = b"| A | B |\n| - | - |\n| x | y |\n";
     for (value, expected, pasted_source, typed_source) in [

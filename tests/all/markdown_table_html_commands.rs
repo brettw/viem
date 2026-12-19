@@ -1,0 +1,221 @@
+//! Exercise actual Preview key handling with a neighbor on each side of the
+//! edited cell. Each edit must preserve the surrounding source and undo once.
+use viem_core::command::{CommandStatus, InputEvent, Key};
+use viem_core::document::{BoundaryAffinity, Encoding, Format, HistoryNavigationRequest};
+use viem_core::layout::MockTextMeasurementProvider;
+use viem_core::{Core, CoreEvent, Document};
+
+fn table(body: &str) -> String {
+    format!("<table><tr><td>left</td><td align='right'>{body}</td></tr>\n<tr><td>lower</td><td>last</td></tr></table>")
+}
+
+fn check(body: &str, offset: usize, keys: &[Key], expected: &str) {
+    check_source(&table(body), offset, keys, &table(expected));
+}
+
+fn check_source(source: &str, offset: usize, keys: &[Key], expected: &str) {
+    let original =
+        Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
+    let at = original.projection().tables()[0].rows[0].cells[1]
+        .range
+        .start
+        + offset;
+    let mut core = Core::new(original);
+    let view = core.add_view(MockTextMeasurementProvider::new(), 600., 400.);
+    core.handle_with_layout(
+        view,
+        CoreEvent::PlaceCursor {
+            document_revision: core.document().revision(),
+            text_offset: at,
+            affinity: BoundaryAffinity::Downstream,
+            extend_selection: false,
+        },
+    )
+    .unwrap();
+    let revision = core.document().revision();
+    for &key in keys {
+        let out = core
+            .handle_with_layout(view, CoreEvent::Input(InputEvent::Key(key)))
+            .unwrap_or_else(|error| panic!("{source:?} {keys:?} at {key:?}: {error:?}"));
+        if let Some(command) = out.command {
+            assert!(
+                matches!(
+                    command.status,
+                    CommandStatus::Pending | CommandStatus::Complete
+                ) || key == Key::Escape && matches!(command.status, CommandStatus::Cancelled),
+                "{source:?} {keys:?} at {key:?}: {:?}",
+                command.status
+            );
+        }
+    }
+    if keys == [C('d'), C('d')] || keys == [C('V'), C('d')] {
+        // Each fixture leaves a following character or empty cell
+        // at the original line start, including after the cell's last line.
+        assert_eq!(
+            core.command_state(view).unwrap().cursor(),
+            at,
+            "{source:?} {keys:?}"
+        );
+    }
+    let saved = core.document().source_bytes();
+    assert_eq!(
+        std::str::from_utf8(&saved).unwrap(),
+        expected,
+        "{source:?} {keys:?}"
+    );
+    let fresh = Document::from_bytes(saved.clone(), Encoding::Utf8, Format::Markdown).unwrap();
+    assert_eq!(core.document().text(), fresh.text(), "{source:?} {keys:?}");
+    let grid = &fresh.projection().tables()[0];
+    assert_eq!((grid.rows.len(), grid.columns.len()), (2, 2));
+    if expected == source {
+        assert_eq!(core.document().revision(), revision, "{source:?} {keys:?}");
+        return;
+    }
+    core.handle_with_layout(
+        view,
+        CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo),
+    )
+    .unwrap();
+    assert_eq!(
+        core.document().source_bytes(),
+        source.as_bytes(),
+        "undo {source:?} {keys:?}"
+    );
+    core.handle_with_layout(
+        view,
+        CoreEvent::NavigateHistory(HistoryNavigationRequest::Redo),
+    )
+    .unwrap();
+    assert_eq!(
+        core.document().source_bytes(),
+        saved,
+        "redo {source:?} {keys:?}"
+    );
+}
+
+use Key::{BackTab, Backspace, Char as C, Delete, Enter, Escape, ShiftEnter, Tab};
+
+#[test]
+fn insert_and_append_follow_cell_line_edges_in_raw_and_markdown_text() {
+    for gap in ["", "\n\n"] {
+        let before = format!("{gap}onetwo{gap}");
+        check(
+            &before,
+            3,
+            &[C('I'), C('A'), Escape],
+            &format!("{gap}Aonetwo{gap}"),
+        );
+        check(
+            &before,
+            1,
+            &[C('A'), C('!'), Escape],
+            &format!("{gap}onetwo!{gap}"),
+        );
+    }
+}
+
+#[test]
+fn delete_and_replace_target_one_grapheme_or_decoded_entity() {
+    check("é👩‍💻x", "é".len(), &[C('x')], "éx");
+    check("a&amp;b", 1, &[C('r'), C('X')], "aXb");
+    check("abc", 1, &[C('R'), C('X'), C('Y'), Escape], "aXY");
+}
+
+#[test]
+fn change_word_and_put_keep_other_words_in_the_same_cell() {
+    check(
+        "one two",
+        0,
+        &[C('c'), C('i'), C('w'), C('X'), Escape],
+        "X two",
+    );
+    check(
+        "one two",
+        0,
+        &[C('y'), C('i'), C('w'), C('e'), C('p')],
+        "oneone two",
+    );
+}
+
+#[test]
+fn line_deletion_removes_only_the_active_hard_line() {
+    check("one<br>two", 0, &[C('d'), C('d')], "two");
+    for keys in [[C('d'), C('d')], [C('V'), C('d')]] {
+        check("one<br>two", 4, &keys, "one");
+        check("one<br>two<br>three", 4, &keys, "one<br>three");
+    }
+    check("one", 0, &[C('d'), C('d')], "");
+    let pipe = "| left | one<br>two |\n| --- | --- |\n| lower | last |";
+    check_source(pipe, 4, &[C('d'), C('d')], &pipe.replace("<br>two", ""));
+}
+
+#[test]
+fn open_lines_above_and_below_keep_the_html_grid() {
+    check("one", 1, &[C('o'), C('X'), Escape], "one<br>X");
+    check("one", 1, &[C('O'), C('X'), Escape], "X<br>one");
+}
+
+#[test]
+fn enter_and_shift_enter_insert_a_break_in_raw_html() {
+    for key in [Enter, ShiftEnter] {
+        check("abcd", 2, &[C('i'), key, C('X'), Escape], "ab<br>Xcd");
+    }
+}
+
+#[test]
+fn joining_or_deleting_breaks_preserves_both_text_runs() {
+    check("one<br>two", 0, &[C('J')], "one two");
+    check("one<br>two", 0, &[C('g'), C('J')], "onetwo");
+    check("one<br>two", 4, &[C('i'), Backspace, Escape], "onetwo");
+    check("one<br>two", 2, &[C('a'), Delete, Escape], "onetwo");
+}
+
+#[test]
+fn deletion_keys_cannot_cross_a_cell_edge() {
+    for key in [Backspace, Key::Ctrl('w'), Key::Ctrl('u')] {
+        check("abc", 0, &[C('i'), key, Escape], "abc");
+    }
+    check("abc", 1, &[C('A'), Delete, Escape], "abc");
+}
+
+#[test]
+fn tab_then_backtab_replaces_the_whole_cell_even_with_a_break() {
+    check(
+        "one<br>two",
+        0,
+        &[C('i'), Tab, BackTab, C('X'), Escape],
+        "\n\nX\n\n",
+    );
+}
+
+#[test]
+fn joining_paragraphs_keeps_the_cell() {
+    for (before, after) in [
+        ("<p>one</p><p>two</p>", "<p>one two</p>"),
+        ("\n\none\n\ntwo\n\n", "\n\none two\n\n"),
+        ("\n\n- one\n- two\n\n", "\n\n- one two\n\n"),
+    ] {
+        check(before, 0, &[C('J')], after);
+        check(
+            before,
+            4,
+            &[C('i'), Backspace, Escape],
+            &after.replace("one two", "onetwo"),
+        );
+    }
+}
+
+#[test]
+fn deleting_one_paragraph_of_a_merged_cell_keeps_the_others() {
+    for (before, first, last) in [
+        ("<p>one</p><p>two</p>", "<p>one</p>", "<p>two</p>"),
+        ("\n\none\n\ntwo\n\n", "\n\none\n\n", "\n\ntwo\n\n"),
+        ("\n\n- one\n- two\n\n", "\n\n- one\n\n", "\n\n- two\n\n"),
+    ] {
+        let merged = |body: &str| {
+            format!("<table><tr><td>left</td><td rowspan='2'>{body}</td></tr><tr><td>lower</td></tr></table>")
+        };
+        check_source(&merged(before), 0, &[C('d'), C('d')], &merged(last));
+        check_source(&merged(before), 4, &[C('d'), C('d')], &merged(first));
+    }
+}

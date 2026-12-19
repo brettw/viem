@@ -507,16 +507,20 @@ fn typed_intraword_underscores_need_no_escape() {
 
 #[test]
 fn table_cell_whitespace_typed_before_text_is_plain() {
-    for input in [Input::Typed, Input::Paste, Input::PasteMatchingStyle] {
-        let source = "| a | b |\n| - | - |\n| x | y |";
-        let mut editor = Editor::open(source, Format::Markdown);
-        let at = editor.document().text().rfind("\ny").unwrap() - 1;
-        editor.place(at);
-        editor.type_keys("a ");
-        enter(&mut editor, input, "https://example.com/a_b/c*d");
-        assert_eq!(editor.source(), "| a | b |\n| - | - |\n| x https://example.com/a_b/c*d | y |", "{input:?}");
-        assert_eq!(links(editor.document()), ["https://example.com/a_b/c*d"], "{input:?}");
-        assert_reopens_as_displayed(editor.document(), &format!("{input:?}"));
+    for source in [
+        "| a | b |\n| - | - |\n| x | y |",
+        "<table><tr><td>\n\nx\n\n</td><td>y</td></tr></table>",
+    ] {
+        let url = "https://example.com/a_b/c*d";
+        for input in [Input::Typed, Input::Paste, Input::PasteMatchingStyle] {
+            let mut editor = Editor::open(source, Format::Markdown);
+            editor.place_at("x");
+            editor.type_keys("a ");
+            enter(&mut editor, input, url);
+            assert_eq!(editor.source(), source.replace('x', &format!("x {url}")), "{input:?}");
+            assert_eq!(links(editor.document()), [url], "{input:?}");
+            assert_reopens_as_displayed(editor.document(), &format!("{input:?}"));
+        }
     }
     let mut editor = Editor::open("| a | b |\n| - | - |\n| &#32;x | y |", Format::Markdown);
     let at = editor.document().text().find(" x").unwrap();

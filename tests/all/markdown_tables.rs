@@ -1460,6 +1460,37 @@ fn html_grid_covered_slots_and_holes_never_create_logical_lines_or_caret_stops()
 }
 
 #[test]
+fn html_grid_typing_in_empty_wrappers_keeps_the_innermost_context() {
+    for (opening, closing) in [
+        ("<p>", "</p>"),
+        ("<b>", "</b>"),
+        ("<p dir='rtl'><em>", "</em></p>"),
+        ("<pre>", "</pre>"),
+        ("<pre>\n", "</pre>"),
+        ("<pre>&#10;", "</pre>"),
+        ("<table><tr><td><b>", "</b></td></tr></table>"),
+    ] {
+        let table = |content: &str| format!(
+            "<table><tr><td>left</td><td>{opening}{content}{closing}</td><td>right</td></tr></table>"
+        );
+        let source = table("");
+        let mut d = doc(&source, Format::Markdown);
+        let cell = &d.projection().tables()[0].rows[0].cells[1];
+        assert!(cell.range.is_empty(), "{source:?}");
+        d.insert(cell.range.start, "x")
+            .unwrap_or_else(|error| panic!("{source:?}: {error:?}"));
+        let expected = table("x");
+        assert_eq!(d.source_bytes(), expected.as_bytes(), "{source:?}");
+        assert_eq!(d.text(), "left\nx\nright");
+        assert_eq!(doc(&expected, Format::Markdown).text(), d.text());
+        assert!(d.undo());
+        assert_eq!(d.source_bytes(), source.as_bytes());
+        assert!(d.redo());
+        assert_eq!(d.source_bytes(), expected.as_bytes());
+    }
+}
+
+#[test]
 fn html_grid_mixed_regions_reuse_markdown_block_grammar_within_a_single_cell() {
     use viem_core::document::HtmlTableBlockKind;
     let source = concat!(

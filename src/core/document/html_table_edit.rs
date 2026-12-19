@@ -1069,15 +1069,49 @@ impl Document {
             return Err(unsupported("Edit this table in source view."));
         }
         let local = edit.range.start - cell.range.start..edit.range.end - cell.range.start;
+        let index = meta.blocks.partition_point(|b| b.range.end < local.start);
         let block = meta
             .blocks
-            .get(meta.blocks.partition_point(|b| b.range.end < local.start))
+            .get(index)
             .filter(|b| b.range.start <= local.start);
         if block.is_some_and(|b| b.range.end < local.end) {
+            if let (Some(first), Some(next)) = (block, meta.blocks.get(index + 1)) {
+                if first.range.end + 1 == next.range.start
+                    && local.end <= next.range.end
+                    && first.markdown == next.markdown
+                    && (edit.replacement.is_empty()
+                        || (local.len() == 1 && edit.replacement == " "))
+                {
+                    if let Some(patch) = self.join_cell_paragraphs(cell, edit, first, next)? {
+                        return Ok(Some(vec![patch]));
+                    }
+                }
+            }
             return Err(unsupported(
                 "This change crosses a cell paragraph boundary.",
             ));
         }
+        let markdown = meta.markdown_at(local.clone());
+        let pre = block.is_some_and(|b| b.kind == crate::document::HtmlTableBlockKind::Code);
+        if markdown && !edit.replacement.contains('\n') {
+            // The cell is one editor block, but each Markdown paragraph
+            // inside it has its own whitespace-sensitive edges.
+            let in_code = match affinity.filter(|_| edit.range.is_empty()) {
+                Some(side) => self.is_code_at(edit.range.start, side)?,
+                None => self
+                    .projection()
+                    .markdown_replacement_begins_in_code(&edit.range),
+            };
+            if !pre && !in_code {
+                let content = block.map_or_else(
+                    || cell.range.clone(),
+                    |b| cell.range.start + b.range.start..cell.range.start + b.range.end,
+                );
+                return self.table_whitespace_patches(edit, content, affinity);
+            }
+            return Ok(None);
+        }
+        let mut patches = Vec::new();
         let (source, syntax) = if cell.range.is_empty()
             && self
                 .table_source_text(cell.source_range.clone())?
@@ -1104,6 +1138,14 @@ impl Document {
                     (self.state().source.bytes_in(start..start + wrapper.len())? == wrapper)
                         .then_some(start + opening.len())
                 });
+            let expanded;
+            let edit = if !edit.range.is_empty() && !markdown {
+                expanded =
+                    super::super::source_edit::complete_contributors(self.projection(), edit)?;
+                &expanded
+            } else {
+                edit
+            };
             let source = if let Some(at) = nested_paragraph {
                 at..at
             } else if edit.range.is_empty() {
@@ -1115,6 +1157,23 @@ impl Document {
                 .filter(|at| cell.source_range.contains(at) || *at == cell.source_range.end)
                 .ok_or(DocumentError::AmbiguousProjection)?;
                 at..at
+            } else if !markdown {
+                // A selection can cross inline wrappers. Replace the first
+                // visible run and delete just the text of subsequent runs.
+                let mut runs =
+                    super::super::source_edit::visible_runs(self.projection(), &edit.range)?
+                        .into_iter();
+                let first = runs
+                    .next()
+                    .ok_or(DocumentError::AmbiguousProjection)?
+                    .source;
+                for run in runs {
+                    if run.source.end > cell.source_range.end {
+                        return Err(DocumentError::AmbiguousProjection.into());
+                    }
+                    patches.push(SourcePatch::primary(run.source, Vec::new()));
+                }
+                first
             } else {
                 self.projection()
                     .source_range(edit.range.clone())
@@ -1123,28 +1182,189 @@ impl Document {
             if source.start < cell.source_range.start || source.end > cell.source_range.end {
                 return Err(DocumentError::AmbiguousProjection.into());
             }
-            let text = if block
-                .is_some_and(|b| b.kind == crate::document::HtmlTableBlockKind::Code && !b.markdown)
-            {
-                edit.replacement
+            let text = if pre && !markdown {
+                let line = self.table_content_line(table)?;
+                let mut text = edit
+                    .replacement
                     .replace('&', "&amp;")
                     .replace('<', "&lt;")
                     .replace('>', "&gt;")
-                    .replace('\n', &self.table_content_line(table)?)
-            } else if meta.markdown_at(local) {
-                if !edit.replacement.contains('\n') {
-                    return Ok(None);
+                    .replace('\n', &line);
+                if edit.replacement.starts_with('\n')
+                    && block.is_some_and(|b| b.range.start == local.start)
+                {
+                    // HTML ignores the initial LF after <pre>. A second
+                    // physical line ending would terminate the HTML block.
+                    let before = self.table_source_text(cell.source_range.start..source.start)?;
+                    if html::tokenize(&before).last().is_some_and(|token| {
+                        matches!(
+                            &token.kind, html::TokenKind::Tag(tag) if tag.name == "pre" && !tag.end
+                        )
+                    }) {
+                        text.insert_str(line.len(), "&#10;");
+                    } else if before.ends_with(['\n', '\r']) {
+                        text.replace_range(..line.len(), "&#10;");
+                    }
                 }
+                text
+            } else if markdown {
                 self.table_literal_text(&edit.replacement)
             } else {
-                markdown_html_edit::literal_html(&edit.replacement, self.encoding())
+                self.html_cell_prose(cell, edit, &mut patches)?
             };
             (source, text)
         };
-        Ok(Some(vec![SourcePatch::primary(
+        patches.push(SourcePatch::primary(
             source,
             self.encoding().encode_fragment(&syntax)?,
-        )]))
+        ));
+        patches.sort_by_key(|patch| patch.range.start);
+        Ok(Some(patches))
+    }
+
+    /// Merge only paragraph boundaries whose entire spelling is known.
+    /// Keep attributes, hidden elements and unrelated list syntax intact.
+    fn join_cell_paragraphs(
+        &self,
+        cell: &MarkdownTableCell,
+        edit: &TextEdit,
+        first: &crate::document::HtmlTableBlock,
+        next: &crate::document::HtmlTableBlock,
+    ) -> ResultOf<Option<SourcePatch>> {
+        use crate::document::HtmlTableBlockKind::{Item, Paragraph};
+        let point = |at| {
+            super::super::source_edit::insertion_point(self.projection(), at, None)
+                .ok_or(DocumentError::AmbiguousProjection)
+        };
+        let before = cell.range.start + first.range.end;
+        let after = cell.range.start + next.range.start;
+        let gap = point(before)?..point(after)?;
+        if gap.is_empty() || gap.start < cell.source_range.start || gap.end > cell.source_range.end
+        {
+            return Ok(None);
+        }
+        let raw = self.table_source_text(gap.clone())?;
+        let known = match (first.markdown, &first.kind, &next.kind) {
+            (false, Paragraph, Paragraph) => raw.eq_ignore_ascii_case("</p><p>"),
+            (true, Paragraph, Paragraph) => {
+                raw.chars().all(|c| matches!(c, '\n' | '\r' | ' ' | '\t'))
+            }
+            (true, Item { ordered: a }, Item { ordered: b }) if a == b => {
+                let marker = raw.trim();
+                raw.starts_with(['\n', '\r'])
+                    && if *a {
+                        marker
+                            .strip_suffix(['.', ')'])
+                            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+                    } else {
+                        matches!(marker, "-" | "*" | "+")
+                    }
+            }
+            _ => false,
+        };
+        if !known {
+            return Ok(None);
+        }
+        // Line deletion may include text on either side of the separator.
+        // Require each text range to meet the proven gap exactly. Never
+        // consume intervening tags, comments, or other hidden source.
+        let mut source = gap;
+        if edit.range.start < before {
+            let left = super::super::source_edit::contiguous_range(
+                self.projection(),
+                &(edit.range.start..before),
+            )?;
+            if left.end != source.start || left.start < cell.source_range.start {
+                return Ok(None);
+            }
+            source.start = left.start;
+        }
+        if edit.range.end > after {
+            let right = super::super::source_edit::contiguous_range(
+                self.projection(),
+                &(after..edit.range.end),
+            )?;
+            if right.start != source.end || right.end > cell.source_range.end {
+                return Ok(None);
+            }
+            source.end = right.end;
+        }
+        Ok(Some(SourcePatch::primary(
+            source,
+            self.encoding().encode_fragment(&edit.replacement)?,
+        )))
+    }
+
+    /// A visible space can become collapsible when an edit exposes it at a
+    /// line edge, including either side of <br>. Inspect only the two seams.
+    fn html_cell_prose(
+        &self,
+        cell: &MarkdownTableCell,
+        edit: &TextEdit,
+        patches: &mut Vec<SourcePatch>,
+    ) -> ResultOf<String> {
+        let text = self.projection().text_tree();
+        let byte = |at| {
+            if cell.range.contains(&at) {
+                text.byte_chunk_at(at).first().copied()
+            } else {
+                None
+            }
+        };
+        let left = edit.range.start.checked_sub(1);
+        let right = edit.range.end;
+        let before = left.and_then(byte);
+        let after = byte(right);
+        let edge = |c| matches!(c, None | Some(b'\n'));
+        let word = |c: Option<u8>| c.is_some_and(|b| !b.is_ascii_whitespace());
+        let first = edit.replacement.bytes().next().or(after);
+        let last = edit.replacement.bytes().next_back().or(before);
+        let mut adjust =
+            |at: usize, inner: Option<u8>, outer: Option<u8>, was_edge: bool| -> ResultOf<()> {
+                if byte(at) != Some(b' ') {
+                    return Ok(());
+                }
+                let source = self
+                    .projection()
+                    .source_range(at..at + 1)
+                    .ok_or(DocumentError::AmbiguousProjection)?;
+                let raw = self.table_source_text(source.clone())?;
+                let syntax = if (edge(inner) || inner == Some(b' ') && edit.replacement.is_empty())
+                    && raw.chars().all(|c| matches!(c, ' ' | '\t' | '\r' | '\n'))
+                {
+                    "&#32;"
+                } else if was_edge && word(outer) && word(inner) && raw == "&#32;" {
+                    " "
+                } else {
+                    return Ok(());
+                };
+                patches.push(SourcePatch::primary(
+                    source,
+                    self.encoding().encode_fragment(syntax)?,
+                ));
+                Ok(())
+            };
+        if let Some(at) = left {
+            adjust(
+                at,
+                first,
+                at.checked_sub(1).and_then(byte),
+                edge(byte(edit.range.start)),
+            )?;
+        }
+        adjust(
+            right,
+            last,
+            byte(right + 1),
+            edge(right.checked_sub(1).and_then(byte)),
+        )?;
+        if edit.replacement == " " && word(before) && word(after) {
+            return Ok(" ".to_owned());
+        }
+        Ok(markdown_html_edit::literal_html(
+            &edit.replacement,
+            self.encoding(),
+        ))
     }
 }
 

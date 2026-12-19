@@ -1,5 +1,7 @@
 {
   "tables": {
+    "typing a trailing space": "markdown_table_html_input::typing_a_space_at_the_end_of_an_html_cell_advances_the_caret_and_survives_reopening",
+    "deleting a hard line": "markdown_table_html_commands::line_deletion_removes_only_the_active_hard_line",
     "mixed Markdown and HTML": "markdown_tables::html_grid_mixed_regions_reuse_markdown_block_grammar_within_a_single_cell",
     "coverage without phantom text": "markdown_tables::html_grid_covered_slots_and_holes_never_create_logical_lines_or_caret_stops",
     "geometry across widths": "markdown_table_boxes::reference::pipe_and_html_match_the_resize_sequence_and_fresh_layout",

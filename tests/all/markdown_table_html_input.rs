@@ -1,0 +1,267 @@
+use viem_core::command::{CommandStatus, InputEvent, Key};
+use viem_core::document::{BoundaryAffinity, Document, Encoding, Format, HistoryNavigationRequest};
+use viem_core::layout::MockTextMeasurementProvider;
+use viem_core::{Core, CoreEvent, ViewId};
+
+fn document(source: &str) -> Document {
+    Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap()
+}
+fn table(body: &str) -> String {
+    format!(
+        "<table><tr><td rowspan='2'>left</td><td>{body}</td></tr><tr><td>safe</td></tr></table>"
+    )
+}
+
+type Editor = Core<MockTextMeasurementProvider>;
+fn input(core: &mut Editor, view: ViewId, event: InputEvent) {
+    let escape = matches!(event, InputEvent::Key(Key::Escape));
+    let out = core
+        .handle_with_layout(view, CoreEvent::Input(event))
+        .unwrap();
+    if let Some(command) = out.command {
+        assert!(
+            matches!(
+                command.status,
+                CommandStatus::Complete | CommandStatus::Pending
+            ) || escape && matches!(command.status, CommandStatus::Cancelled),
+            "{:?}",
+            command.status
+        );
+    }
+}
+fn check_source(core: &Editor, body: &str) {
+    let saved = core.document().source_bytes();
+    assert_eq!(std::str::from_utf8(&saved).unwrap(), table(body));
+    let reopened = document(&table(body));
+    assert_eq!(reopened.text(), core.document().text());
+    assert_eq!(reopened.projection().tables()[0].rows.len(), 2);
+}
+
+#[test]
+fn typing_a_space_at_the_end_of_an_html_cell_advances_the_caret_and_survives_reopening() {
+    for (body, protected, continued) in [
+        ("one", "one&#32;", "one two"),
+        ("\n\none\n\n", "\n\none&#32;\n\n", "\n\none two\n\n"),
+        ("<p>one</p>", "<p>one&#32;</p>", "<p>one two</p>"),
+        ("\n\n- one\n\n", "\n\n- one&#32;\n\n", "\n\n- one two\n\n"),
+    ] {
+        let doc = document(&table(body));
+        let start = doc.projection().tables()[0].rows[0].cells[1].range.start;
+        let mut core = Core::new(doc);
+        let view = core.add_view(MockTextMeasurementProvider::new(), 180., 400.);
+        core.handle_with_layout(
+            view,
+            CoreEvent::PlaceCursor {
+                document_revision: core.document().revision(),
+                text_offset: start,
+                affinity: BoundaryAffinity::Downstream,
+                extend_selection: false,
+            },
+        )
+        .unwrap();
+        input(&mut core, view, InputEvent::key('A'));
+        assert_eq!(core.command_state(view).unwrap().cursor(), start + 3);
+        input(&mut core, view, InputEvent::text(" "));
+        assert_eq!(core.command_state(view).unwrap().cursor(), start + 4);
+        assert_eq!(core.document().text(), "left\none \nsafe");
+        check_source(&core, protected);
+        input(&mut core, view, InputEvent::text("two"));
+        input(&mut core, view, InputEvent::Key(Key::Escape));
+        check_source(&core, continued);
+        core.handle(
+            view,
+            CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo),
+        )
+        .unwrap();
+        check_source(&core, body);
+        core.handle(
+            view,
+            CoreEvent::NavigateHistory(HistoryNavigationRequest::Redo),
+        )
+        .unwrap();
+        check_source(&core, continued);
+    }
+}
+
+#[test]
+fn filling_an_empty_cell_preserves_multiple_spaces_and_backspace() {
+    let mut core = Core::new(document(&table("")));
+    let view = core.add_view(MockTextMeasurementProvider::new(), 300., 400.);
+    let start = core.document().projection().tables()[0].rows[0].cells[1]
+        .range
+        .start;
+    core.handle_with_layout(
+        view,
+        CoreEvent::PlaceCursor {
+            document_revision: core.document().revision(),
+            text_offset: start,
+            affinity: BoundaryAffinity::Downstream,
+            extend_selection: false,
+        },
+    )
+    .unwrap();
+    for key in "ione  ".chars() {
+        input(&mut core, view, InputEvent::key(key));
+    }
+    assert_eq!(core.document().text(), "left\none  \nsafe");
+    check_source(&core, "\n\none&#32;&#32;\n\n");
+    input(&mut core, view, InputEvent::Key(Key::Backspace));
+    check_source(&core, "\n\none&#32;\n\n");
+    input(&mut core, view, InputEvent::Key(Key::Backspace));
+    check_source(&core, "\n\none\n\n");
+}
+
+#[test]
+fn edges_of_each_html_cell_line_accept_spaces_including_before_and_after_breaks() {
+    for body in [
+        "one",
+        "one two",
+        "<em>one</em>",
+        "one<br>two",
+        "<p>one</p><p>two</p>",
+        "one<br>",
+        "",
+        "\n\none\n\n",
+        "\n\none two\n\n",
+        "\n\n**one**\n\n",
+        "\n\none<br>two\n\n",
+        "\n\none\n\ntwo\n\n",
+        "\n\n[one](url)\n\n",
+        "<p></p>",
+        "one  two",
+        "one&#32;",
+        "<pre>one</pre>",
+        "\n\n- one\n- two\n\n",
+    ] {
+        let source = table(body);
+        let original = document(&source);
+        let range = original.projection().tables()[0].rows[0].cells[1]
+            .range
+            .clone();
+        for at in range.start..=range.end {
+            for spaces in [" ", "  "] {
+                let mut doc = document(&source);
+                let mut expected = original.text().to_owned();
+                expected.insert_str(at, spaces);
+                doc.insert(at, spaces)
+                    .unwrap_or_else(|e| panic!("{body:?} at {at}: {e:?}"));
+                assert_eq!(doc.text(), expected);
+                let result = doc.source_bytes();
+                assert_eq!(
+                    document(std::str::from_utf8(&result).unwrap()).text(),
+                    expected
+                );
+                assert!(doc.undo());
+                assert_eq!(doc.source_bytes(), source.as_bytes());
+                assert!(doc.redo());
+                assert_eq!(doc.source_bytes(), result);
+            }
+        }
+    }
+}
+
+#[test]
+fn deleting_words_or_adding_breaks_keeps_adjacent_visible_spaces() {
+    for (body, range, insert, expected) in [
+        ("one two", 0..3, "", "&#32;two"),
+        ("one two", 4..7, "", "one&#32;"),
+        ("one two", 3..3, "\n", "one<br>&#32;two"),
+        ("one two", 4..4, "\n", "one&#32;<br>two"),
+        ("one  two", 4..7, "", "one&#32;"),
+        ("one two<br>after", 4..7, "", "one&#32;<br>after"),
+        ("<em>one</em> two", 3..3, "\n", "<em>one</em><br>&#32;two"),
+        ("\n\none two\n\n", 4..7, "", "\n\none&#32;\n\n"),
+        ("<pre>one</pre>", 0..0, "\n", "<pre>\n&#10;one</pre>"),
+        ("<pre>\none</pre>", 0..0, "\n", "<pre>\n&#10;one</pre>"),
+    ] {
+        let source = table(body);
+        let mut doc = document(&source);
+        let start = doc.projection().tables()[0].rows[0].cells[1].range.start;
+        let mut text = doc.text().to_owned();
+        let edit = start + range.start..start + range.end;
+        text.replace_range(edit.clone(), insert);
+        doc.replace(edit, insert)
+            .unwrap_or_else(|e| panic!("{body:?} {range:?}: {e:?}"));
+        assert_eq!(
+            std::str::from_utf8(&doc.source_bytes()).unwrap(),
+            table(expected),
+            "{body:?} {range:?}"
+        );
+        assert_eq!(document(&table(expected)).text(), text);
+        assert!(doc.undo());
+        assert_eq!(doc.source_bytes(), source.as_bytes());
+    }
+}
+
+#[test]
+fn editing_across_inline_styles_preserves_tags_and_unselected_text() {
+    for (before, after) in [
+        ("<b>ab</b><i>cd</i>", "<b>aX</b><i>d</i>"),
+        (
+            "<b>ab</b><a href='url'>&amp;d</a>",
+            "<b>aX</b><a href='url'>d</a>",
+        ),
+    ] {
+        let mut doc = document(&table(before));
+        let at = doc.projection().tables()[0].rows[0].cells[1].range.start + 1;
+        doc.replace(at..at + 2, "X").unwrap();
+        assert_eq!(doc.source_bytes(), table(after).as_bytes());
+        assert_eq!(doc.text(), "left\naXd\nsafe");
+        assert!(doc.undo());
+        assert_eq!(doc.source_bytes(), table(before).as_bytes());
+    }
+}
+
+#[test]
+fn trailing_spaces_preserve_the_encoding_and_mixed_line_endings() {
+    for encoding in [Encoding::Utf16Le, Encoding::Latin1] {
+        let encode = |body: &str| -> Vec<u8> {
+            let source = table(&format!("\r\n\r\n{body}\n\n"));
+            if encoding == Encoding::Utf16Le {
+                std::iter::once(0xfeff)
+                    .chain(source.encode_utf16())
+                    .flat_map(u16::to_le_bytes)
+                    .collect()
+            } else {
+                source.chars().map(|c| c as u8).collect()
+            }
+        };
+        let original = encode("café");
+        let mut doc = Document::from_bytes(original.clone(), encoding, Format::Markdown).unwrap();
+        let at = doc.projection().tables()[0].rows[0].cells[1].range.end;
+        doc.insert(at, " ").unwrap();
+        assert_eq!(doc.source_bytes(), encode("café&#32;"));
+        assert_eq!(doc.text(), "left\ncafé \nsafe");
+        let saved = doc.source_bytes();
+        assert_eq!(
+            Document::from_bytes(saved.clone(), encoding, Format::Markdown)
+                .unwrap()
+                .text(),
+            doc.text()
+        );
+        assert!(doc.undo());
+        assert_eq!(doc.source_bytes(), original);
+        assert!(doc.redo());
+        assert_eq!(doc.source_bytes(), saved);
+    }
+}
+
+#[test]
+fn continuing_after_spaces_keeps_each_space_and_preserves_authored_entities() {
+    for body in ["one", "\n\none\n\n", "one&#x20;", "\n\none&#x20;\n\n"] {
+        let mut doc = document(&table(body));
+        let at = doc.projection().tables()[0].rows[0].cells[1].range.end;
+        doc.insert(at, "  ").unwrap();
+        doc.insert(at + 2, "two").unwrap();
+        let expected = if body.contains("&#x20;") {
+            "one   two"
+        } else {
+            "one  two"
+        };
+        assert_eq!(doc.text(), format!("left\n{expected}\nsafe"));
+        let saved = doc.source_bytes();
+        let source = std::str::from_utf8(&saved).unwrap();
+        assert_eq!(source.contains("&#x20;"), body.contains("&#x20;"));
+        assert_eq!(document(source).text(), doc.text());
+    }
+}

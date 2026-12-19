@@ -17,6 +17,20 @@ pub(super) struct PhysicalCursor {
     source: crate::document::SourcePoint,
     text: crate::document::TextPoint,
 }
+/// A selection of complete hard lines owns their final separator. In a
+/// table, the fragment index continues across explicit breaks in a cell.
+fn includes_line_separator(
+    document: &Document,
+    first: &crate::layout::VisualRow,
+    last: &crate::layout::VisualRow,
+) -> bool {
+    !last.wraps_to_next
+        && document.projection().text_tree().byte_chunk_at(last.text_range.end).first() == Some(&b'\n')
+        && (first.fragment_index == 0 || first.table_cell.is_some()
+            && document.hard_line_snapshot().line_at_offset(first.text_range.start)
+                .is_ok_and(|line| line.content_range().start == first.text_range.start))
+}
+
 impl CommandInterpreter {
     pub(super) fn move_to_document_edge(
         &mut self,
@@ -635,12 +649,7 @@ impl CommandInterpreter {
             shape,
             LineShape::End | LineShape::Start | LineShape::StartNonblank
         );
-        if whole
-            && first.fragment_index == 0
-            && !last.wraps_to_next
-            && end < document.projection().text_tree().byte_len()
-            && document.projection().text_tree().byte_chunk_at(end).first() == Some(&b'\n')
-        {
+        if whole && includes_line_separator(document, first, last) {
             end += 1;
         }
         Ok(Ok(LineExtent {
@@ -1251,6 +1260,22 @@ impl CommandInterpreter {
                 self.set_line_end_mark(']', extent.whole);
                 return Ok(CommandOutput::complete());
             }
+            // The last hard line of a cell owns its preceding break, just
+            // like the last line of a document. The following separator
+            // belongs to the grid. Keep the register's original linewise
+            // range and never absorb a break for just a wrapped fragment.
+            let cell_tail = if operator == Operator::Delete && extent.whole && whole_hard_lines
+                && !in_html_cell {
+                document.projection().table_at(range.start)
+                    .and_then(|root| root.at_offset(range.start, None))
+                    .and_then(|table| table.cell_at(range.start))
+                    .filter(|(_, cell)| range.start > cell.range.start
+                        && (cell.range.end..=cell.range.end + 1).contains(&range.end))
+                    .map(|(_, cell)| cell.range.end)
+            } else { None };
+            if let Some(end) = cell_tail {
+                range = range.start - 1..end;
+            }
             if operator == Operator::Change
                 && extent.whole
                 && whole_hard_lines
@@ -1284,7 +1309,7 @@ impl CommandInterpreter {
             ) {
                 let edits = self.visual_indent_edits(document, &range, operator, applications)?;
                 document.apply_edits(edits)?;
-            } else if operator == Operator::Delete && extent.whole && !in_html_cell {
+            } else if operator == Operator::Delete && extent.whole && !in_html_cell && cell_tail.is_none() {
                 document.delete_visual_text(range.clone())?;
             } else if operator == Operator::Change {
                 changed_cursor = Some(delete_with_cursor(document, range.clone())?);
@@ -1851,8 +1876,7 @@ impl CommandInterpreter {
         let first = &snapshot.rows[a.start.min(b.start)];
         let last = &snapshot.rows[a.start.max(b.start)];
         let mut end = last.text_range.end;
-        if first.fragment_index == 0 && !last.wraps_to_next && end < document.projection().text_tree().byte_len()
-            && document.projection().text_tree().byte_chunk_at(end).first() == Some(&b'\n') {
+        if includes_line_separator(document, first, last) {
             end += 1;
         }
         Some((

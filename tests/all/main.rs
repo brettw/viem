@@ -117,6 +117,8 @@ mod markdown_inline_breaks;
 mod markdown_inline_audit;
 mod markdown_tables;
 mod markdown_table_html_edit;
+mod markdown_table_html_input;
+mod markdown_table_html_commands;
 mod markdown_table_layout;
 mod markdown_table_coordinator;
 mod markdown_table_exit;
