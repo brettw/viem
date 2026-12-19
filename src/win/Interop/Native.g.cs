@@ -1415,6 +1415,7 @@ internal static unsafe partial class Native
     public const uint VIEM_DOCUMENT_STATE_READ_ONLY = (1u << 4);
     public const uint VIEM_DOCUMENT_STATE_RECOVERED = (1u << 5);
     public const uint VIEM_DOCUMENT_STATE_MARKDOWN_SOURCE = (1u << 6);
+    public const uint VIEM_DOCUMENT_STATE_MODIFIABLE = (1u << 7);
     public const uint VIEM_PROVIDER_THREADING_ANY_WORKER = 1u;
     public const uint VIEM_PROVIDER_THREADING_DEDICATED_SERIAL = 2u;
     public const uint VIEM_PROVIDER_THREADING_FRONTEND_MAIN = 3u;
@@ -1930,6 +1931,7 @@ internal static unsafe partial class Native
     public const uint VIEM_DOCUMENT_MODE_CODE = 3u;
     public const uint VIEM_DIFF_SESSION_ALIGNED = (1u << 0);
     public const uint VIEM_DIFF_SESSION_COLLAPSED = (1u << 1);
+    public const uint VIEM_DIFF_SESSION_PRESERVE_LIVE_CARET = (1u << 2);
     public const uint VIEM_DIFF_SYNC_UNCHANGED = 0u;
     public const uint VIEM_DIFF_SYNC_INCREMENTAL = 1u;
     public const uint VIEM_DIFF_SYNC_FULL = 2u;
@@ -2424,6 +2426,8 @@ internal static unsafe partial class Native
     public static extern uint viem_core_view_toggle_checkbox(ulong @core, ulong @view, ViemLayoutSnapshotIdentity* @expected, ulong @paragraph_id, ViemCoreOutcome* @out_outcome);
     [DllImport("viem_core", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     public static extern uint viem_diff_session_create(ulong @base_core, ulong @new_core, uint @flags, ulong* @out_session);
+    [DllImport("viem_core", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    public static extern uint viem_diff_follow_language(ulong @base_core, ulong @new_core, uint* @out_changed);
     [DllImport("viem_core", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     public static extern uint viem_diff_session_destroy(ulong @session);
     [DllImport("viem_core", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]

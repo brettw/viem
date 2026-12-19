@@ -8,7 +8,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 use tree_sitter::{
     InputEdit, Language, Node, ParseOptions, Parser, Point, Query, QueryCursor, QueryCursorOptions,
@@ -117,20 +117,41 @@ pub fn package_for_language(language: &str) -> Result<Arc<TreeSitterPackage>, Tr
     }
     let slot = bundled_slot(language)
         .ok_or_else(|| TreeSitterError::UnsupportedLanguage(language.to_owned()))?;
-    slot.get_or_init(|| TreeSitterPackage::bundled(language)).clone()
+    slot.load(|| TreeSitterPackage::bundled(language))
 }
 
 // Each immutable bundled package compiles once even when both sides of a
 // diff request it while cold. No registry or map lock is held during query
 // compilation. Keep separate IDs for aliases, as required by the provider.
-type BundledSlot = OnceLock<Result<Arc<TreeSitterPackage>, TreeSitterError>>;
+type PackageResult = Result<Arc<TreeSitterPackage>, TreeSitterError>;
+
+#[derive(Default)]
+struct BundledSlot {
+    attempt: Mutex<Arc<OnceLock<PackageResult>>>,
+}
+
+impl BundledSlot {
+    fn load(&self, compile: impl FnOnce() -> PackageResult) -> PackageResult {
+        let attempt = self.attempt.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let result = attempt.get_or_init(compile);
+        // The global native allocation budget can recover. Only retire our
+        // own failed attempt, never a retry already started by another caller.
+        if matches!(result, Err(TreeSitterError::Limit("native allocation soft limit"))) {
+            let mut current = self.attempt.lock().unwrap_or_else(|e| e.into_inner());
+            if Arc::ptr_eq(&current, &attempt) {
+                *current = Arc::default();
+            }
+        }
+        result.clone()
+    }
+}
 
 fn bundled_slot(language: &str) -> Option<&'static BundledSlot> {
     static SLOTS: OnceLock<BTreeMap<&'static str, BundledSlot>> = OnceLock::new();
     SLOTS.get_or_init(|| {
         BUNDLED_LANGUAGES.iter().copied()
             .chain(["cs", "javascriptreact", "typescriptreact"])
-            .map(|id| (id, OnceLock::new()))
+            .map(|id| (id, BundledSlot::default()))
             .collect()
     }).get(language)
 }

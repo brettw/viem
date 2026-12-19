@@ -200,6 +200,20 @@ final class EVDiffModeTests: XCTestCase {
         return false
     }
 
+    func testBaseFollowsLanguageMenuAndFilenameWithoutAnEdit() throws {
+        let new = try backend("fn main() {}")
+        let (live, _, left, comparison) = try begin(new, base: "fn old() {}", aligned: false)
+        defer { comparison.end() }
+        XCTAssertEqual(left.currentDocumentMode()?.language, "rust")
+        new.updateFilename("/tmp/example.unknown")
+        XCTAssertNil(try XCTUnwrap(left.currentDocumentMode()).language)
+        new.updateFilename("/tmp/example.swift")
+        XCTAssertEqual(left.currentDocumentMode()?.language, "swift")
+        live.selectDocumentMode(.code("python"), expected: try XCTUnwrap(live.currentDocumentMode()))
+        XCTAssertEqual(live.currentDocumentMode()?.language, "python")
+        XCTAssertEqual(left.currentDocumentMode()?.language, "python")
+    }
+
     /// Both sides are colored in the live buffer's language, whether its name,
     /// a marker or the user chose it, before and after the file is reloaded.
     func testBothSidesKeepTheLiveLanguageAcrossAReload() async throws {
@@ -263,6 +277,20 @@ final class EVDiffModeTests: XCTestCase {
         session.end()
         XCTAssertEqual(other.viewFormat, .markdown)
         XCTAssertEqual(new.sourceFormat, .markdown)
+    }
+
+    func testOverlappingDeletionChecksRestoreOnlyTheOriginalEditPermission() throws {
+        for editable in [true, false] {
+            let new = try backend("")
+            if !editable { XCTAssertEqual(viem_core_set_modifiable(new.core, 0), UInt32(VIEM_STATUS_OK)) }
+            var pending: EVDiffFileProtection? = try new.protectMissingDiffFile()
+            let (_, _, _, comparison) = try begin(new, base: "gone\n", editable: false)
+            comparison.end()
+            XCTAssertNotNil(pending)
+            XCTAssertEqual(try new.documentState().flags & UInt32(VIEM_DOCUMENT_STATE_MODIFIABLE), 0)
+            pending = nil
+            XCTAssertEqual(try new.documentState().flags & UInt32(VIEM_DOCUMENT_STATE_MODIFIABLE) != 0, editable)
+        }
     }
 
     func testADeletedFilesBlankSideIsNotEditableUntilTheComparisonEnds() throws {
@@ -548,7 +576,7 @@ final class EVDiffModeTests: XCTestCase {
         let window = EVDocumentWindowController(document: document, editorSurface: surface, configuration: configuration)
         let mode = EVDiffModeController(host: window, configuration: configuration)
         defer { mode.disable(); window.close() }
-        mode.enableFile(directory: nil, preparation: nil, ready: nil)
+        mode.enableFile(directory: nil, preparation: nil)
         let base = try XCTUnwrap(window.documentContentController.diffBaseSurface as? EVEditorSurfaceController)
         let picker = mode.toolbar.contextPopup
         XCTAssertEqual(picker.itemArray.map(\.tag), [0, 1, 2, 3, 6, 12, 24])

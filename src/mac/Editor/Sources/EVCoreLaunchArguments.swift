@@ -45,6 +45,7 @@ extension EVEditorSurfaceController {
             // navigation cancels that state without typing into the document
             // or replaying a counted Insert session.
             _ = try session.goToLine(line)
+            if currentDisplay == .diff, liveDiffSession == nil { preserveInitialDiffCaret = true }
         }
     }
 }

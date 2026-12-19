@@ -177,6 +177,7 @@ pub const VIEM_DOCUMENT_STATE_READ_ONLY: u32 = 1 << 4;
 pub const VIEM_DOCUMENT_STATE_RECOVERED: u32 = 1 << 5;
 /// Markdown Preview, or literal Code whose effective language is Markdown.
 pub const VIEM_DOCUMENT_STATE_MARKDOWN_SOURCE: u32 = 1 << 6;
+pub const VIEM_DOCUMENT_STATE_MODIFIABLE: u32 = 1 << 7;
 
 /// Immutable model/history metadata captured in one serial core query.
 #[repr(C)]
@@ -4688,6 +4689,9 @@ fn summarize_document_state_as(document: &Document, format: Format) -> ViemDocum
     }
     if document.is_read_only() {
         flags |= VIEM_DOCUMENT_STATE_READ_ONLY;
+    }
+    if document.is_modifiable() {
+        flags |= VIEM_DOCUMENT_STATE_MODIFIABLE;
     }
     if document.is_recovered() {
         flags |= VIEM_DOCUMENT_STATE_RECOVERED;

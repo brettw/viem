@@ -136,6 +136,7 @@ ViemStatus viem_pane_layout_action(uint64_t handle, uint64_t pane, uint32_t oper
 #define VIEM_DOCUMENT_STATE_RECOVERED (1u << 5)
 /* Markdown Preview, or literal Code whose effective language is Markdown. */
 #define VIEM_DOCUMENT_STATE_MARKDOWN_SOURCE (1u << 6)
+#define VIEM_DOCUMENT_STATE_MODIFIABLE (1u << 7)
 
 typedef struct ViemDocumentOptions {
   uint32_t encoding;
@@ -3081,6 +3082,8 @@ typedef uint64_t ViemDiffCancellationHandle;
 #define VIEM_DIFF_SESSION_ALIGNED (1u << 0)
 /* Unchanged runs collapse behind a divider. */
 #define VIEM_DIFF_SESSION_COLLAPSED (1u << 1)
+/* Creation only. Open context around an already positioned live caret on first sync. */
+#define VIEM_DIFF_SESSION_PRESERVE_LIVE_CARET (1u << 2)
 
 #define VIEM_DIFF_SYNC_UNCHANGED 0u
 #define VIEM_DIFF_SYNC_INCREMENTAL 1u
@@ -3188,6 +3191,8 @@ typedef struct ViemDiffScrollbarMark {
 
 ViemStatus viem_diff_session_create(ViemCoreHandle base_core, ViemCoreHandle new_core,
     uint32_t flags, ViemDiffSessionHandle *out_session);
+/* Follow the live language without recomputing the comparison. */
+ViemStatus viem_diff_follow_language(ViemCoreHandle base_core, ViemCoreHandle new_core, uint32_t *out_changed);
 ViemStatus viem_diff_session_destroy(ViemDiffSessionHandle session);
 ViemStatus viem_diff_session_set_aligned(ViemDiffSessionHandle session, uint32_t aligned);
 /* Collapse unchanged runs, or show them all; either way every run the user

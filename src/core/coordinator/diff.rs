@@ -197,6 +197,7 @@ pub struct DiffSession {
     /// On first install or explicit collapse, move a Normal-mode caret beside
     /// its hidden run. Later synchronization keeps the caret's run open.
     relocate_carets: bool,
+    preserve_initial_live_caret: bool,
     installed: [InstalledSide; 2],
 }
 
@@ -222,8 +223,14 @@ impl DiffSession {
             opened: Vec::new(),
             runs: Vec::new(),
             relocate_carets: true,
+            preserve_initial_live_caret: false,
             installed: Default::default(),
         }
+    }
+
+    /// A live pane shown before the base arrived may already have navigated.
+    pub fn preserve_initial_live_caret(&mut self) {
+        self.preserve_initial_live_caret = true;
     }
 
     pub fn state(&self) -> &DiffState {
@@ -332,6 +339,7 @@ impl DiffSession {
     fn keep_caret_visible<P: TextMeasurementProvider>(&mut self, core: &mut Core<P>, view: ViewId, side: Side,
         runs: &[CollapsibleRun], presentation: &SidePresentation) -> Result<bool, CoreError> {
         let Some(line) = core.diff_caret_line(view)? else { return Ok(false) };
+        let relocate = self.relocate_carets && !(side == Side::New && self.preserve_initial_live_caret);
         let installed = &self.installed(side).presentation.collapsed;
         let Some(index) = runs.iter().position(|run| run.side(side).contains(&line)) else { return Ok(false) };
         let run = &runs[index];
@@ -340,7 +348,7 @@ impl DiffSession {
             let range = core.document().projection().hard_line_range(line);
             let commands = &core.views[&view].commands;
             if commands.mode() == Mode::Normal && range.is_some_and(|r| commands.cursor() == r.start) { return Ok(false); }
-            if self.relocate_carets && core.place_diff_caret(view, line)? { return Ok(false); }
+            if relocate && core.place_diff_caret(view, line)? { return Ok(false); }
             self.opened.push(run.base.clone());
             return Ok(true);
         }
@@ -353,7 +361,7 @@ impl DiffSession {
         } else {
             own.start - 1
         };
-        if self.relocate_carets && beside < count && core.place_diff_caret(view, beside)? {
+        if relocate && beside < count && core.place_diff_caret(view, beside)? {
             return Ok(false);
         }
         self.opened.push(run.base.clone());
@@ -655,6 +663,7 @@ impl DiffSession {
             }
         }
         self.relocate_carets = false;
+        self.preserve_initial_live_caret = false;
         let first_frame = self.installed(Side::Base).view != Some(base_view)
             || self.installed(Side::New).view != Some(new_view);
         self.install(base, base_view, Side::Base, left)?;

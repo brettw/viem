@@ -18,6 +18,19 @@ private func checkedDiff(_ status: UInt32, operation: String) throws {
 
 @MainActor
 extension EVCoreDocumentBackend: EVDiffBackend {
+    public func protectMissingDiffFile() throws -> EVDiffFileProtection {
+        if let deletionProtection { return deletionProtection }
+        let protected = core
+        let restore = try documentState().flags & UInt32(VIEM_DOCUMENT_STATE_MODIFIABLE) != 0
+        try checkedDiff(viem_core_set_modifiable(protected, 0), operation: "Protect a deleted file")
+        let protection = EVDiffFileProtection { [weak self] in
+            // A reload replaces the core and its modifiable policy.
+            if restore, self?.core == protected { _ = viem_core_set_modifiable(protected, 1) }
+        }
+        deletionProtection = protection
+        return protection
+    }
+
     public func diffSavedSource() -> Data? {
         guard core != 0 else { return nil }
         var required: UInt64 = 0
@@ -86,7 +99,7 @@ final class EVCoreDiffSession: EVDiffSessionControlling {
     /// What the live view showed before the comparison, when that was not
     /// already a diff's Code (a window opened for diffing creates it so).
     private var restoreDisplay: EVViewDisplay?
-    private var restoreModifiable = false
+    private var deletionProtection: EVDiffFileProtection?
     private var mirroring = false
     private(set) var lastSync: UInt32 = UInt32(VIEM_DIFF_SYNC_UNCHANGED)
     private(set) var lineTotals: (added: UInt64, removed: UInt64) = (0, 0)
@@ -112,11 +125,14 @@ final class EVCoreDiffSession: EVDiffSessionControlling {
             surface.setDisplay(.diff)
         }
         if !editable {
-            try checkedDiff(viem_core_set_modifiable(document.core, 0), operation: "Protect a deleted file")
-            restoreModifiable = true
+            deletionProtection = try document.protectMissingDiffFile()
         }
         var handle: ViemDiffSessionHandle = 0
-        let flags = (aligned ? UInt32(VIEM_DIFF_SESSION_ALIGNED) : 0) | (collapsed ? UInt32(VIEM_DIFF_SESSION_COLLAPSED) : 0)
+        var flags = (aligned ? UInt32(VIEM_DIFF_SESSION_ALIGNED) : 0) | (collapsed ? UInt32(VIEM_DIFF_SESSION_COLLAPSED) : 0)
+        if surface.preserveInitialDiffCaret {
+            flags |= UInt32(VIEM_DIFF_SESSION_PRESERVE_LIVE_CARET)
+            surface.preserveInitialDiffCaret = false
+        }
         EVStartupPerformance.mark("diff.compute.begin")
         try checkedDiff(viem_diff_session_create(base.core, document.core, flags, &handle),
                         operation: "Compare with the diff base")
@@ -255,6 +271,16 @@ final class EVCoreDiffSession: EVDiffSessionControlling {
         mirror(fromNew: afterLiveEdit || isNew)
     }
 
+    /// Presentation notifications include scrolling. Only refresh the base
+    /// when the effective language actually changes.
+    func followLanguage() {
+        guard handle != 0, let document, let base else { return }
+        var changed: UInt32 = 0
+        if viem_diff_follow_language(base.core, document.core, &changed) == UInt32(VIEM_STATUS_OK), changed != 0 {
+            baseSurface?.refreshPresentation()
+        }
+    }
+
     /// Update the diff for the document's current revision and redraw.
     func sync(force: Bool = false, afterLiveEdit: Bool = false) {
         guard handle != 0, let document, let base, let surface, let baseSurface,
@@ -305,7 +331,7 @@ final class EVCoreDiffSession: EVDiffSessionControlling {
     /// The installed live view now owns the reloaded core. Sync before its
     /// first presentation, keeping the base view and the same comparison.
     func liveViewDidReload() {
-        restoreModifiable = false
+        deletionProtection = nil
         markKeys.removeAll(keepingCapacity: true)
         mirroring = true
         sync()
@@ -371,12 +397,6 @@ final class EVCoreDiffSession: EVDiffSessionControlling {
 
     func end() {
         guard handle != 0 else { return }
-        // Pairs in other panes may still compare this document. Protection is
-        // buffer-wide, so the last comparison restores it.
-        if let heir = document?.diffSessions.compactMap(\.value).first(where: { $0 !== self && $0.handle != 0 }) {
-            heir.restoreModifiable = heir.restoreModifiable || restoreModifiable
-            restoreModifiable = false
-        }
         surface?.liveDiffSession = nil
         baseSurface?.baseDiffSession = nil
         surface?.diffPresentationDidRefresh = nil
@@ -392,9 +412,7 @@ final class EVCoreDiffSession: EVDiffSessionControlling {
         }
         _ = viem_diff_session_destroy(handle)
         handle = 0
-        if restoreModifiable, let document {
-            _ = viem_core_set_modifiable(document.core, 1)
-        }
+        deletionProtection = nil
         // Only this view changed what it shows; give it back.
         if let restoreDisplay, let surface { surface.setDisplay(restoreDisplay) }
         surface?.refreshPresentation()

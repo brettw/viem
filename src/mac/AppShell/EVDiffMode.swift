@@ -1,14 +1,26 @@
 import AppKit
 import CViemCore
+import os
 
 // Diff mode: a window shows a read-only base version of
 // its document beside the live buffer, which stays editable in Code. The shell
 // owns the toolbar, base loading, the file list and the side-by-side layout;
 // the editor supplies the base buffer and the comparison session.
 
+/// Pending reads and installed comparisons share protection until the last
+/// one releases it. The editor owns the buffer-specific restore operation.
+@MainActor
+public final class EVDiffFileProtection {
+  private let restore: () -> Void
+  public init(restore: @escaping () -> Void) { self.restore = restore }
+  isolated deinit { restore() }
+}
+
 /// A document backend that can take part in diff mode.
 @MainActor
 public protocol EVDiffBackend: AnyObject {
+  /// Hold this while a missing file may be the blank side of a deletion.
+  func protectMissingDiffFile() throws -> EVDiffFileProtection
   /// The source as last loaded or saved, from memory; nil when unknown.
   func diffSavedSource() -> Data?
   /// A read-only, non-modifiable Code buffer showing `source`, with this
@@ -142,27 +154,34 @@ struct EVDiffFilePreparation {
     let started, listed, finished: TimeInterval
   }
 
+  typealias Loader = @Sendable (URL, Bool) async -> Comparison
   let url: URL
-  let unsaved: Bool
   let task: Task<Comparison, Never>
-}
+  // Git often finishes during window construction. Take an already ready
+  // result in the same layout pass without ever waiting on the worker.
+  private let completed = OSAllocatedUnfairLock<Comparison?>(initialState: nil)
+  var ready: Comparison? { completed.withLock { $0 } }
 
-extension EVDiffFilePreparation {
-  init(url: URL, unsaved: Bool) {
+  init(url: URL, unsaved: Bool, prepare: @escaping Loader) {
     self.url = url
-    self.unsaved = unsaved
-    task = Task.detached(priority: .userInitiated) {
-      let clock = ProcessInfo.processInfo
-      let started = clock.systemUptime
-      let listing = EVDiffBaseLoader.listFilesBlocking(.unstaged, path: url.path, unsaved: unsaved ? [url.path] : [])
-      let listed = clock.systemUptime
-      guard case let .success(entries) = listing, !Task.isCancelled else {
-        return Comparison(files: [], loaded: nil, started: started, listed: listed, finished: listed)
-      }
-      let files = entries.filter { $0.url.standardizedFileURL == url.standardizedFileURL }
-      let loaded = EVDiffBaseLoader.loadBlocking(.unstaged, path: files.first?.baseURL.path ?? url.path)
-      return Comparison(files: files, loaded: loaded, started: started, listed: listed, finished: clock.systemUptime)
+    task = Task.detached(priority: .userInitiated) { [completed] in
+      let result = await prepare(url, unsaved)
+      completed.withLock { $0 = result }
+      return result
     }
+  }
+
+  static let read: Loader = { url, unsaved in
+    let clock = ProcessInfo.processInfo
+    let started = clock.systemUptime
+    let listing = await EVDiffBaseLoader.listFiles(.unstaged, path: url.path, unsaved: unsaved ? [url.path] : [])
+    let listed = clock.systemUptime
+    guard case let .success(entries) = listing, !Task.isCancelled else {
+      return Comparison(files: [], loaded: nil, started: started, listed: listed, finished: listed)
+    }
+    let files = entries.filter { $0.url.standardizedFileURL == url.standardizedFileURL }
+    let loaded = await EVDiffBaseLoader.load(.unstaged, path: files.first?.baseURL.path ?? url.path)
+    return Comparison(files: files, loaded: loaded, started: started, listed: listed, finished: clock.systemUptime)
   }
 }
 
@@ -173,43 +192,27 @@ enum EVDiffBaseLoader {
     var exists: Bool
   }
 
-  static func load(_ base: EVDiffBase, path: String) async -> Result<Loaded, EVDiffLoadFailure> {
-    await Task.detached(priority: .userInitiated) { loadBlocking(base, path: path) }.value
+  @concurrent static func listBranches(path: String) async -> Result<[String], EVDiffLoadFailure> {
+    await withResult(.head, path: path, unsaved: [], call: viem_diff_list_branches) { handle, info in
+      (0..<info.item_count).compactMap { item(handle, $0)?.path }
+    }
   }
 
-  /// `scope` limits a git list to one folder, as `git diff -- <folder>`.
-  static func listFiles(_ base: EVDiffBase, path: String, unsaved: [String],
-                        scope: String? = nil) async -> Result<[EVDiffFile], EVDiffLoadFailure> {
-    await Task.detached(priority: .userInitiated) {
-      listFilesBlocking(base, path: path, unsaved: unsaved, scope: scope)
-    }.value
-  }
-
-  static func listBranches(path: String) async -> Result<[String], EVDiffLoadFailure> {
-    await Task.detached(priority: .userInitiated) {
-      withResult(.head, path: path, unsaved: [], call: viem_diff_list_branches) { handle, info in
-        (0..<info.item_count).compactMap { item(handle, $0)?.path }
+  @concurrent static func commits(path: String, hash: String? = nil) async throws -> [EVDiffCommit] {
+    let query = hash.map { EVDiffBase.commit(hash: $0, short: "") } ?? .head
+    let data = try await withResult(query, path: path, unsaved: [], call: viem_diff_query_commits) { handle, info in
+      var bytes = Data(count: Int(info.byte_count))
+      var required: UInt64 = 0
+      let status = bytes.withUnsafeMutableBytes { buffer in
+        viem_diff_result_copy_bytes(handle, buffer.bindMemory(to: UInt8.self).baseAddress, UInt64(buffer.count), &required)
       }
-    }.value
+      return status == UInt32(VIEM_STATUS_OK) ? bytes : Data()
+    }.get()
+    return try JSONDecoder().decode([EVDiffCommit].self, from: data)
   }
 
-  static func commits(path: String, hash: String? = nil) async throws -> [EVDiffCommit] {
-    try await Task.detached(priority: .userInitiated) {
-      let query = hash.map { EVDiffBase.commit(hash: $0, short: "") } ?? .head
-      let data = try withResult(query, path: path, unsaved: [], call: viem_diff_query_commits) { handle, info in
-        var bytes = Data(count: Int(info.byte_count))
-        var required: UInt64 = 0
-        let status = bytes.withUnsafeMutableBytes { buffer in
-          viem_diff_result_copy_bytes(handle, buffer.bindMemory(to: UInt8.self).baseAddress, UInt64(buffer.count), &required)
-        }
-        return status == UInt32(VIEM_STATUS_OK) ? bytes : Data()
-      }.get()
-      return try JSONDecoder().decode([EVDiffCommit].self, from: data)
-    }.value
-  }
-
-  nonisolated static func loadBlocking(_ base: EVDiffBase, path: String) -> Result<Loaded, EVDiffLoadFailure> {
-    withResult(base, path: path, unsaved: [], call: viem_diff_load_base) { handle, info in
+  @concurrent static func load(_ base: EVDiffBase, path: String) async -> Result<Loaded, EVDiffLoadFailure> {
+    await withResult(base, path: path, unsaved: [], call: viem_diff_load_base) { handle, info in
       var bytes = Data(count: Int(info.byte_count))
       var required: UInt64 = 0
       let status = bytes.withUnsafeMutableBytes { buffer in
@@ -221,9 +224,9 @@ enum EVDiffBaseLoader {
     }
   }
 
-  nonisolated static func listFilesBlocking(_ base: EVDiffBase, path: String, unsaved: [String],
-                                            scope: String? = nil) -> Result<[EVDiffFile], EVDiffLoadFailure> {
-    withResult(base, path: path, unsaved: unsaved, scope: scope, call: viem_diff_list_files) { handle, info in
+  @concurrent static func listFiles(_ base: EVDiffBase, path: String, unsaved: [String],
+                                    scope: String? = nil) async -> Result<[EVDiffFile], EVDiffLoadFailure> {
+    await withResult(base, path: path, unsaved: unsaved, scope: scope, call: viem_diff_list_files) { handle, info in
       (0..<info.item_count).compactMap { index in
         guard let entry = item(handle, index) else { return nil }
         let url = URL(fileURLWithPath: entry.path)
@@ -254,6 +257,24 @@ enum EVDiffBaseLoader {
     _ base: EVDiffBase, path: String, unsaved: [String], scope: String? = nil,
     call: (UnsafePointer<ViemDiffBaseRequest>?, UnsafeMutablePointer<ViemDiffResultHandle>?) -> ViemStatus,
     read: (ViemDiffResultHandle, ViemDiffResultInfo) -> T
+  ) async -> Result<T, EVDiffLoadFailure> {
+    var handle: ViemDiffCancellationHandle = 0
+    guard viem_diff_cancellation_create(&handle) == UInt32(VIEM_STATUS_OK) else {
+      return .failure(.init(result: UInt32(VIEM_DIFF_RESULT_UNAVAILABLE), message: "Cannot start the diff request."))
+    }
+    let cancellation = handle
+    defer { _ = viem_diff_cancellation_release(cancellation) }
+    return await withTaskCancellationHandler {
+      run(base, path: path, unsaved: unsaved, scope: scope, cancellation: cancellation, call: call, read: read)
+    } onCancel: {
+      _ = viem_diff_cancellation_cancel(cancellation)
+    }
+  }
+
+  private nonisolated static func run<T>(
+    _ base: EVDiffBase, path: String, unsaved: [String], scope: String?, cancellation: ViemDiffCancellationHandle,
+    call: (UnsafePointer<ViemDiffBaseRequest>?, UnsafeMutablePointer<ViemDiffResultHandle>?) -> ViemStatus,
+    read: (ViemDiffResultHandle, ViemDiffResultInfo) -> T
   ) -> Result<T, EVDiffLoadFailure> {
     let filePath: String
     let branch: String
@@ -276,6 +297,7 @@ enum EVDiffBaseLoader {
     var unsavedSlices = (3..<strings.count).map(slice)
     var request = ViemDiffBaseRequest()
     request.kind = base.kind
+    request.cancellation = cancellation
     request.file_path = slice(0)
     request.revision = slice(1)
     request.scope_path = slice(2)
@@ -354,6 +376,7 @@ final class EVDiffBaseCache {
     epoch += 1
     loaded.removeAll()
     recent.removeAll()
+    for task in inFlight.values { task.cancel() }
     inFlight.removeAll()
   }
 
@@ -736,6 +759,7 @@ private final class EVDiffPair {
   var baseBackend: (any EVDocumentBackend)?
   var baseSurface: (any EVEditorSurface)?
   var session: (any EVDiffSessionControlling)?
+  var pendingProtection: EVDiffFileProtection?
   /// Retires base loads a newer request for this pane superseded.
   var generation = 0
 
@@ -791,8 +815,17 @@ final class EVDiffModeController: NSObject {
   /// Layout during an install can report an active-document change; the
   /// pair being installed already presents its pane.
   private var isInstalling = false
-  /// Pairs wait while diff mode starts and chooses its base.
-  private var isChoosingBase = false
+  private var initialRead: Task<EVDiffFilePreparation.Comparison, Never>?
+  private var pendingProtection: EVDiffFileProtection?
+  /// Do not let a competing action retire the only read that can finish setup.
+  private(set) var isChoosingBase = false {
+    didSet {
+      toolbar.refreshButton.isEnabled = !isChoosingBase
+      toolbar.openFolderButton.isEnabled = !isChoosingBase
+      toolbar.openFileButton.isEnabled = !isChoosingBase
+      toolbar.basePopup.isEnabled = !isChoosingBase
+    }
+  }
   private(set) var lastMessage: String?
   /// Tests await this after a change to know the async work is installed.
   var didPresent: (() -> Void)?
@@ -863,6 +896,9 @@ final class EVDiffModeController: NSObject {
   /// active document (normally the first of `files`).
   func enable(folder: URL, files: [EVDiffFile], hasRepository: Bool = true) {
     guard isEnabled || begin() else { return }
+    initialRead?.cancel()
+    initialRead = nil
+    pendingProtection = nil
     baseCache.removeAll()
     scope = folder
     directory = folder
@@ -875,8 +911,8 @@ final class EVDiffModeController: NSObject {
     present()
   }
 
-  func enableFile(directory: URL?, preparation: EVDiffFilePreparation?, ready: EVDiffFilePreparation.Comparison?) {
-    guard begin() else { return }
+  func enableFile(directory: URL?, preparation: EVDiffFilePreparation?) {
+    guard begin() else { preparation?.task.cancel(); return }
     if let directory { self.directory = directory }
     singleFile = true
     hasRepository = false
@@ -889,12 +925,25 @@ final class EVDiffModeController: NSObject {
       present()
       return
     }
+    initialRead = preparation.task
+    // Until the listing distinguishes a deletion from a new file, the
+    // timeout must not expose an editable blank side.
+    if let baseline = document.fileBaseline, baseline.digest == nil {
+      do { pendingProtection = try (document.editorBackend as? any EVDiffBackend)?.protectMissingDiffFile() }
+      catch {
+        host?.diffActivePane?.editorSurface.showDocumentMessage(error.localizedDescription)
+        disable()
+        return
+      }
+    }
     func finish(_ comparison: EVDiffFilePreparation.Comparison) {
       guard current == generation, isEnabled else { return }
+      initialRead = nil
       guard activeDocument === document, document.fileURL == preparation.url else { disable(); return }
       EVStartupPerformance.mark("diff.list.begin", at: comparison.started)
       EVStartupPerformance.mark("diff.list.end", at: comparison.listed)
       isChoosingBase = false
+      defer { pendingProtection = nil }
       guard let loaded = comparison.loaded else {
         base = .lastSaved
         files = [EVDiffFile(url: url, baseURL: url, change: UInt32(VIEM_DIFF_FILE_MODIFIED))]
@@ -911,7 +960,7 @@ final class EVDiffModeController: NSObject {
       }
       present(prepared: loaded, forFile: url)
     }
-    if let ready { finish(ready) }
+    if let ready = preparation.ready { finish(ready) }
     else { Task { @MainActor in finish(await preparation.task.value) } }
   }
 
@@ -919,6 +968,9 @@ final class EVDiffModeController: NSObject {
     guard isEnabled else { return }
     revealWhenReady(regardless: true)
     isEnabled = false
+    initialRead?.cancel()
+    initialRead = nil
+    pendingProtection = nil
     commitPickerTask?.cancel()
     chosenFileLoad?.cancel()
     singleFile = false
@@ -947,6 +999,7 @@ final class EVDiffModeController: NSObject {
     pair.generation += 1
     pair.session?.end()
     pair.session = nil
+    pair.pendingProtection = nil
     pair.pane?.detachDiffBase()
     if keepingBase, let backend = pair.baseBackend, let surface = pair.baseSurface {
       spareBase = (backend, surface)
@@ -1025,6 +1078,13 @@ final class EVDiffModeController: NSObject {
     pair.surface = pane.editorSurface as AnyObject
     let base = self.base
     let deleted = files.contains { $0.isDeleted && $0.url.path == document.fileURL?.path }
+    do {
+      pair.pendingProtection = deleted ? try (document.editorBackend as? any EVDiffBackend)?.protectMissingDiffFile() : nil
+    } catch {
+      pane.editorSurface.showDocumentMessage(error.localizedDescription)
+      disable()
+      return
+    }
     func finish(_ loaded: EVDiffBaseCache.Result) {
       switch loaded {
       case let .success(result): self.install(base: result.bytes, from: base, in: pair, editable: !deleted)
@@ -1121,6 +1181,7 @@ final class EVDiffModeController: NSObject {
       surface.showDocumentMessage(error.localizedDescription)
       revealWhenReady(regardless: true)
     }
+    pair.pendingProtection = nil
     // The file and base menus already describe the requested comparison.
     // Installing its session changes only the totals and change navigation.
     if pane === host?.diffActivePane { refreshSessionControls() }
@@ -1156,7 +1217,7 @@ final class EVDiffModeController: NSObject {
   // MARK: Toolbar and menu actions
 
   func chooseDirectory() {
-    guard isEnabled, let window = host?.diffWindow else { return }
+    guard isEnabled, !isChoosingBase, let window = host?.diffWindow else { return }
     let panel = NSOpenPanel()
     panel.canChooseFiles = false
     panel.canChooseDirectories = true
@@ -1173,7 +1234,7 @@ final class EVDiffModeController: NSObject {
   }
 
   func setDirectory(_ directory: URL) {
-    guard isEnabled, let document = activeDocument else { return }
+    guard isEnabled, !isChoosingBase, let document = activeDocument else { return }
     generation += 1
     let current = generation
     Task { @MainActor in
@@ -1192,7 +1253,7 @@ final class EVDiffModeController: NSObject {
   }
 
   func refresh() {
-    guard isEnabled, let document = activeDocument else { return }
+    guard isEnabled, !isChoosingBase, let document = activeDocument else { return }
     generation += 1
     baseCache.removeAll()
     for pair in pairs { pair.generation += 1 }
@@ -1234,7 +1295,7 @@ final class EVDiffModeController: NSObject {
   }
 
   func setBase(_ next: EVDiffBase) {
-    guard isEnabled, let document = activeDocument else { return }
+    guard isEnabled, !isChoosingBase, let document = activeDocument else { return }
     chosenFileLoad?.cancel()
     generation += 1
     refreshToolbar() // Keep the displayed choice until the change succeeds.
@@ -1390,7 +1451,7 @@ final class EVDiffModeController: NSObject {
   }
 
   func chooseBaseFile() {
-    guard isEnabled, let host, let window = host.diffWindow, let document = activeDocument else { return }
+    guard isEnabled, !isChoosingBase, let host, let window = host.diffWindow, let document = activeDocument else { return }
     refreshToolbar()
     let current = generation
     let panel = NSOpenPanel()
@@ -1479,7 +1540,7 @@ final class EVDiffModeController: NSObject {
   }
 
   func openDocument(_ target: URL, completion: @escaping (Bool) -> Void = { _ in }) {
-    guard isEnabled, let host, let document = activeDocument else { completion(false); return }
+    guard isEnabled, !isChoosingBase, let host, let document = activeDocument else { completion(false); return }
     guard target.standardizedFileURL != document.fileURL?.standardizedFileURL else { completion(true); return }
     generation += 1
     let current = generation

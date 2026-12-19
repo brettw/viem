@@ -17,13 +17,22 @@ fn launch_hint_uses_filename_policy_and_the_normal_query_cache() {
 }
 
 #[test]
+fn bundled_query_retries_after_native_memory_pressure() {
+    let slot = BundledSlot::default();
+    let pressure = TreeSitterError::Limit("native allocation soft limit");
+    assert_eq!(slot.load(|| Err(pressure.clone())).err(), Some(pressure));
+    let package = slot.load(|| TreeSitterPackage::bundled("json")).unwrap();
+    assert!(Arc::ptr_eq(&package, &slot.load(|| panic!("compiled twice")).unwrap()));
+}
+
+#[test]
 fn bundled_query_slots_are_shared_and_bounded_to_known_package_ids() {
     let _registry = package_registry_test_guard();
     let left = std::thread::spawn(|| package_for_language("cpp").unwrap());
     let right = package_for_language("cpp").unwrap();
     let left = left.join().unwrap();
     assert!(Arc::ptr_eq(&left, &right));
-    assert!(Arc::ptr_eq(bundled_slot("cpp").unwrap().get().unwrap().as_ref().unwrap(), &right));
+    assert!(Arc::ptr_eq(&bundled_slot("cpp").unwrap().load(|| panic!("compiled twice")).unwrap(), &right));
     assert!(bundled_slot("unknown").is_none());
     for alias in ["cs", "javascriptreact", "typescriptreact"] {
         assert!(package_exists(alias));

@@ -287,7 +287,7 @@ impl<P: TextMeasurementProvider> Core<P> {
     }
     /// Highlight this buffer's Code in another buffer's language, as a diff
     /// base follows its live buffer however that language was chosen.
-    pub(super) fn follow_code_language(&mut self, language: Option<&str>) {
+    pub(crate) fn follow_code_language(&mut self, language: Option<&str>) -> bool {
         let following = match (&self.syntax.selection, language) {
             (LanguageSelection::Language(current), Some(language)) => current == language,
             (LanguageSelection::None, None) => true,
@@ -296,6 +296,7 @@ impl<P: TextMeasurementProvider> Core<P> {
         if !following {
             self.set_code_language(language.map_or(LanguageSelection::None, |language| LanguageSelection::Language(language.to_owned())));
         }
+        !following
     }
     /// The buffer's language choice, which survives reading its file again.
     pub fn code_language_policy(&self) -> CodeLanguagePolicy {

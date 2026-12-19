@@ -113,6 +113,7 @@ public final class EVCoreDocumentBackend: EVDocumentBackend {
     private var pendingSourceChangeOrigins: [ViemViewId] = []
     /// Diff mode comparisons of this document, synchronized on each change.
     var diffSessions: [WeakDiffSession] = []
+    weak var deletionProtection: EVDiffFileProtection?
 
     let configuration: EVConfigurationStore
     public private(set) var configurationWarning: String?
@@ -288,6 +289,7 @@ public final class EVCoreDocumentBackend: EVDocumentBackend {
         if status != Status.ok {
             configurationWarning = "Unable to update syntax filename (\(status))."
         }
+        for session in diffSessions { session.value?.followLanguage() }
         backgroundWork?.wake.request()
     }
 
@@ -330,6 +332,7 @@ public final class EVCoreDocumentBackend: EVDocumentBackend {
         for surface in liveSurfaces {
             surface.detachFromCore()
         }
+        deletionProtection = nil
         core = replacement.core
         replacement.core = 0
         // The registration belongs to this core, not its temporary backend.
@@ -593,6 +596,7 @@ public final class EVCoreDocumentBackend: EVDocumentBackend {
         guard !isRefreshingLayoutSurfaces else { return }
         isRefreshingLayoutSurfaces = true
         defer { isRefreshingLayoutSurfaces = false }
+        for session in diffSessions { session.value?.followLanguage() }
         for surface in surfaces.compactMap(\.value) {
             guard let session = surface.session, session.viewID != originatingViewID else { continue }
             var info = ViemLayoutSnapshotInfo()

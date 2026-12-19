@@ -341,8 +341,8 @@ public final class EVDocumentWindowController: NSWindowController, EVDocumentHos
     guard !isClosed else { return }
     // Record before leaving diff mode, so a diff window's frame stays a diff frame.
     if hasPresentedInitialWindow, let window { activePlacement.record(window: window, gutterWidth: placementGutterWidth) }
-    diffMode?.disable()
     isClosed = true
+    diffMode?.disable()
     let documents = paneContainer.panes.compactMap(\.document)
     (document as? EVDocument)?.removeWindowController(self)
     var seen = Set<ObjectIdentifier>()
@@ -2177,21 +2177,26 @@ extension EVDocumentWindowController: EVDiffModeHost {
   /// Show this new diff window once its comparison is ready: its panes and
   /// their bases arrive together instead of a lone pane appearing first. A
   /// slow base still shows the window after `diffRevealTimeout`.
-  private func showWhenDiffReady(timedOut: Bool = false, enabling enable: (EVDiffModeController) -> Void) {
+  private func showWhenDiffReady(initialLine: UInt64? = nil,
+                                 completion: ((EVDocumentWindowController?) -> Void)? = nil,
+                                 enabling enable: (EVDiffModeController) -> Void) {
     var shown = false
     let show = { [weak self] in
-      guard !shown, let self, !self.isClosed else { return }
+      guard !shown else { return }
       shown = true
+      guard let self, !self.isClosed else { completion?(nil); return }
       self.diffMode?.reveal = nil
       self.documentContentController.showLiveEditorIfWaiting()
       (self.editorSurface as? any EVInitialDiffPresentation)?.finishInitialDiffPresentation()
+      if let initialLine { self.editorSurface.goToLine(initialLine) }
       self.showWindow(nil)
+      completion?(self)
     }
     // Lay out at the window's final size while it is hidden.
     if let window, !hasPresentedInitialWindow { prepareInitialFrame(of: window) }
     diffController.reveal = show
     enable(diffController)
-    if timedOut || diffMode?.isEnabled != true { show() }
+    if diffMode?.isEnabled != true { show() }
     guard !shown else { return }
     DispatchQueue.main.asyncAfter(deadline: .now() + Self.diffRevealTimeout) {
       MainActor.assumeIsolated { show() }
@@ -2370,53 +2375,39 @@ extension EVDocumentWindowController: EVDiffModeHost {
     }
   }
 
-  /// Let the initial Git read race the reveal deadline without occupying
-  /// the main thread. A timeout hands the same task to the visible window.
+  /// Read the index only after opening (including any recovery prompt).
+  /// Overlap that read with building the hidden window, as for a menu diff.
   static func openLaunchFileDiff(_ document: EVDocument, initialLine: UInt64?, directory: URL,
-                                 preparation: EVDiffFilePreparation,
+                                 prepare: @escaping EVDiffFilePreparation.Loader = EVDiffFilePreparation.read,
                                  completion: @escaping (EVDocumentWindowController?) -> Void) {
-    guard let url = document.fileURL else { preparation.task.cancel(); completion(nil); return }
-    let dirty = document.editorBackend.persistenceState.isDirty
-    let work: EVDiffFilePreparation
-    if preparation.url == url, preparation.unsaved == dirty {
-      work = preparation
-    } else {
-      // Recovery or an existing hard-link alias can change the input.
-      preparation.task.cancel()
-      work = EVDiffFilePreparation(url: url, unsaved: dirty)
-    }
-    var pending: ((EVDiffFilePreparation.Comparison?) -> Void)? = { ready in
+    guard let url = document.fileURL else { completion(nil); return }
+    let work = EVDiffFilePreparation(url: url, unsaved: document.editorBackend.persistenceState.isDirty, prepare: prepare)
+    // Let AppKit finish launching before constructing its first window.
+    // This also keeps a long argument list from nesting window creation.
+    Task { @MainActor in
       guard document.fileURL == url, NSDocumentController.shared.documents.contains(where: { $0 === document }) else {
         work.task.cancel()
         completion(nil)
         return
       }
-      completion(openFileDiff(document, initialLine: initialLine, directory: directory, preparation: work, ready: ready))
+      _ = openFileDiff(document, initialLine: initialLine, directory: directory, preparation: work, completion: completion)
     }
-    func open(_ ready: EVDiffFilePreparation.Comparison?) {
-      let action = pending
-      pending = nil
-      action?(ready)
-    }
-    Task { @MainActor in open(await work.task.value) }
-    DispatchQueue.main.asyncAfter(deadline: .now() + diffRevealTimeout) { open(nil) }
   }
 
-  private static func openFileDiff(_ document: EVDocument, initialLine: UInt64? = nil,
-                                   directory: URL? = nil, preparation: EVDiffFilePreparation? = nil,
-                                   ready: EVDiffFilePreparation.Comparison? = nil) -> EVDocumentWindowController {
+  private static func openFileDiff(_ document: EVDocument, initialLine: UInt64? = nil, directory: URL? = nil,
+                                   preparation: EVDiffFilePreparation? = nil,
+                                   completion: ((EVDocumentWindowController?) -> Void)? = nil) -> EVDocumentWindowController {
     let work = preparation ?? document.fileURL.map {
-      EVDiffFilePreparation(url: $0, unsaved: document.editorBackend.persistenceState.isDirty)
+      EVDiffFilePreparation(url: $0, unsaved: document.editorBackend.persistenceState.isDirty, prepare: EVDiffFilePreparation.read)
     }
     let surface = document.editorBackend.makeEditorSurface(display: .diff)
     let target = EVDocumentWindowController(document: document, editorSurface: surface,
                                             diffPlacement: folderDiffPlacement, awaitingDiffBase: true)
     target.markOpensForDiff()
     document.addWindowController(target)
-    target.showWhenDiffReady(timedOut: preparation != nil && ready == nil) {
-      $0.enableFile(directory: directory, preparation: work, ready: ready)
+    target.showWhenDiffReady(initialLine: initialLine, completion: completion) {
+      $0.enableFile(directory: directory, preparation: work)
     }
-    if let initialLine { target.editorSurface.goToLine(initialLine) }
     return target
   }
 
@@ -2476,7 +2467,7 @@ extension EVDocumentWindowController: NSMenuItemValidation {
       menuItem.state = (diffMode?.isCollapsed ?? configuration.diffCollapseContext) ? .on : .off
       return enabled
     case #selector(refreshDiffBase(_:)), #selector(chooseDiffBaseFile(_:)):
-      return enabled
+      return enabled && diffMode?.isChoosingBase == false
     case #selector(showPreviousDiffFile(_:)), #selector(showNextDiffFile(_:)):
       return enabled && !(diffMode?.files.isEmpty ?? true)
     default:

@@ -161,7 +161,7 @@ final class EVLaunchArgumentsTests: XCTestCase {
         let arguments = try EVLaunchArguments.parse(["--diff", "first.txt", "--", "--diff"])
         fixture.process(arguments)
         let deadline = Date(timeIntervalSinceNow: 10)
-        while fixture.documents.flatMap(\.windowControllers).count < 2 && Date() < deadline {
+        while fixture.documents.flatMap(\.windowControllers).filter({ $0.window?.isVisible == true }).count < 2 && Date() < deadline {
             try await Task.sleep(nanoseconds: 10_000_000)
         }
         let firstWindow = try fixture.window(for: fixture.document(at: first))
@@ -175,6 +175,46 @@ final class EVLaunchArgumentsTests: XCTestCase {
         }
     }
 
+    func testDiffReadsIndexAfterDocumentOpenEvenWhenTheListingIsUnchanged() async throws {
+        let fixture = try LaunchFixture()
+        defer { fixture.close() }
+        func git(_ arguments: [String]) throws -> String {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            process.arguments = arguments
+            process.currentDirectoryURL = fixture.directory
+            let output = Pipe()
+            process.standardOutput = output
+            try process.run()
+            process.waitUntilExit()
+            XCTAssertEqual(process.terminationStatus, 0)
+            return String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let file = try fixture.write("file.txt", text: "old index")
+        _ = try fixture.write("next.txt", text: "new index")
+        _ = try git(["init", "-q"])
+        _ = try git(["add", "file.txt", "next.txt"])
+        let next = try git(["rev-parse", ":next.txt"])
+        _ = try fixture.write("file.txt", text: "live")
+        // A recovery decision can keep the document open path busy while
+        // another process stages new bytes without touching the live file.
+        fixture.delegate.recordRecentDocument = { _ in
+            do { _ = try git(["update-index", "--cacheinfo", "100644,\(next),file.txt"]) }
+            catch { XCTFail("\(error)") }
+        }
+        fixture.process(try EVLaunchArguments.parse(["--diff", "file.txt"]))
+        let document = try fixture.document(at: file)
+        let deadline = Date(timeIntervalSinceNow: 10)
+        while document.windowControllers.first?.window?.isVisible != true && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let window = try fixture.window(for: document)
+        XCTAssertEqual(window.diffMode?.base, .unstaged)
+        let left = try XCTUnwrap(window.documentContentController.diffBaseSurface as? EVEditorSurfaceController)
+        XCTAssertEqual(left.fullFormattedText(), "new index")
+    }
+
     func testSlowDiffLaunchShowsLiveViewThenInstallsPendingBaseOnce() throws {
         let fixture = try LaunchFixture()
         defer { fixture.close() }
@@ -184,23 +224,25 @@ final class EVLaunchArgumentsTests: XCTestCase {
         let file = try fixture.write("slow.cpp")
         fixture.process(try EVLaunchArguments.parse(["slow.cpp"]))
         let document = try fixture.document(at: file)
-        let url = try XCTUnwrap(document.fileURL)
         let gate = AsyncStream<Void>.makeStream()
-        let task = Task {
+        let prepare: EVDiffFilePreparation.Loader = { _, _ in
             for await _ in gate.stream {}
             return EVDiffFilePreparation.Comparison(files: [], loaded: .success(.init(bytes: Data("index".utf8),
                 exists: true)), started: 0, listed: 0, finished: 0)
         }
-        let preparation = EVDiffFilePreparation(url: url, unsaved: false, task: task)
         let presented = expectation(description: "the pending index comparison replaces the temporary live view")
         EVDocumentWindowController.openLaunchFileDiff(document, initialLine: nil, directory: fixture.directory,
-                                                       preparation: preparation) { window in
+                                                       prepare: prepare) { window in
             guard let window else { XCTFail("missing window"); gate.continuation.finish(); return }
             XCTAssertTrue(window.window?.isVisible == true)
             XCTAssertIdentical(window.editorSurface.viewController.view.window, window.window)
             XCTAssertNotNil((window.editorSurface as? EVEditorSurfaceController)?.layoutSnapshot)
             XCTAssertNil(window.documentContentController.diffBaseSurface)
+            XCTAssertEqual(window.diffMode?.toolbar.refreshButton.isEnabled, false)
+            window.refreshDiffBase(nil)
+            window.diffMode?.openDocument(fixture.directory.appendingPathComponent("other.txt")) { XCTAssertFalse($0) }
             window.diffMode?.didPresent = { [weak window] in
+                XCTAssertEqual(window?.diffMode?.toolbar.refreshButton.isEnabled, true)
                 XCTAssertEqual(window?.diffMode?.base, .unstaged)
                 XCTAssertNotNil(window?.documentContentController.diffBaseSurface)
                 presented.fulfill()
@@ -211,6 +253,122 @@ final class EVLaunchArgumentsTests: XCTestCase {
         XCTAssertEqual(document.windowControllers.count, 2)
     }
 
+    func testMissingFileIsProtectedFromTimeoutThroughDeletionAndReleasedForANewFile() throws {
+        for deleted in [true, false] {
+            let fixture = try LaunchFixture()
+            defer { fixture.close() }
+            let url = fixture.directory.appendingPathComponent("missing.txt")
+            fixture.process(try EVLaunchArguments.parse(["missing.txt"]))
+            let document = try fixture.document(at: url)
+            let timeout = EVDocumentWindowController.diffRevealTimeout
+            EVDocumentWindowController.diffRevealTimeout = 0
+            defer { EVDocumentWindowController.diffRevealTimeout = timeout }
+            let gate = AsyncStream<Void>.makeStream()
+            defer { gate.continuation.finish() }
+            let presented = expectation(description: "missing file compared")
+            let prepare: EVDiffFilePreparation.Loader = { url, _ in
+                for await _ in gate.stream {}
+                let entry = EVDiffFile(url: url, baseURL: url, change: UInt32(VIEM_DIFF_FILE_DELETED))
+                return .init(files: deleted ? [entry] : [],
+                             loaded: .success(.init(bytes: deleted ? Data("old".utf8) : Data(), exists: deleted)),
+                             started: 0, listed: 0, finished: 0)
+            }
+            var target: EVDocumentWindowController?
+            EVDocumentWindowController.openLaunchFileDiff(document, initialLine: nil, directory: fixture.directory,
+                                                           prepare: prepare) { window in
+                target = window
+                let live = window?.editorSurface as? EVEditorSurfaceController
+                XCTAssertNotNil(live)
+                live?.editorView.insertText("ix", replacementRange: NSRange(location: NSNotFound, length: 0))
+                XCTAssertFalse(document.editorBackend.persistenceState.isDirty)
+                XCTAssertEqual(live?.fullFormattedText(), "")
+                window?.diffMode?.didPresent = { presented.fulfill() }
+                gate.continuation.finish()
+            }
+            wait(for: [presented], timeout: 10)
+            let backend = try XCTUnwrap(document.editorBackend as? EVCoreDocumentBackend)
+            func editable() throws -> Bool {
+                try backend.documentState().flags & UInt32(VIEM_DOCUMENT_STATE_MODIFIABLE) != 0
+            }
+            XCTAssertEqual(try editable(), !deleted)
+            target?.diffMode?.disable()
+            XCTAssertTrue(try editable())
+        }
+    }
+
+    func testCollapsedDiffPreservesLaunchLineAndSubsequentNavigationWhenGitIsSlow() throws {
+        for (slow, navigate) in [(false, false), (true, false), (true, true)] {
+            let fixture = try LaunchFixture()
+            defer { fixture.close() }
+            let prefix = String(repeating: "a\n", count: 30)
+            let url = try fixture.write("lines.txt", text: prefix + "new\n")
+            fixture.process(try EVLaunchArguments.parse(["lines.txt"]))
+            let document = try fixture.document(at: url)
+            let timeout = EVDocumentWindowController.diffRevealTimeout
+            EVDocumentWindowController.diffRevealTimeout = slow ? 0 : 10
+            defer { EVDocumentWindowController.diffRevealTimeout = timeout }
+            let gate = AsyncStream<Void>.makeStream()
+            defer { gate.continuation.finish() }
+            if !slow { gate.continuation.finish() }
+            let prepare: EVDiffFilePreparation.Loader = { _, _ in
+                for await _ in gate.stream {}
+                return .init(files: [], loaded: .success(.init(bytes: Data((prefix + "old\n").utf8), exists: true)),
+                             started: 0, listed: 0, finished: 0)
+            }
+            let presented = expectation(description: "collapsed comparison ready")
+            var target: EVDocumentWindowController?
+            EVDocumentWindowController.openLaunchFileDiff(document, initialLine: 10, directory: fixture.directory,
+                                                           prepare: prepare) { window in
+                target = window
+                let live = window?.editorSurface as? EVEditorSurfaceController
+                XCTAssertEqual(live?.viewPresentation.cursor_utf8_offset, 18)
+                XCTAssertEqual(window?.documentContentController.diffBaseSurface == nil, slow)
+                if slow {
+                    if navigate { live?.goToLine(15) }
+                    window?.diffMode?.didPresent = { presented.fulfill() }
+                    gate.continuation.finish()
+                } else { presented.fulfill() }
+            }
+            wait(for: [presented], timeout: 10)
+            let live = try XCTUnwrap(target?.editorSurface as? EVEditorSurfaceController)
+            XCTAssertEqual(target?.diffMode?.isCollapsed, true)
+            XCTAssertNotNil(target?.documentContentController.diffBaseSurface)
+            XCTAssertEqual(live.viewPresentation.cursor_utf8_offset, navigate ? 28 : 18)
+        }
+    }
+
+    func testClosingTheRevealedDiffCancelsItsBaseLoadAndReleasesProtection() throws {
+        let fixture = try LaunchFixture()
+        defer { fixture.close() }
+        let file = fixture.directory.appendingPathComponent("missing.cpp")
+        fixture.process(try EVLaunchArguments.parse(["missing.cpp"]))
+        let document = try fixture.document(at: file)
+        let backend = try XCTUnwrap(document.editorBackend as? EVCoreDocumentBackend)
+        let timeout = EVDocumentWindowController.diffRevealTimeout
+        EVDocumentWindowController.diffRevealTimeout = 0
+        defer { EVDocumentWindowController.diffRevealTimeout = timeout }
+        let gate = AsyncStream<Void>.makeStream()
+        defer { gate.continuation.finish() }
+        let cancelled = expectation(description: "native index load observes cancellation")
+        let prepare: EVDiffFilePreparation.Loader = { url, _ in
+            for await _ in gate.stream {}
+            let loaded = await EVDiffBaseLoader.load(.unstaged, path: url.path)
+            if case let .failure(error) = loaded, error.result == UInt32(VIEM_DIFF_RESULT_CANCELLED) {
+                cancelled.fulfill()
+            }
+            return .init(files: [], loaded: loaded, started: 0, listed: 0, finished: 0)
+        }
+        EVDocumentWindowController.openLaunchFileDiff(document, initialLine: nil, directory: fixture.directory,
+                                                       prepare: prepare) { window in
+            XCTAssertTrue(window?.window?.isVisible == true)
+            XCTAssertNil(window?.documentContentController.diffBaseSurface)
+            window?.close()
+        }
+        wait(for: [cancelled], timeout: 10)
+        XCTAssertNotEqual(try backend.documentState().flags & UInt32(VIEM_DOCUMENT_STATE_MODIFIABLE), 0)
+        XCTAssertEqual(document.windowControllers.count, 1)
+    }
+
     func testDiffLaunchDiscardsGitResultAfterDocumentCloses() throws {
         let fixture = try LaunchFixture()
         defer { fixture.close() }
@@ -218,14 +376,24 @@ final class EVLaunchArgumentsTests: XCTestCase {
         fixture.process(try EVLaunchArguments.parse(["closed.cpp"]))
         let document = try fixture.document(at: url)
         let completed = expectation(description: "launch finishes without reopening the document")
-        let preparation = EVDiffFilePreparation(url: try XCTUnwrap(document.fileURL), unsaved: false)
+        let cancelled = expectation(description: "the cancelled Swift task cancels the native Git request")
+        let gate = AsyncStream<Void>.makeStream()
+        defer { gate.continuation.finish() }
+        let prepare: EVDiffFilePreparation.Loader = { url, _ in
+            for await _ in gate.stream {}
+            let listing = await EVDiffBaseLoader.listFiles(.unstaged, path: url.path, unsaved: [])
+            if case let .failure(error) = listing, error.result == UInt32(VIEM_DIFF_RESULT_CANCELLED) {
+                cancelled.fulfill()
+            }
+            return .init(files: [], loaded: nil, started: 0, listed: 0, finished: 0)
+        }
         EVDocumentWindowController.openLaunchFileDiff(document, initialLine: nil, directory: fixture.directory,
-                                                       preparation: preparation) { window in
+                                                       prepare: prepare) { window in
             XCTAssertNil(window)
             completed.fulfill()
         }
         document.close()
-        wait(for: [completed], timeout: 10)
+        wait(for: [completed, cancelled], timeout: 10)
         XCTAssertNil(EVDocumentWindowController.windowShowing(document: document))
     }
 

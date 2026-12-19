@@ -91,6 +91,7 @@ public final class EVEditorSurfaceController: NSViewController, EVEditorSurface,
     private(set) var documentState = ViemDocumentState()
     private(set) var presentationRefreshCount: UInt64 = 0
     var deferringInitialDiffPresentation = false
+    var preserveInitialDiffCaret = false
     private var isRefreshingPresentation = false
     /// Changes only when the immutable text drawing inputs or viewport change.
     /// Selection and caret updates have their own damage tracking in the view.
@@ -703,6 +704,10 @@ public final class EVEditorSurfaceController: NSViewController, EVEditorSurface,
             formattedSnapshot = nextFormattedSnapshot
             compositionOverlay = nextCompositionOverlay
             completion = nextCompletion
+            if requestedDisplay == .diff, liveDiffSession == nil, baseDiffSession == nil,
+               nextPresentation.cursor_utf8_offset != viewPresentation.cursor_utf8_offset {
+                preserveInitialDiffCaret = true
+            }
             viewPresentation = nextPresentation
             selectionPresentationViewID = session.viewID
             selectionCharacterContextGeneration = session.characterContextGeneration

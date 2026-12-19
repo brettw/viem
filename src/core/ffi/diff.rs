@@ -19,6 +19,7 @@ pub type ViemDiffCancellationHandle = u64;
 pub const VIEM_DIFF_SESSION_ALIGNED: u32 = 1 << 0;
 /// Unchanged runs collapse behind a divider.
 pub const VIEM_DIFF_SESSION_COLLAPSED: u32 = 1 << 1;
+pub const VIEM_DIFF_SESSION_PRESERVE_LIVE_CARET: u32 = 1 << 2;
 
 pub const VIEM_DIFF_SYNC_UNCHANGED: u32 = 0;
 pub const VIEM_DIFF_SYNC_INCREMENTAL: u32 = 1;
@@ -194,7 +195,8 @@ pub unsafe extern "C" fn viem_diff_session_create(
     ffi_boundary(|| {
         typed_pointer_region(out_session, 1)?;
         unsafe { out_session.write(0) };
-        if flags & !(VIEM_DIFF_SESSION_ALIGNED | VIEM_DIFF_SESSION_COLLAPSED) != 0 || base_core == new_core {
+        let allowed = VIEM_DIFF_SESSION_ALIGNED | VIEM_DIFF_SESSION_COLLAPSED | VIEM_DIFF_SESSION_PRESERVE_LIVE_CARET;
+        if flags & !allowed != 0 || base_core == new_core {
             return Err(ViemStatus::InvalidArgument);
         }
         let base = checkout_core(base_core)?;
@@ -214,6 +216,9 @@ pub unsafe extern "C" fn viem_diff_session_create(
             ))
         });
         session.set_collapsed(flags & VIEM_DIFF_SESSION_COLLAPSED != 0);
+        if flags & VIEM_DIFF_SESSION_PRESERVE_LIVE_CARET != 0 {
+            session.preserve_initial_live_caret();
+        }
         drop((base, new));
         let mut registry = lock()?;
         let handle = allocate(&mut registry)?;
@@ -580,6 +585,29 @@ pub unsafe extern "C" fn viem_diff_session_info(
             })
         })?;
         unsafe { out_info.write(info) };
+        Ok(())
+    })
+}
+
+/// Follow a presentation-only language change without recomputing diff geometry.
+///
+/// # Safety
+/// `out_changed` must point to one aligned, writable value.
+#[no_mangle]
+pub unsafe extern "C" fn viem_diff_follow_language(
+    base_core: ViemCoreHandle, new_core: ViemCoreHandle, out_changed: *mut u32,
+) -> ViemStatus {
+    ffi_boundary(|| {
+        typed_pointer_region(out_changed, 1)?;
+        unsafe { out_changed.write(0) };
+        if base_core == new_core {
+            return Err(ViemStatus::InvalidArgument);
+        }
+        let mut base = checkout_core(base_core)?;
+        let new = checkout_core(new_core)?;
+        let language = new.core().code_language_detection().and_then(|d| d.language.as_deref());
+        let changed = base.core_mut().follow_code_language(language);
+        unsafe { out_changed.write(u32::from(changed)) };
         Ok(())
     })
 }

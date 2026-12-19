@@ -1039,6 +1039,25 @@ fn a_caret_moving_onto_collapsed_context_opens_it_on_both_sides() {
 }
 
 #[test]
+fn a_late_base_preserves_live_navigation_only_on_initial_sync() {
+    let (mut base, base_view) = core(&lines(40, |line| Some(format!("line {line}"))));
+    let (mut new, new_view) = core(&lines(40, collapse_lines));
+    place(&mut new, new_view, 20);
+    let mut session = DiffSession::new(base.document(), new.document(), true);
+    session.set_collapsed(true);
+    session.preserve_initial_live_caret();
+    session.sync(&mut base, base_view, &mut new, new_view).unwrap();
+    assert_eq!(cursor_line(&new, new_view), 20);
+    assert_eq!(cursor_line(&base, base_view), 7);
+    assert_eq!(new.layout(new_view).unwrap().elided().runs(), [0..7, 34..41]);
+    assert_eq!(base.layout(base_view).unwrap().elided().runs(), [0..7, 34..41]);
+    session.set_collapsed(false);
+    session.set_collapsed(true);
+    session.sync(&mut base, base_view, &mut new, new_view).unwrap();
+    assert_eq!(cursor_line(&new, new_view), 27);
+}
+
+#[test]
 fn explicit_collapse_moves_carets_beside_hidden_context() {
     // Both carets start on line 0, which collapses: they move after the run.
     let (base, base_view, new, new_view, _) = collapsing(true);
