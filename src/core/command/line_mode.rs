@@ -1044,6 +1044,14 @@ impl CommandInterpreter {
             }
             return Ok(output);
         }
+        let mut extent = extent;
+        let in_html_cell = if let Some(source) = &extent.source {
+            if let Some(content) = document.html_table_line_content(source)? {
+                extent.text = content;
+                extent.source = None;
+                true
+            } else { false }
+        } else { false };
         let inherited_typing = if operator == Operator::Change && extent.source.is_none() {
             document.replacement_typing_context(extent.text.clone())?
         } else { None };
@@ -1276,7 +1284,7 @@ impl CommandInterpreter {
             ) {
                 let edits = self.visual_indent_edits(document, &range, operator, applications)?;
                 document.apply_edits(edits)?;
-            } else if operator == Operator::Delete && extent.whole {
+            } else if operator == Operator::Delete && extent.whole && !in_html_cell {
                 document.delete_visual_text(range.clone())?;
             } else if operator == Operator::Change {
                 changed_cursor = Some(delete_with_cursor(document, range.clone())?);

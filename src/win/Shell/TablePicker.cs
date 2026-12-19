@@ -59,16 +59,19 @@ internal sealed partial class TablePickerGrid : Canvas
 internal sealed class TablePicker
 {
     private const double Cell = 21;
+    private const double ChromeHeight = 76;
+    private static bool includeHeader = true;
     private readonly TableInsertButton button;
     private readonly Popup popup = new() { IsLightDismissEnabled = true };
-    private readonly TextBlock title = new() { Text = "Insert Table", FontSize = 14, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
+    private readonly TextBlock title = new() { Text = "Insert Table", FontSize = 14, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+    private readonly CheckBox header = new() { Content = "Header", MinHeight = 24, MinWidth = 0, HorizontalAlignment = HorizontalAlignment.Right };
     private readonly TextBlock detail = new() { FontSize = 10, TextWrapping = TextWrapping.Wrap, Margin = new(0, 4, 0, 8) };
     private readonly ScrollViewer scroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollMode = ScrollMode.Enabled, VerticalScrollMode = ScrollMode.Enabled };
     private readonly TablePickerGrid grid = new() { IsTabStop = true, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
     private readonly StackPanel content = new() { Padding = new(12) };
     private readonly List<Rectangle> cells = [];
     private readonly Action restoreFocus;
-    private Action<uint, uint>? accept;
+    private Action<uint, uint, bool>? accept;
     private Point press, lastPoint;
     private bool toolbarPress, dragging, releasingCapture;
     private UIElement? captured;
@@ -82,7 +85,15 @@ internal sealed class TablePicker
     internal TablePicker(TableInsertButton button, Action restoreFocus)
     {
         this.button = button; this.restoreFocus = restoreFocus;
-        content.Children.Add(title); content.Children.Add(detail); content.Children.Add(scroll); scroll.Content = grid;
+        var heading = new Grid();
+        heading.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        heading.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(header, 1);
+        heading.Children.Add(title); heading.Children.Add(header);
+        content.Children.Add(heading); content.Children.Add(detail); content.Children.Add(scroll); scroll.Content = grid;
+        AutomationProperties.SetName(header, "Header");
+        header.Checked += (_, _) => includeHeader = true;
+        header.Unchecked += (_, _) => includeHeader = false;
         popup.Child = new Border { Child = content, Background = (Brush)Application.Current.Resources["SolidBackgroundFillColorBaseBrush"], BorderBrush = (Brush)Application.Current.Resources["SurfaceStrokeColorDefaultBrush"], BorderThickness = new(1), CornerRadius = new(8) };
         button.Moved = e => Track(button, e); button.Released = e => Release(button, e);
         button.CaptureLost = e => CaptureLost(button, e);
@@ -95,10 +106,14 @@ internal sealed class TablePicker
         };
         grid.PointerMoved += Track; grid.PointerReleased += Release; grid.PointerCaptureLost += CaptureLost;
         grid.PointerCanceled += (_, _) => Close();
-        grid.KeyDown += (_, e) => {
+        content.PreviewKeyDown += (_, e) => {
             switch (e.Key) {
                 case VirtualKey.Escape: Close(); break;
                 case VirtualKey.Enter: Commit(); break;
+                case VirtualKey.Tab:
+                    if (header.FocusState == FocusState.Unfocused) header.Focus(FocusState.Keyboard);
+                    else grid.Focus(FocusState.Keyboard);
+                    break;
                 case VirtualKey.Left: State.Move(-1, 0); Update(true); break;
                 case VirtualKey.Right: State.Move(1, 0); Update(true); break;
                 case VirtualKey.Up: State.Move(0, -1); Update(true); break;
@@ -108,23 +123,25 @@ internal sealed class TablePicker
             e.Handled = true;
         };
         AutomationProperties.SetName(grid, "Table dimensions");
-        AutomationProperties.SetHelpText(grid, "Use arrow keys to choose columns and body rows. Press Enter to insert or Escape to cancel.");
+        AutomationProperties.SetHelpText(grid, "Use arrow keys to choose columns and body rows. Tab switches to Header. Press Enter to insert or Escape to cancel.");
         AutomationProperties.SetLiveSetting(grid, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
         timer = button.DispatcherQueue.CreateTimer(); timer.Interval = TimeSpan.FromMilliseconds(50); timer.IsRepeating = false;
         timer.Tick += (_, _) => Autoscroll();
         popup.Closed += (_, _) => { timer.Stop(); ReleaseCapture(); accept = null; State = new(); restoreFocus(); Closed?.Invoke(); };
     }
-    internal void Open(PointerRoutedEventArgs? e, Action<uint, uint> accept, FrameworkElement? anchor = null)
+    internal void Open(PointerRoutedEventArgs? e, Action<uint, uint, bool> accept, FrameworkElement? anchor = null)
     {
         if (popup.IsOpen) { Close(); return; }
         this.accept = accept; State = new(); cells.Clear(); grid.Children.Clear();
+        header.IsChecked = includeHeader;
         if (e == null) State.Move(0, 0);
         anchor ??= button;
         popup.XamlRoot = anchor.XamlRoot;
         var at = anchor.TransformToVisual(null).TransformPoint(new(0, anchor.ActualHeight + 4));
         var size = anchor.XamlRoot.Size;
         at.X = Math.Clamp(at.X, 4, Math.Max(4, size.Width - 240));
-        if (at.Y + 278 > size.Height) at.Y = Math.Max(4, at.Y - anchor.ActualHeight - 282);
+        double initialHeight = State.Rows * Cell + ChromeHeight;
+        if (at.Y + initialHeight > size.Height) at.Y = Math.Max(4, at.Y - anchor.ActualHeight - initialHeight - 4);
         popup.HorizontalOffset = at.X; popup.VerticalOffset = at.Y;
         availableWidth = Math.Max(100, size.Width - at.X - 4); availableHeight = Math.Max(100, size.Height - at.Y - 4);
         toolbarPress = e != null; dragging = false;
@@ -137,8 +154,8 @@ internal sealed class TablePicker
     internal void Close() { timer.Stop(); if (popup.IsOpen) popup.IsOpen = false; }
     private void Commit()
     {
-        var result = State; var completion = accept;
-        Close(); if (result.HasSelection) completion?.Invoke((uint)result.SelectedColumns, (uint)result.SelectedRows);
+        var result = State; var completion = accept; bool withHeader = header.IsChecked == true;
+        Close(); if (result.HasSelection) completion?.Invoke((uint)result.SelectedColumns, (uint)result.SelectedRows, withHeader);
     }
     private bool Capture(UIElement element, PointerRoutedEventArgs e) {
         if (!element.CapturePointer(e.Pointer)) return false;
@@ -152,9 +169,12 @@ internal sealed class TablePicker
         pointer = null; captured = null; dragging = false; releasingCapture = false;
     }
     private void CaptureLost(object sender, PointerRoutedEventArgs e) { if (!releasingCapture && popup.IsOpen) Close(); }
+    private bool OverHeader(PointerRoutedEventArgs e) =>
+        new Rect(0, 0, header.ActualWidth, header.ActualHeight).Contains(e.GetCurrentPoint(header).Position);
     private void Track(object sender, PointerRoutedEventArgs e)
     {
-        if (!popup.IsOpen) return;
+        if (!popup.IsOpen || sender == button && captured != button) return;
+        if (OverHeader(e)) { timer.Stop(); return; }
         if (toolbarPress && !dragging) {
             var p = e.GetCurrentPoint(button.XamlRoot.Content).Position;
             if (Math.Abs(p.X - press.X) >= 4 || Math.Abs(p.Y - press.Y) >= 4) dragging = true;
@@ -177,7 +197,9 @@ internal sealed class TablePicker
     private void Release(object sender, PointerRoutedEventArgs e)
     {
         if (!popup.IsOpen) return;
-        if (dragging) { TrackPoint(e, true); ReleaseCapture(); Commit(); }
+        // A captured toolbar or grid press released over Header is not a click.
+        if (OverHeader(e)) { toolbarPress = false; ReleaseCapture(); }
+        else if (dragging) { TrackPoint(e, true); ReleaseCapture(); Commit(); }
         else if (toolbarPress) { toolbarPress = false; ReleaseCapture(); }
         e.Handled = true;
     }
@@ -185,8 +207,8 @@ internal sealed class TablePicker
     {
         grid.Width = State.Columns * Cell; grid.Height = State.Rows * Cell;
         double width = Math.Min(availableWidth, Math.Max(234, grid.Width + 24));
-        double height = Math.Min(availableHeight, grid.Height + 68);
-        content.Width = width; scroll.Width = width - 24; scroll.Height = Math.Max(20, height - 68);
+        double height = Math.Min(availableHeight, grid.Height + ChromeHeight);
+        content.Width = width; scroll.Width = width - 24; scroll.Height = Math.Max(20, height - ChromeHeight);
         var accent = (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"];
         var selectedFill = new SolidColorBrush(((SolidColorBrush)accent).Color) { Opacity = 0.18 };
         var normal = (Brush)Application.Current.Resources["ControlStrokeColorDefaultBrush"];
@@ -200,7 +222,7 @@ internal sealed class TablePicker
             cell.Fill = selected ? selectedFill : null;
         }
         title.Text = State.HasSelection ? $"{State.SelectedColumns} × {State.SelectedRows} Table" : "Insert Table";
-        detail.Text = State.HasSelection ? $"{State.SelectedColumns} {(State.SelectedColumns == 1 ? "column" : "columns")}, {State.SelectedRows} body {(State.SelectedRows == 1 ? "row" : "rows")} + header" : "Choose columns and body rows; a header is added";
+        detail.Text = State.HasSelection ? $"{State.SelectedColumns} {(State.SelectedColumns == 1 ? "column" : "columns")}, {State.SelectedRows} body {(State.SelectedRows == 1 ? "row" : "rows")}" : "Choose columns and body rows";
         if (AutomationProperties.GetName(grid) != detail.Text) {
             AutomationProperties.SetName(grid, detail.Text);
             FrameworkElementAutomationPeer.FromElement(grid)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
@@ -233,6 +255,7 @@ internal sealed class TablePicker
         SynchronizeAutoscroll();
     }
 #if DEBUG
+    internal CheckBox HeaderForTesting => header;
     internal bool AutoscrollScheduledForTesting => timer.IsRunning;
     internal int AutoscrollCallbacksForTesting { get; private set; }
     internal double VerticalOffsetForTesting => scroll.VerticalOffset;

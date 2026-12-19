@@ -469,7 +469,10 @@ pub(super) fn deletion_patches(
         // An HTML row's hidden opening lines (`<details>` before its
         // `<summary>` row) precede its first visible source line.
         // An empty row has no visible line of its own to skip past.
-        let next_start = if next.markdown_html && !next.range.is_empty() {
+        let next_start = if let Some(grid) = projection.table_at(range.end)
+            .filter(|grid| grid.range.start == range.end) {
+            document.physical_line_at_source(grid.source_range.start)?.source_range.start
+        } else if next.markdown_html && !next.range.is_empty() {
             match document.markdown_html_row_owner(&next)? {
                 Some((owner, formatted)) if formatted.start == next.range.start =>
                     document.physical_line_at_source(owner.start)?.source_range.start,

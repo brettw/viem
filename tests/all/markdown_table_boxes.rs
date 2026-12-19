@@ -679,3 +679,187 @@ fn quoted_tables_paint_continuous_parent_boxes_behind_the_grid() {
         }
     }
 }
+
+/// The inline boxes from scripts/fixtures/table-layout.html, represented by
+/// ideographs so UAX #14 permits breaks between adjacent boxes.
+mod reference {
+    use super::*;
+    use viem_core::layout::{
+        EdgeInsets, MeasurementEnvironmentId, MeasurementError, MetricsGeneration, RenderRunPolicy,
+        ResolvedTextStyle, ShapeRequest, ShapedFragment, TextMeasurementProvider, TextMetrics,
+    };
+
+    #[derive(Default)]
+    struct Boxes(MockTextMeasurementProvider);
+    impl TextMeasurementProvider for Boxes {
+        fn measurement_environment_id(&self) -> MeasurementEnvironmentId {
+            self.0.measurement_environment_id()
+        }
+        fn metrics_generation(&self) -> MetricsGeneration {
+            self.0.metrics_generation()
+        }
+        fn render_run_policy(&self) -> Option<RenderRunPolicy> {
+            self.0.render_run_policy()
+        }
+        fn shape_batch(
+            &mut self,
+            requests: &[ShapeRequest<'_>],
+        ) -> Result<Vec<ShapedFragment>, MeasurementError> {
+            let mut shaped = self.0.shape_batch(requests)?;
+            for (fragment, request) in shaped.iter_mut().zip(requests) {
+                let metrics = |height| TextMetrics {
+                    cap_height: height,
+                    ascent: height,
+                    descent: 0.,
+                    leading: 0.,
+                };
+                fragment.default_metrics = metrics(10.);
+                for cluster in &mut fragment.clusters {
+                    let start = cluster.text_range.start - request.text_range.start;
+                    let glyph = &request.text[start..start + cluster.text_range.len()];
+                    let (width, height) = match glyph {
+                        "甲" => (40., 20.),
+                        "丙" => (60., 20.),
+                        "廣" => (120., 20.),
+                        "高" => (20., 90.),
+                        "中" => (20., 40.),
+                        "上" => (20., 30.),
+                        "下" => (20., 10.),
+                        _ => (20., 20.),
+                    };
+                    cluster.advance = width;
+                    cluster.metrics = metrics(height);
+                    for bounds in [&mut cluster.typographic_bounds, &mut cluster.ink_bounds] {
+                        bounds.y = -height;
+                        bounds.width = width;
+                        bounds.height = height;
+                    }
+                    for stop in &mut cluster.caret_stops {
+                        if stop.inline_offset > 0. {
+                            stop.inline_offset = width;
+                        }
+                    }
+                }
+            }
+            Ok(shaped)
+        }
+    }
+
+    fn view(width: f32) -> ViewLayout {
+        let mut view = ViewLayout::new(width, 500.);
+        view.set_insets(EdgeInsets::default());
+        view.set_default_style(ResolvedTextStyle {
+            size: 10.,
+            ..Default::default()
+        })
+        .unwrap();
+        view
+    }
+    fn grid(source: &str, width: f32) -> LayoutSnapshot {
+        let document = document(source, Format::Markdown, json!({}), json!({}), json!({}));
+        let mut view = view(width);
+        LayoutEngine::new(Boxes::default())
+            .relayout(&document, &mut view)
+            .unwrap();
+        view.snapshot().unwrap().clone()
+    }
+    fn pair(snapshot: &LayoutSnapshot, left: f32, right: f32) {
+        let cells = snapshot.table_cells();
+        close(cells[0].rect.width, left);
+        close(cells[1].rect.width, right);
+        close(cells[0].rect.x + left, cells[1].rect.x);
+        close(snapshot.tables()[0].rect.width, left + right);
+    }
+
+    #[test]
+    fn pipe_and_html_match_the_resize_sequence_and_fresh_layout() {
+        for source in [
+            "|甲乙|丙丙乙|\n|-|-|",
+            "<table width='100%'><tr><td>甲乙</td><td>丙丙乙</td></tr></table>",
+        ] {
+            let document = document(source, Format::Markdown, json!({}), json!({}), json!({}));
+            let mut engine = LayoutEngine::new(Boxes::default());
+            let mut view = view(200.);
+            for (width, left, right, height) in [
+                (99., 40., 60., 60.),
+                (100., 40., 60., 60.),
+                (150., 50., 100., 40.),
+                (200., 60., 140., 20.),
+                (201., 60., 140., 20.),
+                (100., 40., 60., 60.),
+            ] {
+                view.resize(width, 500.);
+                engine.relayout(&document, &mut view).unwrap();
+                let snapshot = view.snapshot().unwrap();
+                pair(snapshot, left, right);
+                close(snapshot.tables()[0].rect.height, height);
+                close(snapshot.content_width, width.max(left + right));
+                let fresh = grid(source, width);
+                assert_eq!(snapshot.tables(), fresh.tables());
+                let counts = |snapshot: &LayoutSnapshot| {
+                    snapshot
+                        .rows
+                        .iter()
+                        .filter(|r| r.table_cell.as_ref().is_some_and(|c| c.column == 1))
+                        .count()
+                };
+                assert_eq!(counts(snapshot), (height / 20.) as usize);
+                assert_eq!(counts(snapshot), counts(&fresh));
+            }
+        }
+    }
+
+    #[test]
+    fn html_hints_and_span_preferences_obey_intrinsic_minima() {
+        for (a, b, width, left, right) in [
+            ("120", "", 100., 80., 20.),
+            ("50%", "80", 120., 60., 60.),
+            ("25%", "", 60., 20., 40.),
+            ("75%", "75%", 120., 90., 30.),
+        ] {
+            let source = format!("<table><tr><td width='{a}'>乙乙乙乙</td><td width='{b}'>乙乙乙乙</td></tr></table>");
+            pair(&grid(&source, width), left, right);
+        }
+        for row in [
+            "<td>乙</td><td>甲</td>",
+            "<td width='40'>乙</td><td>乙</td>",
+        ] {
+            let source = format!("<table><tr>{row}</tr><tr><td colspan='2'>廣</td></tr></table>");
+            pair(&grid(&source, 100.), 40., 80.);
+        }
+        let nowrap = grid(
+            "<table><tr><td nowrap='false'>乙乙乙乙<br>乙乙乙乙</td></tr></table>",
+            40.,
+        );
+        close(nowrap.tables()[0].rect.height, 40.);
+        close(nowrap.tables()[0].rect.width, 80.);
+    }
+
+    #[test]
+    fn html_rowspan_constraints_and_baselines_match_the_reference() {
+        for (rows, heights) in [
+            ("<tr><td rowspan='2'>高</td><td>乙</td></tr><tr><td>中</td></tr>", &[30.,60.][..]),
+            ("<tr><td rowspan='2'>高</td><td height='40'>乙</td></tr><tr><td>乙</td></tr>", &[40.,50.][..]),
+            ("<tr><td rowspan='2'>高</td><td>乙</td><td>乙</td></tr><tr><td rowspan='2'>高</td><td>乙</td></tr><tr><td>乙</td><td>乙</td></tr>", &[20.,70.,20.][..]),
+        ] {
+            let snapshot = grid(&format!("<table>{rows}</table>"), 200.);
+            for (index, height) in heights.iter().enumerate() {
+                let cell = snapshot.table_cells().iter().find(|c| c.row == index && c.row_span == 1).unwrap();
+                close(cell.rect.height, *height);
+            }
+        }
+        let baseline = grid("<table><tr><td valign='baseline'>上</td><td valign='baseline'>下<br>乙</td></tr></table>", 200.);
+        close(
+            first_cell_row(&baseline, 0, 0).baseline,
+            first_cell_row(&baseline, 0, 1).baseline,
+        );
+        close(baseline.tables()[0].rect.height, 50.);
+        let rtl = grid(
+            "<table dir='rtl'><tr><td>乙</td><td>甲</td></tr></table>",
+            200.,
+        );
+        let origin = rtl.tables()[0].rect.x;
+        close(rtl.table_cells()[0].rect.x - origin, 40.);
+        close(rtl.table_cells()[1].rect.x - origin, 0.);
+    }
+}

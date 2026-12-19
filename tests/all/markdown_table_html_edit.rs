@@ -1,0 +1,486 @@
+use viem_core::document::{Document, Encoding, Format, TableAlignment, TableEditIntent};
+fn doc(src: &str) -> Document {
+    Document::from_bytes(src.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap()
+}
+fn edit(d: &mut Document, f: impl FnOnce(u64) -> TableEditIntent) -> usize {
+    let table = d.projection().tables()[0].id;
+    let intent = f(table);
+    let (prepared, caret) = d
+        .prepare_table_edit(d.id(), d.revision(), intent.clone())
+        .unwrap_or_else(|err| panic!("{intent:?} failed with {err:?}"));
+    d.commit_model_transaction(prepared).unwrap();
+    let reopened =
+        Document::from_bytes(d.source_bytes(), Encoding::Utf8, Format::Markdown).unwrap();
+    assert_eq!(reopened.text(), d.text());
+    caret
+}
+const SIMPLE: &str =
+    "<table><tbody><tr><td>A</td><td>B</td></tr><tr><td>C</td><td>D</td></tr></tbody></table>";
+#[test]
+fn first_input_creates_markdown_and_keeps_neighbors() {
+    let src = "<table><tr><td align='right'></td><td>B</td></tr></table>";
+    let mut d = doc(src);
+    let start = d.projection().tables()[0].rows[0].cells[0].range.start;
+    d.insert(start, "Hello").unwrap();
+    assert_eq!(
+        d.source_bytes(),
+        src.replace("></td>", ">\n\nHello\n\n</td>").as_bytes()
+    );
+    d.insert(start + 5, "!").unwrap();
+    assert_eq!(d.text(), "Hello!\nB");
+    assert!(d.undo());
+    assert!(d.undo());
+    assert_eq!(d.source_bytes(), src.as_bytes());
+}
+#[test]
+fn raw_cell_text_is_escaped_locally() {
+    let mut d = doc(SIMPLE);
+    d.insert(1, "<&").unwrap();
+    assert_eq!(
+        d.source_bytes(),
+        SIMPLE.replace("A</td>", "A&lt;&amp;</td>").as_bytes()
+    );
+    d.replace(0..1, "hi").unwrap();
+    assert_eq!(d.text(), "hi<&\nB\nC\nD");
+}
+#[test]
+fn merge_retains_paragraphs_and_row_elements() {
+    let mut d = doc(SIMPLE);
+    edit(&mut d, |table| TableEditIntent::Merge {
+        table,
+        rows: 0..2,
+        columns: 0..2,
+    });
+    assert_eq!(d.source_bytes(),b"<table><tbody><tr><td colspan=\"2\" rowspan=\"2\"><p>A</p><p>B</p><p>C</p><p>D</p></td></tr><tr></tr></tbody></table>");
+    assert!(d.undo());
+    assert_eq!(d.source_bytes(), SIMPLE.as_bytes());
+    assert!(d.redo());
+    edit(&mut d, |table| TableEditIntent::Split {
+        table,
+        row: 0,
+        column: 0,
+        horizontal: true,
+    });
+    let t = &d.projection().tables()[0];
+    assert_eq!(t.rows.len(), 2);
+    assert_eq!(&d.text()[t.rows[0].cells[0].range.clone()], "A\nB\nC\nD");
+    assert_eq!(t.rows[1].cells[0].html.as_ref().unwrap().colspan, 2);
+}
+#[test]
+fn split_only_divides_target_and_reuses_boundary() {
+    for horizontal in [false, true] {
+        let mut d = doc(SIMPLE);
+        edit(&mut d, |table| TableEditIntent::Split {
+            table,
+            row: 0,
+            column: 0,
+            horizontal,
+        });
+        let t = &d.projection().tables()[0];
+        let (r, c) = if horizontal { (0, 1) } else { (1, 0) };
+        let neighbor = t.rows[r].cells[c].html.as_ref().unwrap();
+        assert_eq!(
+            if horizontal {
+                neighbor.rowspan
+            } else {
+                neighbor.colspan
+            },
+            2
+        );
+        edit(&mut d, |table| TableEditIntent::Split {
+            table,
+            row: r,
+            column: c,
+            horizontal,
+        });
+        let t = &d.projection().tables()[0];
+        assert_eq!(
+            (t.rows.len(), t.columns.len()),
+            if horizontal { (3, 2) } else { (2, 3) }
+        );
+        assert!(t.rows.iter().all(|r| r.cells.iter().all(|c| !c.missing)));
+    }
+}
+#[test]
+fn promotion_preserves_inline_spelling_and_prose() {
+    let src =
+        "before\n\n| A | B |\n| --- | ---: |\n| **one** | two |\n| # Title | `a\\|b` |\n\nafter";
+    let mut d = doc(src);
+    edit(&mut d, |table| TableEditIntent::Merge {
+        table,
+        rows: 1..2,
+        columns: 0..2,
+    });
+    let bytes = d.source_bytes();
+    let html = std::str::from_utf8(&bytes).unwrap();
+    assert!(html.contains("\n\n**one**\n\ntwo\n\n"));
+    assert!(html.contains("\\# Title"));
+    assert!(html.contains("`a|b`"));
+    assert!(html.starts_with("before\n\n<table>") && html.ends_with("</table>\n\nafter"));
+    assert!(d.undo());
+    assert_eq!(d.source_bytes(), src.as_bytes());
+}
+#[test]
+fn row_spans_grow_then_move_with_their_content() {
+    let mut d = doc("<table><tr><td rowspan='2'>A</td><td>B</td></tr><tr><td>C</td></tr></table>");
+    edit(&mut d, |table| TableEditIntent::InsertRow {
+        table,
+        row: 0,
+        after: true,
+    });
+    assert_eq!(
+        d.projection().tables()[0].rows[0].cells[0]
+            .html
+            .as_ref()
+            .unwrap()
+            .rowspan,
+        3
+    );
+    edit(&mut d, |table| TableEditIntent::DeleteRows {
+        table,
+        rows: 0..1,
+    });
+    assert!(d.text().starts_with("A\n"));
+    assert_eq!(
+        d.projection().tables()[0].rows[0].cells[0]
+            .html
+            .as_ref()
+            .unwrap()
+            .rowspan,
+        2
+    );
+    edit(&mut d, |table| TableEditIntent::SetAlignment {
+        table,
+        columns: 1..2,
+        alignment: TableAlignment::Right,
+    });
+    assert_eq!(d.projection().tables()[0].columns[1], TableAlignment::Right);
+}
+
+#[test]
+fn raw_inline_formatting_preserves_markup_and_undo() {
+    use viem_core::document::SemanticInlineStyle::*;
+    for (style, tag) in [(Strong, "strong"), (Emphasis, "em"), (Code, "code")] {
+        let mut d = doc(SIMPLE);
+        edit(&mut d, |table| TableEditIntent::SetCellsSemanticStyle {
+            table,
+            rows: 0..1,
+            columns: 0..2,
+            style,
+            enabled: true,
+        });
+        let expected = SIMPLE
+            .replace(">A<", &format!("><{tag}>A</{tag}><"))
+            .replace(">B<", &format!("><{tag}>B</{tag}><"));
+        assert_eq!(String::from_utf8(d.source_bytes()).unwrap(), expected);
+        assert!(d.undo());
+        assert_eq!(d.source_bytes(), SIMPLE.as_bytes());
+    }
+}
+
+#[test]
+fn raw_html_code_choice_preserves_named_style_for_selection_and_pending_input() {
+    use viem_core::command::{InputEvent, Key};
+    use viem_core::document::{
+        BoundaryAffinity, HistoryNavigationRequest, SemanticInlineStyle, StyleApplication,
+        StyleNamespace,
+    };
+    use viem_core::layout::MockTextMeasurementProvider;
+    use viem_core::{Core, CoreEvent};
+
+    let source = "<table><tr><td>cell</td></tr></table>";
+    for (select, body) in [(false, "<code>x</code>cell"), (true, "<code>c</code>ell")] {
+        let mut core = Core::new(doc(source));
+        let view = core.add_view(MockTextMeasurementProvider::new(), 600., 300.);
+        core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Char('i'))))
+            .unwrap();
+        core.handle(
+            view,
+            CoreEvent::PlaceCursor {
+                document_revision: core.document().revision(),
+                text_offset: usize::from(select),
+                affinity: BoundaryAffinity::Downstream,
+                extend_selection: select,
+            },
+        )
+        .unwrap();
+        core.handle(
+            view,
+            CoreEvent::AssignNamedStyle {
+                expected: core.list_selection_identity(view).unwrap(),
+                style_sheet_revision: core.document().projection().style_sheet().revision,
+                namespace: StyleNamespace::Character,
+                style: "Code".into(),
+            },
+        )
+        .unwrap();
+        if !select {
+            assert_eq!(core.document().source_bytes(), source.as_bytes());
+            core.handle(view, CoreEvent::Input(InputEvent::text("x")))
+                .unwrap();
+            core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape)))
+                .unwrap();
+        }
+        let expected = source.replace("cell", body);
+        assert_eq!(core.document().source_bytes(), expected.as_bytes());
+        let reopened = doc(&expected);
+        for d in [core.document(), &reopened] {
+            for application in [
+                StyleApplication::Named("Code".into()),
+                StyleApplication::Semantic(SemanticInlineStyle::Code),
+            ] {
+                assert!(d.projection().style_spans().iter().any(|span| {
+                    span.range == (0..1) && span.application == application
+                }));
+            }
+        }
+        core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo))
+            .unwrap();
+        assert_eq!(core.document().source_bytes(), source.as_bytes());
+    }
+}
+
+#[test]
+fn raw_inline_link_escapes_destination_and_label() {
+    let mut d = doc(SIMPLE);
+    let (p, _) = d
+        .prepare_link_edit(
+            d.id(),
+            d.revision(),
+            viem_core::document::LinkEditIntent::Insert {
+                range: 0..1,
+                text: "<hi>".into(),
+                destination: "a?x=1&y=2".into(),
+            },
+        )
+        .unwrap();
+    d.commit_model_transaction(p).unwrap();
+    assert_eq!(
+        String::from_utf8(d.source_bytes()).unwrap(),
+        SIMPLE.replace(">A<", r#"><a href="a?x=1&amp;y=2">&lt;hi&gt;</a><"#)
+    );
+}
+
+#[test]
+fn raw_autoformat_writes_html_but_opening_keeps_literal_markers() {
+    use viem_core::command::{CommandInterpreter, InputEvent, Key};
+    for (typed, expected) in [
+        ("**hello**", "<strong>hello</strong>"),
+        ("*hello*", "<em>hello</em>"),
+        ("~~hello~~", "<del>hello</del>"),
+        ("`hello`", "<code>hello</code>"),
+        ("[hello](a)", r#"<a href="a">hello</a>"#),
+    ] {
+        let mut d = doc(SIMPLE);
+        let mut c = CommandInterpreter::new();
+        for ch in format!("i{typed}!").chars() {
+            c.handle(&mut d, InputEvent::Key(Key::Char(ch))).unwrap();
+        }
+        assert_eq!(
+            String::from_utf8(d.source_bytes()).unwrap(),
+            SIMPLE.replace(">A<", &format!(">{expected}!A<"))
+        );
+        assert!(doc(&SIMPLE.replace(">A<", &format!(">{typed}<")))
+            .text()
+            .starts_with(typed));
+    }
+}
+
+#[test]
+fn copy_spanning_cell_emits_one_origin_with_covered_fields() {
+    let d = doc("<table><tr><th colspan=2>A</th></tr><tr><td>B</td><td>C</td></tr></table>");
+    let (fragment, text) = d
+        .table_clipboard_fragment(d.projection().tables()[0].id, 0..2, 0..2)
+        .unwrap();
+    assert_eq!(text, "A\t\nB\tC");
+    let data: serde_json::Value = serde_json::from_str(fragment.json()).unwrap();
+    let origin = &data["table_cells"][0][0]["table_cell"];
+    assert_eq!(origin["columns"], 2);
+    assert_eq!(origin["header"], true);
+    assert!(viem_core::document::ClipboardFragment::from_json(fragment.json(), &text).is_ok());
+}
+
+#[test]
+fn copy_nested_grid_is_one_quoted_field() {
+    let d = doc("<table><tr><td><table><tr><td>A</td><td>B</td></tr><tr><td>C</td><td>D</td></tr></table></td><td>E</td></tr></table>");
+    let outer = &d.projection().tables()[0];
+    let (_, text) = d.table_clipboard_fragment(outer.id, 0..1, 0..2).unwrap();
+    assert_eq!(text, "\"A\tB\nC\tD\"\tE");
+    let inner = &outer.rows[0].cells[0].nested.as_ref().unwrap()[0];
+    let (_, text) = d.table_clipboard_fragment(inner.id, 0..2, 0..2).unwrap();
+    assert_eq!(text, "A\tB\nC\tD");
+}
+
+#[test]
+fn zero_rowspan_follows_group_until_split() {
+    let mut d = doc("<table><tbody><tr><td rowspan='0'>A</td><td>B</td></tr><tr><td>C</td></tr></tbody><tbody><tr><td>D</td><td>E</td></tr></tbody></table>");
+    edit(&mut d, |table| TableEditIntent::InsertRow {
+        table,
+        row: 0,
+        after: true,
+    });
+    assert!(String::from_utf8(d.source_bytes())
+        .unwrap()
+        .contains("rowspan='0'"));
+    edit(&mut d, |table| TableEditIntent::Split {
+        table,
+        row: 0,
+        column: 0,
+        horizontal: true,
+    });
+    let t = &d.projection().tables()[0];
+    assert_eq!(t.rows[0].cells[0].html.as_ref().unwrap().rowspan, 2);
+    assert!(!t.rows[2].cells[0].missing && !t.rows[3].cells[0].missing);
+    assert!(String::from_utf8(d.source_bytes())
+        .unwrap()
+        .contains("rowspan=\"2\""));
+}
+
+#[test]
+fn nested_edits_target_the_inner_grid() {
+    let mut d = doc(
+        "<table><tr><td><table><tr><td>A</td><td>B</td></tr></table></td><td>C</td></tr></table>",
+    );
+    d.insert(1, "!").unwrap();
+    let outer = &d.projection().tables()[0];
+    let inner = &outer.rows[0].cells[0].nested.as_ref().unwrap()[0];
+    let (p, _) = d
+        .prepare_table_edit(
+            d.id(),
+            d.revision(),
+            TableEditIntent::Merge {
+                table: inner.id,
+                rows: 0..1,
+                columns: 0..2,
+            },
+        )
+        .unwrap();
+    d.commit_model_transaction(p).unwrap();
+    assert_eq!(String::from_utf8(d.source_bytes()).unwrap(),"<table><tr><td><table><tr><td colspan=\"2\"><p>A!</p><p>B</p></td></tr></table></td><td>C</td></tr></table>");
+}
+
+#[test]
+fn headerless_insertion_limits_preserve_containers_and_first_input() {
+    for (src, columns, body_rows) in [("", 20, 50), ("> Start", 1, 1), ("- Start", 2, 2)] {
+        let mut d = doc(src);
+        let at = d.text().len();
+        let (p, first) = d
+            .prepare_table_edit(
+                d.id(),
+                d.revision(),
+                TableEditIntent::InsertHeaderless {
+                    range: at..at,
+                    columns,
+                    body_rows,
+                },
+            )
+            .unwrap();
+        d.commit_model_transaction(p).unwrap();
+        let t = &d.projection().tables()[0];
+        assert_eq!(t.rows.len(), body_rows);
+        assert_eq!(t.columns.len(), columns);
+        assert_eq!(t.rows[0].cells[0].range.start, first);
+        assert!(t
+            .rows
+            .iter()
+            .flat_map(|r| &r.cells)
+            .all(|c| !c.html.as_ref().unwrap().header));
+        d.insert(first, "hello").unwrap();
+        let reopened = doc(std::str::from_utf8(&d.source_bytes()).unwrap());
+        assert_eq!(reopened.text(), d.text());
+        assert_eq!(reopened.projection().tables()[0].rows.len(), body_rows);
+        assert!(d.undo() && d.undo());
+        assert_eq!(d.source_bytes(), src.as_bytes());
+    }
+}
+
+#[test]
+fn single_column_body_split_and_header_only_vertical_split_keep_pipes() {
+    for (src, row, horizontal) in [
+        ("| A |\n| --- |\n| B |", 1, true),
+        ("| A | B |\n| --- | --- |", 0, false),
+    ] {
+        let mut d = doc(src);
+        edit(&mut d, |table| TableEditIntent::Split {
+            table,
+            row,
+            column: 0,
+            horizontal,
+        });
+        let t = &d.projection().tables()[0];
+        assert!(t.html.is_none());
+        assert_eq!(
+            (t.rows.len(), t.columns.len()),
+            if horizontal { (3, 1) } else { (1, 3) }
+        );
+        assert!(d.undo());
+        assert_eq!(d.source_bytes(), src.as_bytes());
+    }
+}
+
+#[test]
+fn unsafe_merge_is_atomic() {
+    for src in [
+        "<table><tr><th>A</th><td>B</td></tr></table>",
+        "<table><tr><td>A</td><td id='key'>B</td></tr></table>",
+        "| A | B |\n| --- | --- |\n| 1 | 2 | surplus |",
+    ] {
+        let d = doc(src);
+        let t = &d.projection().tables()[0];
+        assert!(d
+            .prepare_table_edit(
+                d.id(),
+                d.revision(),
+                TableEditIntent::Merge {
+                    table: t.id,
+                    rows: 0..1,
+                    columns: 0..2
+                }
+            )
+            .is_err());
+        assert_eq!(d.source_bytes(), src.as_bytes());
+    }
+}
+
+#[test]
+fn hole_replacement_and_partial_span_cannot_clear_a_neighbor() {
+    let src = "<table><tr><td colspan=2>A</td></tr><tr><td>B</td><td>C</td><td>D</td></tr></table>";
+    let d = doc(src);
+    for column in [1, 2] {
+        let intent = TableEditIntent::ReplaceCells {
+            table: d.projection().tables()[0].id,
+            rows: 0..2,
+            columns: column..column + 1,
+            text: "x".into(),
+            anchor_row: 0,
+            anchor_column: column,
+        };
+        assert!(d.prepare_table_edit(d.id(), d.revision(), intent).is_err());
+        assert_eq!(d.source_bytes(), src.as_bytes());
+    }
+}
+
+#[test]
+fn visible_unicode_space_survives_a_merge() {
+    let mut d = doc("<table><tr><td>A</td><td>\u{a0}</td></tr></table>");
+    edit(&mut d, |table| TableEditIntent::Merge {
+        table,
+        rows: 0..1,
+        columns: 0..2,
+    });
+    assert_eq!(d.text(), "A\n\u{a0}");
+}
+
+#[test]
+fn deleting_a_header_alone_keeps_the_html_head_and_body() {
+    let mut d =
+        doc("<table><thead><tr><th>A</th></tr></thead><tbody><tr><td>B</td></tr></tbody></table>");
+    edit(&mut d, |table| TableEditIntent::DeleteRows {
+        table,
+        rows: 0..1,
+    });
+    assert_eq!(
+        d.source_bytes(),
+        b"<table><thead><tr><th></th></tr></thead><tbody><tr><td>B</td></tr></tbody></table>"
+    );
+}

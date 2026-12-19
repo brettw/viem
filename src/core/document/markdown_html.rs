@@ -195,16 +195,22 @@ impl MarkdownBuilder<'_> {
 
 }
 
-pub(super) fn block(input: &NormalizedText, range: Range<usize>, revision: Revision) -> FormattedDocument {
+pub(super) fn fragment(input: &NormalizedText, range: Range<usize>) -> NormalizedText {
     let mut fragment = NormalizedText::new(input.encoding);
     fragment.text = input.text[range.clone()].to_owned();
     for mut unit in input.units_from(input.unit_partition_point(|u| u.normalized.start < range.start))
         .take_while(|u| u.normalized.start < range.end) {
         unit.normalized = unit.normalized.start - range.start..unit.normalized.end - range.start; fragment.push_unit(unit);
     }
-    for ending in input.endings.iter().filter(|ending| range.start <= ending.normalized.start && ending.normalized.end <= range.end) {
+    let first = input.endings.partition_point(|ending| ending.normalized.start < range.start);
+    for ending in input.endings[first..].iter().take_while(|ending| ending.normalized.end <= range.end) {
         let mut ending = ending.clone(); ending.normalized = ending.normalized.start - range.start..ending.normalized.end - range.start; fragment.endings.push(ending);
     }
+    fragment
+}
+
+pub(super) fn block(input: &NormalizedText, range: Range<usize>, revision: Revision) -> FormattedDocument {
+    let fragment = fragment(input, range);
     let mut comments = Vec::new();
     let mut references = Vec::new();
     let mut tokens = html::tokenize(&fragment.text);

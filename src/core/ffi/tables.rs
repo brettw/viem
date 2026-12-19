@@ -1,6 +1,6 @@
 //! Exact-revision table actions and snapshot-bound cell geometry.
 use super::*;
-use crate::document::{TableAlignment, TableEditIntent};
+use crate::document::{MarkdownTable, TableAlignment, TableEditIntent};
 use crate::TableSelectionAction;
 
 pub const VIEM_TABLE_CAN_INSERT: u32 = 1;
@@ -9,6 +9,12 @@ pub const VIEM_TABLE_HEADER: u32 = 4;
 pub const VIEM_TABLE_CELL_SELECTED: u32 = 8;
 pub const VIEM_TABLE_ROW_SELECTION: u32 = 16;
 pub const VIEM_TABLE_COLUMN_SELECTION: u32 = 32;
+pub const VIEM_TABLE_CAN_MERGE: u32 = 64;
+pub const VIEM_TABLE_CAN_SPLIT_HORIZONTAL: u32 = 128;
+pub const VIEM_TABLE_CAN_SPLIT_VERTICAL: u32 = 256;
+pub const VIEM_TABLE_HTML: u32 = 512;
+pub const VIEM_TABLE_READ_ONLY: u32 = 1024;
+pub const VIEM_TABLE_ROW_HEADER: u32 = 2048;
 pub const VIEM_TABLE_ALIGN_UNSPECIFIED: u32 = 0;
 pub const VIEM_TABLE_ALIGN_LEFT: u32 = 1;
 pub const VIEM_TABLE_ALIGN_CENTER: u32 = 2;
@@ -22,6 +28,9 @@ pub const VIEM_TABLE_INSERT_COLUMN_RIGHT: u32 = 5;
 pub const VIEM_TABLE_DELETE_COLUMN: u32 = 6;
 pub const VIEM_TABLE_SET_ALIGNMENT: u32 = 7;
 pub const VIEM_TABLE_CLEAR_CELL: u32 = 8;
+pub const VIEM_TABLE_MERGE: u32 = 9;
+pub const VIEM_TABLE_SPLIT_HORIZONTAL: u32 = 10;
+pub const VIEM_TABLE_SPLIT_VERTICAL: u32 = 11;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -43,6 +52,7 @@ pub struct ViemInsertTable {
     pub expected_selection: ViemLogicalSelectionIdentity,
     pub columns: u32,
     pub body_rows: u32,
+    pub include_header: u32,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
@@ -64,6 +74,8 @@ pub struct ViemTableCell {
     pub table_rect: ViemLayoutRect,
     pub alignment: u32,
     pub flags: u32,
+    pub row_span: u32,
+    pub column_span: u32,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -111,10 +123,42 @@ fn alignment_from_ffi(value: u32) -> Result<TableAlignment, ViemStatus> {
     })
 }
 
+fn cell_capabilities(
+    table: &crate::document::MarkdownTable,
+    rows: std::ops::Range<usize>,
+    columns: std::ops::Range<usize>,
+) -> u32 {
+    let mut flags = 0;
+    if table.can_merge_cells(rows.clone(), columns.clone()) {
+        flags |= VIEM_TABLE_CAN_MERGE;
+    } else if table.single_origin(rows.clone(), columns.clone()) {
+        if table.can_split_cell(rows.start, columns.start, true) {
+            flags |= VIEM_TABLE_CAN_SPLIT_HORIZONTAL;
+        }
+        if table.can_split_cell(rows.start, columns.start, false) {
+            flags |= VIEM_TABLE_CAN_SPLIT_VERTICAL;
+        }
+    }
+    flags
+}
+
+fn table_flags(table: &MarkdownTable, editable: bool) -> u32 {
+    let mut flags = if table.html.is_some() {
+        VIEM_TABLE_HTML
+    } else {
+        0
+    };
+    if !editable {
+        flags |= VIEM_TABLE_READ_ONLY;
+    }
+    flags
+}
+
 fn context_at(
     core: &Core<CTextMeasurementProvider>,
     view: ViewId,
     offset: usize,
+    table_id: Option<u64>,
 ) -> Result<ViemTableContext, ViemStatus> {
     let selection = core.list_selection_identity(view).map_err(core_status)?;
     core.document()
@@ -124,27 +168,48 @@ fn context_at(
         selection: logical_selection_identity_to_ffi(&selection)?,
         ..Default::default()
     };
-    if let Some((table, row, _cell)) = core.document().projection().table_cell_at(offset) {
-        result.flags = VIEM_TABLE_IN_TABLE;
+    let outer = core.document().projection().table_at(offset);
+    if let Some((table, row, cell, editable)) = outer
+        .and_then(|table| table.at_offset_with_editability(offset, table_id))
+        .and_then(|(table, editable)| {
+            table
+                .cell_at(offset)
+                .map(|(row, cell)| (table, row, cell, editable))
+        })
+    {
+        result.flags = VIEM_TABLE_IN_TABLE | table_flags(table, editable);
         result.table_id = table.id;
-        result.row = table
-            .rows
-            .partition_point(|value| value.range.start <= offset)
-            .checked_sub(1)
-            .ok_or(ViemStatus::CoreFailure)? as u64;
-        result.column = row
-            .cells
-            .partition_point(|value| value.range.start <= offset)
-            .checked_sub(1)
-            .ok_or(ViemStatus::CoreFailure)? as u64;
+        if let Some(html) = &cell.html {
+            result.row = html.row as u64;
+            result.column = html.column as u64;
+        } else {
+            result.row = table
+                .rows
+                .partition_point(|value| value.range.start <= offset)
+                .checked_sub(1)
+                .ok_or(ViemStatus::CoreFailure)? as u64;
+            result.column = row
+                .cells
+                .partition_point(|value| value.range.start <= offset)
+                .checked_sub(1)
+                .ok_or(ViemStatus::CoreFailure)? as u64;
+        }
         result.rows = table.rows.len() as u64;
         result.columns = table.columns.len() as u64;
         result.row_end = result.row + 1;
         result.column_end = result.column + 1;
-        result.alignment = alignment_to_ffi(table.columns[result.column as usize]);
-        if result.row == 0 {
+        let (r, c) = (result.row as usize, result.column as usize);
+        result.alignment = alignment_to_ffi(table.cell_alignment(r, c));
+        if selection.kind() == LogicalSelectionKind::None
+            && result.flags & VIEM_TABLE_READ_ONLY == 0
+        {
+            result.flags |= cell_capabilities(table, r..r + 1, c..c + 1);
+        }
+        if table.cell_header(r, c) {
             result.flags |= VIEM_TABLE_HEADER;
         }
+    } else if table_id.is_some() {
+        return Err(ViemStatus::StaleRevision);
     } else if selection.kind() != LogicalSelectionKind::Cells
         && core.document().can_insert_table(selection.range())
     {
@@ -169,27 +234,31 @@ pub unsafe extern "C" fn viem_core_view_table_context(
                 .command_state(ViewId(view))
                 .ok_or(ViemStatus::InvalidView)?
                 .cursor();
-            let mut result = context_at(core, ViewId(view), cursor)?;
+            let mut result = context_at(core, ViewId(view), cursor, None)?;
             // A selection of complete rows or columns is the target itself.
             if let Some(extent) = core.table_selection(ViewId(view)).map_err(core_status)? {
                 let (rows, columns) = (extent.rows(), extent.columns());
-                let table = core
+                let outer = core
                     .document()
                     .projection()
-                    .tables()
-                    .iter()
-                    .find(|table| table.id == extent.table)
+                    .table_at(cursor)
                     .ok_or(ViemStatus::CoreFailure)?;
-                let mut flags = 0;
+                let (table, editable) = outer
+                    .at_offset_with_editability(cursor, Some(extent.table))
+                    .ok_or(ViemStatus::CoreFailure)?;
+                let mut flags = VIEM_TABLE_CELL_SELECTED | table_flags(table, editable);
+                if flags & VIEM_TABLE_READ_ONLY == 0 {
+                    flags |= cell_capabilities(table, rows.clone(), columns.clone());
+                }
                 if columns == (0..table.columns.len()) {
                     flags |= VIEM_TABLE_ROW_SELECTION;
                 }
                 if rows == (0..table.rows.len()) {
                     flags |= VIEM_TABLE_COLUMN_SELECTION;
                 }
-                if flags != 0 {
+                {
                     result.flags = VIEM_TABLE_IN_TABLE | flags;
-                    if rows.start == 0 {
+                    if table.cell_header(rows.start, columns.start) {
                         result.flags |= VIEM_TABLE_HEADER;
                     }
                     result.table_id = table.id;
@@ -215,6 +284,7 @@ pub unsafe extern "C" fn viem_core_view_table_context_at(
     document: u64,
     revision: u64,
     offset: u64,
+    table_id: u64,
     output: *mut ViemTableContext,
 ) -> ViemStatus {
     ffi_boundary(|| {
@@ -228,6 +298,7 @@ pub unsafe extern "C" fn viem_core_view_table_context_at(
                 core,
                 ViewId(view),
                 usize::try_from(offset).map_err(|_| ViemStatus::LengthOverflow)?,
+                (table_id != 0).then_some(table_id),
             )
         })?;
         unsafe { output.write(result) };
@@ -247,6 +318,7 @@ pub unsafe extern "C" fn viem_core_view_insert_table(
         let request = unsafe { read_core_request(request, output)? };
         if !(1..=20).contains(&request.columns)
             || !(1..=50).contains(&request.body_rows)
+            || request.include_header > 1
         {
             return Err(ViemStatus::InvalidArgument);
         }
@@ -265,10 +337,23 @@ pub unsafe extern "C" fn viem_core_view_insert_table(
                 CoreEvent::TableEdit {
                     document: selection.document(),
                     revision: selection.revision(),
-                    intent: TableEditIntent::Insert {
-                        range: selection.range(),
-                        columns: request.columns as usize,
-                        body_rows: request.body_rows as usize,
+                    intent: {
+                        let range = selection.range();
+                        let columns = request.columns as usize;
+                        let body_rows = request.body_rows as usize;
+                        if request.include_header != 0 {
+                            TableEditIntent::Insert {
+                                range,
+                                columns,
+                                body_rows,
+                            }
+                        } else {
+                            TableEditIntent::InsertHeaderless {
+                                range,
+                                columns,
+                                body_rows,
+                            }
+                        }
                     },
                 },
             )
@@ -292,7 +377,8 @@ pub unsafe extern "C" fn viem_core_view_table_action(
                 & !(VIEM_TABLE_IN_TABLE
                     | VIEM_TABLE_HEADER
                     | VIEM_TABLE_ROW_SELECTION
-                    | VIEM_TABLE_COLUMN_SELECTION)
+                    | VIEM_TABLE_COLUMN_SELECTION | VIEM_TABLE_CELL_SELECTED | VIEM_TABLE_HTML
+                    | VIEM_TABLE_CAN_MERGE | VIEM_TABLE_CAN_SPLIT_HORIZONTAL | VIEM_TABLE_CAN_SPLIT_VERTICAL)
                 != 0
             || request.expected.flags & VIEM_TABLE_IN_TABLE == 0
             || request.expected.alignment > VIEM_TABLE_ALIGN_MIXED
@@ -310,23 +396,28 @@ pub unsafe extern "C" fn viem_core_view_table_action(
                 request.expected.selection,
                 logical_selection_identity_to_ffi(&selection)?,
             )?;
-            let table = core
-                .document()
-                .projection()
-                .tables()
-                .iter()
-                .find(|table| table.id == request.expected.table_id)
+            let projection = core.document().projection();
+            let table = projection
+                .table_by_id(request.expected.table_id)
                 .ok_or(ViemStatus::StaleRevision)?;
+            let (_, editable) = projection
+                .table_at(table.range.start)
+                .and_then(|root| root.at_offset_with_editability(table.range.start, Some(table.id)))
+                .ok_or(ViemStatus::StaleRevision)?;
+            if !editable {
+                return Err(ViemStatus::UnsupportedOperation);
+            }
             let checked = |value| usize::try_from(value).map_err(|_| ViemStatus::LengthOverflow);
             let row = checked(request.expected.row)?;
             let column = checked(request.expected.column)?;
             let rows = row..checked(request.expected.row_end)?;
             let columns = column..checked(request.expected.column_end)?;
+            let selected = request.expected.flags & VIEM_TABLE_CELL_SELECTED != 0;
             let selection_flags =
                 request.expected.flags & (VIEM_TABLE_ROW_SELECTION | VIEM_TABLE_COLUMN_SELECTION);
             if rows.is_empty()
                 || columns.is_empty()
-                || selection_flags == 0 && (rows.len() != 1 || columns.len() != 1)
+                || !selected && (rows.len() != 1 || columns.len() != 1)
             {
                 return Err(ViemStatus::InvalidArgument);
             }
@@ -337,7 +428,7 @@ pub unsafe extern "C" fn viem_core_view_table_action(
             {
                 return Err(ViemStatus::StaleRevision);
             }
-            if selection_flags != 0 {
+            if selected || selection_flags != 0 {
                 let extent = core
                     .table_selection(ViewId(view))
                     .map_err(core_status)?
@@ -349,7 +440,8 @@ pub unsafe extern "C" fn viem_core_view_table_action(
                 if extent.rows() == (0..table.rows.len()) {
                     actual |= VIEM_TABLE_COLUMN_SELECTION;
                 }
-                if extent.table != table.id
+                if !selected
+                    || extent.table != table.id
                     || extent.rows() != rows
                     || extent.columns() != columns
                     || actual != selection_flags
@@ -357,12 +449,35 @@ pub unsafe extern "C" fn viem_core_view_table_action(
                     return Err(ViemStatus::StaleRevision);
                 }
             }
-            if request.expected.alignment != group_alignment(&table.columns[columns.clone()])
-                || (request.expected.flags & VIEM_TABLE_HEADER != 0) != (row == 0)
+            let alignment = if selected {
+                group_alignment(&table.columns[columns.clone()])
+            } else {
+                alignment_to_ffi(table.cell_alignment(row, column))
+            };
+            let available = if selected || selection.kind() == LogicalSelectionKind::None {
+                cell_capabilities(table, rows.clone(), columns.clone())
+            } else {
+                0
+            };
+            if request.expected.alignment != alignment
+                || (request.expected.flags & VIEM_TABLE_HEADER != 0)
+                    != table.cell_header(row, column)
+                || (request.expected.flags & VIEM_TABLE_HTML != 0) != table.html.is_some()
+                || request.expected.flags
+                    & (VIEM_TABLE_CAN_MERGE
+                        | VIEM_TABLE_CAN_SPLIT_HORIZONTAL
+                        | VIEM_TABLE_CAN_SPLIT_VERTICAL)
+                    != available
             {
                 return Err(ViemStatus::StaleRevision);
             }
-            if request.action == VIEM_TABLE_INSERT_ROW_ABOVE && row == 0
+            if request.action == VIEM_TABLE_MERGE
+                && (!selected || available & VIEM_TABLE_CAN_MERGE == 0)
+                || request.action == VIEM_TABLE_SPLIT_HORIZONTAL
+                    && available & VIEM_TABLE_CAN_SPLIT_HORIZONTAL == 0
+                || request.action == VIEM_TABLE_SPLIT_VERTICAL
+                    && available & VIEM_TABLE_CAN_SPLIT_VERTICAL == 0
+                || request.action == VIEM_TABLE_INSERT_ROW_ABOVE && row == 0 && table.html.is_none()
                 || request.action == VIEM_TABLE_SET_ALIGNMENT
                     && selection_flags != 0
                     && selection_flags & VIEM_TABLE_COLUMN_SELECTION == 0
@@ -385,6 +500,7 @@ pub unsafe extern "C" fn viem_core_view_table_action(
             if let Some((_, action)) = group.filter(|(flag, _)| selection_flags & flag != 0) {
                 return dispatch_event(core, view, CoreEvent::TableSelectionEdit { expected: selection, action });
             }
+            let rtl = table.html.as_ref().is_some_and(|html| html.rtl);
             let table = table.id;
             let intent = match request.action {
                 VIEM_TABLE_INSERT_ROW_ABOVE => TableEditIntent::InsertRow {
@@ -397,17 +513,17 @@ pub unsafe extern "C" fn viem_core_view_table_action(
                     row,
                     after: true,
                 },
-                VIEM_TABLE_DELETE_ROW => TableEditIntent::DeleteRows { table, rows },
-                VIEM_TABLE_INSERT_COLUMN_LEFT => TableEditIntent::InsertColumn {
+                VIEM_TABLE_DELETE_ROW => TableEditIntent::DeleteRows {
                     table,
-                    column,
-                    after: false,
+                    rows: row..row + 1,
                 },
-                VIEM_TABLE_INSERT_COLUMN_RIGHT => TableEditIntent::InsertColumn {
-                    table,
-                    column,
-                    after: true,
-                },
+                VIEM_TABLE_INSERT_COLUMN_LEFT | VIEM_TABLE_INSERT_COLUMN_RIGHT => {
+                    TableEditIntent::InsertColumn {
+                        table,
+                        column,
+                        after: (request.action == VIEM_TABLE_INSERT_COLUMN_RIGHT) != rtl,
+                    }
+                }
                 VIEM_TABLE_DELETE_COLUMN => TableEditIntent::DeleteColumns {
                     table,
                     columns: column..column + 1,
@@ -418,6 +534,13 @@ pub unsafe extern "C" fn viem_core_view_table_action(
                     alignment: alignment_from_ffi(request.alignment)?,
                 },
                 VIEM_TABLE_CLEAR_CELL => TableEditIntent::ClearCells { table, rows, columns },
+                VIEM_TABLE_MERGE => TableEditIntent::Merge { table, rows, columns },
+                VIEM_TABLE_SPLIT_HORIZONTAL | VIEM_TABLE_SPLIT_VERTICAL => TableEditIntent::Split {
+                    table,
+                    row,
+                    column,
+                    horizontal: request.action == VIEM_TABLE_SPLIT_HORIZONTAL,
+                },
                 _ => return Err(ViemStatus::InvalidArgument),
             };
             dispatch_event(
@@ -434,6 +557,48 @@ pub unsafe extern "C" fn viem_core_view_table_action(
         Ok(())
     })
 }
+fn cell_rect(r: crate::layout::LayoutRect) -> ViemLayoutRect {
+    ViemLayoutRect {
+        x: r.x,
+        y: r.y,
+        width: r.width,
+        height: r.height,
+    }
+}
+
+fn export_cell(
+    table: &MarkdownTable,
+    editable: bool,
+    row: usize,
+    column: usize,
+) -> Result<ViemTableCell, ViemStatus> {
+    let model = table
+        .rows
+        .get(row)
+        .and_then(|r| r.cells.get(column))
+        .ok_or(ViemStatus::StaleRevision)?;
+    let mut flags = table_flags(table, editable);
+    if table.cell_header(row, column) {
+        flags |= VIEM_TABLE_HEADER;
+        if model.html.as_ref().is_some_and(|h| h.row_header) {
+            flags |= VIEM_TABLE_ROW_HEADER;
+        }
+    }
+    Ok(ViemTableCell {
+        row_span: model.html.as_ref().map_or(1, |h| h.rowspan as u32),
+        column_span: model.html.as_ref().map_or(1, |h| h.colspan as u32),
+        table_id: table.id,
+        row: row as u64,
+        column: column as u64,
+        cell_id: model.id,
+        text_start: model.range.start as u64,
+        text_end: model.range.end as u64,
+        alignment: alignment_to_ffi(table.cell_alignment(row, column)),
+        flags,
+        ..Default::default()
+    })
+}
+
 /// # Safety
 /// All pointer regions must be valid, aligned, and pairwise disjoint. Null
 /// output is allowed only with zero capacity; the required count is always set.
@@ -463,12 +628,6 @@ pub unsafe extern "C" fn viem_core_view_copy_table_cells(
                 return Err(ViemStatus::BufferTooSmall);
             }
             let selected = core.table_selection(ViewId(view)).map_err(core_status)?;
-            let rect = |r: crate::layout::LayoutRect| ViemLayoutRect {
-                x: r.x,
-                y: r.y,
-                width: r.width,
-                height: r.height,
-            };
             let table_rects: std::collections::HashMap<_, _> = snapshot
                 .tables()
                 .iter()
@@ -481,39 +640,34 @@ pub unsafe extern "C" fn viem_core_view_copy_table_cells(
                 .try_reserve_exact(cells.len())
                 .map_err(|_| ViemStatus::ResourceExhausted)?;
             for cell in cells {
-                let table = core
+                let outer = core
                     .document()
                     .projection()
                     .table_at(cell.text_range.start)
-                    .filter(|table| table.id == cell.table_id)
+                    .ok_or(ViemStatus::StaleRevision)?;
+                let (table, editable) = outer
+                    .at_offset_with_editability(cell.text_range.start, Some(cell.table_id))
                     .ok_or(ViemStatus::StaleRevision)?;
                 let table_rect = *table_rects
                     .get(&cell.table_id)
                     .ok_or(ViemStatus::StaleRevision)?;
-                let alignment = *table
-                    .columns
-                    .get(cell.column)
-                    .ok_or(ViemStatus::StaleRevision)?;
-                let mut flags = if cell.row == 0 { VIEM_TABLE_HEADER } else { 0 };
+                let mut item = export_cell(table, editable, cell.row, cell.column)?;
+                if item.cell_id != cell.cell_id
+                    || item.text_start != cell.text_range.start as u64
+                    || item.text_end != cell.text_range.end as u64
+                {
+                    return Err(ViemStatus::StaleRevision);
+                }
+                item.rect = cell_rect(cell.rect);
+                item.table_rect = cell_rect(table_rect);
                 if selected.as_ref().is_some_and(|s| {
                     s.table == cell.table_id
                         && s.rows().contains(&cell.row)
                         && s.columns().contains(&cell.column)
                 }) {
-                    flags |= VIEM_TABLE_CELL_SELECTED;
+                    item.flags |= VIEM_TABLE_CELL_SELECTED;
                 }
-                export.push(ViemTableCell {
-                    table_id: cell.table_id,
-                    row: cell.row as u64,
-                    column: cell.column as u64,
-                    cell_id: cell.cell_id,
-                    text_start: cell.text_range.start as u64,
-                    text_end: cell.text_range.end as u64,
-                    rect: rect(cell.rect),
-                    table_rect: rect(table_rect),
-                    alignment: alignment_to_ffi(alignment),
-                    flags,
-                });
+                export.push(item);
             }
             if !export.is_empty() {
                 unsafe { std::ptr::copy_nonoverlapping(export.as_ptr(), output, export.len()) };
@@ -522,6 +676,81 @@ pub unsafe extern "C" fn viem_core_view_copy_table_cells(
         })
     })
 }
+/// Resolve a visible origin's header references only when an accessibility
+/// client asks. An offscreen header retains its logical identity and range
+/// but does not acquire fabricated geometry.
+///
+/// # Safety
+/// All pointer regions must be valid, aligned and pairwise disjoint. Null
+/// output is allowed only with zero capacity.
+#[no_mangle]
+pub unsafe extern "C" fn viem_core_view_copy_table_headers(
+    handle: ViemCoreHandle,
+    view: ViemViewId,
+    expected: *const ViemLayoutSnapshotIdentity,
+    table_id: u64,
+    cell_id: u64,
+    output: *mut ViemTableCell,
+    capacity: u64,
+    required: *mut u64,
+) -> ViemStatus {
+    ffi_boundary(|| {
+        validate_disjoint_regions(&[
+            typed_pointer_region(expected, 1)?,
+            typed_pointer_region(output, capacity)?,
+            typed_pointer_region(required, 1)?,
+        ])?;
+        let expected = unsafe { expected.read() };
+        unsafe { required.write(0) };
+        with_core(handle, |core| {
+            let snapshot = current_ffi_layout_snapshot(core, ViewId(view))?;
+            validate_snapshot_identity(expected, snapshot, ViewId(view))?;
+            let cells = snapshot.table_cells();
+            let target = cells
+                .iter()
+                .find(|c| c.table_id == table_id && c.cell_id == cell_id)
+                .ok_or(ViemStatus::StaleRevision)?;
+            let outer = core
+                .document()
+                .projection()
+                .table_at(target.text_range.start)
+                .ok_or(ViemStatus::StaleRevision)?;
+            let (table, editable) = outer
+                .at_offset_with_editability(target.text_range.start, Some(table_id))
+                .ok_or(ViemStatus::StaleRevision)?;
+            let headers = table.associated_headers(target.row, target.column);
+            unsafe { required.write(headers.len() as u64) };
+            if capacity < headers.len() as u64 {
+                return Err(ViemStatus::BufferTooSmall);
+            }
+            let table_rect = snapshot
+                .tables()
+                .iter()
+                .find(|grid| grid.table_id == table_id)
+                .ok_or(ViemStatus::StaleRevision)?;
+            let mut export = Vec::new();
+            export
+                .try_reserve_exact(headers.len())
+                .map_err(|_| ViemStatus::ResourceExhausted)?;
+            for (row, column) in headers {
+                let mut item = export_cell(table, editable, row, column)?;
+                item.table_rect = cell_rect(table_rect.rect);
+                // collect_cells orders materialized origins by table, row and column.
+                if let Ok(index) = cells.binary_search_by_key(&(table_id, row, column), |cell| {
+                    (cell.table_id, cell.row, cell.column)
+                }) {
+                    item.rect = cell_rect(cells[index].rect);
+                }
+                export.push(item);
+            }
+            if !export.is_empty() {
+                unsafe { std::ptr::copy_nonoverlapping(export.as_ptr(), output, export.len()) };
+            }
+            Ok(())
+        })
+    })
+}
+
 /// # Safety
 /// Output must be valid writable aligned storage.
 #[no_mangle]
@@ -690,15 +919,30 @@ pub unsafe extern "C" fn viem_core_view_copy_table_selection_ranges(
             let table = core
                 .document()
                 .projection()
-                .tables()
-                .iter()
-                .find(|table| table.id == selection.table)
+                .table_by_id(selection.table)
                 .ok_or(ViemStatus::StaleRevision)?;
-            let count = selection
-                .rows()
-                .len()
-                .checked_mul(selection.columns().len())
-                .ok_or(ViemStatus::LengthOverflow)?;
+            // Expose one range per origin, including authored empty cells.
+            // Unwritten trailing pipe cells are editable. HTML holes and
+            // covered slots have no separate selection or accessibility stop.
+            let origin =
+                |cell: &crate::document::MarkdownTableCell| table.html.is_none() || !cell.missing;
+            let count = if table.html.is_some() {
+                selection
+                    .rows()
+                    .map(|row| {
+                        table.rows[row].cells[selection.columns()]
+                            .iter()
+                            .filter(|cell| origin(cell))
+                            .count()
+                    })
+                    .sum()
+            } else {
+                selection
+                    .rows()
+                    .len()
+                    .checked_mul(selection.columns().len())
+                    .ok_or(ViemStatus::LengthOverflow)?
+            };
             unsafe { required.write(count as u64) };
             if capacity < count as u64 {
                 return Err(ViemStatus::BufferTooSmall);
@@ -707,7 +951,11 @@ pub unsafe extern "C" fn viem_core_view_copy_table_selection_ranges(
             let mut index = 0;
             for row in selection.rows() {
                 for column in selection.columns() {
-                    let range = &table.rows[row].cells[column].range;
+                    let cell = &table.rows[row].cells[column];
+                    if !origin(cell) {
+                        continue;
+                    }
+                    let range = &cell.range;
                     unsafe {
                         output.add(index).write(ViemFormattedUtf8Range {
                             identity,

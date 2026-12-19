@@ -54,16 +54,20 @@ internal sealed partial class EditorPane
         ViemTableContext context = default;
         ViemTableCell? target = null;
         var kind = TableHoverKind.RowSelection;
+        uint Span(ViemTableCell cell) => kind == TableHoverKind.RowSelection ? cell.row_span : cell.column_span;
         if (View!.State.format == VIEM_FORMAT_MARKDOWN && !gutterSelectionDragging && tableColumnGesture == null
             && tableSelection.active != 0 && tableSelection.document_revision == snapshot.Info.identity.document_revision) {
             context = View.TableContext();
             bool rows = (context.flags & VIEM_TABLE_ROW_SELECTION) != 0, columns = (context.flags & VIEM_TABLE_COLUMN_SELECTION) != 0;
-            if (context.table_id == tableSelection.table_id && (rows || columns)) {
+            if (context.table_id == tableSelection.table_id && EditableTable(context) && (rows || columns)) {
                 kind = columns && (!rows || tablePrefersColumns) ? TableHoverKind.ColumnSelection : TableHoverKind.RowSelection;
                 foreach (var cell in snapshot.TableCells)
                     if (cell.table_id == tableSelection.table_id
-                        && (kind == TableHoverKind.RowSelection ? cell.row == tableSelection.active_row : cell.column == tableSelection.active_column)
-                        && (target == null || cell.row < target.Value.row)) target = cell;
+                        && (kind == TableHoverKind.RowSelection
+                            ? cell.row <= tableSelection.active_row && tableSelection.active_row < cell.row + cell.row_span
+                            : cell.column <= tableSelection.active_column && tableSelection.active_column < cell.column + cell.column_span)
+                        && (target == null || Span(cell) < Span(target.Value)
+                            || Span(cell) == Span(target.Value) && cell.row < target.Value.row)) target = cell;
             }
         }
         if (target is not { } found) { if (TableSelectionWidgetVisible) DismissTableWidget(); return; }
@@ -96,6 +100,21 @@ internal sealed partial class EditorPane
         if (tableWidget?.Visibility != Visibility.Visible) return false;
         return tablePopupTracking || TableWidgetRectangle().Contains(point);
     }
+    // A span at the edge must not hide the individual row or column tracks
+    // of the other cells. Look for the least-spanning cell at the pointer.
+    private ViemTableCell TableStripTarget(ViemTableCell hit, TableHoverKind kind, Point point, Rect table, Rect visible)
+    {
+        uint Span(ViemTableCell cell) => kind == TableHoverKind.Column ? cell.column_span : cell.row_span;
+        if (snapshot == null || Span(hit) <= 1) return hit;
+        foreach (var cell in snapshot.TableCells) {
+            if (cell.table_id != hit.table_id || Span(cell) >= Span(hit)) continue;
+            if (TableHoverGeometry.Hit(point, OffsetRect(cell.rect, viewport), table, visible) != kind) continue;
+            hit = cell;
+            if (Span(hit) == 1) break;
+        }
+        return hit;
+    }
+
     private void TableHover(Point point)
     {
         if (View == null || snapshot == null || View!.State.format != VIEM_FORMAT_MARKDOWN) { HideTableWidget(); return; }
@@ -107,31 +126,37 @@ internal sealed partial class EditorPane
             retention = TableHoverGeometry.RetentionPath(widget, tableActivation);
         }
         var visible = new Rect(0, 0, Canvas.ActualWidth, Canvas.ActualHeight);
-        foreach (var cell in snapshot.TableCells) {
-            var rect = OffsetRect(cell.rect, viewport); var table = OffsetRect(cell.table_rect, viewport);
-            if (TableHoverGeometry.Hit(point, rect, table, visible) is not { } kind) continue;
+        foreach (var hit in snapshot.TableCells) {
+            var table = OffsetRect(hit.table_rect, viewport);
+            if (TableHoverGeometry.Hit(point, OffsetRect(hit.rect, viewport), table, visible) is not { } kind) continue;
+            var cell = TableStripTarget(hit, kind, point, table, visible);
+            var rect = OffsetRect(cell.rect, viewport);
             var activation = TableHoverGeometry.Activation(kind, rect, table, visible);
             if (retention != null && kind == tableWidgetKind && activation.Equals(tableActivation)) return;
             // A flipped toolbar's bridge crosses the opposite gutter of the same row.
             if (retention is { } rowPath && rowPath.Contains(point)
                 && kind != TableHoverKind.Column && tableWidgetKind != TableHoverKind.Column
                 && cell.table_id == tableWidgetTableId && cell.row == tableWidgetRow) return;
-            var context = View.TableContextAt(cell.text_start, snapshot.Info.identity.document_id, snapshot.Info.identity.document_revision);
-            if ((context.flags & 2) != 0) ShowTableWidget(context, kind, rect, table);
+            var context = View.TableContextAt(cell.text_start, snapshot.Info.identity.document_id, snapshot.Info.identity.document_revision, cell.table_id);
+            if (EditableTable(context)) ShowTableWidget(context, kind, rect, table);
+            else HideTableWidget();
             return;
         }
         if (retention is { } path && path.Contains(point)) return;
         HideTableWidget();
     }
+    private static bool PipeHeader(ViemTableContext context) => context.row == 0 && (context.flags & VIEM_TABLE_HTML) == 0;
+    private static bool EditableTable(ViemTableContext context) =>
+        (context.flags & (VIEM_TABLE_IN_TABLE | VIEM_TABLE_READ_ONLY)) == VIEM_TABLE_IN_TABLE;
     private static string TableRowsName(ViemTableContext context) =>
-        context.row_end - context.row > 1 ? $"rows {context.row + 1}–{context.row_end}" : context.row == 0 ? "header row" : $"row {context.row + 1}";
+        context.row_end - context.row > 1 ? $"rows {context.row + 1}–{context.row_end}" : PipeHeader(context) ? "header row" : $"row {context.row + 1}";
     private static string TableColumnsName(ViemTableContext context) =>
         context.column_end - context.column > 1 ? $"columns {context.column + 1}–{context.column_end}" : $"column {context.column + 1}";
     // What deleting the context's rows does, named plainly: deleting every
     // row removes the table, and a group with the header clears the header.
     internal static string TableDeleteRowsName(ViemTableContext context) =>
         context.row == 0 && context.row_end >= context.rows ? "Delete table"
-        : context.row == 0 ? (context.row_end > 1
+        : PipeHeader(context) ? (context.row_end > 1
             ? $"Clear header row, delete {(context.row_end - 1 > 1 ? $"rows 2–{context.row_end}" : "row 2")}" : "Clear header row")
         : $"Delete {TableRowsName(context)}";
     // Deleting every column removes the table.
@@ -151,7 +176,7 @@ internal sealed partial class EditorPane
         tableWidget.Child = row; tableWidget.Background = (Brush)Application.Current.Resources["SolidBackgroundFillColorBaseBrush"];
         var actions = new List<(string Name, string Icon, uint Action)>();
         string rows = TableRowsName(context), columns = TableColumnsName(context);
-        bool header = (context.flags & VIEM_TABLE_HEADER) != 0;
+        bool header = PipeHeader(context);
         if (kind is TableHoverKind.Column or TableHoverKind.ColumnSelection) {
             actions.Add(($"Insert column left of {columns}", "+←", 4));
             actions.Add((TableAlignmentName(context), context.alignment == 2 ? "\uE8E3" : context.alignment == 3 ? "\uE8E2" : "\uE8E4", 7));
@@ -217,19 +242,35 @@ internal sealed partial class EditorPane
             var target = tableContextTarget; tableContextTarget = null;
             if (View == null || View!.State.format != VIEM_FORMAT_MARKDOWN) return;
             var selected = View.TableContext();
-            var context = pointer ? target.GetValueOrDefault() : selected; if ((context.flags & 2) == 0) return;
-            // Clicking inside selected complete rows or columns targets them.
-            if (pointer && (selected.flags & (VIEM_TABLE_ROW_SELECTION | VIEM_TABLE_COLUMN_SELECTION)) != 0 && selected.table_id == context.table_id
-                && context.row >= selected.row && context.row < selected.row_end && context.column >= selected.column && context.column < selected.column_end) context = selected;
+            var context = pointer ? target.GetValueOrDefault() : selected;
+            if (!EditableTable(context)) return;
+            // Merge/split target selected rectangles. Existing commands target
+            // selections only when they cover complete rows or columns.
+            var cellTarget = CellTarget(context, selected);
+            if ((cellTarget.flags & (VIEM_TABLE_ROW_SELECTION | VIEM_TABLE_COLUMN_SELECTION)) != 0) context = cellTarget;
+            else if (!pointer && (selected.flags & VIEM_TABLE_CELL_SELECTED) != 0) {
+                var cursor = View.Presentation;
+                context = View.TableContextAt(cursor.cursor_utf8_offset, cursor.document_id, cursor.document_revision, selected.table_id);
+                if (!EditableTable(context)) return;
+            }
+            var actions = TableCellActions(cellTarget);
+            if (actions.Count != 0) {
+                menu.Items.Add(new MenuFlyoutSeparator());
+                foreach (var (title, action) in actions) {
+                    var item = new MenuFlyoutItem { Text = title };
+                    item.Click += (_, _) => PerformTableAction(cellTarget, action);
+                    menu.Items.Add(item);
+                }
+            }
             bool rowGroup = (context.flags & VIEM_TABLE_ROW_SELECTION) != 0, columnGroup = (context.flags & VIEM_TABLE_COLUMN_SELECTION) != 0;
             string rows = TableRowsName(context), columns = TableColumnsName(context);
             menu.Items.Add(new MenuFlyoutSeparator());
             void Add(string title, uint action) { var item = new MenuFlyoutItem { Text = title }; item.Click += (_, _) => PerformTableAction(context, action); menu.Items.Add(item); }
             if (rowGroup || !columnGroup) {
-                if (context.row > 0) Add($"Insert row above {rows}", 1);
+                if (!PipeHeader(context)) Add($"Insert row above {rows}", 1);
                 Add($"Insert row below {rows}", 2);
                 // The header row alone has no delete; a selected group clears it.
-                if (rowGroup || context.row > 0) Add(TableDeleteRowsName(context), 3);
+                if (rowGroup || !PipeHeader(context)) Add(TableDeleteRowsName(context), 3);
             }
             if (rowGroup && !columnGroup) return;
             Add($"Insert column left of {columns}", 4); Add($"Insert column right of {columns}", 5); Add(TableDeleteColumnsName(context), 6);
@@ -238,14 +279,40 @@ internal sealed partial class EditorPane
             menu.Items.Add(alignment);
         };
     }
+    internal static ViemTableContext CellTarget(ViemTableContext pointed, ViemTableContext selected) =>
+        (selected.flags & VIEM_TABLE_CELL_SELECTED) != 0 && selected.table_id == pointed.table_id
+        && pointed.row >= selected.row && pointed.row < selected.row_end
+        && pointed.column >= selected.column && pointed.column < selected.column_end
+        && CoreView.SameSelection(pointed.selection, selected.selection) ? selected : pointed;
+
+    internal static List<(string Title, uint Action)> TableCellActions(ViemTableContext context)
+    {
+        var actions = new List<(string, uint)>();
+        if ((context.flags & VIEM_TABLE_CAN_MERGE) != 0) actions.Add(("Merge cells", VIEM_TABLE_MERGE));
+        if ((context.flags & VIEM_TABLE_CAN_SPLIT_HORIZONTAL) != 0) actions.Add(("Split horizontal", VIEM_TABLE_SPLIT_HORIZONTAL));
+        if ((context.flags & VIEM_TABLE_CAN_SPLIT_VERTICAL) != 0) actions.Add(("Split vertical", VIEM_TABLE_SPLIT_VERTICAL));
+        return actions;
+    }
+
+    private ViemTableCell? InnermostTableCell(Point point)
+    {
+        ViemTableCell? result = null;
+        if (snapshot == null) return null;
+        foreach (var cell in snapshot.TableCells) {
+            if (!OffsetRect(cell.rect, viewport).Contains(point)) continue;
+            if (result is not { } prior || cell.rect.width * cell.rect.height < prior.rect.width * prior.rect.height)
+                result = cell;
+        }
+        return result;
+    }
+
     private void TargetTableContext(Point point)
     {
         tableContextFromPointer = true; tableContextTarget = null;
         if (View == null || snapshot == null || View!.State.format != VIEM_FORMAT_MARKDOWN) return;
-        foreach (var cell in snapshot.TableCells) {
-            if (!OffsetRect(cell.rect, viewport).Contains(point)) continue;
-            tableContextTarget = View.TableContextAt(cell.text_start, snapshot.Info.identity.document_id, snapshot.Info.identity.document_revision);
-            break;
+        if (InnermostTableCell(point) is { } cell) {
+            var target = View.TableContextAt(cell.text_start, snapshot.Info.identity.document_id, snapshot.Info.identity.document_revision, cell.table_id);
+            if (target.table_id == cell.table_id) tableContextTarget = target;
         }
     }
     /// The table cell whose column owns the strip along the table's top edge.
@@ -254,8 +321,11 @@ internal sealed partial class EditorPane
         if (snapshot == null || View!.State.format != VIEM_FORMAT_MARKDOWN) return null;
         if (tableWidget?.Visibility == Visibility.Visible && TableWidgetRectangle().Contains(point)) return null;
         var visible = new Rect(0, 0, Canvas.ActualWidth, Canvas.ActualHeight);
-        foreach (var cell in snapshot.TableCells)
-            if (TableHoverGeometry.Hit(point, OffsetRect(cell.rect, viewport), OffsetRect(cell.table_rect, viewport), visible) == TableHoverKind.Column) return cell;
+        foreach (var cell in snapshot.TableCells) {
+            var table = OffsetRect(cell.table_rect, viewport);
+            if (TableHoverGeometry.Hit(point, OffsetRect(cell.rect, viewport), table, visible) == TableHoverKind.Column)
+                return TableStripTarget(cell, TableHoverKind.Column, point, table, visible);
+        }
         return null;
     }
     /// Begins selecting complete columns, like the row-selection margin does
@@ -263,7 +333,7 @@ internal sealed partial class EditorPane
     private bool BeginTableColumnSelection(Point point)
     {
         if (View == null || snapshot == null || TableColumnStripCell(point) is not { } cell) return false;
-        var context = View.TableContextAt(cell.text_start, snapshot.Info.identity.document_id, snapshot.Info.identity.document_revision);
+        var context = View.TableContextAt(cell.text_start, snapshot.Info.identity.document_id, snapshot.Info.identity.document_revision, cell.table_id);
         if ((context.flags & VIEM_TABLE_IN_TABLE) == 0 || context.rows == 0) return false;
         tableCellDrag = false; tableDragAnchor = null; tableDragIdentity = null;
         DismissTableWidget();
@@ -280,7 +350,10 @@ internal sealed partial class EditorPane
             if (cell.table_id != gesture.Table) continue;
             var rect = OffsetRect(cell.rect, viewport);
             double distance = Math.Max(Math.Max(rect.Left - point.X, 0), point.X - rect.Right);
-            if (distance < best || distance == best && nearest is { } current && cell.column > current.column) { best = distance; nearest = cell; }
+            if (distance < best || distance == best && nearest is { } current
+                && (cell.column_span < current.column_span || cell.column_span == current.column_span && cell.column > current.column)) {
+                best = distance; nearest = cell;
+            }
         }
         if (nearest is { } found) SelectTableColumns(found.column);
     }
@@ -319,7 +392,7 @@ internal sealed partial class EditorPane
     {
         tableCellDrag = false; tableDragAnchor = null; tableDragIdentity = null;
         if (snapshot == null || View!.State.format != VIEM_FORMAT_MARKDOWN) return;
-        foreach (var cell in snapshot.TableCells) if (OffsetRect(cell.rect, viewport).Contains(point)) { tableDragAnchor = cell; tableDragIdentity = snapshot.Info.identity; break; }
+        if (InnermostTableCell(point) is { } cell) { tableDragAnchor = cell; tableDragIdentity = snapshot.Info.identity; }
     }
     private bool DragTableCells(Point point)
     {

@@ -10,9 +10,10 @@ in [BUGS.md](BUGS.md).
 
 ## Rendering and navigation
 
-- **Tables.** Wrap text inside cells and render raw HTML tables, including
-  row and column spans. HTML tables currently retain literal source.
-  See the [table plan](tables.md).
+- **Large HTML tables.** Extend [bounded layout](tables.md#bounded-layout)
+  to grids beyond the current 65,536-slot or 2 MiB parsing limits. Keep
+  spanning origins available across distant layout regions. Preserve
+  overlapping cells visibly when the grid cannot be mapped unambiguously.
 - **Footnotes.** Add references, note presentation and backlinks.
 - **Explicit HTML anchors.** Resolve fragment links to HTML `id`/`name` targets.
 - <strong>HTML alignment.</strong> Honor passive HTML `align` attributes, including on
@@ -20,8 +21,9 @@ in [BUGS.md](BUGS.md).
 
 ## Authoring and performance
 
-- **Table commands.** Support headerless insertion and the
-  [merge and split actions](tables.md#cell-context-menu) in Preview.
+- **Editing inside tables.** Extend [cell editing](tables.md#source-edits)
+  to recoverable omitted tags, nested pipe tables and mixed block edits
+  whose source ownership can be proved. Preserve protected source on failure.
 - **Image resizing handles.** Add drag handles for resizing previews.
 - **Passive HTML links.** Add editing controls for `<a>` links; their
   destinations are exposed, but the link controls remain read-only.

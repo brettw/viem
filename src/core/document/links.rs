@@ -1271,6 +1271,12 @@ impl Document {
         Ok((prepared, caret, start))
     }
 
+    pub(super) fn html_link_opening(&self, destination: &str) -> Result<Vec<u8>, DocumentError> {
+        let escaped = destination.replace('&', "&amp;").replace('"', "&quot;")
+            .replace('<', "&lt;").replace('>', "&gt;");
+        Ok(self.encoding().encode_fragment(&format!(r#"<a href="{escaped}">"#))?)
+    }
+
     pub fn can_insert_link(&self, range: Range<usize>) -> bool {
         if !self.format().is_markdown()
             || !self.is_modifiable() || self.is_read_only()
@@ -1298,7 +1304,8 @@ impl Document {
             .blocks_for_region(&range)
             .iter()
             .any(|block| {
-                (block.markdown_html && !self.is_standalone_html_image_edge(&range, block))
+                (block.markdown_html && !self.raw_table_prose(&range)
+                    && !self.is_standalone_html_image_edge(&range, block))
                     || block.thematic_break
             })
         {
@@ -1413,6 +1420,7 @@ impl Document {
                 source_range = link.source.end..link.source.end;
             }
         }
+        let raw_cell = existing.is_none() && self.raw_table_prose(&range);
         let preserved_label = if let Some(link) = &existing {
             (text == link.text).then(|| link.label_source.clone())
         } else if text == old_text {
@@ -1430,6 +1438,8 @@ impl Document {
             .filter(|link| link.destination_source.is_some() && !link.text.is_empty())
         {
             self.replacement_link_label(link, &text)?
+        } else if raw_cell {
+            self.encoding().encode_fragment(&self.html_cell_literal(&text))?
         } else {
             self.encoding().encode_fragment(&escape_label(&text))?
         };
@@ -1491,6 +1501,10 @@ impl Document {
                 let protected = protect_unlinked_label(&label);
                 replacement.extend(self.encoding().encode_fragment(&protected)?);
             }
+        } else if raw_cell {
+            replacement.extend(self.html_link_opening(&destination)?);
+            replacement.extend(label_bytes);
+            replacement.extend(self.encoding().encode_fragment("</a>")?);
         } else {
             replacement.extend(self.encoding().encode_fragment("[")?);
             replacement.extend(label_bytes);
@@ -1500,7 +1514,7 @@ impl Document {
             );
         }
         let mut link_source_start = source_range.start;
-        if existing.is_none() && text == old_text {
+        if !raw_cell && existing.is_none() && text == old_text {
             if let Some((source, balanced, start)) = self.wrapped_inline_source(
                 &range, "[", &format!("](<{}>)", escape_destination(&destination)),
             )? {
@@ -1541,7 +1555,11 @@ impl Document {
                 .ok_or(DocumentError::VerificationFailed)?;
             if link.destination != destination
                 || link.text != text
-                || link.source.start != link_source_start
+                || if raw_cell {
+                    link.range != (range.start..range.start + text.len())
+                } else {
+                    link.source.start != link_source_start
+                }
             {
                 return Err(DocumentError::VerificationFailed.into());
             }

@@ -3,7 +3,7 @@
 use super::*;
 use crate::document::{BlockKind, MarkdownTable, MarkdownTableCell, TableAlignment, TableEditIntent};
 
-fn unsupported(reason: &'static str) -> ModelTransactionError {
+pub(super) fn unsupported(reason: &'static str) -> ModelTransactionError {
     DocumentError::UnsupportedTableEdit(reason).into()
 }
 impl Document {
@@ -41,6 +41,11 @@ impl Document {
             let last = table.rows.partition_point(|row| row.range.start < text.end).max(first + 1) - 1;
             table.rows[first].source_range.start..table.rows[last].source_range.end
         };
+        if table.html.is_some() {
+            return Err(DocumentError::UnsupportedTableEdit(
+                "Sorting HTML table markup is unavailable in Preview.",
+            ));
+        }
         let body_start = table.source_rows[1].source_range.end;
         let start = source.start.max(body_start);
         Ok(Some(start..source.end.max(start)))
@@ -107,6 +112,7 @@ impl Document {
         let Some(index) = self.projection().tables().iter().position(|value| value.id == table) else {
             return result;
         };
+        if self.projection().tables()[index].html.is_some() { return result; }
         let pipes = self.table_outer_pipe_patches(self.projection().tables().get(index).expect("table"))?;
         if pipes.is_empty() {
             return result;
@@ -182,13 +188,18 @@ impl Document {
         if !self.format().is_markdown() {
             return Err(unsupported("Tables are available in Markdown documents."));
         }
-        if let TableEditIntent::Insert {
-            range,
-            columns,
-            body_rows,
-        } = intent
-        {
-            return self.prepare_table_insertion(range, columns, body_rows);
+        match intent {
+            TableEditIntent::Insert {
+                range,
+                columns,
+                body_rows,
+            } => return self.prepare_table_insertion(range, columns, body_rows, true),
+            TableEditIntent::InsertHeaderless {
+                range,
+                columns,
+                body_rows,
+            } => return self.prepare_table_insertion(range, columns, body_rows, false),
+            _ => {}
         }
         if let TableEditIntent::PasteCells {
             table,
@@ -200,6 +211,7 @@ impl Document {
             return self.prepare_table_matrix_paste(table, row, column, cells);
         }
         let id = match &intent {
+            TableEditIntent::Merge { table, .. } | TableEditIntent::Split { table, .. } => *table,
             TableEditIntent::InsertRow { table, .. }
             | TableEditIntent::DeleteRows { table, .. }
             | TableEditIntent::InsertColumn { table, .. }
@@ -215,10 +227,34 @@ impl Document {
         };
         let table = self
             .projection()
-            .tables()
-            .iter()
-            .find(|table| table.id == id)
+            .table_by_id(id)
             .ok_or_else(|| unsupported("The table changed. Choose the table action again."))?;
+        if !self
+            .projection()
+            .table_at(table.range.start)
+            .and_then(|root| root.at_offset_with_editability(table.range.start, Some(id)))
+            .is_some_and(|(_, editable)| editable)
+        {
+            return Err(unsupported("Edit this table in source view."));
+        }
+        let style_action = matches!(
+            intent,
+            TableEditIntent::SetCellsSemanticStyle { .. }
+                | TableEditIntent::SetCellsInlineProperty { .. }
+                | TableEditIntent::SetCellsStrikethrough { .. }
+                | TableEditIntent::AssignCellsNamedStyle { .. }
+        );
+        if table.html.is_some() && !style_action
+            || matches!(
+                intent,
+                TableEditIntent::Merge { .. } | TableEditIntent::Split { .. }
+            )
+        {
+            return self.prepare_grid_edit(table, intent);
+        }
+        if table.html.as_ref().is_some_and(|html| !html.editable) {
+            return Err(unsupported("Edit this table in source view."));
+        }
         let mut patches = Vec::new();
         let mut target_row = 0;
         let mut target_column = 0;
@@ -500,9 +536,8 @@ impl Document {
             table.range.start.min(candidate.text_tree().byte_len())
         } else {
             let candidate_table = candidate
-                .tables()
-                .iter()
-                .find(|candidate| candidate.source_range.start == table.source_range.start)
+                .table_at(table.range.start)
+                .and_then(|root| root.grid_starting_at(table.source_range.start))
                 .ok_or(DocumentError::VerificationFailed)?;
             if candidate_table.rows.len() != expected_rows
                 || candidate_table.columns.len() != expected_columns
@@ -525,10 +560,37 @@ impl Document {
         if self.format() != Format::Markdown {
             return Ok(None);
         }
+        if let Some(grid) = self.projection().table_prelude_at(range.start) {
+            let caption = grid.caption_range();
+            if let Some(caption) = caption.filter(|c| c.start <= range.start && range.end <= c.end + 1) {
+                if range.start == caption.start && range.end > caption.end {
+                    if let Some(body) = grid.html.as_ref().and_then(|html| html.caption_body.as_ref()) {
+                        let start = grid.source_range.start;
+                        let patch = SourcePatch::primary(start + body.start..start + body.end, Vec::new());
+                        return self.prepare_text_edits_with_patches(
+                            vec![TextEdit::new(range.clone(), "")], Some(vec![patch]),
+                        ).map(Some);
+                    }
+                } else if range.end <= caption.end {
+                    return self.prepare_text_edits(vec![TextEdit::new(range.clone(), "")]).map(Some);
+                }
+            }
+            return Err(unsupported("The selected lines include protected HTML table content."));
+        }
         let touched = self.line_deletion_tables(range);
         let Some(&first) = touched.first() else {
             return Ok(None);
         };
+        if touched.iter().any(|&index| {
+            self.projection().tables()[index]
+                .html
+                .as_ref()
+                .is_some_and(|h| !h.editable)
+        }) {
+            return Err(unsupported(
+                "The selection includes a protected HTML table.",
+            ));
+        }
         let table = self.projection().tables().get(first).expect("touched table");
         // A complete table also leaves its separator and container lines to
         // ordinary line deletion, like any other selected block.
@@ -675,7 +737,7 @@ impl Document {
             };
             let before = scratch.projection().text_tree().byte_len();
             let prepared = scratch.prepare_reprojected_source_patches(vec![SourcePatch::primary(
-                first_row.source_body.start..last_row.source_body.end,
+                if table.html.is_some() {table.source_range.clone()} else {first_row.source_body.start..last_row.source_body.end},
                 heading.clone(),
             )])?;
             record(&mut scratch, prepared)?;
@@ -701,8 +763,9 @@ impl Document {
             let row = table.source_rows.last().ok_or(DocumentError::VerificationFailed)?;
             let end = scratch.physical_line_at_source(scratch.source_byte_len().saturating_sub(1))?.content_range.end;
             let rows = table.rows.len();
+            let body_end = if table.html.is_some() {table.source_range.end} else {row.source_body.end};
             let prepared = scratch.prepare_reprojected_source_patches(vec![SourcePatch::primary(
-                row.source_body.end..end.max(row.source_body.end),
+                body_end..end.max(body_end),
                 Vec::new(),
             )])?;
             record(&mut scratch, prepared)?;
@@ -800,7 +863,7 @@ impl Document {
             .ok_or(DocumentError::AmbiguousProjection)?;
         Ok(self.encoding().decode_region(&bytes, range.start)?.text)
     }
-    fn table_literal_text(&self, text: &str) -> String {
+    pub(super) fn table_literal_text(&self, text: &str) -> String {
         self.table_literal_text_after(Some(""), text)
     }
 
@@ -947,6 +1010,7 @@ impl Document {
         range: Range<usize>,
         columns: usize,
         body_rows: usize,
+        include_header: bool,
     ) -> Result<(PreparedModelTransaction, usize), ModelTransactionError> {
         self.validate_range(&range)?;
         if columns == 0 || columns > 20 || body_rows == 0 || body_rows > 50 {
@@ -1015,22 +1079,29 @@ impl Document {
         if !needs_before && source.start == physical_start {
             body.push_str(&prefix);
         }
-        let header = format!("|{}\n{}|{}", "  |".repeat(columns), prefix, " --- |".repeat(columns));
-        body.push('|');
-        body.push_str(&"  |".repeat(columns));
-        body.push_str(newline);
-        body.push_str(&prefix);
-        body.push('|');
-        body.push_str(&" --- |".repeat(columns));
-        body.push_str(newline);
-        body.push_str(&prefix);
-        for row in 0..body_rows {
-            body.push('|');
-            body.push_str(&"  |".repeat(columns));
-            if row + 1 < body_rows {
-                body.push_str(newline);
-                body.push_str(&prefix);
-            }
+        let line = format!("{newline}{prefix}");
+        let header = if include_header {
+            format!(
+                "|{}{line}|{}",
+                "  |".repeat(columns),
+                " --- |".repeat(columns)
+            )
+        } else {
+            "<table><tbody>".to_owned()
+        };
+        body.push_str(&header);
+        let row = if include_header {
+            format!("|{}", "  |".repeat(columns))
+        } else {
+            format!("<tr>{}</tr>", "<td></td>".repeat(columns))
+        };
+        for _ in 0..body_rows {
+            body.push_str(&line);
+            body.push_str(&row);
+        }
+        if !include_header {
+            body.push_str(&line);
+            body.push_str("</tbody></table>");
         }
         body.push_str(newline);
         body.push_str(&prefix);
@@ -1073,7 +1144,10 @@ impl Document {
             .find(|table| table.source_range.start <= header_source
                 && table.source_rows.first().is_some_and(|row| header_source <= row.source_body.end))
             .ok_or(DocumentError::VerificationFailed)?;
-        if table.columns.len() != columns || table.rows.len() != body_rows + 1 {
+        if table.columns.len() != columns
+            || table.rows.len() != body_rows + usize::from(include_header)
+            || table.html.is_some() == include_header
+        {
             return Err(DocumentError::VerificationFailed.into());
         }
         // Only the intersected paragraphs can change around these local
@@ -1180,6 +1254,18 @@ impl Document {
         table: &crate::document::MarkdownTable,
         replacement: &str,
     ) -> Result<SourcePatch, ModelTransactionError> {
+        if table.html.as_ref().is_some_and(|h| !h.editable) {
+            return Err(unsupported(
+                "The selection includes a protected HTML table.",
+            ));
+        }
+        if table.html.is_some() {
+            return Ok(SourcePatch::primary(
+                table.source_range.clone(),
+                self.encoding()
+                    .encode_fragment(&self.table_literal_text(replacement))?,
+            ));
+        }
         let start = table.source_rows.first().map_or(table.source_range.start, |row| row.source_body.start);
         let end = table.source_rows.last().map_or(table.source_range.end, |row| row.source_body.end);
         Ok(SourcePatch::primary(
@@ -1276,6 +1362,27 @@ impl Document {
         let column = row
             .cells
             .partition_point(|value| value.range.start < cell.range.start);
+        if table.html.is_some() {
+            let (inner, editable) = table
+                .at_offset_with_editability(edit.range.start, None)
+                .ok_or(DocumentError::AmbiguousProjection)?;
+            let (_, origin) = inner
+                .cell_at(edit.range.start)
+                .ok_or(DocumentError::AmbiguousProjection)?;
+            if !editable
+                || edit.range.end > origin.range.end
+                || origin.nested.as_ref().is_some_and(|children| {
+                    children.iter().any(|child| {
+                        edit.range.start < child.range.end && child.range.start < edit.range.end
+                    })
+                })
+            {
+                return Err(unsupported(
+                    "This change crosses a protected table boundary.",
+                ));
+            }
+            return self.html_cell_text_patches(inner, origin, edit, affinity);
+        }
         if cell.range.is_empty() && !cell.missing {
             // Empty-cell provenance can share a visible boundary with hidden
             // container syntax. The table's physical cell is authoritative.
@@ -1476,6 +1583,11 @@ impl Document {
             .ok_or_else(|| unsupported("The table changed."))?;
         if row >= table.rows.len() || column >= table.columns.len() {
             return Err(unsupported("The destination cell changed."));
+        }
+        if table.html.is_some() {
+            return Err(unsupported(
+                "Pasting a grid into an HTML table is unsupported.",
+            ));
         }
         let columns = table.columns.len().max(column + width);
         if columns > table.columns.len() && columns > MAX_COLUMNS {

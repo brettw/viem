@@ -19,6 +19,11 @@ impl Document {
         }) else {
             return Ok(None);
         };
+        if table.html.is_some() {
+            // HTML cells can contain independent Markdown regions. A row or
+            // delimiter-based proof cannot establish their parse boundaries.
+            return Ok(None);
+        }
         // A physical ending belongs to the table, but the caret after it
         // belongs to the following row. Parsing inserted text as a table
         // suffix would invent a break before that retained row and miss any
@@ -318,7 +323,7 @@ impl Document {
         let Some((table, _, _)) = self.projection().table_cell_at(first.range.start) else {
             return Ok(None);
         };
-        if self.projection().blocks_for_region(&table.range).iter()
+        if table.html.is_some() || self.projection().blocks_for_region(&table.range).iter()
             .any(|block| !block.containers.is_empty()) {
             return Ok(None);
         }

@@ -55,13 +55,19 @@ pub(super) fn prepare<R: ExRegisterReader + ?Sized>(
     match &command.action {
         ExAction::Delete(arguments) | ExAction::Yank(arguments) => {
             let source = source_range(document, range)?;
-            let value = if let Some(source) = &source {
+            let cell = source.as_ref().map(|s| document.html_table_line_content(s)).transpose()?.flatten();
+            let value = if let Some(content) = &cell {
+                capture_linewise_register(document, content.clone())?
+            } else if let Some(source) = &source {
                 register_from_payload(document.physical_source_payload(source.clone())?)?
             } else {
                 capture_linewise_register(document, range.text.clone())?
             };
             if matches!(command.action, ExAction::Delete(_)) {
-                if let Some(source) = source {
+                if let Some(content) = &cell {
+                    plan.stage_text_edits(document, vec![TextEdit::new(content.clone(), "")]);
+                    plan.outcome.navigation = Some(ExNavigation::TextOffset(content.start));
+                } else if let Some(source) = source {
                     if range.start.domain != range.end.domain {
                         plan.mutation = ExMutation::Model(ModelRequest::DeleteAddressedLines {
                             document: document.id(),
@@ -100,8 +106,12 @@ pub(super) fn prepare<R: ExRegisterReader + ?Sized>(
                     let follows_table = document.projection().table_at(deletion.start)
                         .is_some_and(|table| table.range.end == deletion.start
                             && range.text.start > table.range.end);
+                    // A list marker left behind before a table can turn its
+                    // header into a continuation of the deleted item.
+                    let precedes_table = document.projection().table_at(deletion.end)
+                        .is_some_and(|table| table.range.start == deletion.end);
                     if document.projection().range_intersects_table(&deletion)
-                        || touches_list && !follows_table {
+                        || touches_list && !follows_table && !precedes_table {
                         // A table hard line names one cell, not the displayed
                         // row matched by :global. Keep the text-range policy:
                         // its synthetic boundary requires an explicit row action.
@@ -137,7 +147,7 @@ pub(super) fn prepare<R: ExRegisterReader + ?Sized>(
                     ExRegisterEffectKind::Yank
                 },
                 requested: arguments.register,
-                range: range.text.clone(),
+                range: cell.unwrap_or_else(|| range.text.clone()),
                 value,
             });
         }

@@ -80,9 +80,7 @@ impl<P: TextMeasurementProvider> Core<P> {
             let table = self
                 .document
                 .projection()
-                .tables()
-                .iter()
-                .find(|table| table.id == selected.table)
+                .table_by_id(selected.table)
                 .expect("validated table");
             selected
                 .rows()

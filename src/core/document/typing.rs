@@ -724,7 +724,8 @@ impl Document {
             .style_spans_for_region(&range)
             .into_iter()
             .find(|span| {
-                span.application == application
+                (span.application == application || self.raw_table_prose(&range)
+                    && style.is_some_and(|style| application_has_semantic_style(&span.application, style)))
                     && span.range.start <= range.start
                     && span.range.end >= range.end
             });
@@ -795,6 +796,8 @@ impl Document {
         let mut patches = Vec::new();
         let (html_open, html_close) = if style == Some(SemanticInlineStyle::Strong) {
             ("<strong>", "</strong>")
+        } else if style == Some(SemanticInlineStyle::Code) {
+            ("<code>", "</code>")
         } else if style.is_some() {
             ("<em>", "</em>")
         } else {
@@ -814,6 +817,9 @@ impl Document {
         } else {
             Vec::new()
         };
+        if enabled && self.raw_table_prose(&range) {
+            return self.prepare_source_only_patches(fallback);
+        }
         if enabled {
             let preceding = self
                 .projection()

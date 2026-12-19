@@ -188,9 +188,7 @@ impl<P: TextMeasurementProvider> Core<P> {
         let table = self
             .document
             .projection()
-            .tables()
-            .iter()
-            .find(|table| table.id == selection.table)
+            .table_by_id(selection.table)
             .expect("validated selection");
         let mut combined: Option<crate::document::SelectedNamedStyles> = None;
         for row in selection.rows() {
@@ -230,9 +228,7 @@ impl<P: TextMeasurementProvider> Core<P> {
         let table = self
             .document
             .projection()
-            .tables()
-            .iter()
-            .find(|table| table.id == selection.table)
+            .table_by_id(selection.table)
             .expect("validated selection");
         let mut on = false;
         let mut off = false;
@@ -330,9 +326,7 @@ impl<P: TextMeasurementProvider> Core<P> {
         let table = self
             .document
             .projection()
-            .tables()
-            .iter()
-            .find(|table| table.id == extent.table)
+            .table_by_id(extent.table)
             .ok_or(CoreError::StaleLogicalSelection)?;
         let (rows, columns) = (extent.rows(), extent.columns());
         let (whole_rows, whole_columns) =
@@ -355,8 +349,17 @@ impl<P: TextMeasurementProvider> Core<P> {
             active_column: extent.active_column + 1,
             ..extent
         };
+        let action = if table.html.as_ref().is_some_and(|html| html.rtl) {
+            match action {
+                TableSelectionAction::InsertColumnLeft => TableSelectionAction::InsertColumnRight,
+                TableSelectionAction::InsertColumnRight => TableSelectionAction::InsertColumnLeft,
+                other => other,
+            }
+        } else {
+            action
+        };
         let (intent, keep) = match action {
-            TableSelectionAction::InsertRowAbove if rows.start == 0 => {
+            TableSelectionAction::InsertRowAbove if rows.start == 0 && table.html.is_none() => {
                 return Err(DocumentError::UnsupportedTableEdit(
                     "A row cannot be inserted above the header.",
                 )
@@ -397,7 +400,23 @@ impl<P: TextMeasurementProvider> Core<P> {
         revision: Revision,
         intent: TableEditIntent,
     ) -> Result<CoreOutcome, CoreError> {
-        self.apply_table_edit_selecting(view, document, revision, intent, None)
+        let selection = if let TableEditIntent::Merge {
+            table,
+            rows,
+            columns,
+        } = &intent
+        {
+            Some(TableSelectionExtent {
+                table: *table,
+                anchor_row: rows.start,
+                active_row: rows.start,
+                anchor_column: columns.start,
+                active_column: columns.start,
+            })
+        } else {
+            None
+        };
+        self.apply_table_edit_selecting(view, document, revision, intent, selection)
     }
 
     /// `selection`, when present, replaces the invoking view's selection after
@@ -429,10 +448,18 @@ impl<P: TextMeasurementProvider> Core<P> {
             Some(Mode::Insert | Mode::Replace)
         );
         let enter_insert = selection.is_none() && match intent {
-            TableEditIntent::Insert { .. } | TableEditIntent::ReplaceCells { .. } => true,
+            TableEditIntent::Insert { .. } | TableEditIntent::InsertHeaderless { .. }
+            | TableEditIntent::ReplaceCells { .. } => true,
             TableEditIntent::InsertRow { .. } | TableEditIntent::InsertColumn { .. } => inserting,
             _ => false,
         };
+        // A nested grid can share its first text location with its parent.
+        // Its opening tag retains its source offset through a grid edit.
+        let html_start = selection
+            .as_ref()
+            .and_then(|extent| self.document.projection().table_by_id(extent.table))
+            .filter(|table| table.html.is_some())
+            .map(|table| table.source_range.start);
         let (preflight, caret) = self
             .document
             .prepare_table_edit(document, revision, intent)
@@ -445,9 +472,19 @@ impl<P: TextMeasurementProvider> Core<P> {
             // A structural edit can renumber the table identity; the caret cell
             // names the edited table in the published projection.
             let reselected = selection.is_some_and(|extent| {
-                let Some(table) = core.document.projection().table_at(caret) else {
+                let Some(root) = core.document.projection().table_at(caret) else {
                     return false;
                 };
+                let Some(table) =
+                    html_start.map_or(Some(root), |start| root.grid_starting_at(start))
+                else {
+                    return false;
+                };
+                if extent.rows().end > table.rows.len()
+                    || extent.columns().end > table.columns.len()
+                {
+                    return false;
+                }
                 let commands = &mut core.views.get_mut(&view).expect("prepared view").commands;
                 let mut candidate = commands.clone();
                 if candidate.mode() == Mode::VisualLine && extent.columns() == (0..table.columns.len()) {
@@ -488,9 +525,7 @@ impl<P: TextMeasurementProvider> Core<P> {
         let table = self
             .document
             .projection()
-            .tables()
-            .iter()
-            .find(|table| table.id == extent.table)
+            .table_by_id(extent.table)
             .expect("validated selection");
         let anchor = table.rows[extent.anchor_row].cells[extent.anchor_column]
             .range
@@ -527,9 +562,7 @@ impl<P: TextMeasurementProvider> Core<P> {
         let table = self
             .document
             .projection()
-            .tables()
-            .iter()
-            .find(|table| table.id == extent.table)
+            .table_by_id(extent.table)
             .expect("validated selection");
         let mut on = false;
         let mut off = false;

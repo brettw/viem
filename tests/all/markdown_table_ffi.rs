@@ -100,6 +100,95 @@ fn cells(f: &TableFfiFixture) -> Vec<ViemTableCell> {
     );
     cells
 }
+fn headers(f: &TableFfiFixture, cell: &ViemTableCell) -> Vec<ViemTableCell> {
+    let identity = info(f).identity;
+    let mut count = 0;
+    let status = unsafe {
+        viem_core_view_copy_table_headers(
+            f.handle, f.view, &identity, cell.table_id, cell.cell_id,
+            ptr::null_mut(), 0, &mut count,
+        )
+    };
+    if count == 0 {
+        assert_eq!(status, ViemStatus::Ok);
+        return Vec::new();
+    }
+    assert_eq!(status, ViemStatus::BufferTooSmall);
+    let mut result = vec![ViemTableCell::default(); count as usize];
+    assert_eq!(
+        unsafe {
+            viem_core_view_copy_table_headers(
+                f.handle, f.view, &identity, cell.table_id, cell.cell_id,
+                result.as_mut_ptr(), count, &mut count,
+            )
+        },
+        ViemStatus::Ok
+    );
+    result
+}
+
+#[test]
+fn header_scopes_respect_groups_and_do_not_infer_by_first_row_alone() {
+    let f = table_ffi_fixture(
+        br#"<table><colgroup span="2"></colgroup><colgroup></colgroup>
+<thead><tr><th scope="colgroup">A</th><th scope="col">B</th><th scope="col">C</th></tr></thead>
+<tbody><tr><th scope="rowgroup">D</th><td>1</td><td>2</td></tr>
+<tr><th scope="row">E</th><td>3</td><td>4</td></tr></tbody>
+<tbody><tr><td>5</td><td>6</td><td>7</td></tr></tbody></table>"#,
+        VIEM_FORMAT_MARKDOWN,
+    );
+    let all = cells(&f);
+    assert_eq!(all.len(), 12);
+    assert_eq!(headers(&f, &all[7]), [all[0], all[1], all[3], all[6]]);
+    assert_ne!(all[3].flags & VIEM_TABLE_ROW_HEADER, 0);
+    assert_eq!(all[0].flags & VIEM_TABLE_ROW_HEADER, 0);
+    assert_eq!(headers(&f, &all[11]), [all[2]]);
+}
+
+#[test]
+fn explicit_headers_resolve_once_in_their_grid_and_reject_stale_geometry() {
+    let f = table_ffi_fixture(
+        br#"<table><tr><th id="a" colspan="2">A</th><th id="dup">B</th><th id="dup">C</th></tr>
+<tr><th id="r" scope="row">D</th><td headers="r unknown a dup r">E</td>
+<td headers="dup missing">F</td><td headers="">G</td></tr></table>"#,
+        VIEM_FORMAT_MARKDOWN,
+    );
+    let all = cells(&f);
+    assert_eq!(all.len(), 7);
+    assert_eq!(headers(&f, &all[4]), [all[3], all[0]]);
+    assert!(headers(&f, &all[5]).is_empty());
+    assert!(headers(&f, &all[6]).is_empty());
+    let mut stale = info(&f).identity;
+    stale.layout_revision += 1;
+    let mut count = 123;
+    let mut sentinel = all[4];
+    assert_eq!(
+        unsafe {
+            viem_core_view_copy_table_headers(
+                f.handle, f.view, &stale, all[4].table_id, all[4].cell_id,
+                &mut sentinel, 1, &mut count,
+            )
+        },
+        ViemStatus::StaleRevision
+    );
+    assert_eq!(count, 0);
+    assert_eq!(sentinel, all[4]);
+}
+
+#[test]
+fn nested_headers_do_not_resolve_ids_from_their_parent_grid() {
+    let f = table_ffi_fixture(
+        br#"<table><tr><th id="outer">O</th><td><table><tr><th id="inner">I</th></tr>
+<tr><td headers="outer inner">N</td></tr></table></td></tr></table>"#,
+        VIEM_FORMAT_MARKDOWN,
+    );
+    let all = cells(&f);
+    let inner = all.iter().find(|cell| cell.row == 1).unwrap();
+    let header = all.iter().find(|cell| cell.row == 0 && cell.table_id == inner.table_id).unwrap();
+    assert_eq!(headers(&f, inner), [*header]);
+    assert_eq!(inner.flags & VIEM_TABLE_READ_ONLY, 0);
+}
+
 fn select(f: &TableFfiFixture) -> ViemTableSelection {
     let c = context(f);
     ViemTableSelection {
@@ -130,7 +219,7 @@ fn insertion_rejects_invalid_sizes_and_stale_picker_without_changes() {
         let valid = ViemInsertTable {
             expected_selection: original.selection,
             columns: 3,
-            body_rows: 4,
+            include_header: 1, body_rows: 4,
         };
         for invalid in [
             ViemInsertTable {
@@ -201,7 +290,7 @@ fn exact_context_actions_validate_fields_and_header_constraints() {
         ),
         (3, 3, 0, 0)
     );
-    assert_eq!(original.flags, VIEM_TABLE_IN_TABLE | VIEM_TABLE_HEADER);
+    assert_eq!(original.flags, VIEM_TABLE_IN_TABLE | VIEM_TABLE_HEADER | VIEM_TABLE_CAN_SPLIT_HORIZONTAL | VIEM_TABLE_CAN_SPLIT_VERTICAL);
     assert_eq!(original.alignment, VIEM_TABLE_ALIGN_LEFT);
     let mut out = ViemCoreOutcome::default();
     let valid = action(original, VIEM_TABLE_INSERT_ROW_BELOW);
@@ -216,7 +305,7 @@ fn exact_context_actions_validate_fields_and_header_constraints() {
         },
         ViemTableAction {
             expected: ViemTableContext {
-                flags: original.flags | 128,
+                flags: original.flags | 1024,
                 ..original
             },
             ..valid
@@ -514,7 +603,7 @@ fn null_misaligned_and_overlapping_requests_fail_before_mutation() {
     let request = ViemInsertTable {
         expected_selection: original.selection,
         columns: 3,
-        body_rows: 4,
+        include_header: 1, body_rows: 4,
         ..Default::default()
     };
     unsafe {
@@ -536,6 +625,7 @@ fn null_misaligned_and_overlapping_requests_fail_before_mutation() {
                 original.selection.document_id,
                 original.selection.document_revision + 1,
                 0,
+                0,
                 &mut out,
             )
         },
@@ -543,6 +633,37 @@ fn null_misaligned_and_overlapping_requests_fail_before_mutation() {
     );
     assert_eq!(out, ViemTableContext::default());
     assert_eq!(source(&f), b"text");
+}
+
+#[test]
+fn selected_html_ranges_skip_covered_slots_and_holes_but_keep_authored_empty_cells() {
+    let f = table_ffi_fixture(
+        br#"<table><tr><td colspan="2">A</td></tr>
+<tr><td>B</td></tr><tr><td>C</td><td></td></tr></table>"#,
+        VIEM_FORMAT_MARKDOWN,
+    );
+    let all = cells(&f);
+    select_cells(&f, (0, 0), (2, 1));
+    let mut selection = ViemTableSelection::default();
+    assert_eq!(
+        unsafe { viem_core_view_table_selection(f.handle, f.view, &mut selection) },
+        ViemStatus::Ok
+    );
+    let mut count = 0;
+    let mut ranges = [ViemFormattedUtf8Range::default(); 4];
+    assert_eq!(
+        unsafe {
+            viem_core_view_copy_table_selection_ranges(
+                f.handle, f.view, &selection, ranges.as_mut_ptr(), 4, &mut count,
+            )
+        },
+        ViemStatus::Ok
+    );
+    assert_eq!(count, 4);
+    assert_eq!(all.len(), 4);
+    for (cell, range) in all.iter().zip(ranges) {
+        assert_eq!((cell.text_start, cell.text_end), (range.utf8_start, range.utf8_end));
+    }
 }
 
 #[test]
@@ -728,7 +849,7 @@ fn selected_complete_rows_are_one_target_and_insertions_keep_the_selection() {
 
     select_cells(&f, (1, 0), (2, 2));
     let rows = context(&f);
-    assert_eq!(rows.flags, VIEM_TABLE_IN_TABLE | VIEM_TABLE_ROW_SELECTION);
+    assert_eq!(rows.flags, VIEM_TABLE_IN_TABLE | VIEM_TABLE_CELL_SELECTED | VIEM_TABLE_CAN_MERGE | VIEM_TABLE_ROW_SELECTION);
     assert_eq!(span(&rows), (1, 3, 0, 3));
     for stale in [
         ViemTableContext { row_end: 2, ..rows },
@@ -763,7 +884,7 @@ fn selected_row_groups_with_the_header_clear_it_or_remove_the_table() {
     let f = table_ffi_fixture(TABLE, VIEM_FORMAT_MARKDOWN);
     select_cells(&f, (1, 2), (0, 0));
     let rows = context(&f);
-    assert_eq!(rows.flags, VIEM_TABLE_IN_TABLE | VIEM_TABLE_HEADER | VIEM_TABLE_ROW_SELECTION);
+    assert_eq!(rows.flags, VIEM_TABLE_IN_TABLE | VIEM_TABLE_CELL_SELECTED | VIEM_TABLE_HEADER | VIEM_TABLE_ROW_SELECTION);
     assert_eq!(perform(&f, rows, VIEM_TABLE_INSERT_ROW_ABOVE), ViemStatus::UnsupportedOperation);
     assert_eq!(perform(&f, rows, VIEM_TABLE_INSERT_ROW_BELOW), ViemStatus::Ok);
     assert_eq!(selected_cells(&f), Some(((1, 2), (0, 0))));
@@ -774,7 +895,7 @@ fn selected_row_groups_with_the_header_clear_it_or_remove_the_table() {
     let all = context(&f);
     assert_eq!(
         all.flags,
-        VIEM_TABLE_IN_TABLE | VIEM_TABLE_HEADER | VIEM_TABLE_ROW_SELECTION | VIEM_TABLE_COLUMN_SELECTION
+        VIEM_TABLE_IN_TABLE | VIEM_TABLE_CELL_SELECTED | VIEM_TABLE_HEADER | VIEM_TABLE_ROW_SELECTION | VIEM_TABLE_COLUMN_SELECTION
     );
     assert_eq!(perform(&f, all, VIEM_TABLE_DELETE_ROW), ViemStatus::Ok);
     assert_eq!(source(&f), b"");
@@ -785,7 +906,7 @@ fn selected_complete_columns_are_one_target_and_insertions_keep_the_selection() 
     let f = table_ffi_fixture(TABLE, VIEM_FORMAT_MARKDOWN);
     select_cells(&f, (2, 1), (0, 2));
     let columns = context(&f);
-    assert_eq!(columns.flags, VIEM_TABLE_IN_TABLE | VIEM_TABLE_HEADER | VIEM_TABLE_COLUMN_SELECTION);
+    assert_eq!(columns.flags, VIEM_TABLE_IN_TABLE | VIEM_TABLE_CELL_SELECTED | VIEM_TABLE_HEADER | VIEM_TABLE_COLUMN_SELECTION);
     assert_eq!(span(&columns), (0, 3, 1, 3));
     assert_eq!(columns.alignment, VIEM_TABLE_ALIGN_MIXED);
     // Row actions on a column group keep their single-row meaning.
@@ -870,4 +991,92 @@ fn deleting_the_header_row_by_itself_clears_it() {
         source(&f),
         b"|  |  |  |\n| :-- | :-: | --: |\n| one | two | three |\n| four | five | six |"
     );
+}
+#[test]
+fn headerless_insertion_starts_in_a_data_cell_and_allows_a_row_above() {
+    let f = table_ffi_fixture(b"", VIEM_FORMAT_MARKDOWN);
+    let mut out = ViemCoreOutcome::default();
+    let request = ViemInsertTable {
+        expected_selection: context(&f).selection,
+        columns: 2,
+        body_rows: 2,
+        include_header: 0,
+    };
+    assert_eq!(
+        unsafe { viem_core_view_insert_table(f.handle, f.view, &request, &mut out) },
+        ViemStatus::Ok
+    );
+    let first = context(&f);
+    assert_eq!(
+        (first.rows, first.columns, first.row, first.column),
+        (2, 2, 0, 0)
+    );
+    assert_eq!(
+        first.flags & (VIEM_TABLE_HTML | VIEM_TABLE_HEADER),
+        VIEM_TABLE_HTML
+    );
+    assert_eq!(
+        perform(&f, first, VIEM_TABLE_INSERT_ROW_ABOVE),
+        ViemStatus::Ok
+    );
+    assert_eq!(context(&f).rows, 3);
+}
+
+#[test]
+fn merge_promotes_only_one_table_and_split_reuses_the_boundary() {
+    let f = table_ffi_fixture(TABLE, VIEM_FORMAT_MARKDOWN);
+    select_cells(&f, (1, 1), (1, 0));
+    let selected = context(&f);
+    assert_ne!(selected.flags & VIEM_TABLE_CAN_MERGE, 0);
+    assert_eq!(selected.flags & VIEM_TABLE_CAN_SPLIT_VERTICAL, 0);
+    assert_eq!(
+        perform(&f, selected, VIEM_TABLE_SPLIT_VERTICAL),
+        ViemStatus::UnsupportedOperation
+    );
+    assert_eq!(perform(&f, selected, VIEM_TABLE_MERGE), ViemStatus::Ok);
+    let merged = context(&f);
+    assert_ne!(merged.flags & VIEM_TABLE_HTML, 0);
+    assert_ne!(merged.flags & VIEM_TABLE_CAN_SPLIT_VERTICAL, 0);
+    assert_eq!(span(&merged), (1, 2, 0, 2));
+    let html = String::from_utf8(source(&f)).unwrap();
+    assert!(html.contains("colspan=\"2\""));
+    assert!(html.contains("\n\none\n\ntwo\n\n"));
+    assert_eq!(
+        perform(&f, merged, VIEM_TABLE_SPLIT_VERTICAL),
+        ViemStatus::Ok
+    );
+    assert_eq!(context(&f).columns, 3);
+    assert_eq!(context(&f).flags & VIEM_TABLE_HTML, VIEM_TABLE_HTML);
+    assert_ne!(perform(&f, selected, VIEM_TABLE_MERGE), ViemStatus::Ok);
+}
+
+#[test]
+fn covered_selection_corners_retain_their_owning_span() {
+    for (source, last) in [
+        ("<table><tr><td rowspan='2' colspan='2'>A</td><td>B</td></tr><tr><td>C</td></tr></table>", (1,1)),
+        ("<table><tr><td colspan='2'>A</td></tr><tr><td>B</td><td>C</td><td>D</td></tr></table>", (0,1)),
+    ] {
+        let f = table_ffi_fixture(source.as_bytes(), VIEM_FORMAT_MARKDOWN);
+        select_cells(&f,(0,0),(0,0));
+        assert_eq!(selected_cells(&f), Some(((0,0),last)));
+        assert_ne!(context(&f).flags & VIEM_TABLE_CAN_SPLIT_VERTICAL,0);
+        assert_eq!(context(&f).flags & VIEM_TABLE_CAN_MERGE,0);
+    }
+}
+
+#[test]
+fn rtl_column_insertion_is_on_the_requested_visual_side() {
+    let f = table_ffi_fixture(b"<table dir=rtl><tr><td>A</td><td>B</td></tr></table>", VIEM_FORMAT_MARKDOWN);
+    assert_eq!(perform(&f,context(&f),VIEM_TABLE_INSERT_COLUMN_LEFT),ViemStatus::Ok);
+    assert_eq!(source(&f),b"<table dir=rtl><tr><td>A</td><td></td><td>B</td></tr></table>");
+}
+
+#[test]
+fn merge_inside_nested_grid_reselects_the_child() {
+    let f = table_ffi_fixture(b"<table><tr><td><table><tr><td>A</td><td>B</td></tr></table></td><td>C</td></tr></table>", VIEM_FORMAT_MARKDOWN);
+    select_cells(&f,(0,0),(0,1));
+    assert_eq!(perform(&f,context(&f),VIEM_TABLE_MERGE),ViemStatus::Ok);
+    assert_ne!(context(&f).flags & VIEM_TABLE_CAN_SPLIT_VERTICAL,0);
+    assert_eq!(context(&f).flags & VIEM_TABLE_CAN_MERGE,0);
+    assert_eq!(selected_cells(&f),Some(((0,0),(0,1))));
 }

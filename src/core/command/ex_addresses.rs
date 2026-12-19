@@ -653,10 +653,41 @@ impl<'a> AddressResolver<'a> {
                     && snapshot.coverage.contains_text_offset(end.position.text_offset) {
                     start.index = layout_motion::command_row_span(snapshot, start.position, 0)?.start;
                     end.index = layout_motion::command_row_span(snapshot, end.position, 0)?.start;
-                    if start.index > end.index {
+                    // A table paints cells side by side. A continuation can
+                    // therefore appear *after* a later cell in the same grid
+                    // row, even beyond the visual index of the end address.
+                    // Include both endpoint rows, then select and order their
+                    // fragments by formatted position. Preserve the original
+                    // snapshot indexes for motions and replay.
+                    let rows = &snapshot.rows;
+                    let mut displayed = start.index..end.index + 1;
+                    if start.index != end.index {
+                        let first = &rows[start.index];
+                        let last = &rows[end.index];
+                        if first.table_cell.is_some() {
+                            displayed.start = rows.partition_point(|row| row.hard_line_index < first.hard_line_index);
+                        }
+                        if last.table_cell.is_some() {
+                            displayed.end = rows.partition_point(|row| row.hard_line_index <= last.hard_line_index);
+                        }
+                    }
+                    if displayed.is_empty() || start.content.start > end.content.start {
                         return Err(ExExecuteError::InvertedRange { start: start.index, end: end.index }.into());
                     }
-                    for index in start.index..=end.index { lines.push(self.visual(index)?); }
+                    let selected = start.content.start..=end.content.start;
+                    for index in displayed {
+                        let row = &rows[index];
+                        if row.table_cell.is_none() || selected.contains(&row.text_range.start) {
+                            lines.push(self.visual(index)?);
+                        }
+                    }
+                    for group in lines.chunk_by_mut(|a, b|
+                        rows[a.index].hard_line_index == rows[b.index].hard_line_index)
+                    {
+                        if group.len() > 1 && rows[group[0].index].table_cell.is_some() {
+                            group.sort_by_key(|line| line.text.start);
+                        }
+                    }
                     if lines.windows(2).any(|pair| pair[0].text.end > pair[1].text.start) {
                         return Err(LayoutMotionError::TextDoesNotMatchLayout.into());
                     }

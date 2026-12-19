@@ -1,6 +1,8 @@
 use super::encoding::DecodingDiagnostic;
 #[path = "markdown_html.rs"]
 mod markdown_html;
+#[path = "markdown_html_tables.rs"]
+mod markdown_html_tables;
 #[path = "provenance_runs.rs"]
 mod provenance_runs;
 use provenance_runs::{ProvenanceIndex, ProvenanceRun};
@@ -1833,11 +1835,29 @@ impl FormattedDocument {
     pub fn table_at(&self, offset: usize) -> Option<&super::MarkdownTable> {
         self.tables.get(self.tables.index_touching_point(offset)?)
     }
+    /// A caption or foster-parented block is outside the cell grid but
+    /// inside the table's source. It never supplies a cell target.
+    pub fn table_prelude_at(&self, offset: usize) -> Option<&super::MarkdownTable> {
+        let grid = self.tables.get(self.tables.partition_point_start(offset))?;
+        let back = grid.range.start.checked_sub(offset)?;
+        (back > 0 && back <= grid.html.as_ref()?.prelude_len).then_some(grid)
+    }
+    /// Lookup for a table selection with no surviving text location. For a
+    /// known offset, descend from table_at instead of walking nested grids.
+    pub(crate) fn table_by_id(&self, id: u64) -> Option<&super::MarkdownTable> {
+        fn nested(parent: &super::MarkdownTable, id: u64) -> Option<&super::MarkdownTable> {
+            parent.rows.iter().flat_map(|row| &row.cells)
+                .filter_map(|cell| cell.nested.as_ref())
+                .flat_map(|tables| tables.iter())
+                .find_map(|table| if table.id == id { Some(table) } else { nested(table, id) })
+        }
+        self.tables.iter().find(|table| table.id == id)
+            .or_else(|| self.tables.iter().find_map(|table| nested(table, id)))
+    }
     pub fn table_cell_at(&self, offset: usize) -> Option<(&super::MarkdownTable, &super::MarkdownTableRow, &super::MarkdownTableCell)> {
         let table = self.table_at(offset)?;
-        let row = table.rows.get(table.rows.index_touching_point(offset)?)?;
-        let cell = row.cells.get(row.cells.partition_point(|cell| cell.range.start <= offset).checked_sub(1)?)?;
-        (offset <= cell.range.end).then_some((table, row, cell))
+        let (row, cell) = table.cell_at(offset)?;
+        Some((table, row, cell))
     }
     /// Include source-only table syntax such as pipes and the delimiter row.
     pub fn range_intersects_table(&self, range: &Range<usize>) -> bool {
@@ -1854,7 +1874,9 @@ impl FormattedDocument {
             // This full scan needs transient records, not a borrowed cache
             // entry and lookup path for every row in the snapshot.
             for row in table.rows.get_range(&(0..table.rows.len())).expect("table row range") {
-                presentation.push(HardLine{id:row.id,range:row.range,separator_length:1});
+                if row.has_content_cells() {
+                    presentation.push(HardLine{id:row.id,range:row.range,separator_length:1});
+                }
             }
             while index<self.hard_lines.len() && self.hard_lines.get(index).unwrap().range.start<=table.range.end {index+=1;}
         }
@@ -1868,8 +1890,9 @@ impl FormattedDocument {
         let replacing_all = indices == (0..self.tables.len());
         let mut tables = if replacing_all { std::mem::take(&mut self.tables).into_vec() }
             else { self.tables.get_range(&indices).ok_or(BlockIdentityError::InvalidProjection)? };
-        let mut previous_cells=std::collections::HashMap::new();let mut previous_rows=std::collections::HashMap::new();
+        let mut previous_cells=std::collections::HashMap::new();
         let mut previous_table_rows=Vec::new();
+        let mut previous_empty_rows=std::collections::HashMap::new();
         // A structural edit can split one table into several tables whose
         // retained rows all name the same former owner. Only one successor
         // may inherit that table identity.
@@ -1886,19 +1909,59 @@ impl FormattedDocument {
                 previous_table_rows.push((table.id,rows));
             }
             for (table_id,rows) in &previous_table_rows {
-                for row in rows {previous_rows.insert(row.id,(*table_id,row));for cell in &row.cells {previous_cells.insert(cell.id,(*table_id,row));}}
+                for (index, row) in rows.iter().enumerate() {
+                    if !row.has_content_cells() {
+                        previous_empty_rows.insert((*table_id, index), row.id);
+                    }
+                    for cell in &row.cells {
+                        if row.html.is_none() || !cell.missing { previous_cells.insert(cell.id,(*table_id,row)); }
+                    }
+                }
             }
         }
         for table in &mut tables {
             if table.rows.is_frozen() { continue; }
             let mut table_previous=None;
-            for row in &mut table.rows {
-                let old_row=row.cells.iter().find_map(|cell|self.blocks.get(self.blocks.partition_point_start(cell.range.start+1).saturating_sub(1)).and_then(|block|previous_cells.get(&block.id).copied()));
+            let mut empty_rows = Vec::new();
+            for (index, row) in table.rows.iter_mut().enumerate() {
+                if !row.has_content_cells() {
+                    empty_rows.push(index);
+                    continue;
+                }
+                let old_row=row.cells.iter().filter(|cell|row.html.is_none() || !cell.missing).find_map(|cell|self.blocks.get(self.blocks.partition_point_start(cell.range.start+1).saturating_sub(1)).and_then(|block|previous_cells.get(&block.id).copied()));
                 if let Some((old_table,_))=old_row {table_previous=Some(old_table);}
                 for cell in &mut row.cells {
+                    if row.html.is_some() && cell.missing { continue; }
                     cell.id=self.blocks.get(self.blocks.partition_point_start(cell.range.start+1).saturating_sub(1)).map_or(0,|block|block.id);
+                    if cell.nested.is_some() {
+                        let previous = previous_cells.get(&cell.id)
+                            .and_then(|(_, row)| row.cells.iter().find(|old| old.id == cell.id));
+                        markdown_html_tables::assign_nested_ids(cell, previous, &mut next_id)?;
+                    }
                 }
-                row.id=old_row.map_or_else(||row.cells.first().map_or(0,|cell|cell.id),|(_,row)|row.id);
+                row.id=if let Some((_, previous))=old_row {
+                    previous.id
+                } else if let Some(cell)=row.cells.iter().find(|cell|row.html.is_none() || !cell.missing) {
+                    cell.id
+                } else {
+                    return Err(BlockIdentityError::InvalidProjection);
+                };
+            }
+            // Empty and entirely covered HTML rows have no block of their
+            // own. Resolve their owner from the surviving cell blocks first,
+            // including when the grid starts with an empty row. Hidden syntax
+            // edits before a table can shift every source range without
+            // changing any of these identities.
+            for index in empty_rows {
+                table.rows[index].id = if let Some(id) = table_previous
+                    .and_then(|owner| previous_empty_rows.remove(&(owner, index)))
+                {
+                    id
+                } else {
+                    let id = next_id;
+                    next_id = next_id.checked_add(1).ok_or(BlockIdentityError::Exhausted)?;
+                    id
+                };
             }
             table.id=table_previous.filter(|id| !table_ids.contains(id))
                 .unwrap_or_else(||table.rows.first().map_or(0,|row|row.id));
@@ -5620,10 +5683,21 @@ pub(crate) fn splice_line_local_projection(
             regional_provenance.push(ProvenanceRun::indivisible(ProvenanceSpan { formatted, source }));
         }
     }
-    // A source-reordered projection needs full reprojection when an edit can
-    // shift its two orderings differently. Ordinary text/rich paragraphs
-    // splice both persistent indexes without walking the untouched suffix.
-    if !previous.source_ordered || !regional.source_ordered {
+    if !regional.source_ordered {
+        return Err(BlockIdentityError::InvalidProjection);
+    }
+    // A distant HTML footer can be displayed after rows that follow it in
+    // source. In that case checking just the neighboring runs is insufficient.
+    // Prove that both indexes retain exactly the same prefix and suffix sets
+    // without scanning them. Leave any reordering inside the edit to a full
+    // parse so the document's orderedness flag cannot change here.
+    if !previous.source_ordered && (previous.provenance.boundaries.is_none()
+        || old_provenance.windows(2).any(|pair| pair[0].source.start > pair[1].source.start)
+        || runs.auxiliary_bounds(0..provenance_indices.start)
+            .is_some_and(|before| before.end > mapping_source.start)
+        || runs.auxiliary_bounds(provenance_indices.end..runs.len())
+            .is_some_and(|after| after.start < mapping_source.end))
+    {
         return Err(BlockIdentityError::InvalidProjection);
     }
     let formatted_delta = new_formatted_end as i128 - old_formatted.end as i128;
@@ -5776,7 +5850,7 @@ pub(crate) fn splice_line_local_projection(
         inline_references,
         provenance,
         literal_encoding: regional.literal_encoding,
-        source_ordered: true,
+        source_ordered: previous.source_ordered,
         decoding_diagnostics,
         markdown_code_presentation: None,
         style_sheet: previous.style_sheet.clone(),
@@ -5808,6 +5882,9 @@ pub(crate) fn splice_line_local_projection(
     for old in previous.tables.get_range(&table_indices).ok_or(BlockIdentityError::InvalidProjection)? {
         if !regional.tables.is_empty() && old_formatted.start <= old.range.start && old.range.end <= old_formatted.end {continue;}
         let mut table=old.clone(); table.range=map_range(&table.range,&text_spans); table.source_range=map_range(&table.source_range,&source_spans);
+        if let Some(range) = old.caption_range() {
+            table.set_caption_range(map_range(&range, &text_spans));
+        }
         // Only records touching the changed interval are copied. Coordinates
         // on the persistent suffix shift together, including physical bytes.
         let changed_text=text_spans.first().map_or(old_formatted.start,|span|span.0.start)..text_spans.last().map_or(old_formatted.end,|span|span.0.end);
@@ -5818,7 +5895,23 @@ pub(crate) fn splice_line_local_projection(
         let mut replacement=Vec::with_capacity(rows.len());
         for index in rows.clone() {let mut row=table.rows[index].clone();
             row.range=map_range(&row.range,&text_spans);row.source_range=map_range(&row.source_range,&source_spans);
-            for cell in &mut row.cells {cell.range=map_range(&cell.range,&text_spans);cell.source_range=map_range(&cell.source_range,&source_spans);}
+            for cell in &mut row.cells {
+                cell.range=map_range(&cell.range,&text_spans);
+                cell.source_range=map_range(&cell.source_range,&source_spans);
+                if let Some(html) = &mut cell.html {
+                    html.opening = map_range(&html.opening, &source_spans);
+                    html.element = map_range(&html.element, &source_spans);
+                }
+                if let Some(nested) = &mut cell.nested {
+                    for child in Arc::make_mut(nested) {
+                        let range = map_range(&child.range, &text_spans);
+                        let source = map_range(&child.source_range, &source_spans);
+                        let delta = source.start as i128 - child.source_range.start as i128;
+                        *child = child.with_transform(range, delta, None)
+                            .ok_or(BlockIdentityError::InvalidProjection)?;
+                    }
+                }
+            }
             replacement.push(row);
         }
         table.rows=table.rows.splice_transformed(rows,replacement,old_formatted.end,new_formatted_end,
@@ -5837,7 +5930,10 @@ pub(crate) fn splice_line_local_projection(
     }
     for mut table in regional.tables.iter().cloned() {
         table.range=shift_region_range(&table.range,old_formatted.start)?;
-        for row in &mut table.rows {row.range=shift_region_range(&row.range,old_formatted.start)?;for cell in &mut row.cells {cell.range=shift_region_range(&cell.range,old_formatted.start)?;}}
+        for row in &mut table.rows {
+            let range = shift_region_range(&row.range, old_formatted.start)?;
+            *row = row.with_transform(range, 0, None).ok_or(BlockIdentityError::InvalidProjection)?;
+        }
         for row in &mut table.source_rows {row.range=shift_region_range(&row.range,old_formatted.start)?;}
         tables.push(table);
     }
@@ -5860,8 +5956,7 @@ pub(crate) fn splice_line_local_projection(
         let mut lines=Vec::new();
         while let Some(line)=candidate.hard_lines.get(index).filter(|line|line.range.start<=new_end) {
             if let Some(table)=candidate.table_at(line.range.start) {
-                let row_index=table.rows.partition_point_start(line.range.start.saturating_add(1)).saturating_sub(1);
-                if let Some(row)=table.rows.get(row_index).filter(|row|line.range.start<=row.range.end) {
+                if let Some((row, _))=table.cell_at(line.range.start) {
                     lines.push(HardLine{id:row.id,range:row.range.clone(),separator_length:1});
                     index=candidate.hard_lines.partition_point_start(row.range.end.saturating_add(1));continue;
                 }
@@ -6128,12 +6223,15 @@ fn project_markdown(
         revision,
         source_content_start,
         source_content_end,
-        &list_context,
-        &quote_context,
-        &indented,
         &syntax,
-        &definitions,
-        &explicit,
+        MarkdownBlockContext {
+            list_context: &list_context,
+            quote_context: &quote_context,
+            indented: &indented,
+            definitions: &definitions,
+            explicit_breaks: &explicit,
+            in_cell: false,
+        },
     );
     if let Some(ending) = normalized
         .endings
@@ -6217,30 +6315,34 @@ fn markdown_presented_kind(mut kind: BlockKind) -> BlockKind {
     kind
 }
 
+#[derive(Clone, Copy)]
+struct MarkdownBlockContext<'a> {
+    list_context: &'a [(Range<usize>, super::markdown_blocks::ListLine)],
+    quote_context: &'a [super::markdown_quotes::QuoteLine],
+    indented: &'a [super::markdown_indented_code::CodeBlock],
+    definitions: &'a str,
+    explicit_breaks: &'a std::collections::BTreeSet<usize>,
+    in_cell: bool,
+}
+
 fn project_markdown_lines(
     normalized: &NormalizedText,
     revision: Revision,
     source_content_start: usize,
     source_content_end: usize,
-    list_context: &[(Range<usize>, super::markdown_blocks::ListLine)],
-    quote_context: &[super::markdown_quotes::QuoteLine],
-    indented: &[super::markdown_indented_code::CodeBlock],
     syntax: &super::markdown_syntax::Blocks,
-    definitions: &str,
-    explicit_breaks: &std::collections::BTreeSet<usize>,
+    block_context: MarkdownBlockContext<'_>,
 ) -> FormattedDocument {
-    let mut builder = MarkdownBuilder::new(
-        normalized,
-        revision,
-        syntax,
-    );
-    builder.reference_definitions = definitions.to_owned();
+    let MarkdownBlockContext { list_context, quote_context, indented, explicit_breaks, .. } = block_context;
+    let mut builder = MarkdownBuilder::new(normalized, revision, syntax, block_context);
     let input_lines = normalized_hard_line_ranges(normalized);
     let mut hard_breaks = Vec::new();
     let mut tables = Vec::new();
 
     let mut line_index = 0;
-    let mut container_index = 0;
+    // Cell fragments retain the original list/quote line lookup. Replaying
+    // every outer container for each cell would be quadratic.
+    let mut container_index = if block_context.in_cell { syntax.containers.len() } else { 0 };
     let mut containers: Vec<&super::markdown_syntax::Container> = Vec::new();
     let mut pending_alert: Option<PendingAlertBody> = None;
     let normalized_at = |at| normalized.normalized_at(at);
@@ -6327,7 +6429,7 @@ fn project_markdown_lines(
             line_index += 1;
             continue;
         }
-        if let Some(table) = syntax.tables.get(syntax.tables.partition_point(|table| table.range.end <= at)).filter(|table| table.range.start <= source_end && at < table.range.end) {
+        if let Some(table) = syntax.tables.get(syntax.tables.partition_point(|table| table.range.end <= at)).filter(|table| !block_context.in_cell && table.range.start <= source_end && at < table.range.end) {
             // All table rows belong to the same enclosing list item. Only
             // its first projected block can own an authored list marker.
             let table_kind = |first: bool| {
@@ -6340,40 +6442,9 @@ fn project_markdown_lines(
                 }
                 kind
             };
-            let mut projected = super::MarkdownTable { id: 0, range: output_start..output_start, source_range: table.range.clone(), columns: table.columns.clone(), rows: Default::default(), source_rows: Default::default() };
-            builder.in_table = true;
-            for source_row in &table.rows {
-                let row_start = builder.output.len();
-                let raw_end = normalized_at(source_row.body.end);
-                let style = if source_row.delimiter || projected.rows.is_empty() { "Table header" } else { "Table cell" };
-                let mut cells = Vec::new();
-                if !source_row.delimiter {
-                    for column in 0..table.columns.len() {
-                        if column > 0 { hard_breaks.push(builder.output.len()); builder.output.push('\n'); }
-                        let start = builder.output.len();
-                        let raw = source_row.cells.get(column).cloned().unwrap_or(source_row.body.end..source_row.body.end);
-                        let a = normalized_at(raw.start).min(raw_end); let b = normalized_at(raw.end).min(raw_end);
-                        let value = &normalized.text[a..b];
-                        let left = a + value.len() - value.trim_start_matches([' ', '\t']).len();
-                        let right = a + value.trim_end_matches([' ', '\t']).len();
-                        builder.parse_inline(left, right.max(left));
-                        let source = if left < right { builder.unit_at(left).unwrap().source.start..builder.unit_at(normalized.text[..right].char_indices().next_back().unwrap().0).unwrap().source.end } else { raw.start..raw.start };
-                        if start == builder.output.len() { builder.push_provenance(ProvenanceSpan { formatted:start..start, source:source.clone() }); }
-                        let range = start..builder.output.len();
-                        let mut block = Block::new(0,range.clone(),table_kind(row_start == output_start && column == 0),style.into(),None); block.quote_depth=quote_depth; builder.blocks.push(block);
-                        cells.push(super::MarkdownTableCell { id:0,range,source_range:source,missing:column>=source_row.cells.len() });
-                    }
-                }
-                let row_end = builder.output.len();
-                projected.source_rows.push(super::MarkdownTableSourceRow { range:row_start..row_end,source_range:source_row.range.clone(),source_body:source_row.body.clone(),source_cells:source_row.cells.clone(),delimiter:source_row.delimiter });
-                if !source_row.delimiter { projected.rows.push(super::MarkdownTableRow { id:0,range:row_start..row_end,source_range:source_row.range.clone(),cells }); }
-                if !source_row.delimiter {
-                    let last = source_row.range.end == table.rows.iter().rev().find(|row| !row.delimiter).unwrap().range.end;
-                    if !last { hard_breaks.push(builder.output.len()); builder.output.push('\n'); }
-                }
-            }
-            builder.in_table = false;
-            projected.range.end=builder.output.len();
+            let projected = markdown_html_tables::pipe_grid(
+                &mut builder, table, table_kind, quote_depth, &mut hard_breaks,
+            );
             while line_index < input_lines.len() && builder.unit_at(input_lines[line_index].start).is_some_and(|unit| unit.source.start < table.range.end) { line_index+=1; }
             // The table's final physical ending separates it from subsequent prose.
             if let Some(ending) = line_index.checked_sub(1).and_then(|index| normalized.endings.get(index)) { hard_breaks.push(builder.output.len()); builder.emit_unit_at(ending.normalized.start); }
@@ -6386,6 +6457,21 @@ fn project_markdown_lines(
             while input_lines.get(line_index + 1).is_some_and(|next| builder.unit_at(next.start).is_some_and(|unit| unit.source.start < html.range.end)) { line_index += 1; }
             let range = input_lines[first].start..input_lines[line_index].end;
             let contains_table = markdown_html::contains_table(&normalized.text[range.clone()]);
+            if contains_table && !block_context.in_cell {
+                if let Some(end) = markdown_html_tables::project(
+                    &mut builder, html.range.start, presented_kind(BlockKind::Paragraph),
+                    quote_depth, &mut hard_breaks, &mut tables,
+                ) {
+                    while input_lines.get(line_index + 1).is_some_and(|next|
+                        normalized.source_at(next.start) < end) { line_index += 1; }
+                    if let Some(ending) = normalized.endings.get(line_index) {
+                        hard_breaks.push(builder.output.len());
+                        builder.emit_unit_at(ending.normalized.start);
+                    }
+                    line_index += 1;
+                    continue;
+                }
+            }
             let pre_ending = !contains_table && normalized.endings.get(line_index).is_some_and(|ending|
                 ending.source.end == source_content_end && markdown_html::open_pre(&normalized.text[range.clone()]));
             let body_start = normalized_at(html.range.start).max(range.start);
@@ -6776,7 +6862,11 @@ fn project_markdown_lines(
         let mut presentation = Vec::new(); let mut index=0;
         for table in &tables {
             while index < projection.hard_lines.len() && projection.hard_lines.get(index).unwrap().range.start < table.range.start { presentation.push(projection.hard_lines.get(index).unwrap()); index+=1; }
-            for row in &table.rows { presentation.push(HardLine { id:0,range:row.range.clone(),separator_length:1 }); }
+            for row in &table.rows {
+                if row.has_content_cells() {
+                    presentation.push(HardLine { id:0,range:row.range.clone(),separator_length:1 });
+                }
+            }
             while index < projection.hard_lines.len() && projection.hard_lines.get(index).unwrap().range.start <= table.range.end { index+=1; }
         }
         while index < projection.hard_lines.len() { presentation.push(projection.hard_lines.get(index).unwrap()); index+=1; }
@@ -6857,7 +6947,7 @@ struct MarkdownBuilder<'a> {
     /// GFM recognizes no extended autolink inside a link's text.
     link_label_depth: usize,
     inline_syntax: std::collections::BTreeMap<usize, super::markdown_syntax::Inline>,
-    reference_definitions: String,
+    block_context: MarkdownBlockContext<'a>,
     source_syntax: &'a super::markdown_syntax::Blocks,
     source_text: &'a str,
     input: &'a NormalizedText,
@@ -6881,6 +6971,7 @@ impl<'a> MarkdownBuilder<'a> {
         input: &'a NormalizedText,
         revision: Revision,
         source_syntax: &'a super::markdown_syntax::Blocks,
+        block_context: MarkdownBlockContext<'a>,
     ) -> Self {
         Self {
             in_table: false,
@@ -6888,7 +6979,7 @@ impl<'a> MarkdownBuilder<'a> {
             html_raw_text: None,
             link_label_depth: 0,
             inline_syntax: Default::default(),
-            reference_definitions: String::new(),
+            block_context,
             source_syntax,
             source_text: &input.text,
             input,
@@ -6923,7 +7014,7 @@ impl<'a> MarkdownBuilder<'a> {
             self.emit_range(start, end);
             return;
         }
-        self.inline_syntax = super::markdown_syntax::inlines(self.source_text, start..end, &self.reference_definitions);
+        self.inline_syntax = super::markdown_syntax::inlines(self.source_text, start..end, self.block_context.definitions);
         let first_style = self.styles.len();
         let first_rule = self.inline_rules.len();
         self.parse_inline_depth(start, end, 0);
@@ -7562,6 +7653,22 @@ mod tests {
     }
 
     #[test]
+    fn reordered_source_bounds_include_distant_runs_after_a_lazy_suffix_shift() {
+        let n = 2 * crate::document::range_index::RANGE_INDEX_LEAF_ITEMS + 1;
+        let mut positions = (0..n).collect::<Vec<_>>();
+        positions.swap(1, n - 2);
+        let runs = IntervalRangeStore::new(positions.into_iter().enumerate().map(|(i, source)| {
+            ProvenanceRun::indivisible(ProvenanceSpan { formatted: i..i+1, source: source..source+1 })
+        }).collect());
+        let shifted = runs.splice_transformed(1..1, vec![], 1, 1, Some((1, 4)), None,
+            &mut RangeSpliceStats::default()).unwrap();
+        assert_eq!(shifted.auxiliary_bounds(0..0), None);
+        assert_eq!(shifted.auxiliary_bounds(0..n/2), Some(0..n+2));
+        assert_eq!(shifted.auxiliary_bounds(n/2..n), Some(4..n+3));
+        assert_eq!(shifted.auxiliary_bounds(2..n-2), Some(5..n+1));
+    }
+
+    #[test]
     fn empty_caret_seeds_do_not_reorder_real_source_contributors() {
         let projected = markdown("- foo\n-   \n- bar\n");
         assert!(projected.source_ordered);
@@ -7766,6 +7873,24 @@ mod tests {
             markdown.blocks()[1].style,
             markdown.style_sheet.base_paragraph
         );
+    }
+
+    #[test]
+    fn html_table_empty_and_covered_rows_keep_ids_after_earlier_syntax_shifts() {
+        let table = "<table><tr></tr><tr><td rowspan=3>A</td></tr><tr></tr><tr></tr></table>";
+        let mut previous = markdown(&format!("# Title\n\n{table}"));
+        previous.assign_initial_block_ids(1).unwrap();
+        let mut candidate = markdown_at(&format!("## Title\n\n{table}"), Revision(2));
+        candidate.install_unchanged_block_ids(&previous).unwrap();
+
+        let old = &previous.tables()[0];
+        let new = &candidate.tables()[0];
+        assert_ne!(old.source_range, new.source_range);
+        assert_eq!(new.id, old.id);
+        assert_eq!(new.rows.len(), 4);
+        for (before, after) in old.rows.iter().zip(new.rows.iter()) {
+            assert_eq!(before.id, after.id);
+        }
     }
 
     #[test]

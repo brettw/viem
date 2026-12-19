@@ -1,6 +1,7 @@
 //! Owned clipboard fragments. Source remains the authority; importing a private
 //! payload reparses and verifies it before any destination transaction commits.
 use super::*;
+use crate::document::{MarkdownTableCell, MAX_HTML_TABLE_SLOTS};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -45,6 +46,18 @@ struct Export {
     source_segments: Vec<SourceSegment>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     table_cells: Vec<Vec<Export>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    table_cell: Option<CellGeometry>,
+}
+
+/// Authored origins only. Covered slots and holes have an empty field and
+/// no origin. Source offsets and live cell identities never cross the wire.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct CellGeometry {
+    rows: usize,
+    columns: usize,
+    header: bool,
+    nested: bool,
 }
 
 fn source_semantics_required() -> bool { true }
@@ -111,6 +124,16 @@ impl ClipboardFragment {
     /// A fragment that carries no rich data; its text is inserted literally.
     pub(crate) fn plain() -> Self { Self(Arc::from("")) }
     pub(crate) fn is_plain(&self) -> bool { self.0.is_empty() }
+    pub(crate) fn has_complex_table(&self) -> bool {
+        serde_json::from_str::<Export>(self.json()).is_ok_and(|export| {
+            export.table_cells.iter().flatten().any(|cell| {
+                cell.table_cell
+                    .as_ref()
+                    .is_some_and(|g| g.rows > 1 || g.columns > 1 || g.nested)
+            })
+        })
+    }
+
     pub fn table_cells(&self)->Option<Vec<Vec<TableClipboardCell>>> {
         let export:Export=serde_json::from_str(self.json()).ok()?;
         if export.table_cells.is_empty(){return None;}
@@ -167,6 +190,7 @@ impl ClipboardFragment {
             paragraph_runs,
             source_segments: Vec::new(),
             table_cells: Vec::new(),
+            table_cell: None,
         };
         let json =
             serde_json::to_string(&export).map_err(|_| DocumentError::UnsupportedFormatting)?;
@@ -200,11 +224,26 @@ impl ClipboardFragment {
         let plain_text=&value.plain_text;
         if !value.table_cells.is_empty() {
             let columns=value.table_cells[0].len();
-            if columns==0 || value.table_cells.iter().any(|row|row.len()!=columns) {return Err(DocumentError::UnsupportedFormatting);}
+            if columns == 0 || columns.saturating_mul(value.table_cells.len()) > MAX_HTML_TABLE_SLOTS
+                || value.table_cells.iter().any(|row|row.len()!=columns) {return Err(DocumentError::UnsupportedFormatting);}
             let mut matrix=Vec::new();
-            for row in &value.table_cells {
+            let mut covered = vec![0; columns];
+            for (r, row) in value.table_cells.iter().enumerate() {
                 let mut texts=Vec::new();
-                for cell in row {
+                for (c, cell) in row.iter().enumerate() {
+                    if let Some(g) = &cell.table_cell {
+                        if g.rows == 0
+                            || g.columns == 0
+                            || g.rows > value.table_cells.len() - r
+                            || g.columns > columns - c
+                            || covered[c..c + g.columns].iter().any(|end| *end > r)
+                        {
+                            return Err(DocumentError::UnsupportedFormatting);
+                        }
+                        covered[c..c + g.columns].fill(r + g.rows);
+                    } else if covered[c] > r && !cell.plain_text.is_empty() {
+                        return Err(DocumentError::UnsupportedFormatting);
+                    }
                     if !cell.table_cells.is_empty(){return Err(DocumentError::UnsupportedFormatting);}
                     let json=serde_json::to_string(cell).map_err(|_|DocumentError::UnsupportedFormatting)?;
                     Self::from_json(&json,&cell.plain_text)?;
@@ -575,6 +614,7 @@ impl Document {
             paragraph_runs,
             source_segments: Vec::new(),
             table_cells: Vec::new(),
+            table_cell: None,
         };
         Ok(ClipboardFragment(Arc::from(
             serde_json::to_string(&export).map_err(|_| DocumentError::UnsupportedFormatting)?,
@@ -2305,20 +2345,151 @@ mod tests {
 }
 
 impl Document {
-    pub fn table_clipboard_fragment(&self,table:u64,rows:Range<usize>,columns:Range<usize>)->Result<(ClipboardFragment,String),DocumentError>{
-        if !self.format().is_markdown(){return Err(DocumentError::UnsupportedFormatting);}
-        let table=self.projection().tables().iter().find(|value|value.id==table).ok_or(DocumentError::UnsupportedTableEdit("The table changed."))?;
-        if rows.is_empty()||columns.is_empty()||rows.end>table.rows.len()||columns.end>table.columns.len(){return Err(DocumentError::UnsupportedTableEdit("The cell selection changed."));}
-        let mut cells=Vec::new();let mut texts=Vec::new();
-        for row_index in rows {let row=&table.rows[row_index];let mut fragments=Vec::new();let mut strings=Vec::new();for cell in &row.cells[columns.clone()] {
-            let fragment=self.clipboard_fragment(cell.range.clone())?;
-            let value:Export=serde_json::from_str(fragment.json()).map_err(|_|DocumentError::UnsupportedFormatting)?;
-            strings.push(value.plain_text.clone());fragments.push(value);
-        }texts.push(strings);cells.push(fragments);}
-        let plain_text=tabular_text(&texts);
-        let export=Export {schema_version:1,plain_text:plain_text.clone(),image_plain_text:None,source_plain_text:plain_text.clone(),requires_source_semantics:true,hard_breaks:plain_text.match_indices('\n').map(|(at,_)|at).collect(),register_kind:1,is_rich:true,source_text:plain_text.clone(),source_bytes:plain_text.as_bytes().to_vec(),source_format:1,encoding:1,file_format:1,inline_source_bytes:Vec::new(),embedded_source_bytes:Vec::new(),character_runs:Vec::new(),inline_character_runs:None,inline_links:Vec::new(),paragraph_runs:Vec::new(),source_segments:Vec::new(),table_cells:cells};
-        let json=serde_json::to_string(&export).map_err(|_|DocumentError::UnsupportedFormatting)?;
-        Ok((ClipboardFragment(Arc::from(json)),plain_text))
+    fn table_field_text(&self, cell: &MarkdownTableCell) -> Result<String, DocumentError> {
+        let mut text = self
+            .projection()
+            .text_tree()
+            .slice(cell.range.clone())
+            .map_err(DocumentError::FormattedTextStorage)?;
+        if let Some(children) = &cell.nested {
+            for child in children.iter().rev() {
+                let mut grid = String::new();
+                for (r, row) in child.rows.iter().enumerate() {
+                    if r != 0 {
+                        grid.push('\n');
+                    }
+                    for (c, field) in row.cells.iter().enumerate() {
+                        if c != 0 {
+                            grid.push('\t');
+                        }
+                        if !field.missing {
+                            grid.push_str(&self.table_field_text(field)?);
+                        }
+                    }
+                }
+                text.replace_range(
+                    child.range.start - cell.range.start..child.range.end - cell.range.start,
+                    &grid,
+                );
+            }
+        }
+        Ok(text)
+    }
+
+    pub fn table_clipboard_fragment(
+        &self,
+        table: u64,
+        rows: Range<usize>,
+        columns: Range<usize>,
+    ) -> Result<(ClipboardFragment, String), DocumentError> {
+        if !self.format().is_markdown() {
+            return Err(DocumentError::UnsupportedFormatting);
+        }
+        let table = self
+            .projection()
+            .table_by_id(table)
+            .ok_or(DocumentError::UnsupportedTableEdit("The table changed."))?;
+        if rows.is_empty()
+            || columns.is_empty()
+            || rows.end > table.rows.len()
+            || columns.end > table.columns.len()
+        {
+            return Err(DocumentError::UnsupportedTableEdit(
+                "The cell selection changed.",
+            ));
+        }
+        if rows.len().saturating_mul(columns.len()) > MAX_HTML_TABLE_SLOTS {
+            return Err(DocumentError::UnsupportedTableEdit(
+                "The selected table is too large to copy.",
+            ));
+        }
+        let mut cells = Vec::new();
+        let mut texts = Vec::new();
+        let mut bytes_left = 64 * 1024 * 1024usize;
+        for r in rows.clone() {
+            let mut fragments = Vec::new();
+            let mut strings = Vec::new();
+            for c in columns.clone() {
+                let cell = &table.rows[r].cells[c];
+                let nested = cell.nested.is_some();
+                let mut value = if nested {
+                    Export::tabular(self.table_field_text(cell)?, Vec::new())
+                } else {
+                    let fragment = self.clipboard_fragment(cell.range.clone())?;
+                    bytes_left = bytes_left.checked_sub(fragment.json().len()).ok_or(
+                        DocumentError::UnsupportedTableEdit(
+                            "The selected table is too large to copy.",
+                        ),
+                    )?;
+                    serde_json::from_str(fragment.json())
+                        .map_err(|_| DocumentError::UnsupportedFormatting)?
+                };
+                if let Some(h) = &cell.html {
+                    if !rows.contains(&h.row)
+                        || !columns.contains(&h.column)
+                        || h.row + h.rowspan > rows.end
+                        || h.column + h.colspan > columns.end
+                    {
+                        return Err(DocumentError::UnsupportedTableEdit(
+                            "Select the entire spanning cell.",
+                        ));
+                    }
+                }
+                if !cell.missing {
+                    let (height, width) = cell
+                        .html
+                        .as_ref()
+                        .map_or((1, 1), |h| (h.rowspan, h.colspan));
+                    value.table_cell = Some(CellGeometry {
+                        rows: height,
+                        columns: width,
+                        header: table.cell_header(r, c),
+                        nested,
+                    });
+                }
+                strings.push(value.plain_text.clone());
+                fragments.push(value);
+            }
+            texts.push(strings);
+            cells.push(fragments);
+        }
+        let plain_text = tabular_text(&texts);
+        let export = Export::tabular(plain_text.clone(), cells);
+        let json =
+            serde_json::to_string(&export).map_err(|_| DocumentError::UnsupportedFormatting)?;
+        if json.len() > 64 * 1024 * 1024 {
+            return Err(DocumentError::UnsupportedFormatting);
+        }
+        Ok((ClipboardFragment(Arc::from(json)), plain_text))
+    }
+}
+
+impl Export {
+    fn tabular(plain_text: String, cells: Vec<Vec<Self>>) -> Self {
+        Self {
+            schema_version: 1,
+            source_plain_text: plain_text.clone(),
+            image_plain_text: None,
+            requires_source_semantics: true,
+            hard_breaks: plain_text.match_indices('\n').map(|(at, _)| at).collect(),
+            register_kind: 1,
+            is_rich: true,
+            source_text: plain_text.clone(),
+            source_bytes: plain_text.as_bytes().to_vec(),
+            source_format: 1,
+            encoding: 1,
+            file_format: 1,
+            inline_source_bytes: Vec::new(),
+            embedded_source_bytes: Vec::new(),
+            character_runs: Vec::new(),
+            inline_character_runs: None,
+            inline_links: Vec::new(),
+            paragraph_runs: Vec::new(),
+            source_segments: Vec::new(),
+            table_cells: cells,
+            table_cell: None,
+            plain_text,
+        }
     }
 }
 

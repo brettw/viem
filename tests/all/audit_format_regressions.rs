@@ -263,10 +263,12 @@ fn repository_global_delete_preserves_completed_prefix_on_supported_targets() {
         + 1
         + MAX_ZERO_PROGRESS_RETRIES;
     let mut zero_progress_retries = 0;
+    let mut retry = None;
     for _ in 0..max_attempts {
         let before = core.document().source_bytes();
         let before_revision = core.document().revision();
-        for key in ":g/a/d".chars() {
+        let command = retry.take().unwrap_or_else(|| String::from(":g/a/d"));
+        for key in command.chars() {
             core.handle_with_layout(view, CoreEvent::Input(InputEvent::key(key)))
                 .unwrap();
         }
@@ -286,7 +288,7 @@ fn repository_global_delete_preserves_completed_prefix_on_supported_targets() {
             table_policy
                 || matches!(&status, CommandStatus::Complete)
                 || work_limit,
-            "{status:?}"
+            "{command} {status:?}"
         );
         let result = core.document().source_bytes();
         let reopened =
@@ -295,11 +297,23 @@ fn repository_global_delete_preserves_completed_prefix_on_supported_targets() {
         if result == before {
             let remaining = core.document().text().match_indices('a')
                 .map(|(at, _)| at).collect::<Vec<_>>();
+            let projection = core.document().projection();
+            let protected = |at: usize| projection.table_cell_at(at).is_some()
+                || projection.table_prelude_at(at).is_some_and(|grid|
+                    !grid.caption_range().is_some_and(|caption| caption.contains(&at)));
             if work_limit {
-                // The wall-clock replay budget can expire before the first
-                // target when other tests contend for CPU. Retry that pause
-                // without treating it as a completed undoable edit.
+                // A prefix of protected table rows can exhaust the entire
+                // replay budget repeatedly. Resume at the first remaining
+                // prose line with an absolute address. Once only cells match,
+                // a single target must still report the table refusal.
                 assert_eq!(core.document().revision(), before_revision);
+                let prose = remaining.iter().copied().find(|at| !protected(*at));
+                let first = core.document().physical_line_at_text(prose.unwrap_or(remaining[0])).unwrap();
+                let start = first.index + 1;
+                let end = if prose.is_some() && zero_progress_retries == 0 {
+                    core.document().physical_line_count().unwrap()
+                } else { start };
+                retry = Some(format!(":{start},{end}g/a/d"));
                 zero_progress_retries += 1;
                 assert!(
                     zero_progress_retries <= MAX_ZERO_PROGRESS_RETRIES,
@@ -312,9 +326,12 @@ fn repository_global_delete_preserves_completed_prefix_on_supported_targets() {
             // never an internal verification error or silently accepted edit.
             assert!(table_policy, "{status:?}");
             assert!(!remaining.is_empty());
-            assert!(remaining.iter().all(|at| core.document().projection().table_cell_at(*at).is_some()));
+            if let Some(at) = remaining.iter().copied().find(|at| !protected(*at)) {
+                panic!("{command} left prose {:?} after {status:?}", core.document().physical_line_at_text(at));
+            }
             return;
         }
+        zero_progress_retries = 0;
         core.handle_with_layout(view, CoreEvent::Input(InputEvent::key('u')))
             .unwrap();
         assert_eq!(core.document().source_bytes(), before);
@@ -518,19 +535,22 @@ fn global_delete_does_not_clear_a_different_table_cell_than_the_match() {
     use viem_core::command::ex_execute::ExExecuteError;
     use viem_core::command::{CommandStatus, ExCommandError};
     use viem_core::document::DocumentError;
-    let source = "| keep | a |\n| --- | --- |\n| b | c |";
-    let (mut core, view) = open(source);
-    let revision = core.document().revision();
-    for key in ":g/a/d".chars() {
-        core.handle_with_layout(view, CoreEvent::Input(InputEvent::key(key))).unwrap();
+    let wrapped = format!("| {} | a |\n| --- | --- |\n| b | c |", "keep ".repeat(60));
+    for source in ["| keep | a |\n| --- | --- |\n| b | c |", &wrapped,
+        "<table><tr><td>keep</td><td>a</td></tr></table>"] {
+        let (mut core, view) = open(source);
+        let revision = core.document().revision();
+        for key in ":g/a/d".chars() {
+            core.handle_with_layout(view, CoreEvent::Input(InputEvent::key(key))).unwrap();
+        }
+        let status = core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(Key::Enter)))
+            .unwrap().command.unwrap().status;
+        assert!(matches!(status, CommandStatus::ExError(ExCommandError::Execute(
+            ExExecuteError::Document(DocumentError::UnsupportedTableEdit(_))
+        ))), "{status:?}");
+        assert_eq!(core.document().source_bytes(), source.as_bytes());
+        assert_eq!(core.document().revision(), revision);
     }
-    let status = core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(Key::Enter)))
-        .unwrap().command.unwrap().status;
-    assert!(matches!(status, CommandStatus::ExError(ExCommandError::Execute(
-        ExExecuteError::Document(DocumentError::UnsupportedTableEdit(_))
-    ))), "{status:?}");
-    assert_eq!(core.document().source_bytes(), source.as_bytes());
-    assert_eq!(core.document().revision(), revision);
 }
 
 #[test]
@@ -607,4 +627,43 @@ fn ex_final_line_deletion_preserves_preceding_table() {
             }
         }
     }
+}
+
+#[test]
+fn deleting_the_block_between_tables_keeps_both_source_boundaries() {
+    let pipe = "| B | C |\n|---|---|\n| 1 | 2 |";
+    let html = "<table>\n<tr><td>B</td><td>C</td></tr>\n</table>";
+    for (first, block, next) in [
+        (pipe, "> alpha", pipe),
+        (pipe, "- alpha", pipe),
+        (pipe, "```\nalpha\n```", pipe),
+        (pipe, "<div>alpha</div>", pipe),
+        (html, "\nalpha", html),
+        (pipe, "- alpha", html),
+    ] {
+        let source = format!("{first}\n{block}\n\n{next}");
+        let (mut core, view) = open(&source);
+        let expected = core.document().text().replace("alpha\n", "");
+        for key in ":g/alpha/d".chars() {
+            core.handle_with_layout(view, CoreEvent::Input(InputEvent::key(key))).unwrap();
+        }
+        let out = core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(Key::Enter))).unwrap();
+        assert_eq!(core.document().source_bytes(), format!("{first}\n\n{next}").as_bytes(),
+            "{source} {:?}", out.command.unwrap().status);
+        assert_eq!(core.document().projection().tables().len(), 2);
+        verify(&mut core, view, &source, &expected);
+    }
+}
+
+#[test]
+fn deleting_the_caption_keeps_the_html_grid_and_its_tags() {
+    let source = "<table>\n<caption>alpha</caption>\n<tr><td>one</td></tr>\n</table>";
+    let (mut core, view) = open(source);
+    for key in ":g/alpha/d".chars() {
+        core.handle_with_layout(view, CoreEvent::Input(InputEvent::key(key))).unwrap();
+    }
+    let out = core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(Key::Enter))).unwrap();
+    assert_eq!(core.document().source_bytes(), source.replace("alpha", "").as_bytes(),
+        "{:?}", out.command.unwrap().status);
+    verify(&mut core, view, source, "one");
 }

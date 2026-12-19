@@ -1544,14 +1544,29 @@ final class EVCoreViewSession {
     }
 
     func tableCells(identity: ViemLayoutSnapshotIdentity) throws -> [ViemTableCell] {
-        var identity = identity, required: UInt64 = 0
-        let status = viem_core_view_copy_table_cells(document.core, viewID, &identity, nil, 0, &required)
+        var identity = identity
+        return try copyTableCells { output, capacity, required in
+            viem_core_view_copy_table_cells(document.core, viewID, &identity, output, capacity, required)
+        }
+    }
+
+    func tableHeaders(for cell: ViemTableCell, identity: ViemLayoutSnapshotIdentity) throws -> [ViemTableCell] {
+        var identity = identity
+        return try copyTableCells { output, capacity, required in
+            viem_core_view_copy_table_headers(document.core, viewID, &identity, cell.table_id, cell.cell_id, output, capacity, required)
+        }
+    }
+
+    private func copyTableCells(_ copy: (UnsafeMutablePointer<ViemTableCell>?, UInt64, UnsafeMutablePointer<UInt64>) -> UInt32) throws -> [ViemTableCell] {
+        var required: UInt64 = 0
+        let status = copy(nil, 0, &required)
         if status != UInt32(VIEM_STATUS_BUFFER_TOO_SMALL) { try checked(status, operation: "Read table geometry") }
+        guard required > 0 else { return [] }
         guard required <= UInt64(Int.max) else { throw EVCoreFrontendError.core(operation: "Read table geometry", status: Status.lengthOverflow) }
         var cells = [ViemTableCell](repeating: ViemTableCell(), count: Int(required))
         let capacity = required
         try checked(cells.withUnsafeMutableBufferPointer {
-            viem_core_view_copy_table_cells(document.core, viewID, &identity, $0.baseAddress, capacity, &required)
+            copy($0.baseAddress, capacity, &required)
         }, operation: "Copy table geometry")
         return cells
     }
@@ -1605,17 +1620,18 @@ final class EVCoreViewSession {
         return context
     }
 
-    func tableContext(at offset: UInt64, documentID: UInt64, revision: UInt64) throws -> ViemTableContext {
+    func tableContext(at offset: UInt64, documentID: UInt64, revision: UInt64, tableID: UInt64 = 0) throws -> ViemTableContext {
         var context = ViemTableContext()
-        try checked(viem_core_view_table_context_at(document.core, viewID, documentID, revision, offset, &context), operation: "Read table cell")
+        try checked(viem_core_view_table_context_at(document.core, viewID, documentID, revision, offset, tableID, &context), operation: "Read table cell")
         return context
     }
 
     @discardableResult
-    func insertTable(columns: Int, bodyRows: Int, expected selection: ViemLogicalSelectionIdentity) throws -> ViemCoreOutcome {
+    func insertTable(columns: Int, bodyRows: Int, includeHeader: Bool, expected selection: ViemLogicalSelectionIdentity) throws -> ViemCoreOutcome {
         var request = ViemInsertTable()
         request.expected_selection = selection
         request.columns = UInt32(columns); request.body_rows = UInt32(bodyRows)
+        request.include_header = includeHeader ? 1 : 0
         return try performCoreOperation("Insert table") { outcome in
             viem_core_view_insert_table(document.core, viewID, &request, outcome)
         }

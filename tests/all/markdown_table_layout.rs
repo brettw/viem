@@ -236,6 +236,7 @@ fn rich_cells_share_columns_and_rows_without_wrapping() {
     let document = document(source, Format::Markdown);
     let mut engine = LayoutEngine::new(MockTextMeasurementProvider::new());
     let mut view = ViewLayout::new(80., 500.);
+    view.set_wrap(false);
     engine.relayout(&document, &mut view).unwrap();
     let snapshot = view.snapshot().unwrap();
     assert_eq!(snapshot.table_cells().len(), 6);
@@ -258,6 +259,49 @@ fn rich_cells_share_columns_and_rows_without_wrapping() {
     }
     assert_eq!(document.source_bytes(), source.as_bytes());
 }
+
+#[test]
+fn cells_wrap_independently_and_keep_their_shared_edges_across_resizes() {
+    let source = "| H | each word here must be wrapped |\n| - | - |\n| A | some short words<br>next |";
+    let document = document(source, Format::Markdown);
+    let mut engine = LayoutEngine::new(MockTextMeasurementProvider::new());
+    for (width, wrapped) in [(164., true), (1000., false), (164., true)] {
+        let mut view = ViewLayout::new(width, 500.);
+        engine.relayout(&document, &mut view).unwrap();
+        let snapshot = view.snapshot().unwrap();
+        let cells = snapshot.table_cells();
+        assert_eq!(cells.len(), 4);
+        assert_eq!(cells[1].rect.x, cells[3].rect.x);
+        assert_eq!(cells[1].rect.width, cells[3].rect.width);
+        for (index, cell) in cells.iter().enumerate() {
+            let lines: Vec<_> = snapshot.rows.iter()
+                .filter(|line| line.table_cell.as_ref().is_some_and(|c| c.cell_id == cell.cell_id))
+                .collect();
+            let forced = if index == 3 { 2 } else { 1 };
+            assert_eq!(lines.len() > forced, wrapped && index % 2 == 1);
+            assert_eq!(lines.iter().filter(|l| l.wrapped_from_previous).count(), lines.len() - forced);
+            assert_eq!(lines.iter().filter(|l| l.wraps_to_next).count(), lines.len() - forced);
+            for line in lines {
+                assert!(line.width <= line.paragraph_content_width + 0.01);
+            }
+        }
+    }
+    assert_eq!(document.source_bytes(), source.as_bytes());
+}
+
+#[test]
+fn an_unbreakable_value_overflows_without_preventing_other_columns_from_wrapping() {
+    let source = "| word\u{a0}word\u{a0}word | a b c d e f |\n| --- | --- |";
+    let document = document(source, Format::Markdown);
+    let mut engine = LayoutEngine::new(MockTextMeasurementProvider::new());
+    let mut view = ViewLayout::new(80., 500.);
+    engine.relayout(&document, &mut view).unwrap();
+    let snapshot = view.snapshot().unwrap();
+    assert!(snapshot.content_width > view.width());
+    assert_eq!(snapshot.rows.iter().filter(|line| line.table_cell.as_ref().is_some_and(|c| c.column == 0)).count(), 1);
+    assert!(snapshot.rows.iter().any(|line| line.wraps_to_next && line.table_cell.as_ref().is_some_and(|c| c.column == 1)));
+}
+
 use viem_core::layout::{
     compute_layout_job, inspect_layout_provider, prepare_layout_job, HardLineLayoutRegion,
     LayoutCancellationToken, LayoutExecutionContext, LayoutJobId, LayoutJobPriority,
@@ -599,6 +643,7 @@ fn giant_cells_discover_width_in_bounded_worker_slices_and_keep_native_glyphs_bo
             let document = document(&source, format);
             let mut core = viem_core::Core::new(document);
             let view = core.add_view(MockTextMeasurementProvider::new(), 600., 200.);
+            core.handle(view, viem_core::CoreEvent::SetWrap(false)).unwrap();
             let first = core.layout(view).unwrap().snapshot().unwrap();
             assert!(first.has_provisional_table_widths());
             assert!(
@@ -1036,3 +1081,250 @@ fn evicted_row_heights_are_rediscovered_without_revisiting_other_table_rows() {
     assert!(restored.work_statistics().table_measured_cells() <= DISCOVERY_TEST_LIMIT);
 }
 const DISCOVERY_TEST_LIMIT: usize = 160;
+
+#[test]
+fn a_wide_html_row_refines_hidden_cells_with_a_bounded_foreground_cost() {
+    use viem_core::layout::ViewportLayoutRegion;
+
+    // The tallest cell is outside the viewport and beyond two cold batches.
+    let source = format!(
+        "<table><tr>{}<td>first<br>second<br>third</td>{}</tr></table>",
+        "<td>x</td>".repeat(170),
+        "<td>x</td>".repeat(30)
+    );
+    let document = document(&source, Format::Markdown);
+    let mut engine = LayoutEngine::new(MockTextMeasurementProvider::new());
+    let mut view = ViewLayout::new(120., 150.);
+    let mut heights = Vec::new();
+    for id in 1..=6 {
+        let request = prepare_layout_job(
+            &document,
+            &mut view,
+            inspect_layout_provider(&engine),
+            LayoutJobId(id),
+            LayoutJobPriority::ChangedVisibleRows,
+            LayoutJobRegion::Viewport(ViewportLayoutRegion::new(0..1, 0., 150.).unwrap()),
+            LayoutCancellationToken::new(),
+        )
+        .unwrap();
+        let job = compute_layout_job(&mut engine, &request, LayoutExecutionContext::WorkerPool).unwrap();
+        let snapshot = job.regional_snapshot();
+        let work = snapshot.work_statistics().table_measured_cells();
+        assert!(work <= DISCOVERY_TEST_LIMIT, "pass {id} measured {work} cells");
+        let rows = snapshot.lines()[0].rows();
+        assert!(rows.len() < 16);
+        assert!(rows.iter().all(|row| row.table_cell.as_ref().unwrap().column != 170));
+        heights.push(rows[0].table_cell.as_ref().unwrap().rect.height);
+        if id == 6 {
+            assert!(work < 16, "settled pass still measured {work} cells");
+        }
+    }
+    assert!(heights[5] > heights[0] + 20.);
+    assert_eq!(heights[4], heights[5]);
+}
+
+#[test]
+fn html_spans_cover_neighbors_once_and_vertical_motion_keeps_the_desired_column() {
+    let source = "<table>\n<tr><td>A</td><td>B</td></tr>\n<tr><td colspan='2'>Merged</td></tr>\n<tr><td>C</td><td>D</td></tr>\n</table>";
+    let document = document(source, Format::Markdown);
+    let mut view = ViewLayout::new(500., 500.);
+    let mut engine = LayoutEngine::new(MockTextMeasurementProvider::new());
+    engine.relayout(&document, &mut view).unwrap();
+    let snapshot = view.snapshot().unwrap();
+    let cells = snapshot.table_cells();
+    assert_eq!(cells.len(), 5);
+    assert_eq!(cells[2].column_span, 2);
+    assert!((cells[2].rect.width - cells[0].rect.width - cells[1].rect.width).abs() < 0.02);
+    let line = |cell: usize| {
+        snapshot
+            .rows
+            .iter()
+            .position(|line| {
+                line.table_cell
+                    .as_ref()
+                    .is_some_and(|c| c.cell_id == cells[cell].cell_id)
+            })
+            .unwrap()
+    };
+    let x = cells[1].rect.x + cells[1].rect.width / 2.;
+    assert_eq!(
+        snapshot.adjacent_visual_row(line(1), true, x),
+        Some(line(2))
+    );
+    assert_eq!(
+        snapshot.adjacent_visual_row(line(2), true, x),
+        Some(line(4))
+    );
+    assert_eq!(
+        snapshot.adjacent_visual_row(line(2), false, x),
+        Some(line(1))
+    );
+    let hit = snapshot
+        .hit_test(LayoutPoint {
+            x,
+            y: cells[2].rect.y + 1.,
+        })
+        .unwrap();
+    assert!((cells[2].text_range.start..=cells[2].text_range.end).contains(&hit.text_offset));
+}
+
+#[test]
+fn html_height_hints_and_rowspans_cover_each_group_in_rtl() {
+    let source = "<table dir='rtl'><tbody><tr><td rowspan='0'>A</td><td height='80'>B</td></tr><tr><td>C</td></tr></tbody><tbody><tr><td>D</td><td>E</td></tr></tbody></table>";
+    let document = document(source, Format::Markdown);
+    let mut view = ViewLayout::new(500., 500.);
+    let mut engine = LayoutEngine::new(MockTextMeasurementProvider::new());
+    engine.relayout(&document, &mut view).unwrap();
+    let snapshot = view.snapshot().unwrap();
+    let cells = snapshot.table_cells();
+    assert_eq!(cells.len(), 5);
+    assert_eq!(cells[0].row_span, 2);
+    assert!(cells[0].rect.x > cells[1].rect.x);
+    assert!(cells[1].rect.height >= 80.);
+    assert_eq!(cells[2].rect.x, cells[1].rect.x);
+    assert_eq!(cells[0].rect.x, cells[3].rect.x);
+    assert!((cells[0].rect.height - cells[1].rect.height - cells[2].rect.height).abs() < 0.02);
+    let first = snapshot
+        .rows
+        .iter()
+        .position(|line| {
+            line.table_cell
+                .as_ref()
+                .is_some_and(|c| c.cell_id == cells[0].cell_id)
+        })
+        .unwrap();
+    let next = snapshot
+        .adjacent_visual_row(first, true, cells[0].rect.x + 1.)
+        .unwrap();
+    assert_eq!(
+        snapshot.rows[next].table_cell.as_ref().unwrap().cell_id,
+        cells[3].cell_id
+    );
+}
+
+#[test]
+fn progressive_soft_wrapping_measures_all_lines_but_shapes_only_the_requested_band() {
+    let source = format!("| H | V |\n| - | - |\n| {}last | x |", "word ".repeat(3000));
+    let mut core = viem_core::Core::new(document(&source, Format::Markdown));
+    let view = core.add_view(MockTextMeasurementProvider::new(), 300., 200.);
+    let mut passes = 0;
+    while let Some(request) = core.prepare_view_table_refinement(view).unwrap() {
+        passes += 1;
+        assert!(passes < 16);
+        let candidate = compute_layout_job(
+            &mut LayoutEngine::new(MockTextMeasurementProvider::new()),
+            &request,
+            LayoutExecutionContext::WorkerPool,
+        )
+        .unwrap();
+        core.install_view_table_refinement(view, candidate).unwrap();
+    }
+    let snapshot = core.layout(view).unwrap().snapshot().unwrap();
+    let cell = snapshot
+        .table_cells()
+        .iter()
+        .find(|cell| cell.row == 1 && cell.column == 0)
+        .unwrap();
+    assert!(cell.rect.width < 300., "{}", cell.rect.width);
+    assert!(cell.rect.height > 2000., "{}", cell.rect.height);
+    assert!(snapshot.rows.iter().any(|line| line.wraps_to_next));
+    assert!(
+        snapshot
+            .rows
+            .iter()
+            .map(|line| line.clusters.len())
+            .sum::<usize>()
+            < 9000
+    );
+    let top = cell.rect.y + cell.rect.height * 0.6;
+    let end = cell.text_range.end;
+    core.handle(
+        view,
+        viem_core::CoreEvent::SetViewportOrigin {
+            left: 0.,
+            top: Some(top),
+        },
+    )
+    .unwrap();
+    let snapshot = core.layout(view).unwrap().snapshot().unwrap();
+    assert!(snapshot.rows.iter().any(|line| line.text_range.start > 4096
+        && line.y <= top + 200.
+        && line.y + line.height() >= top));
+    core.handle(
+        view,
+        viem_core::CoreEvent::PlaceCursor {
+            document_revision: core.document().revision(),
+            text_offset: end,
+            affinity: viem_core::document::BoundaryAffinity::Upstream,
+            extend_selection: false,
+        },
+    )
+    .unwrap();
+    let snapshot = core.layout(view).unwrap().snapshot().unwrap();
+    let geometry = snapshot
+        .logical_endpoint_geometry(end, viem_core::document::BoundaryAffinity::Upstream)
+        .unwrap();
+    let cell = snapshot
+        .table_cells()
+        .iter()
+        .find(|cell| cell.row == 1 && cell.column == 0)
+        .unwrap();
+    assert!(geometry.rect.y > cell.rect.y + cell.rect.height - 40.);
+}
+
+#[test]
+fn nested_tables_keep_intrinsic_width_and_inner_hit_targets() {
+    let source = "<table><tr><td>A</td><td><table><tr><td>some long unwrapped text inside a nested cell</td></tr><tr><td>B</td></tr></table></td></tr></table>";
+    let document = document(source, Format::Markdown);
+    let mut view = ViewLayout::new(180., 500.);
+    let mut engine = LayoutEngine::new(MockTextMeasurementProvider::new());
+    engine.relayout(&document, &mut view).unwrap();
+    let snapshot = view.snapshot().unwrap();
+    let cells = snapshot.table_cells();
+    assert_eq!(cells.len(), 4);
+    let outer = &document.projection().tables()[0];
+    let parent = cells
+        .iter()
+        .find(|cell| cell.table_id == outer.id && cell.column == 1)
+        .unwrap();
+    let child = cells
+        .iter()
+        .find(|cell| cell.table_id != outer.id && cell.row == 0)
+        .unwrap();
+    assert!(child.rect.width > 180.);
+    assert!(parent.rect.width > child.rect.width);
+    assert!(child.rect.x > parent.rect.x && child.rect.y >= parent.rect.y);
+    let hit = snapshot
+        .hit_test(LayoutPoint {
+            x: child.rect.x + 1.,
+            y: child.rect.y + 1.,
+        })
+        .unwrap();
+    assert!((child.text_range.start..=child.text_range.end).contains(&hit.text_offset));
+}
+
+#[test]
+fn physical_html_row_deletion_keeps_tags_and_rejects_cross_cell_lines() {
+    use viem_core::{command::LineMode, Core, CoreEvent};
+    for ex in [false, true] {
+        for other in ["", "<td>other</td>"] {
+            let source = format!("<table>\n<tr><td>one</td>{other}</tr>\n<tr><td>two</td></tr>\n</table>");
+            let mut core = Core::new(document(&source, Format::Markdown));
+            let view = core.add_view(MockTextMeasurementProvider::new(), 200., 300.);
+            core.handle(view, CoreEvent::SetLineMode(LineMode::PhysicalSource)).unwrap();
+            audit_place(&mut core, view, 1);
+            let (keys, last) = if ex { (":2d", Key::Enter) } else { ("d", Key::Char('d')) };
+            for key in keys.chars() { audit_key(&mut core, view, Key::Char(key)); }
+            let result = core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(last)));
+            if other.is_empty() {
+                assert_eq!(core.document().source_bytes(), source.replace("one", "").as_bytes(),
+                    "{keys} {:?}", result.map(|out| out.command.map(|c| c.status)));
+                audit_key(&mut core, view, Key::Char('u'));
+            } else {
+                assert!(result.is_err() || !matches!(result.unwrap().command.unwrap().status,
+                    CommandStatus::Complete));
+            }
+            assert_eq!(core.document().source_bytes(), source.as_bytes());
+        }
+    }
+}

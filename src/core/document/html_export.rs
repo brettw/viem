@@ -399,7 +399,13 @@ fn render_projection(
     } else {
         let numbers = super::markdown_serialization::containers::numbering(document.blocks());
         let mut previous: &[ContainerLayoutStyle] = &[];
+        // A caption is projected as a paragraph before the grid. Write it
+        // once in its semantic position, even if a footer moved in Preview.
+        let captions: BTreeSet<_> = document.tables().iter()
+            .filter_map(|table| table.caption_range().map(|r| r.start))
+            .collect();
         for (block, paragraph) in document.blocks().iter().zip(&styles.paragraphs) {
+            if captions.contains(&block.range.start) { continue; }
             let table = document.table_at(block.range.start);
             if table.is_some_and(|table|block.range.start != table.range.start) {continue;}
             let path = paragraph.containers.as_ref();
@@ -467,24 +473,9 @@ fn render_projection(
                 }
             }
             if let Some(table) = table {
-                output.push_str("<table style=\"border-collapse:collapse;white-space:pre\"><thead>\n");
-                for (row_index,row) in table.rows.iter().enumerate() {
-                    if row_index==1 {output.push_str("</thead><tbody>\n");}
-                    output.push_str("<tr>");
-                    for (column,cell) in row.cells.iter().enumerate() {
-                        let tag=if row_index==0 {"th"}else{"td"};
-                        let alignment=match table.columns[column] {super::TableAlignment::Unspecified|super::TableAlignment::Left=>"left",super::TableAlignment::Center=>"center",super::TableAlignment::Right=>"right"};
-                        let paragraph_index=styles.paragraphs.partition_point(|paragraph|paragraph.text_range.start<cell.range.start);
-                        let mut css=styles.paragraphs.get(paragraph_index).filter(|paragraph|paragraph.text_range.start==cell.range.start).map(paragraph_css).unwrap_or_default();
-                        css.push_str(&format!(";text-align:{alignment};vertical-align:top;white-space:pre"));
-                        output.push_str(&format!("<{tag}{}{}>",attribute(&css),if row_index==0 {" scope=\"col\""}else{""}));
-                        write_runs(&mut output,document,&styles,cell.range.clone(),links,&mut classes);
-                        output.push_str(&format!("</{tag}>"));
-                    }
-                    output.push_str("</tr>\n");
-                }
-                output.push_str(if table.rows.len()>1 {"</tbody></table>\n"}else{"</thead></table>\n"});
-                previous=path;continue;
+                write_table(&mut output, document, &styles, table, links, &mut classes);
+                previous = path;
+                continue;
             }
             let heading = match block.kind {
                 BlockKind::Heading(level) => Some(level),
@@ -549,6 +540,270 @@ fn render_projection(
     }
     output.push_str("</main></body></html>\n");
     Ok(output.replacen("</style>", &(classes.stylesheet() + "</style>"), 1))
+}
+
+fn write_table(
+    output: &mut String,
+    document: &FormattedDocument,
+    styles: &DocumentLayoutStyles,
+    table: &super::MarkdownTable,
+    links: &[ExportLink],
+    classes: &mut CssClasses,
+) {
+    use super::{TableAlignment, TableVerticalAlignment, TableWidth};
+    let html = table.html.as_ref();
+    let direction = if html.is_some_and(|t| t.rtl) {
+        " dir=\"rtl\""
+    } else {
+        ""
+    };
+    let placement = if html.is_some_and(|t| t.centered) {
+        ";margin-inline:auto"
+    } else {
+        ""
+    };
+    output.push_str(&format!(
+        "<table{direction} style=\"border-collapse:collapse{placement}\">"
+    ));
+    if let Some(range) = table.caption_range() {
+        output.push_str("<caption>");
+        write_cell_content(output, document, styles, range, links, classes);
+        output.push_str("</caption>\n");
+    }
+    if let Some(html) = html {
+        for columns in &html.column_groups {
+            if columns.start >= table.columns.len() {
+                break;
+            }
+            let count = columns.end.min(table.columns.len()) - columns.start;
+            output.push_str(&format!("<colgroup span=\"{count}\"></colgroup>"));
+        }
+    }
+    let mut group: Option<(usize, &str)> = None;
+    for (index, row) in table.rows.iter().enumerate() {
+        let current = if let Some(r) = &row.html {
+            (
+                r.group,
+                if r.head {
+                    "thead"
+                } else if r.foot {
+                    "tfoot"
+                } else {
+                    "tbody"
+                },
+            )
+        } else if index == 0 {
+            (0, "thead")
+        } else {
+            (1, "tbody")
+        };
+        if group != Some(current) {
+            if let Some((_, tag)) = group {
+                output.push_str(&format!("</{tag}>"));
+            }
+            output.push_str(&format!("<{}>\n", current.1));
+            group = Some(current);
+        }
+        if let Some(height) = row.html.as_ref().and_then(|r| r.height) {
+            output.push_str(&format!("<tr style=\"height:{height}px\">"));
+        } else {
+            output.push_str("<tr>");
+        }
+        for (column, cell) in row.cells.iter().enumerate() {
+            if html.is_some() && cell.missing {
+                continue;
+            }
+            let meta = cell.html.as_deref();
+            let tag = if table.cell_header(index, column) {
+                "th"
+            } else {
+                "td"
+            };
+            let alignment = match table.cell_alignment(index, column) {
+                TableAlignment::Unspecified => "start",
+                TableAlignment::Left => "left",
+                TableAlignment::Center => "center",
+                TableAlignment::Right => "right",
+            };
+            let vertical = match meta.map(|c| c.vertical).unwrap_or_default() {
+                TableVerticalAlignment::Top => "top",
+                TableVerticalAlignment::Middle => "middle",
+                TableVerticalAlignment::Bottom => "bottom",
+                TableVerticalAlignment::Baseline => "baseline",
+            };
+            let paragraph_index = styles
+                .paragraphs
+                .partition_point(|p| p.text_range.start < cell.range.start);
+            let mut css = styles
+                .paragraphs
+                .get(paragraph_index)
+                .filter(|p| p.text_range.start == cell.range.start)
+                .map(paragraph_css)
+                .unwrap_or_default();
+            let whitespace = if meta.is_some_and(|c| c.nowrap) {
+                "pre"
+            } else {
+                "pre-wrap"
+            };
+            css.push_str(&format!(
+                ";text-align:{alignment};vertical-align:{vertical};white-space:{whitespace}"
+            ));
+            if let Some(width) = meta.and_then(|cell| cell.width) {
+                match width {
+                    TableWidth::Pixels(value) => css.push_str(&format!(";width:{value}px")),
+                    TableWidth::Percent(value) => css.push_str(&format!(";width:{value}%")),
+                }
+            }
+            if let Some(height) = meta.and_then(|cell| cell.height) {
+                css.push_str(&format!(";height:{height}px"));
+            }
+            output.push_str(&format!("<{tag}{}", attribute(&css)));
+            if let Some(meta) = meta {
+                if let Some(direction) = meta.direction {
+                    let direction = match direction {
+                        WritingDirection::Natural => "auto",
+                        WritingDirection::LeftToRight => "ltr",
+                        WritingDirection::RightToLeft => "rtl",
+                    };
+                    output.push_str(&format!(" dir=\"{direction}\""));
+                }
+                if meta.rowspan > 1 {
+                    output.push_str(&format!(" rowspan=\"{}\"", meta.rowspan));
+                }
+                if meta.colspan > 1 {
+                    output.push_str(&format!(" colspan=\"{}\"", meta.colspan));
+                }
+                for (name, value) in [
+                    ("scope", &meta.scope),
+                    ("id", &meta.id),
+                    ("headers", &meta.headers),
+                ] {
+                    if let Some(value) = value {
+                        output.push_str(&format!(" {name}=\"{}\"", escape(value)));
+                    }
+                }
+            } else if index == 0 {
+                output.push_str(" scope=\"col\"");
+            }
+            output.push('>');
+            let mut start = cell.range.start;
+            for nested in cell.nested.iter().flat_map(|tables| tables.iter()) {
+                let child_start = nested
+                    .caption_range()
+                    .map_or(nested.range.start, |caption| caption.start);
+                let text = document.text().as_bytes();
+                let end = if child_start > start && text[child_start - 1] == b'\n' {
+                    child_start - 1
+                } else {
+                    child_start
+                };
+                write_cell_blocks(output, document, styles, cell, start..end, links, classes);
+                write_table(output, document, styles, nested, links, classes);
+                start = nested.range.end;
+                if start < cell.range.end && text[start] == b'\n' {
+                    start += 1;
+                }
+            }
+            write_cell_blocks(
+                output,
+                document,
+                styles,
+                cell,
+                start..cell.range.end,
+                links,
+                classes,
+            );
+            output.push_str(&format!("</{tag}>"));
+        }
+        output.push_str("</tr>\n");
+    }
+    if let Some((_, tag)) = group {
+        output.push_str(&format!("</{tag}>"));
+    }
+    output.push_str("</table>\n");
+}
+
+fn write_cell_blocks(
+    output: &mut String,
+    document: &FormattedDocument,
+    styles: &DocumentLayoutStyles,
+    cell: &super::MarkdownTableCell,
+    range: Range<usize>,
+    links: &[ExportLink],
+    classes: &mut CssClasses,
+) {
+    use super::HtmlTableBlockKind as Kind;
+    if range.is_empty() {
+        return;
+    }
+    let blocks = cell.html.as_ref().map_or(&[][..], |html| &html.blocks[..]);
+    let start = range.start - cell.range.start;
+    let end = range.end - cell.range.start;
+    let first = blocks.partition_point(|b| b.range.end < start);
+    let last = blocks.partition_point(|b| b.range.start <= end);
+    let blocks = &blocks[first..last];
+    // A plain cell also covers explicit inline breaks, which remain <br>.
+    if blocks.is_empty() || blocks.iter().all(|b| b.kind == Kind::Paragraph) {
+        write_cell_content(output, document, styles, range, links, classes);
+        return;
+    }
+    let mut list = None;
+    for block in blocks {
+        let next = match block.kind {
+            Kind::Item { ordered: true } => Some("ol"),
+            Kind::Item { ordered: false } => Some("ul"),
+            _ => None,
+        };
+        if list != next {
+            if let Some(tag) = list {
+                output.push_str(&format!("</{tag}>"));
+            }
+            if let Some(tag) = next {
+                output.push_str(&format!("<{tag}>"));
+            }
+            list = next;
+        }
+        let tag = match block.kind {
+            Kind::Heading(level) => format!("h{level}"),
+            Kind::Code => "pre".to_owned(),
+            Kind::Quote => "blockquote".to_owned(),
+            Kind::Item { .. } => "li".to_owned(),
+            Kind::Paragraph => "p".to_owned(),
+        };
+        let part = cell.range.start + block.range.start..cell.range.start + block.range.end;
+        output.push_str(&format!("<{tag}>"));
+        if block.kind == Kind::Code {
+            output.push_str("<code>");
+            write_runs(output, document, styles, part, links, classes);
+            output.push_str("</code>");
+        } else {
+            write_cell_content(output, document, styles, part, links, classes);
+        }
+        output.push_str(&format!("</{tag}>"));
+    }
+    if let Some(tag) = list {
+        output.push_str(&format!("</{tag}>"));
+    }
+}
+
+fn write_cell_content(
+    output: &mut String,
+    document: &FormattedDocument,
+    styles: &DocumentLayoutStyles,
+    range: Range<usize>,
+    links: &[ExportLink],
+    classes: &mut CssClasses,
+) {
+    if range.is_empty() {
+        return;
+    }
+    let mut start = range.start;
+    for at in document.hard_breaks_for_region(&range) {
+        write_runs(output, document, styles, start..at, links, classes);
+        output.push_str("<br>");
+        start = at + 1;
+    }
+    write_runs(output, document, styles, start..range.end, links, classes);
 }
 
 fn write_runs(

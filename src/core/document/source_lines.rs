@@ -370,6 +370,37 @@ impl Document {
                 .unwrap_or(0)
         })
     }
+    /// Physical rows in a Preview grid may include any number of hidden
+    /// tags. Resolve contributors in source order, even for reordered footers.
+    /// Never infer a cell by clamping a hidden endpoint into a neighbor.
+    pub(crate) fn html_table_line_content(
+        &self, source: &Range<usize>,
+    ) -> Result<Option<Range<usize>>, DocumentError> {
+        let projection = self.projection();
+        let tables = projection.tables();
+        let index = tables.partition_point(|grid| grid.source_range.end <= source.start);
+        let Some(grid) = tables.get(index)
+            .filter(|grid| grid.html.is_some() && grid.source_range.start < source.end)
+        else { return Ok(None); };
+        let invalid = DocumentError::UnsupportedTableEdit(
+            "Select text within one table cell or use a row action.",
+        );
+        let mut content: Option<Range<usize>> = None;
+        for span in projection.provenance_contained_in_source(source) {
+            let range = span.formatted;
+            let Some((_, cell)) = grid.cell_at(range.start) else { return Err(invalid) };
+            if range.end > cell.range.end { return Err(invalid); }
+            if let Some(previous) = &mut content {
+                if previous.start < cell.range.start || previous.end > cell.range.end {
+                    return Err(invalid);
+                }
+                previous.start = previous.start.min(range.start);
+                previous.end = previous.end.max(range.end);
+            } else { content = Some(range); }
+        }
+        content.map(Some).ok_or(invalid)
+    }
+
     pub fn replace_physical_source(
         &mut self,
         range: Range<usize>,

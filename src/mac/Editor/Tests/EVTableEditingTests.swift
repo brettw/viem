@@ -36,7 +36,7 @@ final class EVTableEditingTests: XCTestCase {
         surface.editorView.setAccessibilitySelectedTextRange(NSRange(location: 6, length: 0))
         let context = try session.tableContext()
         XCTAssertNotEqual(context.flags & UInt32(VIEM_TABLE_CAN_INSERT), 0)
-        _ = try session.insertTable(columns: 3, bodyRows: 4, expected: context.selection)
+        _ = try session.insertTable(columns: 3, bodyRows: 4, includeHeader: true, expected: context.selection)
         surface.refreshPresentation()
         let after = try session.tableContext()
         XCTAssertEqual(after.columns, 3); XCTAssertEqual(after.rows, 5)
@@ -48,6 +48,72 @@ final class EVTableEditingTests: XCTestCase {
         XCTAssertEqual(try backend.serializedSource(typeName: EVDocument.markdownType), Data("Before".utf8))
         _ = try session.redo()
         XCTAssertEqual(try backend.serializedSource(typeName: EVDocument.markdownType), saved)
+    }
+
+    func testHeaderlessInsertionMakesFirstRowEditableAndRestoresSource() throws {
+        let (backend, surface, session) = try surface("")
+        let selection = try session.tableContext().selection
+        _ = try session.insertTable(columns: 2, bodyRows: 2, includeHeader: false, expected: selection)
+        surface.refreshPresentation()
+        let context = try session.tableContext()
+        XCTAssertEqual(context.rows, 2)
+        XCTAssertEqual(context.columns, 2)
+        XCTAssertEqual(context.row, 0)
+        XCTAssertEqual(context.flags & UInt32(VIEM_TABLE_HEADER), 0)
+        XCTAssertNotEqual(context.flags & UInt32(VIEM_TABLE_HTML), 0)
+        let saved = try backend.serializedSource(typeName: EVDocument.markdownType)
+        XCTAssertTrue(String(decoding: saved, as: UTF8.self).contains("<td></td>"))
+        let key = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 0))
+        let menu = try XCTUnwrap(surface.editorView.menu(for: key))
+        XCTAssertNotNil(menu.item(withTitle: "Insert row above row 1"))
+        XCTAssertNotNil(menu.item(withTitle: "Delete row 1"))
+        XCTAssertNotNil(menu.item(withTitle: "Split horizontal"))
+        XCTAssertNotNil(menu.item(withTitle: "Split vertical"))
+        _ = try session.undo()
+        XCTAssertEqual(try backend.serializedSource(typeName: EVDocument.markdownType), Data())
+    }
+
+    func testMergeUsesSelectedRectangleInsideButNeverSplitsAnotherCellOutsideIt() throws {
+        let text = "| A | B | C |\n| --- | --- | --- |\n| one | two | three |"
+        let (backend, surface, session) = try surface(text)
+        let editor = surface.editorView
+        let snapshot = try XCTUnwrap(surface.layoutSnapshot)
+        let cells = snapshot.tableCells.filter { $0.row == 1 }.sorted { $0.column < $1.column }
+        XCTAssertEqual(cells.count, 3)
+        func menu(_ column: Int) throws -> NSMenu {
+            let rect = editor.viewRect(cells[column].rect)
+            let point = editor.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: point, modifierFlags: [],
+                timestamp: 0, windowNumber: 0, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+            return try XCTUnwrap(editor.menu(for: event))
+        }
+        let pointed = try menu(2)
+        XCTAssertNotNil(pointed.item(withTitle: "Split horizontal"))
+        XCTAssertNotNil(pointed.item(withTitle: "Split vertical"))
+        var selection = ViemTableSelection()
+        selection.active = 1; selection.table_id = cells[0].table_id
+        selection.document_id = snapshot.info.identity.document_id
+        selection.document_revision = snapshot.info.identity.document_revision
+        selection.anchor_row = 1; selection.active_row = 1; selection.anchor_column = 1; selection.active_column = 0
+        _ = try session.selectTableCells(selection)
+        surface.refreshPresentation()
+        let inside = try menu(1)
+        let outside = try menu(2)
+        XCTAssertNil(outside.item(withTitle: "Merge cells"))
+        for action in ["Split horizontal", "Split vertical"] {
+            XCTAssertNil(inside.item(withTitle: action))
+            XCTAssertNil(outside.item(withTitle: action))
+        }
+        XCTAssertEqual(try session.tableSelection().anchor_column, 1)
+        let index = try XCTUnwrap(inside.items.firstIndex { $0.title == "Merge cells" })
+        inside.performActionForItem(at: index)
+        surface.refreshPresentation()
+        let merged = try XCTUnwrap(surface.layoutSnapshot?.tableCells.first { $0.row == 1 && $0.column == 0 })
+        XCTAssertEqual(merged.column_span, 2)
+        XCTAssertEqual(merged.row_span, 1)
+        _ = try session.undo()
+        XCTAssertEqual(try backend.serializedSource(typeName: EVDocument.markdownType), Data(text.utf8))
     }
 
     func testBoundaryDeletionStopsAtCellEdgesWithoutEditing() throws {
@@ -407,6 +473,89 @@ final class EVTableEditingTests: XCTestCase {
                 XCTAssertTrue(widget.isHidden)
             }
         }
+    }
+
+    func testAccessibleHeadersUseExplicitIDsAndReuseSpanningOrigins() throws {
+        let (_, surface, _) = try surface("""
+            <table>
+            <tr><th colspan="2" id="a">A</th><th id="b">B</th></tr>
+            <tr><th scope="row" id="r">R</th><td headers="r b missing">X</td><td>Y</td></tr>
+            </table>
+            """)
+        let window = EVTestFocusWindow(contentRect: NSRect(x: 100, y: 200, width: 700, height: 400),
+                                       styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = surface
+        defer { window.close() }
+        surface.refreshPresentation()
+        let interaction = EVTableInteraction(editor: surface.editorView)
+        let table = try XCTUnwrap(interaction.accessibilityTables().first)
+        let rows = try XCTUnwrap(table.accessibilityRows() as? [NSAccessibilityElement])
+        let first = try XCTUnwrap(rows.first?.accessibilityChildren() as? [NSAccessibilityElement])
+        let second = try XCTUnwrap(rows.last?.accessibilityChildren() as? [NSAccessibilityElement])
+        XCTAssertEqual(first.count, 2)
+        XCTAssertEqual(first.first?.accessibilityColumnIndexRange(), NSRange(location: 0, length: 2))
+        let x = try XCTUnwrap(second.first { ($0.accessibilityValue() as? String) == "X" })
+        let rowHeaders = try XCTUnwrap(x.accessibilityRowHeaderUIElements() as? [NSAccessibilityElement])
+        let columnHeaders = try XCTUnwrap(x.accessibilityColumnHeaderUIElements() as? [NSAccessibilityElement])
+        XCTAssertEqual(rowHeaders.count, 1)
+        XCTAssertEqual(columnHeaders.count, 1)
+        XCTAssertTrue(rowHeaders.first === second.first)
+        XCTAssertTrue(columnHeaders.first === first.last)
+    }
+
+    func testWrappedBodyCellKeepsOneSelectionAndOneRowControl() throws {
+        let prose = String(repeating: "some words ", count: 20)
+        let (_, surface, session) = try surface("| A | B |\n| --- | --- |\n| \(prose) | short |")
+        surface.performInput { _ = try session.setWrap(true) }
+        let editor = surface.editorView
+        let snapshot = try XCTUnwrap(surface.layoutSnapshot)
+        let bodies = snapshot.tableCells.filter { $0.row == 1 && $0.column == 0 }
+        XCTAssertEqual(bodies.count, 1)
+        let body = try XCTUnwrap(bodies.first)
+        let rect = editor.viewRect(body.rect)
+        let header = try XCTUnwrap(snapshot.tableCells.first { $0.row == 0 })
+        XCTAssertGreaterThan(rect.height, editor.viewRect(header.rect).height)
+        XCTAssertFalse(editor.documentScrollbars.horizontalAvailable)
+        let interaction = EVTableInteraction(editor: editor)
+        let widget = try XCTUnwrap(editor.subviews.last as? NSStackView)
+        interaction.moved(to: NSPoint(x: rect.minX, y: rect.maxY - 2))
+        XCTAssertFalse(widget.isHidden)
+        XCTAssertTrue(buttons(widget).contains("Delete row 2"))
+        XCTAssertEqual(widget.frame.midY, rect.midY, accuracy: 1)
+
+        var selection = ViemTableSelection()
+        selection.active = 1; selection.document_id = snapshot.info.identity.document_id
+        selection.document_revision = snapshot.info.identity.document_revision; selection.table_id = body.table_id
+        selection.anchor_row = 1; selection.active_row = 1
+        _ = try session.selectTableCells(selection)
+        surface.refreshPresentation()
+        XCTAssertEqual(editor.selectionRectsForDrawing(in: try XCTUnwrap(surface.layoutSnapshot)), [rect])
+        surface.performInput { _ = try session.setWrap(false) }
+        XCTAssertTrue(editor.documentScrollbars.horizontalAvailable)
+    }
+
+    func testSpanningEdgeDoesNotHideIndividualRowAndColumnControls() throws {
+        let (_, surface, _) = try surface("""
+            <table>
+            <tr><td colspan="2">above</td></tr>
+            <tr><td rowspan="2">left</td><td>middle</td></tr>
+            <tr><td>below</td></tr>
+            </table>
+            """)
+        let editor = surface.editorView
+        let snapshot = try XCTUnwrap(surface.layoutSnapshot)
+        let corner = try XCTUnwrap(snapshot.tableCells.first { $0.row == 2 && $0.column == 1 })
+        let rect = editor.viewRect(corner.rect), table = editor.viewRect(corner.table_rect)
+        let interaction = EVTableInteraction(editor: editor)
+        let widget = try XCTUnwrap(editor.subviews.last as? NSStackView)
+        let top = NSPoint(x: rect.midX, y: table.minY)
+        XCTAssertEqual(interaction.columnSelectionCell(at: top)?.column, 1)
+        interaction.moved(to: top)
+        XCTAssertTrue(buttons(widget).contains("Column 2 alignment"))
+        interaction.hide()
+        interaction.moved(to: NSPoint(x: table.minX, y: rect.midY))
+        XCTAssertTrue(buttons(widget).contains("Delete row 3"))
     }
 
     func testTableGeometryAndCellSelectionRemainPortableAndDisableBlockControls() throws {

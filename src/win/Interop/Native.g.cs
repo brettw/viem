@@ -934,6 +934,7 @@ internal unsafe struct ViemInsertTable
     public ViemLogicalSelectionIdentity @expected_selection;
     public uint @columns;
     public uint @body_rows;
+    public uint @include_header;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -957,6 +958,8 @@ internal unsafe struct ViemTableCell
     public ViemLayoutRect @table_rect;
     public uint @alignment;
     public uint @flags;
+    public uint @row_span;
+    public uint @column_span;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -1832,6 +1835,12 @@ internal static unsafe partial class Native
     public const uint VIEM_TABLE_CELL_SELECTED = 8u;
     public const uint VIEM_TABLE_ROW_SELECTION = 16u;
     public const uint VIEM_TABLE_COLUMN_SELECTION = 32u;
+    public const uint VIEM_TABLE_CAN_MERGE = 64u;
+    public const uint VIEM_TABLE_CAN_SPLIT_HORIZONTAL = 128u;
+    public const uint VIEM_TABLE_CAN_SPLIT_VERTICAL = 256u;
+    public const uint VIEM_TABLE_HTML = 512u;
+    public const uint VIEM_TABLE_READ_ONLY = 1024u;
+    public const uint VIEM_TABLE_ROW_HEADER = 2048u;
     public const uint VIEM_TABLE_ALIGN_UNSPECIFIED = 0u;
     public const uint VIEM_TABLE_ALIGN_LEFT = 1u;
     public const uint VIEM_TABLE_ALIGN_CENTER = 2u;
@@ -1845,6 +1854,9 @@ internal static unsafe partial class Native
     public const uint VIEM_TABLE_DELETE_COLUMN = 6u;
     public const uint VIEM_TABLE_SET_ALIGNMENT = 7u;
     public const uint VIEM_TABLE_CLEAR_CELL = 8u;
+    public const uint VIEM_TABLE_MERGE = 9u;
+    public const uint VIEM_TABLE_SPLIT_HORIZONTAL = 10u;
+    public const uint VIEM_TABLE_SPLIT_VERTICAL = 11u;
     public const uint VIEM_PLACE_CURSOR_EXTEND_SELECTION = (1u << 0);
     public const uint VIEM_PLACE_CURSOR_WORD_SELECTION = (1u << 1);
     public const uint VIEM_PLACE_CURSOR_BEGIN_POINTER_GESTURE = (1u << 2);
@@ -2221,13 +2233,15 @@ internal static unsafe partial class Native
     [DllImport("viem_core", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     public static extern uint viem_core_view_table_context(ulong @core, ulong @view, ViemTableContext* @out_context);
     [DllImport("viem_core", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-    public static extern uint viem_core_view_table_context_at(ulong @core, ulong @view, ulong @document_id, ulong @document_revision, ulong @text_offset, ViemTableContext* @out_context);
+    public static extern uint viem_core_view_table_context_at(ulong @core, ulong @view, ulong @document_id, ulong @document_revision, ulong @text_offset, ulong @table_id, ViemTableContext* @out_context);
     [DllImport("viem_core", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     public static extern uint viem_core_view_insert_table(ulong @core, ulong @view, ViemInsertTable* @request, ViemCoreOutcome* @out_outcome);
     [DllImport("viem_core", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     public static extern uint viem_core_view_table_action(ulong @core, ulong @view, ViemTableAction* @request, ViemCoreOutcome* @out_outcome);
     [DllImport("viem_core", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     public static extern uint viem_core_view_copy_table_cells(ulong @core, ulong @view, ViemLayoutSnapshotIdentity* @expected, ViemTableCell* @output, ulong @output_capacity, ulong* @out_required);
+    [DllImport("viem_core", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    public static extern uint viem_core_view_copy_table_headers(ulong @core, ulong @view, ViemLayoutSnapshotIdentity* @expected, ulong @table_id, ulong @cell_id, ViemTableCell* @output, ulong @output_capacity, ulong* @out_required);
     [DllImport("viem_core", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
     public static extern uint viem_core_view_table_selection(ulong @core, ulong @view, ViemTableSelection* @out_selection);
     [DllImport("viem_core", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]

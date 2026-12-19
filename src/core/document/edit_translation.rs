@@ -111,7 +111,23 @@ impl Document {
                 end = last_source.source_range.end;
             } else if range.end > block.range.end {
                 let next_at = block.range.end + 1;
-                if let Some(next) = self.projection().blocks_for_region(&(next_at..next_at)).into_iter()
+                if let Some(grid) = self.projection().table_at(next_at)
+                    .filter(|grid| grid.range.start == next_at)
+                    .or_else(|| self.projection().table_prelude_at(next_at)) {
+                    // An HTML grid can start several hidden lines before the
+                    // first cell. Preserve its opening and the blank line
+                    // separating two tables when the block between them goes.
+                    let next = self.physical_line_at_source(grid.source_range.start)?;
+                    let previous_grid = range.start.checked_sub(1)
+                        .and_then(|at| self.projection().table_at(at))
+                        .is_some_and(|table| table.range.end + 1 == range.start);
+                    end = if previous_grid && start > 0
+                        && !self.physical_line_at_source(start - 1)?.content_text().trim().is_empty() {
+                        let line = self.physical_line_at_source(end.saturating_sub(1))?;
+                        if line.source_range.end < next.source_range.start { line.source_range.end }
+                        else { line.content_range.end }
+                    } else { next.source_range.start };
+                } else if let Some(next) = self.projection().blocks_for_region(&(next_at..next_at)).into_iter()
                     .find(|next| next.range.start == next_at) {
                     let at = self.projection().source_insertion_point(next.range.start, true)
                         .ok_or(DocumentError::AmbiguousProjection)?;

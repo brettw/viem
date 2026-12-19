@@ -223,9 +223,9 @@ final class EVFormattingToolbarView: NSView, NSMenuDelegate {
     tablePicker = picker
     pickerSelection = context.selection
     picker.didClose = { [weak self] in self?.pickerSelection = nil }
-    picker.open(from: insertTable, editor: surface.editorView, event: event) { [weak self, weak surface, weak session] columns, rows in
+    picker.open(from: insertTable, editor: surface.editorView, event: event) { [weak self, weak surface, weak session] columns, rows, includeHeader in
       guard let self, let surface, let session, surface.session === session else { return }
-      surface.performInput { _ = try session.insertTable(columns: columns, bodyRows: rows, expected: context.selection) }
+      surface.performInput { _ = try session.insertTable(columns: columns, bodyRows: rows, includeHeader: includeHeader, expected: context.selection) }
       self.finishAction()
     }
   }
@@ -236,9 +236,9 @@ final class EVFormattingToolbarView: NSView, NSMenuDelegate {
     menuTablePicker?.close()
     let picker = EVTablePickerController()
     menuTablePicker = picker
-    return picker.menuView(in: menu, editor: surface.editorView) { [weak self, weak surface, weak session] columns, rows in
+    return picker.menuView(in: menu, editor: surface.editorView) { [weak self, weak surface, weak session] columns, rows, includeHeader in
       guard let self, let surface, let session, surface.session === session else { return }
-      surface.performInput { _ = try session.insertTable(columns: columns, bodyRows: rows, expected: context.selection) }
+      surface.performInput { _ = try session.insertTable(columns: columns, bodyRows: rows, includeHeader: includeHeader, expected: context.selection) }
       self.finishAction()
     }
   }

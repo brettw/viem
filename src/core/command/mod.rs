@@ -14020,6 +14020,18 @@ impl CommandInterpreter {
         if self.global_replay_depth > 0 && !ex_global::allowed(&command.action) {
             return ex_global::ex_error(ExExecuteError::UnsupportedGlobalCommand);
         }
+        // :global binds a matching source line, not the cell or soft line
+        // that contained the match. Deleting its first wrapped fragment
+        // could otherwise change a completely different cell.
+        if self.global_replay_depth > 0 && command.range.is_none()
+            && matches!(command.action, ExAction::Delete(_))
+            && document.projection().table_at(self.cursor)
+                .is_some_and(|grid| grid.html.is_some() || grid.columns.len() > 1)
+        {
+            return ex_global::ex_error(ExExecuteError::Document(DocumentError::UnsupportedTableEdit(
+                "Editing across table cell boundaries requires a cell selection or a row action.",
+            )));
+        }
         let addresses = match self.prepare_ex_addresses_with_visual_range(document, &command,
             retained, search_regex::RegexLimits::default()) {
             Ok(addresses) => addresses,

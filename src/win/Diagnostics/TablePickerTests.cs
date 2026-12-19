@@ -17,13 +17,34 @@ internal static class TablePickerTests
             FrontendSmokeTests.UiChecks.Add(message);
         }
         var picker = new TablePicker(new TableInsertButton(), () => { });
-        picker.Open(null, (_, _) => { }, pane.Canvas);
+        bool? acceptedHeader = null;
+        picker.Open(null, (_, _, withHeader) => acceptedHeader = withHeader, pane.Canvas);
         try {
             Check(!picker.AutoscrollScheduledForTesting, "an open keyboard table picker has no idle timer");
             Check(await SelfTestRunner.Until(() => !pane.CaretBlinkScheduledForTesting),
                 "editor caret blinking stops while the table picker owns keyboard focus");
             await Task.Delay(200);
             Check(picker.AutoscrollCallbacksForTesting == 0, "an untouched table picker executes no maintenance callbacks");
+            Check(picker.HeaderForTesting.IsChecked == true, "the first table insertion includes a header");
+            await InputRoutingTests.Key(VirtualKey.Right);
+            await InputRoutingTests.Key(VirtualKey.Tab);
+            await InputRoutingTests.Key(VirtualKey.Space);
+            Check(picker.IsOpen && picker.HeaderForTesting.IsChecked == false
+                && picker.State.SelectedColumns == 2 && picker.State.SelectedRows == 1,
+                "toggling Header keeps the chosen dimensions without accepting the popup");
+            await InputRoutingTests.Key(VirtualKey.Escape);
+            Check(!picker.IsOpen && acceptedHeader == null, "Escape at Header closes without inserting");
+            var other = new TablePicker(new TableInsertButton(), () => { });
+            other.Open(null, (_, _, withHeader) => acceptedHeader = withHeader, pane.Canvas);
+            try {
+                Check(other.HeaderForTesting.IsChecked == false, "a different picker remembers Header after cancellation");
+                await InputRoutingTests.Key(VirtualKey.Enter);
+                Check(!other.IsOpen && acceptedHeader == false, "a headerless insertion reports the checkbox value");
+            } finally { other.Close(); }
+            picker.Open(null, (_, _, withHeader) => acceptedHeader = withHeader, pane.Canvas);
+            await InputRoutingTests.Key(VirtualKey.Tab, shift: true);
+            await InputRoutingTests.Key(VirtualKey.Space);
+            Check(picker.HeaderForTesting.IsChecked == true, "Shift-Tab reaches Header on reopening");
             picker.TrackForTesting(new Point(20, 20), true);
             Check(!picker.AutoscrollScheduledForTesting, "a table drag inside the picker needs no timer");
             // Grow beyond the available popup height so an edge drag has real work.

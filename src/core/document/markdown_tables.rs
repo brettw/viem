@@ -12,12 +12,109 @@ pub enum TableAlignment {
     Center,
     Right,
 }
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum TableVerticalAlignment {
+    Top,
+    #[default]
+    Middle,
+    Bottom,
+    Baseline,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TableWidth {
+    Pixels(u32),
+    Percent(u32),
+}
+
+pub(crate) const MAX_HTML_TABLE_SLOTS: usize = 65_536;
+pub(crate) const MAX_HTML_TABLE_BYTES: usize = 2 * 1024 * 1024;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HtmlTable {
+    pub rtl: bool,
+    pub centered: bool,
+    /// False for recovered trees without a reversible source structure.
+    pub editable: bool,
+    /// Backward offsets from the grid start. The range store packs each
+    /// table relative to a chunk origin that can follow its caption.
+    pub(super) caption_back: Option<Range<usize>>,
+    /// Physical caption contents relative to the opening table tag.
+    pub(super) caption_body: Option<Range<usize>>,
+    /// Visible caption and foster-parented paragraphs before the grid.
+    pub(super) prelude_len: usize,
+    pub column_groups: Vec<Range<usize>>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HtmlTableRow {
+    pub group: usize,
+    pub head: bool,
+    pub foot: bool,
+    pub height: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HtmlTableBlockKind {
+    Paragraph,
+    Heading(u8),
+    Item { ordered: bool },
+    Quote,
+    Code,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HtmlTableBlock {
+    /// Formatted offsets relative to the cell origin, including interior
+    /// explicit breaks but excluding the following paragraph separator.
+    pub range: Range<usize>,
+    pub kind: HtmlTableBlockKind,
+    pub markdown: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HtmlTableCell {
+    /// Coordinates of the origin, including on slots covered by this cell.
+    pub row: usize,
+    pub column: usize,
+    pub rowspan: usize,
+    pub colspan: usize,
+    pub header: bool,
+    pub row_header: bool,
+    pub blocks: std::sync::Arc<[HtmlTableBlock]>,
+    pub alignment: TableAlignment,
+    pub vertical: TableVerticalAlignment,
+    pub direction: Option<super::WritingDirection>,
+    pub width: Option<TableWidth>,
+    pub height: Option<u32>,
+    pub nowrap: bool,
+    pub markdown: bool,
+    pub scope: Option<std::sync::Arc<str>>,
+    pub id: Option<std::sync::Arc<str>>,
+    pub headers: Option<std::sync::Arc<str>>,
+    pub element: Range<usize>,
+    pub opening: Range<usize>,
+}
+impl HtmlTableCell {
+    /// A formatting request cannot combine a raw HTML and a Markdown region.
+    /// Check actual parser ownership rather than inferring it from line count.
+    pub fn markdown_at(&self, range: Range<usize>) -> bool {
+        self.markdown || self.blocks
+            .get(self.blocks.partition_point(|b| b.range.end < range.start))
+            .is_some_and(|b| b.markdown && b.range.start <= range.start && range.end <= b.range.end)
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MarkdownTableCell {
     pub id: u64,
     pub range: Range<usize>,
     pub source_range: Range<usize>,
     pub missing: bool,
+    pub html: Option<Box<HtmlTableCell>>,
+    /// Nested grids use document coordinates but live in their parent
+    /// cell, keeping the top-level range index disjoint.
+    pub nested: Option<std::sync::Arc<Vec<MarkdownTable>>>,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MarkdownTableRow {
@@ -25,6 +122,7 @@ pub struct MarkdownTableRow {
     pub range: Range<usize>,
     pub source_range: Range<usize>,
     pub cells: Vec<MarkdownTableCell>,
+    pub html: Option<HtmlTableRow>,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MarkdownTableSourceRow {
@@ -43,6 +141,71 @@ pub struct MarkdownTable {
     pub columns: Vec<TableAlignment>,
     pub rows: super::TableRows<MarkdownTableRow>,
     pub source_rows: super::TableRows<MarkdownTableSourceRow>,
+    pub html: Option<HtmlTable>,
+}
+
+impl MarkdownTable {
+    /// Block layout needs the outer grid. Pointer and accessibility queries
+    /// can instead ask for an exact ancestor or the innermost grid here.
+    pub(crate) fn at_offset(&self, offset: usize, id: Option<u64>) -> Option<&Self> {
+        self.at_offset_with_editability(offset, id).map(|(table, _)| table)
+    }
+
+    /// A nested edit needs a reversible HTML path all the way to the root.
+    pub(crate) fn at_offset_with_editability(&self, offset: usize, id: Option<u64>) -> Option<(&Self, bool)> {
+        let mut table = self;
+        let mut editable = self.html.as_ref().is_none_or(|h| h.editable);
+        while Some(table.id) != id {
+            let child = table.cell_at(offset)
+                .and_then(|(_, cell)| cell.nested.as_deref())
+                .and_then(|children| children.get(children.partition_point(|t| t.range.end < offset)))
+                .filter(|t| t.range.start <= offset);
+            let Some(child) = child else { return id.is_none().then_some((table, editable)); };
+            editable &= table.html.is_some() && child.html.as_ref().is_some_and(|h| h.editable);
+            table = child;
+        }
+        Some((table, editable))
+    }
+}
+impl MarkdownTableRow {
+    pub fn has_content_cells(&self) -> bool {
+        self.html.is_none() || self.cells.iter().any(|cell| !cell.missing)
+    }
+}
+
+impl MarkdownTable {
+    pub fn caption_range(&self) -> Option<Range<usize>> {
+        let back = self.html.as_ref()?.caption_back.as_ref()?;
+        Some(self.range.start.checked_sub(back.end)?..self.range.start.checked_sub(back.start)?)
+    }
+
+    pub(super) fn set_caption_range(&mut self, range: Range<usize>) {
+        if let Some(html) = &mut self.html {
+            html.caption_back = Some(self.range.start - range.end..self.range.start - range.start);
+        }
+    }
+
+    /// Only authored origins have text or a caret stop. A leading covered
+    /// slot can share its empty range with the first real cell in a row.
+    pub(crate) fn cell_at(&self, offset: usize) -> Option<(&MarkdownTableRow, &MarkdownTableCell)> {
+        if self.html.is_none() {
+            let row = self.rows.get(self.rows.index_touching_point(offset)?)?;
+            let index = row.cells.partition_point(|cell| cell.range.start <= offset).checked_sub(1)?;
+            let cell = row.cells.get(index)?;
+            return (offset <= cell.range.end).then_some((row, cell));
+        }
+        let mut r = self.rows.partition_point(|row| row.range.end < offset);
+        while let Some(row) = self.rows.get(r).filter(|row| row.range.start <= offset) {
+            let col = row.cells.partition_point(|cell| cell.range.end < offset);
+            if let Some(cell) = row.cells[col..].iter()
+                .take_while(|cell| cell.range.start <= offset)
+                .find(|cell| !cell.missing) {
+                return Some((row, cell));
+            }
+            r += 1;
+        }
+        None
+    }
 }
 fn shifted(range: &Range<usize>, delta: i128) -> Option<Range<usize>> {
     Some(
@@ -52,7 +215,10 @@ fn shifted(range: &Range<usize>, delta: i128) -> Option<Range<usize>> {
 }
 impl super::range_index::RangedItem for MarkdownTable {
     fn range(&self) -> &Range<usize> { &self.range }
-    fn owned_heap_bytes(&self) -> usize { self.columns.capacity() * std::mem::size_of::<TableAlignment>() }
+    fn owned_heap_bytes(&self) -> usize {
+        self.columns.capacity() * std::mem::size_of::<TableAlignment>()
+            + self.html.as_ref().map_or(0, |h| h.column_groups.capacity() * std::mem::size_of::<Range<usize>>())
+    }
     fn visit_shared_memory(&self, visitor: &mut super::history_memory::MemoryVisitor<'_>) {
         self.rows.visit_retained_memory(visitor);
         self.source_rows.visit_retained_memory(visitor);
@@ -65,6 +231,7 @@ impl super::range_index::RangedItem for MarkdownTable {
         Some(Self {
             id: self.id, range, source_range: shifted(&self.source_range, source_delta)?,
             columns: self.columns.clone(),
+            html: self.html.clone(),
             rows: self.rows.shifted(delta, source_delta)?,
             source_rows: self.source_rows.shifted(delta, source_delta)?,
         })
@@ -76,6 +243,29 @@ impl super::range_index::RangedItem for MarkdownTableRow {
     }
     fn owned_heap_bytes(&self) -> usize {
         self.cells.capacity() * std::mem::size_of::<MarkdownTableCell>()
+            + if self.html.is_some() {
+                self.cells.iter().filter(|cell| cell.html.is_some()).count()
+                    * std::mem::size_of::<HtmlTableCell>()
+            } else { 0 }
+    }
+    fn visit_shared_memory(&self, visitor: &mut super::history_memory::MemoryVisitor<'_>) {
+        if self.html.is_some() {
+            for cell in self.cells.iter().filter_map(|cell| cell.html.as_ref()) {
+                visitor.arc_once(&cell.blocks, |_| {});
+                for value in [&cell.scope, &cell.id, &cell.headers].into_iter().flatten() {
+                    visitor.arc_once(value, |_| {});
+                }
+            }
+        }
+        for nested in self.cells.iter().filter_map(|cell| cell.nested.as_ref()) {
+            let bytes = nested.capacity() * std::mem::size_of::<MarkdownTable>()
+                + nested.iter().map(|table| table.owned_heap_bytes()).sum::<usize>();
+            visitor.arc_owning_once(nested, bytes, |visitor| {
+                for table in nested.iter() {
+                    table.visit_shared_memory(visitor);
+                }
+            });
+        }
     }
     fn with_range(&self, range: Range<usize>) -> Self {
         self.with_transform(range, 0, None)
@@ -94,6 +284,15 @@ impl super::range_index::RangedItem for MarkdownTableRow {
         for cell in &mut row.cells {
             cell.range = shifted(&cell.range, delta)?;
             cell.source_range = shifted(&cell.source_range, source_delta)?;
+            if let Some(html) = &mut cell.html {
+                html.opening = shifted(&html.opening, source_delta)?;
+                html.element = shifted(&html.element, source_delta)?;
+            }
+            if let Some(tables) = &mut cell.nested {
+                for table in std::sync::Arc::make_mut(tables) {
+                    *table = table.with_transform(shifted(&table.range, delta)?, source_delta, None)?;
+                }
+            }
         }
         Some(row)
     }
@@ -137,6 +336,22 @@ pub enum TableEditIntent {
         range: Range<usize>,
         columns: usize,
         body_rows: usize,
+    },
+    InsertHeaderless {
+        range: Range<usize>,
+        columns: usize,
+        body_rows: usize,
+    },
+    Merge {
+        table: u64,
+        rows: Range<usize>,
+        columns: Range<usize>,
+    },
+    Split {
+        table: u64,
+        row: usize,
+        column: usize,
+        horizontal: bool,
     },
     InsertRow {
         table: u64,

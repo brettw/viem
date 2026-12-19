@@ -188,11 +188,25 @@ fn table_images_resize_without_reusing_stale_intrinsic_widths() {
     let mut engine=LayoutEngine::new(Images::new());
     let mut view=ViewLayout::new(700.,500.);
     engine.relayout(&document,&mut view).unwrap();
-    assert_eq!(image(view.snapshot().unwrap(),image_at).advance,600.);
+    let snapshot=view.snapshot().unwrap();
+    assert_eq!(image(snapshot,image_at).advance,600.);
+    let natural_width=snapshot.tables()[0].rect.width;
+    let insets=natural_width-600.;
+    assert!(insets>0.);
     view.resize(180.,500.);
     engine.relayout(&document,&mut view).unwrap();
-    assert_eq!(image(view.snapshot().unwrap(),image_at).advance,180.);
-    assert!(view.snapshot().unwrap().tables()[0].rect.width<300.);
+    let snapshot=view.snapshot().unwrap();
+    let fitted=image(snapshot,image_at);
+    let row=snapshot.rows.iter().find(|row|row.text_range.contains(&image_at)).unwrap();
+    assert_eq!(snapshot.tables()[0].rect.width,180.);
+    assert_eq!(row.paragraph_content_width,180.-insets);
+    assert_eq!((fitted.advance,fitted.typographic_bounds.height),(180.-insets,(180.-insets)/2.));
+    view.resize(700.,500.);
+    engine.relayout(&document,&mut view).unwrap();
+    let snapshot=view.snapshot().unwrap();
+    let restored=image(snapshot,image_at);
+    assert_eq!((restored.advance,restored.typographic_bounds.height),(600.,300.));
+    assert_eq!(snapshot.tables()[0].rect.width,natural_width);
 }
 #[test]
 fn destination_only_change_retires_offscreen_table_width_contribution() {

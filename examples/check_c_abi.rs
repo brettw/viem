@@ -109,10 +109,13 @@ static ViemStatus (*set_strikethrough)(ViemCoreHandle, ViemViewId, const ViemLog
 _Static_assert(sizeof(ViemTableContext) == {table_context}, "table context size");
 _Static_assert(offsetof(ViemTableContext, selection) == {table_context_selection}, "table context selection offset");
 _Static_assert(sizeof(ViemInsertTable) == {insert_table}, "insert table size");
+_Static_assert(offsetof(ViemInsertTable, include_header) == {insert_table_include_header}, "ViemInsertTable include_header offset");
 _Static_assert(offsetof(ViemInsertTable, columns) == {insert_table_columns}, "insert table dimensions offset");
 _Static_assert(sizeof(ViemTableAction) == {table_action}, "table action size");
 _Static_assert(offsetof(ViemTableAction, expected) == {table_action_expected}, "table action identity offset");
 _Static_assert(sizeof(ViemTableCell) == {table_cell}, "table cell size");
+_Static_assert(offsetof(ViemTableCell, column_span) == {table_cell_column_span}, "ViemTableCell column_span offset");
+_Static_assert(offsetof(ViemTableCell, row_span) == {table_cell_row_span}, "ViemTableCell row_span offset");
 _Static_assert(offsetof(ViemTableCell, rect) == {table_cell_rect}, "table cell geometry offset");
 _Static_assert(sizeof(ViemTableSelection) == {table_selection}, "table selection size");
 _Static_assert(VIEM_LOGICAL_SELECTION_KIND_CELLS == {table_selection_kind}, "cell selection kind");
@@ -148,7 +151,8 @@ static ViemStatus (*table_context)(ViemCoreHandle, ViemViewId, ViemTableContext 
 _Static_assert(sizeof(ViemSetBlockQuote) == {set_block_quote}, "quote request");
 _Static_assert(offsetof(ViemSetBlockQuote, expected_selection) == {quote_selection}, "quote selection");
 static ViemStatus (*set_block_quote)(ViemCoreHandle, ViemViewId, const ViemSetBlockQuote *, ViemCoreOutcome *) = viem_core_view_set_block_quote;
-static ViemStatus (*table_context_at)(ViemCoreHandle, ViemViewId, uint64_t, uint64_t, uint64_t, ViemTableContext *) = viem_core_view_table_context_at;
+static ViemStatus (*table_context_at)(ViemCoreHandle, ViemViewId, uint64_t, uint64_t, uint64_t, uint64_t, ViemTableContext *) = viem_core_view_table_context_at;
+static ViemStatus (*copy_table_headers)(ViemCoreHandle, ViemViewId, const ViemLayoutSnapshotIdentity *, uint64_t, uint64_t, ViemTableCell *, uint64_t, uint64_t *) = viem_core_view_copy_table_headers;
 static ViemStatus (*insert_table)(ViemCoreHandle, ViemViewId, const ViemInsertTable *, ViemCoreOutcome *) = viem_core_view_insert_table;
 static ViemStatus (*table_action)(ViemCoreHandle, ViemViewId, const ViemTableAction *, ViemCoreOutcome *) = viem_core_view_table_action;
 static ViemStatus (*copy_table_cells)(ViemCoreHandle, ViemViewId, const ViemLayoutSnapshotIdentity *, ViemTableCell *, uint64_t, uint64_t *) = viem_core_view_copy_table_cells;
@@ -671,10 +675,13 @@ static void typecheck(void) {{
         table_context = std::mem::size_of::<ViemTableContext>(),
         table_context_selection = std::mem::offset_of!(ViemTableContext, selection),
         insert_table = std::mem::size_of::<ViemInsertTable>(),
+        insert_table_include_header = std::mem::offset_of!(ViemInsertTable, include_header),
         insert_table_columns = std::mem::offset_of!(ViemInsertTable, columns),
         table_action = std::mem::size_of::<ViemTableAction>(),
         table_action_expected = std::mem::offset_of!(ViemTableAction, expected),
         table_cell = std::mem::size_of::<ViemTableCell>(),
+        table_cell_column_span = std::mem::offset_of!(ViemTableCell, column_span),
+        table_cell_row_span = std::mem::offset_of!(ViemTableCell, row_span),
         table_cell_rect = std::mem::offset_of!(ViemTableCell, rect),
         table_selection = std::mem::size_of::<ViemTableSelection>(),
         table_selection_kind = VIEM_LOGICAL_SELECTION_KIND_CELLS,

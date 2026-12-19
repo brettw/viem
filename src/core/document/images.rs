@@ -226,7 +226,11 @@ impl Document {
         } else {
             let spelling = if remove {
                 String::new()
-            } else if width.is_some() || height.is_some() {
+            } else if width.is_some() || height.is_some()
+                || existing.is_none() && self.raw_table_prose(&range)
+            {
+                // Markdown image syntax stays literal in raw HTML prose.
+                // A Markdown region inside a table still uses normal images.
                 let mut value = format!("<img src={} alt={}",
                     quoted_html_attribute(&destination), quoted_html_attribute(&text));
                 if let Some(image) = existing.as_ref().filter(|image| !image.title.is_empty()) {

@@ -36,6 +36,11 @@ private final class EVTablePickerPanel: NSPanel {
 }
 
 @MainActor
+private final class EVTableHeaderCheckbox: NSButton {
+    override var acceptsFirstResponder: Bool { true }
+}
+
+@MainActor
 private final class EVTablePickerGrid: NSView {
     var menuPointerEvent: ((NSEvent) -> Void)?
     override func updateTrackingAreas() {
@@ -93,6 +98,9 @@ private final class EVTablePickerContent: NSView {
 /// toolbar-to-grid dragging and cell dragging without transferring mouse capture.
 @MainActor
 final class EVTablePickerController {
+    // A menu item can be constructed well before it starts tracking.
+    // Read the process-wide value on each open, including menu attachment.
+    private static var includeHeader = true
     private let panel = EVTablePickerPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     private let grid = EVTablePickerGrid()
     private let content = EVTablePickerContent()
@@ -101,7 +109,10 @@ final class EVTablePickerController {
     private var hostWindow: NSWindow? { embeddedInMenu ? content.window : panel }
     private let scroll = NSScrollView()
     private let title = NSTextField(labelWithString: "Insert Table")
-    private let detail = NSTextField(labelWithString: "Choose columns and body rows; a header is added")
+    private let detail = NSTextField(labelWithString: "Choose columns and body rows")
+    private let header = EVTableHeaderCheckbox(checkboxWithTitle: "Header", target: nil, action: nil)
+    private var headerPress = false
+    private var headerFocused = false
     private var eventMonitor: Any?
     private var activationObserver: NSObjectProtocol?
     private var windowObserver: NSObjectProtocol?
@@ -114,7 +125,7 @@ final class EVTablePickerController {
     private var available = NSSize.zero
     private weak var originWindow: NSWindow?
     private weak var editor: NSView?
-    private var accept: ((Int, Int) -> Void)?
+    private var accept: ((Int, Int, Bool) -> Void)?
     var didClose: (() -> Void)?
     var didOpen: (() -> Void)?
     private(set) var isOpen = false
@@ -134,17 +145,31 @@ final class EVTablePickerController {
         scroll.hasVerticalScroller = true; scroll.hasHorizontalScroller = true
         scroll.autohidesScrollers = true; scroll.scrollerStyle = .overlay
         scroll.documentView = grid
-        content.addSubview(title); content.addSubview(detail); content.addSubview(scroll)
+        header.target = self
+        header.action = #selector(toggleHeader(_:))
+        header.setAccessibilityLabel("Header")
+        header.state = Self.includeHeader ? .on : .off
+        header.sizeToFit()
+        content.addSubview(title); content.addSubview(header); content.addSubview(detail); content.addSubview(scroll)
         grid.setAccessibilityRole(.group)
         grid.setAccessibilityElement(true)
         grid.setAccessibilityLabel("Table dimensions")
-        grid.setAccessibilityHelp("Use arrow keys to choose columns and body rows. Press Return to insert or Escape to cancel.")
+        grid.setAccessibilityHelp("Use arrow keys to choose columns and body rows. Tab switches to Header. Press Return to insert or Escape to cancel.")
+    }
+
+    @objc private func toggleHeader(_ sender: NSButton) {
+        Self.includeHeader = sender.state == .on
+    }
+
+    private func focusHeader(_ focused: Bool) {
+        headerFocused = focused
+        hostWindow?.makeFirstResponder(focused ? header : grid)
     }
 
     /// Reuse the toolbar's exact labels, scroll view, growing grid, and pointer
     /// handling inside a native submenu. Its viewport stays fixed while tracking;
     /// AppKit does not support changing custom menu item dimensions mid-track.
-    func menuView(in menu: NSMenu, editor: NSView, accept: @escaping (Int, Int) -> Void) -> NSView {
+    func menuView(in menu: NSMenu, editor: NSView, accept: @escaping (Int, Int, Bool) -> Void) -> NSView {
         close()
         embeddedInMenu = true
         hostingMenu = menu
@@ -171,18 +196,20 @@ final class EVTablePickerController {
     private func beginMenuTracking() {
         guard !isOpen else { return }
         isOpen = true
-        eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp, .leftMouseDragged, .mouseMoved, .scrollWheel]) { [weak self] event in
+        header.state = Self.includeHeader ? .on : .off
+        eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp, .leftMouseDragged, .mouseMoved, .scrollWheel, .keyDown]) { [weak self] event in
             guard let self, self.isOpen else { return event }
             return self.handle(event) ? nil : event
         }
         didOpen?()
     }
 
-    func open(from button: NSView, editor: NSView, event: NSEvent?, accept: @escaping (Int, Int) -> Void) {
+    func open(from button: NSView, editor: NSView, event: NSEvent?, accept: @escaping (Int, Int, Bool) -> Void) {
         if isOpen { close(); return }
         guard let window = button.window else { return }
         embeddedInMenu = false
         self.editor = editor; originWindow = window; self.accept = accept
+        header.state = Self.includeHeader ? .on : .off
         grid.state = EVTablePickerState()
         if event == nil { grid.state.move(columns: 0, rows: 0) }
         let buttonRect = window.convertToScreen(button.convert(button.bounds, to: nil))
@@ -212,7 +239,7 @@ final class EVTablePickerController {
 
     func close(accepting: Bool = false) {
         guard isOpen else { return }
-        let chosen = grid.state, completion = accept
+        let chosen = grid.state, completion = accept, withHeader = header.state == .on
         isOpen = false; accept = nil
         if let eventMonitor { NSEvent.removeMonitor(eventMonitor) }; eventMonitor = nil
         if let activationObserver { NotificationCenter.default.removeObserver(activationObserver) }; activationObserver = nil
@@ -224,14 +251,15 @@ final class EVTablePickerController {
             originWindow?.removeChildWindow(panel); panel.orderOut(nil)
         }
         grid.state = EVTablePickerState(); dragging = false; toolbarPress = false; lastPointer = nil
+        headerPress = false; headerFocused = false; header.highlight(false)
         if !embeddedInMenu, let editor { originWindow?.makeKey(); originWindow?.makeFirstResponder(editor) }
         didClose?()
         if accepting && chosen.hasSelection {
             if embeddedInMenu {
                 // Complete after AppKit unwinds menu tracking, just as a normal
                 // native menu action would. The captured selection is revalidated.
-                DispatchQueue.main.async { completion?(chosen.selectedColumns, chosen.selectedRows) }
-            } else { completion?(chosen.selectedColumns, chosen.selectedRows) }
+                DispatchQueue.main.async { completion?(chosen.selectedColumns, chosen.selectedRows, withHeader) }
+            } else { completion?(chosen.selectedColumns, chosen.selectedRows, withHeader) }
         }
     }
 
@@ -239,13 +267,20 @@ final class EVTablePickerController {
         defer { synchronizeAutoscroll() }
         if event.type == .keyDown {
             switch event.keyCode {
-            case 53: close()
-            case 36, 76: close(accepting: true)
+            case 53:
+                if embeddedInMenu { hostingMenu?.cancelTracking() }
+                close()
+            case 48: focusHeader(!headerFocused)
+            case 49 where headerFocused:
+                if !event.isARepeat { header.performClick(nil) }
+            case 36, 76:
+                if grid.state.hasSelection { close(accepting: true) }
+                else { grid.state.move(columns: 0, rows: 0); updateGeometry(reveal: true) }
             case 123: grid.state.move(columns: -1, rows: 0); updateGeometry(reveal: true)
             case 124: grid.state.move(columns: 1, rows: 0); updateGeometry(reveal: true)
             case 125: grid.state.move(columns: 0, rows: 1); updateGeometry(reveal: true)
             case 126: grid.state.move(columns: 0, rows: -1); updateGeometry(reveal: true)
-            default: break
+            default: return !embeddedInMenu
             }
             return true
         }
@@ -255,11 +290,33 @@ final class EVTablePickerController {
             ?? (event.windowNumber == hostWindow?.windowNumber ? hostWindow : nil)
         let screenPoint = eventWindow?.convertPoint(toScreen: event.locationInWindow) ?? NSEvent.mouseLocation
         if event.type == .scrollWheel { return false }
+        // A custom NSMenu item may receive a click instead of its checkbox.
+        // Only a press that began on Header can toggle it.
+        let inHeader = headerScreenRect.contains(screenPoint)
+        if headerPress {
+            if event.type == .leftMouseUp {
+                headerPress = false
+                header.highlight(false)
+                if inHeader { header.performClick(nil) }
+            } else { header.highlight(inHeader) }
+            return true
+        }
+        if inHeader {
+            if event.type == .leftMouseDown {
+                headerPress = true
+                focusHeader(true)
+                header.highlight(true)
+            } else if event.type == .leftMouseUp {
+                dragging = false; toolbarPress = false; pressPoint = nil; lastPointer = nil
+            } else if event.type == .leftMouseDragged { lastPointer = nil }
+            return true
+        }
         if event.type == .leftMouseDown {
             guard let hostWindow, hostWindow.convertToScreen(content.convert(content.bounds, to: nil)).contains(screenPoint)
             else { close(); return false }
             let point = gridPoint(screenPoint)
             guard scrollScreenRect.contains(screenPoint), point.x >= 0, point.y >= 0 else { return true }
+            focusHeader(false)
             toolbarPress = false; dragging = true; pressPoint = screenPoint; lastPointer = screenPoint
             pointAt(screenPoint, growing: true); return true
         }
@@ -290,6 +347,8 @@ final class EVTablePickerController {
     }
 
     var scrollScreenRect: NSRect { hostWindow?.convertToScreen(scroll.convert(scroll.bounds, to: nil)) ?? .zero }
+    var headerScreenRect: NSRect { hostWindow?.convertToScreen(header.convert(header.bounds, to: nil)) ?? .zero }
+    var includesHeader: Bool { header.state == .on }
     private func gridPoint(_ screen: NSPoint) -> NSPoint {
         guard let hostWindow else { return .zero }
         return grid.convert(hostWindow.convertPoint(fromScreen: screen), from: nil)
@@ -308,16 +367,17 @@ final class EVTablePickerController {
         let height = min(available.height, size.height + 68)
         if embeddedInMenu { content.frame = NSRect(x: 0, y: 0, width: width, height: height) }
         else { panel.setFrame(NSRect(x: topLeft.x, y: topLeft.y - height, width: width, height: height), display: true) }
-        title.frame = NSRect(x: 12, y: height - 29, width: width - 24, height: 20)
+        header.setFrameOrigin(NSPoint(x: width - 12 - header.frame.width, y: height - 19 - header.frame.height / 2))
+        title.frame = NSRect(x: 12, y: height - 29, width: max(0, header.frame.minX - 18), height: 20)
         detail.frame = NSRect(x: 12, y: height - 54, width: width - 24, height: 24)
         scroll.frame = NSRect(x: 12, y: 12, width: width - 24, height: max(20, height - 68))
         grid.frame = NSRect(origin: .zero, size: size)
         if grid.state.hasSelection {
             let c = grid.state.selectedColumns, r = grid.state.selectedRows
             title.stringValue = "\(c) × \(r) Table"
-            detail.stringValue = "\(c) \(c == 1 ? "column" : "columns"), \(r) body \(r == 1 ? "row" : "rows") + header"
+            detail.stringValue = "\(c) \(c == 1 ? "column" : "columns"), \(r) body \(r == 1 ? "row" : "rows")"
             if reveal { grid.scrollToVisible(NSRect(x: CGFloat(c - 1) * EVTablePickerGrid.cell, y: CGFloat(r - 1) * EVTablePickerGrid.cell, width: EVTablePickerGrid.cell, height: EVTablePickerGrid.cell)) }
-        } else { title.stringValue = "Insert Table"; detail.stringValue = "Choose columns and body rows; a header is added" }
+        } else { title.stringValue = "Insert Table"; detail.stringValue = "Choose columns and body rows" }
         if grid.accessibilityValue() as? String != detail.stringValue {
             grid.setAccessibilityValue(detail.stringValue)
             NSAccessibility.post(element: grid, notification: .valueChanged)

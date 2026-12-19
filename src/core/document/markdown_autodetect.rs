@@ -33,7 +33,7 @@ impl Document {
         let Some(block) = super::super::edit_boundary::paragraph_at(self, caret)? else {
             return Ok(None);
         };
-        if block.markdown_html {
+        if block.markdown_html && !self.raw_table_prose(&(caret..caret)) {
             return Ok(None);
         }
         if caret - block.range.start > CONTEXT_BYTES {
@@ -185,7 +185,11 @@ impl Document {
                 return Err(DocumentError::AmbiguousProjection.into());
             }
             let at = edit.range.start;
-            let syntax = self.escape_markdown_source_text(point.offset(), &input)?;
+            let syntax = if self.raw_table_prose(&edit.range) {
+                markdown_html_edit::literal_html(&input, self.encoding())
+            } else {
+                self.escape_markdown_source_text(point.offset(), &input)?
+            };
             let patch = SourcePatch::primary(
                 point.offset()..point.offset(),
                 self.encoding().encode_fragment(&syntax)?,
@@ -309,8 +313,9 @@ impl Document {
                 .map_err(|_| DocumentError::NotGraphemeBoundary(caret))?
                 .ok_or(DocumentError::NotGraphemeBoundary(caret))?;
         }
+        let raw_cell = scratch.raw_table_prose(&(context..context));
         if scratch.is_code_at(context, BoundaryAffinity::Upstream)?
-            || super::super::edit_boundary::paragraph_at(&scratch, context)?
+            || !raw_cell && super::super::edit_boundary::paragraph_at(&scratch, context)?
                 .is_some_and(|block| block.markdown_html)
         {
             return Ok((first, caret, start, None));
@@ -367,6 +372,10 @@ impl Document {
             first
         };
         let Some(recognition) = scratch.recognize_markdown(caret, &input)? else {
+            // In raw HTML the markers already mean literal text.
+            if raw_cell {
+                return Ok((first, caret, start, None));
+            }
             // Keep incomplete syntax escaped even when today's parser would
             // permit a bare marker. Later typing must not reinterpret an
             // earlier completed span before the new span is complete.
@@ -617,6 +626,7 @@ impl Document {
             .slice(start..caret)
             .map_err(DocumentError::FormattedTextStorage)?;
         let in_table = self.projection().table_cell_at(caret).is_some();
+        let raw_cell = in_table && self.raw_table_prose(&(caret..caret));
         if !in_table && (prefix.ends_with("```") || prefix.ends_with("~~~")) {
             if let Some(fence) =
                 self.recognize_markdown_fence(caret, prefix.chars().next_back().unwrap())?
@@ -726,9 +736,38 @@ impl Document {
                 let Some(mut open_patch) = self.markdown_literal_syntax(opening.clone())? else {
                     continue;
                 };
-                let Some(close_patch) = self.markdown_literal_syntax(closing.clone())? else {
+                let Some(mut close_patch) = self.markdown_literal_syntax(closing.clone())? else {
                     return Ok(None);
                 };
+                if raw_cell {
+                    let body = &prefix[run_end..body_end];
+                    if body.trim() != body || !self.raw_table_prose(&(opening.start..closing.end))
+                        || last == '_' && (prefix[..run_start].ends_with(char::is_alphanumeric)
+                            || self.underscore_is_intraword(closing.end - 1)?)
+                    {
+                        return Ok(None);
+                    }
+                    let (open, close) = match (last, width) {
+                        ('*' | '_', 1) => ("<em>", "</em>"),
+                        ('*' | '_', 2) => ("<strong>", "</strong>"),
+                        ('*' | '_', 3) => ("<strong><em>", "</em></strong>"),
+                        ('~', 1 | 2) => ("<del>", "</del>"),
+                        ('`', _) => ("<code>", "</code>"),
+                        _ => return Ok(None),
+                    };
+                    open_patch.replacement = self.encoding().encode_fragment(open)?;
+                    close_patch.replacement = self.encoding().encode_fragment(close)?;
+                    let end = close_patch.range.end;
+                    let patches = vec![open_patch, close_patch];
+                    let exit_source = rebase_source_boundary(end, &patches, Association::AfterInsertion)
+                        .map_err(|_| DocumentError::AmbiguousProjection)?;
+                    return Ok(Some(Recognition {
+                        patches,
+                        edits: vec![TextEdit::new(opening, ""), TextEdit::new(closing, "")],
+                        caret: caret - width * 2,
+                        exit_source: Some(exit_source),
+                    }));
+                }
                 // Touching delimiter runs are not always separate spans in
                 // CommonMark. Join an identical, certified preceding scope
                 // instead; its visible text and formatting remain unchanged.
@@ -816,10 +855,20 @@ impl Document {
                     if close > open + 1 {
                         let opening = start + open..start + open + 1;
                         let closing = start + close..caret;
-                        if let (Some(a), Some(b)) = (
+                        if let (Some(mut a), Some(mut b)) = (
                             self.markdown_literal_syntax(opening.clone())?,
                             self.markdown_literal_syntax(closing.clone())?,
                         ) {
+                            if raw_cell {
+                                let destination = &prefix[close + 2..prefix.len() - 1];
+                                if destination.chars().any(char::is_control)
+                                    || !self.can_insert_link(opening.end..closing.start)
+                                {
+                                    return Ok(None);
+                                }
+                                a.replacement = self.html_link_opening(destination)?;
+                                b.replacement = self.encoding().encode_fragment("</a>")?;
+                            }
                             let exit_source = rebase_source_boundary(
                                 b.range.end,
                                 &[a.clone(), b.clone()],

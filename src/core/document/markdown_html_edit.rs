@@ -413,6 +413,11 @@ impl Document {
         &self,
         edits: &[TextEdit],
     ) -> Result<Option<PreparedModelTransaction>, ModelTransactionError> {
+        // HTML grid cells own their source boundaries, especially the
+        // initial insertion between an empty pair of cell tags.
+        if edits.iter().any(|edit| self.projection().table_at(edit.range.start).is_some_and(|t| t.html.is_some())) {
+            return Ok(None);
+        }
         if let Some(prepared) = self.prepare_markdown_literal_html_edits(edits)? {
             return Ok(Some(prepared));
         }

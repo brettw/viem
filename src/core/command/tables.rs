@@ -5,8 +5,50 @@ use crate::document::TableEditIntent;
 #[derive(Clone, Debug)]
 pub(crate) struct TableCellSelection {
     pub table: u64,
-    pub anchor: u64,
-    pub active: u64,
+    anchor: CellCorner,
+    active: CellCorner,
+}
+
+/// A covered slot has no independent text position or block identity. Keep
+/// its coordinate inside the spanning origin. A hole belongs to its row.
+#[derive(Clone, Copy, Debug)]
+enum CellCorner {
+    Origin { id: u64, down: usize, across: usize },
+    Hole { row_id: u64, column: usize },
+}
+
+impl TableCellSelection {
+    pub(super) fn new(
+        table: &crate::document::MarkdownTable,
+        extent: &TableSelectionExtent,
+    ) -> Self {
+        let corner = |r: usize, c: usize| {
+            let cell = &table.rows[r].cells[c];
+            if let Some(h) = &cell.html {
+                CellCorner::Origin {
+                    id: table.rows[h.row].cells[h.column].id,
+                    down: r - h.row,
+                    across: c - h.column,
+                }
+            } else if table.html.is_some() {
+                CellCorner::Hole {
+                    row_id: table.rows[r].id,
+                    column: c,
+                }
+            } else {
+                CellCorner::Origin {
+                    id: cell.id,
+                    down: 0,
+                    across: 0,
+                }
+            }
+        };
+        Self {
+            table: table.id,
+            anchor: corner(extent.anchor_row, extent.anchor_column),
+            active: corner(extent.active_row, extent.active_column),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -24,6 +66,62 @@ impl TableSelectionExtent {
     pub fn columns(&self) -> Range<usize> {
         self.anchor_column.min(self.active_column)..self.anchor_column.max(self.active_column) + 1
     }
+
+    /// Extend each edge over intersecting spans, including spans reached by
+    /// a previous extension. Scan newly exposed slots only.
+    pub(super) fn including_spans(
+        &self,
+        table: &crate::document::MarkdownTable,
+    ) -> Result<Self, DocumentError> {
+        let (mut rows, mut cols) = (self.rows(), self.columns());
+        if rows.end > table.rows.len() || cols.end > table.columns.len() {
+            return Err(DocumentError::UnsupportedFormatting);
+        }
+        if table.html.is_none() {
+            return Ok(self.clone());
+        }
+        let mut pending = vec![(rows.clone(), cols.clone())];
+        while let Some((rr, cc)) = pending.pop() {
+            for r in rr {
+                for cell in &table.rows[r].cells[cc.clone()] {
+                    let Some(h) = &cell.html else { continue };
+                    if h.row < rows.start {
+                        pending.push((h.row..rows.start, cols.clone()));
+                        rows.start = h.row;
+                    }
+                    if h.row + h.rowspan > rows.end {
+                        pending.push((rows.end..h.row + h.rowspan, cols.clone()));
+                        rows.end = h.row + h.rowspan;
+                    }
+                    if h.column < cols.start {
+                        pending.push((rows.clone(), h.column..cols.start));
+                        cols.start = h.column;
+                    }
+                    if h.column + h.colspan > cols.end {
+                        pending.push((rows.clone(), cols.end..h.column + h.colspan));
+                        cols.end = h.column + h.colspan;
+                    }
+                }
+            }
+        }
+        let directed = |range: Range<usize>, reverse: bool| {
+            if reverse {
+                (range.end - 1, range.start)
+            } else {
+                (range.start, range.end - 1)
+            }
+        };
+        let (anchor_row, active_row) = directed(rows, self.active_row < self.anchor_row);
+        let (anchor_column, active_column) =
+            directed(cols, self.active_column < self.anchor_column);
+        Ok(Self {
+            table: table.id,
+            anchor_row,
+            active_row,
+            anchor_column,
+            active_column,
+        })
+    }
 }
 
 impl CommandInterpreter {
@@ -34,10 +132,10 @@ impl CommandInterpreter {
         }
         let table = document
             .projection()
-            .tables()
-            .iter()
-            .find(|table| table.id == selected.table)?;
-        let locate = |id, at| {
+            .table_at(self.cursor)
+            .and_then(|t| t.at_offset(self.cursor, Some(selected.table)))
+            .or_else(|| document.projection().table_by_id(selected.table))?;
+        let locate_origin = |id, at| {
             let row = table
                 .rows
                 .partition_point(|row| row.range.start <= at)
@@ -61,6 +159,27 @@ impl CommandInterpreter {
                     .map(|column| (row, column))
             })
         };
+        let locate = |corner, at| match corner {
+            CellCorner::Origin { id, down, across } => {
+                let (r, c) = locate_origin(id, at)?;
+                if down != 0 || across != 0 {
+                    let origin = table.rows[r].cells[c].html.as_ref()?;
+                    if down >= origin.rowspan || across >= origin.colspan {
+                        return None;
+                    }
+                }
+                Some((r + down, c + across))
+            }
+            CellCorner::Hole { row_id, column } => {
+                let row = table.rows.iter().position(|row| row.id == row_id)?;
+                table.rows[row]
+                    .cells
+                    .get(column)?
+                    .html
+                    .is_none()
+                    .then_some((row, column))
+            }
+        };
         let (anchor_row, anchor_column) = locate(selected.anchor, self.visual_anchor?)?;
         let (active_row, active_column) = locate(selected.active, self.cursor)?;
         Some(TableSelectionExtent {
@@ -82,10 +201,16 @@ impl CommandInterpreter {
         }
         let table = document
             .projection()
-            .tables()
-            .iter()
-            .find(|table| table.id == extent.table)
+            .table_by_id(extent.table)
             .ok_or(DocumentError::UnsupportedFormatting)?;
+        if extent.anchor_row >= table.rows.len()
+            || extent.active_row >= table.rows.len()
+            || extent.anchor_column >= table.columns.len()
+            || extent.active_column >= table.columns.len()
+        {
+            return Err(DocumentError::UnsupportedFormatting);
+        }
+        let extent = extent.including_spans(table)?;
         let cell = |row: usize, column: usize| table.rows.get(row).and_then(|value| value.cells.get(column))
             .ok_or(DocumentError::UnsupportedFormatting);
         let (mut anchor, mut active) = (cell(extent.anchor_row, extent.anchor_column)?,
@@ -105,11 +230,11 @@ impl CommandInterpreter {
         self.clear_pending();
         self.retire_typing_context();
         self.invalidate_replace_restoration();
-        self.table_cells = Some(TableCellSelection {
-            table: table.id,
-            anchor: anchor.id,
-            active: active.id,
-        });
+        self.table_cells = Some(TableCellSelection::new(table, &extent));
+        if table.single_origin(extent.rows(), extent.columns()) {
+            anchor = cell(extent.rows().start, extent.columns().start)?;
+            active = anchor;
+        }
         self.table_tab_selection = false;
         // The offsets span both edge cells in the rectangle's direction, so a
         // rectangle of every cell spans exactly the table's text.
@@ -163,7 +288,7 @@ impl CommandInterpreter {
     /// replacing it removes the table, so hand the ordinary text-selection
     /// path exactly the table's text.
     fn select_whole_table_text(&mut self, document: &Document, extent: &TableSelectionExtent) -> bool {
-        let Some(table) = document.projection().tables().iter().find(|table| table.id == extent.table) else {
+        let Some(table) = document.projection().table_by_id(extent.table) else {
             return false;
         };
         if extent.rows() != (0..table.rows.len()) || extent.columns() != (0..table.columns.len()) {
@@ -319,6 +444,14 @@ impl CommandInterpreter {
         let Some((table, row, column)) = target else {
             return Ok(None);
         };
+        if value
+            .clipboard_fragment()
+            .is_some_and(|fragment| fragment.has_complex_table())
+        {
+            return Ok(Some(CommandOutput::unsupported(
+                "A grid containing merged or nested cells cannot be pasted into another table.",
+            )));
+        }
         if count != 1 {
             return Ok(Some(CommandOutput::unsupported(
                 "Counted table matrix paste is not supported. Paste the matrix once.",
@@ -451,7 +584,7 @@ impl CommandInterpreter {
                         .map_err(|_| DocumentError::UnsupportedFormatting)?;
                     if *operation == 'y' {
                         self.yank_register(requested, value);
-                        if let Some(table) = document.projection().tables().iter().find(|table| table.id == extent.table) {
+                        if let Some(table) = document.projection().table_by_id(extent.table) {
                             let start = table.rows[extent.rows().start].cells[extent.columns().start].range.start;
                             let end = table.rows[extent.rows().end - 1].cells[extent.columns().end - 1].range.end;
                             self.note_affected_range(document, start..end, false, false);
@@ -574,24 +707,68 @@ impl CommandInterpreter {
         let Some((table, row, cell)) = document.projection().table_cell_at(self.cursor) else {
             return Ok(None);
         };
-        let table_id = table.id;
-        let row_index = table
-            .rows
-            .partition_point(|candidate| candidate.range.start < row.range.start);
-        let column = row
-            .cells
-            .partition_point(|candidate| candidate.range.start < cell.range.start);
-        let range = cell.range.clone();
+        let innermost = table.at_offset(self.cursor, None).unwrap_or(table);
+        let range = innermost
+            .cell_at(self.cursor)
+            .map_or(cell, |(_, inner)| inner)
+            .range
+            .clone();
         if tab {
-            let columns = table.columns.len();
             let backwards = matches!(event, InputEvent::Key(Key::BackTab));
-            let ordinal = row_index * columns + column;
-            if backwards && ordinal == 0 {
-                return Ok(Some(CommandOutput::complete()));
+            // At a nested edge, continue with the containing cell's next
+            // sibling. Only a forward Tab at the outer edge adds a row.
+            let mut grids = vec![(table, row, cell)];
+            while let Some(child) = grids
+                .last()
+                .and_then(|(_, _, cell)| cell.nested.as_ref())
+                .and_then(|children| {
+                    children.iter().find(|grid| {
+                        grid.range.start <= self.cursor && self.cursor <= grid.range.end
+                    })
+                })
+            {
+                let Some((row, cell)) = child.cell_at(self.cursor) else {
+                    break;
+                };
+                grids.push((child, row, cell));
             }
-            let target = if backwards { ordinal - 1 } else { ordinal + 1 };
+            let (table, columns, target) = loop {
+                let (grid, row, cell) = grids.pop().expect("outer table");
+                let (r, c) = if let Some(origin) = &cell.html {
+                    (origin.row, origin.column)
+                } else {
+                    (
+                        grid.rows
+                            .partition_point(|candidate| candidate.range.start < row.range.start),
+                        row.cells
+                            .partition_point(|candidate| candidate.range.start < cell.range.start),
+                    )
+                };
+                let columns = grid.columns.len();
+                let ordinal = r * columns + c;
+                let limit = grid.rows.len() * columns;
+                let available = |n: &usize| {
+                    grid.html.is_none() || !grid.rows[*n / columns].cells[*n % columns].missing
+                };
+                let next = if backwards {
+                    (0..ordinal).rev().find(available)
+                } else {
+                    (ordinal + 1..limit).find(available)
+                };
+                if let Some(target) = next {
+                    break (grid, columns, target);
+                }
+                if grids.is_empty() {
+                    if backwards || grid.html.as_ref().is_some_and(|html| !html.editable) {
+                        return Ok(Some(CommandOutput::complete()));
+                    }
+                    break (grid, columns, limit);
+                }
+            };
+            let table_id = table.id;
             let mut changed = false;
-            let append_row = target >= table.rows.len() * columns;
+            let row_count = table.rows.len();
+            let append_row = target >= row_count * columns;
             document.end_edit_group();
             document.begin_edit_group();
             if append_row {
@@ -601,7 +778,7 @@ impl CommandInterpreter {
                         document.revision(),
                         TableEditIntent::InsertRow {
                             table: table_id,
-                            row: row_index,
+                            row: row_count - 1,
                             after: true,
                         },
                     )
@@ -613,12 +790,32 @@ impl CommandInterpreter {
             }
             let table = document
                 .projection()
-                .tables()
-                .iter()
-                .find(|value| value.id == table_id)
+                .table_by_id(table_id)
                 .or_else(|| document.projection().table_at(range.start))
                 .ok_or(DocumentError::UnsupportedFormatting)?;
-            let next = &table.rows[target / columns].cells[target % columns];
+            let next = table
+                .rows
+                .get(target / columns)
+                .and_then(|row| row.cells.get(target % columns))
+                .ok_or(DocumentError::UnsupportedFormatting)?;
+            let mut next = next;
+            while let Some(children) = &next.nested {
+                let child = if backwards {
+                    children.last()
+                } else {
+                    children.first()
+                };
+                let Some(child) = child else { break };
+                let edge = if backwards {
+                    child.range.end
+                } else {
+                    child.range.start
+                };
+                let Some((_, inner)) = child.cell_at(edge) else {
+                    break;
+                };
+                next = inner;
+            }
             let next_range = next.range.clone();
             self.retire_typing_context();
             self.invalidate_replace_restoration();

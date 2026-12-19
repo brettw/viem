@@ -752,6 +752,49 @@ fn prose_edits_near_html_images_keep_projection_work_bounded_as_documents_grow()
 }
 
 #[test]
+fn unsized_images_in_raw_table_cells_use_html_and_preserve_surrounding_markup() {
+    // Exercise every caret and normalized selection, including the entire cell.
+    for range in (0..=4).flat_map(|start| (start..=4).map(move |end| start..end)) {
+        let source = "<table><tr><td>cell</td></tr></table>";
+        let mut doc = document(source, Format::Markdown);
+        apply(&mut doc, ImageEditIntent::Insert {
+            range: range.clone(),
+            text: "a \"cat\"".into(),
+            destination: "pic.png?a=1&b=2".into(),
+            width: None,
+            height: None,
+        });
+        let left = &"cell"[..range.start];
+        let right = &"cell"[range.end..];
+        let image = r#"<img src="pic.png?a=1&amp;b=2" alt="a &quot;cat&quot;">"#;
+        let expected = source.replace("cell", &format!("{left}{image}{right}"));
+        assert_eq!(doc.source_bytes(), expected.as_bytes());
+        assert_eq!(doc.text(), format!("{left}\u{fffc}{right}"));
+        let reopened = document(&expected, Format::Markdown);
+        let snapshot = |d: &Document| {
+            d.image_snapshot_at(d.text_point(range.start).unwrap()).unwrap().unwrap()
+        };
+        assert_eq!(snapshot(&doc), snapshot(&reopened));
+        assert!(doc.undo());
+        assert_eq!(doc.source_bytes(), source.as_bytes());
+        assert!(doc.redo());
+        assert_eq!(doc.source_bytes(), expected.as_bytes());
+    }
+}
+
+#[test]
+fn unsized_images_in_markdown_regions_of_html_cells_use_markdown() {
+    let source = "<table><tr><td>\n\ncell\n\n</td></tr></table>";
+    let mut doc = document(source, Format::Markdown);
+    apply(&mut doc, ImageEditIntent::Insert {
+        range: 2..2, text: "alt".into(), destination: "pic.png".into(), width: None, height: None,
+    });
+    let expected = source.replace("cell", "ce![alt](<pic.png>)ll");
+    assert_eq!(doc.source_bytes(), expected.as_bytes());
+    assert_eq!(doc.text(), "ce\u{fffc}ll");
+}
+
+#[test]
 fn explicit_image_size_insertion_is_verified_and_undoable() {
     for (width, height) in [(Some(320), Some(180)), (Some(320), None), (None, Some(180))] {
         let mut doc = document("before after", Format::Markdown);

@@ -778,7 +778,11 @@ impl RegionalHardLineLayout {
             row.hard_line_index = hard_line_index;
             row.hard_line_range = shift_range(&row.hard_line_range, byte_delta)?;
             row.text_range = shift_range(&row.text_range, byte_delta)?;
-            if let Some(cell) = &mut row.table_cell { cell.text_range = shift_range(&cell.text_range, byte_delta)?; }
+            let mut owner = row.table_cell.as_mut();
+            while let Some(cell) = owner {
+                cell.text_range = shift_range(&cell.text_range, byte_delta)?;
+                owner = cell.parent.as_mut().map(Arc::make_mut);
+            }
             for cluster in &mut row.clusters {
                 cluster.text_range = shift_range(&cluster.text_range, byte_delta)?;
             }
@@ -1692,8 +1696,9 @@ impl LayoutSnapshot {
         if !self.covers_hit_y(point.y) {
             return Err(LayoutError::OutsideMaterializedCoverage);
         }
-        let cell = self.table_cells.iter().find(|cell| cell.rect.x <= point.x && point.x < cell.rect.x + cell.rect.width
+        let cell = self.table_cells.iter().filter(|cell| cell.rect.x <= point.x && point.x < cell.rect.x + cell.rect.width
             && cell.rect.y <= point.y && point.y < cell.rect.y + cell.rect.height)
+            .min_by(|a,b| (a.rect.width * a.rect.height).total_cmp(&(b.rect.width * b.rect.height)))
             .or_else(|| {
                 // Just above a padded first line (including a border rounded
                 // to a device pixel), y alone identifies a row band, not its
@@ -1708,7 +1713,10 @@ impl LayoutSnapshot {
                     })
             });
         let row_index = if let Some(cell) = cell {
-            self.rows.iter().enumerate().filter(|(_, row)| row.table_cell.as_ref().is_some_and(|candidate| candidate.cell_id == cell.cell_id))
+            self.rows.iter().enumerate().filter(|(_, row)| {
+                std::iter::successors(row.table_cell.as_ref(), |owner| owner.parent.as_deref())
+                    .any(|candidate| candidate.cell_id == cell.cell_id)
+            })
                 .min_by(|(_, left), (_, right)| {
                     let distance = |row: &VisualRow| if point.y < row.y { row.y - point.y }
                         else { (point.y - row.y - row.height()).max(0.) };
@@ -4116,7 +4124,14 @@ fn translate_partial_snapshot(
         translate_row_vertically(row, delta)?;
     }
     refreshed.row_intervals.translate(delta);
-    for cell in &mut refreshed.table_cells { cell.rect.y += delta; cell.table_row_rect.y += delta; }
+    for cell in &mut refreshed.table_cells {
+        let mut owner = Some(cell);
+        while let Some(cell) = owner {
+            cell.rect.y += delta;
+            cell.table_row_rect.y += delta;
+            owner = cell.parent.as_mut().map(Arc::make_mut);
+        }
+    }
     for table in &mut refreshed.tables { table.rect.y += delta; }
     let LayoutCoverage::PartialHardLines {
         vertical_range,
@@ -4157,9 +4172,11 @@ fn checked_layout_sum(left: f32, right: f32) -> Result<f32, ViewHeightIndexError
 /// refinements must therefore translate provider bounds along with the row and
 /// baseline used to draw them.
 fn translate_row_vertically(row: &mut VisualRow, delta: f32) -> Result<(), ViewHeightIndexError> {
-    if let Some(cell) = &mut row.table_cell {
+    let mut owner = row.table_cell.as_mut();
+    while let Some(cell) = owner {
         cell.rect.y = checked_layout_sum(cell.rect.y, delta)?;
         cell.table_row_rect.y = checked_layout_sum(cell.table_row_rect.y, delta)?;
+        owner = cell.parent.as_mut().map(Arc::make_mut);
     }
     row.y = checked_layout_sum(row.y, delta)?;
     row.baseline = checked_layout_sum(row.baseline, delta)?;
@@ -4222,7 +4239,10 @@ fn content_width_from_row(row: &VisualRow, viewport_width: f32) -> f32 {
         // A cell content box is not the viewport's paragraph box. Treating
         // the space after it as canvas padding duplicates its trailing padding
         // and makes every fitting table spuriously horizontally scrollable.
-        return decoration_right.max(positioned_right).max(cell.table_x + cell.table_width);
+        return std::iter::successors(Some(cell), |owner| owner.parent.as_deref())
+            .fold(decoration_right.max(positioned_right), |right, owner| {
+                right.max(owner.table_x + owner.table_width)
+            });
     }
     let paragraph_box_right = row.paragraph_content_x + row.paragraph_content_width;
     let trailing_canvas = (viewport_width - paragraph_box_right).max(0.0);
@@ -5234,7 +5254,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
             for (index, slice) in line_slices.iter().enumerate() {
                 if context.contains_line(&slice.full_range) && !reused_table_lines[index] {
                     self.table_line(context, &slice.full_range, document_id, document_revision, view,
-                        slice.hard_line_index, layout_revision, content_insets, &line_paragraphs[index].style, 0., false, &control)?;
+                        slice.hard_line_index, layout_revision, content_insets, &line_paragraphs[index].style, 0., true, &control)?;
                 }
             }
         }
@@ -6915,8 +6935,8 @@ fn resolve_flow_line_paragraph(
     let (first_cell, last_cell, row_count) = {
         let cells = &table.rows[row].cells;
         (
-            cells.first().map(|cell| &cell.range),
-            cells.last().map(|cell| &cell.range),
+            cells.iter().find(|cell| table.html.is_none() || !cell.missing).map(|cell| &cell.range),
+            cells.iter().rev().find(|cell| table.html.is_none() || !cell.missing).map(|cell| &cell.range),
             table.rows.len(),
         )
     
@@ -6930,8 +6950,10 @@ fn resolve_flow_line_paragraph(
     paragraph.paragraph_id = None;
     paragraph.is_first_hard_line = true;
     paragraph.style.text_range = line.clone();
-    paragraph.style.margin_top = if row == 0 { table_style.margin_top } else { 0. };
-    paragraph.style.margin_bottom = if row + 1 == row_count {
+    let first_row = line.start == table.range.start;
+    let last_row = row + 1 == row_count || line.end == table.range.end;
+    paragraph.style.margin_top = if first_row { table_style.margin_top } else { 0. };
+    paragraph.style.margin_bottom = if last_row {
         table_style.margin_bottom
     } else {
         0.
@@ -6943,8 +6965,8 @@ fn resolve_flow_line_paragraph(
         .iter()
         .map(|container| {
             let mut container = container.clone();
-            container.starts_here &= row == 0;
-            container.ends_here = row + 1 == row_count
+            container.starts_here &= first_row;
+            container.ends_here = last_row
                 && last.as_ref().is_some_and(|last| {
                     last.style
                         .containers

@@ -347,7 +347,9 @@ This paragraph follows that empty paragraph. GitHub collapses surplus blank sepa
 
 ## Tables
 
-Columns grow to fit their contents. Explicit breaks add lines inside a cell.
+Narrow the window to wrap cell text. A word wider than the window extends
+the horizontal scroll range for the whole view. Explicit breaks stay in the
+same cell at every width.
 To continue after a table, press `o` on its last row or Enter in an empty last
 row; in Insert, Down from the last row of a table that ends the document works
 too.
@@ -948,8 +950,8 @@ The pipe table has a header. Compare it with the headerless version below.
 | Local | 3 |
 | Express | 5 |
 
-This imported HTML table has the same structure as a table inserted with
-Header unchecked. Local and 3 are ordinary data cells in the first row.
+Uncheck **Header** in Insert Table and choose 2 columns and 2 body rows.
+The inserted HTML table has the same structure as this example once filled. Local and 3 are ordinary data cells in the first row.
 There should be no blank row above them.
 
 <table>

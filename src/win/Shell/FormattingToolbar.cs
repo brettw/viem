@@ -370,8 +370,8 @@ internal sealed partial class FormattingToolbar : EditorToolbar
             tablePicker.Closed += () => { pickerSelection = null; PopupsClosed?.Invoke(); };
         }
         pickerSelection = context.selection;
-        tablePicker.Open(press, (columns, rows) => {
-            if (View == view) Run(() => view.InsertTable(columns, rows, context.selection));
+        tablePicker.Open(press, (columns, rows, includeHeader) => {
+            if (View == view) Run(() => view.InsertTable(columns, rows, includeHeader, context.selection));
         }, anchor);
     }
 

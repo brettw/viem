@@ -26,6 +26,16 @@ Add a feature matrix there when useful, selecting existing tests where possible.
 The contract stage complements the focused suites; it does not replace required
 consistency, full-suite, or native checks.
 
+## Tables
+
+Run `python3 scripts/validate.py contract --contract tables` for examples
+of the [table editing and layout contracts](../tables.md#acceptance-checks).
+A table has separate source, grid and display coordinates. Check authored
+origins and groups after reopening, including empty cells, a row covered
+entirely by a span and nested tables sharing a text position. A soft wrap
+changes none of the offsets used for commands, copy or undo. Exercise both
+directions of a cell selection, then repeat the action with stale geometry.
+
 ## Line deletion caret policy
 
 Preview linewise deletion follows the next surviving character, even if paragraph

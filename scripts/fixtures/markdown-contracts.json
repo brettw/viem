@@ -1,4 +1,15 @@
 {
+  "tables": {
+    "mixed Markdown and HTML": "markdown_tables::html_grid_mixed_regions_reuse_markdown_block_grammar_within_a_single_cell",
+    "coverage without phantom text": "markdown_tables::html_grid_covered_slots_and_holes_never_create_logical_lines_or_caret_stops",
+    "geometry across widths": "markdown_table_boxes::reference::pipe_and_html_match_the_resize_sequence_and_fresh_layout",
+    "first input and containers": "markdown_table_html_edit::headerless_insertion_limits_preserve_containers_and_first_input",
+    "source spelling and undo": "markdown_table_html_edit::promotion_preserves_inline_spelling_and_prose",
+    "group boundaries": "markdown_table_html_edit::zero_rowspan_follows_group_until_split",
+    "protected edits": "markdown_table_html_edit::unsafe_merge_is_atomic",
+    "clipboard": "markdown_table_html_edit::copy_spanning_cell_emits_one_origin_with_covered_fields",
+    "selection and menu": "markdown_table_ffi::merge_promotes_only_one_table_and_split_reuses_the_boundary"
+  },
   "preview-line-endings": {
     "opening a literal carriage return row": "line_ending_open_policy::mixed_ending_preview_keeps_a_literal_carriage_return_on_its_own_line",
     "exposing a literal carriage return with a deletion": "line_ending_open_policy::deleting_text_beside_a_literal_cr_preserves_the_folded_space",

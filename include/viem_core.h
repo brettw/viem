@@ -1690,6 +1690,12 @@ typedef struct ViemLogicalSelectionIdentity {
  * it, with or without a group. */
 #define VIEM_TABLE_ROW_SELECTION 16u
 #define VIEM_TABLE_COLUMN_SELECTION 32u
+#define VIEM_TABLE_CAN_MERGE 64u
+#define VIEM_TABLE_CAN_SPLIT_HORIZONTAL 128u
+#define VIEM_TABLE_CAN_SPLIT_VERTICAL 256u
+#define VIEM_TABLE_HTML 512u
+#define VIEM_TABLE_READ_ONLY 1024u
+#define VIEM_TABLE_ROW_HEADER 2048u
 #define VIEM_TABLE_ALIGN_UNSPECIFIED 0u
 #define VIEM_TABLE_ALIGN_LEFT 1u
 #define VIEM_TABLE_ALIGN_CENTER 2u
@@ -1705,6 +1711,9 @@ typedef struct ViemLogicalSelectionIdentity {
 #define VIEM_TABLE_DELETE_COLUMN 6u
 #define VIEM_TABLE_SET_ALIGNMENT 7u
 #define VIEM_TABLE_CLEAR_CELL 8u
+#define VIEM_TABLE_MERGE 9u
+#define VIEM_TABLE_SPLIT_HORIZONTAL 10u
+#define VIEM_TABLE_SPLIT_VERTICAL 11u
 
 typedef struct ViemTableContext {
   uint32_t flags;
@@ -1714,7 +1723,7 @@ typedef struct ViemTableContext {
   uint64_t column;
   uint64_t rows;
   uint64_t columns;
-  /* Exclusive ends of the target; row + 1 and column + 1 for one cell. */
+  /* Exclusive ends of the selected rectangle or single target slot. */
   uint64_t row_end;
   uint64_t column_end;
   uint32_t alignment;
@@ -1724,6 +1733,7 @@ typedef struct ViemInsertTable {
   ViemLogicalSelectionIdentity expected_selection;
   uint32_t columns;
   uint32_t body_rows;
+  uint32_t include_header; /* Boolean. Zero creates a headerless HTML table. */
 } ViemInsertTable;
 
 typedef struct ViemTableAction {
@@ -1745,6 +1755,8 @@ typedef struct ViemTableCell {
   ViemLayoutRect table_rect;
   uint32_t alignment;
   uint32_t flags;
+  uint32_t row_span;
+  uint32_t column_span;
 } ViemTableCell;
 
 typedef struct ViemTableSelection {
@@ -2552,8 +2564,11 @@ ViemStatus viem_core_view_list_selection(
     ViemLogicalSelectionIdentity *out_selection);
 ViemStatus viem_core_view_table_context(ViemCoreHandle core, ViemViewId view,
     ViemTableContext *out_context);
+/* Use table_id 0 for the innermost grid, or an exact grid identity where
+ * a parent and child share a text offset. */
 ViemStatus viem_core_view_table_context_at(ViemCoreHandle core, ViemViewId view,
     uint64_t document_id, uint64_t document_revision, uint64_t text_offset,
+    uint64_t table_id,
     ViemTableContext *out_context);
 ViemStatus viem_core_view_insert_table(ViemCoreHandle core, ViemViewId view,
     const ViemInsertTable *request, ViemCoreOutcome *out_outcome);
@@ -2562,6 +2577,11 @@ ViemStatus viem_core_view_table_action(ViemCoreHandle core, ViemViewId view,
 ViemStatus viem_core_view_copy_table_cells(ViemCoreHandle core, ViemViewId view,
     const ViemLayoutSnapshotIdentity *expected, ViemTableCell *output,
     uint64_t output_capacity, uint64_t *out_required);
+/* Header associations for one materialized origin. Headers outside the
+ * snapshot have a zero cell rect and retain their exact logical ranges. */
+ViemStatus viem_core_view_copy_table_headers(ViemCoreHandle core, ViemViewId view,
+    const ViemLayoutSnapshotIdentity *expected, uint64_t table_id, uint64_t cell_id,
+    ViemTableCell *output, uint64_t output_capacity, uint64_t *out_required);
 ViemStatus viem_core_view_table_selection(ViemCoreHandle core, ViemViewId view,
     ViemTableSelection *out_selection);
 ViemStatus viem_core_view_select_table_cells(ViemCoreHandle core, ViemViewId view,

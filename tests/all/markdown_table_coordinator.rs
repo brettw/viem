@@ -388,6 +388,7 @@ fn end_motion_in_a_giant_table_cell_reveals_exact_caret_geometry() {
             .unwrap();
             let mut core = Core::new(document);
             let view = core.add_view(MockTextMeasurementProvider::new(), 600., 300.);
+            core.handle(view, CoreEvent::SetWrap(false)).unwrap();
             let table = &core.document().projection().tables()[0];
             let range = table.rows[1].cells[0].range.clone();
             if warm {

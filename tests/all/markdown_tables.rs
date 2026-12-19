@@ -1279,3 +1279,227 @@ fn text_edits_covering_a_whole_one_cell_table_remove_it_like_any_table() {
         }
     }
 }
+
+#[test]
+fn html_grid_tracks_origins_group_boundaries_and_effective_hints() {
+    use viem_core::document::{TableVerticalAlignment, TableWidth};
+    let text = concat!(
+        "<TABLE dir=rtl align=center><thead><tr><th>Name</th><th>Cost</th></tr></thead>",
+        "<tbody valign=top><tr><td rowspan='0'>A</td><td align=right width='25%'>1</td></tr>",
+        "<tr><td align=right nowrap=false>2</td></tr></tbody>",
+        "<tbody><tr><th colspan='2'>subtotal</th></tr></tbody></TABLE>"
+    );
+    let d = doc(text, Format::Markdown);
+    assert_eq!(d.source_bytes(), text.as_bytes());
+    let grid = &d.projection().tables()[0];
+    assert_eq!(grid.source_range, 0..text.len());
+    let html = grid.html.as_ref().unwrap();
+    assert!(html.editable && html.rtl && html.centered);
+    assert_eq!((grid.rows.len(), grid.columns.len()), (4, 2));
+    let info = |r:usize,c:usize| grid.rows[r].cells[c].html.as_ref().unwrap();
+    assert_eq!(info(0,1).alignment, TableAlignment::Right);
+    assert_eq!(info(1,1).vertical, TableVerticalAlignment::Top);
+    assert_eq!(info(1,1).width, Some(TableWidth::Percent(25)));
+    assert!(info(2,1).nowrap);
+    assert_eq!(info(1,0).rowspan, 2);
+    assert_eq!(info(3,0).colspan, 2);
+    assert!(grid.rows[2].cells[0].missing);
+    assert!(grid.rows[3].cells[1].missing);
+    let (_, _, origin) = d.projection().table_cell_at(grid.rows[2].cells[0].range.start).unwrap();
+    assert_eq!(&text[origin.source_range.clone()], "2");
+    assert_eq!(d.text(), "Name\nCost\nA\n1\n2\nsubtotal");
+    assert_eq!(&text[info(1,0).element.clone()], "<td rowspan='0'>A</td>");
+}
+
+#[test]
+fn html_grid_respects_markdown_boundaries_and_raw_html_whitespace() {
+    let source = concat!(
+        "Before\n\n<table>\n<tr><td>**x**   &amp; <b>y</b><br>z</td><td>\n\n",
+        "**bold**\n\nnext\n\n</td></tr>\n</table>\n\nAfter"
+    );
+    let d = doc(source, Format::Markdown);
+    assert_eq!(d.text(), "Before\n**x** & y\nz\nbold\nnext\nAfter");
+    let cells = &d.projection().tables()[0].rows[0].cells;
+    assert!(!cells[0].html.as_ref().unwrap().markdown);
+    assert!(cells[1].html.as_ref().unwrap().markdown);
+    assert_eq!(&source[cells[1].source_range.clone()], "\n\n**bold**\n\nnext\n\n");
+    assert_eq!(&d.text()[cells[1].range.clone()], "bold\nnext");
+}
+
+#[test]
+fn html_grid_moves_caption_and_first_footer_without_reordering_source() {
+    let text = concat!(
+        "<table><caption>title</caption>",
+        "<tfoot><tr><td>total</td></tr></tfoot>",
+        "<tr><td>one</td></tr></table>"
+    );
+    let d = doc(text, Format::Markdown);
+    assert_eq!(d.text(), "title\none\ntotal");
+    let grid = &d.projection().tables()[0];
+    assert!(grid.rows[1].html.as_ref().unwrap().foot);
+    assert!(grid.rows[0].source_range.start > grid.rows[1].source_range.start);
+    assert_eq!(d.source_bytes(), text.as_bytes());
+}
+
+#[test]
+fn html_grid_omitted_tags_recover_and_fenced_lookalikes_stay_literal() {
+    let source = "<table><td>a<td>b</table>\n\n```\n<table><td>code</table>\n```";
+    let d = doc(source, Format::Markdown);
+    assert_eq!(d.projection().tables().len(), 1);
+    let grid = &d.projection().tables()[0];
+    assert!(!grid.html.as_ref().unwrap().editable);
+    assert_eq!(&d.text()[grid.range.clone()], "a\nb");
+    assert!(d.text().contains("<table><td>code</table>"));
+}
+
+#[test]
+fn html_grid_quoted_utf16_retains_physical_source_ranges() {
+    let text = "> <table>\r\n> <tr><td>猫</td><td></td></tr>\r\n> </table>";
+    let source: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let d = Document::from_bytes(source.clone(), Encoding::Utf16Le, Format::Markdown).unwrap();
+    let cells = &d.projection().tables()[0].rows[0].cells;
+    assert_eq!(d.text(), "猫\n");
+    assert_eq!(source[cells[0].source_range.clone()], ('猫' as u16).to_le_bytes());
+    assert!(cells[1].source_range.is_empty());
+    assert_eq!(source, d.source_bytes());
+}
+
+#[test]
+fn html_grid_nested_syntaxes_retain_their_own_identity_and_ranges() {
+    for (source, outer_is_html, inner_is_html, content) in [
+        (
+            "<table><tr><td>π<table><tr><td>inner</td></tr></table>猫</td></tr></table>",
+            true,
+            true,
+            "π\ninner\n猫",
+        ),
+        (
+            "<table><tr><td>\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n</td></tr></table>",
+            true,
+            false,
+            "a\nb\n1\n2",
+        ),
+        (
+            "| title |\n| - |\n| <table><tr><td>inner</td></tr></table> |",
+            false,
+            true,
+            "inner",
+        ),
+    ] {
+        let d = doc(source, Format::Markdown);
+        let tables = d.projection().tables();
+        assert_eq!(tables.len(), 1, "{source}");
+        let outer = &tables[0];
+        assert_eq!(outer.html.is_some(), outer_is_html);
+        let cell = &outer.rows[outer.rows.len() - 1].cells[0];
+        assert_eq!(&d.text()[cell.range.clone()], content, "{source}");
+        let child = &cell.nested.as_ref().unwrap()[0];
+        assert_eq!(child.html.is_some(), inner_is_html);
+        assert_ne!(child.id, outer.id);
+        assert_ne!(child.rows[0].cells[0].id, cell.id);
+        assert!(cell.source_range.start <= child.source_range.start);
+        assert!(cell.source_range.end >= child.source_range.end);
+        let html = String::from_utf8(d.prepare_html_export().render().unwrap()).unwrap();
+        assert_eq!(html.matches("<table").count(), 2);
+        assert_eq!(html.matches("</table>").count(), 2);
+        assert_eq!(d.source_bytes(), source.as_bytes());
+    }
+}
+
+#[test]
+fn html_grid_export_uses_roles_spans_and_safe_semantic_attributes() {
+    let source = concat!(
+        "<table align=center><caption>revenue</caption>",
+        "<tfoot><tr><td colspan=2>sum</td></tr></tfoot>",
+        "<tbody><tr><th scope=row rowspan=2 id=name>Value</th>",
+        "<td onclick='launch()' headers='name' width=33%>first<br>second</td></tr>",
+        "<tr><td>third</td></tr></tbody></table>"
+    );
+    let d = doc(source, Format::Markdown);
+    let html = String::from_utf8(d.prepare_html_export().render().unwrap()).unwrap();
+    assert_eq!(html.matches("revenue").count(), 1);
+    assert!(html.contains("<caption>"));
+    assert!(!html.contains("<thead>"));
+    assert!(html.find("<tbody>").unwrap() < html.find("<tfoot>").unwrap());
+    assert_eq!(html.matches("<td ").count(), 3);
+    for attr in ["scope=\"row\"", "headers=\"name\"", "rowspan=\"2\"", "colspan=\"2\"", "width:33%", "<br>"] {
+        assert!(html.contains(attr), "{attr}");
+    }
+    assert!(!html.contains("onclick"));
+    assert!(!html.contains("launch()"));
+}
+
+#[test]
+fn html_grid_column_headers_use_agreement_below_them_but_row_labels_do_not() {
+    let d = doc(concat!(
+        "<table><tr><td align=left>before</td><td>before</td></tr>",
+        "<tr><th>total</th><th scope=ROW>label</th></tr>",
+        "<tr align=right><td>20</td><td>30</td></tr></table>"
+    ), Format::Markdown);
+    let row = &d.projection().tables()[0].rows[1];
+    assert_eq!(row.cells[0].html.as_ref().unwrap().alignment, TableAlignment::Right);
+    assert_eq!(row.cells[1].html.as_ref().unwrap().alignment, TableAlignment::Unspecified);
+}
+
+#[test]
+fn html_grid_covered_slots_and_holes_never_create_logical_lines_or_caret_stops() {
+    let d = doc(concat!(
+        "<table><tr></tr><tr><td rowspan=2 colspan=2>one</td></tr>",
+        "<tr></tr><tr><td>two</td><td></td><td>three</td></tr></table>"
+    ), Format::Markdown);
+    assert_eq!(d.text(), "one\ntwo\n\nthree");
+    let grid = &d.projection().tables()[0];
+    assert_eq!(grid.rows.len(), 4);
+    for offset in 0..=d.text().len() {
+        let (_, _, cell) = d.projection().table_cell_at(offset).unwrap();
+        assert!(!cell.missing);
+        assert!(cell.range.start <= offset && offset <= cell.range.end);
+    }
+    assert_eq!(d.projection().hard_line_count(), 4);
+    assert_eq!(d.projection().blocks().len(), 4);
+}
+
+#[test]
+fn html_grid_mixed_regions_reuse_markdown_block_grammar_within_a_single_cell() {
+    use viem_core::document::HtmlTableBlockKind;
+    let source = concat!(
+        "<table><tr><td>**literal**\n\n",
+        "**formatted**\n\n- first\n- second\n\n> quote\n\n",
+        "```rust\nlet x = \"</td>\";\n```\n\n",
+        "</td><td><pre>  raw\n  spacing</pre></td></tr></table>"
+    );
+    let d = doc(source, Format::Markdown);
+    let cells = &d.projection().tables()[0].rows[0].cells;
+    let first = cells[0].html.as_ref().unwrap();
+    assert_eq!(&d.text()[cells[0].range.clone()],
+        "**literal**\nformatted\nfirst\nsecond\nquote\nlet x = \"</td>\";");
+    assert!(!first.markdown_at(0..2));
+    assert!(first.markdown_at(12..14));
+    assert_eq!(first.blocks.iter().filter(|b| matches!(b.kind, HtmlTableBlockKind::Item { .. })).count(), 2);
+    assert_eq!(first.blocks.last().unwrap().kind, HtmlTableBlockKind::Code);
+    let second = cells[1].html.as_ref().unwrap();
+    assert_eq!(&d.text()[cells[1].range.clone()], "  raw\n  spacing");
+    assert_eq!(second.blocks[0].kind, HtmlTableBlockKind::Code);
+    assert_eq!(d.source_bytes(), source.as_bytes());
+}
+
+#[test]
+fn html_grid_caption_without_cells_and_unclosed_neighbor_stay_in_order() {
+    for (source,text) in [
+        ("<table></table>", ""),
+        ("<table><caption>Only <b>caption</b></caption></table>", "Only caption")
+    ] {
+        let d = doc(source, Format::Markdown);
+        assert_eq!(d.text(), text);
+        assert!(d.projection().tables().is_empty());
+        assert_eq!(d.source_bytes(), source.as_bytes());
+    }
+    let source = concat!(
+        "<table><td>First</td><td>Implicit</td></tr>\n",
+        "<table><tr><td>Second</td></tr></table>\n\nNext"
+    );
+    let d = doc(source, Format::Markdown);
+    assert_eq!(d.text(), "First\nImplicit\nSecond\nNext");
+    assert_eq!(d.projection().tables().len(), 2);
+    assert!(!d.projection().tables()[0].html.as_ref().unwrap().editable);
+}

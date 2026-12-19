@@ -861,7 +861,14 @@ mod tests {
 
     #[test]
     fn clearing_a_nested_table_keeps_retained_geometry_and_the_viewport() {
-        let source = include_str!("../../../docs/markdown_demo.md");
+        // Keep the table between two offscreen regions. The footer reverses
+        // source order elsewhere in the same projection. Language fences
+        // would independently invalidate cached lines as highlighting arrives.
+        let prose = "Other paragraph.\n\n".repeat(MAX_JOB_LINES + 1);
+        let source = format!(
+            "{prose}- A list item with a table\n\n  | Item | Value |\n  | --- | ---: |\n  | Inside the list | 4 |\n\n\
+             {prose}<table><tfoot><tr><td>Total</td></tr></tfoot><tr><td>One</td></tr></table>"
+        );
         let mut core = Core::new(Document::from_bytes_detect_encoding(source.as_bytes().to_vec(), Format::Markdown).unwrap());
         let view = core.add_view(MockTextMeasurementProvider::new(), 700.0, 400.0);
         core.handle(view, CoreEvent::Input(InputEvent::key('i'))).unwrap();
@@ -870,6 +877,8 @@ mod tests {
         let table = core.document().projection().tables().iter()
             .find(|table| core.document().text()[table.range.clone()].contains("Inside the list"))
             .unwrap().clone();
+        let reordered = &core.document().projection().tables()[1];
+        assert!(reordered.rows[0].source_range.start > reordered.rows[1].source_range.start);
         assert!(core.document().projection().blocks_for_region(&table.range).iter().all(|block| !block.containers.is_empty()));
         // Show the table in the middle of the viewport, as when selecting it.
         // Clearing every body cell keeps the table; a rectangle of every cell
@@ -893,7 +902,11 @@ mod tests {
         // layout again, which preparation completes without moving anything.
         assert_eq!(core.layout(view).unwrap().content_height().height(), extent.height(), "empty cells keep the table's height");
         assert!(core.views[&view].layout.regional_cached_line_count() + 8
-            >= core.document().projection().presentation_line_count(), "only lines near the table need layout");
+            >= core.document().projection().presentation_line_count(),
+            "only lines near table row {row} need layout, missing {:?}",
+            (0..core.document().projection().presentation_line_count())
+                .filter(|line| !core.views[&view].layout.regional_line_is_cached(*line))
+                .collect::<Vec<_>>());
         // Text outside the table keeps its place on screen.
         let outside = |rows: Vec<(std::ops::Range<usize>, i32, usize)>, table: &std::ops::Range<usize>| rows.into_iter()
             .filter(|(range, _, _)| range.end < table.start || range.start > table.end)

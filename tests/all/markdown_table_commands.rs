@@ -218,6 +218,38 @@ fn tab_separated_paste_fills_the_selected_cells_as_a_matrix() {
     assert_eq!(core.document().projection().tables()[0].columns.len(), 3);
 }
 #[test]
+fn ex_delete_to_last_line_includes_wrapped_cells_in_document_order() {
+    let source = concat!(
+        "Intro text.\n\n| Column A | Column B | Column C |\n| --- | --- | --- |\n",
+        "| a long cell that will certainly wrap at narrow widths | b | c |\n",
+        "| **bold** `code` | [link](u) | ~~s~~ |\n\nOutro text.",
+    );
+    for (at, expected) in [(0, ""), (6, ""), (12, "Intro text."), (18, "Intro text.")] {
+        let (mut core, view) = editor(source);
+        core.handle_with_layout(view, CoreEvent::Resize { width: 600., height: 2000. }).unwrap();
+        place(&mut core, view, at, false);
+        for key in ":.,$d".chars() {
+            core.handle_with_layout(view, CoreEvent::Input(InputEvent::key(key))).unwrap();
+        }
+        let snapshot = core.layout(view).unwrap().snapshot().unwrap();
+        assert!(snapshot.rows.windows(2).any(|pair| pair[0].text_range.end > pair[1].text_range.start),
+            "a continuation must be drawn below its neighboring cell");
+        let output = core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(Key::Enter))).unwrap();
+        let status = output.command.unwrap().status;
+        assert_eq!(status, viem_core::command::CommandStatus::Complete, "at {at}");
+        assert_eq!(core.document().text(), expected);
+        assert!(core.document().projection().tables().is_empty());
+        let result = core.document().source_bytes();
+        let reopened = Document::from_bytes(result.clone(), Encoding::Utf8, Format::Markdown).unwrap();
+        assert_eq!(reopened.text(), expected);
+        core.handle_with_layout(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo)).unwrap();
+        assert_eq!(core.document().source_bytes(), source.as_bytes());
+        core.handle_with_layout(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Redo)).unwrap();
+        assert_eq!(core.document().source_bytes(), result);
+    }
+}
+
+#[test]
 fn dd_clears_only_active_cell_line_and_undo_restores_exact_bytes() {
     let (mut core, view) = editor("| abc<br>def | neighbor |\n| - | - |\n| body | other |\n");
     let original = core.document().source_bytes();
@@ -1197,4 +1229,32 @@ fn every_table_edit_that_enters_insert_undoes_and_redoes_with_following_typing()
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn replace_tab_appends_an_html_row_and_backspace_stops_at_its_cell_edge() {
+    let source = "<table><tr><td>cell</td></tr></table>";
+    let (mut core, view) = editor(source);
+    for key in [Key::Char('R'), Key::Tab, Key::Backspace, Key::Escape] {
+        core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(key))).unwrap();
+    }
+    let edited = b"<table><tr><td>cell</td></tr><tr><td></td></tr></table>";
+    assert_eq!(core.document().source_bytes(), edited);
+    round_trip_history(&mut core, view, source.as_bytes(), edited).unwrap();
+}
+
+#[test]
+fn changing_all_raw_text_starts_a_markdown_region_in_the_emptied_cell() {
+    let source = "<table><tr><td>cell</td></tr></table>";
+    for change in ["cc", "S", "ciw"] {
+        let (mut core, view) = editor(source);
+        for key in change.chars().chain(['x']) {
+            core.handle_with_layout(view, CoreEvent::Input(InputEvent::key(key))).unwrap();
+        }
+        core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(Key::Escape))).unwrap();
+        let edited = b"<table><tr><td>\n\nx\n\n</td></tr></table>";
+        assert_eq!(core.document().source_bytes(), edited, "{change}");
+        assert_eq!(core.document().text(), "x");
+        round_trip_history(&mut core, view, source.as_bytes(), edited).unwrap();
+    }
 }

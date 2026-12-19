@@ -18,6 +18,8 @@ pub(super) struct CellProgress {
     next: usize,
     width: f32,
     height: f32,
+    breaks: sizing::BreakWidths,
+    wrapped: Option<WrappedProgress>,
     line_width: f32,
     completed_height: f32,
     line_height: f32,
@@ -171,13 +173,17 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                 .find(|cell| cell.range == *range && cell.key.revision == revision)
                 .is_some_and(|cell| cell.next == range.end)
     }
-    pub(super) fn table_cell_width(&self, range: &Range<usize>, revision: Revision) -> Option<f32> {
+    pub(super) fn table_cell_width(
+        &self,
+        range: &Range<usize>,
+        revision: Revision,
+    ) -> Option<(f32, f32)> {
         self.table_cache
             .progress
             .iter()
             .rev()
             .find(|cell| cell.range == *range && cell.key.revision == revision)
-            .map(|cell| cell.width)
+            .map(|cell| (cell.breaks.maximum, cell.width))
     }
     pub(super) fn table_cell_height(
         &self,
@@ -189,7 +195,11 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
             .iter()
             .rev()
             .find(|cell| cell.range == *range && cell.key.revision == revision)
-            .map(|cell| cell.height)
+            .map(|cell| {
+                cell.wrapped
+                    .as_ref()
+                    .map_or(cell.height, |wrap| wrap.height)
+            })
     }
     /// Render only owned glyphs; shaping context on both sides protects
     /// ligatures and joining scripts at the discovery fragment boundary.
@@ -231,6 +241,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
             view,
             control,
             Some(direction),
+            None,
         )?;
         let mut owned = Vec::new();
         for mut row in rows {
@@ -277,14 +288,19 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
         control: &LayoutRunControl<'_>,
     ) -> Result<Vec<VisualRow>, LayoutComputationError> {
         if range.len() <= PROGRESS_FRAGMENT {
-            return self
-                .shape_table_cell_piece(context, range, document, revision, view, control, None);
+            return self.shape_table_cell_piece(
+                context, range, document, revision, view, control, None, None,
+            );
         }
         let key = WidthKey {
             document,
             revision,
             table: 0,
-            image_max_width: if context.projection.has_inline_images_in_region(&range) { view.width.to_bits() } else { 0 },
+            image_max_width: if context.projection.has_inline_images_in_region(&range) {
+                view.width.to_bits()
+            } else {
+                0
+            },
             metrics: self.provider.metrics_generation(),
             environment: self.provider.measurement_environment_id(),
             scale: view.scale,
@@ -306,6 +322,8 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                 next: range.start,
                 width: 0.,
                 height: 0.,
+                breaks: sizing::BreakWidths::new(),
+                wrapped: None,
                 line_width: 0.,
                 completed_height: 0.,
                 line_height: 0.,
@@ -344,8 +362,12 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                 progress.direction = direction;
             }
         }
-        let requested_focus = view.horizontal_focus_offset.filter(|at| range.start <= *at && *at <= range.end)
-            .or(view.horizontal_anchor_offset.filter(|at| range.start <= *at && *at <= range.end))
+        let requested_focus = view
+            .horizontal_focus_offset
+            .filter(|at| range.start <= *at && *at <= range.end)
+            .or(view
+                .horizontal_anchor_offset
+                .filter(|at| range.start <= *at && *at <= range.end))
             .or(view.horizontal_focus_offset);
         let focus = requested_focus.and_then(|at| {
             if range.start <= at && at <= range.end {
@@ -363,7 +385,6 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                         .partition_point(|cell| cell.range.end < offset)
                         .min(table.columns.len() - 1),
                 )
-            
             };
             let current = column(range.start)?;
             let active = column(at)?;
@@ -383,7 +404,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
             })
         });
         let multiline = context.projection.hard_line_at_offset(range.start)
-                != context.projection.hard_line_at_offset(range.end);
+            != context.projection.hard_line_at_offset(range.end);
         let signature = (
             focus,
             if focus.is_some() {
@@ -397,7 +418,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                 0
             },
         );
-        if progress.band_signature != signature {
+        if progress.band_signature != signature && !(view.wrap && progress.wrapped.is_some()) {
             let estimate = if progress.next > range.start {
                 progress.width / (progress.next - range.start) as f32
             } else {
@@ -455,6 +476,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
             progress.fragments = 0;
             progress.stride = 1;
             progress.next = range.start;
+            progress.breaks = sizing::BreakWidths::new();
             progress.line_width = 0.;
             progress.completed_height = 0.;
             progress.line_height = 0.;
@@ -504,6 +526,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                 for row in rows {
                     let mut logical = row.clusters.iter().collect::<Vec<_>>();
                     logical.sort_by_key(|cluster| cluster.text_range.start);
+                    progress.breaks.measure(context, &logical)?;
                     for cluster in logical {
                         let line = context
                             .projection
@@ -540,6 +563,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                             .slice(at..at + 1)
                             .is_ok_and(|text| text == "\n")
                     {
+                        progress.breaks.hard_break();
                         progress.completed_height += progress.line_height;
                         progress.line_width = 0.;
                         progress.line_height = 0.;
@@ -660,7 +684,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                 }
             }
             if context.projection.hard_line_at_offset(range.start)
-                    == context.projection.hard_line_at_offset(range.end)
+                == context.projection.hard_line_at_offset(range.end)
             {
                 row.text_range = range.clone();
                 row.hard_line_range = range.clone();
@@ -672,12 +696,196 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
         }
         // Progress measured under an older style, metrics or scale key can
         // never resume; it would otherwise answer the cell's queries.
-        self.table_cache.progress.retain(|cell| cell.range != progress.range);
+        self.table_cache
+            .progress
+            .retain(|cell| cell.range != progress.range);
         self.table_cache.progress.push_back(Arc::new(progress));
         while self.table_cache.progress.len() > PROGRESS_CACHE_CELLS {
             self.table_cache.progress.pop_front();
         }
         Ok(rows)
+    }
+}
+
+/// For a wrapped cell, checkpoints always fall on actual line starts. An
+/// unfinished last line is reshaped with the following fragment. Retain
+/// offsets and dimensions only, never glyphs, for offscreen lines.
+#[derive(Clone, Copy, Debug)]
+struct WrapPage {
+    at: usize,
+    y: f32,
+    line: usize,
+}
+#[derive(Clone, Debug)]
+struct WrappedProgress {
+    width: f32,
+    next: WrapPage,
+    pages: Vec<WrapPage>,
+    height: f32,
+}
+impl<P: TextMeasurementProvider> LayoutEngine<P> {
+    pub(super) fn table_cell_height_complete(
+        &self,
+        range: &Range<usize>,
+        revision: Revision,
+    ) -> bool {
+        range.len() <= PROGRESS_FRAGMENT
+            || self
+                .table_cache
+                .progress
+                .iter()
+                .rev()
+                .find(|cell| cell.range == *range && cell.key.revision == revision)
+                .is_some_and(|cell| {
+                    cell.next == range.end
+                        && cell
+                            .wrapped
+                            .as_ref()
+                            .is_none_or(|wrap| wrap.next.at == range.end)
+                })
+    }
+
+    pub(super) fn wrap_long_cell(
+        &mut self,
+        context: &TableLayoutContext,
+        range: &Range<usize>,
+        document: DocumentId,
+        revision: Revision,
+        view: &LayoutJobViewConfiguration,
+        control: &LayoutRunControl<'_>,
+        inner: Option<f32>,
+        lines: &mut Vec<VisualRow>,
+    ) -> Result<(), LayoutComputationError> {
+        let Some(index) = self
+            .table_cache
+            .progress
+            .iter()
+            .position(|entry| entry.range == *range && entry.key.revision == revision)
+        else {
+            return Ok(());
+        };
+        let mut progress = Arc::unwrap_or_clone(self.table_cache.progress.remove(index).unwrap());
+        let Some(width) = inner.filter(|&w| w + 0.01 < progress.width) else {
+            progress.wrapped = None;
+            self.table_cache.progress.push_back(Arc::new(progress));
+            return Ok(());
+        };
+        let mut wrap = progress
+            .wrapped
+            .take()
+            .filter(|prev| prev.width == width)
+            .unwrap_or_else(|| WrappedProgress {
+                width,
+                next: WrapPage {
+                    at: range.start,
+                    y: 0.,
+                    line: 0,
+                },
+                pages: Vec::new(),
+                height: 0.,
+            });
+        let tree = context.projection.text_tree();
+        let focus = view
+            .horizontal_focus_offset
+            .into_iter()
+            .chain(view.horizontal_anchor_offset)
+            .find(|at| range.start <= *at && *at <= range.end);
+        let top = view.regional_viewport_top;
+        let shape = |engine: &mut Self,
+                     start: WrapPage|
+         -> Result<(Vec<VisualRow>, WrapPage), LayoutComputationError> {
+            let end = boundary(tree, start.at.saturating_add(PROGRESS_FRAGMENT), range.end)?;
+            let mut rows = engine.shape_table_cell_piece(
+                context,
+                start.at..end,
+                document,
+                revision,
+                view,
+                control,
+                Some(progress.direction),
+                Some(width),
+            )?;
+            let mut next = end;
+            if end != range.end && rows.len() > 1 {
+                let partial = rows.pop().unwrap();
+                next = partial.text_range.start;
+            }
+            if let Some(first) = rows.first_mut() {
+                first.wrapped_from_previous = start.at > range.start
+                    && tree.byte_chunk_at(start.at - 1).first() != Some(&b'\n');
+            }
+            if let Some(last) = rows.last_mut() {
+                last.wraps_to_next = next < range.end && last.text_range.end == next;
+            }
+            for (index, row) in rows.iter_mut().enumerate() {
+                row.fragment_index = start.line + index;
+                translate_row_vertically(row, start.y).map_err(LayoutError::from)?;
+            }
+            let page = WrapPage {
+                at: next,
+                y: rows.last().map_or(start.y, |row| row.y + row.height()),
+                line: start.line + rows.len(),
+            };
+            Ok((rows, page))
+        };
+        let mut visible = Vec::new();
+        let wanted = |start: WrapPage, next: WrapPage| {
+            focus.map_or_else(
+                || next.y >= top && start.y < top + view.height,
+                |at| start.at <= at && (at < next.at || next.at == range.end),
+            )
+        };
+        while wrap.next.at < range.end && self.table_cache.remaining_bytes > 0 {
+            control.checkpoint()?;
+            let (rows, next) = shape(self, wrap.next)?;
+            if wanted(wrap.next, next) {
+                visible.extend(rows);
+            }
+            self.table_cache.remaining_bytes = self
+                .table_cache
+                .remaining_bytes
+                .saturating_sub(next.at - wrap.next.at);
+            if wrap.pages.len() < CHECKPOINT_BLOCKS * CHECKPOINT_BLOCK {
+                wrap.pages.push(wrap.next);
+            }
+            wrap.next = next;
+        }
+        wrap.height = if wrap.next.at == range.end {
+            wrap.next.y
+        } else if wrap.next.at > range.start {
+            wrap.next.y * range.len() as f32 / (wrap.next.at - range.start) as f32
+        } else {
+            let line_height = view.default_style.size * view.scale * 1.12;
+            (progress.width / width).ceil() * line_height
+        };
+        if visible.is_empty() {
+            let page = wrap
+                .pages
+                .partition_point(|page| focus.map_or_else(|| page.y <= top, |at| page.at <= at))
+                .saturating_sub(1);
+            let mut start = wrap.pages.get(page).copied().unwrap_or(wrap.next);
+            // A cold caret can demand a band ahead of the measured prefix.
+            // Show its estimated position until the prefix catches up.
+            if let Some(at) = focus.filter(|&at| at.saturating_sub(start.at) > PROGRESS_FRAGMENT) {
+                start.at = boundary(
+                    tree,
+                    at.saturating_sub(PROGRESS_FRAGMENT / 2).max(range.start),
+                    range.end,
+                )?;
+                start.y = wrap.height * (start.at - range.start) as f32 / range.len() as f32;
+            }
+            let (rows, next) = shape(self, start)?;
+            visible = rows;
+            if next.at < range.end
+                && (next.y < top + view.height || focus.is_some_and(|at| at >= next.at))
+            {
+                visible.extend(shape(self, next)?.0);
+            }
+        }
+        *lines = visible;
+        progress.wrapped = Some(wrap);
+        self.table_cache.progress.push_back(Arc::new(progress));
+        Ok(())
     }
 }
 

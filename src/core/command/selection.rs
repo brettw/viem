@@ -228,9 +228,12 @@ impl CommandInterpreter {
                     let active = table.rows[last].cells.last().expect("table has columns");
                     self.cursor = if active.range.is_empty() { active.range.start }
                         else { lines.previous_grapheme_boundary(active.range.end).unwrap_or(active.range.start) };
-                    self.table_cells = Some(tables::TableCellSelection { table: table.id,
-                        anchor: table.rows[first].cells[0].id,
-                        active: active.id });
+                    let extent = TableSelectionExtent {
+                        table: table.id, anchor_row: first, anchor_column: 0,
+                        active_row: last, active_column: table.columns.len() - 1,
+                    };
+                    self.table_cells = extent.including_spans(table).ok()
+                        .map(|expanded| tables::TableCellSelection::new(table, &expanded));
                 }
             }
         }

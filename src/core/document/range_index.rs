@@ -321,6 +321,12 @@ pub(super) struct IntervalRangeStore<T: Clone + RangedItem> {
 }
 
 impl<T: Clone + RangedItem> IntervalRangeStore<T> {
+    /// Hull in the secondary coordinate of an interval in primary order.
+    /// Unlike a partition point this does not assume the orders agree.
+    pub(super) fn auxiliary_bounds(&self, indices: Range<usize>) -> Option<Range<usize>> {
+        auxiliary_bounds(self.inner.tree.root()?, 0, indices)
+    }
+
     pub(super) fn partition_point_auxiliary_start(&self, offset: usize) -> usize {
         self.inner.tree.root().map_or(0, |root| count_auxiliary_starts_before(root, 0, offset))
     }
@@ -1088,6 +1094,33 @@ fn count_starts_before<T: Clone + RangedItem>(node: &RangeNode<T>, origin: usize
             } else {
                 left.summary().items + count_starts_before(right, right_origin, offset)
             }
+        }
+    }
+}
+
+fn auxiliary_bounds<T: Clone + RangedItem>(
+    node: &RangeNode<T>, shift: i128, indices: Range<usize>,
+) -> Option<Range<usize>> {
+    if indices.is_empty() {
+        return None;
+    }
+    // Only the two boundary paths descend into a subtree.
+    if indices == (0..node.summary().items) {
+        return shifted_auxiliary_bounds(&node.summary().auxiliary, shift);
+    }
+    match node.view() {
+        View::Leaf(chunk) => {
+            let bounds = chunk.items[indices].iter().filter_map(RangedItem::auxiliary_range)
+                .cloned().reduce(union);
+            shifted_auxiliary_bounds(&bounds, shift + chunk.lazy.auxiliary_shift)
+        }
+        View::Branch(left, right) => {
+            let shift = shift + node.tag().map_or(0, |tag| tag.auxiliary_shift);
+            let split = left.summary().items;
+            let before = auxiliary_bounds(left, shift, indices.start..indices.end.min(split));
+            let after = auxiliary_bounds(right, shift,
+                indices.start.saturating_sub(split)..indices.end.saturating_sub(split));
+            before.into_iter().chain(after).reduce(union)
         }
     }
 }

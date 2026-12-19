@@ -19,12 +19,45 @@ private final class EVTableMenuAction: NSObject {
     }
 }
 
+private extension ViemTableContext {
+    var pipeHeader: Bool { row == 0 && flags & UInt32(VIEM_TABLE_HTML) == 0 }
+    var targetsGroup: Bool { flags & UInt32(VIEM_TABLE_ROW_SELECTION | VIEM_TABLE_COLUMN_SELECTION) != 0 }
+    var editableTable: Bool {
+        flags & UInt32(VIEM_TABLE_IN_TABLE | VIEM_TABLE_READ_ONLY) == UInt32(VIEM_TABLE_IN_TABLE)
+    }
+    func selects(_ cell: ViemTableCell) -> Bool {
+        flags & UInt32(VIEM_TABLE_CELL_SELECTED) != 0 && table_id == cell.table_id
+            && (row..<row_end).contains(cell.row) && (column..<column_end).contains(cell.column)
+    }
+    var cellActions: [(String, UInt32)] {
+        var actions: [(String, UInt32)] = []
+        if flags & UInt32(VIEM_TABLE_CAN_MERGE) != 0 { actions.append(("Merge cells", UInt32(VIEM_TABLE_MERGE))) }
+        if flags & UInt32(VIEM_TABLE_CAN_SPLIT_HORIZONTAL) != 0 {
+            actions.append(("Split horizontal", UInt32(VIEM_TABLE_SPLIT_HORIZONTAL)))
+        }
+        if flags & UInt32(VIEM_TABLE_CAN_SPLIT_VERTICAL) != 0 {
+            actions.append(("Split vertical", UInt32(VIEM_TABLE_SPLIT_VERTICAL)))
+        }
+        return actions
+    }
+}
+
+@MainActor
+private final class EVAccessibleTable: NSAccessibilityElement {
+    var cells: [UInt64: EVAccessibleTableCell] = [:]
+}
+
 @MainActor
 private final class EVAccessibleTableCell: NSAccessibilityElement {
     var readValue: (() -> String?)?
     var focusCell: (() -> Bool)?
+    var readActions: (() -> [NSAccessibilityCustomAction])?
+    var readHeaders: ((Bool) -> [NSAccessibilityElement])?
     override func accessibilityPerformPress() -> Bool { focusCell?() ?? false }
     override func accessibilityValue() -> Any? { readValue?() ?? "" }
+    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? { readActions?() }
+    override func accessibilityRowHeaderUIElements() -> [Any]? { readHeaders?(true) }
+    override func accessibilityColumnHeaderUIElements() -> [Any]? { readHeaders?(false) }
 }
 
 @MainActor
@@ -107,12 +140,31 @@ final class EVTableInteraction: NSObject, NSMenuDelegate {
             && point.x >= cell.minX && (point.x < cell.maxX || (point.x == cell.maxX && cell.maxX == table.maxX))
     }
 
+    /// The first cell at an edge can cover multiple tracks. Prefer the most
+    /// specific visible row or column at the pointer, even across a span.
+    private func stripTarget(_ hit: ViemTableCell, column: Bool, at point: NSPoint, in snapshot: EVLayoutExport) -> ViemTableCell {
+        func span(_ cell: ViemTableCell) -> UInt32 { column ? cell.column_span : cell.row_span }
+        guard let editor, span(hit) > 1 else { return hit }
+        let table = editor.viewRect(hit.table_rect)
+        var best = hit
+        for cell in snapshot.tableCells where cell.table_id == hit.table_id && span(cell) < span(best) {
+            let rect = editor.viewRect(cell.rect)
+            let owns = column ? Self.ownsColumn(point, cell: rect, table: table)
+                : point.y >= rect.minY && (point.y < rect.maxY || (point.y == rect.maxY && rect.maxY == table.maxY))
+            if owns {
+                best = cell
+                if span(best) == 1 { break }
+            }
+        }
+        return best
+    }
+
     func moved(to point: NSPoint) {
         guard let editor, let surface, let snapshot = surface.layoutSnapshot, surface.viewFormat == .markdown,
               editor.bounds.contains(point) else { hide(); return }
         if !widget.isHidden && (widget.frame.contains(point) || popupTracking || targetKind?.isSelection == true) { return }
-        for cell in snapshot.tableCells {
-            let table = editor.viewRect(cell.table_rect), rect = editor.viewRect(cell.rect)
+        for hit in snapshot.tableCells {
+            let table = editor.viewRect(hit.table_rect), rect = editor.viewRect(hit.rect)
             let topStrip = point.y >= table.minY - Self.columnStripReach && point.y <= table.minY + 1
                 && point.x >= table.minX && point.x <= table.maxX
             let column = Self.ownsColumn(point, cell: rect, table: table)
@@ -123,6 +175,7 @@ final class EVTableInteraction: NSObject, NSMenuDelegate {
             let left = inRow && point.x < table.minX + 1
             let right = inRow && point.x >= table.maxX - 1
             guard column || left || right else { continue }
+            let cell = stripTarget(hit, column: column, at: point, in: snapshot)
             let kind: WidgetKind = column ? .column : left ? .rowLeft : .rowRight
             if let target, target.table_id == cell.table_id,
                column ? target.column == cell.column : target.row == cell.row {
@@ -132,8 +185,8 @@ final class EVTableInteraction: NSObject, NSMenuDelegate {
                 if !column && targetKind != .column,
                    widget.frame.union(activation).insetBy(dx: -3, dy: -3).contains(point) { return }
             }
-            guard let context = try? surface.session?.tableContext(at: cell.text_start, documentID: snapshot.info.identity.document_id, revision: snapshot.info.identity.document_revision), context.flags & 2 != 0 else { break }
-            show(context, kind: kind, cell: rect, table: table, identity: snapshot.info.identity)
+            guard let context = try? surface.session?.tableContext(at: cell.text_start, documentID: snapshot.info.identity.document_id, revision: snapshot.info.identity.document_revision, tableID: cell.table_id), context.editableTable else { break }
+            show(context, kind: kind, cell: editor.viewRect(cell.rect), table: table, identity: snapshot.info.identity)
             return
         }
         if !widget.isHidden && widget.frame.union(activation).insetBy(dx: -3, dy: -3).contains(point) { return }
@@ -148,16 +201,20 @@ final class EVTableInteraction: NSObject, NSMenuDelegate {
               !editor.gutterSelectionDragging, columnGesture == nil, let snapshot = surface.layoutSnapshot,
               let selection = try? session.tableSelection(), selection.active != 0,
               selection.document_revision == snapshot.info.identity.document_revision,
-              let context = try? session.tableContext(), context.table_id == selection.table_id else {
+              let context = try? session.tableContext(), context.table_id == selection.table_id, context.editableTable else {
             if targetKind?.isSelection == true { dismiss() }
             return
         }
         let rows = context.flags & UInt32(VIEM_TABLE_ROW_SELECTION) != 0
         let columns = context.flags & UInt32(VIEM_TABLE_COLUMN_SELECTION) != 0
         let kind: WidgetKind = columns && (!rows || prefersColumnControls) ? .columnSelection : .rowSelection
-        let cells = snapshot.tableCells.filter { $0.table_id == selection.table_id
-            && (kind == .rowSelection ? $0.row == selection.active_row : $0.column == selection.active_column) }
-        guard rows || columns, let cell = cells.min(by: { $0.row < $1.row }) else {
+        let cells = snapshot.tableCells.filter { cell in
+            cell.table_id == selection.table_id && (kind == .rowSelection
+                ? (cell.row..<cell.row + UInt64(cell.row_span)).contains(selection.active_row)
+                : (cell.column..<cell.column + UInt64(cell.column_span)).contains(selection.active_column))
+        }
+        func span(_ cell: ViemTableCell) -> UInt32 { kind == .rowSelection ? cell.row_span : cell.column_span }
+        guard rows || columns, let cell = cells.min(by: { span($0) == span($1) ? $0.row < $1.row : span($0) < span($1) }) else {
             if targetKind?.isSelection == true { dismiss() }
             return
         }
@@ -169,7 +226,7 @@ final class EVTableInteraction: NSObject, NSMenuDelegate {
 
     private static func rowsName(_ context: ViemTableContext) -> String {
         context.row_end - context.row > 1 ? "rows \(context.row + 1)–\(context.row_end)"
-            : context.row == 0 ? "header row" : "row \(context.row + 1)"
+            : context.pipeHeader ? "header row" : "row \(context.row + 1)"
     }
     private static func columnsName(_ context: ViemTableContext) -> String {
         context.column_end - context.column > 1 ? "columns \(context.column + 1)–\(context.column_end)" : "column \(context.column + 1)"
@@ -178,7 +235,7 @@ final class EVTableInteraction: NSObject, NSMenuDelegate {
     /// row removes the table, and a group with the header clears the header.
     static func deleteRowsName(_ context: ViemTableContext) -> String {
         if context.row == 0 && context.row_end >= context.rows { return "Delete table" }
-        if context.row == 0 {
+        if context.pipeHeader {
             let body = context.row_end - 1 > 1 ? "rows 2–\(context.row_end)" : "row 2"
             return context.row_end > 1 ? "Clear header row, delete \(body)" : "Clear header row"
         }
@@ -198,7 +255,7 @@ final class EVTableInteraction: NSObject, NSMenuDelegate {
         let column = kind == .column || kind == .columnSelection
         target = context; targetKind = kind; targetIdentity = identity; targetViewport = editor.viewportOrigin
         for view in widget.arrangedSubviews { widget.removeArrangedSubview(view); view.removeFromSuperview() }
-        let header = context.flags & UInt32(VIEM_TABLE_HEADER) != 0
+        let header = context.pipeHeader
         let rows = Self.rowsName(context), columns = Self.columnsName(context)
         var actions: [(String, String, UInt32)] = []
         switch kind {
@@ -246,14 +303,17 @@ final class EVTableInteraction: NSObject, NSMenuDelegate {
     func columnSelectionCell(at point: NSPoint) -> ViemTableCell? {
         guard let editor, let surface, surface.viewFormat == .markdown, let snapshot = surface.layoutSnapshot,
               editor.bounds.contains(point), !ownsPointerInteraction(at: point) else { return nil }
-        return snapshot.tableCells.first { Self.ownsColumn(point, cell: editor.viewRect($0.rect), table: editor.viewRect($0.table_rect)) }
+        guard let hit = snapshot.tableCells.first(where: {
+            Self.ownsColumn(point, cell: editor.viewRect($0.rect), table: editor.viewRect($0.table_rect))
+        }) else { return nil }
+        return stripTarget(hit, column: true, at: point, in: snapshot)
     }
     /// Begins selecting complete columns, like the row-selection margin does
     /// for rows. Returns false when the point is not in a column strip.
     func beginColumnSelection(at point: NSPoint) -> Bool {
         guard let cell = columnSelectionCell(at: point), let session = surface?.session, let snapshot = surface?.layoutSnapshot,
               let context = try? session.tableContext(at: cell.text_start, documentID: snapshot.info.identity.document_id,
-                revision: snapshot.info.identity.document_revision),
+                revision: snapshot.info.identity.document_revision, tableID: cell.table_id),
               context.flags & UInt32(VIEM_TABLE_IN_TABLE) != 0, context.rows > 0 else { return false }
         endDrag(); dismiss()
         columnGesture = ColumnGesture(table: cell.table_id, anchor: cell.column, rows: context.rows)
@@ -269,7 +329,8 @@ final class EVTableInteraction: NSObject, NSMenuDelegate {
         }
         let nearest = snapshot.tableCells.filter { $0.table_id == gesture.table }.min { a, b in
             let da = distance(a), db = distance(b)
-            return da == db ? a.column > b.column : da < db
+            if da != db { return da < db }
+            return a.column_span == b.column_span ? a.column > b.column : a.column_span < b.column_span
         }
         if let nearest { selectColumns(through: nearest.column) }
     }
@@ -317,28 +378,53 @@ final class EVTableInteraction: NSObject, NSMenuDelegate {
         }
         return menu
     }
-    func appendMenu(to menu: NSMenu, event: NSEvent) {
-        guard let editor, let surface, let session = surface.session, surface.viewFormat == .markdown else { return }
-        var context: ViemTableContext?
-        let selection = try? session.tableContext()
-        if event.type == .keyDown { context = selection }
-        else if let snapshot = surface.layoutSnapshot, let cell = snapshot.tableCells.first(where: { editor.viewRect($0.rect).contains(editor.convert(event.locationInWindow, from: nil)) }) {
-            context = try? session.tableContext(at: cell.text_start, documentID: snapshot.info.identity.document_id, revision: snapshot.info.identity.document_revision)
-            // Clicking inside selected complete rows or columns targets them.
-            if let selection, selection.flags & UInt32(VIEM_TABLE_ROW_SELECTION | VIEM_TABLE_COLUMN_SELECTION) != 0,
-               selection.table_id == cell.table_id, (selection.row..<selection.row_end).contains(cell.row),
-               (selection.column..<selection.column_end).contains(cell.column) { context = selection }
+    private func innermostCell(at point: NSPoint, in snapshot: EVLayoutExport) -> ViemTableCell? {
+        guard let editor else { return nil }
+        return snapshot.tableCells.lazy.filter { editor.viewRect($0.rect).contains(point) }.min {
+            $0.rect.width * $0.rect.height < $1.rect.width * $1.rect.height
         }
-        guard let context, context.flags & 2 != 0 else { return }
+    }
+
+    func appendMenu(to menu: NSMenu, event: NSEvent) {
+        guard let editor, let surface, let session = surface.session, surface.viewFormat == .markdown,
+              let selection = try? session.tableContext() else { return }
+        // Merge/split use a selected rectangle. Row and column commands only
+        // target a selection when it covers complete rows or columns.
+        let cellTarget: ViemTableContext
+        var context: ViemTableContext
+        if event.type == .keyDown {
+            cellTarget = selection
+            context = selection
+            if selection.flags & UInt32(VIEM_TABLE_CELL_SELECTED) != 0 && !selection.targetsGroup {
+                let cursor = surface.viewPresentation
+                guard let pointed = try? session.tableContext(at: cursor.cursor_utf8_offset,
+                    documentID: cursor.document_id, revision: cursor.document_revision, tableID: selection.table_id) else { return }
+                context = pointed
+            }
+        } else {
+            let point = editor.convert(event.locationInWindow, from: nil)
+            guard let snapshot = surface.layoutSnapshot, let cell = innermostCell(at: point, in: snapshot),
+                  let pointed = try? session.tableContext(at: cell.text_start,
+                      documentID: snapshot.info.identity.document_id, revision: snapshot.info.identity.document_revision, tableID: cell.table_id),
+                  pointed.table_id == cell.table_id else { return }
+            cellTarget = selection.selects(cell) ? selection : pointed
+            context = cellTarget.targetsGroup ? cellTarget : pointed
+        }
+        guard context.editableTable else { return }
+        let actions = cellTarget.cellActions
+        if !actions.isEmpty {
+            menu.addItem(.separator())
+            for (title, action) in actions { menu.addItem(menuItem(title, context: cellTarget, action: action)) }
+        }
         let rowGroup = context.flags & UInt32(VIEM_TABLE_ROW_SELECTION) != 0
         let columnGroup = context.flags & UInt32(VIEM_TABLE_COLUMN_SELECTION) != 0
         let rows = Self.rowsName(context), columns = Self.columnsName(context)
         menu.addItem(.separator())
         if rowGroup || !columnGroup {
-            if context.row > 0 { menu.addItem(menuItem("Insert row above \(rows)", context: context, action: 1)) }
+            if !context.pipeHeader { menu.addItem(menuItem("Insert row above \(rows)", context: context, action: 1)) }
             menu.addItem(menuItem("Insert row below \(rows)", context: context, action: 2))
             // The header row alone has no delete; a selected group clears it.
-            if rowGroup || context.row > 0 { menu.addItem(menuItem(Self.deleteRowsName(context), context: context, action: 3)) }
+            if rowGroup || !context.pipeHeader { menu.addItem(menuItem(Self.deleteRowsName(context), context: context, action: 3)) }
         }
         if columnGroup || !rowGroup {
             menu.addItem(menuItem("Insert column left of \(columns)", context: context, action: 4))
@@ -361,8 +447,8 @@ final class EVTableInteraction: NSObject, NSMenuDelegate {
 
     func beginDrag(at point: NSPoint) {
         cellDrag = false; dragAnchor = nil; dragIdentity = nil; dragOrigin = point
-        guard let editor, let surface, surface.viewFormat == .markdown, let snapshot = surface.layoutSnapshot else { return }
-        dragAnchor = snapshot.tableCells.first { editor.viewRect($0.rect).contains(point) }; dragIdentity = snapshot.info.identity
+        guard let surface, surface.viewFormat == .markdown, let snapshot = surface.layoutSnapshot else { return }
+        dragAnchor = innermostCell(at: point, in: snapshot); dragIdentity = snapshot.info.identity
     }
     func endDrag() { dragAnchor = nil; dragIdentity = nil; cellDrag = false }
     func drag(to point: NSPoint) -> Bool {
@@ -399,6 +485,74 @@ final class EVTableInteraction: NSObject, NSMenuDelegate {
         selection.active_row = destination.row; selection.active_column = destination.column
         surface.performInput { _ = try session.selectTableCells(selection) }; return true
     }
+    private func accessibilityActions(for cell: ViemTableCell, in identity: ViemLayoutSnapshotIdentity) -> [NSAccessibilityCustomAction] {
+        guard let surface, let session = surface.session,
+              surface.layoutSnapshot?.info.identity.isSameLayout(as: identity) == true,
+              let pointed = try? session.tableContext(at: cell.text_start, documentID: identity.document_id,
+                revision: identity.document_revision, tableID: cell.table_id), pointed.table_id == cell.table_id,
+              pointed.editableTable, let selection = try? session.tableContext() else { return [] }
+        let target = selection.selects(cell) ? selection : pointed
+        let deleteColumn = pointed.columns == 1 ? "Delete table" : "Delete column"
+        var actions: [(String, UInt32, UInt32)] = [("Insert row below", 2, 0), ("Insert column left", 4, 0), ("Insert column right", 5, 0), (deleteColumn, 6, 0), ("Align column left", 7, 1), ("Align column center", 7, 2), ("Align column right", 7, 3), ("Use default column alignment", 7, 0)]
+        if !pointed.pipeHeader {
+            actions.insert(("Insert row above", 1, 0), at: 0)
+            if pointed.rows > 1 || pointed.columns > 1 {
+                actions.insert((pointed.rows == 1 ? "Delete table" : "Delete row", 3, 0), at: 1)
+            }
+        }
+        func customAction(_ title: String, _ action: EVTableMenuAction) -> NSAccessibilityCustomAction {
+            NSAccessibilityCustomAction(name: title) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, let surface = self.surface,
+                          surface.layoutSnapshot?.info.identity.isSameLayout(as: identity) == true,
+                          let current = try? surface.session?.listSelection(),
+                          current.isSameSelection(as: action.context.selection) else { return false }
+                    self.perform(action)
+                    return true
+                }
+            }
+        }
+        return target.cellActions.map { customAction($0.0, EVTableMenuAction(target, $0.1)) }
+            + actions.map { customAction($0.0, EVTableMenuAction(pointed, $0.1, $0.2)) }
+    }
+
+    private func accessibilityCell(_ cell: ViemTableCell, parent: NSAccessibilityElement,
+                                   table: EVAccessibleTable, identity: ViemLayoutSnapshotIdentity) -> EVAccessibleTableCell {
+        let editor = editor, surface = surface
+        let element = EVAccessibleTableCell(); element.setAccessibilityElement(true); element.setAccessibilityRole(.cell); element.setAccessibilityParent(parent)
+        let header = cell.flags & UInt32(VIEM_TABLE_HEADER) != 0
+        let rowHeader = cell.flags & UInt32(VIEM_TABLE_ROW_HEADER) != 0
+        let role = rowHeader ? "Row header, row" : header ? "Column header, row" : "Row"
+        let readOnly = cell.flags & UInt32(VIEM_TABLE_READ_ONLY) != 0
+        element.setAccessibilityLabel("\(role) \(cell.row + 1), column \(cell.column + 1)\(readOnly ? ", read-only" : "")")
+        element.readValue = { [weak surface] in
+            guard surface?.documentState.document_revision == identity.document_revision else { return nil }
+            return surface?.formattedText(in: Int(cell.text_start)..<Int(cell.text_end))
+        }
+        element.focusCell = { [weak surface, weak editor] in
+            guard let surface, let session = surface.session, surface.documentState.document_revision == identity.document_revision else { return false }
+            var point = ViemLayoutCaretPoint(); point.document_revision = identity.document_revision
+            point.text_offset = cell.text_start; point.affinity = UInt32(VIEM_BOUNDARY_AFFINITY_DOWNSTREAM)
+            surface.performInput { _ = try session.placeCursor(point, extendSelection: false) }
+            editor?.window?.makeFirstResponder(editor); return true
+        }
+        element.setAccessibilityRowIndexRange(NSRange(location: Int(cell.row), length: Int(cell.row_span)))
+        element.setAccessibilityColumnIndexRange(NSRange(location: Int(cell.column), length: Int(cell.column_span)))
+        element.readHeaders = { [weak self, weak table] rows in
+            guard let self, let table, let surface = self.surface,
+                  surface.layoutSnapshot?.info.identity.isSameLayout(as: identity) == true,
+                  let headers = try? surface.session?.tableHeaders(for: cell, identity: identity) else { return [] }
+            return headers.compactMap { header in
+                guard (header.flags & UInt32(VIEM_TABLE_ROW_HEADER) != 0) == rows else { return nil }
+                // Reuse the actual origin whenever visible. A related offscreen
+                // header is still addressable by value, range and identity.
+                return table.cells[header.cell_id] ?? self.accessibilityCell(header, parent: table, table: table, identity: identity)
+            }
+        }
+        table.cells[cell.cell_id] = element
+        return element
+    }
+
     func accessibilityTables() -> [NSAccessibilityElement] {
         guard let editor, let window = editor.window, let surface, let session = surface.session,
               surface.viewFormat == .markdown, let snapshot = surface.layoutSnapshot else { return [] }
@@ -406,53 +560,34 @@ final class EVTableInteraction: NSObject, NSMenuDelegate {
         var tables: [NSAccessibilityElement] = []
         for (_, cells) in Dictionary(grouping: snapshot.tableCells, by: \.table_id).sorted(by: { $0.key < $1.key }) {
             guard let first = cells.first,
-                  let context = try? session.tableContext(at: first.text_start, documentID: snapshot.info.identity.document_id, revision: snapshot.info.identity.document_revision) else { continue }
-            let table = NSAccessibilityElement()
+                  let context = try? session.tableContext(at: first.text_start, documentID: snapshot.info.identity.document_id, revision: snapshot.info.identity.document_revision, tableID: first.table_id) else { continue }
+            let table = EVAccessibleTable()
             table.setAccessibilityElement(true); table.setAccessibilityRole(.table); table.setAccessibilityParent(editor)
-            table.setAccessibilityLabel("Table, \(context.columns) columns, \(context.rows) rows including header")
+            table.setAccessibilityLabel("Table, \(context.columns) columns, \(context.rows) rows")
             table.setAccessibilityRowCount(Int(context.rows)); table.setAccessibilityColumnCount(Int(context.columns))
             table.setAccessibilityFrame(window.convertToScreen(editor.convert(editor.viewRect(first.table_rect), to: nil)))
             var rows: [NSAccessibilityElement] = [], headers: [NSAccessibilityElement] = [], selected: [NSAccessibilityElement] = []
+            var rowHeaders: [NSAccessibilityElement] = []
             for (rowIndex, rowCells) in Dictionary(grouping: cells, by: \.row).sorted(by: { $0.key < $1.key }) {
                 let row = NSAccessibilityElement(); row.setAccessibilityElement(true); row.setAccessibilityRole(.row); row.setAccessibilityParent(table)
-                row.setAccessibilityLabel(rowIndex == 0 ? "Header row" : "Row \(rowIndex + 1)")
+                let headerRow = rowCells.allSatisfy { $0.flags & UInt32(VIEM_TABLE_HEADER) != 0 }
+                row.setAccessibilityLabel(headerRow ? "Header row \(rowIndex + 1)" : "Row \(rowIndex + 1)")
                 var children: [NSAccessibilityElement] = []
                 for cell in rowCells.sorted(by: { $0.column < $1.column }) {
-                    let element = EVAccessibleTableCell(); element.setAccessibilityElement(true); element.setAccessibilityRole(.cell); element.setAccessibilityParent(row)
-                    element.setAccessibilityLabel("\(cell.row == 0 ? "Header" : "Row \(cell.row + 1)"), column \(cell.column + 1)")
-                    element.readValue = { [weak surface] in
-                        guard surface?.documentState.document_revision == snapshot.info.identity.document_revision else { return nil }
-                        return surface?.formattedText(in: Int(cell.text_start)..<Int(cell.text_end))
-                    }
-                    element.focusCell = { [weak surface, weak editor] in
-                        guard let surface, let session = surface.session, surface.documentState.document_revision == snapshot.info.identity.document_revision else { return false }
-                        var point = ViemLayoutCaretPoint(); point.document_revision = snapshot.info.identity.document_revision
-                        point.text_offset = cell.text_start; point.affinity = UInt32(VIEM_BOUNDARY_AFFINITY_DOWNSTREAM)
-                        surface.performInput { _ = try session.placeCursor(point, extendSelection: false) }
-                        editor?.window?.makeFirstResponder(editor); return true
-                    }
-                    element.setAccessibilityRowIndexRange(NSRange(location: Int(cell.row), length: 1))
-                    element.setAccessibilityColumnIndexRange(NSRange(location: Int(cell.column), length: 1))
+                    let element = accessibilityCell(cell, parent: row, table: table, identity: snapshot.info.identity)
+                    let header = cell.flags & UInt32(VIEM_TABLE_HEADER) != 0
+                    let rowHeader = cell.flags & UInt32(VIEM_TABLE_ROW_HEADER) != 0
                     element.setAccessibilityFrame(window.convertToScreen(editor.convert(editor.viewRect(cell.rect), to: nil)))
                     if let selection, selection.active != 0, selection.table_id == cell.table_id,
                        cell.row >= min(selection.anchor_row, selection.active_row), cell.row <= max(selection.anchor_row, selection.active_row),
                        cell.column >= min(selection.anchor_column, selection.active_column), cell.column <= max(selection.anchor_column, selection.active_column) {
                         element.setAccessibilitySelected(true); selected.append(element)
                     }
-                    let deleteColumn = context.columns == 1 ? "Delete table" : "Delete column"
-                    var actions: [(String, UInt32, UInt32)] = [("Insert row below", 2, 0), ("Insert column left", 4, 0), ("Insert column right", 5, 0), (deleteColumn, 6, 0), ("Align column left", 7, 1), ("Align column center", 7, 2), ("Align column right", 7, 3), ("Use default column alignment", 7, 0)]
-                    if cell.row > 0 { actions.insert(contentsOf: [("Insert row above", 1, 0), ("Delete row", 3, 0)], at: 0) }
-                    element.setAccessibilityCustomActions(actions.map { name, action, alignment in
-                        NSAccessibilityCustomAction(name: name) { [weak self] in
-                            MainActor.assumeIsolated {
-                                guard let self, let session = self.surface?.session,
-                                      let current = try? session.tableContext(at: cell.text_start,
-                                        documentID: snapshot.info.identity.document_id, revision: snapshot.info.identity.document_revision) else { return false }
-                                self.perform(EVTableMenuAction(current, action, alignment)); return true
-                            }
-                        }
-                    })
-                    if cell.row == 0 { headers.append(element) }
+                    element.readActions = { [weak self, identity = snapshot.info.identity] in
+                        self?.accessibilityActions(for: cell, in: identity) ?? []
+                    }
+                    if rowHeader { rowHeaders.append(element) }
+                    else if header { headers.append(element) }
                     children.append(element)
                 }
                 if let firstCell = rowCells.first {
@@ -462,7 +597,9 @@ final class EVTableInteraction: NSObject, NSMenuDelegate {
                 row.setAccessibilityChildren(children); rows.append(row)
             }
             table.setAccessibilityRows(rows); table.setAccessibilityChildren(rows)
-            table.setAccessibilityColumnHeaderUIElements(headers); table.setAccessibilitySelectedCells(selected)
+            table.setAccessibilityColumnHeaderUIElements(headers)
+            table.setAccessibilityRowHeaderUIElements(rowHeaders)
+            table.setAccessibilitySelectedCells(selected)
             tables.append(table)
         }
         return tables

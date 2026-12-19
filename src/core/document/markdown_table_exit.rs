@@ -9,6 +9,7 @@ struct TableExit {
     source: Range<usize>,
     separator: String,
     rows: usize,
+    remove_row: Option<Range<usize>>,
 }
 
 impl Document {
@@ -33,17 +34,38 @@ impl Document {
 
     pub(super) fn prepare_table_exit(&self, at: usize, remove_empty_row: bool) -> Result<PreparedModelTransaction, ModelTransactionError> {
         let exit = self.table_exit(at, remove_empty_row)?.ok_or(DocumentError::UnsupportedFormatting)?;
+        let nested = self.projection().table_at(at)
+            .is_some_and(|root| root.at_offset(at, None).is_some_and(|inner| inner.id != root.id));
         let separator = self.encoding().encode_fragment(&exit.separator)?;
         let cursor = exit.tail.start + 1;
-        let prepared = self.prepare_exit_split(
-            exit.tail.clone(), vec![SourcePatch::primary(exit.source, separator)],
-        )?;
+        let mut patches = Vec::new();
+        if let Some(row) = exit.remove_row {
+            patches.push(SourcePatch::primary(row, Vec::new()));
+        }
+        patches.push(SourcePatch::primary(exit.source, separator));
+        let prepared = self.prepare_exit_split(exit.tail.clone(), patches)?;
         let PreparedPublication::State(candidate) = &prepared.publication else {
             return Err(DocumentError::VerificationFailed.into());
         };
         // The table keeps its other rows and ends just before a new empty
         // paragraph in the table's own containers.
         let projection = &candidate.projection;
+        if nested {
+            let root = projection
+                .table_at(cursor)
+                .ok_or(DocumentError::VerificationFailed)?;
+            let inner = root
+                .at_offset(exit.tail.start, None)
+                .ok_or(DocumentError::VerificationFailed)?;
+            if inner.id == root.id
+                || inner.range.end != exit.tail.start
+                || inner.rows.len() != exit.rows
+            {
+                return Err(DocumentError::VerificationFailed.into());
+            }
+            self.prepared_text_point(&prepared, cursor)?;
+            return Ok(prepared);
+        }
         let table = projection.table_at(exit.tail.start).filter(|table| table.range.end == exit.tail.start);
         let blocks = projection.blocks_for_region(&(exit.tail.start..cursor));
         let cell = blocks.iter().find(|block| block.range.end == exit.tail.start);
@@ -63,7 +85,8 @@ impl Document {
 
     fn table_exit(&self, at: usize, remove_empty_row: bool) -> Result<Option<TableExit>, DocumentError> {
         if self.format() != Format::Markdown { return Ok(None); }
-        let Some(table) = self.projection().table_at(at) else { return Ok(None) };
+        let Some(root) = self.projection().table_at(at) else { return Ok(None) };
+        let Some((table, true)) = root.at_offset_with_editability(at, None) else { return Ok(None) };
         let Some(row) = table.rows.last() else { return Ok(None) };
         if at < row.range.start || at > row.range.end { return Ok(None); }
         if remove_empty_row && (table.rows.len() < 2 || row.cells.iter().any(|cell| !cell.range.is_empty())) {
@@ -73,7 +96,31 @@ impl Document {
         let lines = &self.state().source_hard_lines;
         // A table without body rows ends with its delimiter row.
         let Some(last) = table.source_rows.last() else { return Ok(None) };
-        let Some(index) = lines.line_at_offset(last.source_range.start) else { return Ok(None) };
+        let html = table.html.is_some();
+        if table.html.as_ref().is_some_and(|h| !h.editable)
+            || remove_empty_row
+                && html
+                && (row.html.as_ref().is_some_and(|h| h.head || h.foot)
+                    || row.cells.iter().any(|c| c.missing))
+        {
+            return Ok(None);
+        }
+        if table.id != root.id {
+            let end = table.source_range.end;
+            return Ok(Some(TableExit {
+                tail: if remove_empty_row {
+                    row.range.start.saturating_sub(1)..table.range.end
+                } else {
+                    table.range.end..table.range.end
+                },
+                source: end..end,
+                separator: "<p></p>".into(),
+                rows: table.rows.len() - usize::from(remove_empty_row),
+                remove_row: remove_empty_row.then(|| row.source_range.clone()),
+            }));
+        }
+        let position = if html {table.source_range.end.saturating_sub(1)} else {last.source_range.start};
+        let Some(index) = lines.line_at_offset(position) else { return Ok(None) };
         let Some((line, content, terminated)) = self.table_row_line(index) else { return Ok(None) };
         let prefix = &content[..self.markdown_container_prefix_len(&content)];
         // A list item keeps its whole continuation indent; outside lists,
@@ -93,6 +140,24 @@ impl Document {
         };
         let encoded = |text: &str| self.encoding().encode_fragment(text).map(|bytes| bytes.len());
         let end = line.start + encoded(&content)?;
+        if html {
+            // A row and its closing table tag can share a physical line.
+            // Delete only the row, and insert the exit after the entire grid.
+            if end != table.source_range.end {
+                return Ok(None);
+            }
+            return Ok(Some(TableExit {
+                tail: if remove_empty_row {
+                    row.range.start.saturating_sub(1)..table.range.end
+                } else {
+                    table.range.end..table.range.end
+                },
+                source: end..end,
+                separator,
+                rows: table.rows.len() - usize::from(remove_empty_row),
+                remove_row: remove_empty_row.then(|| row.source_range.clone()),
+            }));
+        }
         let (tail, start) = if remove_empty_row {
             let Some(previous) = index.checked_sub(1).and_then(|index| self.table_row_line(index))
                 else { return Ok(None) };
@@ -101,7 +166,11 @@ impl Document {
             (table.range.end..table.range.end, end)
         };
         Ok(Some(TableExit {
-            tail, source: start..end, separator, rows: table.rows.len() - usize::from(remove_empty_row),
+            tail,
+            source: start..end,
+            separator,
+            remove_row: None,
+            rows: table.rows.len() - usize::from(remove_empty_row),
         }))
     }
 

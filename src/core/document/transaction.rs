@@ -42,6 +42,8 @@ mod markdown_reflow_transaction;
 mod markdown_reflow_columns;
 #[path = "markdown_table_edit.rs"]
 mod markdown_table_edit;
+#[path = "html_table_edit.rs"]
+mod html_table_edit;
 #[path = "markdown_table_projection.rs"]
 mod markdown_table_projection;
 #[path = "markdown_paragraph_projection.rs"]
@@ -3954,7 +3956,8 @@ impl Document {
         self.validate_range(&range)?;
         if self.format() == Format::Markdown && !range.is_empty()
             && self.projection().table_cell_at(range.start).is_some_and(|(_,_,cell)| range.end <= cell.range.end)
-            && matches!(style, SemanticInlineStyle::Strong | SemanticInlineStyle::Emphasis) {
+            && (matches!(style, SemanticInlineStyle::Strong | SemanticInlineStyle::Emphasis)
+                || self.raw_table_prose(&range)) {
             return self.prepare_table_semantic_style(range, style, enabled);
         }
 
@@ -4252,7 +4255,7 @@ impl Document {
             for fragment in self.table_style_fragments(&range)? {
                 let spans = self.projection().style_spans_for_region(&fragment);
                 let containing = spans.iter().find(|span|
-                    span.application == StyleApplication::Semantic(style)
+                    application_has_semantic_style(&span.application, style)
                         && span.range.start <= fragment.start && fragment.end <= span.range.end);
                 if enabled == containing.is_some() { continue; }
                 if !enabled {
@@ -4345,17 +4348,20 @@ impl Document {
         let source_patches = if enabled {
             let selected = self.projection().text_tree().slice(range.clone())
                 .map_err(DocumentError::FormattedTextStorage)?;
-            if matches!(style, SemanticInlineStyle::Strong | SemanticInlineStyle::Emphasis)
-                && (selected.trim() != selected || html_body)
+            if self.raw_table_prose(range)
+                || matches!(style, SemanticInlineStyle::Strong | SemanticInlineStyle::Emphasis)
+                    && (selected.trim() != selected || html_body)
             {
                 // HTML scopes must be nested inside existing tags. Wrapping
                 // each contiguous contributing source run keeps hidden owner
                 // boundaries intact, including a selection crossing </ins>.
                 let runs = if html_body { self.markdown_html_style_source_runs(range)? }
                     else { vec![source_range] };
-                let (opening, closing) = if style == SemanticInlineStyle::Strong {
-                    ("<strong>", "</strong>")
-                } else { ("<em>", "</em>") };
+                let (opening, closing) = match style {
+                    SemanticInlineStyle::Strong => ("<strong>", "</strong>"),
+                    SemanticInlineStyle::Emphasis => ("<em>", "</em>"),
+                    SemanticInlineStyle::Code => ("<code>", "</code>"),
+                };
                 let mut patches = Vec::with_capacity(runs.len() * 2);
                 for run in runs {
                     patches.push(SourcePatch::primary(run.start..run.start, self.encoding().encode_fragment(opening)?));
@@ -4418,12 +4424,12 @@ impl Document {
         style: SemanticInlineStyle,
     ) -> Result<Vec<SourcePatch>, ModelTransactionError> {
         if style == SemanticInlineStyle::Code {
-            let (opening, closing) = super::markdown_code::delimiter_ranges(self, source_range)?
-                .ok_or(DocumentError::UnsupportedFormatting)?;
-            return Ok(vec![
-                SourcePatch::primary(opening, Vec::new()),
-                SourcePatch::primary(closing, Vec::new()),
-            ]);
+            if let Some((opening, closing)) = super::markdown_code::delimiter_ranges(self, source_range)? {
+                return Ok(vec![
+                    SourcePatch::primary(opening, Vec::new()),
+                    SourcePatch::primary(closing, Vec::new()),
+                ]);
+            }
         }
         let mut matches = Vec::new();
         for marker in markdown_style_markers(style) {
@@ -4454,7 +4460,9 @@ impl Document {
             }
         }
 
-        let tags: &[(&str, &str)] = if style == SemanticInlineStyle::Strong {
+        let tags: &[(&str, &str)] = if style == SemanticInlineStyle::Code {
+            &[("<code>", "</code>")]
+        } else if style == SemanticInlineStyle::Strong {
             &[("<strong>", "</strong>"), ("<b>", "</b>")]
         } else {
             &[("<em>", "</em>"), ("<i>", "</i>")]
@@ -6108,8 +6116,8 @@ impl Document {
             return Ok(None);
         }
         let (edit, patch) = (&edits[0], &patches[0]);
-        let markdown_table = self.projection().table_cell_at(edit.range.start).is_some_and(|(_,_,cell)| {
-            edit.range.end <= cell.range.end
+        let markdown_table = self.projection().table_cell_at(edit.range.start).is_some_and(|(table,_,cell)| {
+            table.html.is_none() && edit.range.end <= cell.range.end
                 && !edit.replacement.chars().any(|ch| !ch.is_alphanumeric())
                 && self.table_source_text(cell.source_range.clone()).is_ok_and(|text| text.chars().all(|ch| ch.is_alphanumeric() || matches!(ch, ' ' | '\t')))
         });

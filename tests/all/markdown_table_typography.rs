@@ -65,6 +65,7 @@ fn progressive_cells_match_complete_shaping_across_fragment_boundaries() {
                 .collect::<BTreeMap<_, _>>();
             let mut core = Core::new(document);
             let view = core.add_view(MockTextMeasurementProvider::new(), 600., 300.);
+            core.handle(view, CoreEvent::SetWrap(false)).unwrap();
             let mut iterations = 0;
             while let Some(request) = core.prepare_view_table_refinement(view).unwrap() {
                 iterations += 1;

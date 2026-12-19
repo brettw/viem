@@ -187,6 +187,24 @@ internal static class TableInteractionTests
             view.TableAction(VIEM_TABLE_SET_ALIGNMENT, view.TableContext(), VIEM_TABLE_ALIGN_RIGHT); pane.Refresh();
             Check(view.TableContext().alignment == VIEM_TABLE_ALIGN_RIGHT && view.TableSelection().active != 0,
                 "aligning a column group aligns every selected column and keeps the selection");
+            var current = view.Layout();
+            tableId = current.TableCells.First().table_id;
+            SelectCells(1, 1, 1, 0);
+            var selected = view.TableContext();
+            string[] ActionsAt(ulong columnIndex) {
+                var cell = current.TableCells.First(c => c.row == 1 && c.column == columnIndex);
+                var target = view.TableContextAt(cell.text_start, current.Info.identity.document_id, current.Info.identity.document_revision);
+                return EditorPane.TableCellActions(EditorPane.CellTarget(target, selected)).Select(action => action.Title).ToArray();
+            }
+            Check(ActionsAt(0).SequenceEqual(new[] { "Merge cells" }) && ActionsAt(1).SequenceEqual(new[] { "Merge cells" })
+                && ActionsAt(2).Length == 0, "the context menu merges only inside a selected rectangle and cannot split a neighbor");
+            view.TableAction(VIEM_TABLE_MERGE, selected); pane.Refresh();
+            var merged = view.Layout().TableCells.First(c => c.row == 1 && c.column == 0);
+            Check(merged.column_span == 2 && merged.row_span == 1, "merge exposes the span in the native layout snapshot");
+            Check(EditorPane.TableCellActions(view.TableContext()).Select(action => action.Title)
+                .SequenceEqual(new[] { "Split horizontal", "Split vertical" }),
+                "the selected merged cell can be split on either axis");
+            view.Undo(); pane.Refresh();
             view.SetMarkdownPreview(false); pane.Refresh();
             pane.HoverTableForTest(Hover(1, true));
             Check(pane.VisibleTableWidgetForTest == null, "Markdown Preview off does not show right or left row widgets");

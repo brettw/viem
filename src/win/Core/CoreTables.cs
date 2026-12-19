@@ -23,6 +23,17 @@ internal sealed unsafe partial class CoreView
         fixed (ViemTableCell* p = result) Check(viem_core_view_copy_table_cells(Document.Handle, Id, &identity, p, required, &required), "Copy table geometry");
         return result;
     }
+    public ViemTableCell[] TableHeaders(ViemLayoutSnapshotIdentity identity, ViemTableCell cell)
+    {
+        ulong required = 0;
+        uint status = viem_core_view_copy_table_headers(Document.Handle, Id, &identity, cell.table_id, cell.cell_id, null, 0, &required);
+        if (status != VIEM_STATUS_BUFFER_TOO_SMALL) Check(status, "Read table headers");
+        if (required == 0) return [];
+        var result = new ViemTableCell[checked((int)required)];
+        fixed (ViemTableCell* p = result)
+            Check(viem_core_view_copy_table_headers(Document.Handle, Id, &identity, cell.table_id, cell.cell_id, p, required, &required), "Copy table headers");
+        return result;
+    }
     public ViemTableSelection TableSelection()
     {
         var selection = new ViemTableSelection();
@@ -56,15 +67,15 @@ internal sealed unsafe partial class CoreView
         Check(viem_core_view_table_context(Document.Handle, Id, &result), "Read table actions");
         return result;
     }
-    public ViemTableContext TableContextAt(ulong offset, ulong documentId, ulong revision)
+    public ViemTableContext TableContextAt(ulong offset, ulong documentId, ulong revision, ulong tableId = 0)
     {
         var result = new ViemTableContext();
-        Check(viem_core_view_table_context_at(Document.Handle, Id, documentId, revision, offset, &result), "Read table cell");
+        Check(viem_core_view_table_context_at(Document.Handle, Id, documentId, revision, offset, tableId, &result), "Read table cell");
         return result;
     }
-    public void InsertTable(uint columns, uint bodyRows, ViemLogicalSelectionIdentity selection) => Apply(outcome => {
+    public void InsertTable(uint columns, uint bodyRows, bool includeHeader, ViemLogicalSelectionIdentity selection) => Apply(outcome => {
         var request = new ViemInsertTable(); request.expected_selection = selection;
-        request.columns = columns; request.body_rows = bodyRows;
+        request.columns = columns; request.body_rows = bodyRows; request.include_header = includeHeader ? 1u : 0u;
         return viem_core_view_insert_table(Document.Handle, Id, &request, outcome);
     });
     public void TableAction(uint action, ViemTableContext expected, uint alignment = 0) => Apply(outcome => {

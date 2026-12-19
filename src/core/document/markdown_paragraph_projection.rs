@@ -128,7 +128,8 @@ impl Document {
         }
         // Beside a table edge the band spans the complete non-blank lines up
         // to that table, including hidden tag lines such as `<details>`, and
-        // at least one blank line must separate them.
+        // a blank line normally separates them. A proved HTML block can
+        // interrupt a GFM pipe table on the immediately following line.
         let top_level = |at: usize| self.projection().blocks_for_region(&(at..at)).into_iter()
             .any(|block| block.containers.is_empty() && block.quote_depth == 0);
         let table_before = formatted.start.checked_sub(1)
@@ -147,8 +148,10 @@ impl Document {
         let blank = |line: &super::super::PhysicalSourceLine| line.text.trim().is_empty();
         let start = if formatted.start == 0 { self.projection().source_content_start() }
         else if let Some(table) = table_before {
-            let Some(row) = table.source_rows.last() else { return Ok(None); };
-            let mut line = self.physical_line_at_source(row.source_body.end)?;
+            let at = if table.html.is_some() { table.source_range.end.saturating_sub(1) }
+                else if let Some(row) = table.source_rows.last() { row.source_body.end }
+                else { return Ok(None); };
+            let mut line = self.physical_line_at_source(at)?;
             let mut separated = false;
             loop {
                 line = self.physical_line(line.index + 1)?;
@@ -156,15 +159,14 @@ impl Document {
                 if line.source_range.start >= contributors.start { return Ok(None); }
                 separated = true;
             }
-            if !separated { return Ok(None); }
+            if !separated && (table.html.is_some() || !run[0].markdown_html) { return Ok(None); }
             line.source_range.start
         } else {
             self.physical_line_at_source(contributors.start)?.source_range.start
         };
         let end = if formatted.end == self.projection().text_tree().byte_len() { self.source_byte_len() }
         else if let Some(table) = table_after {
-            let Some(row) = table.source_rows.first() else { return Ok(None); };
-            let mut line = self.physical_line_at_source(row.source_range.start)?;
+            let mut line = self.physical_line_at_source(table.source_range.start)?;
             let mut separated = false;
             loop {
                 let Some(index) = line.index.checked_sub(1) else { return Ok(None); };

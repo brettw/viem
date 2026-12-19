@@ -41,6 +41,7 @@ fn table_shape(source: &str) -> (usize, usize) {
 #[test]
 fn o_on_the_last_row_opens_a_paragraph_after_the_table() {
     for (original, expected) in [
+        ("<table><tr><td>A</td></tr></table>", "<table><tr><td>A</td></tr></table>\n\nx\n"),
         ("| a | b |\n| - | - |\n| c | d |\n", "| a | b |\n| - | - |\n| c | d |\n\nx\n"),
         ("| a | b |\n| - | - |\n| c | d |", "| a | b |\n| - | - |\n| c | d |\n\nx\n"),
         ("| a |\r\n| - |\r\n| c |\r\n", "| a |\r\n| - |\r\n| c |\r\n\r\nx\r\n"),
@@ -69,6 +70,7 @@ fn o_above_the_last_row_still_adds_a_line_in_its_cell() {
 #[test]
 fn enter_on_an_empty_last_row_replaces_it_with_a_paragraph_after_the_table() {
     for (original, expected) in [
+        ("<table><tr><td>A</td></tr><tr><td></td></tr></table>", "<table><tr><td>A</td></tr></table>\n\nx\n"),
         ("| a | b |\n| - | - |\n|  |  |\n", "| a | b |\n| - | - |\n\nx\n"),
         ("| a |\n| - |\n| c |\n|  |\n", "| a |\n| - |\n| c |\n\nx\n"),
         ("| a |\n| - |\n|  |\n", "| a |\n| - |\n\nx\n"),
@@ -157,4 +159,14 @@ fn another_view_keeps_its_place_while_down_opens_and_removes_the_paragraph() {
     assert_eq!(source(&core), original);
     assert_eq!(core.command_state(other).unwrap().cursor(), other_cursor);
     assert_eq!(core.command_state(view).unwrap().mode(), Mode::Normal);
+}
+
+#[test]
+fn nested_exit_opens_a_paragraph_in_the_parent_cell() {
+    let original = "<table><tr><td><table><tr><td>A</td></tr></table></td></tr></table>";
+    let (mut core, view) = editor(original, 0);
+    press(&mut core, view, [InputEvent::key('o'), InputEvent::text("x"), InputEvent::Key(Key::Escape)]);
+    assert_eq!(source(&core), "<table><tr><td><table><tr><td>A</td></tr></table><p>x</p></td></tr></table>");
+    undo(&mut core, view);
+    assert_eq!(source(&core), original);
 }

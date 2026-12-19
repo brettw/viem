@@ -593,7 +593,7 @@ impl DocumentLayoutStyles {
         text_range: Range<usize>,
         overlays: impl Into<PresentationOverlays<'o>>,
     ) -> Result<Self, DocumentStyleError> {
-        Self::resolve_region_impl(document, text_range, overlays.into(), None, None)
+        Self::resolve_region_impl(document, text_range, overlays.into(), None, None, None)
     }
 
     pub(crate) fn resolve_region_for_presentation<'o>(
@@ -602,7 +602,7 @@ impl DocumentLayoutStyles {
         overlays: impl Into<PresentationOverlays<'o>>,
         format: crate::document::Format,
     ) -> Result<Self, DocumentStyleError> {
-        Self::resolve_region_impl(document, text_range, overlays.into(), Some(format), None)
+        Self::resolve_region_impl(document, text_range, overlays.into(), Some(format), None, None)
     }
 
     /// As [`Self::resolve_region_for_presentation`], reusing the appearance of
@@ -616,11 +616,11 @@ impl DocumentLayoutStyles {
         cache: &mut ParagraphStyleCache,
     ) -> Result<Self, DocumentStyleError> {
         let overlays = overlays.into();
-        let styles = Self::resolve_region_impl(document, text_range.clone(), overlays, Some(format), Some(cache))?;
+        let styles = Self::resolve_region_impl(document, text_range.clone(), overlays, Some(format), Some(cache), None)?;
         // Debug builds verify every reuse against a complete resolution.
         #[cfg(debug_assertions)]
         {
-            let mut fresh = Self::resolve_region_impl(document, text_range, overlays, Some(format), None)?;
+            let mut fresh = Self::resolve_region_impl(document, text_range, overlays, Some(format), None, None)?;
             // Each resolution captures its own table context for one projection.
             assert_eq!(styles.table_context.is_some(), fresh.table_context.is_some());
             fresh.table_context = styles.table_context.clone();
@@ -629,12 +629,24 @@ impl DocumentLayoutStyles {
         Ok(styles)
     }
 
+    /// Cell paragraphs share the owning cell's stable identity. Resolve them
+    /// locally and keep them out of the cache keyed by document paragraph ID.
+    pub(super) fn resolve_cell_blocks(
+        document: &FormattedDocument,
+        range: Range<usize>,
+        blocks: Vec<Block>,
+    ) -> Result<Self, DocumentStyleError> {
+        Self::resolve_region_impl(document, range, (&[]).into(), Some(crate::document::Format::Markdown),
+            None, Some(blocks))
+    }
+
     fn resolve_region_impl(
         document: &FormattedDocument,
         text_range: Range<usize>,
         overlays: PresentationOverlays<'_>,
         recovery_format: Option<crate::document::Format>,
         mut cache: Option<&mut ParagraphStyleCache>,
+        cell_blocks: Option<Vec<Block>>,
     ) -> Result<Self, DocumentStyleError> {
         let text = document.text_tree();
         if text_range.start > text_range.end
@@ -644,7 +656,7 @@ impl DocumentLayoutStyles {
         {
             return Err(DocumentStyleError::InvalidBlockRange { index: 0 });
         }
-        let regional_blocks = document.blocks_for_region(&text_range);
+        let regional_blocks = cell_blocks.unwrap_or_else(|| document.blocks_for_region(&text_range));
         let regional_spans = document.layout_style_spans_for_region(&text_range);
         let regional_images = document.inline_images_for_region(&text_range);
         validate_blocks_in_tree(text, &regional_blocks)?;
