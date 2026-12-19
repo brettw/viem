@@ -255,19 +255,9 @@ final class EVFormattingToolbarView: NSView, NSMenuDelegate {
     // already disable the actions they exclude.
     let actions = try? surface.session?.formattingActions()
     func core(_ action: UInt32) -> EVMenuItemPresentation { actions?.presentation(action) ?? .disabled }
-    setHidden(!markdown, for: insertTable)
-    setHidden(!markdown, for: insertLink)
-    let link = core(UInt32(VIEM_FORMATTING_LINK))
-    insertLink.state = link.state
-    insertLink.isEnabled = link.isEnabled
-    setHidden(!markdown, for: insertReference)
-    let reference = core(UInt32(VIEM_FORMATTING_REFERENCE))
-    insertReference.state = reference.state
-    insertReference.isEnabled = reference.isEnabled
-    setHidden(!markdown, for: insertImage)
-    let image = core(UInt32(VIEM_FORMATTING_IMAGE))
-    insertImage.state = image.state
-    insertImage.isEnabled = image.isEnabled
+    refreshButton(insertLink, core(UInt32(VIEM_FORMATTING_LINK)))
+    refreshButton(insertReference, core(UInt32(VIEM_FORMATTING_REFERENCE)))
+    refreshButton(insertImage, core(UInt32(VIEM_FORMATTING_IMAGE)))
     insertTable.isEnabled = core(UInt32(VIEM_FORMATTING_TABLE)).isEnabled
     if let expected = pickerSelection, let current = try? surface.session?.tableContext().selection,
        !expected.isSameSelection(as: current) {
@@ -285,22 +275,19 @@ final class EVFormattingToolbarView: NSView, NSMenuDelegate {
       refresh(paragraphStyle, role: .paragraph)
     }
     for (command, button) in commandButtons {
-      let presentation = command.formattingAction.map(core) ?? surface.presentation(for: command)
-      if button.state != presentation.state { button.state = presentation.state }
-      if button.isEnabled != presentation.isEnabled { button.isEnabled = presentation.isEnabled }
+      refreshButton(button, command.formattingAction.map(core) ?? surface.presentation(for: command))
     }
-    refreshCode(characterCode, core(UInt32(VIEM_FORMATTING_CODE)), role: .character, id: "Code", catalogue: next)
-    refreshCode(codeBlock, core(UInt32(VIEM_FORMATTING_CODE_BLOCK)), role: .paragraph, id: "Code Block", catalogue: next)
-    let quote = core(UInt32(VIEM_FORMATTING_BLOCK_QUOTE))
-    blockQuote.state = quote.state
-    blockQuote.isEnabled = quote.isEnabled
+    refreshButton(characterCode, core(UInt32(VIEM_FORMATTING_CODE)))
+    refreshButton(codeBlock, core(UInt32(VIEM_FORMATTING_CODE_BLOCK)))
+    refreshButton(blockQuote, core(UInt32(VIEM_FORMATTING_BLOCK_QUOTE)))
     blockQuoteAlerts.isEnabled = EVMenuCommand.alertCommands.contains { command in
       command.formattingAction.map { core($0).isEnabled } ?? false
     }
   }
 
-  private func setHidden(_ hidden: Bool, for view: NSView) {
-    if view.isHidden != hidden { view.isHidden = hidden; needsLayout = true }
+  private func refreshButton(_ button: NSButton, _ presentation: EVMenuItemPresentation) {
+    if button.state != presentation.state { button.state = presentation.state }
+    if button.isEnabled != presentation.isEnabled { button.isEnabled = presentation.isEnabled }
   }
 
   private func refresh(_ popup: NSPopUpButton, role: EVStyleMenuRole) {
@@ -342,20 +329,6 @@ final class EVFormattingToolbarView: NSView, NSMenuDelegate {
     if selected == nil, popup.indexOfSelectedItem != 0 { popup.selectItem(at: 0) }
     let enabled = entries.contains { $0.presentation.isEnabled }
     if popup.isEnabled != enabled { popup.isEnabled = enabled }
-  }
-
-  /// Inline Code stays visible while its style is defined; an unavailable
-  /// Code Block toggle hides, as it does in tables.
-  private func refreshCode(_ button: NSButton, _ presentation: EVMenuItemPresentation, role: EVStyleMenuRole,
-                           id: String, catalogue: EVStyleMenuCatalogue?) {
-    if button.state != presentation.state { button.state = presentation.state }
-    if role == .character {
-      setHidden(surface?.viewFormat.hasSameSerialization(as: .markdown) != true
-        || catalogue?.entries.contains { $0.role == role && $0.stableID == id } != true, for: button)
-      button.isEnabled = presentation.isEnabled
-      return
-    }
-    setHidden(!presentation.isEnabled, for: button)
   }
 
   private func action(for entry: EVStyleMenuEntry, in catalogue: EVStyleMenuCatalogue) -> EVStyleMenuAction {

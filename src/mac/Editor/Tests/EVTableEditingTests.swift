@@ -424,7 +424,8 @@ final class EVTableEditingTests: XCTestCase {
         XCTAssertEqual(try session.tableSelection().active, 1)
         XCTAssertFalse(surface.formattingToolbar.paragraphStyle.isEnabled)
         XCTAssertFalse(surface.formattingToolbar.commandButtons[.bulletedList]?.isEnabled ?? true)
-        XCTAssertTrue(surface.formattingToolbar.codeBlock.isHidden)
+        XCTAssertFalse(surface.formattingToolbar.codeBlock.isHiddenOrHasHiddenAncestor)
+        XCTAssertFalse(surface.formattingToolbar.codeBlock.isEnabled)
         selection.anchor_column = 1
         _ = try session.selectTableCells(selection)
         surface.refreshPresentation()

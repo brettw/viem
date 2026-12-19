@@ -283,6 +283,7 @@ internal static class FormattingToolbarTests
             }),
             new("CurrentListStyle", editor => RunCase(editor, fixture => fixture.CurrentListStyle())),
             new("GroupSpacing", editor => RunCase(editor, fixture => fixture.GroupSpacing())),
+            new("StableLayout", editor => RunCase(editor, fixture => fixture.StableLayout())),
             new("PreviewRoundTrip", editor => RunCase(editor, fixture => fixture.PreviewRoundTrip())),
             new("StyleAssignmentUndo", editor => RunCase(editor, fixture => fixture.StyleAssignmentUndo())),
             new("CharacterFormattingUndo", editor => RunCase(editor, fixture => fixture.CharacterFormattingUndo())),
@@ -553,6 +554,46 @@ internal static class FormattingToolbarTests
             Check(!toolbar.Paragraph.IsEnabled && pane.LastError == null, "command prompt disables formatting without stale selection errors");
             view.Key(VIEM_KEY_ESCAPE);
             return Task.CompletedTask;
+        }
+
+        internal async Task StableLayout()
+        {
+            const string markdown = "Before\n\n| Heading |\n| --- |\n| Cell |\n\n```\nLiteral\n```\n\nAfter";
+            var fixture = window.AddPane(new CoreDocument(Encoding.UTF8.GetBytes(markdown), format: VIEM_FORMAT_MARKDOWN));
+            var active = await fixture.Ready;
+            string text = active.FormattedText();
+            FrameworkElement[] controls = [.. toolbar.Buttons.Values, toolbar.InsertLink, toolbar.InsertReference,
+                toolbar.InsertImage, toolbar.InsertTable, toolbar.BlockQuoteAlerts, toolbar.Paragraph, toolbar.FormattedView];
+            void Move(string word)
+            {
+                active.Place((ulong)text.IndexOf(word, StringComparison.Ordinal) + 1,
+                    VIEM_BOUNDARY_AFFINITY_DOWNSTREAM, fixture.Document.State.document_revision);
+                toolbar.UpdateLayout();
+            }
+            var block = toolbar.Buttons[ToolbarAction.CodeBlock];
+            var inline = toolbar.Buttons[ToolbarAction.CharacterCode];
+            Move("Before");
+            var bounds = controls.Select(Bounds).ToArray();
+            Check(block.IsEnabled && inline.IsEnabled, "both code actions start enabled in prose");
+            Move("Cell");
+            Check(!block.IsEnabled && !toolbar.Paragraph.IsEnabled, "table cells disable block formatting");
+            CheckLayout("table cell");
+            toolbar.Execute(ToolbarAction.CodeBlock);
+            Move("Literal");
+            Check(!inline.IsEnabled && State(toolbar, ToolbarAction.CodeBlock) == true,
+                "a code block disables inline code and keeps its block toggle checked");
+            CheckLayout("code block");
+            Move("After");
+            Check(block.IsEnabled && inline.IsEnabled && fixture.Document.Source(fixture.Document.State.document_revision)
+                .AsSpan().SequenceEqual(Encoding.UTF8.GetBytes(markdown)), "returning to prose restores both actions and preserves source");
+            CheckLayout("prose");
+            await CloseFixture(fixture);
+
+            global::Windows.Foundation.Rect Bounds(FrameworkElement control) => control.TransformToVisual(toolbar)
+                .TransformBounds(new(0, 0, control.ActualWidth, control.ActualHeight));
+            void CheckLayout(string context) => Check(toolbar.Viewport.Visibility == Visibility.Visible
+                && controls.All(c => c.Visibility == Visibility.Visible && c.ActualWidth > 0)
+                && controls.Select(Bounds).SequenceEqual(bounds), $"all formatting controls keep their positions and sizes in {context}");
         }
 
         internal async Task NarrowLayout()

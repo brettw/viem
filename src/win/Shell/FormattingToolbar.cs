@@ -26,6 +26,7 @@ internal sealed partial class FormattingToolbar : EditorToolbar
         (ToolbarAction.Bold, VIEM_FORMATTING_BOLD), (ToolbarAction.Italic, VIEM_FORMATTING_ITALIC),
         (ToolbarAction.Underline, VIEM_FORMATTING_UNDERLINE), (ToolbarAction.Strikethrough, VIEM_FORMATTING_STRIKETHROUGH),
         (ToolbarAction.Superscript, VIEM_FORMATTING_SUPERSCRIPT), (ToolbarAction.Subscript, VIEM_FORMATTING_SUBSCRIPT),
+        (ToolbarAction.CharacterCode, VIEM_FORMATTING_CODE), (ToolbarAction.CodeBlock, VIEM_FORMATTING_CODE_BLOCK),
         (ToolbarAction.Bullets, VIEM_FORMATTING_BULLETED_LIST), (ToolbarAction.Numbers, VIEM_FORMATTING_NUMBERED_LIST),
         (ToolbarAction.Tasks, VIEM_FORMATTING_TASK_LIST), (ToolbarAction.Indent, VIEM_FORMATTING_INDENT),
         (ToolbarAction.Unindent, VIEM_FORMATTING_UNINDENT), (ToolbarAction.BlockQuote, VIEM_FORMATTING_BLOCK_QUOTE)];
@@ -254,10 +255,6 @@ internal sealed partial class FormattingToolbar : EditorToolbar
             FormattedView.IsEnabled = view.Document.IsMarkdownDocument;
             // With Preview off the document is literal Code: only the toggle remains.
             Viewport.Visibility = markdown ? Visibility.Visible : Visibility.Collapsed;
-            InsertTable.Visibility = markdown ? Visibility.Visible : Visibility.Collapsed;
-            InsertImage.Visibility = markdown ? Visibility.Visible : Visibility.Collapsed;
-            InsertLink.Visibility = markdown ? Visibility.Visible : Visibility.Collapsed;
-            InsertReference.Visibility = InsertLink.Visibility;
             // One core decision presents every action; tables, code blocks,
             // prompts and rectangular selections already disable theirs.
             formatting = view.Formatting();
@@ -275,10 +272,6 @@ internal sealed partial class FormattingToolbar : EditorToolbar
             choices = CoreView.StyleChoices(sheet, selected, formatting);
             if (openingParagraph || tracking == 0) RefreshParagraphSelector(markdown, openingParagraph);
             foreach (var (action, core) in ToolbarFormatting) Set(action, formatting.State(core), formatting.Enabled(core));
-            // An unavailable Code Block toggle stays visible except in tables.
-            Set(ToolbarAction.CharacterCode, formatting.State(VIEM_FORMATTING_CODE), formatting.Enabled(VIEM_FORMATTING_CODE), markdown);
-            Set(ToolbarAction.CodeBlock, formatting.State(VIEM_FORMATTING_CODE_BLOCK), formatting.Enabled(VIEM_FORMATTING_CODE_BLOCK),
-                markdown && !selected.HasTable);
             if (tracking == 0) foreach (ToggleMenuFlyoutItem item in ((MenuFlyout)BlockQuoteAlerts.Flyout).Items)
             {
                 uint kind = (uint)item.Tag;
@@ -296,7 +289,7 @@ internal sealed partial class FormattingToolbar : EditorToolbar
         finally { refreshing = false; }
     }
 
-    private void Set(ToolbarAction action, uint state, bool enabled = true, bool visible = true)
+    private void Set(ToolbarAction action, uint state, bool enabled)
     {
         var button = Buttons[action];
         if (button is ToggleButton toggle)
@@ -305,8 +298,6 @@ internal sealed partial class FormattingToolbar : EditorToolbar
             if (toggle.IsChecked != value) toggle.IsChecked = value;
         }
         if (button.IsEnabled != enabled) button.IsEnabled = enabled;
-        var visibility = visible ? Visibility.Visible : Visibility.Collapsed;
-        if (button.Visibility != visibility) button.Visibility = visibility;
     }
     private void RefreshParagraphSelector(bool markdown, bool opening)
     {
@@ -365,8 +356,7 @@ internal sealed partial class FormattingToolbar : EditorToolbar
 
     private void Run(Action action) { pane?.Run(action); Refresh(); }
     internal void RefreshActions() => Refresh(includeHidden: true);
-    internal bool ActionAvailable(ToolbarAction action)
-        => Buttons[action].IsEnabled && Buttons[action].Visibility == Visibility.Visible;
+    internal bool ActionAvailable(ToolbarAction action) => Buttons[action].IsEnabled;
     internal bool ActionSelected(ToolbarAction action)
         => Buttons[action] is ToggleButton { IsChecked: true };
 
@@ -389,7 +379,7 @@ internal sealed partial class FormattingToolbar : EditorToolbar
     {
         if (View is not { } view) return;
         Refresh(includeHidden: true);
-        if (!InsertLink.IsEnabled || InsertLink.Visibility != Visibility.Visible) return;
+        if (!InsertLink.IsEnabled) return;
         var context = view.LinkContext();
         if (context.Reference != null && pane is { } referencePane) { referencePane.ShowInsertLink(); return; }
         if (view.HasSelection && context.Linked && context.CanRemoveSelection) Run(() => view.ToggleLink(context));
@@ -401,7 +391,7 @@ internal sealed partial class FormattingToolbar : EditorToolbar
     {
         if (View is not { } view) return;
         Refresh(includeHidden: true);
-        if (!Buttons[action].IsEnabled || Buttons[action].Visibility != Visibility.Visible) return;
+        if (!ActionAvailable(action)) return;
         Run(() => {
             switch (action)
             {

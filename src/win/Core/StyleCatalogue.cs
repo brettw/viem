@@ -7,7 +7,6 @@ namespace Viem.Windows.Core;
 
 internal sealed record SelectedStyles(ViemStyleSheetIdentity Identity, uint Flags, string Paragraph, string Character)
 {
-    public bool HasTable => (Flags & VIEM_SELECTED_STYLE_HAS_TABLE) != 0;
     public bool ParagraphMixed => (Flags & VIEM_SELECTED_STYLE_PARAGRAPH_MIXED) != 0;
     public bool CharacterMixed => (Flags & VIEM_SELECTED_STYLE_CHARACTER_MIXED) != 0;
 }

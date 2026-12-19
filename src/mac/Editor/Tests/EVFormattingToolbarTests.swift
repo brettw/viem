@@ -579,7 +579,7 @@ final class EVFormattingToolbarTests: XCTestCase {
     for type in [EVDocument.plainTextType, EVDocument.codeType] {
       let (_, literal) = try surface("literal", type: type)
       literal.formattingToolbar.refresh()
-      XCTAssertTrue(literal.formattingToolbar.characterCode.isHidden)
+      XCTAssertTrue(literal.formattingToolbar.characterCode.isHiddenOrHasHiddenAncestor)
     }
   }
 

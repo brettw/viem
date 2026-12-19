@@ -299,7 +299,9 @@ projections. Every editable pipeline guarantees:
   example). At most one named character style applies at a point; direct
   properties overlap freely and never modify the named style. Strikethrough is
   a direct text property, not a named character style. The formatting toolbar
-  offers a paragraph style selector and inline formatting buttons.
+  offers a paragraph style selector and inline formatting buttons. Moving the
+  caret or changing the selection keeps every control in place. Disable
+  unavailable actions without hiding their controls.
 - Deleting a style atomically moves its content and children to Base Paragraph
   or Default Paragraph (not to its parent), or is rejected.
 - Document formatting writes only what Markdown can represent. Displaying
