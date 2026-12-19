@@ -504,12 +504,14 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                 continue;
             };
             let range = &source.range;
-            let inner = (width(cell) - horizontal(cell)).max(1.);
-            let wrap = view.wrap && !cell.nowrap;
-            let lines = if let Some(lines) = intrinsic_rows
-                .remove(&i)
-                .filter(|lines| !wrap || span_width(lines) <= inner)
-            {
+            // Only constrain cells that lost width during allocation. A
+            // second wrap pass at the natural width can turn a rounding
+            // difference into an entire extra line while typing.
+            let assigned: f32 = grid.columns[cell.column..cell.column + cell.colspan].iter().sum();
+            let inner = (assigned - horizontal(cell)).max(1.);
+            let wrap = view.wrap && !cell.nowrap
+                && sizing::needs_wrap(assigned, grid.cells[i].natural_width);
+            let lines = if let Some(lines) = intrinsic_rows.remove(&i).filter(|_| !wrap) {
                 lines
             } else if range.len() <= progress::PROGRESS_FRAGMENT {
                 self.shape_table_cell_piece(

@@ -1051,6 +1051,31 @@ fn merge_promotes_only_one_table_and_split_reuses_the_boundary() {
 }
 
 #[test]
+fn merge_menu_and_action_agree_on_transferring_a_cell_id() {
+    for (cells, allowed) in [
+        ("<td>A</td><td id='key'>B</td>", true),
+        ("<td id=first>A</td><td id=key>B</td>", false),
+        ("<td>A</td><td id=key ID=other>B</td>", false),
+        ("<td>A</td><td id=key data-extra='keep'>B</td>", false),
+        ("<th>A</th><th id=key>B</th><td headers=key>C</td>", false),
+    ] {
+        let original = format!("<table><tr>{cells}</tr></table>");
+        let f = table_ffi_fixture(original.as_bytes(), VIEM_FORMAT_MARKDOWN);
+        select_cells(&f, (0, 1), (0, 0));
+        let selected = context(&f);
+        assert_eq!(selected.flags & VIEM_TABLE_CAN_MERGE != 0, allowed, "{cells}");
+        let status = perform(&f, selected, VIEM_TABLE_MERGE);
+        if allowed {
+            assert_eq!(status, ViemStatus::Ok);
+            assert_eq!(source(&f), br#"<table><tr><td id='key' colspan="2"><p>A</p><p>B</p></td></tr></table>"#);
+        } else {
+            assert_eq!(status, ViemStatus::UnsupportedOperation, "{cells}");
+            assert_eq!(source(&f), original.as_bytes());
+        }
+    }
+}
+
+#[test]
 fn covered_selection_corners_retain_their_owning_span() {
     for (source, last) in [
         ("<table><tr><td rowspan='2' colspan='2'>A</td><td>B</td></tr><tr><td>C</td></tr></table>", (1,1)),

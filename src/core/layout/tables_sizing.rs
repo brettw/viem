@@ -115,6 +115,12 @@ pub(super) fn allocate(tracks: &mut [Track], available: f32, wrap: bool) -> Vec<
     if target <= lower {
         return widths;
     }
+    // With no percentage redistribution the last guess is exactly the
+    // preferred widths. Interpolating back to them through rounded totals
+    // can leave an auto-sized column a fraction short of its own content.
+    if target == upper && tracks.iter().all(|track| track.share == 0.) {
+        return tracks.iter().map(|track| track.preferred).collect();
+    }
     // Advance one class at a time from minimum to percentage, then
     // specified, then automatic. Interpolate inside the bracketing pair.
     let mut total = lower;
@@ -150,6 +156,13 @@ pub(super) fn allocate(tracks: &mut [Track], available: f32, wrap: bool) -> Vec<
         *width += weight * (target - total);
     }
     widths
+}
+
+/// Compare like boxes before subtracting padding or neighboring column
+/// offsets. Allow the same subpixel rounding margin for a span's summed
+/// tracks as for progressively measured long lines.
+pub(super) fn needs_wrap(assigned: f32, natural: f32) -> bool {
+    assigned + 0.01 < natural
 }
 
 /// State carried across fragment boundaries, including when a word or a

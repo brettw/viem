@@ -1186,14 +1186,14 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
         }
         for (column, cell) in measured_cells.iter_mut().enumerate() {
             if cell.is_empty() { continue; }
-            let inner = column_widths[column] - boxes.horizontal_insets(row_index, column, row_count, column_count);
+            let inset = boxes.horizontal_insets(row_index, column, row_count, column_count);
             let range = &table.rows[row_index].cells[column].range;
             if range.len() > progress::PROGRESS_FRAGMENT {
                 self.wrap_long_cell(context, range, document_id, revision, view, control,
-                    view.wrap.then_some(inner.max(1.)), cell)?;
-            } else if view.wrap && span_width(cell) > inner {
+                    view.wrap.then_some((column_widths[column] - inset).max(1.)), cell)?;
+            } else if view.wrap && sizing::needs_wrap(column_widths[column], span_width(cell) + inset) {
                 *cell = self.shape_table_cell_piece(context, range.clone(), document_id, revision,
-                    view, control, None, Some(inner))?;
+                    view, control, None, Some(column_widths[column] - inset))?;
             }
             let height = self.table_cell_height(range, revision).unwrap_or_else(|| {
                 cell_content_height(cell, minimum_height)

@@ -230,6 +230,51 @@ fn audit_narrow_nested_table_insert_and_row_delete_recover_on_resize() {
 fn document(source: &str, format: Format) -> Document {
     Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, format).unwrap()
 }
+
+#[test]
+fn typing_in_an_auto_sized_cell_never_wraps_while_the_grid_fits() {
+    use viem_core::{Core, CoreEvent};
+    let html_row = "<tr><td></td><td></td><td></td><td></td><td></td></tr>";
+    let phrase = "good men to come to the aid of their country";
+    for source in [
+        format!("<table>{}</table>", html_row.repeat(3)),
+        "| A | B | C | D | E |\n| - | - | - | - | - |\n| | | | | |".to_owned(),
+    ] {
+        for scale in [1., 1.15, 1.375] {
+            let doc = document(&source, Format::Markdown);
+            let row = usize::from(source.starts_with('|'));
+            let at = doc.projection().tables()[0].rows[row].cells[1].range.start;
+            let mut core = Core::new(doc);
+            let view = core.add_view(MockTextMeasurementProvider::new(), 1400., 600.);
+            core.handle(view, CoreEvent::SetScale(scale)).unwrap();
+            audit_place(&mut core, view, at);
+            audit_key(&mut core, view, Key::Char('i'));
+            for (i, ch) in phrase.char_indices() {
+                audit_key(&mut core, view, Key::Char(ch));
+                let snapshot = core.layout(view).unwrap().snapshot().unwrap();
+                let target = &core.document().projection().tables()[0].rows[row].cells[1];
+                assert_eq!(&core.document().text()[target.range.clone()], &phrase[..=i]);
+                let lines: Vec<_> = snapshot.rows.iter().filter(|line| {
+                    line.table_cell.as_ref().is_some_and(|cell| cell.row == row && cell.column == 1)
+                }).collect();
+                assert_eq!(lines.len(), 1, "row={row} scale={scale} prefix={:?} grid={} cell lines={:?}",
+                    &phrase[..=i], snapshot.tables()[0].rect.width, lines.iter().map(|line|
+                        (&line.text_range, line.width, line.paragraph_content_width)).collect::<Vec<_>>());
+                audit_caret(&core, view);
+            }
+            for width in [220., 1400.] {
+                core.handle(view, CoreEvent::Resize { width, height: 600. }).unwrap();
+                let snapshot = core.layout(view).unwrap().snapshot().unwrap();
+                let lines = snapshot.rows.iter().filter(|line| {
+                    line.table_cell.as_ref().is_some_and(|cell| cell.row == row && cell.column == 1)
+                }).count();
+                assert_eq!(lines > 1, width == 220., "width={width} scale={scale} row={row}");
+                audit_caret(&core, view);
+            }
+        }
+    }
+}
+
 #[test]
 fn rich_cells_share_columns_and_rows_without_wrapping() {
     let source = "| A | B |\n| --- | ---: |\n| narrow | extremely wide cell |\n| X<br>Y | |";

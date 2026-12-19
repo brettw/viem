@@ -213,6 +213,109 @@ fn editing_across_inline_styles_preserves_tags_and_unselected_text() {
 }
 
 #[test]
+fn replacing_text_across_cell_paragraphs_preserves_unselected_content_and_markup() {
+    for (before, range, insert, after) in [
+        ("<p>one</p><p>two</p>", 1..5, "X", "<p>oXwo</p>"),
+        ("<p>one</p><p></p><p>two</p>", 3..5, "X", "<p>oneXtwo</p>"),
+        ("\n\none\n\ntwo\n\n", 1..5, "X", "\n\noXwo\n\n"),
+        (
+            "<p><b>one</b></p><p><i>two</i></p>",
+            1..5,
+            "<&",
+            "<p><b>o&lt;&amp;</b><i>wo</i></p>",
+        ),
+        (
+            "<p>one</p><p>two</p><p>three</p><p>four</p>",
+            1..10,
+            "",
+            "<p>oree</p><p>four</p>",
+        ),
+        (
+            "\n\none\n\ntwo\n\nthree\n\nfour\n\n",
+            1..10,
+            "",
+            "\n\noree\n\nfour\n\n",
+        ),
+        (
+            "<ul><li>one</li><li>two</li></ul>",
+            1..5,
+            "X",
+            "<ul><li>oXwo</li></ul>",
+        ),
+        (
+            "<p>one</p><p id='a'>two</p><p id='b'><b>three</b></p>",
+            1..10,
+            "X",
+            "<p>oX<span id='a'></span><span id='b'><b>ree</b></span></p>",
+        ),
+    ] {
+        let source = table(before);
+        let mut doc = document(&source);
+        let start = doc.projection().tables()[0].rows[0].cells[1].range.start;
+        let mut expected = doc.text().to_owned();
+        let edit = start + range.start..start + range.end;
+        expected.replace_range(edit.clone(), insert);
+        doc.replace(edit, insert)
+            .unwrap_or_else(|e| panic!("{before:?}: {e:?}"));
+        assert_eq!(doc.text(), expected);
+        assert_eq!(doc.source_bytes(), table(after).as_bytes(), "{before:?}");
+        assert_eq!(document(&table(after)).text(), expected);
+        assert!(doc.undo());
+        assert_eq!(doc.source_bytes(), source.as_bytes());
+        assert!(doc.redo());
+        assert_eq!(doc.source_bytes(), table(after).as_bytes());
+    }
+}
+
+#[test]
+fn joining_styled_paragraphs_preserves_utf16_offsets_and_surrounding_line_endings() {
+    let encode = |body: &str| {
+        let source = format!("\u{feff}before\r\n\r\n{}\n\nafter", table(body));
+        source
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<_>>()
+    };
+    let original = encode("<p><b>一</b></p>\r\n  <p id='目'><i>二</i></p>");
+    let mut doc =
+        Document::from_bytes(original.clone(), Encoding::Utf16Le, Format::Markdown).unwrap();
+    let at = doc.text().find("\n二").unwrap();
+    doc.replace(at..at + 1, " ").unwrap();
+    let expected = encode("<p><b>一</b> <span id='目'><i>二</i></span></p>");
+    assert_eq!(doc.source_bytes(), expected);
+    let reopened =
+        Document::from_bytes(expected.clone(), Encoding::Utf16Le, Format::Markdown).unwrap();
+    assert_eq!(reopened.text(), doc.text());
+    assert!(doc.undo());
+    assert_eq!(doc.source_bytes(), original);
+    assert!(doc.redo());
+    assert_eq!(doc.source_bytes(), expected);
+}
+
+#[test]
+fn paragraph_edits_cannot_consume_protected_markup_or_cross_list_owners() {
+    for before in [
+        "<p>one</p><p data-keep='yes'>two</p>",
+        "<p>one</p><p id='a' class='b'>two</p>",
+        "<p>one</p><span data-keep='yes'></span><p>two</p>",
+        "<ul><li>one</li></ul><ul><li>two</li></ul>",
+        "<p>one</p><p>two</p><p data-keep='yes'>three</p>",
+    ] {
+        let source = table(before);
+        let mut doc = document(&source);
+        let revision = doc.revision();
+        let cell = doc.projection().tables()[0].rows[0].cells[1].range.clone();
+        assert!(
+            doc.replace(cell.start + 1..cell.end - 1, "X").is_err(),
+            "{before:?}"
+        );
+        assert_eq!(doc.source_bytes(), source.as_bytes());
+        assert_eq!(doc.revision(), revision);
+        assert!(!doc.undo());
+    }
+}
+
+#[test]
 fn trailing_spaces_preserve_the_encoding_and_mixed_line_endings() {
     for encoding in [Encoding::Utf16Le, Encoding::Latin1] {
         let encode = |body: &str| -> Vec<u8> {

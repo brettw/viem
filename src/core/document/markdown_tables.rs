@@ -72,6 +72,14 @@ pub struct HtmlTableBlock {
     pub markdown: bool,
 }
 
+/// Whether a merge may retain this cell's opening tag, remove it, or neither.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum HtmlCellMerge {
+    Either,
+    FirstOnly,
+    Never,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HtmlTableCell {
     /// Coordinates of the origin, including on slots covered by this cell.
@@ -92,6 +100,7 @@ pub struct HtmlTableCell {
     pub scope: Option<std::sync::Arc<str>>,
     pub id: Option<std::sync::Arc<str>>,
     pub headers: Option<std::sync::Arc<str>>,
+    pub(super) merge: HtmlCellMerge,
     pub element: Range<usize>,
     pub opening: Range<usize>,
 }

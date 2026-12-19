@@ -1491,6 +1491,53 @@ fn html_grid_typing_in_empty_wrappers_keeps_the_innermost_context() {
 }
 
 #[test]
+fn mixed_html_join_preserves_inline_styles_links_and_neighbors() {
+    let table = |body: &str| format!(
+        "<table><tr><td>left</td><td align='right'>{body}</td><td>right</td></tr></table>"
+    );
+    for (body, separator, joined) in [
+        ("one\n\n**two**\n\n", " ", "one <strong>two</strong>\n\n"),
+        ("<p><b>one</b></p>\n\n[two](page.md)\n\n", "",
+            "<p><b>one</b><a href=\"page.md\">two</a></p>\n\n"),
+        ("\n\n*one*\n\n<p>two</p>", " ", "\n\n<p><em>one</em> two</p>"),
+    ] {
+        let source = table(body);
+        let mut d = doc(&source, Format::Markdown);
+        assert_eq!(d.text(), "left\none\ntwo\nright");
+        let at = d.text().find("\ntwo").unwrap();
+        d.replace(at..at + 1, separator).unwrap_or_else(|e| panic!("{body:?}: {e:?}"));
+        let expected = table(joined);
+        assert_eq!(d.source_bytes(), expected.as_bytes());
+        let reopened = doc(&expected, Format::Markdown);
+        for current in [&d, &reopened] {
+            assert_eq!(current.text(), format!("left\none{separator}two\nright"));
+            let two = current.text().find("two").unwrap();
+            let link = current.link_at(current.text_point(two).unwrap()).unwrap();
+            assert_eq!(link.as_deref(), body.contains("page.md").then_some("page.md"));
+            let styled = if body.starts_with("one") { two } else { at - 3 };
+            assert!(current.projection().style_spans().iter().any(|span| span.range.contains(&styled)));
+        }
+        assert!(d.undo());
+        assert_eq!(d.source_bytes(), source.as_bytes());
+        assert!(d.redo());
+        assert_eq!(d.source_bytes(), expected.as_bytes());
+    }
+}
+
+#[test]
+fn mixed_html_join_protects_link_titles_and_reference_definitions() {
+    for body in ["one\n\n[two][ref]\n\n", "one\n\n[two](page.md 'keep')\n\n"] {
+        let source = format!("<table><tr><td>{body}</td></tr></table>\n\n[ref]: page.md");
+        let mut d = doc(&source, Format::Markdown);
+        let before = d.revision();
+        assert!(d.replace(3..4, " ").is_err());
+        assert_eq!(d.source_bytes(), source.as_bytes());
+        assert_eq!(d.revision(), before);
+        assert!(!d.undo());
+    }
+}
+
+#[test]
 fn html_grid_mixed_regions_reuse_markdown_block_grammar_within_a_single_cell() {
     use viem_core::document::HtmlTableBlockKind;
     let source = concat!(

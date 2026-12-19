@@ -6,6 +6,7 @@ use crate::document::{
     html::{self, Tag, TokenKind},
     html5_tree,
     markdown_syntax::{BlockRole, Blocks},
+    markdown_tables::HtmlCellMerge,
     HtmlTable, HtmlTableBlock, HtmlTableBlockKind, HtmlTableCell, HtmlTableRow, MarkdownTable,
     MarkdownTableCell, MarkdownTableRow, MarkdownTableSourceRow, TableAlignment,
     TableVerticalAlignment, TableWidth,
@@ -237,6 +238,26 @@ fn vertical(tag: &Tag) -> Option<TableVerticalAlignment> {
     }
 }
 
+fn merge_role(tag: &Tag, body: &str) -> HtmlCellMerge {
+    // The menu and transaction must agree without re-tokenizing selected cells.
+    let mut names = std::collections::HashSet::new();
+    if tag.attributes.len() > 1 && tag.attributes.iter().any(|(key, _)| !names.insert(key)) {
+        return HtmlCellMerge::Never;
+    }
+    if tag.attribute("id").is_some_and(|id| {
+        id.is_empty() || id.bytes().any(|b| b.is_ascii_whitespace() || b == 0)
+    }) {
+        return HtmlCellMerge::Never;
+    }
+    if tag.attributes.iter().any(|(key, _)| {
+        !matches!(key.as_str(),
+            "rowspan" | "colspan" | "align" | "valign" | "width" | "height" | "nowrap" | "id")
+    }) || body.contains("<!--") {
+        return HtmlCellMerge::FirstOnly;
+    }
+    HtmlCellMerge::Either
+}
+
 struct Cell {
     info: HtmlTableCell,
     body: Range<usize>,
@@ -460,6 +481,7 @@ impl Grid {
                             .filter(|id| !id.is_empty())
                             .map(Arc::from),
                         headers: cell.tag.attribute("headers").map(Arc::from),
+                        merge: merge_role(&cell.tag, &input.text[cell.body()]),
                         width: width(&cell.tag),
                         height: dimension(&cell.tag, "height"),
                         nowrap: cell.tag.attribute("nowrap").is_some(),

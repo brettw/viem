@@ -765,7 +765,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
             return Ok(());
         };
         let mut progress = Arc::unwrap_or_clone(self.table_cache.progress.remove(index).unwrap());
-        let Some(width) = inner.filter(|&w| w + 0.01 < progress.width) else {
+        let Some(width) = inner.filter(|&w| sizing::needs_wrap(w, progress.width)) else {
             progress.wrapped = None;
             self.table_cache.progress.push_back(Arc::new(progress));
             return Ok(());

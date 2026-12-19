@@ -206,6 +206,46 @@ fn joining_paragraphs_keeps_the_cell() {
 }
 
 #[test]
+fn joins_keep_inline_styles_anchors_and_list_owners() {
+    check(
+        "one\n\n**two**\n\n",
+        0,
+        &[C('J')],
+        "one <strong>two</strong>\n\n",
+    );
+    check(
+        "\n\n**one**\n\n*two*\n\n",
+        0,
+        &[C('J')],
+        "\n\n**one** *two*\n\n",
+    );
+    for (before, after) in [
+        ("<p>one</p>\n  <p>two</p>", "<p>one two</p>"),
+        (
+            "<p><b>one</b></p><p><i>two</i></p>",
+            "<p><b>one</b> <i>two</i></p>",
+        ),
+        (
+            "<p>one</p><p id='target'>two</p>",
+            "<p>one <span id='target'>two</span></p>",
+        ),
+        (
+            "<ul><li>one</li><li>two</li></ul>",
+            "<ul><li>one two</li></ul>",
+        ),
+        (
+            "<ol start='4'><li>one</li>\n <li>two</li></ol>",
+            "<ol start='4'><li>one two</li></ol>",
+        ),
+    ] {
+        check(before, 0, &[C('J')], after);
+        let no_space = after.replacen("e ", "e", 1).replace("</b> ", "</b>");
+        check(before, 0, &[C('g'), C('J')], &no_space);
+        check(before, 4, &[C('i'), Backspace, Escape], &no_space);
+    }
+}
+
+#[test]
 fn deleting_one_paragraph_of_a_merged_cell_keeps_the_others() {
     for (before, first, last) in [
         ("<p>one</p><p>two</p>", "<p>one</p>", "<p>two</p>"),

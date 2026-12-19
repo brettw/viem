@@ -504,6 +504,34 @@ final class EVTableEditingTests: XCTestCase {
         XCTAssertTrue(columnHeaders.first === first.last)
     }
 
+    func testTypingInAnAutoSizedCellStaysOnOneLineWithRoomToGrow() throws {
+        let row = "<tr><td></td><td></td><td></td><td></td><td></td></tr>"
+        let (backend, surface, session) = try surface("<table>\(row)\(row)\(row)</table>")
+        try session.setWrap(true)
+        try session.setScale(1.15)
+        let initial = try session.layoutExport()
+        let cell = try XCTUnwrap(initial.tableCells.first { $0.row == 0 && $0.column == 1 })
+        var point = ViemLayoutCaretPoint()
+        point.document_revision = initial.info.identity.document_revision
+        point.text_offset = cell.text_start
+        point.affinity = UInt32(VIEM_BOUNDARY_AFFINITY_DOWNSTREAM)
+        _ = try session.placeCursor(point, extendSelection: false)
+        try session.sendKey(kind: UInt32(VIEM_KEY_CHARACTER), codepoint: 105) // i
+        var typed = ""
+        for letter in "good men to come to " {
+            typed.append(letter)
+            try session.sendText(String(letter))
+            surface.refreshPresentation()
+            let snapshot = try XCTUnwrap(surface.layoutSnapshot)
+            let current = try XCTUnwrap(snapshot.tableCells.first { $0.row == 0 && $0.column == 1 })
+            XCTAssertEqual(current.text_end - current.text_start, UInt64(typed.utf8.count))
+            let lines = snapshot.rows.filter { $0.text_start >= current.text_start && $0.text_start < current.text_end }
+            XCTAssertEqual(lines.count, 1, "Unexpected wrap after '\(typed)'")
+            XCTAssertFalse(surface.editorView.documentScrollbars.horizontalAvailable)
+        }
+        XCTAssertTrue(try backend.formattedText().contains(typed))
+    }
+
     func testWrappedBodyCellKeepsOneSelectionAndOneRowControl() throws {
         let prose = String(repeating: "some words ", count: 20)
         let (_, surface, session) = try surface("| A | B |\n| --- | --- |\n| \(prose) | short |")

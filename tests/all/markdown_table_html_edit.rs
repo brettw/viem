@@ -475,10 +475,53 @@ fn single_column_body_split_and_header_only_vertical_split_keep_pipes() {
 }
 
 #[test]
+fn merge_transfers_one_cell_id_with_its_original_spelling() {
+    for (source, rows, columns, id, expected) in [
+        (
+            "<table><tr><td>A</td><td id='key'>B</td></tr></table>",
+            1, 2, "key",
+            r#"<table><tr><td id='key' colspan="2"><p>A</p><p>B</p></td></tr></table>"#,
+        ),
+        (
+            "<table><tr><td data-stay='x'>A</td><td colspan=2 ID  = 'a&amp;&quot;b'></td><td>C</td></tr></table>",
+            1, 3, "a&\"b",
+            r#"<table><tr><td ID  = 'a&amp;&quot;b' data-stay='x' colspan="3"><p>A</p></td><td>C</td></tr></table>"#,
+        ),
+        (
+            "<table><tr><th>A</th><td>X</td></tr><tr><th id=key>B</th><td>Y</td></tr></table>",
+            2, 1, "key",
+            r#"<table><tr><th id=key rowspan="2"><p>A</p><p>B</p></th><td>X</td></tr><tr><td>Y</td></tr></table>"#,
+        ),
+    ] {
+        let mut d = doc(source);
+        edit(&mut d, |table| TableEditIntent::Merge {
+            table,
+            rows: 0..rows,
+            columns: 0..columns,
+        });
+        assert_eq!(d.source_bytes(), expected.as_bytes(), "{source}");
+        let merged = &d.projection().tables()[0].rows[0].cells[0];
+        assert_eq!(merged.html.as_ref().unwrap().id.as_deref(), Some(id));
+        assert!(d.undo());
+        assert_eq!(d.source_bytes(), source.as_bytes());
+        assert!(d.redo());
+        assert_eq!(d.source_bytes(), expected.as_bytes());
+    }
+}
+
+#[test]
 fn unsafe_merge_is_atomic() {
     for src in [
         "<table><tr><th>A</th><td>B</td></tr></table>",
-        "<table><tr><td>A</td><td id='key'>B</td></tr></table>",
+        "<table><tr><td id=a>A</td><td id=b>B</td></tr></table>",
+        "<table><tr><td>A</td><td id=a ID=b>B</td></tr></table>",
+        "<table><tr><td id=''>A</td><td id=b>B</td></tr></table>",
+        "<table><tr><td>A</td><td id='two words'>B</td></tr></table>",
+        "<table><tr><td>A</td><td id=b>B</td><td id='&#98;'>C</td></tr></table>",
+        "<table><tr><td>A</td><td id=b data-note='keep'>B</td></tr></table>",
+        "<table><tr><td>A</td><td id=b headers=h>B</td></tr></table>",
+        "<table><tr><th>A</th><th id=b scope=col>B</th></tr></table>",
+        "<table><tr><th>A</th><th id=b>B</th></tr><tr><td headers='a b'>C</td></tr></table>",
         "| A | B |\n| --- | --- |\n| 1 | 2 | surplus |",
     ] {
         let d = doc(src);

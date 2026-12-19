@@ -2,7 +2,10 @@
 //! promoted only when necessary. Existing HTML retains its source spelling.
 use super::markdown_table_edit::unsupported;
 use super::*;
-use crate::document::{html, MarkdownTable, MarkdownTableCell, TableAlignment, TableEditIntent};
+use crate::document::{
+    html, markdown_tables::HtmlCellMerge, HtmlTableCell, MarkdownTable, MarkdownTableCell,
+    TableAlignment, TableEditIntent,
+};
 
 type ResultOf<T> = Result<T, ModelTransactionError>;
 type Position = (usize, usize);
@@ -103,6 +106,8 @@ impl MarkdownTable {
         }
         let group = self.rows[rows.start].html.as_ref().map(|h| h.group);
         let header = self.cell_header(rows.start, cols.start);
+        let start = (rows.start, cols.start);
+        let mut id_owner = None;
         let mut count = 0;
         for r in rows.clone() {
             let row = &self.rows[r];
@@ -110,19 +115,36 @@ impl MarkdownTable {
                 return false;
             }
             for cell in &row.cells[cols.clone()] {
-                let Some(h) = &cell.html else { return false };
+                let Some(h) = cell.html.as_deref() else { return false };
                 if h.row < rows.start
                     || h.column < cols.start
                     || h.row + h.rowspan > rows.end
                     || h.column + h.colspan > cols.end
                     || h.header != header
-                    || (!cell.missing
-                        && (r, h.column) != (rows.start, cols.start)
-                        && (h.id.is_some() || h.headers.is_some() || h.scope.is_some()))
+                    || h.merge == HtmlCellMerge::Never
+                    || h.merge == HtmlCellMerge::FirstOnly && (h.row, h.column) != start
                 {
                     return false;
                 }
+                if !cell.missing && h.id.is_some() && id_owner.replace(h).is_some() {
+                    return false;
+                }
                 count += usize::from(!cell.missing);
+            }
+        }
+        // Moving an ID is safe only if the origin is unique in this grid and
+        // no explicit header association would be redirected to the new cell.
+        if let Some(owner) = id_owner.filter(|h| (h.row, h.column) != start) {
+            let id = owner.id.as_deref().unwrap();
+            for cell in self.rows.iter().flat_map(|row| &row.cells).filter(|c| !c.missing) {
+                let Some(h) = &cell.html else { continue };
+                if (h.row, h.column) != (owner.row, owner.column) && h.id.as_deref() == Some(id)
+                    || h.headers.as_deref().is_some_and(|list| {
+                        list.split_ascii_whitespace().any(|key| key == id)
+                    })
+                {
+                    return false;
+                }
             }
         }
         count > 1
@@ -174,6 +196,23 @@ fn set_attribute(opening: &mut String, key: &str, value: &str) -> ResultOf<()> {
             .len();
         opening.insert_str(end, &format!(" {key}=\"{value}\""));
     }
+    Ok(())
+}
+
+fn transfer_id(opening: &mut String, donor: &str) -> ResultOf<()> {
+    // Keep the authored casing, quotes and entities. In particular a decoded
+    // ID can itself contain a quote and cannot be pasted into a quoted value.
+    let tag = parse_opening(donor)?;
+    let value = tag.attribute_range("id").ok_or(DocumentError::VerificationFailed)?;
+    let name_end = donor[..value.start]
+        .trim_end_matches([' ', '\t', '\r', '\n', '\x0c', '='])
+        .len();
+    let attribute = donor
+        .get(name_end.saturating_sub(2)..value.end)
+        .filter(|s| s.get(..2).is_some_and(|name| name.eq_ignore_ascii_case("id")))
+        .ok_or(DocumentError::VerificationFailed)?;
+    // Both <td> and <th> have a two-letter tag name.
+    opening.insert_str(3, &format!(" {attribute}"));
     Ok(())
 }
 
@@ -250,6 +289,7 @@ struct Grid<'a> {
     rows: Vec<Option<usize>>,
     cols: usize,
     cells: Vec<Origin>,
+    transferred_id: Option<(Position, &'a HtmlTableCell)>,
     line: String,
 }
 
@@ -296,6 +336,7 @@ impl<'a> Grid<'a> {
             rows: (0..table.rows.len()).map(Some).collect(),
             cols: table.columns.len(),
             cells,
+            transferred_id: None,
             line,
         })
     }
@@ -349,24 +390,8 @@ impl<'a> Grid<'a> {
             let (r, c) = (item.row, item.col);
             let cell = &self.table.rows[r].cells[c];
             let content = if let Some(h) = &cell.html {
-                if (r, c) != start {
-                    let tag = parse_opening(&self.doc.table_source_text(h.opening.clone())?)?;
-                    if tag.attributes.iter().any(|(k, _)| {
-                        !matches!(
-                            k.as_str(),
-                            "rowspan"
-                                | "colspan"
-                                | "align"
-                                | "valign"
-                                | "width"
-                                | "height"
-                                | "nowrap"
-                        )
-                    }) {
-                        return Err(unsupported(
-                            "Merging would discard cell attributes or header references.",
-                        ));
-                    }
+                if (r, c) != start && h.id.is_some() {
+                    self.transferred_id = Some((start, h));
                 }
                 let raw = self.doc.table_source_text(cell.source_range.clone())?;
                 if cell.range.is_empty() && raw.trim_matches([' ', '\t', '\r', '\n']).is_empty() {
@@ -729,7 +754,10 @@ impl<'a> Grid<'a> {
                     || meta.colspan != o.width
                     || o.align.is_some()
                 {
-                    let opening = o.opening(self.doc, self.table)?;
+                    let mut opening = o.opening(self.doc, self.table)?;
+                    if let Some((_, donor)) = self.transferred_id.filter(|(at, _)| *at == (rr, cc)) {
+                        transfer_id(&mut opening, &self.doc.table_source_text(donor.opening.clone())?)?;
+                    }
                     if opening != self.doc.table_source_text(meta.opening.clone())? {
                         add(meta.opening.clone(), &opening)?;
                     }
@@ -822,6 +850,11 @@ impl<'a> Grid<'a> {
                 .html
                 .as_ref()
                 .ok_or(DocumentError::VerificationFailed)?;
+            if self.transferred_id.is_some_and(|(at, donor)| {
+                at == (o.row, o.col) && h.id != donor.id
+            }) {
+                return Err(unsupported("Merging would change the cell ID."));
+            }
             if cell.missing || h.rowspan != o.height || h.colspan != o.width || h.header != o.header
             {
                 return Err(unsupported(
@@ -1075,16 +1108,19 @@ impl Document {
             .get(index)
             .filter(|b| b.range.start <= local.start);
         if block.is_some_and(|b| b.range.end < local.end) {
-            if let (Some(first), Some(next)) = (block, meta.blocks.get(index + 1)) {
-                if first.range.end + 1 == next.range.start
-                    && local.end <= next.range.end
-                    && first.markdown == next.markdown
-                    && (edit.replacement.is_empty()
-                        || (local.len() == 1 && edit.replacement == " "))
-                {
-                    if let Some(patch) = self.join_cell_paragraphs(cell, edit, first, next)? {
-                        return Ok(Some(vec![patch]));
-                    }
+            let last = meta.blocks.partition_point(|b| b.range.end < local.end);
+            if let Some(blocks) = meta.blocks.get(index..=last).filter(|blocks| {
+                blocks
+                    .windows(2)
+                    .all(|pair| pair[0].range.end + 1 == pair[1].range.start)
+            }) {
+                let patches = if blocks.iter().all(|b| b.markdown == blocks[0].markdown) {
+                    self.join_cell_paragraphs(cell, edit, blocks)?
+                } else {
+                    self.join_mixed_cell_paragraphs(cell, edit, blocks)?
+                };
+                if patches.is_some() {
+                    return Ok(patches);
                 }
             }
             return Err(unsupported(
@@ -1222,77 +1258,138 @@ impl Document {
         Ok(Some(patches))
     }
 
-    /// Merge only paragraph boundaries whose entire spelling is known.
-    /// Keep attributes, hidden elements and unrelated list syntax intact.
+    /// Visible characters and the structural separator between two cell
+    /// paragraphs have different owners. Patch each contributor separately
+    /// so an edit across styles cannot delete tags or a list container.
     fn join_cell_paragraphs(
         &self,
         cell: &MarkdownTableCell,
         edit: &TextEdit,
-        first: &crate::document::HtmlTableBlock,
-        next: &crate::document::HtmlTableBlock,
-    ) -> ResultOf<Option<SourcePatch>> {
+        blocks: &[crate::document::HtmlTableBlock],
+    ) -> ResultOf<Option<Vec<SourcePatch>>> {
+        use super::super::source_edit;
         use crate::document::HtmlTableBlockKind::{Item, Paragraph};
+
         let point = |at| {
-            super::super::source_edit::insertion_point(self.projection(), at, None)
+            source_edit::insertion_point(self.projection(), cell.range.start + at, None)
+                .filter(|p| (cell.source_range.start..=cell.source_range.end).contains(p))
                 .ok_or(DocumentError::AmbiguousProjection)
         };
-        let before = cell.range.start + first.range.end;
-        let after = cell.range.start + next.range.start;
-        let gap = point(before)?..point(after)?;
-        if gap.is_empty() || gap.start < cell.source_range.start || gap.end > cell.source_range.end
-        {
-            return Ok(None);
-        }
-        let raw = self.table_source_text(gap.clone())?;
-        let known = match (first.markdown, &first.kind, &next.kind) {
-            (false, Paragraph, Paragraph) => raw.eq_ignore_ascii_case("</p><p>"),
-            (true, Paragraph, Paragraph) => {
-                raw.chars().all(|c| matches!(c, '\n' | '\r' | ' ' | '\t'))
+        let edit = source_edit::complete_contributors(self.projection(), edit)?;
+        let mut patches = Vec::new();
+        let markdown = blocks[0].markdown;
+        let separators_only = edit.range.len() == blocks.len() - 1;
+        let mut replacement = if markdown {
+            if edit.replacement == " " && separators_only {
+                " ".to_owned()
+            } else {
+                self.table_literal_text(&edit.replacement)
             }
-            (true, Item { ordered: a }, Item { ordered: b }) if a == b => {
-                let marker = raw.trim();
-                raw.starts_with(['\n', '\r'])
-                    && if *a {
-                        marker
-                            .strip_suffix(['.', ')'])
-                            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-                    } else {
-                        matches!(marker, "-" | "*" | "+")
-                    }
-            }
-            _ => false,
+        } else {
+            self.html_cell_prose(cell, &edit, &mut patches)?
         };
-        if !known {
-            return Ok(None);
-        }
-        // Line deletion may include text on either side of the separator.
-        // Require each text range to meet the proven gap exactly. Never
-        // consume intervening tags, comments, or other hidden source.
-        let mut source = gap;
-        if edit.range.start < before {
-            let left = super::super::source_edit::contiguous_range(
-                self.projection(),
-                &(edit.range.start..before),
-            )?;
-            if left.end != source.start || left.start < cell.source_range.start {
+        let mut close_span = false;
+        for (i, block) in blocks.iter().enumerate() {
+            let start = cell.range.start + block.range.start;
+            let end = cell.range.start + block.range.end;
+            let selected = edit.range.start.max(start)..edit.range.end.min(end);
+            if !selected.is_empty() {
+                for run in source_edit::visible_runs(self.projection(), &selected)? {
+                    if run.source.start < cell.source_range.start
+                        || run.source.end > cell.source_range.end
+                    {
+                        return Ok(None);
+                    }
+                    patches.push(SourcePatch::primary(
+                        run.source,
+                        self.encoding()
+                            .encode_fragment(&std::mem::take(&mut replacement))?,
+                    ));
+                }
+            }
+            let Some(next) = blocks.get(i + 1) else {
+                if close_span {
+                    // The second paragraph's id now labels its surviving
+                    // inline contents. Close the span *after* their styles.
+                    let from = point(block.range.end)?;
+                    // Bound the search at the following paragraph, if any.
+                    let until = if block.range.end < cell.range.len() {
+                        point(block.range.end + 1)?
+                    } else {
+                        cell.source_range.end
+                    };
+                    if from >= until {
+                        return Ok(None);
+                    }
+                    let tail = self.table_source_text(from..until)?;
+                    let Some(offset) = closing_paragraph_offset(&tail) else {
+                        return Ok(None);
+                    };
+                    let at = from + self.encoding().encoded_text_len(&tail[..offset]);
+                    patches.push(SourcePatch::primary(
+                        at..at,
+                        self.encoding().encode_fragment("</span>")?,
+                    ));
+                }
+                break;
+            };
+            let gap = point(block.range.end)?..point(next.range.start)?;
+            if gap.is_empty() {
                 return Ok(None);
             }
-            source.start = left.start;
-        }
-        if edit.range.end > after {
-            let right = super::super::source_edit::contiguous_range(
-                self.projection(),
-                &(after..edit.range.end),
-            )?;
-            if right.start != source.end || right.end > cell.source_range.end {
+            let raw = self.table_source_text(gap.clone())?;
+            let element = match (block.kind, next.kind) {
+                (Paragraph, Paragraph) => "p",
+                (Item { ordered: a }, Item { ordered: b }) if a == b => "li",
+                _ => return Ok(None),
+            };
+            // Only a bare separator gets replacement text here. Otherwise
+            // the first selected text run supplies the replacement's style.
+            let insert = if i == 0 && separators_only {
+                replacement.as_str()
+            } else {
+                ""
+            };
+            let syntax = if markdown {
+                let Some(syntax) = markdown_paragraph_join(&raw, block.kind, insert) else {
+                    return Ok(None);
+                };
+                syntax
+            } else {
+                let Some((syntax, has_id)) = html_paragraph_join(&raw, element, insert, close_span)
+                else {
+                    return Ok(None);
+                };
+                close_span = has_id;
+                syntax
+            };
+            // Keep the bytes of retained inline tags outside the patch.
+            let old = self.encoding().encode_fragment(&raw)?;
+            if self.state().source.bytes_in(gap.clone()).as_deref() != Some(old.as_slice()) {
                 return Ok(None);
             }
-            source.end = right.end;
+            let prefix: usize = raw
+                .chars()
+                .zip(syntax.chars())
+                .take_while(|(a, b)| a == b)
+                .map(|(c, _)| c.len_utf8())
+                .sum();
+            let suffix: usize = raw[prefix..]
+                .chars()
+                .rev()
+                .zip(syntax[prefix..].chars().rev())
+                .take_while(|(a, b)| a == b)
+                .map(|(c, _)| c.len_utf8())
+                .sum();
+            patches.push(SourcePatch::primary(
+                gap.start + self.encoding().encoded_text_len(&raw[..prefix])
+                    ..gap.end - self.encoding().encoded_text_len(&raw[raw.len() - suffix..]),
+                self.encoding()
+                    .encode_fragment(&syntax[prefix..syntax.len() - suffix])?,
+            ));
         }
-        Ok(Some(SourcePatch::primary(
-            source,
-            self.encoding().encode_fragment(&edit.replacement)?,
-        )))
+        patches.sort_by_key(|patch| patch.range.start);
+        Ok(Some(patches))
     }
 
     /// A visible space can become collapsible when an edit exposes it at a
@@ -1366,6 +1463,135 @@ impl Document {
             self.encoding(),
         ))
     }
+}
+
+fn markdown_paragraph_join(
+    gap: &str,
+    kind: crate::document::HtmlTableBlockKind,
+    insert: &str,
+) -> Option<String> {
+    use crate::document::HtmlTableBlockKind::{Item, Paragraph};
+    let split = gap.find(['\n', '\r'])?;
+    let (before, rest) = gap.split_at(split);
+    let emphasis = ['*', '_', '~'];
+    if !before.trim_matches(emphasis).is_empty() {
+        return None;
+    }
+    let tail = rest.trim_start_matches(['\n', '\r', ' ', '\t']);
+    let after = match kind {
+        Paragraph => tail,
+        Item { ordered } => {
+            let (marker, text) = tail.split_once([' ', '\t'])?;
+            let valid = if ordered {
+                marker
+                    .strip_suffix(['.', ')'])
+                    .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+            } else {
+                matches!(marker, "-" | "*" | "+")
+            };
+            if !valid {
+                return None;
+            }
+            text.trim_start_matches([' ', '\t'])
+        }
+        _ => return None,
+    };
+    after
+        .trim_matches(emphasis)
+        .is_empty()
+        .then(|| format!("{before}{insert}{after}"))
+}
+
+/// Only known, passive inline wrappers may straddle the structural tokens.
+/// Whitespace with no visible contributor was suppressed at the old edges.
+pub(super) fn join_inline(tag: &html::Tag) -> bool {
+    matches!(
+        tag.name.as_str(),
+        "a" | "b"
+            | "em"
+            | "i"
+            | "strong"
+            | "s"
+            | "u"
+            | "sub"
+            | "sup"
+            | "span"
+            | "code"
+            | "del"
+            | "ins"
+            | "mark"
+            | "strike"
+            | "kbd"
+    )
+}
+
+fn html_paragraph_join(
+    gap: &str,
+    element: &str,
+    insert: &str,
+    close_span: bool,
+) -> Option<(String, bool)> {
+    let mut closed = false;
+    let mut opened = false;
+    let mut has_id = false;
+    let mut result = String::new();
+    for token in html::tokenize(gap) {
+        let raw = &gap[token.range];
+        match token.kind {
+            html::TokenKind::Text
+                if raw
+                    .bytes()
+                    .all(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r')) => {}
+            html::TokenKind::Tag(tag) if tag.name == element => {
+                if !closed && tag.end && tag.attributes.is_empty() {
+                    closed = true;
+                    if close_span {
+                        result.push_str("</span>");
+                    }
+                    result.push_str(insert);
+                } else if closed && !opened && !tag.end {
+                    opened = true;
+                    if !tag.attributes.is_empty() {
+                        // Retain an id with its original case, quotes and
+                        // escaping. Other paragraph attributes may have
+                        // block-specific meaning and cannot be transferred.
+                        if element != "p"
+                            || tag.attributes.len() != 1
+                            || tag.attribute("id")?.is_empty()
+                        {
+                            return None;
+                        }
+                        result.push_str("<span");
+                        result.push_str(&raw[2..]);
+                        has_id = true;
+                    }
+                } else {
+                    return None;
+                }
+            }
+            html::TokenKind::Tag(tag)
+                if join_inline(&tag) && (tag.end && !closed || !tag.end && opened) =>
+            {
+                result.push_str(raw);
+            }
+            _ => return None,
+        }
+    }
+    opened.then_some((result, has_id))
+}
+
+fn closing_paragraph_offset(tail: &str) -> Option<usize> {
+    for token in html::tokenize(tail) {
+        match token.kind {
+            html::TokenKind::Tag(tag) if tag.end && tag.name == "p" => {
+                return Some(token.range.start)
+            }
+            html::TokenKind::Tag(tag) if tag.end && join_inline(&tag) => {}
+            html::TokenKind::Text if tail[token.range].trim().is_empty() => {}
+            _ => return None,
+        }
+    }
+    None
 }
 
 impl Document {

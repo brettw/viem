@@ -44,6 +44,8 @@ mod markdown_reflow_columns;
 mod markdown_table_edit;
 #[path = "html_table_edit.rs"]
 mod html_table_edit;
+#[path = "html_table_join.rs"]
+mod html_table_join;
 #[path = "markdown_table_projection.rs"]
 mod markdown_table_projection;
 #[path = "markdown_paragraph_projection.rs"]
