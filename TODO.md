@@ -882,6 +882,76 @@ because the first baseline launch timed out while closing after sampling.
 Reports are under
 `target/windows-validation/ui-500c60fe/shape/` until build cleanup.
 
+### Windows refreshes during background highlighting
+
+On `6ec69c72`, each publication retired the displayed layout even when
+it changed only hidden diff lines. The Windows pane repaired it with a
+same-size resize, copied rows, clusters and carets, updated controls and
+asked Win2D to draw again.
+
+For incremental Code analysis on unchanged text and the same style sheet,
+the [core](src/core/coordinator/syntax.rs) now checks each view separately.
+It still advances the configuration and invalidates affected measurements.
+The [layout snapshot](src/core/layout/engine.rs) keeps its row revision
+when the changed metrics and indentation dependencies miss every materialized
+row and the origin and extent remain stable. Paint resolution skips collapsed
+gaps and includes search and diff overlays. Stale snapshots, composition,
+unbounded changes and paint beyond the layout slice budget take the usual
+layout path.
+
+The [Windows pane](src/win/Editor/EditorPane.cs) checks the current viewport
+and retained geometry before requesting paint under the new identity.
+It keeps the drawing cache for identical paint and requests one Win2D draw
+for pending color changes. The document still notifies all views and
+speculative layout can refill invalidated lines.
+
+Nine alternating pairs per case used instrumented NativeAOT builds, warm
+caches and isolated profiles. Counts are medians from launch through the
+recorder's delay of one second after first draw, summed over both diff panes.
+
+| Case | Full geometry exports | Core resizes | Editor draws | Drawing cache builds |
+|---|---:|---:|---:|---:|
+| C++ | 11 → 3 | 10 → 1 | 11 → 5 | 9 → 3 |
+| Distant collapsed diff | 23 → 5 | 25 → 7 | 23 → 8 | 20 → 5 |
+| Mixed Markdown Preview | 1 → 1 | 0 → 0 | 3 → 3 | 1 → 1 |
+
+Median cumulative time inside full pane refreshes fell from 39 to 13 ms
+for C++ and from 69 to 16 ms for diff. This scope excludes the new paint
+check. Editor draw time fell from 22 to 13 ms and 24 to 6 ms respectively.
+Initial geometry, format, visible colored row counts and diff hunks matched
+in all 30 pairs including the nearby diff, syntax-off and wrapped zoomed
+line-number controls. Neither pane drew before diff installation.
+
+The work saved came after launch. Median time to the first useful draw
+was 533 → 548 ms for C++, 741 → 750 ms for diff and 586 → 640 ms for
+Preview. The median paired Preview delay was 34 ms, with 28 ms already
+present at window activation. The title-bar extension alone varied by
+a paired median of 28 ms. Median traced peak working sets were
+214 → 220 MiB, 202 → 197 MiB and 236 → 236 MiB respectively.
+
+To control for the launch directory, two repeats swapped the executable
+and core DLL in one folder. Replacing both before every launch added
+roughly 500 ms to both builds in eight pairs per mode. With a warm-up
+after each swap, six more pairs gave first-draw medians of 559 → 539 ms
+for C++, 720 → 714 ms for diff and 614 → 603 ms for Preview. Both repeats
+reproduced the geometry export counts above and matched the first-frame
+checks. The timing differences changed direction across batches. There
+is no consistent first-draw gain or regression.
+
+With tracing disabled, three C++ pairs reached idle in a median 8.01 s
+on both builds. CPU time went from 6.86 to 6.72 s and settled working
+set from 313 to 316 MiB. Two diff pairs took 8.00 and 8.25 s before,
+8.01 and 8.25 s after. CPU time changed from 4.64 and 4.19 s to 3.36 and
+4.39 s. Settled working sets went from 199 and 201 MiB to 194 and 196 MiB.
+
+The standard and rich-paste memory checks passed. The supplemental plain
+text large-delete probes retained 100.31 and 1.97 MiB against a 1 MiB
+limit, matching the previous revision. The Windows document-mode menu
+test missed a native pointer press in the combined run and passed alone.
+Reports are under `target/validation/20261218-160401-420316` and
+`target/validation/20261218-162041-375395`. Launch traces are in
+`target/windows-validation/ui-500c60fe/shape/ui_*` until build cleanup.
+
 ### Original Windows measurements
 
 Five randomized rounds of 31 cases, each in a fresh process with an

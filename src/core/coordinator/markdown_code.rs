@@ -1099,6 +1099,7 @@ impl<P: TextMeasurementProvider> Core<P> {
                     sheet.clone(),
                     crate::coordinator::syntax::metrics::MetricChange::Local(range),
                     anchors.clone(),
+                    None,
                 );
             }
         }
@@ -1107,6 +1108,7 @@ impl<P: TextMeasurementProvider> Core<P> {
                 sheet,
                 crate::coordinator::syntax::metrics::MetricChange::None,
                 anchors,
+                None,
             );
         }
         self.syntax.markdown.revision = Some(revision);

@@ -47,6 +47,89 @@ fn projected(sheet: &StyleSheet, runs: &[SyntaxRun]) -> FormattedDocument {
     document.projection().clone()
 }
 
+fn publish_region(core: &mut Core<MockTextMeasurementProvider>, range: Range<usize>, runs: Vec<SyntaxRun>) {
+    use crate::document::syntax::{service::SyntaxResult, Coverage};
+    let input = core.syntax_input().identity();
+    let service = &mut core.syntax.code.service;
+    assert!(service.publish(input, SyntaxResult {
+        input, configuration: service.configuration.clone(), range, runs,
+        coverage: Coverage::Exact, diagnostics: Vec::new(), continuation: false,
+    }));
+    let delta = service.take_publication_delta();
+    assert!(!delta.unbounded && delta.hull.is_none());
+    core.publish_code_presentation(core.syntax.sheet.clone(), &delta, true);
+}
+
+#[test]
+fn local_syntax_repaints_without_replacing_geometry_and_rejects_stale_rows() {
+    let _registry = crate::document::syntax::treesitter::package_registry_test_guard();
+    let document = Document::from_bytes(b"fn main() {}\n".to_vec(), Encoding::Utf8, Format::Code).unwrap();
+    let mut core = Core::<MockTextMeasurementProvider>::new(document);
+    core.set_code_language(crate::document::syntax::detection::LanguageSelection::None);
+    let view = core.add_view(MockTextMeasurementProvider::new(), 400., 120.);
+    let old = core.layout(view).unwrap().snapshot().unwrap().clone();
+    publish_region(&mut core, 0..2, vec![run(0..2, "Keyword")]);
+    let colored = core.layout(view).unwrap().snapshot().unwrap().clone();
+    assert_eq!(core.viewport_state(view).unwrap().layout_revision(), Some(old.revision));
+    assert!(Arc::ptr_eq(&colored.rows, &old.rows));
+    assert_ne!(colored.configuration_generation, old.configuration_generation);
+    assert_ne!(colored.paint_runs, old.paint_runs);
+    core.views.get_mut(&view).unwrap().layout.invalidate_syntax_presentation(false);
+    core.materialize_requested_viewport(view, 0., 0.).unwrap();
+    assert_eq!(core.layout(view).unwrap().snapshot().unwrap().paint_runs, colored.paint_runs);
+
+    publish_region(&mut core, 0..2, vec![]);
+    assert_eq!(core.layout(view).unwrap().snapshot().unwrap().paint_runs, old.paint_runs);
+    core.views.get_mut(&view).unwrap().layout.invalidate_syntax_presentation(false);
+    publish_region(&mut core, 0..2, vec![run(0..2, "Keyword")]);
+    assert_eq!(core.viewport_state(view).unwrap().layout_revision(), None);
+}
+
+#[test]
+fn collapsed_syntax_keeps_hidden_colors_out_of_the_repaint() {
+    let _registry = crate::document::syntax::treesitter::package_registry_test_guard();
+    let document = Document::from_bytes(b"aa\nbb\ncc\ndd".to_vec(), Encoding::Utf8, Format::Code).unwrap();
+    let mut core = Core::<MockTextMeasurementProvider>::new(document);
+    core.set_code_language(crate::document::syntax::detection::LanguageSelection::None);
+    let view = core.add_view(MockTextMeasurementProvider::new(), 400., 120.);
+    core.views.get_mut(&view).unwrap().layout.set_elided_lines(vec![1..3]);
+    core.materialize_requested_viewport(view, 0., 0.).unwrap();
+    let old = core.layout(view).unwrap().snapshot().unwrap().clone();
+    assert_eq!(old.rows.iter().map(|row| row.hard_line_index).collect::<Vec<_>>(), [0, 3]);
+    publish_region(&mut core, 3..5, vec![run(3..5, "String")]);
+    assert_eq!(core.layout(view).unwrap().snapshot().unwrap().paint_runs, old.paint_runs);
+    for at in [0, 9] {
+        publish_region(&mut core, at..at + 2, vec![run(at..at + 2, "Keyword")]);
+    }
+    let colored = core.layout(view).unwrap().snapshot().unwrap().clone();
+    assert_eq!(core.viewport_state(view).unwrap().layout_revision(), Some(old.revision));
+    assert!(Arc::ptr_eq(&colored.rows, &old.rows));
+    assert_eq!(colored.paint_runs.iter().map(|run| run.text_range.clone()).collect::<Vec<_>>(), [0..2, 9..11]);
+    core.views.get_mut(&view).unwrap().layout.invalidate_syntax_presentation(false);
+    core.materialize_requested_viewport(view, 0., 0.).unwrap();
+    assert_eq!(core.layout(view).unwrap().snapshot().unwrap().paint_runs, colored.paint_runs);
+}
+
+#[test]
+fn metric_publication_retires_only_the_view_covering_the_changed_lines() {
+    let _registry = crate::document::syntax::treesitter::package_registry_test_guard();
+    let document = Document::from_bytes("fn\n".repeat(256).into_bytes(), Encoding::Utf8, Format::Code).unwrap();
+    let mut core = Core::<MockTextMeasurementProvider>::new(document);
+    core.set_code_language(crate::document::syntax::detection::LanguageSelection::None);
+    let first = core.add_view(MockTextMeasurementProvider::new(), 400., 120.);
+    let second = core.add_view(MockTextMeasurementProvider::new(), 400., 120.);
+    core.materialize_requested_viewport(second, 0., 2400.).unwrap();
+    let distant = core.layout(second).unwrap().snapshot().unwrap().clone();
+    assert!(distant.rows[0].hard_line_index > 2);
+    publish_region(&mut core, 0..2, vec![run(0..2, "Markup.strong")]);
+    assert_eq!(core.viewport_state(first).unwrap().layout_revision(), None);
+    assert_eq!(core.viewport_state(second).unwrap().layout_revision(), Some(distant.revision));
+    let kept = core.layout(second).unwrap().snapshot().unwrap();
+    assert!(Arc::ptr_eq(&kept.rows, &distant.rows));
+    assert_eq!(kept.paint_runs, distant.paint_runs);
+    assert_ne!(kept.configuration_generation, distant.configuration_generation);
+}
+
 #[test]
 fn effective_metric_coverage_ignores_paint_and_equivalent_capture_boundaries() {
     let mut sheet = code_style::default_sheet();

@@ -76,7 +76,7 @@ internal sealed partial class EditorPane : Grid, IDisposable
     private readonly DispatcherTimer dragScroll = new() { Interval = TimeSpan.FromMilliseconds(40) };
     private readonly DispatcherTimer mapping = new() { Interval = TimeSpan.FromSeconds(1) };
     private bool disposed, refreshing, scrollUpdating, inputUpdating, textCaptureQueued, composing, compositionRejected, dragging, wordSelectionDragging, caretVisible = true;
-    private bool refreshPending, preparingSyntax;
+    private bool refreshPending, preparingSyntax, syntaxDrawPending;
     private bool caretBlinkEnabled;
     private bool gutterSelectionDragging, pointerOverText, pointerOverGutter, pointerOverCheckbox;
     private readonly InputCursor textArrowCursor = InputSystemCursor.Create(InputSystemCursorShape.Arrow);
@@ -191,6 +191,7 @@ internal sealed partial class EditorPane : Grid, IDisposable
         inputLayer.IsHitTestVisible = true; input.IsHitTestVisible = false;
         Canvas.CreateResources += (_, _) => { try { Attach(); } catch (Exception error) { ready.TrySetException(error); Report(error); } };
         Canvas.Draw += (_, args) => Run(() => {
+            syntaxDrawPending = false;
             if (disposed || DeferringDiffPresentation) return;
             using (Diagnostics.StartupPerformance.Measure("editor.draw")) Draw(args.DrawingSession);
             scrollbarPaint.Invalidate();
@@ -388,7 +389,28 @@ internal sealed partial class EditorPane : Grid, IDisposable
         // latest snapshot. That refresh already consumes the new colors; other
         // panes still receive the document notification normally.
         if (preparingSyntax && Document.IsPublishingSyntaxChange) return;
-        if (View != null) Run(() => View.Refresh());
+        if (View != null) Run(() => {
+            if (Document.IsPublishingSyntaxChange && !refreshing && !installingDocument && !DeferringDiffPresentation
+                && snapshot is { } previous) {
+                try {
+                    if (View.RefreshSyntax(previous, viewport, out var current, out bool repaint) is { } next) {
+                        snapshot = next;
+                        viewport = current;
+                        if (!repaint && ReferenceEquals(drawnLayout, previous)) drawnLayout = next;
+                        // Keep input identities current immediately. Win2D consumes
+                        // the latest colors once at the next draw, even in a burst.
+                        if (repaint && !syntaxDrawPending) {
+                            Canvas.Invalidate();
+                            syntaxDrawPending = true;
+                        }
+                        View.BackgroundLayout.Update();
+                        return;
+                    }
+                }
+                catch (CoreException) { /* Retry through the full refresh and its optional paint fallback. */ }
+            }
+            View.Refresh();
+        });
     }
     private void RememberZoom(float scale)
     {

@@ -707,7 +707,7 @@ impl<P: TextMeasurementProvider> Core<P> {
         } else {
             metrics::metric_change(&previous, self.document.projection())
         };
-        self.apply_code_presentation_change(sheet, change, caret_anchors);
+        self.apply_code_presentation_change(sheet, change, caret_anchors, None);
     }
 
     pub(super) fn caret_anchors_for_publication(&self) -> BTreeMap<ViewId, ViewportTextAnchor> {
@@ -766,7 +766,11 @@ impl<P: TextMeasurementProvider> Core<P> {
         } else {
             metrics::MetricChange::Unbounded
         };
-        self.apply_code_presentation_change(sheet, change, caret_anchors);
+        // Only an incremental result on the same text and sheet identifies
+        // every changed paint range in the displayed snapshot's coordinates.
+        let replaced = (local && completed_analysis && delta.hull.is_none()
+            && sheet.revision == self.syntax.sheet.revision).then_some(delta.replaced.as_slice());
+        self.apply_code_presentation_change(sheet, change, caret_anchors, replaced);
     }
 
     pub(super) fn apply_code_presentation_change(
@@ -774,6 +778,7 @@ impl<P: TextMeasurementProvider> Core<P> {
         sheet: Arc<crate::document::StyleSheet>,
         change: metrics::MetricChange,
         caret_anchors: BTreeMap<ViewId, ViewportTextAnchor>,
+        replaced: Option<&[std::ops::Range<usize>]>,
     ) {
         let metrics_changed = change != metrics::MetricChange::None;
         // Metric changes are exact: only the lines whose runs changed lose
@@ -804,19 +809,30 @@ impl<P: TextMeasurementProvider> Core<P> {
             } else if let Some(active) = view.active_layout_work.take() {
                 active.cancellation.cancel();
             }
-            if metrics_changed {
-                if let Some(anchor) = caret_anchors.get(id) {
-                    view.viewport_anchor = Some(*anchor);
+            let current = replaced.filter(|_| view.composition.is_none()
+                && current_snapshot_for_layout(&self.document, &view.layout, inspect_layout_provider(&view.engine)).is_some());
+            let previous = view.layout.configuration_generation();
+            let invalidated = match (&change, &changed_lines) {
+                (metrics::MetricChange::None, _) => {
+                    view.layout.invalidate_syntax_presentation(false);
+                    Some(0..0)
                 }
-            }
-            match (&change, &changed_lines) {
-                (metrics::MetricChange::None, _) => view.layout.invalidate_syntax_presentation(false),
                 (metrics::MetricChange::Local(_), Some(lines)) => {
                     view.layout.invalidate_syntax_presentation_lines(lines.clone())
                 }
-                _ => view.layout.invalidate_syntax_presentation(true),
-            }
+                _ => {
+                    view.layout.invalidate_syntax_presentation(true);
+                    None
+                }
+            };
+            let retained = current.zip(invalidated).is_some_and(|(ranges, lines)|
+                view.layout.refresh_code_snapshot(&self.document, previous, ranges, lines));
             if metrics_changed {
+                if !retained {
+                    if let Some(anchor) = caret_anchors.get(id) {
+                        view.viewport_anchor = Some(*anchor);
+                    }
+                }
                 view.long_line_checkpoints = LongLineCheckpointCache::default();
             }
         }

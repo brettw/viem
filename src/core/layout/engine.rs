@@ -3218,27 +3218,96 @@ impl ViewLayout {
     /// and their heights become estimates retaining the measured values, so a
     /// style that keeps line heights cannot move the scroll extent. Every other
     /// line is retained as for a paint-only publication.
-    pub(crate) fn invalidate_syntax_presentation_lines(&mut self, lines: Range<usize>) {
+    pub(crate) fn invalidate_syntax_presentation_lines(&mut self, lines: Range<usize>) -> Option<Range<usize>> {
         let lines = if self.whitespace.options.align_indents_to_previous_line && self.whitespace.format.is_code() {
             lines.start..self.indent_index.as_ref().map_or(lines.end, |index| index.dependent_end(&lines))
         } else { lines };
-        self.invalidate_geometry_lines(lines);
+        self.invalidate_geometry_lines(lines.clone()).then_some(lines)
     }
 
     /// Invalidate an already expanded dependency range. Callers that have
     /// proved a geometry barrier must not expand the same dependency twice.
-    pub(crate) fn invalidate_geometry_lines(&mut self, lines: Range<usize>) {
+    pub(crate) fn invalidate_geometry_lines(&mut self, lines: Range<usize>) -> bool {
         let count = self.height_index.hard_line_count();
         let lines = lines.start.min(count)..lines.end.min(count);
         if self.height_index.invalidate_retaining_estimates(lines.clone()).is_err() {
             self.bump_configuration(true);
-            return;
+            return false;
         }
         self.restore_diff_heights(Some(lines.clone()));
         self.invalidate_syntax_presentation(false);
         // Results computed before this publication may hold the old metrics.
         self.advance_geometry(Some(lines.clone()));
         self.regional_cache.remove_range(lines);
+        true
+    }
+
+    /// A local Code publication retires the old configuration even when the
+    /// displayed rows survive. Keep their layout revision only if every row,
+    /// including overscan and indent dependencies, still has the same geometry.
+    pub(crate) fn refresh_code_snapshot(
+        &mut self, document: &Document, previous: ViewConfigurationGeneration,
+        replaced: &[Range<usize>], invalidated: Range<usize>,
+    ) -> bool {
+        let Some(snapshot) = &self.snapshot else { return false };
+        if snapshot.configuration_generation != previous || snapshot.rows.is_empty()
+            || snapshot.rows.iter().any(|row| invalidated.contains(&row.hard_line_index)) {
+            return false;
+        }
+        // Invalidated heights retain their estimates, except for diff bands.
+        // Refuse a moved origin or extent. Only exactness may have changed.
+        let mut exact = None;
+        if !invalidated.is_empty() {
+            let LayoutCoverage::PartialHardLines { hard_lines, vertical_range, .. } = &snapshot.coverage
+                else { return false };
+            let Ok(prefix) = self.height_index.prefix_height(hard_lines.start) else { return false };
+            let total = self.height_index.total_extent();
+            if prefix.height() as f32 != vertical_range.start || total.height() as f32 != snapshot.total_height {
+                return false;
+            }
+            exact = Some((prefix.is_exact(), total.is_exact()));
+        }
+        let touches_paint = replaced.iter().any(|range| snapshot.rows.iter().any(|row|
+            row.hard_line_range.start < range.end && range.start < row.hard_line_range.end));
+        let paint = if touches_paint {
+            // Resolve only contiguous shown lines. Never walk a collapsed
+            // diff gap or ask for an entire giant line to recolor a slice.
+            let mut runs = Vec::new();
+            let mut rows = snapshot.rows.as_slice();
+            let mut remaining = super::jobs::MAX_LONG_LINE_LAYOUT_SLICE_BYTES;
+            while let Some(first) = rows.first() {
+                let mut count = 1;
+                while count < rows.len() && rows[count].hard_line_index <= rows[count - 1].hard_line_index + 1 {
+                    count += 1;
+                }
+                let range = first.hard_line_range.start..rows[count - 1].hard_line_range.end;
+                if range.len() > remaining { return false; }
+                remaining -= range.len();
+                let Ok(mut styles) = DocumentLayoutStyles::resolve_region_for_presentation(
+                    document.projection(), range, self.presentation_overlays(document.id(), document.revision()),
+                    document.format(),
+                ) else { return false };
+                if styles.default_paint != snapshot.default_paint || Some(styles.style_sheet_revision) != snapshot.document_style_revision {
+                    return false;
+                }
+                normalize_search_paint(&mut styles.paint_runs, &styles.default_paint,
+                    rows[..count].iter().flat_map(|row| &row.clusters).map(|cluster| &cluster.text_range),
+                    styles.search_paint_overlay.as_ref());
+                runs.extend(styles.paint_runs);
+                rows = &rows[count..];
+            }
+            Some(runs)
+        } else { None };
+        let snapshot = self.snapshot.as_mut().unwrap();
+        if let Some(runs) = paint { snapshot.paint_runs = runs; }
+        if let Some((prefix, total)) = exact {
+            if let LayoutCoverage::PartialHardLines { prefix_is_exact, .. } = &mut snapshot.coverage {
+                *prefix_is_exact = prefix;
+            }
+            snapshot.total_height_is_exact = total;
+        }
+        snapshot.configuration_generation = self.configuration_generation;
+        true
     }
 
     pub fn invalidate_syntax_presentation(&mut self, metrics_changed: bool) {

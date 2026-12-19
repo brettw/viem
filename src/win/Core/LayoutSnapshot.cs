@@ -24,6 +24,44 @@ internal sealed unsafe partial class CoreView
     public ViemLayoutSnapshotInfo LayoutInfo()
     { var info = new ViemLayoutSnapshotInfo(); Check(viem_core_view_layout_snapshot_info(Document.Handle, Id, &info), "Read layout"); return info; }
     internal Action<string>? BeforePresentationExport { get; set; }
+    private (ViemLayoutPaintInfo Info, ViemPaintStyleRun[] Runs) ReadPaint(ViemLayoutSnapshotIdentity identity)
+    {
+        var paint = new ViemLayoutPaintInfo();
+        Check(viem_core_view_layout_paint_info(Document.Handle, Id, &paint), "Read paint");
+        if (!SameLayout(paint.identity, identity)) throw new CoreException(VIEM_STATUS_STALE_REVISION, "Paint geometry changed.");
+        var runs = new ViemPaintStyleRun[checked((int)paint.paint_run_count)];
+        fixed (ViemPaintStyleRun* p = runs) Check(viem_core_view_copy_layout_paint(Document.Handle, Id, &identity, p, (ulong)runs.Length, &paint), "Copy paint");
+        return (paint, runs);
+    }
+
+    // Only during a syntax notification: core keeps the row revision across
+    // a configuration change when it has validated the existing geometry.
+    // Paint still requires the complete, current identity on both calls.
+    internal LayoutSnapshot? RefreshSyntax(LayoutSnapshot previous, ViemViewportState displayed,
+        out ViemViewportState current, out bool repaint)
+    {
+        repaint = false;
+        current = Viewport;
+        if (!ReferenceEquals(cachedLayout, previous) || (current.flags & VIEM_VIEWPORT_STATE_HAS_LAYOUT) == 0
+            || current.left != displayed.left || current.top != displayed.top || current.scale != displayed.scale
+            || current.maximum_left != displayed.maximum_left || current.maximum_top != displayed.maximum_top) return null;
+        var info = LayoutInfo();
+        var prior = previous.Info.identity;
+        var id = info.identity;
+        if (prior.layout_revision != id.layout_revision || prior.document_revision != id.document_revision
+            || prior.document_id != id.document_id || prior.view_id != id.view_id
+            || prior.measurement_environment_id != id.measurement_environment_id || prior.metrics_generation != id.metrics_generation)
+            return null;
+        if (prior.configuration_generation == id.configuration_generation) return previous;
+        BeforePresentationExport?.Invoke("paint");
+        var (paint, runs) = ReadPaint(id);
+        repaint = paint.flags != previous.Paint.flags || !paint.default_paint.Equals(previous.Paint.default_paint)
+            || !paint.canvas_background.Equals(previous.Paint.canvas_background)
+            || !System.Runtime.InteropServices.MemoryMarshal.AsBytes(runs.AsSpan()).SequenceEqual(
+                System.Runtime.InteropServices.MemoryMarshal.AsBytes(previous.PaintRuns.AsSpan()));
+        return cachedLayout = previous with { Info = info, Paint = paint, PaintRuns = repaint ? runs : previous.PaintRuns };
+    }
+
     public LayoutSnapshot Layout()
     {
         var info = LayoutInfo(); var identity = info.identity;
@@ -52,13 +90,7 @@ internal sealed unsafe partial class CoreView
         defaultPaint.default_paint.flags = VIEM_TEXT_PAINT_DEFAULT_FOREGROUND;
         var paintResult = Optional("paint", (Info: defaultPaint, Runs: Array.Empty<ViemPaintStyleRun>()), () => {
             if (cached != null) return (Info: cached.Paint, Runs: cached.PaintRuns);
-            var paint = new ViemLayoutPaintInfo();
-            Check(viem_core_view_layout_paint_info(Document.Handle, Id, &paint), "Read paint");
-            if (!SameLayout(paint.identity, identity)) throw new CoreException(VIEM_STATUS_STALE_REVISION, "Paint geometry changed.");
-            var runs = new ViemPaintStyleRun[checked((int)paint.paint_run_count)];
-            var expected = identity;
-            fixed (ViemPaintStyleRun* p = runs) Check(viem_core_view_copy_layout_paint(Document.Handle, Id, &expected, p, (ulong)runs.Length, &paint), "Copy paint");
-            return (Info: paint, Runs: runs);
+            return ReadPaint(identity);
         });
         var selection = Optional("selection", (Segments: Array.Empty<ViemVisualSelectionSegment>(), Rectangles: Array.Empty<ViemVisualSelectionRectangle>()), () => {
             var selected = Selection();

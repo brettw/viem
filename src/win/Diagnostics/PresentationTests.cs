@@ -51,6 +51,22 @@ internal static class PresentationTests
         byte[] Draw() { using (var drawing = surface.CreateDrawingSession()) pane.Draw(drawing); return surface.GetPixelBytes(); }
         view.Place(45f, 40f);
         byte[] normal = Draw(); int initial = pane.DrawingCacheBuilds;
+        int exports = 0, changes = 0;
+        void Changed() => ++changes;
+        view.Changed += Changed;
+        view.BeforePresentationExport = _ => ++exports;
+        try {
+            pane.Document.PublishSyntaxChange();
+            pane.Document.PublishSyntaxChange();
+            Check(exports == 0 && changes == 0 && Draw().AsSpan().SequenceEqual(normal)
+                && pane.DrawingCacheBuilds == initial, "unchanged syntax notifications reuse the displayed frame without exports");
+            view.Provider.InvalidateMetrics();
+            pane.Document.PublishSyntaxChange();
+            Check(exports > 0 && view.LayoutInfo().identity.metrics_generation == view.Provider.Generation,
+                "syntax notification repairs stale provider geometry");
+        }
+        finally { view.BeforePresentationExport = null; view.Changed -= Changed; }
+        normal = Draw(); initial = pane.DrawingCacheBuilds;
         view.Place(160f, 40f, true);
         byte[] selected = Draw();
         Check(pane.DrawingCacheBuilds == initial && !selected.AsSpan().SequenceEqual(normal), "selection redraw changes pixels without rebuilding text commands");
