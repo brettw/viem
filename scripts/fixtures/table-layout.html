@@ -1,0 +1,108 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Viem table layout reference</title>
+<style>
+  body { font: 16px/1.5 system-ui; max-width: 50rem; margin: 2rem auto; padding: 0 1rem }
+  .fail { color: #b12a10 }
+  /* GitHub's outer block caps the table at the container width. */
+  table { display: block; width: max-content; max-width: 100%; overflow: auto;
+          border-collapse: collapse; font: 0/0 sans-serif }
+  td { box-sizing: border-box; padding: 0 }
+  .edges td { padding: 6px 13px; border: 1px solid }
+  i { display: inline-block }
+</style>
+<h1>Table layout reference</h1>
+<p>Browser geometry in CSS pixels for the cases in <code>tables.md</code>.
+   These checks run independently of Viem.</p>
+<h2 id="summary">Waiting for JavaScript</h2>
+<div id="results"></div>
+<div id="frame"></div>
+<script>
+  const frame = document.querySelector('#frame');
+  const results = document.querySelector('#results');
+  let passed = 0, total = 0;
+
+  // Adjacent inline boxes give exact widths and font-independent break opportunities.
+  const box = (width, height = 20) => `<i style="width:${width}px;height:${height}px"></i>`;
+  const row = (...cells) => `<tr>${cells.join('')}</tr>`;
+  const cell = (contents, attrs = '') => `<td ${attrs}>${contents}</td>`;
+  const rect = element => element.getBoundingClientRect();
+  const widths = tr => Array.from(tr.cells, c => rect(c).width);
+  const heights = table => Array.from(table.rows, r => rect(r).height);
+
+  function check(name, actual, expected) {
+    const ok = actual.length === expected.length &&
+      expected.every((value, i) => Math.abs(actual[i] - value) < 0.05);
+    total++;
+    if (ok) passed++;
+    const line = document.createElement('div');
+    line.className = ok ? 'pass' : 'fail';
+    line.textContent = `${ok ? 'PASS' : 'FAIL'}  ${name}  [${actual}]` +
+      (ok ? '' : `  expected [${expected}]`);
+    results.append(line);
+  }
+
+  function layout(available, content, attrs = '') {
+    frame.style.width = available + 'px';
+    frame.innerHTML = `<table ${attrs}>${content}</table>`;
+    return frame.firstElementChild;
+  }
+
+  const sample = row(cell(box(40) + box(20)), cell(box(60) + box(60) + box(20)));
+  const table = layout(100, sample);
+  // Resize the same grid through both thresholds and back again.
+  for (const [available, left, right, height] of [
+    [99, 40, 60, 60], [100, 40, 60, 60], [150, 50, 100, 40],
+    [200, 60, 140, 20], [201, 60, 140, 20], [100, 40, 60, 60]
+  ]) {
+    frame.style.width = available + 'px';
+    check(`Auto at ${available} (columns, row, outer width, scroll width)`,
+      [...widths(table.rows[0]), ...heights(table), table.clientWidth, table.scrollWidth],
+      [left, right, height, Math.min(available, 200), left + right]);
+  }
+
+  const four = box(20).repeat(4);
+  const hints = (a, b) => row(cell(four, a), cell(four, b));
+  check('Pixel preference shrinks', widths(layout(100, hints('width="120"')).rows[0]), [80, 20]);
+  check('Percentage before pixels', widths(layout(120, hints('width="50%"', 'width="80"')).rows[0]), [60, 60]);
+  check('Percentage respects minimum', widths(layout(60, hints('width="25%"')).rows[0]), [20, 40]);
+  check('Competing percentages', widths(layout(120, hints('width="75%"', 'width="75%"')).rows[0]), [90, 30]);
+  check('Table width ignored', widths(layout(240, sample, 'width="100%"').rows[0]), [60, 140]);
+  check('Boolean nowrap and hard break', heights(layout(40,
+    row(cell(four + '<br>' + four, 'nowrap="false"')))), [40]);
+
+  const span = row(cell(box(120), 'colspan="2"'));
+  const small = row(cell(box(20)), cell(box(40)));
+  check('Spanning minimum', widths(layout(100, small + span).rows[0]), [40, 80]);
+  check('Span beside fixed column', widths(layout(100,
+    row(cell(box(20), 'width="40"'), cell(box(20))) + span).rows[0]), [40, 80]);
+  const tall = layout(200, row(cell(box(20, 90), 'rowspan="2"'), cell(box(20))) +
+    row(cell(box(20, 40))));
+  check('Unequal row minima', heights(tall), [30, 60]);
+  const spanHeight = cell(box(20, 90), 'rowspan="2"');
+  check('Explicit height beside auto row', heights(layout(200,
+    row(spanHeight, cell(box(20), 'height="40"')) + row(cell(box(20))))), [40, 50]);
+  // Growing only the shared row satisfies both spans without raising the outer rows.
+  check('Overlapping row ranges', heights(layout(200,
+    row(spanHeight, cell(box(20)), cell(box(20))) +
+    row(spanHeight, cell(box(20))) + row(cell(box(20)), cell(box(20))))), [20, 70, 20]);
+  const groups = layout(200,
+    '<tbody>' + row(cell(box(20), 'rowspan="0"'), cell(box(20))) + row(cell(box(20))) +
+    '</tbody><tbody>' + small + '</tbody>');
+  const first = rect(groups.rows[0].cells[0]);
+  check('Zero span stops at group edge', [first.height, rect(groups.rows[1].cells[0]).left - first.left,
+    rect(groups.rows[2].cells[0]).left - first.left], [40, 20, 0]);
+
+  const baseline = layout(200, row(cell(box(20, 30), 'valign="baseline"'),
+    cell(box(20, 10) + '<br>' + box(20), 'valign="baseline"')));
+  const markers = baseline.querySelectorAll('i');
+  check('Baseline and descent', [rect(markers[0]).bottom - rect(markers[1]).bottom,
+    ...heights(baseline)], [0, 50]);
+  const rtl = layout(200, small, 'dir="rtl"');
+  check('RTL column origins', Array.from(rtl.rows[0].cells, c => rect(c).left - rect(rtl).left), [40, 0]);
+  const edges = layout(200, small + small, 'class="edges"');
+  check('Collapsed grid (columns, rows, outside)', [...widths(edges.rows[0]), ...heights(edges),
+    rect(edges).width, rect(edges).height], [47, 67, 33, 33, 115, 67]);
+  frame.remove();
+  document.querySelector('#summary').textContent = `${passed} of ${total} passed`;
+</script>

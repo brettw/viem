@@ -313,14 +313,27 @@ Target GitHub's rendering of repository Markdown: the
 [GFM specification](https://github.github.com/gfm/) plus GitHub's documented
 features. Missing constructs are compatibility gaps, not alternative rules.
 Track them in [MARKDOWN_GAPS.md](MARKDOWN_GAPS.md) and keep
-[the feature demo](docs/markdown_demo.md) current. Tables are GFM pipe tables
-with Word-like editing where Markdown can represent the result; there are no
-merged cells, nested tables or authored widths. Before changing Markdown
-editing, map the affected
+[the feature demo](docs/markdown_demo.md) current. Follow the
+[table plan](tables.md) for staged Preview support. New tables with a
+header use GFM pipes. Headerless tables and cell spans require HTML.
+Remember the insertion checkbox only for this run of the app. Merge and
+split may promote the affected pipe table to HTML when necessary. Keep
+existing HTML tables in HTML. Use Markdown regions for promoted content
+and first input in truly empty HTML cells. Format existing raw HTML prose
+with passive HTML elements. See [cell formatting](tables.md#formatting-and-first-input-in-html-cells).
+Before changing Markdown editing, map the affected
 [feature contracts](docs/markdown-feature-contracts.md).
 
 Deliberate presentation differences from GitHub:
 
+- Wide tables extend the whole view's horizontal scroll range, even with
+  wrapping on. Never give a table its own scrollbar. Surrounding prose
+  keeps wrapping at the view width.
+- Tables stay in normal block flow. Ignore table floats and text
+  justification in cells, preserving the original attributes in source.
+- Table headers follow the alignment of their column's content. A header
+  role alone never centers text. Honor explicit alignment in the source.
+- Table rows are never shaded; GitHub's alternate-row shading is omitted.
 - Leading YAML front matter between `---` lines appears as a literal, editable
   YAML Code Block labelled `front matter`, with hidden delimiters and a disabled
   language picker. It never controls editor settings, isn't a selectable
@@ -424,8 +437,8 @@ Deliberate presentation differences from GitHub:
   front-matter envelope just as it removes an empty code fence. Until exit,
   blank rows retain their code-owner caret geometry and bottom padding.
   Passive HTML preformatted blocks retain literal Enter behavior.
-  A table is left the same way: `o` on its last row, or Enter on an empty
-  final body row (which it removes), opens a paragraph after the table in
+  A table, pipe or HTML, is left the same way: `o` on its last row, or
+  Enter on an empty final body row (which it removes), opens a paragraph after the table in
   the table's quote or list item; elsewhere in a table both add cell lines.
   In Insert, Down from the last row of a table that ends the document opens
   that paragraph too, and Escape or Up before anything else changes undoes
@@ -958,7 +971,8 @@ Don't settle these product questions silently; record decisions here or in an
 architecture decision record: additional format adapters, policy for
 unrepresentable Unicode edits, Unicode word and sentence tailoring, rich
 clipboard obligations beyond those above, unspecified style defaults,
-hyphenation and justification, and hardware-specific latency or cache defaults.
+hyphenation, justification outside tables, and hardware-specific latency or
+cache defaults.
 
 Large-file memory use and progressive first display are unfinished; see
 [performance](docs/performance.md#open-work). Budget increases or accounting

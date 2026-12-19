@@ -10,8 +10,9 @@ in [BUGS.md](BUGS.md).
 
 ## Rendering and navigation
 
-- **HTML tables.** Render and edit raw HTML tables, including merged cells and
-  row/column spans. They currently retain literal source.
+- **Tables.** Wrap text inside cells and render raw HTML tables, including
+  row and column spans. HTML tables currently retain literal source.
+  See the [table plan](tables.md).
 - **Footnotes.** Add references, note presentation and backlinks.
 - **Explicit HTML anchors.** Resolve fragment links to HTML `id`/`name` targets.
 - <strong>HTML alignment.</strong> Honor passive HTML `align` attributes, including on
@@ -19,6 +20,8 @@ in [BUGS.md](BUGS.md).
 
 ## Authoring and performance
 
+- **Table commands.** Support headerless insertion and the
+  [merge and split actions](tables.md#cell-context-menu) in Preview.
 - **Image resizing handles.** Add drag handles for resizing previews.
 - **Passive HTML links.** Add editing controls for `<a>` links; their
   destinations are exposed, but the link controls remain read-only.

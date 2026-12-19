@@ -588,6 +588,8 @@ image shrink before the table starts scrolling? Do two images wrap apart?
 Compare the two Xs in each header and body. The first column has no
 alignment. The second explicitly aligns left. Compare the equivalent HTML
 cells and the vertical position of each X beside three lines.
+In Viem both headers should align with the start of their column text.
+GitHub centers the first header.
 
 | X | X |
 | --- | :--- |
@@ -599,6 +601,17 @@ cells and the vertical position of each X beside three lines.
 <tbody>
 <tr><td>Wide sample text</td><td align="left">Wide sample text</td></tr>
 <tr><td>X</td><td align="left">X</td></tr>
+</tbody>
+</table>
+
+In Viem the first two headers follow the data alignment. The third has
+an explicit alignment of its own. The fourth has mixed data alignment.
+
+<table>
+<thead><tr><th>Right</th><th>Center</th><th align="left">Left</th><th>Mixed</th></tr></thead>
+<tbody>
+<tr><td align="right">12,345.67</td><td align="center">In progress</td><td align="right">12,345.67</td><td align="right">12,345.67</td></tr>
+<tr><td align="right">3</td><td align="center">Done</td><td align="right">3</td><td align="left">Pending</td></tr>
 </tbody>
 </table>
 
@@ -923,6 +936,85 @@ line breaks with the short caption above.
 <table>
 <caption>A much longer caption describing the results for the first three quarters of the year</caption>
 <tr><td>Q1</td><td>Q2</td><td>Q3</td></tr>
+</table>
+
+#### Headerless tables and cell edits
+
+Compare these examples with the same two columns and two body rows.
+The pipe table has a header. Compare it with the headerless version below.
+
+| Train | Platform |
+| --- | --- |
+| Local | 3 |
+| Express | 5 |
+
+This imported HTML table has the same structure as a table inserted with
+Header unchecked. Local and 3 are ordinary data cells in the first row.
+There should be no blank row above them.
+
+<table>
+<tbody>
+<tr><td>Local</td><td>3</td></tr>
+<tr><td>Express</td><td>5</td></tr>
+</tbody>
+</table>
+
+Merge the four body cells of the pipe table. The blank lines let Markdown
+format both headers and the four paragraphs inside the merged cell.
+Check that the second body row stays covered.
+
+<table>
+<thead>
+<tr>
+<th>
+
+Train
+
+</th>
+<th>
+
+Platform
+
+</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td colspan="2" rowspan="2">
+
+Local
+
+3
+
+Express
+
+5
+
+</td>
+</tr>
+<tr></tr>
+</tbody>
+</table>
+
+Split horizontal on Local in the headerless table. Only Local gets a
+divider underneath it. The 3 should span both halves.
+
+<table>
+<tbody>
+<tr><td>Local</td><td rowspan="2">3</td></tr>
+<tr><td></td></tr>
+<tr><td>Express</td><td>5</td></tr>
+</tbody>
+</table>
+
+Split vertical on Local in the original headerless table. The empty cell
+should sit between Local and 3. Express should span the first two cells.
+
+<table>
+<tbody>
+<tr><td>Local</td><td></td><td>3</td></tr>
+<tr><td colspan="2">Express</td><td>5</td></tr>
+</tbody>
 </table>
 
 #### Column and row spans

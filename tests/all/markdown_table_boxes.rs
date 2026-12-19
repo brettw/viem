@@ -55,6 +55,60 @@ fn first_cell_row(
 }
 
 #[test]
+fn header_and_body_text_share_the_column_alignment() {
+    let document = document(
+        "| x | x | x | x |\n| --- | :--- | :---: | ---: |\n| xx | xx | xx | xx |\n| xxxxxxxx | xxxxxxxx | xxxxxxxx | xxxxxxxx |",
+        Format::Markdown,
+        json!({}),
+        json!({}),
+        json!({}),
+    );
+    let snapshot = layout(&document, 1.);
+    for (column, fraction) in [0., 0., 0.5, 1.].into_iter().enumerate() {
+        for row in [0, 1] {
+            let line = first_cell_row(&snapshot, row, column);
+            let spare = line.paragraph_content_width - line.width;
+            assert!(spare > 1.);
+            close(
+                line.clusters[0].x - line.paragraph_content_x,
+                spare * fraction,
+            );
+        }
+    }
+}
+
+#[test]
+fn collapsed_grid_counts_each_boundary_once_across_both_axes() {
+    // The widest values come from different rows and exceed the four-em floor.
+    let document = document(
+        "| xxxxxx | x |\n| --- | --- |\n| x | xxxxxxxx |",
+        Format::Markdown,
+        json!({
+            "padding_left":13, "padding_right":13, "padding_top":6, "padding_bottom":6,
+            "border_left_width":1, "border_right_width":1,
+            "border_top_width":1, "border_bottom_width":1
+        }),
+        json!({}),
+        json!({}),
+    );
+    for scale in [1., 1.25] {
+        let snapshot = layout(&document, scale);
+        let grid = snapshot.tables()[0].rect;
+        let header = first_cell_row(&snapshot, 0, 0);
+        let body = first_cell_row(&snapshot, 1, 1);
+        // Four padding contributions and three grid lines per axis.
+        close(
+            grid.width,
+            header.width + body.width + (4. * 13. + 3.) * scale,
+        );
+        close(
+            grid.height,
+            header.natural_height() + body.natural_height() + (4. * 6. + 3.) * scale,
+        );
+    }
+}
+
+#[test]
 fn inherited_top_edges_precede_header_and_body_padding() {
     let document = document(
         SOURCE,
