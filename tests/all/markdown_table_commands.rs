@@ -196,7 +196,7 @@ fn native_matrix_paste_preserves_styles_and_requires_exact_dimensions() {
     );
 }
 #[test]
-fn plain_multiline_paste_replaces_anchor_cell_without_interpreting_tsv() {
+fn tab_separated_paste_fills_the_selected_cells_as_a_matrix() {
     let (mut core, view) = editor(SOURCE);
     select(&mut core, view, (1, 1), (0, 0));
     let context = ClipboardCommandContext::new().with_read(ClipboardSnapshot::new(
@@ -213,7 +213,8 @@ fn plain_multiline_paste_replaces_anchor_cell_without_interpreting_tsv() {
         },
     )
     .unwrap();
-    assert_eq!(core.document().text(), "\n\nC\n\none\ttwo\nthree\nz");
+    // Spreadsheet text fills cells; the short second row leaves `y` empty.
+    assert_eq!(core.document().text(), "one\ntwo\nC\nthree\n\nz");
     assert_eq!(core.document().projection().tables()[0].columns.len(), 3);
 }
 #[test]

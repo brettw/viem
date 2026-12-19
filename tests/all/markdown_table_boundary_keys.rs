@@ -186,7 +186,7 @@ fn backspace_after_a_table_still_removes_list_or_code_treatment() {
 }
 
 #[test]
-fn boundary_backspace_and_delete_move_between_cells_without_editing() {
+fn boundary_backspace_and_delete_stop_at_cell_edges_without_editing() {
     for source in ["| h | j |\n| - | - |\n| b | c |", "> | h | j |\n> | - | - |\n> |  | 👩‍💻é |"] {
         for with_layout in [false, true] {
             for mode in ['i', 'R'] {
@@ -208,9 +208,9 @@ fn boundary_backspace_and_delete_move_between_cells_without_editing() {
                         let history = core.document().history_status();
                         let output = send(&mut core, CoreEvent::Input(InputEvent::Key(if forward { Key::Delete } else { Key::Backspace }))).unwrap();
                         assert!(matches!(output.command.unwrap().status, CommandStatus::Complete));
-                        let target = if forward { (ordinal + 1 < cells.len()).then_some(ordinal + 1) } else { ordinal.checked_sub(1) };
-                        let expected = target.map_or(at, |target| if forward { cells[target].start } else { cells[target].end });
-                        assert_eq!(core.command_state(view).unwrap().cursor(), expected, "{source:?} {mode} cell={ordinal} forward={forward}");
+                        // A cell edge is a boundary: the caret stays, so holding the
+                        // key never continues into the neighboring cell.
+                        assert_eq!(core.command_state(view).unwrap().cursor(), at, "{source:?} {mode} cell={ordinal} forward={forward}");
                         assert_eq!(core.document().source_bytes(), source.as_bytes());
                         assert_eq!(core.document().history_status(), history);
                         assert!(!core.command_state(view).unwrap().is_native_selection());

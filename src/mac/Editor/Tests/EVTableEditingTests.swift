@@ -131,7 +131,7 @@ final class EVTableEditingTests: XCTestCase {
                 XCTAssertFalse(widget.isHidden)
                 let labels = widget.arrangedSubviews.compactMap { $0.accessibilityLabel() }
                 XCTAssertEqual(labels, cell.row == 0
-                    ? ["Insert row below row 1"]
+                    ? ["Insert row below header row"]
                     : ["Insert row above row \(cell.row + 1)", "Delete row \(cell.row + 1)", "Insert row below row \(cell.row + 1)"])
                 if right { XCTAssertGreaterThanOrEqual(widget.frame.minX, table.maxX, "Prefer the side that activated the widget when there is room") }
                 // Cross the gap and enter a button without rebuilding or retargeting it.
@@ -311,8 +311,8 @@ final class EVTableEditingTests: XCTestCase {
             _ = try session.selectPointerRow(y: CGFloat(cell.rect.y + cell.rect.height / 2), in: snapshot.info, extending: y)
         }
         surface.refreshPresentation(); interaction.invalidate()
-        XCTAssertEqual(buttons(widget), ["Delete rows 1–2", "Insert row below rows 1–2"])
-        try press("Delete rows 1–2", in: widget)
+        XCTAssertEqual(buttons(widget), ["Clear header row, delete row 2", "Insert row below rows 1–2"])
+        try press("Clear header row, delete row 2", in: widget)
         XCTAssertEqual(try backend.serializedSource(typeName: EVDocument.markdownType),
             Data("|  |  |\n| --- | --- |\n| two | 2 |".utf8))
     }

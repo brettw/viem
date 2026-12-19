@@ -99,8 +99,11 @@ final class EVTableInteraction: NSObject, NSMenuDelegate {
         return widget.frame.contains(point)
     }
 
+    /// How far above the table's top edge its column strip reaches. Points
+    /// below the edge belong to the header cells, so the strip grows upward.
+    static let columnStripReach: CGFloat = 7
     private static func ownsColumn(_ point: NSPoint, cell: NSRect, table: NSRect) -> Bool {
-        point.y >= table.minY - 3 && point.y <= table.minY + 1 && point.x >= table.minX && point.x <= table.maxX
+        point.y >= table.minY - Self.columnStripReach && point.y <= table.minY + 1 && point.x >= table.minX && point.x <= table.maxX
             && point.x >= cell.minX && (point.x < cell.maxX || (point.x == cell.maxX && cell.maxX == table.maxX))
     }
 
@@ -110,7 +113,7 @@ final class EVTableInteraction: NSObject, NSMenuDelegate {
         if !widget.isHidden && (widget.frame.contains(point) || popupTracking || targetKind?.isSelection == true) { return }
         for cell in snapshot.tableCells {
             let table = editor.viewRect(cell.table_rect), rect = editor.viewRect(cell.rect)
-            let topStrip = point.y >= table.minY - 3 && point.y <= table.minY + 1
+            let topStrip = point.y >= table.minY - Self.columnStripReach && point.y <= table.minY + 1
                 && point.x >= table.minX && point.x <= table.maxX
             let column = Self.ownsColumn(point, cell: rect, table: table)
             let inRow = !topStrip && point.y >= rect.minY
@@ -171,6 +174,20 @@ final class EVTableInteraction: NSObject, NSMenuDelegate {
     private static func columnsName(_ context: ViemTableContext) -> String {
         context.column_end - context.column > 1 ? "columns \(context.column + 1)–\(context.column_end)" : "column \(context.column + 1)"
     }
+    /// What deleting the context's rows does, named plainly: deleting every
+    /// row removes the table, and a group with the header clears the header.
+    static func deleteRowsName(_ context: ViemTableContext) -> String {
+        if context.row == 0 && context.row_end >= context.rows { return "Delete table" }
+        if context.row == 0 {
+            let body = context.row_end - 1 > 1 ? "rows 2–\(context.row_end)" : "row 2"
+            return context.row_end > 1 ? "Clear header row, delete \(body)" : "Clear header row"
+        }
+        return "Delete \(rowsName(context))"
+    }
+    /// Deleting every column removes the table.
+    static func deleteColumnsName(_ context: ViemTableContext) -> String {
+        context.column == 0 && context.column_end >= context.columns ? "Delete table" : "Delete \(columnsName(context))"
+    }
     private static func alignmentName(_ context: ViemTableContext) -> String {
         let columns = columnsName(context)
         return columns.prefix(1).uppercased() + columns.dropFirst() + " alignment"
@@ -188,14 +205,14 @@ final class EVTableInteraction: NSObject, NSMenuDelegate {
         case .column, .columnSelection:
             actions.append(("Insert column left of \(columns)", "+←", 4))
             actions.append((Self.alignmentName(context), "", 7))
-            actions += [("Delete \(columns)", "−", 6), ("Insert column right of \(columns)", "+→", 5)]
+            actions += [(Self.deleteColumnsName(context), "−", 6), ("Insert column right of \(columns)", "+→", 5)]
         case .rowSelection:
             if !header { actions.append(("Insert row above \(rows)", "+↑", 1)) }
-            actions += [("Delete \(rows)", "−", 3), ("Insert row below \(rows)", "+↓", 2)]
+            actions += [(Self.deleteRowsName(context), "−", 3), ("Insert row below \(rows)", "+↓", 2)]
         case .rowLeft, .rowRight:
             // The header row can only gain a body row below it.
-            actions = header ? [("Insert row below row 1", "+↓", 2)]
-                : [("Insert row above \(rows)", "+↑", 1), ("Delete \(rows)", "−", 3), ("Insert row below \(rows)", "+↓", 2)]
+            actions = header ? [("Insert row below header row", "+↓", 2)]
+                : [("Insert row above \(rows)", "+↑", 1), (Self.deleteRowsName(context), "−", 3), ("Insert row below \(rows)", "+↓", 2)]
         }
         for (label, glyph, action) in actions {
             let button = NSButton(title: glyph, target: self, action: action == 7 ? #selector(alignmentPopup(_:)) : #selector(widgetAction(_:)))
@@ -216,7 +233,7 @@ final class EVTableInteraction: NSObject, NSMenuDelegate {
         y = max(editor.bounds.minY, min(y, editor.bounds.maxY - height))
         widget.frame = NSRect(x: x, y: y, width: width, height: height)
         switch kind {
-        case .column: activation = NSRect(x: cell.minX, y: table.minY - 3, width: cell.width, height: 4)
+        case .column: activation = NSRect(x: cell.minX, y: table.minY - Self.columnStripReach, width: cell.width, height: Self.columnStripReach + 1)
         case .rowLeft: activation = NSRect(x: editor.bounds.minX, y: cell.minY, width: table.minX + 1 - editor.bounds.minX, height: cell.height)
         case .rowRight: activation = NSRect(x: table.maxX - 1, y: cell.minY, width: editor.bounds.maxX - table.maxX + 1, height: cell.height)
         case .rowSelection, .columnSelection: activation = .zero
@@ -321,12 +338,12 @@ final class EVTableInteraction: NSObject, NSMenuDelegate {
             if context.row > 0 { menu.addItem(menuItem("Insert row above \(rows)", context: context, action: 1)) }
             menu.addItem(menuItem("Insert row below \(rows)", context: context, action: 2))
             // The header row alone has no delete; a selected group clears it.
-            if rowGroup || context.row > 0 { menu.addItem(menuItem("Delete \(rows)", context: context, action: 3)) }
+            if rowGroup || context.row > 0 { menu.addItem(menuItem(Self.deleteRowsName(context), context: context, action: 3)) }
         }
         if columnGroup || !rowGroup {
             menu.addItem(menuItem("Insert column left of \(columns)", context: context, action: 4))
             menu.addItem(menuItem("Insert column right of \(columns)", context: context, action: 5))
-            menu.addItem(menuItem("Delete \(columns)", context: context, action: 6))
+            menu.addItem(menuItem(Self.deleteColumnsName(context), context: context, action: 6))
             let alignment = NSMenuItem(title: Self.alignmentName(context), action: nil, keyEquivalent: "")
             alignment.submenu = alignmentMenu(context); menu.addItem(alignment)
         }
@@ -422,7 +439,8 @@ final class EVTableInteraction: NSObject, NSMenuDelegate {
                        cell.column >= min(selection.anchor_column, selection.active_column), cell.column <= max(selection.anchor_column, selection.active_column) {
                         element.setAccessibilitySelected(true); selected.append(element)
                     }
-                    var actions: [(String, UInt32, UInt32)] = [("Insert row below", 2, 0), ("Insert column left", 4, 0), ("Insert column right", 5, 0), ("Delete column", 6, 0), ("Align column left", 7, 1), ("Align column center", 7, 2), ("Align column right", 7, 3), ("Use default column alignment", 7, 0)]
+                    let deleteColumn = context.columns == 1 ? "Delete table" : "Delete column"
+                    var actions: [(String, UInt32, UInt32)] = [("Insert row below", 2, 0), ("Insert column left", 4, 0), ("Insert column right", 5, 0), (deleteColumn, 6, 0), ("Align column left", 7, 1), ("Align column center", 7, 2), ("Align column right", 7, 3), ("Use default column alignment", 7, 0)]
                     if cell.row > 0 { actions.insert(contentsOf: [("Insert row above", 1, 0), ("Delete row", 3, 0)], at: 0) }
                     element.setAccessibilityCustomActions(actions.map { name, action, alignment in
                         NSAccessibilityCustomAction(name: name) { [weak self] in

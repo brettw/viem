@@ -7,11 +7,15 @@ internal enum TableHoverKind { Column, LeftRow, RightRow, RowSelection, ColumnSe
 /// <summary>Table hover bands use document edges, never viewport clipping edges.</summary>
 internal static class TableHoverGeometry
 {
+    // How far above the table's top edge its column strip reaches. Points
+    // below the edge belong to the header cells, so the strip grows upward.
+    internal const double ColumnStripReach = 7;
+
     internal static TableHoverKind? Hit(Point point, Rect cell, Rect table, Rect viewport)
     {
         if (point.X < viewport.Left || point.Y < viewport.Top
             || point.X >= viewport.Right || point.Y >= viewport.Bottom) return null;
-        bool top = point.Y >= table.Top - 3 && point.Y <= table.Top + 1
+        bool top = point.Y >= table.Top - ColumnStripReach && point.Y <= table.Top + 1
             && point.X >= table.Left && point.X <= table.Right;
         if (top) {
             bool ownsColumn = point.X >= cell.Left && (point.X < cell.Right
@@ -29,7 +33,7 @@ internal static class TableHoverGeometry
     }
 
     internal static Rect Activation(TableHoverKind kind, Rect cell, Rect table, Rect viewport) => kind switch {
-        TableHoverKind.Column => new(cell.X, table.Y - 3, cell.Width, 4),
+        TableHoverKind.Column => new(cell.X, table.Y - ColumnStripReach, cell.Width, ColumnStripReach + 1),
         TableHoverKind.LeftRow => new(viewport.Left, cell.Y, Math.Max(0, table.Left + 1 - viewport.Left), cell.Height),
         TableHoverKind.RightRow => new(table.Right - 1, cell.Y, Math.Max(0, viewport.Right - table.Right + 1), cell.Height),
         _ => new(cell.X, cell.Y, 0, 0),

@@ -11,7 +11,7 @@ mod clear_content;
 mod clipboard_fragment;
 #[path = "fragments.rs"]
 mod fragments;
-pub use clipboard_fragment::{ClipboardFragment, TableClipboardCell};
+pub use clipboard_fragment::{tabular_table_cells, ClipboardFragment, TableClipboardCell};
 #[path = "edit_translation.rs"]
 mod edit_translation;
 #[path = "input_context.rs"]

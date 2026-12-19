@@ -267,8 +267,9 @@ impl CommandInterpreter {
         }
     }
 
-    /// Private matrix payloads retain their rectangular meaning. Plain text,
-    /// including tabs and newlines, continues through ordinary one-cell input.
+    /// Private matrix payloads retain their rectangular meaning, and so does
+    /// tab-separated plain text. Other plain text, including newlines,
+    /// continues through ordinary one-cell input.
     pub(super) fn paste_table_matrix(
         &mut self,
         document: &mut Document,
@@ -278,9 +279,11 @@ impl CommandInterpreter {
         if document.format() != Format::Markdown {
             return Ok(None);
         }
+        // Tab-separated text from a spreadsheet fills cells as a matrix does.
         let Some(cells) = value
             .clipboard_fragment()
             .and_then(|fragment| fragment.table_cells())
+            .or_else(|| crate::document::tabular_table_cells(&value.text))
         else {
             return Ok(None);
         };
@@ -321,8 +324,10 @@ impl CommandInterpreter {
                 "Counted table matrix paste is not supported. Paste the matrix once.",
             )));
         }
+        // Pasting over a selection ends where the selection returns:
+        // Insert when it was made from Insert, otherwise Normal.
         let insert = matches!(self.mode, Mode::Insert | Mode::Replace)
-            || self.is_text_selection()
+            || self.is_text_selection() && matches!(self.selection_return_mode, Mode::Insert | Mode::Replace)
             || self.select_visual_once;
         self.commit_table_edit(
             document,
@@ -399,6 +404,17 @@ impl CommandInterpreter {
                         {
                             return Ok(Some(output));
                         }
+                        // As Visual `p` does, the replaced cells become the
+                        // unnamed register once the edit succeeds.
+                        let (replaced, _) = document.table_clipboard_fragment(
+                            extent.table,
+                            extent.rows(),
+                            extent.columns(),
+                        )?;
+                        let replaced = RegisterValue::from_clipboard_fragment(replaced)
+                            .map_err(|_| DocumentError::UnsupportedFormatting)?;
+                        let insert = self.select_visual_once
+                            || matches!(self.selection_return_mode, Mode::Insert | Mode::Replace);
                         self.commit_table_edit(
                             document,
                             TableEditIntent::ReplaceCells {
@@ -409,8 +425,10 @@ impl CommandInterpreter {
                                 anchor_row: extent.anchor_row,
                                 anchor_column: extent.anchor_column,
                             },
-                            true,
+                            insert,
                         )?;
+                        self.delete_register(None, replaced, DeletionClass::Large);
+                        self.requested_register = None;
                         return Ok(Some(CommandOutput {
                             document_changed: true,
                             cursor_moved: true,
@@ -644,42 +662,16 @@ impl CommandInterpreter {
             }
             return self.insert_text(document, "\n").map(Some);
         }
+        // A cell edge is a boundary, as in a word processor: Backspace at a
+        // cell's start and Delete at its end do nothing, so holding either
+        // key to clear a cell never continues into its neighbor. Tab,
+        // Shift-Tab and the arrow keys move between cells.
         if (matches!(
             event,
             InputEvent::Key(Key::Backspace | Key::Ctrl('w' | 'W' | 'u' | 'U'))
         ) && self.cursor == range.start)
             || (matches!(event, InputEvent::Key(Key::Delete)) && self.cursor == range.end)
         {
-            let step = match event {
-                InputEvent::Key(Key::Backspace) => Some((false, EditSessionStep::Backspace)),
-                InputEvent::Key(Key::Delete) => Some((true, EditSessionStep::Delete)),
-                _ => None,
-            };
-            if let Some((forward, step)) = step {
-                let columns = table.columns.len();
-                let ordinal = row_index * columns + column;
-                let target = if forward {
-                    ordinal.checked_add(1).filter(|next| *next < table.rows.len() * columns)
-                } else { ordinal.checked_sub(1) };
-                if let Some(target) = target {
-                    let next = &table.rows[target / columns].cells[target % columns];
-                    let at = if forward { next.range.start } else { next.range.end };
-                    document.end_edit_group();
-                    document.begin_edit_group();
-                    self.retire_typing_context();
-                    self.invalidate_replace_restoration();
-                    self.cursor = at;
-                    self.boundary_affinity = if forward { BoundaryAffinity::Downstream }
-                        else { BoundaryAffinity::Upstream };
-                    self.visual_position = None;
-                    self.desired_x = None;
-                    if let Some(session) = self.insert_session.as_mut() {
-                        session.unit_floor = at;
-                        session.record_step(step);
-                    }
-                    return Ok(Some(CommandOutput { cursor_moved: true, ..CommandOutput::complete() }));
-                }
-            }
             return Ok(Some(CommandOutput::complete()));
         }
         Ok(None)

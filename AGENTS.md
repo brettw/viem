@@ -819,7 +819,8 @@ Comment defaults come from Vim 9.2's ftplugins (`comment_profiles.rs`).
   level outside quotes, or when that quote is inside a list item), a leading
   or trailing partial paragraph joins the surrounding text, and code spans,
   code blocks and table cells keep the text literal, escaped so that it
-  displays exactly. Paste and Match Style, and text that Markdown can't
+  displays exactly. In a table, text with tabs (as spreadsheets copy it)
+  fills cells as a matrix, growing the table as needed. Paste and Match Style, and text that Markdown can't
   represent, insert literally with block syntax protected.
 - Preview Copy publishes plain text, native rich text and a versioned private
   fragment; malformed private data never breaks plain paste. Code copies its

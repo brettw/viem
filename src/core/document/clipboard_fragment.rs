@@ -60,10 +60,57 @@ struct SourceSegment {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TableClipboardCell {pub text:String,pub fragment:ClipboardFragment}
 
+/// Cells of tab-separated text, as spreadsheets put on the clipboard. Rows end
+/// at line breaks, cells at tabs, and a quoted field may hold either with `""`
+/// for a quote (the spelling `tabular_text` writes). Only text with a tab is
+/// tabular; short rows are padded so the matrix is rectangular.
+pub fn tabular_table_cells(text: &str) -> Option<Vec<Vec<TableClipboardCell>>> {
+    if !text.contains('\t') { return None; }
+    let text = text.strip_suffix("\r\n").or_else(|| text.strip_suffix(['\n', '\r'])).unwrap_or(text);
+    let mut rows = vec![Vec::new()];
+    let mut cell = String::new();
+    let mut chars = text.chars().peekable();
+    let mut at_start = true;
+    while let Some(ch) = chars.next() {
+        match ch {
+            '"' if at_start => {
+                while let Some(ch) = chars.next() {
+                    if ch == '"' {
+                        if chars.peek() == Some(&'"') { chars.next(); cell.push('"'); } else { break; }
+                    } else {
+                        cell.push(ch);
+                    }
+                }
+                at_start = false;
+            }
+            '\t' => { rows.last_mut()?.push(std::mem::take(&mut cell)); at_start = true; }
+            '\r' | '\n' => {
+                if ch == '\r' && chars.peek() == Some(&'\n') { chars.next(); }
+                rows.last_mut()?.push(std::mem::take(&mut cell));
+                rows.push(Vec::new());
+                at_start = true;
+            }
+            _ => { cell.push(ch); at_start = false; }
+        }
+    }
+    rows.last_mut()?.push(cell);
+    let width = rows.iter().map(Vec::len).max()?;
+    Some(rows.into_iter().map(|row| {
+        let mut row = row.into_iter()
+            .map(|text| TableClipboardCell { text: text.replace("\r\n", "\n").replace('\r', "\n"), fragment: ClipboardFragment::plain() })
+            .collect::<Vec<_>>();
+        row.resize_with(width, || TableClipboardCell { text: String::new(), fragment: ClipboardFragment::plain() });
+        row
+    }).collect())
+}
+
 pub(super) fn tabular_text(cells:&[Vec<String>])->String {
     cells.iter().map(|row|row.iter().map(|cell|if cell.contains(['\t','\n','"']) {format!("\"{}\"",cell.replace('"',"\"\""))}else{cell.clone()}).collect::<Vec<_>>().join("\t")).collect::<Vec<_>>().join("\n")
 }
 impl ClipboardFragment {
+    /// A fragment that carries no rich data; its text is inserted literally.
+    pub(crate) fn plain() -> Self { Self(Arc::from("")) }
+    pub(crate) fn is_plain(&self) -> bool { self.0.is_empty() }
     pub fn table_cells(&self)->Option<Vec<Vec<TableClipboardCell>>> {
         let export:Export=serde_json::from_str(self.json()).ok()?;
         if export.table_cells.is_empty(){return None;}

@@ -127,6 +127,16 @@ internal sealed partial class EditorPane
         context.row_end - context.row > 1 ? $"rows {context.row + 1}–{context.row_end}" : context.row == 0 ? "header row" : $"row {context.row + 1}";
     private static string TableColumnsName(ViemTableContext context) =>
         context.column_end - context.column > 1 ? $"columns {context.column + 1}–{context.column_end}" : $"column {context.column + 1}";
+    // What deleting the context's rows does, named plainly: deleting every
+    // row removes the table, and a group with the header clears the header.
+    internal static string TableDeleteRowsName(ViemTableContext context) =>
+        context.row == 0 && context.row_end >= context.rows ? "Delete table"
+        : context.row == 0 ? (context.row_end > 1
+            ? $"Clear header row, delete {(context.row_end - 1 > 1 ? $"rows 2–{context.row_end}" : "row 2")}" : "Clear header row")
+        : $"Delete {TableRowsName(context)}";
+    // Deleting every column removes the table.
+    internal static string TableDeleteColumnsName(ViemTableContext context) =>
+        context.column == 0 && context.column_end >= context.columns ? "Delete table" : $"Delete {TableColumnsName(context)}";
     private static string TableAlignmentName(ViemTableContext context) =>
         string.Concat(char.ToUpperInvariant(TableColumnsName(context)[0]).ToString(), TableColumnsName(context).AsSpan(1), " alignment");
 
@@ -145,18 +155,18 @@ internal sealed partial class EditorPane
         if (kind is TableHoverKind.Column or TableHoverKind.ColumnSelection) {
             actions.Add(($"Insert column left of {columns}", "+←", 4));
             actions.Add((TableAlignmentName(context), context.alignment == 2 ? "\uE8E3" : context.alignment == 3 ? "\uE8E2" : "\uE8E4", 7));
-            actions.Add(($"Delete {columns}", "−", 6));
+            actions.Add((TableDeleteColumnsName(context), "−", 6));
             actions.Add(($"Insert column right of {columns}", "+→", 5));
         } else if (kind == TableHoverKind.RowSelection) {
             if (!header) actions.Add(($"Insert row above {rows}", "+↑", 1));
-            actions.Add(($"Delete {rows}", "−", 3));
+            actions.Add((TableDeleteRowsName(context), "−", 3));
             actions.Add(($"Insert row below {rows}", "+↓", 2));
         } else if (header) {
             // The header row can only gain a body row below it.
-            actions.Add(("Insert row below row 1", "+↓", 2));
+            actions.Add(("Insert row below header row", "+↓", 2));
         } else {
             actions.Add(($"Insert row above {rows}", "+↑", 1));
-            actions.Add(($"Delete {rows}", "−", 3));
+            actions.Add((TableDeleteRowsName(context), "−", 3));
             actions.Add(($"Insert row below {rows}", "+↓", 2));
         }
         foreach (var action in actions) {
@@ -219,10 +229,10 @@ internal sealed partial class EditorPane
                 if (context.row > 0) Add($"Insert row above {rows}", 1);
                 Add($"Insert row below {rows}", 2);
                 // The header row alone has no delete; a selected group clears it.
-                if (rowGroup || context.row > 0) Add($"Delete {rows}", 3);
+                if (rowGroup || context.row > 0) Add(TableDeleteRowsName(context), 3);
             }
             if (rowGroup && !columnGroup) return;
-            Add($"Insert column left of {columns}", 4); Add($"Insert column right of {columns}", 5); Add($"Delete {columns}", 6);
+            Add($"Insert column left of {columns}", 4); Add($"Insert column right of {columns}", 5); Add(TableDeleteColumnsName(context), 6);
             var alignment = new MenuFlyoutSubItem { Text = TableAlignmentName(context) };
             var choices = TableAlignmentMenu(context); while (choices.Items.Count > 0) { var item = choices.Items[0]; choices.Items.RemoveAt(0); alignment.Items.Add(item); }
             menu.Items.Add(alignment);
@@ -318,12 +328,19 @@ internal sealed partial class EditorPane
         double Distance(ViemTableCell c) { var r = OffsetRect(c.rect, viewport); double x = Math.Max(Math.Max(r.Left - point.X, 0), point.X - r.Right), y = Math.Max(Math.Max(r.Top - point.Y, 0), point.Y - r.Bottom); return x * x + y * y; }
         var destination = cells.OrderBy(Distance).ThenByDescending(c => c.row).ThenByDescending(c => c.column).First();
         if (destination.cell_id != anchor.cell_id || anchor.text_start == anchor.text_end) tableCellDrag = true;
-        if (!tableCellDrag) {
-            var end = snapshot.Carets.LastOrDefault(c => c.text_offset == anchor.text_end);
-            var line = snapshot.Rows.FirstOrDefault(r => r.row_index == end.row_index);
-            var previous = snapshot.Carets.LastOrDefault(c => c.row_index == end.row_index && c.text_offset < anchor.text_end);
-            double x = end.x - viewport.left, y = line.y - viewport.top;
-            if (point.Y >= y && point.Y < y + line.line_advance && (previous.x > end.x ? point.X < x - 4 : point.X > x + 4) && OffsetRect(anchor.rect, viewport).Contains(point)) tableCellDrag = true;
+        // Past the end of the anchor cell's text, a drag selects the cell. The
+        // test needs that caret and its row in the snapshot; without them the
+        // drag stays a text selection, as on macOS.
+        var ends = snapshot.Carets.Where(c => c.text_offset == anchor.text_end).ToArray();
+        if (!tableCellDrag && ends.Length > 0) {
+            var end = ends[^1];
+            var lines = snapshot.Rows.Where(r => r.row_index == end.row_index).Take(1).ToArray();
+            if (lines.Length > 0) {
+                var line = lines[0];
+                var previous = snapshot.Carets.LastOrDefault(c => c.row_index == end.row_index && c.text_offset < anchor.text_end);
+                double x = end.x - viewport.left, y = line.y - viewport.top;
+                if (point.Y >= y && point.Y < y + line.line_advance && (previous.x > end.x ? point.X < x - 4 : point.X > x + 4) && OffsetRect(anchor.rect, viewport).Contains(point)) tableCellDrag = true;
+            }
         }
         if (!tableCellDrag) return false;
         var selection = new Interop.ViemTableSelection(); selection.active = 1;

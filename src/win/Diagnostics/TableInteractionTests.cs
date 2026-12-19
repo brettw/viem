@@ -113,7 +113,7 @@ internal static class TableInteractionTests
                 pane.HoverTableForTest(Hover(row, true));
                 Check(Names().SequenceEqual(expected) && (row == 0 || Names().Contains($"Delete row {row + 1}")),
                     $"both row gutters expose identical actions for row {row + 1}");
-                Check(row != 0 || Names().SequenceEqual(new[] { "Insert row below row 1" }),
+                Check(row != 0 || Names().SequenceEqual(new[] { "Insert row below header row" }),
                     "header row toolbar only inserts a row below");
             }
             pane.HoverTableForTest(Hover(1, true));
@@ -153,7 +153,7 @@ internal static class TableInteractionTests
             Check(view.TableContext().rows == rowCount + 1 && Math.Min(kept.anchor_row, kept.active_row) == 2 && Math.Max(kept.anchor_row, kept.active_row) == rowCount,
                 "inserting above selected rows keeps them selected");
             SelectCells(0, 0, 0, 1);
-            Check(Names().SequenceEqual(new[] { "Delete header row", "Insert row below header row" }),
+            Check(Names().SequenceEqual(new[] { "Clear header row", "Insert row below header row" }),
                 "a selected header row cannot gain a row above it");
 
             // The strip along the table's top selects complete columns.

@@ -92,6 +92,80 @@ impl Document {
         revision: Revision,
         intent: TableEditIntent,
     ) -> Result<(PreparedModelTransaction, usize), ModelTransactionError> {
+        let result = self.prepare_table_edit_once(document, revision, intent.clone());
+        // A table written without outer pipes can't always gain or lose a
+        // column in place: one remaining column needs a pipe to stay a table,
+        // and a new first cell would become a leading pipe. Spell the outer
+        // pipes first, then retry the action on that table.
+        let table = match &intent {
+            TableEditIntent::InsertColumn { table, .. } | TableEditIntent::DeleteColumns { table, .. } => *table,
+            _ => return result,
+        };
+        if !matches!(result, Err(ModelTransactionError::Document(DocumentError::VerificationFailed))) {
+            return result;
+        }
+        let Some(index) = self.projection().tables().iter().position(|value| value.id == table) else {
+            return result;
+        };
+        let pipes = self.table_outer_pipe_patches(self.projection().tables().get(index).expect("table"))?;
+        if pipes.is_empty() {
+            return result;
+        }
+        let mut scratch = self.scratch_document();
+        let mut composition = super::replacement::PatchComposition::new(self.source_byte_len());
+        let mut apply = |scratch: &mut Document, prepared: PreparedModelTransaction| -> Result<(), ModelTransactionError> {
+            for patch in prepared.summary.source_patches.iter().rev() {
+                composition.splice(patch.range(), patch.replacement());
+            }
+            scratch.commit_model_transaction(prepared)?;
+            Ok(())
+        };
+        let prepared = scratch.prepare_reprojected_source_patches(pipes)?;
+        apply(&mut scratch, prepared)?;
+        let piped = scratch.projection().tables().get(index).ok_or(DocumentError::VerificationFailed)?.id;
+        let retried = match intent {
+            TableEditIntent::InsertColumn { column, after, .. } => TableEditIntent::InsertColumn { table: piped, column, after },
+            TableEditIntent::DeleteColumns { columns, .. } => TableEditIntent::DeleteColumns { table: piped, columns },
+            _ => unreachable!(),
+        };
+        let (prepared, caret) = scratch.prepare_table_edit_once(scratch.id(), scratch.revision(), retried)?;
+        apply(&mut scratch, prepared)?;
+        let prepared = self.prepare_reprojected_source_patches(composition.source_patches())?;
+        let PreparedPublication::State(candidate) = &prepared.publication else {
+            return Err(DocumentError::VerificationFailed.into());
+        };
+        if candidate.projection.text() != scratch.text() {
+            return Err(DocumentError::VerificationFailed.into());
+        }
+        Ok((prepared, caret))
+    }
+
+    /// Insertions that give every row of a table its leading and trailing
+    /// pipe, leaving rows that already have them unchanged.
+    fn table_outer_pipe_patches(&self, table: &MarkdownTable) -> Result<Vec<SourcePatch>, ModelTransactionError> {
+        let mut patches = Vec::new();
+        for row in table.source_rows.iter() {
+            let (Some(first), Some(last)) = (row.source_cells.first(), row.source_cells.last()) else { continue };
+            if !self.table_source_text(row.source_body.start..first.start)?.contains('|') {
+                patches.push(SourcePatch::primary(row.source_body.start..row.source_body.start,
+                    self.encoding().encode_fragment("| ")?));
+            }
+            if !self.table_source_text(last.end..row.source_body.end)?.contains('|') {
+                let body = self.table_source_text(row.source_body.clone())?;
+                let end = row.source_body.start
+                    + self.encoding().encode_fragment(body.trim_end_matches([' ', '\t']))?.len();
+                patches.push(SourcePatch::primary(end..end, self.encoding().encode_fragment(" |")?));
+            }
+        }
+        Ok(patches)
+    }
+
+    fn prepare_table_edit_once(
+        &self,
+        document: DocumentId,
+        revision: Revision,
+        intent: TableEditIntent,
+    ) -> Result<(PreparedModelTransaction, usize), ModelTransactionError> {
         self.require_modifiable()?;
         if document != self.id() {
             return Err(ModelTransactionError::WrongDocument {
@@ -236,23 +310,9 @@ impl Document {
                             encode(&format!(" {spelling} |"))?,
                         ));
                     } else {
-                        let at = row
-                            .source_cells
-                            .last()
-                            .map_or(row.source_body.end, |cell| cell.end);
                         let missing = index.saturating_sub(row.source_cells.len());
-                        let outer = if self
-                            .table_source_text(at..row.source_body.end)?
-                            .contains('|')
-                        {
-                            ""
-                        } else {
-                            " |"
-                        };
-                        patches.push(SourcePatch::primary(
-                            at..at,
-                            encode(&format!("{} | {spelling} {outer}", " | ".repeat(missing)))?,
-                        ));
+                        let filler = if row.delimiter { "---" } else { "" };
+                        patches.push(self.table_appended_cells_patch(row, missing, &spelling, filler)?);
                     }
                 }
                 expected_columns += 1;
@@ -747,7 +807,9 @@ impl Document {
     /// Cell text following `preceding` on its row (see
     /// `autolink_literal_ranges`); later lines follow a `<br>`.
     fn table_literal_text_after(&self, preceding: Option<&str>, text: &str) -> String {
-        text.split('\n')
+        // CRLF and lone CR pasted from other apps break lines like LF.
+        text.split("\r\n")
+            .flat_map(|part| part.split(['\n', '\r']))
             .enumerate()
             .map(|(index, line)| {
                 let leading = line.len() - line.trim_start_matches([' ', '\t']).len();
@@ -760,14 +822,18 @@ impl Document {
                 };
                 let mut before = if index == 0 { preceding.map(str::to_owned) } else { Some("<br>".to_owned()) };
                 if let Some(before) = &mut before { before.push_str(&spaces(&line[..leading])); }
-                format!(
-                    "{}{}{}",
-                    spaces(&line[..leading]),
-                    super::super::projection::escape_markdown_prose_in_encoding(
-                        before.as_deref(), &line[leading..trailing], self.encoding())
-                        .replace('|', "\\|"),
-                    spaces(&line[trailing..])
-                )
+                let mut body = super::super::projection::escape_markdown_prose_in_encoding(
+                    before.as_deref(), &line[leading..trailing], self.encoding())
+                    .replace('|', "\\|");
+                // GFM removes the backslash before a pipe ahead of inline
+                // parsing, so an escaped backslash (`\\`) that meets the cell's
+                // closing pipe would escape that pipe and merge two cells.
+                // A character reference keeps a final backslash literal.
+                if line[leading..trailing].ends_with('\\') && body.ends_with("\\\\") {
+                    body.truncate(body.len() - 2);
+                    body.push_str("&#92;");
+                }
+                format!("{}{}{}", spaces(&line[..leading]), body, spaces(&line[trailing..]))
             })
             .collect::<Vec<_>>()
             .join("<br>")
@@ -849,24 +915,32 @@ impl Document {
                 self.encoding().encode_fragment(&value)?,
             )]);
         }
-        let at = source_row
-            .source_cells
-            .last()
-            .map_or(source_row.source_body.end, |cell| cell.end);
         let missing = column.saturating_sub(source_row.source_cells.len());
-        let outer = if self
-            .table_source_text(at..source_row.source_body.end)?
-            .contains('|')
-        {
-            ""
+        Ok(vec![self.table_appended_cells_patch(source_row, missing, value, "")?])
+    }
+
+    /// Append `missing` cells spelled `filler` (a delimiter row's cells need
+    /// their dashes) and then one cell spelled `value` to a
+    /// row. After a trailing pipe the new cells follow it in the row's own
+    /// `| value |` spelling; a row without one gains it, so that its last
+    /// cell can't be read as the outer pipe.
+    fn table_appended_cells_patch(
+        &self,
+        row: &crate::document::MarkdownTableSourceRow,
+        missing: usize,
+        value: &str,
+        filler: &str,
+    ) -> Result<SourcePatch, ModelTransactionError> {
+        let at = row.source_cells.last().map_or(row.source_body.end, |cell| cell.end);
+        let rest = self.table_source_text(at..row.source_body.end)?;
+        let skipped = format!(" {filler} |").repeat(missing);
+        let (at, text) = if let Some(pipe) = rest.rfind('|') {
+            let after = at + self.encoding().encode_fragment(&rest[..pipe + 1])?.len();
+            (after, format!("{skipped} {value} |"))
         } else {
-            " |"
+            (at, format!(" |{skipped} {value} |"))
         };
-        Ok(vec![SourcePatch::primary(
-            at..at,
-            self.encoding()
-                .encode_fragment(&format!("{} | {value} {outer}", " | ".repeat(missing)))?,
-        )])
+        Ok(SourcePatch::primary(at..at, self.encoding().encode_fragment(&text)?))
     }
     fn prepare_table_insertion(
         &self,
@@ -1232,7 +1306,10 @@ impl Document {
             Some(affinity) => self.is_code_at(edit.range.start, affinity)?,
             None => self.projection().markdown_replacement_begins_in_code(&edit.range),
         };
-        if !in_code && !edit.replacement.contains(['|', '\n']) {
+        // A final backslash needs the literal cell spelling below, which keeps
+        // it from escaping a following cell pipe.
+        let literal = edit.replacement.contains(['|', '\n', '\r']) || !in_code && edit.replacement.ends_with('\\');
+        if !in_code && !literal {
             if let Some(patches) = self.table_interior_whitespace_patches(edit, cell, affinity)? {
                 return Ok(Some(patches));
             }
@@ -1240,7 +1317,7 @@ impl Document {
                 return Ok(Some(patches));
             }
         }
-        if !edit.replacement.contains(['|', '\n']) {
+        if !literal {
             return Ok(None);
         }
         if in_code && edit.replacement.contains('\n') {
@@ -1380,17 +1457,16 @@ impl Document {
         column: usize,
         cells: Vec<Vec<crate::document::TableClipboardCell>>,
     ) -> Result<(PreparedModelTransaction, usize), ModelTransactionError> {
+        /// A paste may widen a table to this many columns, and may write at
+        /// most this many cells, so that one paste can't freeze the editor.
+        const MAX_COLUMNS: usize = 50;
+        const MAX_CELLS: usize = 10_000;
         let width = cells.first().map_or(0, Vec::len);
-        if width == 0
-            || cells.iter().any(|row| row.len() != width)
-            || cells
-                .len()
-                .checked_mul(width)
-                .is_none_or(|count| count > 1_000_000)
-        {
-            return Err(unsupported(
-                "The clipboard cell matrix is empty, ragged, or too large.",
-            ));
+        if width == 0 || cells.iter().any(|row| row.len() != width) {
+            return Err(unsupported("The clipboard cell matrix is empty or ragged."));
+        }
+        if cells.len().checked_mul(width).is_none_or(|count| count > MAX_CELLS) {
+            return Err(unsupported("Paste at most 10,000 table cells at once."));
         }
         let table = self
             .projection()
@@ -1400,6 +1476,10 @@ impl Document {
             .ok_or_else(|| unsupported("The table changed."))?;
         if row >= table.rows.len() || column >= table.columns.len() {
             return Err(unsupported("The destination cell changed."));
+        }
+        let columns = table.columns.len().max(column + width);
+        if columns > table.columns.len() && columns > MAX_COLUMNS {
+            return Err(unsupported("A paste can widen a table to at most 50 columns."));
         }
         let table_index = self
             .projection()
@@ -1418,52 +1498,89 @@ impl Document {
             scratch.commit_model_transaction(prepared)?;
             Ok(())
         };
-        let missing_columns = column.checked_add(width)
-            .ok_or_else(|| unsupported("The clipboard cell matrix is too large."))?
-            .saturating_sub(table.columns.len());
-        let missing_rows = row.checked_add(cells.len())
-            .ok_or_else(|| unsupported("The clipboard cell matrix is too large."))?
-            .saturating_sub(table.rows.len());
-        for _ in 0..missing_columns {
-            let table = scratch.projection().tables().get(table_index)
-                .ok_or(DocumentError::VerificationFailed)?;
-            let previous = table.columns.len();
-            let (prepared, _) = scratch.prepare_table_edit(
-                scratch.id(),
-                scratch.revision(),
-                TableEditIntent::InsertColumn {
-                    table: table.id,
-                    column: table.columns.len() - 1,
-                    after: true,
-                },
-            )?;
+        let missing_rows = (row + cells.len()).saturating_sub(table.rows.len());
+        // Grow the table in two verified steps, columns and then rows, rather
+        // than one structural edit per added column or row.
+        if columns > table.columns.len() {
+            // New columns take the last column's alignment, as inserting a
+            // column beside it does.
+            let aligned = delimiter(table.columns.last().copied().unwrap_or_default());
+            let mut patches = Vec::new();
+            for source in table.source_rows.iter() {
+                let present = source.source_cells.len().min(table.columns.len());
+                let added = columns - present;
+                let spelling = if source.delimiter { aligned.as_str() } else { "" };
+                if added > 0 {
+                    patches.push(scratch.table_appended_cells_patch(source, added - 1, spelling, spelling)?);
+                }
+            }
+            let prepared = scratch.prepare_reprojected_source_patches(patches)?;
             apply(&mut scratch, prepared)?;
-            if scratch.projection().tables().get(table_index)
-                .is_none_or(|table| table.columns.len() != previous + 1) {
+            if scratch.projection().tables().get(table_index).is_none_or(|table| table.columns.len() != columns) {
                 return Err(DocumentError::VerificationFailed.into());
             }
         }
-        for _ in 0..missing_rows {
-            let table = scratch.projection().tables().get(table_index)
-                .ok_or(DocumentError::VerificationFailed)?;
-            let previous = table.rows.len();
-            let (prepared, _) = scratch.prepare_table_edit(
-                scratch.id(),
-                scratch.revision(),
-                TableEditIntent::InsertRow {
-                    table: table.id,
-                    row: table.rows.len() - 1,
-                    after: true,
-                },
-            )?;
+        if missing_rows > 0 {
+            let table = scratch.projection().tables().get(table_index).ok_or(DocumentError::VerificationFailed)?;
+            let last = table.source_rows.last().ok_or(DocumentError::VerificationFailed)?;
+            let prefix = scratch.table_source_text(last.source_range.start..last.source_body.start)?;
+            let newline = scratch.file_format().spelling();
+            let previous = scratch.table_source_text(last.source_range.clone())?;
+            let mut body = String::new();
+            for index in 0..missing_rows {
+                if index > 0 || !previous.ends_with(['\n', '\r']) {
+                    body.push_str(newline);
+                }
+                body.push_str(&format!("{prefix}|{}", "  |".repeat(columns)));
+            }
+            if previous.ends_with(['\n', '\r']) {
+                body.push_str(newline);
+            }
+            let at = last.source_range.end;
+            let prepared = scratch.prepare_reprojected_source_patches(vec![
+                SourcePatch::primary(at..at, scratch.encoding().encode_fragment(&body)?),
+            ])?;
+            let expected = table.rows.len() + missing_rows;
             apply(&mut scratch, prepared)?;
-            if scratch.projection().tables().get(table_index)
-                .is_none_or(|table| table.rows.len() != previous + 1) {
+            if scratch.projection().tables().get(table_index).is_none_or(|table| table.rows.len() != expected) {
                 return Err(DocumentError::VerificationFailed.into());
             }
+        }
+        // Plain cells (spreadsheet text) are written together in one verified
+        // edit. Rich cells keep their formatting through one fragment insertion
+        // each, after their destination's old scopes are retired.
+        let mut plain = Vec::new();
+        {
+            let table = scratch.projection().tables().get(table_index).ok_or(DocumentError::VerificationFailed)?;
+            for (row_offset, values) in cells.iter().enumerate() {
+                for (column_offset, value) in values.iter().enumerate() {
+                    if !value.fragment.is_plain() { continue; }
+                    let (target_row, target_column) = (row + row_offset, column + column_offset);
+                    let target = &table.rows[target_row].cells[target_column];
+                    if target.range.is_empty() && value.text.is_empty() { continue; }
+                    let literal = scratch.table_literal_text(&value.text);
+                    // A blank cell takes the value between single spaces,
+                    // like the cells the table actions write.
+                    let source = &table.source_rows[if target_row == 0 { 0 } else { target_row + 1 }];
+                    if let Some(raw) = source.source_cells.get(target_column).filter(|_| target.range.is_empty() && !target.missing) {
+                        if scratch.table_source_text(raw.clone())?.chars().all(|ch| matches!(ch, ' ' | '\t')) {
+                            plain.push(SourcePatch::primary(raw.clone(),
+                                scratch.encoding().encode_fragment(&format!(" {literal} "))?));
+                            continue;
+                        }
+                    }
+                    plain.extend(scratch.table_cell_replacement(table, target_row, target_column, &literal)?);
+                }
+            }
+        }
+        if !plain.is_empty() {
+            plain.sort_by_key(|patch| patch.range.start);
+            let prepared = scratch.prepare_reprojected_source_patches(plain)?;
+            apply(&mut scratch, prepared)?;
         }
         for (row_offset, values) in cells.iter().enumerate() {
             for (column_offset, value) in values.iter().enumerate() {
+                if value.fragment.is_plain() { continue; }
                 let target = &scratch.projection().tables()[table_index].rows[row + row_offset]
                     .cells[column + column_offset];
                 let mut range = target.range.clone();
@@ -1481,11 +1598,7 @@ impl Document {
                 if value.text.is_empty() {
                     continue;
                 }
-                let prepared = match scratch.prepare_clipboard_fragment(
-                    range.clone(),
-                    &value.fragment,
-                    &value.text,
-                )? {
+                let prepared = match scratch.prepare_clipboard_fragment(range.clone(), &value.fragment, &value.text)? {
                     Some(prepared) => prepared,
                     None => scratch.prepare_text_edits(vec![TextEdit::new(range, &value.text)])?,
                 };
@@ -1496,9 +1609,11 @@ impl Document {
         let PreparedPublication::State(candidate) = &prepared.publication else {
             return Ok((prepared, table.rows[row].cells[column].range.start));
         };
-        let caret = candidate.projection.tables()[table_index].rows[row].cells[column]
-            .range
-            .start;
+        let grown = &candidate.projection.tables()[table_index];
+        if grown.columns.len() != columns || grown.rows.len() != table.rows.len() + missing_rows {
+            return Err(DocumentError::VerificationFailed.into());
+        }
+        let caret = grown.rows[row].cells[column].range.start;
         Ok((prepared, caret))
     }
 }

@@ -421,13 +421,18 @@ impl<P: TextMeasurementProvider> Core<P> {
                 | TableEditIntent::SetCellsStrikethrough { .. }
                 | TableEditIntent::AssignCellsNamedStyle { .. }
         );
-        let enter_insert = selection.is_none() && matches!(
-            intent,
-            TableEditIntent::Insert { .. }
-                | TableEditIntent::InsertRow { .. }
-                | TableEditIntent::InsertColumn { .. }
-                | TableEditIntent::ReplaceCells { .. }
+        // Inserting a table or typing over cells continues in Insert. A new
+        // row or column keeps the editing mode: Insert continues in its first
+        // cell, while Normal stays Normal, as for other structural commands.
+        let inserting = matches!(
+            self.views.get(&view).map(|view| view.commands.mode()),
+            Some(Mode::Insert | Mode::Replace)
         );
+        let enter_insert = selection.is_none() && match intent {
+            TableEditIntent::Insert { .. } | TableEditIntent::ReplaceCells { .. } => true,
+            TableEditIntent::InsertRow { .. } | TableEditIntent::InsertColumn { .. } => inserting,
+            _ => false,
+        };
         let (preflight, caret) = self
             .document
             .prepare_table_edit(document, revision, intent)
