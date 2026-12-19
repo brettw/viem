@@ -376,6 +376,575 @@ Tables also retain the inset of their enclosing list or quotation:
 > | --- | ---: |
 > | Inside the quotation | 7 |
 
+## Table compatibility tests
+
+These cases probe how GitHub renders tables, as groundwork for complete table
+support. They are not all supported by Viem yet. Each case says what GFM and
+GitHub's stylesheet predict; anything GitHub does differently is a finding.
+Compare at several browser widths: GitHub sizes a table to its content up to
+the page width and then is expected to wrap cell text, scrolling the table
+horizontally only when its content cannot get narrow enough.
+
+### Width and wrapping
+
+A short table keeps its content width instead of filling the page:
+
+| A | B |
+| --- | --- |
+| 1 | 2 |
+
+Long prose in one column should wrap once the table reaches the page width,
+while the short column keeps its natural width:
+
+| Term | Description |
+| --- | --- |
+| Wrapping | This description is deliberately long so that the table must decide how to share the available width. When a table's natural width exceeds its container, the browser's automatic table layout gives each column at least its narrowest unbreakable width and divides the remaining space in proportion to each column's natural width. Short columns should therefore stay on one line while this paragraph wraps onto several lines. |
+| Short | Fits on one line. |
+
+Two long prose columns share the width roughly in proportion to their natural
+lengths:
+
+| Shorter prose | Longer prose |
+| --- | --- |
+| This column has a moderately long sentence that would need some wrapping on a narrow window but not much more. | This column has much more text. It keeps going well past the length of the first column so that, if widths are distributed in proportion to natural content width, it will receive noticeably more of the table than its neighbour. It continues with a few more clauses, just to make the difference obvious, and then it ends. |
+
+Dash counts in the delimiter row never set column widths:
+
+| Narrow source | Very wide delimiter |
+|-|--------------------------------------------------------------------------|
+| x | y |
+
+A long header over short body cells should wrap the header rather than the
+data:
+
+| A very long column header that describes the values below in far more words than it needs to | Count |
+| --- | ---: |
+| a | 1 |
+| b | 2 |
+
+Unbreakable content cannot wrap. GitHub's `word-wrap: break-word` does not
+reduce a cell's minimum width, so these rows should make the table scroll
+horizontally instead of breaking the text:
+
+| Kind | Value |
+| --- | --- |
+| Long URL | https://example.com/a/very/long/path/that/keeps/going/without/any/spaces/so/it/cannot/wrap/anywhere/in/the/cell/index.html?query=value&other=another-long-value |
+| Long word | Pneumonoultramicroscopicsilicovolcanoconiosis-Pneumonoultramicroscopicsilicovolcanoconiosis-Pneumonoultramicroscopicsilicovolcanoconiosis |
+| Unspaced code | `a_really_long_identifier_without_any_break_opportunity_at_all_which_should_force_horizontal_scrolling` |
+| Spaced code | `code spans use white-space: break-spaces, so a long code span containing ordinary spaces like this one can still wrap between its words` |
+| Angle autolink | <https://example.com/an/explicit/autolink/that/is/also/very/long/and/has/no/spaces/whatsoever/in/it> |
+
+Many short columns: do headers wrap before the table scrolls?
+
+| Column one | Column two | Column three | Column four | Column five | Column six | Column seven | Column eight | Column nine | Column ten | Column eleven | Column twelve | Column thirteen | Column fourteen |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| alpha | beta | gamma | delta | epsilon | zeta | eta | theta | iota | kappa | lambda | mu | nu | xi |
+| 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 |
+
+Scripts and wide characters: CJK breaks between characters, Thai has no spaces,
+right-to-left text keeps the table's left-to-right column order, and emoji and
+combining marks stay whole:
+
+| Script | Sample |
+| --- | --- |
+| Chinese | 这是一个很长的中文句子，没有空格，但是浏览器可以在任意两个汉字之间换行，所以这个单元格应该能够正常折行而不会导致表格横向滚动。这是一个很长的中文句子，没有空格。 |
+| Japanese | これは日本語の長い文章です。単語の間に空白はありませんが、ブラウザは文字の間で改行できるため、このセルは折り返されるはずです。 |
+| Thai | ภาษาไทยไม่มีการเว้นวรรคระหว่างคำดังนั้นเบราว์เซอร์ต้องใช้พจนานุกรมเพื่อหาตำแหน่งที่สามารถตัดบรรทัดได้ในประโยคยาวๆแบบนี้ |
+| Arabic | هذه جملة عربية طويلة لاختبار اتجاه النص من اليمين إلى اليسار داخل خلية جدول مع English words mixed in. |
+| Hebrew | זהו משפט בעברית עם 123 מספרים ו־English באמצע. |
+| Emoji | 👩‍👩‍👧‍👦 family, 🇺🇸 flag, 👍🏽 skin tone, ❤️ heart |
+| Combining | e&#x301; versus é, Z̤͔ͧ̑̓ä͖̭̈̇lͮ̒ͫǧ̗͚̚o̙̔ͮ̇͐̇ |
+| Tabular figures | 1,111.11 |
+| Tabular figures | 9,999.99 |
+
+Explicit line breaks, including repeated, leading and trailing ones:
+
+| Case | Cell |
+| --- | --- |
+| One break | First<br>Second |
+| Self-closing | First<br/>Second<br />Third |
+| Two breaks | Paragraph-like<br><br>gap |
+| Leading | <br>After a leading break |
+| Trailing | Before a trailing break<br> |
+| Backslash | A trailing backslash\ |
+| Two spaces | Two trailing spaces   |
+
+Images in cells: GitHub caps images at the cell width with `max-width: 100%`.
+
+| Image | Notes |
+| --- | --- |
+| ![Word style](Word%20style.png) | Natural size, capped by the cell |
+| <img src="Word%20style.png" width="120" alt="Word style"> | HTML width 120 |
+| <img src="Word%20style.png" width="120" alt="Word style"> <img src="Word%20style.png" width="120" alt="Word style"> | Two images side by side |
+| text before ![Word style](Word%20style.png) text after | Inline with text |
+
+### Alignment
+
+Every alignment, with wrapped text to show how continuation lines align:
+
+| Default | Left | Center | Right |
+| --- | :--- | :---: | ---: |
+| The default column has no colon in its delimiter, so GitHub writes no align attribute. | The left column has a leading colon and an explicit left align attribute. | The center column has colons on both sides and should center every wrapped line. | The right column has a trailing colon and should right-align every wrapped line. |
+| short | short | short | short |
+| 1 | 22 | 333 | 4444 |
+
+Minimal and padded delimiters: `|:-|:-:|-:|`, spaces around colons, and a
+delimiter row without outer pipes.
+
+|L|C|R|
+|:-|:-:|-:|
+|a|b|c|
+
+|  L  |  C  |  R  |
+|  :---   |  :---:   |   ---:  |
+| a | b | c |
+
+L | C | R
+:- | :-: | -:
+a | b | c
+
+Alignment still applies to cells padded in short rows and to header cells:
+
+| Left | Center | Right |
+| :--- | :---: | ---: |
+| only one cell |
+| a | b |
+
+### Structure and parsing
+
+Without leading or trailing pipes, or with only one of them:
+
+Left | Right
+--- | ---
+a | b
+
+| Leading only | pipes
+| --- | ---
+| a | b
+
+Trailing only | pipes |
+--- | --- |
+a | b |
+
+A single column needs a pipe to be a table:
+
+| Only |
+| --- |
+| one column |
+
+Rows with too few cells are padded; extra cells are dropped:
+
+| One | Two | Three |
+| --- | --- | --- |
+| 1 |
+| 1 | 2 | 3 | 4 | 5 |
+| | | |
+
+A following line without pipes is still a row (GFM example 202):
+
+| Name | Value |
+| --- | --- |
+| a | 1 |
+this line is a row
+and so is this one.
+
+This paragraph follows a blank line and ends the table.
+
+A delimiter row with the wrong number of cells is not a table:
+
+| One | Two |
+| --- |
+| a | b |
+
+A table directly after a paragraph line, without a blank line:
+| Interrupts | Paragraph |
+| --- | --- |
+| a | b |
+
+A table directly followed by other blocks with no blank line ends at each of
+them:
+
+| Followed by | Quote |
+| --- | --- |
+| a | b |
+> This quote follows the table.
+
+| Followed by | Heading |
+| --- | --- |
+| a | b |
+#### Heading after table
+
+| Followed by | List |
+| --- | --- |
+| a | b |
+- List item after table
+
+| Followed by | Rule |
+| --- | --- |
+| a | b |
+***
+
+| Followed by | Fence |
+| --- | --- |
+| a | b |
+```
+fenced code after table
+```
+
+| Followed by | HTML |
+| --- | --- |
+| a | b |
+<div>An HTML block after the table.</div>
+
+Two tables with no blank line between them:
+
+| First | Table |
+| --- | --- |
+| a | b |
+| Second | Table |
+| --- | --- |
+| c | d |
+
+Indentation: up to three spaces is still a table; four spaces is code.
+
+   | Three | spaces |
+   | --- | --- |
+   | a | b |
+
+    | Four | spaces |
+    | --- | --- |
+    | a | b |
+
+Empty header cells and an entirely empty header row:
+
+| | Empty first header |
+| --- | --- |
+| a | b |
+
+| | |
+| --- | --- |
+| no | headers |
+
+Whitespace: cells are trimmed; nonbreaking spaces and tabs are content.
+
+|	Tab	|	Separated	|
+|	---	|	---	|
+|	a	|	b	|
+| &nbsp;&nbsp;&nbsp;indented with nbsp | trailing nbsp&nbsp;&nbsp;&nbsp; |
+
+### Escaping and inline content
+
+Pipes split cells before inline parsing, so they need escaping even inside
+code, links and HTML:
+
+| Case | Source result |
+| --- | --- |
+| Escaped text | a \| b |
+| Escaped in code | `a \| b` |
+| Unescaped in code | `a | b` |
+| Double backslash | a \\| b |
+| Triple backslash | a \\\| b |
+| Entity | a &#124; b and a &vert; b |
+| In emphasis | **a \| b** |
+| In link text | [a \| b](https://example.com) |
+| In destination | [link](https://example.com/?a=1\|2) |
+| In HTML attribute | <span title="a \| b">hover me</span> |
+| In math | $a \| b$ |
+| Other escapes | \*not emphasis\*, \<not html\>, \`not code\` |
+
+Inline formatting and GitHub extensions inside cells:
+
+| Feature | Example |
+| --- | --- |
+| Emphasis | *italic*, **bold**, ***both***, ~~strike~~, ~single tilde~ |
+| Code | `code`, ``code with ` backtick`` |
+| Links | [inline](https://example.com), [reference][reference-guide], https://example.com, www.example.com, <https://example.com> |
+| Section link | [Tables](#tables) |
+| Inline HTML | <kbd>Ctrl</kbd>+<kbd>C</kbd>, H<sub>2</sub>O, x<sup>2</sup>, <ins>inserted</ins>, <mark>marked</mark>, <abbr title="Graphical">GUI</abbr> |
+| Details | <details><summary>Expand</summary>Hidden cell content</details> |
+| Emoji shortcode | :tada: :+1: |
+| Math | $e^{i\pi} + 1 = 0$ |
+| Footnote | A note reference[^table-note] |
+| Mention and issue | @example and #1 |
+| Task marker | [ ] not a checkbox, [x] neither |
+| Comment | before <!-- hidden comment --> after |
+
+[^table-note]: A footnote referenced from a table cell.
+
+Block syntax is literal inside a cell:
+
+| Looks like | Cell |
+| --- | --- |
+| Heading | # Not a heading |
+| List | - not a list item |
+| Ordered | 1. not a list |
+| Quote | > not a quote |
+| Rule | --- |
+| Fence | ```not a fence``` |
+
+### Tables in containers
+
+1. A table in an ordered list item:
+
+   | Inside | Ordered list |
+   | --- | --- |
+   | a | b |
+
+   - A table in a nested list item:
+
+     | Nested | List |
+     | :-: | --: |
+     | c | d |
+
+> A table in a quote after a paragraph:
+>
+> | Quoted | Table |
+> | --- | --- |
+> | a | b |
+>
+> > | Doubly | Quoted |
+> > | --- | --- |
+> > | c | d |
+
+Lazy continuation: these table lines after the first omit the quote marker.
+
+> | Lazy | Quote |
+| --- | --- |
+| a | b |
+
+> [!TIP]
+> A table in an alert:
+>
+> | Alert | Table |
+> | --- | --- |
+> | a | b |
+
+<details>
+<summary>A table in a details element</summary>
+
+| Hidden | Table |
+| --- | --- |
+| a | b |
+
+</details>
+
+### HTML tables
+
+GitHub keeps `table`, `caption`, `thead`, `tbody`, `tfoot`, `tr`, `th` and `td`,
+and the attributes `align`, `valign`, `width`, `height`, `nowrap`, `colspan`,
+`rowspan`, `scope`, `headers`, `border`, `frame`, `rules`, `span`, `dir`,
+`lang` and `title`. It removes `style`, `class`, `bgcolor`, `cellpadding`,
+`cellspacing`, `col` and `colgroup`.
+
+A complete table with caption, head, body and foot. Do header cells center?
+
+<table>
+<caption>Quarterly results</caption>
+<thead>
+<tr><th>Quarter</th><th>Revenue</th><th>Notes</th></tr>
+</thead>
+<tbody>
+<tr><td>Q1</td><td align="right">1,000</td><td>Steady start</td></tr>
+<tr><td>Q2</td><td align="right">12,500</td><td>Launch</td></tr>
+<tr><td>Q3</td><td align="right">9,750</td><td>Seasonal dip</td></tr>
+</tbody>
+<tfoot>
+<tr><th>Total</th><td align="right">23,250</td><td></td></tr>
+</tfoot>
+</table>
+
+Column and row spans:
+
+<table>
+<tr><th rowspan="2">Region</th><th colspan="2">2025</th><th colspan="2">2026</th></tr>
+<tr><th>H1</th><th>H2</th><th>H1</th><th>H2</th></tr>
+<tr><td rowspan="2">North</td><td>1</td><td>2</td><td>3</td><td>4</td></tr>
+<tr><td colspan="2">Merged 5 and 6</td><td>7</td><td>8</td></tr>
+<tr><td>South</td><td colspan="4" align="center">One cell across all four periods</td></tr>
+</table>
+
+Awkward spans: overlap, spans past the edge, `rowspan="0"` (to the end of its
+section) and `colspan="0"` (treated as 1):
+
+<table>
+<tr><td rowspan="3">A rowspan 3</td><td>B</td><td>C</td></tr>
+<tr><td colspan="3">D colspan 3 runs past the grid</td></tr>
+<tr><td>E</td><td rowspan="5">F rowspan 5 past the end</td></tr>
+<tr><td rowspan="0">G rowspan 0</td><td colspan="0">H colspan 0</td><td>I</td></tr>
+<tr><td>J</td><td>K</td></tr>
+</table>
+
+<table>
+<tr><td>1</td><td rowspan="2">2 spans down</td><td>3</td></tr>
+<tr><td colspan="3">4 spans right into 2's cell</td></tr>
+</table>
+
+Rows with different numbers of cells:
+
+<table>
+<tr><th>One</th><th>Two</th><th>Three</th></tr>
+<tr><td>a</td></tr>
+<tr><td>a</td><td>b</td><td>c</td><td>d extra column</td></tr>
+</table>
+
+Row headers in the body, `scope`, and `headers`:
+
+<table>
+<thead><tr><td></td><th scope="col">Mon</th><th scope="col">Tue</th></tr></thead>
+<tbody>
+<tr><th scope="row">Morning</th><td headers="m">Run</td><td>Rest</td></tr>
+<tr><th scope="row">Evening</th><td>Read</td><td>Write</td></tr>
+</tbody>
+</table>
+
+Presentational attributes: `align` and `valign` on rows and cells, `width` in
+pixels and percent, `height` and `nowrap`:
+
+<table>
+<tr valign="top"><td width="80">width 80, valign top from the row</td><td width="50%" height="80">width 50%, height 80</td><td valign="bottom">valign bottom</td><td valign="middle">valign middle</td></tr>
+<tr align="right"><td>row align right</td><td align="left">cell align left overrides</td><td align="center">center</td><td align="justify">justify alignment on a cell with enough text to wrap onto more than one line in a narrow column</td></tr>
+<tr><td nowrap>nowrap keeps this long cell on a single line even when the table is wider than the page</td><td colspan="3">Ordinary cell text that may wrap normally.</td></tr>
+</table>
+
+Table-level attributes that GitHub's stylesheet may override: `width="100%"`,
+`align`, `border`, `frame`, `rules`, `dir`, and removed `style`, `bgcolor`,
+`cellpadding` and `class`:
+
+<table width="100%">
+<tr><td>width="100%": does the table fill the page?</td><td>b</td></tr>
+</table>
+
+<table align="center">
+<tr><td>align="center" on the table</td><td>b</td></tr>
+</table>
+
+<table align="right">
+<tr><td>align="right" on the table</td><td>b</td></tr>
+</table>
+
+<table border="0" frame="void" rules="none" cellpadding="20" cellspacing="10">
+<tr><td>border 0, frame void, rules none, cellpadding 20</td><td>b</td></tr>
+</table>
+
+<table dir="rtl">
+<tr><th>أولاً</th><th>ثانياً</th></tr>
+<tr><td>dir="rtl" reverses the column order</td><td>b</td></tr>
+</table>
+
+<table style="width: 100%; border: 3px solid red" class="wide" bgcolor="yellow">
+<tr><td style="color: red" bgcolor="yellow">style, class and bgcolor are removed</td><td>b</td></tr>
+</table>
+
+Column groups are removed, so their widths and spans have no effect:
+
+<table>
+<colgroup><col width="300"><col span="2" width="40"></colgroup>
+<tr><td>col width 300</td><td>col 40</td><td>col 40</td></tr>
+</table>
+
+Markdown on the same line as HTML stays literal; Markdown separated by blank
+lines inside a cell is parsed, including block content and a nested pipe table:
+
+<table>
+<tr>
+<td>**literal asterisks** and `literal backticks` on an HTML line</td>
+<td>
+
+**Bold** and `code` after a blank line
+
+- A list
+- inside a cell
+
+```rust
+fn in_a_cell() {}
+```
+
+| Nested | Pipe table |
+| --- | --- |
+| a | b |
+
+</td>
+</tr>
+</table>
+
+A nested HTML table, and block HTML inside cells:
+
+<table>
+<tr><td>Outer cell</td><td>
+<table><tr><td>Inner</td><td>table</td></tr><tr><td colspan="2">inner span</td></tr></table>
+</td></tr>
+<tr><td><p>A paragraph</p><p>Another paragraph</p></td><td><ul><li>HTML list</li><li>in a cell</li></ul></td></tr>
+<tr><td><pre>pre text keeps    spaces
+and line breaks</pre></td><td><blockquote>An HTML quote in a cell</blockquote></td></tr>
+<tr><td><details><summary>Details</summary>Hidden content</details></td><td><h3>Heading in a cell</h3></td></tr>
+</table>
+
+Wrapping in HTML tables should match pipe tables:
+
+<table>
+<tr><th>Term</th><th>Description</th></tr>
+<tr><td>Wrapping</td><td>This HTML cell is deliberately long so that the table must decide how to share the available width with the narrow column. When the table's natural width exceeds its container, the browser's automatic table layout should wrap this text over several lines while the short column stays on one line, exactly as it does in the equivalent pipe table above.</td></tr>
+<tr><td>Unbreakable</td><td><code>an_html_code_element_without_any_break_opportunity_at_all_which_should_force_horizontal_scrolling</code></td></tr>
+</table>
+
+HTML parsing repairs: implied `tbody`, omitted end tags, uppercase tags and
+unquoted attributes, and stray text moved before the table:
+
+<TABLE>
+<TR><TH>Omitted<TH>end tags
+<TR><TD ALIGN=right>1<TD>unquoted attribute
+<TR><TD>2<TD>last row
+</TABLE>
+
+<table>
+stray text inside the table element
+<tr><td>a</td><td>b</td></tr>
+</table>
+
+A blank line inside an HTML table splits the HTML block; the rows that follow
+still form part of the same table:
+
+<table>
+<tr><td>Before the blank line</td></tr>
+
+<tr><td>After the blank line</td></tr>
+</table>
+
+After a blank line, an indented row becomes a code block, which breaks the
+table:
+
+<table>
+  <tr><td>Indented two spaces</td></tr>
+
+    <tr><td>Indented four spaces after a blank line</td></tr>
+</table>
+
+An HTML table in a list item and in a quote:
+
+- List item
+
+  <table><tr><td>HTML table</td><td>in a list</td></tr></table>
+
+> <table><tr><td>HTML table</td><td>in a quote</td></tr></table>
+
+Empty and degenerate tables:
+
+<table></table>
+
+<table><caption>Caption only</caption></table>
+
+<table><tr></tr><tr><td></td></tr></table>
+
+Body striping counts rows in each section. In a table without `thead`, the
+header row is row one and the stripes shift:
+
+<table>
+<tr><th>Header</th><th>Row 1</th></tr>
+<tr><td>Row 2</td><td>striped?</td></tr>
+<tr><td>Row 3</td><td></td></tr>
+<tr><td>Row 4</td><td>striped?</td></tr>
+</table>
+
 ## Unsupported GitHub features
 
 The following examples intentionally demonstrate features that Viem does not implement. Remote-image placeholders and visible reference definitions above are deliberate presentation choices; local Markdown images preview without network access.

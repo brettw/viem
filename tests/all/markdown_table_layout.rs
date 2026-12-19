@@ -129,7 +129,7 @@ fn audit_markdown_demo_table_navigation_keeps_current_caret_geometry() {
                     for cell in &row.cells {
                         offsets.push(cell.range.start);
                         offsets.push(cell.range.end);
-                        offsets.extend(text[cell.range.clone()].char_indices()
+                        offsets.extend(unicode_segmentation::UnicodeSegmentation::grapheme_indices(&text[cell.range.clone()], true)
                             .step_by(7).map(|(offset, _)| cell.range.start + offset));
                     }
                 }
