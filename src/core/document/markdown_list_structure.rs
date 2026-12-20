@@ -555,8 +555,7 @@ fn retained_descendant_prefix(
         .collect::<Vec<_>>();
     if ancestors.is_empty() { return Ok(None); }
     let prefix = |block: &super::super::Block| -> Result<Option<(super::super::encoding::DecodedText, usize, usize)>, DocumentError> {
-        let body = document.projection().source_insertion_point(block.range.start, true)
-            .ok_or(DocumentError::AmbiguousProjection)?;
+        let body = document.markdown_body_start(block)?;
         let row = document.state().source_hard_lines.line_at_offset(body)
             .and_then(|index| document.state().source_hard_lines.get(index))
             .ok_or(DocumentError::AmbiguousProjection)?;
@@ -761,8 +760,7 @@ pub(super) fn preserve_empty_item_boundaries(
                 matches!(next.kind, BlockKind::ListItem { item_start: false, .. })) {
                 continue;
             }
-            let at = projection.source_insertion_point(block.range.start, true)
-                .ok_or(DocumentError::AmbiguousProjection)?;
+            let at = document.markdown_body_start(&block)?;
             let Some(row) = document.state().source_hard_lines.line_at_offset(at)
                 .and_then(|index| document.state().source_hard_lines.get(index + 1)) else { continue; };
             let bytes = document.state().source.bytes_in(row.clone())
@@ -956,15 +954,8 @@ fn paragraph_insertion_patches(
             level: owner_level, item_start: true, ..
         } if owner_level == level) && owner.list_item_owner() == Some(item_owner)
     }).ok_or(DocumentError::AmbiguousProjection)?;
-    let body_at = document.markdown_body_start(&owner)?;
-    let line = document
-        .state()
-        .source_hard_lines
-        .line_at_offset(body_at)
-        .and_then(|index| document.state().source_hard_lines.get(index))
-        .ok_or(DocumentError::AmbiguousProjection)?;
-    let bytes = document.source_bytes_in(line.start..body_at)?;
-    let markers = document.encoding().decode_region(&bytes, line.start)?.text;
+    let row = document.markdown_body_prefix(&owner)?;
+    let markers = row.text.as_str();
     // Opening a sibling would leave a quote entered partway through
     // this item. Continue that quoted paragraph at its own depth.
     let continuation = if block.quote_depth > owner.quote_depth {
@@ -972,16 +963,17 @@ fn paragraph_insertion_patches(
             .map_err(|_| DocumentError::AmbiguousProjection)?;
         Some(super::markdown_split::paragraph_separator(&block, at, &prefix))
     } else { None };
-    let sibling = |number| super::markdown_list_edit::sibling_prefix(
-        &markers, !owner.range.is_empty(), ordered, number,
-    );
+    let parsed = crate::document::markdown_blocks::ListPrefix::parse(markers, !owner.range.is_empty())
+        .ok_or(DocumentError::AmbiguousProjection)?;
     let insert_before_label = at == owner.range.start
         && breaks
             .last()
             .is_some_and(|last| *last + 1 == text.len());
     let mut syntax = String::new();
     if insert_before_label {
-        syntax.push_str(&sibling(ordinal)?);
+        // The first marker follows the authored ancestors on this line.
+        // Resume their continuation prefix before the retained marker.
+        syntax.push_str(&parsed.sibling(ordered, ordinal)[parsed.parent().len()..]);
     }
     let mut start = 0;
     let mut number = ordinal;
@@ -1001,9 +993,11 @@ fn paragraph_insertion_patches(
             syntax.push_str(&spell_logical_breaks(continued, document.file_format()));
         } else {
             syntax.push_str(document.file_format().spelling());
-            if !(insert_before_label && boundary + 1 == text.len()) {
+            if insert_before_label && boundary + 1 == text.len() {
+                syntax.push_str(parsed.parent());
+            } else {
                 number = number.saturating_add(1);
-                syntax.push_str(&sibling(number)?);
+                syntax.push_str(&parsed.sibling(ordered, number));
             }
         }
         start = boundary + 1;
@@ -1015,15 +1009,9 @@ fn paragraph_insertion_patches(
         syntax.push_str("<span></span>");
     }
     let source_at = if insert_before_label {
-        line.start
+        row.source_boundary(parsed.marker.start).ok_or(DocumentError::AmbiguousProjection)?
     } else {
-        document
-            .projection()
-            .source_insertion_point(
-                at,
-                at == block.range.start || affinity != Some(BoundaryAffinity::Upstream),
-            )
-            .ok_or(DocumentError::AmbiguousProjection)?
+        document.insertion_site(&block, at, affinity.unwrap_or(BoundaryAffinity::Downstream), InsertionKind::Inline)?
     };
     if !insert_before_label && block.range.is_empty() && !markers.ends_with([' ', '\t']) {
         syntax.insert(0, ' ');
@@ -1049,8 +1037,7 @@ pub(super) fn retire_supporting_separator(
         let Some(block) = document.projection().blocks_for_region(&edit.range).into_iter()
             .find(|block| block.range == edit.range
                 && matches!(block.kind, BlockKind::ListItem { level: 1.., .. })) else { continue; };
-        let at = document.projection().source_insertion_point(block.range.start, true)
-            .ok_or(DocumentError::AmbiguousProjection)?;
+        let at = document.markdown_body_start(&block)?;
         let Some(row) = document.state().source_hard_lines.line_at_offset(at)
             .and_then(|index| document.state().source_hard_lines.get(index)) else { continue; };
         if row.start == separator.end && !patches.iter().any(|patch|

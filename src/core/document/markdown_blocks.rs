@@ -176,11 +176,69 @@ pub(super) fn marker_prefix_geometry(text: &str) -> Option<(usize, usize)> {
         .map(|marker| (marker.content_start, marker.content_indent))
 }
 
-/// This slice ends at the parser's body start. A confirmed chain of
-/// markers like '- - - ' is not a thematic break with the body removed.
-pub(super) fn parsed_marker_geometry(prefix: &str) -> Option<(usize, usize)> {
-    marker_with_break(prefix, 0, |_| false)
-        .map(|marker| (marker.content_start, marker.content_indent))
+/// The part of a list row before its parser-recorded body. Keep offsets
+/// both in the authored prefix and in the continuation spelling, where
+/// each list marker becomes indentation and quote markers remain literal.
+pub(super) struct ListPrefix<'a> {
+    pub marker: Range<usize>,
+    pub continuation: String,
+    parent_end: usize,
+    delimiter: char,
+    inner: &'a str,
+    pub end: usize,
+    pub needs_empty_body: bool,
+}
+
+impl<'a> ListPrefix<'a> {
+    pub fn parse(text: &'a str, nonempty_body: bool) -> Option<Self> {
+        let mut continuation = String::new();
+        let mut last = None;
+        let mut at = 0;
+        let breaks = RowBreaks::new(text, 0);
+        let mut needs_empty_body = false;
+        while at < text.len() {
+            let tail = &text[at..];
+            let quote = super::markdown_quotes::prefix(tail);
+            if quote > 0 {
+                continuation.push_str(&tail[..quote]);
+                at += quote;
+                continue;
+            }
+            // The parser has already established these markers. If moving
+            // the body would leave a thematic break, keep an empty leaf.
+            let Some(item) = marker_with_break(tail, at, |delimiter| {
+                needs_empty_body |= breaks.thematic(at, delimiter);
+                false
+            }) else { break; };
+            if nonempty_body && item.content_start == text.len() && !tail.ends_with([' ', '\t']) {
+                break;
+            }
+            let marker = item.start..item.content_start;
+            let delimiter = text[marker.clone()].chars().find(|ch| !ch.is_ascii_digit())?;
+            let indent = &text[at..marker.start];
+            continuation.push_str(indent);
+            let parent_end = continuation.len();
+            continuation.push_str(&" ".repeat(item.content_indent - indentation(indent).1));
+            last = Some((marker, parent_end, delimiter));
+            at = item.content_start;
+        }
+        let (marker, parent_end, delimiter) = last?;
+        Some(Self {
+            inner: &text[marker.end..at], marker, continuation, parent_end,
+            delimiter, end: at, needs_empty_body,
+        })
+    }
+
+    pub fn parent(&self) -> &str { &self.continuation[..self.parent_end] }
+
+    pub fn sibling(&self, ordered: bool, ordinal: u64) -> String {
+        let mut result = self.parent().to_owned();
+        if ordered { result.push_str(&ordinal.to_string()); }
+        result.push(self.delimiter);
+        result.push(' ');
+        result.push_str(self.inner);
+        result
+    }
 }
 
 /// Reuse the original grammar ownership after quote prefixes or whitespace

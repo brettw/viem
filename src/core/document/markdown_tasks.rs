@@ -96,17 +96,8 @@ impl Document {
             return self.prepare_list_style_raw(block.range.clone(), Some(style));
         }
         let (line_start, prefix, body) = self.checkbox_source_prefix(block)?;
-        let mut scan = 0;
-        let mut marker = None;
-        while scan < body {
-            let quote = crate::document::markdown_quotes::prefix(&prefix[scan..body]);
-            if quote > 0 { scan += quote; continue; }
-            let tail = &prefix[scan..body];
-            let Some(length) = crate::document::markdown_blocks::marker_prefix_length(tail) else { break; };
-            let indent = tail.len() - tail.trim_start_matches([' ', '\t']).len();
-            marker = Some(scan + indent..scan + length);
-            scan += length;
-        }
+        let marker = crate::document::markdown_blocks::ListPrefix::parse(&prefix[..body], !block.range.is_empty())
+            .map(|prefix| prefix.marker);
         let ordered = matches!(block.kind, BlockKind::ListItem { ordered: true, .. });
         let base = match style {
             ListStyle::Task => "- ".to_owned(),
@@ -194,24 +185,10 @@ impl Document {
     }
 
     pub(super) fn checkbox_source_prefix(&self, block: &Block) -> Result<(usize, String, usize), ModelTransactionError> {
-        let body = self.projection().source_insertion_point(block.range.start, true)
-            .ok_or(DocumentError::AmbiguousProjection)?;
-        let line = self.state().source_hard_lines.line_at_offset(body)
-            .and_then(|index| self.state().source_hard_lines.get(index))
-            .ok_or(DocumentError::AmbiguousProjection)?;
-        let start = line.start.max(self.projection().source_content_start());
-        let bytes = self.state().source.bytes_in(start..body).ok_or(DocumentError::AmbiguousProjection)?;
-        let decoded = self.encoding().decode_region(&bytes, start)?;
-        let mut at = 0;
-        loop {
-            let tail = &decoded.text[at..];
-            let quote = crate::document::markdown_quotes::prefix(tail);
-            if quote > 0 { at += quote; continue; }
-            let Some(length) = crate::document::markdown_blocks::marker_prefix_length(tail) else { break; };
-            // A trailing emphasis opener is inline content, not a bare list.
-            if length == tail.len() && !block.range.is_empty() && !tail.ends_with([' ', '\t']) { break; }
-            at += length;
-        }
+        let decoded = self.markdown_body_prefix(block)?;
+        let start = decoded.source_boundary(0).ok_or(DocumentError::AmbiguousProjection)?;
+        let mut at = crate::document::markdown_blocks::ListPrefix::parse(&decoded.text, !block.range.is_empty())
+            .map_or_else(|| crate::document::markdown_quotes::prefix(&decoded.text), |markers| markers.end);
         if block.list_level().is_none() {
             at += decoded.text[at..].bytes().take_while(|byte| matches!(byte, b' ' | b'\t')).count();
         }

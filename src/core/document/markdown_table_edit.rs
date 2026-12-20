@@ -1055,15 +1055,14 @@ impl Document {
         body.push_str(newline);
         body.push_str(&prefix);
         body.push_str(newline);
+        body.push_str(&prefix);
         if range.end == self.projection().text_tree().byte_len()
-            && block.as_ref().is_some_and(|block| matches!(block.kind, BlockKind::ListItem { .. }))
+            && block.as_ref().is_some_and(|block| block.list_level().is_some())
             && self.markdown_inline_suffix(source.end)?.is_none()
         {
-            // No following item body owns terminal indentation. Emitting
-            // it here would turn an editable empty boundary into spaces.
-            body.push_str(&"> ".repeat(block.as_ref().unwrap().quote_depth));
-        } else {
-            body.push_str(&prefix);
+            // Indentation alone cannot establish a final item paragraph.
+            // Give the caret a real leaf in the table's own container.
+            body.push_str("<span></span>");
         }
         let edit = TextEdit::new(range.clone(), "\n");
         let mut patches = markdown_split::separator_patches(self, &range, source, &body)?;

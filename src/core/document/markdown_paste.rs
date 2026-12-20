@@ -169,7 +169,13 @@ impl Document {
         {
             return Ok(None);
         }
-        Ok(self.prepare_structural_markdown_paste(range, &paste).ok().flatten())
+        match self.prepare_structural_markdown_paste(range, &paste) {
+            // An unsupported destination can keep literal input. A failed
+            // proof of a supported edit must never retry as escaped text.
+            Err(error @ ModelTransactionError::Document(DocumentError::VerificationFailed)) => Err(error),
+            Err(_) => Ok(None),
+            Ok(result) => Ok(result),
+        }
     }
 
     /// Code spans, code blocks, tables, rules and passive HTML keep literal text.
@@ -226,9 +232,36 @@ impl Document {
         {
             let markdown = paste.source(blocks);
             let expected = Document::from_bytes(markdown.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)?;
-            let prefix = scratch.markdown_continuation_prefix(&destination, at)?;
-            let separator = markdown_split::paragraph_separator(&destination, at, &prefix);
+            let mut parent = destination.containers.iter().map(|m| m.container.kind).collect::<Vec<_>>();
             let mut syntax = String::new();
+            let (point, prefix) = if !before && destination.task_checkbox.is_some() {
+                // A checkbox must precede prose. Inserting a heading after
+                // it makes the heading literal. Place the pasted blocks
+                // just before the task marker, still in the parent item.
+                let row = scratch.markdown_body_prefix(&destination)?;
+                let markers = crate::document::markdown_blocks::ListPrefix::parse(&row.text, true)
+                    .ok_or(DocumentError::AmbiguousProjection)?;
+                let point = row.source_boundary(markers.marker.start).ok_or(DocumentError::AmbiguousProjection)?;
+                let list = parent.iter().rposition(|kind| matches!(kind, ContainerKind::List { .. }))
+                    .ok_or(DocumentError::AmbiguousProjection)?;
+                parent.truncate(list);
+                // A child on its own row interrupts the preceding prose.
+                // A paragraph in its place would fold into that prose.
+                if blocks[0].paragraph && markers.parent() == &row.text[..markers.marker.start] {
+                    let previous = scratch.physical_line_index_at_source(point)?.checked_sub(1);
+                    if previous.map(|i| scratch.paste_line_blank(i, destination.quote_depth > 0))
+                        .transpose()?.flatten() == Some(false)
+                    {
+                        syntax.push('\n');
+                        syntax.push_str(markers.parent());
+                    }
+                }
+                (point, markers.parent().to_owned())
+            } else {
+                (scratch.insertion_site(&destination, at, BoundaryAffinity::Downstream, InsertionKind::Block)?,
+                    scratch.markdown_continuation_prefix(&destination, at)?)
+            };
+            let separator = markdown_split::paragraph_separator(&destination, at, &prefix);
             let mut text = String::new();
             if before {
                 syntax.push_str(&markdown_split::paragraph_separator(&destination, destination.range.end, &prefix));
@@ -238,15 +271,15 @@ impl Document {
             syntax.push_str(&separator);
             text.push_str(expected.text());
             text.push('\n');
-            let point = scratch.insertion_site(&destination, at, BoundaryAffinity::Downstream, InsertionKind::Block)?;
-            let patches = markdown_split::separator_patches(&scratch, &(at..at), point..point, &syntax)?;
-            let prepared = scratch.prepare_text_edits_with_patch_policy(
-                vec![TextEdit::new(at..at, &text)], Some(patches), true,
+            let edit = TextEdit::new(at..at, &text);
+            let mut patches = markdown_split::separator_patches(&scratch, &edit.range, point..point, &syntax)?;
+            scratch.preserve_markdown_edit_boundaries(
+                std::slice::from_ref(&edit), std::iter::once(&edit.range), &mut patches,
             )?;
+            let prepared = scratch.prepare_text_edits_with_patch_policy(vec![edit], Some(patches), true)?;
             apply(&mut scratch, prepared)?;
-            let parent = destination.containers.iter().map(|m| m.container.kind).collect::<Vec<_>>();
             if !scratch.inserted_blocks_match(at + usize::from(before), &expected, &parent)? {
-                return Ok(None);
+                return Err(DocumentError::VerificationFailed.into());
             }
             let prepared = self.prepare_text_edits_with_patch_policy(
                 vec![TextEdit::new(range.clone(), &text)], Some(sources.source_patches()), true,
@@ -345,7 +378,10 @@ impl Document {
                 .map_err(|_| DocumentError::FormattedPayloadCannotReproject)?;
             Some(self.prepare_formatted_payload_edits(vec![FormattedPayloadEdit::new(at..at, payload)])?)
         } else {
-            self.prepare_rich_paragraph(at..at, source, &fragment, &text)?
+            // A partial paragraph touching an inline code delimiter may
+            // have no rich representation. As for a single-paragraph paste,
+            // let the destination keep the payload literal in that case.
+            self.prepare_rich_paragraph(at..at, source, &fragment, &text).ok().flatten()
         };
         Ok(prepared.map(|prepared| (prepared, text.len())))
     }
@@ -410,11 +446,8 @@ impl Document {
             let deleted = scratch.prepare_text_edits(vec![TextEdit::new(range.clone(), "")])?;
             apply(&mut scratch, deleted)?;
         }
-        let Some(at) = super::super::source_edit::insertion_point(
-            scratch.projection(), range.start, Some(BoundaryAffinity::Downstream))
-        else {
-            return Ok(None);
-        };
+        let block = scratch.paragraph_at(range.start)?;
+        let at = scratch.insertion_site(&block, range.start, BoundaryAffinity::Downstream, InsertionKind::Inline)?;
         let inserted = scratch.prepare_text_edits_with_patch_policy(
             vec![TextEdit::new(range.start..range.start, text)], Some(vec![SourcePatch::primary(at..at, bytes)]), true)?;
         apply(&mut scratch, inserted)?;
@@ -521,13 +554,7 @@ impl Document {
         let join_previous = markers.0.is_some() && neighbor(previous_block)? == markers.0;
         let join_next = markers.1.is_some() && neighbor(next_block)? == markers.1;
         let lines = &self.state().source_hard_lines;
-        let blank = |line: usize| -> Result<Option<bool>, DocumentError> {
-            let Some(range) = lines.get(line) else { return Ok(None) };
-            let bytes = self.state().source.bytes_in(range.clone()).ok_or(DocumentError::AmbiguousProjection)?;
-            let text = self.encoding().decode_region(&bytes, range.start)?.text;
-            let body = if quote.is_empty() { &text[..] } else { &text[super::super::markdown_quotes::prefix(&text)..] };
-            Ok(Some(body.trim().is_empty()))
-        };
+        let blank = |line| self.paste_line_blank(line, !quote.is_empty());
         let ending = "\n";
         // Inside a quote every pasted line, and every separating blank line,
         // continues that quote.
@@ -645,6 +672,12 @@ impl Document {
         Ok(Some(first..last + 1))
     }
 
+    fn paste_line_blank(&self, line: usize, quoted: bool) -> Result<Option<bool>, DocumentError> {
+        let Some(text) = self.source_line_text(line)? else { return Ok(None) };
+        let start = if quoted { super::super::markdown_quotes::prefix(&text) } else { 0 };
+        Ok(Some(text[start..].trim().is_empty()))
+    }
+
     /// One physical source line without its delimiter.
     fn source_line_text(&self, line: usize) -> Result<Option<String>, DocumentError> {
         let Some(range) = self.state().source_hard_lines.get(line) else { return Ok(None) };
@@ -655,26 +688,18 @@ impl Document {
 
     /// The source byte offset before a physical line's delimiter.
     fn line_content_end(&self, line: usize) -> Result<usize, DocumentError> {
-        let range = self.state().source_hard_lines.get(line).ok_or(DocumentError::AmbiguousProjection)?;
-        let bytes = self.state().source.bytes_in(range.clone()).ok_or(DocumentError::AmbiguousProjection)?;
-        let text = self.encoding().decode_region(&bytes, range.start)?.text;
-        let content = text.trim_end_matches(['\n', '\r']);
-        Ok(range.start + self.encoding().encode_fragment(content)?.len())
+        Ok(self.physical_line_ranges(line)?.1.end)
     }
 
     /// The quote continuation of a paragraph's first source line: its quote
     /// markers. Empty when pasted blocks go to the top level; `None` when the
     /// prefix does not show the paragraph's depth.
     fn quote_continuation(&self, block: &Block, first_line: usize) -> Result<Option<String>, DocumentError> {
-        if quote_owner(block).is_empty() {
-            return Ok(Some(String::new()));
-        }
+        let depth = quote_owner(block).len();
+        if depth == 0 { return Ok(Some(String::new())); }
         let Some(line) = self.source_line_text(first_line)? else { return Ok(None) };
-        let containers = &line[..super::super::markdown_quotes::container_prefix(&line)];
-        let Some(marker) = containers.rfind('>') else { return Ok(None) };
-        let end = marker + 1 + usize::from(containers[marker + 1..].starts_with([' ', '\t']));
-        let prefix = &containers[..end];
-        Ok((prefix.matches('>').count() == block.quote_depth).then(|| prefix.to_owned()))
+        let (end, found) = super::super::markdown_quotes::prefix_with_limit(&line, depth);
+        Ok((found == depth).then(|| line[..end].to_owned()))
     }
 
     /// The pasted blocks reproject as authored inside `outer`, the
@@ -714,7 +739,7 @@ impl Document {
                 block.range.start - origin, block.range.end - origin, style,
                 block.quote_depth.checked_sub(outer.iter().filter(|kind| **kind == ContainerKind::Quote).count()),
                 std::mem::discriminant(&kind), block.thematic_break, block.markdown_html,
-                block.code_language.clone(), inner.to_vec(),
+                block.code_language.clone(), block.task_checkbox, inner.to_vec(),
             ))
         };
         let actual = self.projection().blocks_for_region(&(start..end)).into_iter()
@@ -725,16 +750,11 @@ impl Document {
     }
 }
 
-/// A paragraph's containers through its innermost quote: where pasted blocks
-/// go. Paragraphs in list items take their item's style, so a quote inside a
-/// list item keeps pasted blocks at the top level, as outside quotes.
+/// The top level for a pasted block is inside the surrounding quotes
+/// up to the first list. Quotes opened by an item belong to that item.
 fn quote_owner(block: &Block) -> Vec<ContainerKind> {
-    let kinds = block.containers.iter().map(|membership| membership.container.kind).collect::<Vec<_>>();
-    let end = kinds.iter().rposition(|kind| *kind == ContainerKind::Quote).map_or(0, |at| at + 1);
-    if kinds[..end].iter().any(|kind| matches!(kind, ContainerKind::List { .. } | ContainerKind::ListItem)) {
-        return Vec::new();
-    }
-    kinds[..end].to_vec()
+    block.containers.iter().map(|m| m.container.kind)
+        .take_while(|kind| *kind == ContainerKind::Quote).collect()
 }
 
 /// The list kind a line's unindented item marker starts: ordered with its

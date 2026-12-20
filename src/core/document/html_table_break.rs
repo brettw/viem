@@ -87,7 +87,8 @@ impl Document {
                     0
                 };
                 let mut sibling =
-                    markdown_list_edit::sibling_prefix(content, start != end, ordered, next)?;
+                    markdown_blocks::ListPrefix::parse(content, start != end)
+                        .ok_or(DocumentError::AmbiguousProjection)?.sibling(ordered, next);
                 if task.is_some() {
                     sibling.push_str("[ ] ");
                 }

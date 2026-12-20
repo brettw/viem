@@ -3,45 +3,7 @@
 use super::replacement::PatchComposition;
 use super::*;
 use crate::document::{edit_boundary, BlockKind, ContainerKind};
-
-/// Continue the innermost item on a row without starting its outer items again.
-/// The decoded prefix ends at a proven body boundary, so inline openers are
-/// excluded even when they resemble an empty list marker in isolation.
-pub(super) fn sibling_prefix(
-    text: &str,
-    nonempty_body: bool,
-    ordered: bool,
-    ordinal: u64,
-) -> Result<String, DocumentError> {
-    let mut at = 0;
-    let mut markers = Vec::new();
-    loop {
-        let quote = crate::document::markdown_quotes::prefix(&text[at..]);
-        if quote > 0 { at += quote; continue; }
-        let Some((bytes, columns)) = crate::document::markdown_blocks::parsed_marker_geometry(&text[at..]) else { break; };
-        if nonempty_body && at + bytes == text.len() && !text.ends_with([' ', '\t']) { break; }
-        markers.push((at..at + bytes, columns));
-        at += bytes;
-    }
-    let Some((last, _)) = markers.last() else { return Err(DocumentError::AmbiguousProjection); };
-    let marker = &text[last.clone()];
-    let indentation = marker.len() - marker.trim_start_matches([' ', '\t']).len();
-    let delimiter = marker[indentation..].chars().find(|ch| !ch.is_ascii_digit())
-        .ok_or(DocumentError::AmbiguousProjection)?;
-    let mut result = String::new();
-    let mut copied = 0;
-    for (range, columns) in &markers[..markers.len() - 1] {
-        result.push_str(&text[copied..range.start]);
-        result.push_str(&" ".repeat(*columns));
-        copied = range.end;
-    }
-    result.push_str(&text[copied..last.start + indentation]);
-    if ordered { result.push_str(&ordinal.to_string()); }
-    result.push(delimiter);
-    result.push(' ');
-    result.push_str(&text[last.end..at]);
-    Ok(result)
-}
+use crate::document::markdown_blocks::ListPrefix;
 
 pub(super) fn quote_inside_item(block: &crate::document::Block) -> bool {
     block.containers.iter().rposition(|member| member.container.kind == ContainerKind::ListItem)
@@ -89,41 +51,9 @@ impl Document {
         let owner = blocks.get(owner_index).filter(|owner| {
             matches!(owner.kind, BlockKind::ListItem { level: owner_level, item_start: true, .. } if owner_level == level)
         }).ok_or(DocumentError::AmbiguousProjection)?;
-        let body = self.markdown_body_start(&owner)?;
-        let line = self.state().source_hard_lines.line_at_offset(body)
-            .and_then(|index| self.state().source_hard_lines.get(index))
-            .ok_or(DocumentError::AmbiguousProjection)?;
-        let bytes = self.state().source.bytes_in(line.start..body)
-            .ok_or(DocumentError::AmbiguousProjection)?;
-        let decoded = self.encoding().decode_region(&bytes, line.start)?;
-        let mut remaining = decoded.text.as_str();
-        let mut continuation = String::new();
-        let mut found_marker = false;
-        // Quote and list containers can interleave in either order on one
-        // physical row. Keep quote syntax in place and replace every owned
-        // marker with its continuation indentation.
-        loop {
-            let quote = crate::document::markdown_quotes::prefix(remaining);
-            if quote > 0 {
-                continuation.push_str(&remaining[..quote]);
-                remaining = &remaining[quote..];
-            } else if let Some((bytes, columns)) = crate::document::markdown_blocks::parsed_marker_geometry(remaining) {
-                // This slice stops at the first visible character. A trailing
-                // inline emphasis opener is not another bare list marker.
-                if !owner.range.is_empty() && bytes == remaining.len()
-                    && !remaining.ends_with([' ', '\t']) {
-                    break;
-                }
-                continuation.push_str(&" ".repeat(columns));
-                remaining = &remaining[bytes..];
-                found_marker = true;
-            } else {
-                break;
-            }
-        }
-        if !found_marker {
-            return Err(DocumentError::AmbiguousProjection.into());
-        }
+        let decoded = self.markdown_body_prefix(&owner)?;
+        let mut continuation = ListPrefix::parse(&decoded.text, !owner.range.is_empty())
+            .ok_or(DocumentError::AmbiguousProjection)?.continuation;
         // Later paragraphs can enter or leave quotes inside this item.
         // Keep the item's indentation while matching the current quote owner,
         // rather than inheriting the first paragraph's inner quote scopes.
@@ -612,7 +542,7 @@ impl Document {
         {
             return Ok(false);
         }
-        let Some(source) = projection.source_insertion_point(block.range.start, true) else { return Ok(false) };
+        let source = self.markdown_body_start(block)?;
         let lines = &self.state().source_hard_lines;
         let Some(line) = lines.line_at_offset(source).and_then(|index| lines.get(index)) else { return Ok(false) };
         let bytes = self.state().source.bytes_in(line.clone()).ok_or(DocumentError::AmbiguousProjection)?;
@@ -926,20 +856,10 @@ impl Document {
         let BlockKind::ListItem { ordered, ordinal, .. } = first_paragraph.kind else {
             return Err(DocumentError::UnsupportedFormatting.into());
         };
-        let body_source = self.markdown_body_start(first_paragraph)?;
-        let source_line = self
-            .state()
-            .source_hard_lines
-            .line_at_offset(body_source)
-            .and_then(|index| self.state().source_hard_lines.get(index))
+        let decoded = self.markdown_body_prefix(first_paragraph)?;
+        let markers = ListPrefix::parse(&decoded.text, !first_paragraph.range.is_empty())
             .ok_or(DocumentError::AmbiguousProjection)?;
-        let bytes = self
-            .state()
-            .source
-            .bytes_in(source_line.start..body_source)
-            .ok_or(DocumentError::AmbiguousProjection)?;
-        let decoded = self.encoding().decode_region(&bytes, source_line.start)?;
-        let mut prefix = sibling_prefix(&decoded.text, !first_paragraph.range.is_empty(), ordered, ordinal.saturating_add(1))?;
+        let mut prefix = markers.sibling(ordered, ordinal.saturating_add(1));
         let mut new_first_task = None;
         if first_paragraph.task_checkbox.is_some() {
             if at == first_paragraph.range.start && !first_paragraph.range.is_empty() {
@@ -957,8 +877,8 @@ impl Document {
         let source_at = self.insertion_site(&block, at, BoundaryAffinity::Downstream, InsertionKind::Split)?;
         let edit = TextEdit::new(at..at, "\n");
         let mut range = source_at..source_at;
-        if quote_inside_item(&block) {
-            // Bare quote syntax within the item has no paragraph leaf.
+        if quote_inside_item(&block) || at == block.range.start && markers.needs_empty_body {
+            // Bare quotes and thematic breaks have no item paragraph.
             // Materialize either empty side of the split without changing
             // its list or quote ownership or adding visible content.
             if at == block.range.start && block.id == first_paragraph.id {

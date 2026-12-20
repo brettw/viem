@@ -627,10 +627,6 @@ impl<T, M> History<T, M> {
         Self::new_internal(initial, HistoryRetentionPolicy::new(1, usize::MAX), None)
     }
 
-    pub(crate) fn is_transient(&self) -> bool {
-        self.accounting.is_none()
-    }
-
     #[cfg(test)]
     pub(crate) fn new(initial: T) -> Self {
         Self::new_internal(initial, HistoryRetentionPolicy::default(), None)

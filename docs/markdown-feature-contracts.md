@@ -107,13 +107,19 @@ container, including its first and last lines.
   Selected list items lose their list first. Selections that mix containers,
   include code, rules or HTML, or span unselected source keep one code block
   per paragraph.
-- Complete Markdown blocks pasted (Native Paste or a `*`/`+` put) into a
-  quote or alert go inside it, writing its prefix on every line and blank
-  separator. A quote inside a list item, like a paragraph outside quotes,
-  takes them at the top level. Keep complete blocks in the owning item
-  when inserting before retained text in a continuation or nested item,
-  or between the two halves of an item heading. Moving those blocks to the
-  top level would separate the retained text from its parent.
+- Paste and `*`/`+` puts keep complete Markdown blocks inside every quote
+  or alert enclosing the first list, including its blank separators. A quote
+  opened inside the list does not count. At the start of `> - > abc` the
+  blocks go in the outer quote, and at the start of `- > abc` they go at
+  document level. With no list, keep the full quote depth.
+- Keep complete blocks within the item when inserting before retained text
+  in a continuation or nested item, or between the halves of an item
+  heading. At the start of a nested task, insert before the task marker
+  inside its parent. The checkbox stays with the original task text.
+- Inserting a pipe or HTML table at the end of the document leaves an
+  editable paragraph after it in the same list item and quotes as the
+  table. An empty inline span can hold that place when indentation alone
+  would end the item.
 - Turning either button off with the caret on an empty final line of a quote
   or code block that has other lines ends the container before that line, as
   Enter's exit does.

@@ -1,6 +1,6 @@
 //! Source-local code-body insertion and literal delimiter edits. Fence growth
 //! is a supporting syntax patch in the same transaction as authored text.
-use super::{Document, DocumentError, Format, Revision, SemanticInlineStyle, StyleApplication};
+use super::{edit_boundary::InsertionKind, BoundaryAffinity, Document, DocumentError, Format, Revision, SemanticInlineStyle, StyleApplication};
 use std::ops::Range;
 
 /// The physical closing delimiter at an explicit downstream inline boundary.
@@ -111,10 +111,7 @@ pub(super) fn patches(
         // Keep this common path local: no full code-body or source capture.
         if !range.is_empty() || replacement.contains('\n') || range.end == block.range.end {
             let source = if range.is_empty() {
-                let at = document
-                    .projection()
-                    .source_insertion_point(range.start, range.start != block.range.end)
-                    .ok_or(DocumentError::AmbiguousProjection)?;
+                let at = document.insertion_site(block, range.start, BoundaryAffinity::Downstream, InsertionKind::Split)?;
                 at..at
             } else {
                 let mut source = document
@@ -133,10 +130,7 @@ pub(super) fn patches(
             let mut separator = document.file_format().spelling().to_owned();
             if replacement.contains('\n') && (quoted_code || matches!(block.kind, super::BlockKind::ListItem { .. }))
             {
-                let first = document
-                    .projection()
-                    .source_insertion_point(block.range.start, true)
-                    .ok_or(DocumentError::AmbiguousProjection)?;
+                let first = document.insertion_site(block, block.range.start, BoundaryAffinity::Downstream, InsertionKind::Split)?;
                 let line = document
                     .state()
                     .source_hard_lines
@@ -343,12 +337,10 @@ fn front_matter_body_patches(
     let projection = document.projection();
     let fence = fenced_source(document, block)?.ok_or(DocumentError::AmbiguousProjection)?;
     let start = if block.range.is_empty() { fence.body.start } else {
-        projection.source_insertion_point(range.start, range.start != block.range.end)
-            .ok_or(DocumentError::AmbiguousProjection)?
+        document.insertion_site(block, range.start, BoundaryAffinity::Downstream, InsertionKind::Split)?
     };
     let end = if range.is_empty() { start } else {
-        projection.source_insertion_point(range.end, range.end != block.range.end)
-            .ok_or(DocumentError::AmbiguousProjection)?
+        document.insertion_site(block, range.end, BoundaryAffinity::Downstream, InsertionKind::Split)?
     };
     let first = projection.hard_line_at_offset(range.start)
         .and_then(|index| projection.hard_line_range(index))
@@ -385,11 +377,9 @@ fn fenced_body_patches(
     fence: FencedSource,
 ) -> Result<Vec<(Range<usize>, String)>, DocumentError> {
     let projection = document.projection();
-    let start = projection.source_insertion_point(range.start, range.start != block.range.end)
-        .ok_or(DocumentError::AmbiguousProjection)?;
+    let start = document.insertion_site(block, range.start, BoundaryAffinity::Downstream, InsertionKind::Split)?;
     let end = if range.is_empty() { start } else {
-        projection.source_insertion_point(range.end, range.end != block.range.end)
-            .ok_or(DocumentError::AmbiguousProjection)?
+        document.insertion_site(block, range.end, BoundaryAffinity::Downstream, InsertionKind::Split)?
     };
     let source = start..end;
     let lines = &document.state().source_hard_lines;
@@ -734,8 +724,7 @@ fn join_following_paragraph(
     } else {
         // A line-start boundary is after its hidden container prefix. Keep
         // that prefix so the joined body remains inside its quote or item.
-        projection.source_insertion_point(range.start, range.start != code.range.end)
-            .ok_or(DocumentError::AmbiguousProjection)?
+        document.insertion_site(code, range.start, BoundaryAffinity::Downstream, InsertionKind::Split)?
     };
     patches.push((
         edit_start..end,
@@ -850,8 +839,7 @@ fn join_code_into_previous(
         .ok_or(DocumentError::AmbiguousProjection)?;
     let tail = projection.text_tree().slice(range.end..code.range.end)
         .map_err(DocumentError::FormattedTextStorage)?;
-    let tail_source = projection.source_insertion_point(range.end, range.end != code.range.end)
-        .ok_or(DocumentError::AmbiguousProjection)?..body.end;
+    let tail_source = document.insertion_site(code, range.end, BoundaryAffinity::Downstream, InsertionKind::Split)?..body.end;
     ranges.push(separator.start..tail_source.start);
     let mut tail_syntax = tail.split('\n').map(|text| {
         let leading = text.len() - text.trim_start_matches([' ', '\t']).len();

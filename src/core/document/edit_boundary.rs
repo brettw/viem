@@ -28,6 +28,18 @@ impl Document {
         first.checked_sub(syntax.leading).ok_or(DocumentError::AmbiguousProjection)
     }
 
+    /// Read just the structural prefix, without consuming a BOM or any
+    /// inline opener at the first visible character.
+    pub(super) fn markdown_body_prefix(&self, block: &Block) -> Result<super::encoding::DecodedText, DocumentError> {
+        let body = self.markdown_body_start(block)?;
+        let row = &self.state().source_hard_lines;
+        let line = row.line_at_offset(body).and_then(|index| row.get(index))
+            .ok_or(DocumentError::AmbiguousProjection)?;
+        let start = line.start.max(self.projection().source_content_start());
+        let bytes = self.source_bytes_in(start..body)?;
+        self.encoding().decode_region(&bytes, start)
+    }
+
     /// Inline input follows affinity. Structural syntax at the start of a
     /// paragraph goes outside its delimiters, still inside the container.
     /// Opening a whole block also precedes the retained heading marker.

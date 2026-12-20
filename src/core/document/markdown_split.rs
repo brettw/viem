@@ -8,7 +8,7 @@ use crate::document::BlockKind;
 pub(super) fn verify_inserted_breaks(
     document: &Document, prepared: &PreparedModelTransaction,
 ) -> Result<(), DocumentError> {
-    if !document.format().is_markdown() || document.history.is_transient() || prepared.summary.kind != ModelChangeKind::TextEdits {
+    if !document.format().is_markdown() || !matches!(prepared.summary.kind, ModelChangeKind::TextEdits | ModelChangeKind::SemanticStyle) {
         return Ok(());
     }
     let PreparedPublication::State(state) = &prepared.publication else { return Ok(()) };
@@ -1437,18 +1437,25 @@ mod tests {
 
     #[test]
     fn authored_and_reprojected_splits_cannot_drop_the_surviving_heading() {
-        for authored in [false, true] {
+        use ModelChangeKind::{SemanticStyle, TextEdits};
+        for (authored, transient, kind) in [
+            (false, false, TextEdits), (true, false, TextEdits),
+            (false, false, SemanticStyle), (true, true, SemanticStyle),
+            (false, true, TextEdits),
+        ] {
             let source = b"> # abc";
             let mut doc = Document::from_bytes(source.to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
+            if transient { doc = doc.scratch_document(); }
             let revision = doc.revision();
             let patches = vec![SourcePatch::primary(5..5, b"\n>\n> ".to_vec())];
-            let prepared = if authored {
+            let mut prepared = if authored {
                 doc.prepare_text_edits_with_patch_policy(
                     vec![TextEdit::new(1..1, "\n")], Some(patches), true,
                 )
             } else {
                 doc.prepare_reprojected_source_patches(patches)
             }.unwrap();
+            prepared.summary.kind = kind;
             assert!(matches!(doc.commit_model_transaction(prepared),
                 Err(ModelTransactionError::Document(DocumentError::VerificationFailed))));
             assert_eq!(doc.revision(), revision);

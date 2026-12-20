@@ -227,8 +227,7 @@ impl Document {
                 let continuation = if block.list_level().is_some() {
                     self.markdown_list_continuation_context(at)?.2
                 } else if block.quote_depth > 0 {
-                    let first = self.projection().source_insertion_point(block.range.start, true)
-                        .ok_or(DocumentError::AmbiguousProjection)?;
+                    let first = self.markdown_body_start(&block)?;
                     let row = self.physical_line_at_source(first)?;
                     let bytes = self.source_bytes_in(row.content_range.start..first)?;
                     let decoded = self.encoding().decode_region(&bytes, row.content_range.start)?;
@@ -238,13 +237,11 @@ impl Document {
                 if let Some(patch) = self.comment_tab_break_patch(at, &syntax)? {
                     vec![patch]
                 } else {
-                    let source = self.projection().source_insertion_point(at, true)
-                        .ok_or(DocumentError::AmbiguousProjection)?;
+                    let source = self.insertion_site(&block, at, BoundaryAffinity::Downstream, InsertionKind::HardBreak)?;
                     vec![SourcePatch::primary(source..source, self.encoding().encode_fragment(&syntax)?)]
                 }
             } else {
-                let source = self.projection().source_insertion_point(at, true)
-                    .ok_or(DocumentError::AmbiguousProjection)?;
+                let source = self.insertion_site(&block, at, BoundaryAffinity::Downstream, InsertionKind::HardBreak)?;
                 self.hard_break_comment_patches(comment.range.clone(), &block, at, source)?
             };
             let prepared = self.prepare_text_edits_with_patches(
@@ -263,8 +260,8 @@ impl Document {
                 // A break beside a block comment must join its existing
                 // literal lines in the same paragraph. Retire that opener
                 // locally, protecting the comment's existing hard breaks.
-                let source = self.projection().source_insertion_point(at, at == comment.range.start)
-                    .ok_or(DocumentError::AmbiguousProjection)?;
+                let side = if at == comment.range.start { BoundaryAffinity::Downstream } else { BoundaryAffinity::Upstream };
+                let source = self.insertion_site(&block, at, side, InsertionKind::HardBreak)?;
                 let patches = self.hard_break_comment_patches(comment.range.clone(), &block, at, source)?;
                 let prepared = self.prepare_text_edits_with_patches(
                     vec![TextEdit::new(at..at, "\n")], Some(patches),

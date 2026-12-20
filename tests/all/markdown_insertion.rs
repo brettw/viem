@@ -1314,3 +1314,224 @@ fn replacing_the_first_letter_with_a_break_keeps_the_list_body() {
         assert_exact_undo_redo(&mut e, src, &saved, &saved);
     }
 }
+
+#[test]
+fn nested_task_paste_keeps_blocks_and_the_original_checkbox() {
+    for prefix in ["1. - ", "- - ", "> 1. - ", "- parent\n  - "] {
+        for task in ["[ ] ", "[X] "] {
+            for body in ["abc", "**abc**", "<span id='keep'></span>abc"] {
+                let source = format!("{prefix}{task}{body}");
+                for put in [false, true] {
+                    let mut e = Editor::open(&source, Format::Markdown);
+                    let at = e.document().text().find("abc").unwrap();
+                    let owner = path(e.document(), at);
+                    let old = context(e.document(), at);
+                    if put {
+                        e.place(at);
+                        e.put_clipboard("\"+P", "## X\n\n- y");
+                    } else {
+                        e.type_keys("i");
+                        e.place(at);
+                        e.paste_plain("## X\n\n- y");
+                    }
+                    let saved = e.source();
+                    let d = e.document();
+                    assert_eq!(&d.text()[at..], "X\ny\nabc", "{source:?} => {saved:?}");
+                    let blocks = d.projection().blocks();
+                    let last = blocks.len() - 1;
+                    assert_eq!(blocks[last - 2].style.0, "Heading2", "{saved:?}");
+                    assert_eq!(path(d, at), owner[..owner.len() - 2], "{saved:?}");
+                    assert_eq!(path(d, at + 2), owner, "{saved:?}");
+                    assert_eq!(path(d, at + 4), owner, "{saved:?}");
+                    assert_eq!(
+                        blocks[last].task_checkbox,
+                        Some(task == "[X] "),
+                        "{saved:?}"
+                    );
+                    assert_eq!(context(d, at + 4), old, "{saved:?}");
+                    assert!(saved.ends_with(&format!("- {task}{body}")), "{saved:?}");
+                    assert_reopens_as_displayed(d, &saved);
+                    assert_exact_undo_redo(&mut e, &source, &saved, &saved);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn opening_before_a_marker_chain_cannot_create_a_thematic_break() {
+    for prefix in ["- - - ", "* * * ", "- - - - ", "> - - - ", "- - - > "] {
+        for body in ["abc", "**abc**"] {
+            for action in ["Enter", "O"] {
+                let src = format!("{prefix}{body}");
+                let mut e = Editor::open(&src, Format::Markdown);
+                let owner = path(e.document(), 0);
+                edit(&mut e, 0, action, &src);
+                let saved = e.source();
+                let d = e.document();
+                assert_eq!(d.text(), "\nabc", "{src:?} => {saved:?}");
+                let blocks = d.projection().blocks();
+                assert!(!blocks[0].thematic_break, "{saved:?}");
+                assert_eq!(blocks[0].style, blocks[1].style, "{saved:?}");
+                assert_eq!(path(d, 1), owner, "{saved:?}");
+                assert!(saved.ends_with(body), "{saved:?}");
+                assert_reopens_as_displayed(d, &saved);
+                assert_exact_undo_redo(&mut e, &src, &saved, &saved);
+            }
+        }
+    }
+}
+
+#[test]
+fn block_paste_stays_in_quotes_outside_the_first_list() {
+    for (prefix, outer) in [
+        ("> - > ", "> "),
+        ("> - # ", "> "),
+        ("> > - > ", "> > "),
+        ("- > ", ""),
+    ] {
+        for payload in ["## X\n", "## X\n\n- y"] {
+            let src = format!("{prefix}**abc**");
+            let mut e = Editor::open(&src, Format::Markdown);
+            let owner = path(e.document(), 0);
+            e.type_keys("i");
+            e.place(0);
+            e.paste_plain(payload);
+            let saved = e.source();
+            let d = e.document();
+            let expected = if payload.ends_with('y') {
+                "X\ny\nabc"
+            } else {
+                "X\nabc"
+            };
+            assert_eq!(d.text(), expected, "{saved:?}");
+            assert_eq!(d.projection().blocks()[0].style.0, "Heading2", "{saved:?}");
+            let quotes =
+                vec![viem_core::document::ContainerKind::Quote; outer.matches('>').count()];
+            assert_eq!(path(d, 0), quotes, "{saved:?}");
+            if payload.ends_with('y') {
+                assert!(path(d, 2).starts_with(&quotes), "{saved:?}");
+                assert_eq!(path(d, 2).len(), quotes.len() + 2, "{saved:?}");
+            }
+            assert_eq!(path(d, expected.len() - 3), owner, "{saved:?}");
+            assert!(saved.ends_with(&src), "{saved:?}");
+            assert_reopens_as_displayed(d, &saved);
+            assert_exact_undo_redo(&mut e, &src, &saved, &saved);
+        }
+    }
+}
+
+#[test]
+fn terminal_table_leaves_a_typable_paragraph_in_its_own_container() {
+    for prefix in ["- ", "- > ", "> - ", "> - > ", "- - ", "- [ ] "] {
+        for action in ["Table", "HTML"] {
+            let src = format!("{prefix}abc");
+            let mut e = Editor::open(&src, Format::Markdown);
+            edit(&mut e, 3, action, &src);
+            let saved = e.source();
+            let d = e.document();
+            let blocks = d.projection().blocks();
+            let last = blocks.last().unwrap();
+            assert_eq!(last.range, d.text().len()..d.text().len(), "{saved:?}");
+            let owners = |b: &viem_core::document::Block| {
+                b.containers
+                    .iter()
+                    .map(|m| m.container.id)
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(owners(last), owners(&blocks[0]), "{saved:?}");
+            assert_eq!(
+                last.range.start,
+                d.projection().tables()[0].range.end + 1,
+                "{saved:?}"
+            );
+            assert_reopens_as_displayed(d, &saved);
+            assert_exact_undo_redo(&mut e, &src, &saved, &saved);
+            let mut typed =
+                Document::from_bytes(saved.into_bytes(), Encoding::Utf8, Format::Markdown).unwrap();
+            typed.insert(typed.text().len(), "x").unwrap();
+            let blocks = typed.projection().blocks();
+            assert_eq!(
+                owners(blocks.last().unwrap()),
+                owners(&blocks[0]),
+                "{src:?}"
+            );
+            assert_reopens_as_displayed(&typed, &src);
+        }
+    }
+}
+
+#[test]
+fn literal_lines_insert_before_the_inner_marker_only() {
+    for (prefix, continuation) in [("1. ", "   "), ("- ", "  "), ("> - ", ">   ")] {
+        let src = format!("{prefix}- [X] abc");
+        let mut d = Document::from_bytes(src.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
+            .unwrap();
+        let owner = path(&d, 0);
+        d.insert(0, "x\ny\n").unwrap();
+        let expected = format!("{prefix}- x\n{continuation}- y\n{continuation}- [X] abc");
+        assert_eq!(d.source_bytes(), expected.as_bytes(), "{src:?}");
+        assert_eq!(d.text(), "x\ny\nabc");
+        for at in [0, 2, 4] {
+            assert_eq!(path(&d, at), owner, "{src:?}");
+        }
+        assert_reopens_as_displayed(&d, &src);
+    }
+}
+
+#[test]
+fn pasted_prose_before_a_child_task_does_not_fold_into_its_parent() {
+    for join in ["\n", "\n\n"] {
+        let src = format!("- [ ] task{join}  - [x] nested done\n- [X] upper");
+        for (payload, visible) in [
+            ("line one\nline two\n", "line one line two"),
+            ("**md** | x\n\n- y", "md | x\ny"),
+        ] {
+            let mut e = Editor::open(&src, Format::Markdown);
+            e.type_keys("i");
+            e.place(5);
+            e.paste_plain(payload);
+            let saved = e.source();
+            let d = e.document();
+            assert_eq!(
+                d.text(),
+                format!("task\n{visible}\nnested done\nupper"),
+                "{saved:?}"
+            );
+            let blocks = d.projection().blocks();
+            assert_eq!(
+                blocks[0].containers.last().unwrap().container.id,
+                blocks[1].containers.last().unwrap().container.id,
+                "{saved:?}"
+            );
+            assert_eq!(
+                blocks[blocks.len() - 2].task_checkbox,
+                Some(true),
+                "{saved:?}"
+            );
+            assert_reopens_as_displayed(d, &saved);
+            assert_exact_undo_redo(&mut e, &src, &saved, &saved);
+        }
+    }
+}
+
+#[test]
+fn block_paste_preserves_spaces_and_literal_carriage_returns_at_splits() {
+    for (src, at, expected) in [
+        (
+            "- [ ] task\n  - [x] nested done\n- [X] upper",
+            11,
+            "task\nnested\nq\none\ntwo\n done\nupper",
+        ),
+        ("a\r\nb\nc\rd", 2, "a\r\nq\none\ntwo\n b c\rd"),
+    ] {
+        let mut e = Editor::open(src, Format::Markdown);
+        e.type_keys("i");
+        e.place(at);
+        e.paste_plain("> q\n\n1. one\n2. two\n");
+        let saved = e.source();
+        assert_eq!(e.document().text(), expected, "{saved:?}");
+        assert_reopens_as_displayed(e.document(), &saved);
+        assert_exact_undo_redo(&mut e, src, &saved, &saved);
+    }
+}
