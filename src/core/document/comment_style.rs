@@ -237,9 +237,19 @@ impl Document {
                 && self.projection().table_cell_at(at).is_none())
         {
             let point = self.insertion_site(&block, at, BoundaryAffinity::Downstream, super::InsertionKind::Inline)?;
-            if let Some(patches) = super::markdown_split::patches_with_separator(
-                self, &(at..at), "\n", "<span><!--  --></span>", Some(point),
-            )? {
+            if !block.range.is_empty() && !block.thematic_break && !self.unfinished_comment_contains(&(at..at)) {
+                // A bare comment at a line start would turn the rest of
+                // the line into an HTML block. The span keeps it inline.
+                let syntax = if at == block.range.start || block.quote_depth > 0
+                    || block.list_level().is_some() || block.syntax.is_some()
+                {
+                    "<span><!--  --></span>"
+                } else {
+                    "<!--  -->"
+                };
+                let patches = super::markdown_split::separator_patches(
+                    self, &(at..at), point..point, syntax,
+                )?;
                 let prepared = self.prepare_text_edits_with_patch_policy(
                     vec![TextEdit::new(at..at, "<!--  -->")], Some(patches), true,
                 )?;

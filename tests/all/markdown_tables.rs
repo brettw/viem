@@ -918,7 +918,7 @@ fn owned_table_row_insertion_and_header_removal_keep_list_and_quote_prefixes() {
     }
 }
 #[test]
-fn typed_code_pipe_is_protected_and_code_newline_rejection_is_atomic() {
+fn typed_code_pipe_and_cell_break_keep_both_literal_segments() {
     let mut document = doc("| `ab` | plain |\n| - | - |", Format::Markdown);
     document
         .apply_model_request(ModelRequest::ApplyTextEdits {
@@ -932,14 +932,18 @@ fn typed_code_pipe_is_protected_and_code_newline_rejection_is_atomic() {
         .unwrap()
         .contains("`a\\|b`"));
     let before = document.source_bytes();
-    assert!(document
-        .apply_model_request(ModelRequest::ApplyTextEdits {
-            document: document.id(),
-            revision: document.revision(),
-            edits: vec![TextEdit::new(1..1, "\n")]
-        })
-        .is_err());
+    document.apply_model_request(ModelRequest::ApplyTextEdits {
+        document: document.id(),
+        revision: document.revision(),
+        edits: vec![TextEdit::new(1..1, "\n")],
+    }).unwrap();
+    assert_eq!(document.text(), "a\n|b\nplain");
+    let after = document.source_bytes();
+    assert_eq!(after, b"| `a`<br>`\\|b` | plain |\n| - | - |");
+    assert!(document.undo());
     assert_eq!(document.source_bytes(), before);
+    assert!(document.redo());
+    assert_eq!(document.source_bytes(), after);
 }
 
 #[test]

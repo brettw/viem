@@ -91,7 +91,9 @@ container, including its first and last lines.
 - Opening above a list continuation keeps the new paragraph and the
   continuation in the same item. A heading inside a list is a paragraph of
   that item. Opening beside it keeps the heading on its text and creates
-  ordinary item prose. A hard break stays inside the heading.
+  ordinary item prose. In every container, Enter before the first character
+  of a heading opens ordinary prose above it. Splitting inside the heading
+  retains its level on both halves. A hard break stays inside the heading.
 - A code fence needs its own line. When converting prose with a standalone
   HTML anchor at either edge, keep that anchor in an editable empty paragraph
   on its original side of the fence. For example, converting
@@ -108,7 +110,10 @@ container, including its first and last lines.
 - Complete Markdown blocks pasted (Native Paste or a `*`/`+` put) into a
   quote or alert go inside it, writing its prefix on every line and blank
   separator. A quote inside a list item, like a paragraph outside quotes,
-  takes them at the top level.
+  takes them at the top level. Keep complete blocks in the owning item
+  when inserting before retained text in a continuation or nested item,
+  or between the two halves of an item heading. Moving those blocks to the
+  top level would separate the retained text from its parent.
 - Turning either button off with the caret on an empty final line of a quote
   or code block that has other lines ends the container before that line, as
   Enter's exit does.

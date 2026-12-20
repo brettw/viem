@@ -1192,6 +1192,30 @@ fn delimiter(alignment: TableAlignment) -> String {
 }
 
 impl Document {
+    /// Downstream at the end of a code span lies past the backticks,
+    /// even on the last visible character of a cell.
+    pub(super) fn markdown_cell_insertion_point(
+        &self, at: usize, affinity: Option<BoundaryAffinity>,
+    ) -> Result<usize, DocumentError> {
+        if affinity == Some(BoundaryAffinity::Downstream) {
+            if let Some(closing) = super::super::markdown_code::closing_boundary(self, at)? {
+                return Ok(closing.end);
+            }
+        }
+        super::super::source_edit::document_insertion_point(self, at, affinity)?
+            .ok_or(DocumentError::AmbiguousProjection)
+    }
+
+    /// Cell breaks are markup outside the literal span. Both GFM and
+    /// Markdown regions in HTML cells use the same delimiter transitions.
+    pub(super) fn table_code_breaks(
+        &self, range: &Range<usize>, source: usize, replacement: &str,
+    ) -> Result<Option<Vec<SourcePatch>>, ModelTransactionError> {
+        let patches = markdown_split::patches_with_separator(self, range, replacement, "<br>", Some(source))?
+            .ok_or_else(|| unsupported("A literal code span cannot contain a table cell line break."))?;
+        Ok(Some(patches))
+    }
+
     /// A Markdown placeholder must stand outside raw HTML. Include only
     /// balanced presentation wrappers enclosing the table alone, and put a
     /// same-line comment on its own line to preserve its displayed boundary.
@@ -1463,27 +1487,18 @@ impl Document {
         if !literal {
             return Ok(None);
         }
-        if in_code && edit.replacement.contains('\n') {
-            return Err(unsupported(
-                "A literal code span cannot contain a table cell line break.",
-            ));
-        }
         let source = if edit.range.is_empty() {
-            let outside_code = if affinity == Some(BoundaryAffinity::Downstream) {
-                super::super::markdown_code::closing_boundary(self, edit.range.start)?.map(|closing| closing.end)
-            } else { None };
-            let at = outside_code.or_else(|| super::super::source_edit::insertion_point(
-                self.projection(),
-                edit.range.start,
-                affinity,
-            ))
-            .ok_or(DocumentError::AmbiguousProjection)?;
+            let at = self.markdown_cell_insertion_point(edit.range.start, affinity)?;
             at..at
         } else {
             self.projection()
                 .source_range(edit.range.clone())
                 .ok_or(DocumentError::AmbiguousProjection)?
         };
+        if in_code && edit.replacement.contains('\n') {
+            let replacement = edit.replacement.replace('|', "\\|");
+            return self.table_code_breaks(&edit.range, source.start, &replacement);
+        }
         let syntax = if in_code {
             edit.replacement.replace('|', "\\|")
         } else {

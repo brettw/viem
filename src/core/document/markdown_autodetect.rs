@@ -998,22 +998,6 @@ impl Document {
             marker.start - block.range.start..marker.end - block.range.start,
             "",
         );
-        let width = body
-            .split(|ch| ch != delimiter)
-            .map(str::len)
-            .max()
-            .unwrap_or(0)
-            .max(2)
-            + 1;
-        let fence = delimiter.to_string().repeat(width);
-        let nl = self.file_format().spelling();
-        let body = body
-            .split('\n')
-            .map(|line| format!("{continued}{line}"))
-            .collect::<Vec<_>>()
-            .join(nl);
-        let language = self.projection().default_code_language(block.range.start).unwrap_or_default();
-        let mut syntax = format!("{first_prefix}{fence}{language}{nl}{body}{nl}{continued}{fence}");
         let at = if marker == block.range {
             self.markdown_body_start(&block)?
         } else {
@@ -1027,9 +1011,10 @@ impl Document {
             Err(error) => return Err(error),
         };
         let suffix = edges.suffix_start;
+        let language = self.projection().default_code_language(block.range.start).unwrap_or_default();
+        let (opening, body, closing) = edges.enclose(&body, delimiter, &language, first_prefix, &continued);
         let mut edits = Vec::new();
         if edges.prefix_end.is_some() {
-            syntax.replace_range(..first_prefix.len(), &format!("{nl}{continued}"));
             if marker.start == block.range.start {
                 edits.push(TextEdit::new(marker, "\n"));
             } else {
@@ -1040,14 +1025,13 @@ impl Document {
             edits.push(TextEdit::new(marker, ""));
         }
         if suffix.is_some() {
-            syntax.push_str(nl);
-            syntax.push_str(&continued);
             if caret == block.range.end {
                 edits.last_mut().unwrap().replacement.push('\n');
             } else {
                 edits.push(TextEdit::new(block.range.end..block.range.end, "\n"));
             }
         }
+        let syntax = spell_logical_breaks(&format!("{opening}{body}{closing}"), self.file_format());
         let mut patches = vec![SourcePatch::primary(
             edges.prefix_end.unwrap_or(physical.start)..suffix.unwrap_or(end),
             self.encoding().encode_fragment(&syntax)?,

@@ -176,6 +176,13 @@ pub(super) fn marker_prefix_geometry(text: &str) -> Option<(usize, usize)> {
         .map(|marker| (marker.content_start, marker.content_indent))
 }
 
+/// This slice ends at the parser's body start. A confirmed chain of
+/// markers like '- - - ' is not a thematic break with the body removed.
+pub(super) fn parsed_marker_geometry(prefix: &str) -> Option<(usize, usize)> {
+    marker_with_break(prefix, 0, |_| false)
+        .map(|marker| (marker.content_start, marker.content_indent))
+}
+
 /// Reuse the original grammar ownership after quote prefixes or whitespace
 /// have been projected. Source identities, rather than the cooked spelling,
 /// decide which item owns each physical row.

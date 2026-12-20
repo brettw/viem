@@ -956,49 +956,32 @@ fn paragraph_insertion_patches(
             level: owner_level, item_start: true, ..
         } if owner_level == level) && owner.list_item_owner() == Some(item_owner)
     }).ok_or(DocumentError::AmbiguousProjection)?;
-    let body_at = document
-        .projection()
-        .source_insertion_point(owner.range.start, true)
-        .ok_or(DocumentError::AmbiguousProjection)?;
+    let body_at = document.markdown_body_start(&owner)?;
     let line = document
         .state()
         .source_hard_lines
         .line_at_offset(body_at)
         .and_then(|index| document.state().source_hard_lines.get(index))
         .ok_or(DocumentError::AmbiguousProjection)?;
-    let bytes = document
-        .state()
-        .source
-        .bytes_in(line.clone())
-        .ok_or(DocumentError::AmbiguousProjection)?;
-    let decoded = document.encoding().decode_region(&bytes, line.start)?;
-    let quote = super::super::markdown_quotes::prefix(&decoded.text);
-    let quote_prefix = &decoded.text[..quote];
-    let Some(prefix_len) =
-        super::super::markdown_blocks::marker_prefix_length(&decoded.text[quote..])
-    else {
-        return Ok(None);
-    };
-    let prefix = &decoded.text[quote..quote + prefix_len];
-    let indent_len = prefix.len() - prefix.trim_start_matches([' ', '\t']).len();
-    let indent = &prefix[..indent_len];
-    let delimiter = prefix[indent_len..]
-        .chars()
-        .find(|ch| !ch.is_ascii_digit())
-        .ok_or(DocumentError::AmbiguousProjection)?;
+    let bytes = document.source_bytes_in(line.start..body_at)?;
+    let markers = document.encoding().decode_region(&bytes, line.start)?.text;
+    // Opening a sibling would leave a quote entered partway through
+    // this item. Continue that quoted paragraph at its own depth.
+    let continuation = if block.quote_depth > owner.quote_depth {
+        let (_, _, prefix) = document.markdown_list_continuation_at_depth(at, &block, block.quote_depth)
+            .map_err(|_| DocumentError::AmbiguousProjection)?;
+        Some(super::markdown_split::paragraph_separator(&block, at, &prefix))
+    } else { None };
+    let sibling = |number| super::markdown_list_edit::sibling_prefix(
+        &markers, !owner.range.is_empty(), ordered, number,
+    );
     let insert_before_label = at == owner.range.start
         && breaks
             .last()
             .is_some_and(|last| *last + 1 == text.len());
     let mut syntax = String::new();
     if insert_before_label {
-        syntax.push_str(quote_prefix);
-        syntax.push_str(indent);
-        if ordered {
-            syntax.push_str(&ordinal.to_string());
-        }
-        syntax.push(delimiter);
-        syntax.push(' ');
+        syntax.push_str(&sibling(ordinal)?);
     }
     let mut start = 0;
     let mut number = ordinal;
@@ -1014,20 +997,23 @@ fn paragraph_insertion_patches(
     };
     for &boundary in breaks {
         push_segment(&mut syntax, &text[start..boundary], start > 0 || insert_before_label);
-        syntax.push_str(document.file_format().spelling());
-        if !(insert_before_label && boundary + 1 == text.len()) {
-            syntax.push_str(quote_prefix);
-            syntax.push_str(indent);
-            number = number.saturating_add(1);
-            if ordered {
-                syntax.push_str(&number.to_string());
+        if let Some(continued) = &continuation {
+            syntax.push_str(&spell_logical_breaks(continued, document.file_format()));
+        } else {
+            syntax.push_str(document.file_format().spelling());
+            if !(insert_before_label && boundary + 1 == text.len()) {
+                number = number.saturating_add(1);
+                syntax.push_str(&sibling(number)?);
             }
-            syntax.push(delimiter);
-            syntax.push(' ');
         }
         start = boundary + 1;
     }
     push_segment(&mut syntax, &text[start..], true);
+    if !insert_before_label && at == block.range.end && start == text.len()
+        && super::markdown_list_edit::quote_inside_item(&block)
+    {
+        syntax.push_str("<span></span>");
+    }
     let source_at = if insert_before_label {
         line.start
     } else {
@@ -1039,7 +1025,7 @@ fn paragraph_insertion_patches(
             )
             .ok_or(DocumentError::AmbiguousProjection)?
     };
-    if !insert_before_label && block.range.is_empty() && !prefix.ends_with([' ', '\t']) {
+    if !insert_before_label && block.range.is_empty() && !markers.ends_with([' ', '\t']) {
         syntax.insert(0, ' ');
     }
     Ok(Some(vec![SourcePatch::primary(

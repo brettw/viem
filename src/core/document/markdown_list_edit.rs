@@ -18,7 +18,7 @@ pub(super) fn sibling_prefix(
     loop {
         let quote = crate::document::markdown_quotes::prefix(&text[at..]);
         if quote > 0 { at += quote; continue; }
-        let Some((bytes, columns)) = crate::document::markdown_blocks::marker_prefix_geometry(&text[at..]) else { break; };
+        let Some((bytes, columns)) = crate::document::markdown_blocks::parsed_marker_geometry(&text[at..]) else { break; };
         if nonempty_body && at + bytes == text.len() && !text.ends_with([' ', '\t']) { break; }
         markers.push((at..at + bytes, columns));
         at += bytes;
@@ -43,7 +43,23 @@ pub(super) fn sibling_prefix(
     Ok(result)
 }
 
+pub(super) fn quote_inside_item(block: &crate::document::Block) -> bool {
+    block.containers.iter().rposition(|member| member.container.kind == ContainerKind::ListItem)
+        .is_some_and(|item| block.containers[item + 1..].iter().any(|member|
+            member.container.kind == ContainerKind::Quote))
+}
+
 impl Document {
+    pub(super) fn markdown_continuation_prefix(
+        &self, block: &crate::document::Block, at: usize,
+    ) -> Result<String, ModelTransactionError> {
+        if block.list_level().is_some() {
+            Ok(self.markdown_list_continuation_context(at)?.2)
+        } else {
+            Ok("> ".repeat(block.quote_depth))
+        }
+    }
+
     /// Resolve continuation syntax from the owning item, including separator
     /// paragraphs whose own physical row has no marker or indentation.
     pub(super) fn markdown_list_continuation_context(
@@ -91,7 +107,7 @@ impl Document {
             if quote > 0 {
                 continuation.push_str(&remaining[..quote]);
                 remaining = &remaining[quote..];
-            } else if let Some((bytes, columns)) = crate::document::markdown_blocks::marker_prefix_geometry(remaining) {
+            } else if let Some((bytes, columns)) = crate::document::markdown_blocks::parsed_marker_geometry(remaining) {
                 // This slice stops at the first visible character. A trailing
                 // inline emphasis opener is not another bare list marker.
                 if !owner.range.is_empty() && bytes == remaining.len()
@@ -117,6 +133,20 @@ impl Document {
             for _ in quote_depth..owner.quote_depth {
                 let quote = continuation.rfind('>').ok_or(DocumentError::AmbiguousProjection)?;
                 continuation.truncate(quote);
+            }
+        }
+        // A continuation already spells the indentation of this exact
+        // owner. Keep tabs and quote spacing, even when the first item
+        // marker would generate an equivalent number of spaces.
+        if quote_depth == block.quote_depth && !block.range.is_empty()
+            && matches!(block.kind, BlockKind::ListItem { item_start: false, .. })
+        {
+            let start = self.insertion_site(block, block.range.start, BoundaryAffinity::Downstream, InsertionKind::Block)?;
+            let (_, line) = self.physical_line_ranges(self.physical_line_index_at_source(start)?)?;
+            let bytes = self.source_bytes_in(line.start..start)?;
+            let prefix = self.encoding().decode_region(&bytes, line.start)?.text;
+            if !prefix.is_empty() && prefix.chars().all(|c| matches!(c, ' ' | '\t' | '>')) {
+                continuation = prefix;
             }
         }
         Ok((owner, decoded, continuation))
@@ -176,7 +206,7 @@ impl Document {
             .ok_or(DocumentError::AmbiguousProjection)?;
         let (owner, decoded, continuation) = self.markdown_list_continuation_context(at)?;
         let source_at = self.insertion_site(&block, at, affinity, InsertionKind::Block)?;
-        let mut separator = format!("\n{}\n{continuation}", continuation.trim_end_matches([' ', '\t']));
+        let mut separator = markdown_split::paragraph_separator(&block, at, &continuation);
         if at == block.range.start {
             separator.insert_str(0, "<span></span>");
             if block.range.is_empty() && owner.id == block.id && !decoded.text.ends_with([' ', '\t']) {
@@ -190,9 +220,6 @@ impl Document {
             if !block.range.is_empty() || self.markdown_inline_suffix(source_at)?.is_none() {
                 separator.push_str("<span></span>");
             }
-        } else if let Some(level) = block.heading_level().filter(|_| at != block.range.start) {
-            separator.push_str(&"#".repeat(level as usize));
-            separator.push(' ');
         }
         // A folded ending contributes one visible space. Replace that exact
         // source run with the new separator instead of first deleting it in a
@@ -368,13 +395,9 @@ impl Document {
                 .max()
                 .unwrap();
             let last = &blocks[*last_index];
-            let source_at = self
-                .projection()
-                .source_insertion_point(first.range.start, true)
-                .ok_or(DocumentError::AmbiguousProjection)?;
+            let source_at = self.markdown_body_start(first)?;
             let source_end = if last.range.is_empty() {
-                self.projection()
-                    .source_insertion_point(last.range.start, true)
+                Some(self.markdown_body_start(last)?)
             } else {
                 self.projection()
                     .source_range(last.range.clone())
@@ -601,8 +624,11 @@ impl Document {
         at: usize,
         block: &crate::document::Block,
     ) -> Result<PreparedModelTransaction, ModelTransactionError> {
-        let following_override = (at < block.range.end).then(|| block.style.clone());
-        self.prepare_open_paragraph_with_following(at, at, true, following_override)
+        // Enter before the first character opens ordinary prose above the
+        // heading, as O does. Only an interior split has two styled halves.
+        let above = at == block.range.start && !block.range.is_empty() && block.heading_level().is_some();
+        let following_override = (!above && at < block.range.end).then(|| block.style.clone());
+        self.prepare_open_paragraph_with_following(at, at, !above, following_override)
     }
 
     pub(super) fn prepare_open_line(
@@ -721,30 +747,20 @@ impl Document {
         let mut scratch = self.scratch_document();
         let mut sources = PatchComposition::new(self.source_byte_len());
         let split = if let Some(level) = heading_start {
-            let source_at =
-                crate::document::source_edit::insertion_point(scratch.projection(), at, None)
-                    .ok_or(DocumentError::AmbiguousProjection)?;
-            let source_line = scratch
-                .state()
-                .source_hard_lines
-                .line_at_offset(source_at)
-                .and_then(|index| scratch.state().source_hard_lines.get(index))
-                .ok_or(DocumentError::AmbiguousProjection)?;
+            let start = scratch.insertion_site(&block, at, BoundaryAffinity::Downstream, InsertionKind::Block)?;
             // Opening before a heading must precede its complete source
             // owner. Inserting after its prefix would expose the retained
             // closing hashes or leave a Setext underline on the wrong body.
-            let syntax = format!(
-                "{} {}",
-                "#".repeat(level as usize),
-                scratch.file_format().spelling().repeat(2)
-            );
-            scratch.prepare_text_edits_with_patches(
-                vec![TextEdit::new(at..at, "\n")],
-                Some(vec![SourcePatch::primary(
-                    source_line.start..source_line.start,
-                    scratch.encoding().encode_fragment(&syntax)?,
-                )]),
-            )?
+            let syntax = if after {
+                format!("{} \n\n", "#".repeat(level as usize))
+            } else {
+                let line = scratch.physical_line_index_at_source(start)?;
+                let adjacent = line.checked_sub(1).map(|prev| scratch.physical_line_ranges(prev))
+                    .transpose()?.is_some_and(|(_, content)| !content.is_empty());
+                if adjacent { "\n<span></span>\n\n" } else { "<span></span>\n\n" }.to_owned()
+            };
+            let patches = markdown_split::separator_patches(&scratch, &(at..at), start..start, &syntax)?;
+            scratch.prepare_text_edits_with_patches(vec![TextEdit::new(at..at, "\n")], Some(patches))?
         } else if block.range.is_empty() && block.kind == BlockKind::Paragraph
             && block.list_level().is_some() && !self.is_trailing_blank_list_paragraph(&block)? {
             scratch.prepare_list_paragraph(at, BoundaryAffinity::Downstream)?
@@ -941,11 +957,7 @@ impl Document {
         let source_at = self.insertion_site(&block, at, BoundaryAffinity::Downstream, InsertionKind::Split)?;
         let edit = TextEdit::new(at..at, "\n");
         let mut range = source_at..source_at;
-        let inner_quote = block.containers.iter().rposition(|member|
-            member.container.kind == ContainerKind::ListItem)
-            .is_some_and(|item| block.containers[item + 1..].iter().any(|member|
-                member.container.kind == ContainerKind::Quote));
-        if inner_quote {
+        if quote_inside_item(&block) {
             // Bare quote syntax within the item has no paragraph leaf.
             // Materialize either empty side of the split without changing
             // its list or quote ownership or adding visible content.

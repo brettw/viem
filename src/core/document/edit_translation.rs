@@ -240,6 +240,17 @@ impl Document {
         payload: Option<&FormattedPayloadEdit>,
     ) -> Result<Option<Vec<SourcePatch>>, ModelTransactionError> {
         let affinity = payload.and_then(|edit| edit.boundary_affinity);
+        // A complete heading moved as a formatted fragment owns its
+        // marker. Leaving that marker behind promotes the next paragraph.
+        if self.format().is_markdown() && payload.is_some() && edit.replacement.is_empty() && !edit.range.is_empty()
+            && super::super::edit_boundary::paragraph_at(self, edit.range.start)?.is_some_and(|block|
+                block.heading_level().is_some() && block.containers.is_empty()
+                    && block.range.start == edit.range.start && block.range.end + 1 == edit.range.end)
+        {
+            if let Some(patches) = self.markdown_complete_row_deletion_patches(&edit.range, &edit.range)? {
+                return Ok(Some(patches));
+            }
+        }
         if self.format() == Format::Markdown && edit.range.is_empty()
             && edit.replacement.ends_with('\n')
             && payload.is_none_or(|payload| payload.payload.break_offsets().iter().copied()
@@ -251,9 +262,7 @@ impl Document {
             {
                 if self.projection().style_spans_for_region(&edit.range).is_empty() {
                     let super::super::BlockKind::Heading(level) = block.kind else { unreachable!() };
-                    let body = self.projection().source_insertion_point(block.range.start, true)
-                        .ok_or(DocumentError::AmbiguousProjection)?;
-                    let at = self.physical_line_at_source(body)?.content_range.start;
+                    let at = self.insertion_site(&block, block.range.start, BoundaryAffinity::Downstream, InsertionKind::Block)?;
                     let mut syntax = String::new();
                     for paragraph in edit.replacement[..edit.replacement.len() - 1].split('\n') {
                         syntax.push_str(&"#".repeat(level as usize));

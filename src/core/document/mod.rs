@@ -4293,7 +4293,8 @@ mod tests {
             document.projection().blocks()[0].kind,
             BlockKind::Heading(1)
         );
-        assert_eq!(document.projection().blocks()[1].kind, BlockKind::Paragraph);
+        assert_eq!(document.projection().blocks()[1].kind, BlockKind::Heading(1));
+        assert_eq!(document.source_bytes(), b"# he\n\n# ad\n\nbody\n\nlast");
     }
 
     #[test]

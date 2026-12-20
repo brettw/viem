@@ -321,7 +321,7 @@ fn multiline_rich_paste_uses_the_first_touching_list_owner() {
     let donor = open(b"X\n\nY", Format::Markdown);
     let fragment = donor.clipboard_fragment(0..donor.text().len()).unwrap();
     for (source, at, expected_source) in [
-        ("- - - body", 0, "- - - X\n- Ybody"),
+        ("- - - body", 0, "- - - X\n    - Ybody"),
         ("> - parent\n>   - child\n> - tail", 7,
             "> - parent\n>   - X\n>   - Ychild\n> - tail"),
         ("- parent\n  - child\n\n  continuation\n- tail", 13,

@@ -1,5 +1,42 @@
 //! Keep inline delimiter scopes valid when edits split or join formatted lines.
 use super::*;
+use crate::document::BlockKind;
+
+/// Work from the actual formatted splices, independent of which command or
+/// source spelling produced them. Only added logical boundaries split prose.
+/// A move, an undo or a change to the view is not an insertion.
+pub(super) fn verify_inserted_breaks(
+    document: &Document, prepared: &PreparedModelTransaction,
+) -> Result<(), DocumentError> {
+    if !document.format().is_markdown() || document.history.is_transient() || prepared.summary.kind != ModelChangeKind::TextEdits {
+        return Ok(());
+    }
+    let PreparedPublication::State(state) = &prepared.publication else { return Ok(()) };
+    // Cheap rejection for the common single-character edit. Compound
+    // edits can insert and delete breaks at different locations.
+    let splices = prepared.summary.formatted_splices();
+    if splices.len() == 1 && state.projection.hard_line_count() <= document.projection().hard_line_count() {
+        return Ok(());
+    }
+    let mut delta = 0isize;
+    for (index, splice) in splices.iter().enumerate() {
+        let old = splice.old_range();
+        let start = old.start.checked_add_signed(delta).ok_or(DocumentError::VerificationFailed)?;
+        let new = start..start + splice.inserted_len();
+        delta += new.len() as isize - old.len() as isize;
+        let breaks = |projection: &FormattedDocument, range: &Range<usize>| {
+            let line = |at| projection.hard_line_at_offset(at).ok_or(DocumentError::VerificationFailed);
+            Ok::<_, DocumentError>(line(range.end)? - line(range.start)?)
+        };
+        if new.is_empty() || breaks(&state.projection, &new)? <= breaks(document.projection(), &old)? {
+            continue;
+        }
+        let left = if index == 0 { 0 } else { splices[index - 1].old_range().end };
+        let right = splices.get(index + 1).map_or(document.projection().text_tree().byte_len(), |s| s.old_range().start);
+        verify_retained_sides(document, prepared, &old, left..right)?;
+    }
+    Ok(())
+}
 
 /// A split may add a separator, a whole table or pasted blocks. The
 /// retained sides keep their inline properties and link targets even when
@@ -10,14 +47,24 @@ pub(super) fn verify_survivors(
     prepared: &PreparedModelTransaction,
     range: &Range<usize>,
 ) -> Result<(), DocumentError> {
+    verify_retained_sides(document, prepared, range, 0..document.projection().text_tree().byte_len())
+}
+
+fn verify_retained_sides(
+    document: &Document,
+    prepared: &PreparedModelTransaction,
+    range: &Range<usize>,
+    bounds: Range<usize>,
+) -> Result<(), DocumentError> {
     let PreparedPublication::State(state) = &prepared.publication else { return Ok(()) };
     let before = document.projection();
     let after = &state.projection;
     let mut candidate = None;
     for (at, left) in [(range.start, true), (range.end, false)] {
         let Some(block) = crate::document::edit_boundary::paragraph_at(document, at)? else { continue };
-        if block.markdown_html || block.style.is_code_block() || block.thematic_break { continue; }
-        let region = if left { block.range.start..at } else { at..block.range.end };
+        if block.markdown_html || block.style.is_code_block() || block.thematic_break
+            || before.table_cell_at(at).is_some() { continue; }
+        let region = if left { block.range.start.max(bounds.start)..at } else { at..block.range.end.min(bounds.end) };
         if region.is_empty() { continue; }
         // Map the outer edge inward. The split itself can have several
         // source-backed destinations (for example a newly inserted table).
@@ -33,15 +80,26 @@ pub(super) fn verify_survivors(
         // An item split deliberately creates a new sibling. Compare the
         // enclosing path, not snapshot-local container IDs or ordinals.
         // The list paragraph operation additionally verifies item identity.
-        if block.list_level().is_some() || block.quote_depth > 0 {
-            let retained = after.blocks_for_region(&(start..start + region.len())).into_iter()
-                .find(|b| b.range.contains(&start)).ok_or(DocumentError::VerificationFailed)?;
-            if retained.quote_depth != block.quote_depth || retained.list_level() != block.list_level()
-                || !retained.containers.iter().map(|m| &m.container.kind)
-                    .eq(block.containers.iter().map(|m| &m.container.kind))
-            {
-                return Err(DocumentError::VerificationFailed);
-            }
+        let retained = after.blocks_for_region(&(start..start + region.len())).into_iter()
+            .find(|b| b.range.contains(&start)).ok_or(DocumentError::VerificationFailed)?;
+        // A recognized fence converts prose to literal code. An ordered
+        // marker beyond CommonMark's nine digits becomes literal text.
+        if retained.style.is_code_block()
+            || matches!(block.kind, BlockKind::ListItem { ordered: true, ordinal: 999_999_999.., .. })
+                && retained.list_level().is_none()
+        {
+            continue;
+        }
+        // A replacement that consumes an old paragraph boundary first
+        // joins the selected paragraphs under their surviving owner.
+        // The right tail inherits that owner, but keeps its inline style.
+        let joined = !left && range.start < block.range.start;
+        if !joined && (retained.style != block.style
+            || retained.quote_depth != block.quote_depth || retained.list_level() != block.list_level()
+            || !retained.containers.iter().map(|m| &m.container.kind)
+                .eq(block.containers.iter().map(|m| &m.container.kind)))
+        {
+            return Err(DocumentError::VerificationFailed);
         }
         super::list_indent::verify_shifted_character_styles(before, after, &region, start)?;
 
@@ -161,6 +219,23 @@ pub(super) fn patches(
     range: &Range<usize>,
     replacement: &str,
 ) -> Result<Option<Vec<SourcePatch>>, ModelTransactionError> {
+    if document.format().is_markdown() && replacement.contains('\n') {
+        if let Some(block) = crate::document::edit_boundary::paragraph_at(document, range.start)?
+            .filter(|block| range.end < block.range.end && !block.markdown_html && !block.style.is_code_block()
+                && (block.heading_level().is_some() || block.list_level().is_some() || block.quote_depth > 0))
+        {
+            let prefix = document.markdown_continuation_prefix(&block, range.start)?;
+            let mut separator = prose_separator(&block, true, &prefix);
+            // A marker with no body cannot own an indented continuation
+            // after a blank line. Materialize the empty left paragraph.
+            if range.start == block.range.start && block.list_level().is_some()
+                && replacement.starts_with('\n')
+            {
+                separator.insert_str(0, "<span></span>");
+            }
+            return patches_with_separator(document, range, replacement, &separator, None);
+        }
+    }
     patches_with_separator(document, range, replacement, "\n\n", None)
 }
 
@@ -173,6 +248,22 @@ pub(super) fn hard_break_patches(
     patches_with_scope_policy(document, &(at..at), "\n", separator, Some(source_at), true)
 }
 
+/// A heading marker is part of the leaf, not its container. At the
+/// start it already follows the insertion site. At the end the new
+/// paragraph gets the following style. Only a split repeats the marker.
+pub(super) fn paragraph_separator(block: &crate::document::Block, at: usize, prefix: &str) -> String {
+    prose_separator(block, block.range.start < at && at < block.range.end, prefix)
+}
+
+pub(super) fn prose_separator(block: &crate::document::Block, resume_body: bool, prefix: &str) -> String {
+    let mut separator = format!("\n{}\n{prefix}", prefix.trim_end_matches([' ', '\t']));
+    if let Some(level) = block.heading_level().filter(|_| resume_body) {
+        separator.push_str(&"#".repeat(level as usize));
+        separator.push(' ');
+    }
+    separator
+}
+
 /// All structural separators, including a whole inserted table, make the
 /// same transition across inline scopes. The owner supplies only the spelling
 /// to write between the closed left side and the reopened right side.
@@ -182,8 +273,12 @@ pub(super) fn separator_patches(
     source: Range<usize>,
     separator: &str,
 ) -> Result<Vec<SourcePatch>, ModelTransactionError> {
-    if let Some(patches) = patches_with_separator(document, range, "\n", separator, Some(source.start))? {
-        return Ok(patches);
+    // A complete source replacement (such as an empty paragraph's
+    // placeholder) already owns the bytes on both sides of its body.
+    if !range.is_empty() || source.is_empty() {
+        if let Some(patches) = patches_with_separator(document, range, "\n", separator, Some(source.start))? {
+            return Ok(patches);
+        }
     }
     let spelling = spell_logical_breaks(separator, document.file_format());
     Ok(vec![SourcePatch::primary(source, document.encoding().encode_fragment(&spelling)?)])
@@ -279,13 +374,29 @@ fn patches_with_scope_policy(
         }
         at..at
     } else {
-        let Some(source) = projection.source_range(range.clone()) else {
+        let Some(mut source) = projection.source_range(range.clone()) else {
             return Ok(None);
         };
+        // A folded source ending contributes one selected space. Its
+        // continuation prefix is outside the visible hull. Reuse the
+        // existing prefix when replacing that ending with a paragraph.
+        if insertion_source.is_none() && replacement.contains('\n') && range.end < line.end {
+            if let Some(next) = projection.source_boundary_downstream(range.end).filter(|&next| next > source.end) {
+                let (_, row) = document.physical_line_ranges(document.physical_line_index_at_source(next)?)?;
+                if source.end == row.start {
+                    let bytes = document.source_bytes_in(source.end..next)?;
+                    let gap = document.encoding().decode_region(&bytes, source.end)?.text;
+                    let prefix = crate::document::markdown_quotes::prefix(&gap);
+                    if prefix > 0 && separator.ends_with(&gap[..prefix]) {
+                        source.end += document.encoding().encode_fragment(&gap[..prefix])?.len();
+                    }
+                }
+            }
+        }
         source
     };
     scopes.retain(|scope| scope.opening.end <= source.end && source.start <= scope.closing.start);
-    if scopes.is_empty() {
+    if scopes.is_empty() && (insertion_source.is_some() || separator == "\n\n") {
         return Ok(None);
     }
     scopes.sort_by_key(|scope| (scope.opening.start, std::cmp::Reverse(scope.closing.end)));
@@ -953,7 +1064,13 @@ fn repair_flanking_pass(
             .bytes_in(opening.end..closing.start)
             .ok_or(DocumentError::AmbiguousProjection)?;
         let body = document.encoding().decode_region(&body, opening.end)?.text;
-        if body.is_empty() || body.contains(&document.file_format().spelling().repeat(2)) {
+        // A separator between already balanced halves may include
+        // continuation indentation. The two outer markers no longer form
+        // a pair that flanking repair should rewrite.
+        let ending = document.file_format().spelling();
+        let has_separator = body.split_once(ending).and_then(|(_, rest)| rest.rsplit_once(ending))
+            .is_some_and(|(between, _)| between.split(ending).any(|line| line.trim_matches([' ', '\t']).is_empty()));
+        if body.is_empty() || has_separator {
             continue;
         }
         // Recognize this exact scope in its edited physical context. Entities
@@ -1315,6 +1432,27 @@ mod tests {
                 format!("a{suffix}").into_bytes(), Encoding::Utf8, Format::Markdown,
             ).unwrap();
             assert_eq!(doc.markdown_inline_suffix(1).unwrap().is_some(), hidden, "{suffix}");
+        }
+    }
+
+    #[test]
+    fn authored_and_reprojected_splits_cannot_drop_the_surviving_heading() {
+        for authored in [false, true] {
+            let source = b"> # abc";
+            let mut doc = Document::from_bytes(source.to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
+            let revision = doc.revision();
+            let patches = vec![SourcePatch::primary(5..5, b"\n>\n> ".to_vec())];
+            let prepared = if authored {
+                doc.prepare_text_edits_with_patch_policy(
+                    vec![TextEdit::new(1..1, "\n")], Some(patches), true,
+                )
+            } else {
+                doc.prepare_reprojected_source_patches(patches)
+            }.unwrap();
+            assert!(matches!(doc.commit_model_transaction(prepared),
+                Err(ModelTransactionError::Document(DocumentError::VerificationFailed))));
+            assert_eq!(doc.revision(), revision);
+            assert_eq!(doc.source_bytes(), source);
         }
     }
 

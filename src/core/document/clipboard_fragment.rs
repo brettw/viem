@@ -787,7 +787,14 @@ impl Document {
             && self.projection().table_cell_at(range.start).is_some_and(|(grid, _, cell)| {
                 grid.html.is_some() && range.end <= cell.range.end
             });
-        if simple_inline || cell_text {
+        // A captured line break can include the old row's quote/list
+        // prefix. Prefer the destination's spelling if it reproduces all
+        // of the fragment's visible properties and link targets.
+        let container_text = !whole && self.format().is_markdown() && !export.requires_source_semantics
+            && !export.hard_breaks.is_empty() && export.table_cells.is_empty()
+            && self.projection().blocks_for_region(&(range.start..range.start)).iter()
+                .any(|b| b.list_level().is_some() || b.quote_depth > 0);
+        if simple_inline || cell_text || container_text {
             let payload = FormattedTextPayload::new(&self.hard_line_snapshot(), text, export.hard_breaks.clone())
                 .map_err(|_| DocumentError::FormattedPayloadCannotReproject)?;
             for affinity in [None, Some(BoundaryAffinity::Upstream), Some(BoundaryAffinity::Downstream)] {

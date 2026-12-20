@@ -1589,6 +1589,11 @@ impl Document {
             }
         }
 
+        // Verify the final composition, including authored syntax, clipboard
+        // payloads and source reprojections. Intermediate patches can lack
+        // the paragraph style that a subsequent step of this edit restores.
+        markdown_split::verify_inserted_breaks(self, &prepared)?;
+
         // Validate every remaining fallible condition before publishing.
         if let PreparedPublication::History { target, .. } = &prepared.publication {
             if self.history.state_at_node(*target).is_none() {
@@ -2349,20 +2354,8 @@ impl Document {
         let retry = (!authored_syntax && self.format() == Format::Markdown
             && edits.iter().any(|edit| edit.replacement.contains(['[', ']'])))
             .then(|| (edits.clone(), explicit_source_patches.clone()));
-        // Verify a paragraph or hard break regardless of its command entry
-        // path. Replacements, authored conversions and compound changes can
-        // intentionally change roles and have their own semantic contracts.
-        let split = match edits.as_slice() {
-            [edit] if !authored_syntax && self.format().is_markdown()
-                && edit.range.is_empty() && edit.replacement == "\n"
-                && self.projection().table_cell_at(edit.range.start).is_none() => Some(edit.range.clone()),
-            _ => None,
-        };
         let prepared = self.prepare_text_edits_with_spelling(
             edits, explicit_source_patches, authored_syntax, BracketEscapes::Simplify);
-        if let (Some(range), Ok(candidate)) = (split, &prepared) {
-            markdown_split::verify_survivors(self, candidate, &range)?;
-        }
         match (prepared, retry) {
             (Err(ModelTransactionError::Document(DocumentError::VerificationFailed)), Some((edits, patches))) =>
                 self.prepare_text_edits_with_spelling(edits, patches, authored_syntax, BracketEscapes::Keep),
@@ -6304,6 +6297,16 @@ impl Document {
         let Some(mut block) = blocks.pop() else {
             return Ok(None);
         };
+
+        // Deleting the first contributor can turn an interior hidden gap
+        // into leading syntax. Moving spans alone cannot discover that new
+        // paragraph body offset, even if the original had no delimiters.
+        if edit.range.start == block.range.start && !edit.range.is_empty()
+            && edit.replacement.is_empty() && edit.range.end < block.range.end
+            && self.projection().source_boundary_downstream(edit.range.end) != Some(patch.range.end)
+        {
+            return Ok(None);
+        }
 
         // This strategy moves contributors without parsing. An edit inside
         // recorded delimiters must also refresh their relative coordinates.

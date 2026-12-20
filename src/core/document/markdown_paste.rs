@@ -1,7 +1,8 @@
 //! External text pasted into Markdown Preview is interpreted as Markdown.
 //! Complete pasted blocks keep their own structure inside the destination's
-//! innermost quote (or at the top level outside quotes); only a leading or
-//! trailing partial paragraph joins the destination paragraph's inline
+//! innermost quote or at the top level, unless that would orphan a list
+//! continuation or nested item. Only a leading or trailing partial paragraph
+//! joins the destination paragraph's inline
 //! content. Every step is prepared on a scratch document
 //! and the composed source patches are verified as one transaction.
 use super::replacement::PatchComposition;
@@ -120,8 +121,34 @@ impl Document {
         }
         self.validate_range(&range)?;
         let paste = Paste::parse(markdown);
-        if paste.units.is_empty() || !self.markdown_paste_destination(range.start, affinity)? {
-            return Ok(None);
+        if paste.units.is_empty() { return Ok(None); }
+        if !self.markdown_paste_destination(range.start, affinity)? {
+            let block = self.paragraph_at(range.start)?;
+            if !range.is_empty() || block.style.is_code_block() || block.markdown_html
+                || block.thematic_break || self.projection().table_cell_at(range.start).is_some()
+            {
+                return Ok(None);
+            }
+            // At the first delimiter a block goes outside the inline code.
+            // Within code a linewise clipboard payload is still literal at
+            // the caret. Do not let the register move it to the line start.
+            if range.start != block.range.start || paste.units[0].paragraph {
+                if paste.terminated && self.projection().markdown_replacement_begins_in_code(&range) {
+                    let prefix = self.markdown_continuation_prefix(&block, range.start)?;
+                    let separator = markdown_split::paragraph_separator(&block, range.start, &prefix);
+                    let at = self.insertion_site(&block, range.start, affinity, InsertionKind::Inline)?;
+                    if let Some(patches) = markdown_split::patches_with_separator(
+                        self, &range, markdown, &separator, Some(at),
+                    )? {
+                        let end = range.start + markdown.len();
+                        let prepared = self.prepare_text_edits_with_patch_policy(
+                            vec![TextEdit::new(range, markdown)], Some(patches), true,
+                        )?;
+                        return Ok(Some((prepared, end)));
+                    }
+                }
+                return Ok(None);
+            }
         }
         let partial = paste.units.len() == 1 && paste.units[0].paragraph
             && !paste.terminated && !paste.leading_break;
@@ -189,6 +216,44 @@ impl Document {
             && (last > 0 || !merge_head);
         let blocks = &units[usize::from(merge_head)..units.len() - usize::from(merge_tail)];
 
+        // A top-level block would terminate the parent of a continuation
+        // or nested item. Keep the intervening blocks inside that item.
+        // The same applies between two halves of a heading in an item.
+        if !merge_head && !merge_tail && !blocks.is_empty() && after
+            && (matches!(destination.kind, BlockKind::ListItem { item_start: false, .. })
+                || destination.list_level().is_some_and(|level| level > 0
+                    || before && destination.heading_level().is_some()))
+        {
+            let markdown = paste.source(blocks);
+            let expected = Document::from_bytes(markdown.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)?;
+            let prefix = scratch.markdown_continuation_prefix(&destination, at)?;
+            let separator = markdown_split::paragraph_separator(&destination, at, &prefix);
+            let mut syntax = String::new();
+            let mut text = String::new();
+            if before {
+                syntax.push_str(&markdown_split::paragraph_separator(&destination, destination.range.end, &prefix));
+                text.push('\n');
+            }
+            syntax.push_str(&markdown.replace('\n', &format!("\n{prefix}")));
+            syntax.push_str(&separator);
+            text.push_str(expected.text());
+            text.push('\n');
+            let point = scratch.insertion_site(&destination, at, BoundaryAffinity::Downstream, InsertionKind::Block)?;
+            let patches = markdown_split::separator_patches(&scratch, &(at..at), point..point, &syntax)?;
+            let prepared = scratch.prepare_text_edits_with_patch_policy(
+                vec![TextEdit::new(at..at, &text)], Some(patches), true,
+            )?;
+            apply(&mut scratch, prepared)?;
+            let parent = destination.containers.iter().map(|m| m.container.kind).collect::<Vec<_>>();
+            if !scratch.inserted_blocks_match(at + usize::from(before), &expected, &parent)? {
+                return Ok(None);
+            }
+            let prepared = self.prepare_text_edits_with_patch_policy(
+                vec![TextEdit::new(range.clone(), &text)], Some(sources.source_patches()), true,
+            )?;
+            markdown_split::verify_survivors(self, &prepared, &range)?;
+            return Ok(Some((prepared, at + text.len())));
+        }
         let leading = before;
         let retained_empty = destination.range.is_empty()
             && scratch.markdown_inline_suffix(scratch.insertion_site(&destination, at, BoundaryAffinity::Downstream, InsertionKind::Block)?)?.is_some();
@@ -242,8 +307,11 @@ impl Document {
         let new_end = (region_end as isize + delta) as usize;
         let old = self.projection().text_tree().slice(region_start..region_end).map_err(DocumentError::FormattedTextStorage)?;
         let new = scratch.projection().text_tree().slice(region_start..new_end).map_err(DocumentError::FormattedTextStorage)?;
-        let prefix = common_prefix(&old, &new);
-        let suffix = common_suffix(&old[prefix..], &new[prefix..]);
+        // Equal text inside the replacement is not a survivor. For
+        // example, pasting "line" before "[link](d)" must not move the
+        // insertion into the label just because both start with "lin".
+        let prefix = common_prefix(&old[..range.start - region_start], &new);
+        let suffix = common_suffix(&old[range.end - region_start..], &new[prefix..]);
         let edit = TextEdit::new(region_start + prefix..region_end - suffix, &new[prefix..new.len() - suffix]);
         let prepared = self.prepare_text_edits_with_patches(vec![edit], Some(sources.source_patches()))?;
         // Pasted lists keep their authored numbers; only a destination run
@@ -460,7 +528,7 @@ impl Document {
             let body = if quote.is_empty() { &text[..] } else { &text[super::super::markdown_quotes::prefix(&text)..] };
             Ok(Some(body.trim().is_empty()))
         };
-        let ending = self.file_format().spelling();
+        let ending = "\n";
         // Inside a quote every pasted line, and every separating blank line,
         // continues that quote.
         let blank_line = quote.trim_end_matches([' ', '\t']);
@@ -475,8 +543,10 @@ impl Document {
             let previous = self.paragraph_at(block.range.start - 1)?;
             let Some(above) = self.paragraph_source_lines(&previous)? else { return Ok(None) };
             let end = self.line_content_end(above.end - 1)?;
-            let bytes = self.encoding().encode_fragment(&format!("{ending}{body}"))?;
-            let mut patches = vec![SourcePatch::primary(end..end, bytes)];
+            let edge = previous.range.end;
+            let mut patches = markdown_split::separator_patches(
+                self, &(edge..edge), end..end, &format!("{ending}{body}"),
+            )?;
             patches.extend(self.dedented_remainder(source.start)?);
             return self.prepare_reprojected_source_patches(patches).map(Some);
         }
@@ -509,9 +579,9 @@ impl Document {
             text.push_str(ending);
             text.push_str(blank_line);
         }
-        let bytes = self.encoding().encode_fragment(&text)?;
         let rest = if leading || !following { source.end } else { source.start };
-        let mut patches = vec![SourcePatch::primary(range, bytes)];
+        let edge = if leading { block.range.end } else { block.range.start };
+        let mut patches = markdown_split::separator_patches(self, &(edge..edge), range, &text)?;
         patches.extend(self.dedented_remainder(rest)?);
         self.prepare_reprojected_source_patches(patches).map(Some)
     }
@@ -608,7 +678,7 @@ impl Document {
     }
 
     /// The pasted blocks reproject as authored inside `outer`, the
-    /// destination's containers through its innermost quote: same text,
+    /// destination's enclosing quote or list item: same text,
     /// kinds and containers, not merged into a neighboring list, quote or
     /// paragraph.
     fn inserted_blocks_match(&self, start: usize, expected: &Document, outer: &[ContainerKind]) -> Result<bool, DocumentError> {
@@ -625,11 +695,26 @@ impl Document {
         }
         let shape = |block: &Block, origin: usize, outer: &[ContainerKind]| {
             let containers = block.containers.iter().map(|membership| membership.container.kind).collect::<Vec<_>>();
-            containers.starts_with(outer).then(|| (
-                block.range.start - origin, block.range.end - origin, block.style.0.clone(),
+            let inner = containers.strip_prefix(outer)?;
+            // Project the pasted leaf relative to its destination. Inside
+            // an item, even a heading is represented by a ListItem block.
+            // List level and ordering are already checked by the inner path.
+            let kind = match block.heading_level() {
+                Some(level) => BlockKind::Heading(level),
+                None if matches!(block.kind, BlockKind::ListItem { .. })
+                    && !inner.contains(&ContainerKind::ListItem) => BlockKind::Paragraph,
+                None => block.kind.clone(),
+            };
+            let style = if block.style.is_internal_list() {
+                projection.style_sheet().base_paragraph.clone()
+            } else {
+                block.style.clone()
+            };
+            Some((
+                block.range.start - origin, block.range.end - origin, style,
                 block.quote_depth.checked_sub(outer.iter().filter(|kind| **kind == ContainerKind::Quote).count()),
-                std::mem::discriminant(&block.kind), block.thematic_break, block.markdown_html,
-                block.code_language.clone(), containers[outer.len()..].to_vec(),
+                std::mem::discriminant(&kind), block.thematic_break, block.markdown_html,
+                block.code_language.clone(), inner.to_vec(),
             ))
         };
         let actual = self.projection().blocks_for_region(&(start..end)).into_iter()

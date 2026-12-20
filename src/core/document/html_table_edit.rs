@@ -1382,6 +1382,10 @@ impl Document {
         }
         let markdown = meta.markdown_at(local.clone());
         let pre = block.is_some_and(|b| b.kind == crate::document::HtmlTableBlockKind::Code);
+        let in_code = markdown && !pre && match affinity.filter(|_| edit.range.is_empty()) {
+            Some(side) => self.is_code_at(edit.range.start, side)?,
+            None => self.projection().markdown_replacement_begins_in_code(&edit.range),
+        };
         if markdown && !edit.replacement.contains('\n') {
             // An empty line between Markdown blocks is a separator, not an
             // editable paragraph. Keep the same empty owner Enter creates
@@ -1407,12 +1411,6 @@ impl Document {
             }
             // The cell is one editor block, but each Markdown paragraph
             // inside it has its own whitespace-sensitive edges.
-            let in_code = match affinity.filter(|_| edit.range.is_empty()) {
-                Some(side) => self.is_code_at(edit.range.start, side)?,
-                None => self
-                    .projection()
-                    .markdown_replacement_begins_in_code(&edit.range),
-            };
             if !pre && !in_code {
                 let content = block.map_or_else(
                     || cell.range.clone(),
@@ -1459,6 +1457,9 @@ impl Document {
             };
             let source = if let Some(at) = nested_paragraph {
                 at..at
+            } else if edit.range.is_empty() && markdown {
+                let at = self.markdown_cell_insertion_point(edit.range.start, affinity)?;
+                at..at
             } else if edit.range.is_empty() {
                 let at = super::super::source_edit::insertion_point(
                     self.projection(),
@@ -1492,6 +1493,9 @@ impl Document {
             };
             if source.start < cell.source_range.start || source.end > cell.source_range.end {
                 return Err(DocumentError::AmbiguousProjection.into());
+            }
+            if in_code {
+                return self.table_code_breaks(&edit.range, source.start, &edit.replacement);
             }
             let text = if pre && !markdown {
                 let line = self.table_content_line(table)?;

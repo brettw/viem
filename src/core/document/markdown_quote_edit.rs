@@ -98,17 +98,7 @@ impl Document {
         {
             return Ok(None);
         }
-        let source_start = self
-            .projection()
-            .provenance_touching(&(block.range.start..block.range.start))
-            .iter()
-            .find(|span| span.formatted == block.range && block.range.is_empty())
-            .map(|span| span.source.start)
-            .or_else(|| {
-                self.projection()
-                    .source_insertion_point(block.range.start, true)
-            })
-            .ok_or(DocumentError::AmbiguousProjection)?;
+        let source_start = self.markdown_body_start(&block)?;
         let index = self
             .state()
             .source_hard_lines
@@ -214,7 +204,7 @@ impl Document {
             // Code lines continue the fence body with one ending; a prose
             // paragraph separator would add a quote-only row.
             format!("\n{continuation_prefix}")
-        } else if at == block.range.start && block.containers.iter().any(|member|
+        } else if opening_before && at == block.range.start && block.containers.iter().any(|member|
             member.starts_here && (member.container.alert.is_some()
                 || (member.container.kind == ContainerKind::Quote && at > 0
                     && self.markdown_source_separator_count(at - 1..at).is_ok_and(|endings| endings < 2))))
@@ -227,7 +217,8 @@ impl Document {
             let syntax = format!("{blank}\n{prefix}\n{blank}\n").replace('\n', self.file_format().spelling());
             return Ok(Some((TextEdit::new(at..at, "\n"), line.start..line.start, syntax)));
         } else {
-            format!("\n{}\n{continuation_prefix}", prefix.trim_end_matches([' ', '\t']))
+            super::markdown_split::prose_separator(&block, at < block.range.end
+                && (at > block.range.start || !opening_before), continuation_prefix)
         };
         let edit = TextEdit::new(at..at, "\n");
         let source_at = if !code && at == block.range.start && !block.range.is_empty() {
@@ -350,14 +341,7 @@ impl Document {
                 continue;
             }
             let provenance = self.projection().provenance_for_region(&block.range);
-            let source_start = provenance
-                .first()
-                .map(|span| span.source.start)
-                .or_else(|| {
-                    self.projection()
-                        .source_insertion_point(block.range.start, true)
-                })
-                .ok_or(DocumentError::AmbiguousProjection)?;
+            let source_start = self.markdown_body_start(block)?;
             let source_end = provenance
                 .last()
                 .map_or(source_start, |span| span.source.end);

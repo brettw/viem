@@ -10,6 +10,26 @@ pub(super) struct FenceEdges {
     pub suffix_start: Option<usize>,
 }
 
+impl FenceEdges {
+    /// A fence replaces a whole leaf, including its inline formatting.
+    /// Both assignment and typed shortcuts use the same container spelling
+    /// and keep concealed siblings on separate lines outside the fence.
+    pub(super) fn enclose(
+        &self, body: &str, delimiter: char, language: &str, first: &str, continued: &str,
+    ) -> (String, String, String) {
+        let longest = body.split(|ch| ch != delimiter).map(str::len).max().unwrap_or(0);
+        let fence = delimiter.to_string().repeat(longest.max(2) + 1);
+        let mut opening = if self.prefix_end.is_some() { format!("\n{continued}") } else { first.to_owned() };
+        opening.push_str(&format!("{fence}{language}\n"));
+        let mut closing = format!("\n{continued}{fence}");
+        if self.suffix_start.is_some() {
+            closing.push('\n');
+            closing.push_str(continued);
+        }
+        (opening, quote_lines(body, continued), closing)
+    }
+}
+
 pub(super) fn fence_edges(
     input: &crate::document::line_endings::NormalizedText,
     body: Range<usize>,
@@ -107,28 +127,12 @@ impl Document {
                 } else {
                     &raw[..super::super::markdown_quotes::prefix(raw.lines().next().unwrap_or(""))]
                 };
-                let body = &visible;
-                // A fence must be longer than every possible closing run in
-                // its literal body, including pasted backtick-only lines.
-                let width = body
-                    .split(|ch| ch != '`')
-                    .map(str::len)
-                    .max()
-                    .unwrap_or(0)
-                    .max(2)
-                    + 1;
-                let fence = "`".repeat(width);
                 let language = self.projection().default_code_language(block.range.start).unwrap_or_default();
-                let body = quote_lines(body, container);
-                let mut opening = format!("{container}{fence}{language}\n");
-                let mut closing = format!("\n{container}{fence}");
+                let (opening, body, closing) = edges.enclose(&visible, '`', &language, container, container);
                 if edges.prefix_end.is_some() {
-                    opening.insert(0, '\n');
                     retained.push(TextEdit::new(block.range.start..block.range.start, "\n"));
                 }
                 if edges.suffix_start.is_some() {
-                    closing.push('\n');
-                    closing.push_str(container);
                     retained.push(TextEdit::new(block.range.end..block.range.end, "\n"));
                 }
                 if let Some(end) = edges.prefix_end {
@@ -412,14 +416,14 @@ impl Document {
         code: bool,
     ) -> Result<(Range<usize>, String, FenceEdges), DocumentError> {
         let projection = self.projection();
-        let body = projection
-            .source_range(block.range.clone())
-            .or_else(|| {
-                projection
-                    .source_insertion_point(block.range.start, true)
-                    .map(|at| at..at)
-            })
-            .ok_or(DocumentError::AmbiguousProjection)?;
+        let body = match projection.source_range(block.range.clone()) {
+            Some(body) => body,
+            None if block.range.is_empty() => {
+                let at = self.insertion_site(block, block.range.start, BoundaryAffinity::Downstream, InsertionKind::Inline)?;
+                at..at
+            }
+            None => return Err(DocumentError::AmbiguousProjection),
+        };
         let lines = &self.state().source_hard_lines;
         let first = lines
             .line_at_offset(body.start)
