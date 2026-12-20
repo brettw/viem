@@ -88,6 +88,16 @@ container, including its first and last lines.
   differs. Rich rows are inserted with their copied formatting; code receives
   them, and plain registers everywhere, as literal lines.
 - `o`, `O` and Enter at a line's end keep the new line in the container.
+- Opening above a list continuation keeps the new paragraph and the
+  continuation in the same item. A heading inside a list is a paragraph of
+  that item. Opening beside it keeps the heading on its text and creates
+  ordinary item prose. A hard break stays inside the heading.
+- A code fence needs its own line. When converting prose with a standalone
+  HTML anchor at either edge, keep that anchor in an editable empty paragraph
+  on its original side of the fence. For example, converting
+  `<span id='keep'></span>abc` leaves one empty paragraph above the code
+  and places the caret in the code. If an anchor wraps the text or lies
+  inside it, decline conversion so its target is preserved.
 
 - The Block quote and Code Block buttons put several selected paragraphs in
   one container. Quoting writes `>` on the blank lines between them; Code Block

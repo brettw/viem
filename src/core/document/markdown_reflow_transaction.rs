@@ -96,7 +96,7 @@ fn verify_unchanged_preview(
         let new_blocks = after.blocks_for_region(&window);
         if old_blocks.len() != new_blocks.len()
             || old_blocks.iter().zip(&new_blocks).any(|(old, new)| {
-                old.id != new.id || old.range != new.range || old.attributes != new.attributes
+                old.id != new.id || old.range != new.range || !old.attributes.same_presentation(&new.attributes)
             })
         {
             return Err(DocumentError::VerificationFailed.into());

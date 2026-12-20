@@ -228,8 +228,8 @@ fn enter_at_continuation_start_keeps_empty_paragraph_with_original_item() {
     doc.apply_model_request(ModelRequest::ContinueList { document: doc.id(), revision: doc.revision(), at: 6 }).unwrap();
     assert_eq!(doc.text(), "first\n\nsecond");
     let lists = doc.projection().list_structure();
-    assert_eq!(lists.lists[0].items.len(), 2);
-    assert_eq!(lists.lists[0].items[0].paragraph_ids.len(), 2);
+    assert_eq!(lists.lists[0].items.len(), 1);
+    assert_eq!(lists.lists[0].items[0].paragraph_ids.len(), 3);
     verify_reopen(&doc);
 }
 

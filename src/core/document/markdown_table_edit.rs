@@ -978,9 +978,9 @@ impl Document {
             .blocks_for_region(&(range.start..range.start))
             .into_iter()
             .find(|block| block.range.start <= range.start && range.start <= block.range.end);
-        let mut source = if range.is_empty() {
+        let source = if range.is_empty() {
             let owner = block.as_ref().ok_or(DocumentError::AmbiguousProjection)?;
-            let at = self.structural_insertion_point(owner, range.start, true)?;
+            let at = self.insertion_site(owner, range.start, BoundaryAffinity::Downstream, InsertionKind::Block)?;
             at..at
         } else {
             self.projection()
@@ -992,17 +992,6 @@ impl Document {
         let mut bare_item_start = false;
         if let Some(block) = &block {
             prefix = "> ".repeat(block.quote_depth);
-            if range.is_empty()
-                && range.start == block.range.start && matches!(block.kind, BlockKind::Heading(_))
-            {
-                let line = self.state().source_hard_lines.line_at_offset(source.start)
-                    .and_then(|index| self.state().source_hard_lines.get(index))
-                    .ok_or(DocumentError::AmbiguousProjection)?;
-                let raw = self.table_source_text(line.start..source.start)?;
-                let quote = super::super::markdown_quotes::prefix(&raw);
-                let at = line.start + self.encoding().encode_fragment(&raw[..quote])?.len();
-                source = at..at;
-            }
             if block.list_level().is_some() {
                 let (owner, decoded, continuation) = self.markdown_list_continuation_context(range.start)?;
                 prefix = continuation;
@@ -1023,6 +1012,12 @@ impl Document {
         // that block on a continuation line in the same item.
         let after_task = !include_header && at_paragraph_start
             && block.as_ref().is_some_and(|block| block.task_checkbox.is_some());
+        if after_task {
+            // A checkbox alone followed by a blank line ends the item.
+            // Keep its first paragraph so the table and the retained
+            // continuation belong to the original task.
+            body.push_str("<span></span>");
+        }
         if needs_before || after_task {
             body.push_str(newline);
             body.push_str(&prefix);
@@ -1071,9 +1066,7 @@ impl Document {
             body.push_str(&prefix);
         }
         let edit = TextEdit::new(range.clone(), "\n");
-        let mut patches = markdown_split::patches_with_separator(self, &range, "\n", &body, Some(source.start))?
-            .unwrap_or(vec![SourcePatch::primary(source.clone(),
-                self.encoding().encode_fragment(&spell_logical_breaks(&body, self.file_format()))?)]);
+        let mut patches = markdown_split::separator_patches(self, &range, source, &body)?;
         self.preserve_markdown_edit_boundaries(std::slice::from_ref(&edit),
             std::iter::once(&edit.range), &mut patches)?;
         self.repair_markdown_reference_dependents(std::slice::from_ref(&edit), &mut patches)?;
@@ -1138,7 +1131,7 @@ impl Document {
             ));
         }
         let caret = table.rows[0].cells[0].range.start;
-        let heading = block.filter(|block| matches!(block.kind, BlockKind::Heading(_)));
+        let heading = block.filter(|block| block.heading_level().is_some());
         let prepared = if let Some(block) = heading {
             let mut points = Vec::new();
             if block.range.start < range.start {
@@ -1440,6 +1433,22 @@ impl Document {
                     &self.table_literal_text(&edit.replacement),
                 )
                 .map(Some);
+        }
+        // A cell break is syntax outside literal backticks, even when
+        // insertion affinity names the code side of the boundary.
+        let at = edit.range.start;
+        if edit.range.is_empty() && edit.replacement == "\n"
+            && self.projection().style_spans_touching(&edit.range).iter().any(|span|
+                (span.range.start == at || span.range.end == at)
+                    && span.application == StyleApplication::Semantic(SemanticInlineStyle::Code))
+        {
+            if let Some(block) = super::super::edit_boundary::paragraph_at(self, at)? {
+                let source = self.insertion_site(&block, at,
+                    affinity.unwrap_or(BoundaryAffinity::Downstream), InsertionKind::HardBreak)?;
+                if let Some(patches) = markdown_split::hard_break_patches(self, at, source, "<br>")? {
+                    return Ok(Some(patches));
+                }
+            }
         }
         let in_code = match affinity.filter(|_| edit.range.is_empty()) {
             Some(affinity) => self.is_code_at(edit.range.start, affinity)?,

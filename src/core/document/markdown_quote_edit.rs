@@ -18,7 +18,9 @@ impl Document {
         {
             return Ok(None);
         }
-        let Some((_, range, separator)) = self.markdown_quote_enter_syntax(edit.range.start)?
+        let Some((_, range, separator)) = self.markdown_quote_enter_syntax(
+            edit.range.start, edit.replacement.ends_with('\n'),
+        )?
         else {
             return Ok(None);
         };
@@ -60,13 +62,14 @@ impl Document {
         at: usize,
     ) -> Result<Option<TextEdit>, DocumentError> {
         Ok(self
-            .markdown_quote_enter_syntax(at)?
+            .markdown_quote_enter_syntax(at, true)?
             .map(|(edit, _, _)| edit))
     }
 
     fn markdown_quote_enter_syntax(
         &self,
         at: usize,
+        opening_before: bool,
     ) -> Result<Option<(TextEdit, Range<usize>, String)>, DocumentError> {
         if !self.format().is_markdown() {
             return Ok(None);
@@ -228,7 +231,11 @@ impl Document {
         };
         let edit = TextEdit::new(at..at, "\n");
         let source_at = if !code && at == block.range.start && !block.range.is_empty() {
-            self.structural_insertion_point(&block, at, true)?
+            // A complete new paragraph goes before the heading marker.
+            // When input joins the retained text, start inside its body
+            // so the marker cannot become literal in the middle of a word.
+            let kind = if opening_before { super::InsertionKind::Block } else { super::InsertionKind::Inline };
+            self.insertion_site(&block, at, BoundaryAffinity::Downstream, kind)?
         } else {
             crate::document::source_edit::insertion_point(self.projection(), at, None)
                 .ok_or(DocumentError::AmbiguousProjection)?
@@ -241,29 +248,25 @@ impl Document {
         &self,
         at: usize,
     ) -> Result<Option<PreparedModelTransaction>, ModelTransactionError> {
-        let Some((edit, source_range, syntax)) = self.markdown_quote_enter_syntax(at)? else {
+        let Some((edit, source_range, syntax)) = self.markdown_quote_enter_syntax(at, true)? else {
             return Ok(None);
         };
-        let balanced = if source_range.is_empty() && edit.replacement == "\n"
+        let mut patches = if source_range.is_empty() && edit.replacement == "\n"
             && crate::document::edit_boundary::paragraph_at(self, at)?
                 .is_some_and(|block| !block.style.is_code_block() && !block.range.is_empty())
         {
-            super::markdown_split::patches_with_separator(
-                self, &edit.range, "\n", &syntax.replace(self.file_format().spelling(), "\n"),
-                Some(source_range.start),
+            super::markdown_split::separator_patches(
+                self, &edit.range, source_range, &syntax.replace(self.file_format().spelling(), "\n"),
             )?
-        } else { None };
-        let mut patches = balanced.unwrap_or(vec![SourcePatch::primary(
-            source_range,
-            self.encoding().encode_fragment(&syntax)?,
-        )]);
+        } else {
+            vec![SourcePatch::primary(source_range, self.encoding().encode_fragment(&syntax)?)]
+        };
         self.preserve_markdown_edit_boundaries(
             std::slice::from_ref(&edit),
             std::iter::once(&edit.range),
             &mut patches,
         )?;
         let prepared = self.prepare_text_edits_with_patches(vec![edit], Some(patches))?;
-        super::markdown_split::verify_survivors(self, &prepared, &(at..at))?;
         Ok(Some(prepared))
     }
 

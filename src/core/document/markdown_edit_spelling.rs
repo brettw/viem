@@ -408,5 +408,5 @@ fn same_projection(before: &FormattedDocument, after: &FormattedDocument) -> boo
             .blocks()
             .iter()
             .zip(after.blocks())
-            .all(|(a, b)| a.range == b.range && a.attributes == b.attributes)
+            .all(|(a, b)| a.range == b.range && a.attributes.same_presentation(&b.attributes))
 }

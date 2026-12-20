@@ -236,7 +236,7 @@ impl Document {
             .filter(|b| !b.markdown_html && !b.style.is_code_block() && !b.is_front_matter()
                 && self.projection().table_cell_at(at).is_none())
         {
-            let point = self.paragraph_insertion_point(&block, at, at != block.range.end)?;
+            let point = self.insertion_site(&block, at, BoundaryAffinity::Downstream, super::InsertionKind::Inline)?;
             if let Some(patches) = super::markdown_split::patches_with_separator(
                 self, &(at..at), "\n", "<span><!--  --></span>", Some(point),
             )? {

@@ -144,6 +144,16 @@ impl MarkdownBuilder<'_> {
             self.inline_paragraph_start = self.output.len();
             return;
         }
+        // Track hidden pairs independently of visual styles. Even an
+        // unstyled span may own an anchor or attributes that must survive.
+        if tag.end {
+            if let Some((name, opening, start)) = self.tag_openings.pop() {
+                if name == tag.name { self.record_pair(start, opening, source); }
+                else { self.tag_openings.clear(); }
+            }
+        } else if !html::void(&tag.name) && !self.source_text[range.clone()].ends_with("/>") {
+            self.tag_openings.push((tag.name.clone(), source, output));
+        }
         if tag.end {
             if let Some(index) = self.html_stack.iter().rposition(|(name, _, _, _)| name == &tag.name) {
                 let entries: Vec<_> = self.html_stack.drain(index..).collect();

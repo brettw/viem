@@ -173,6 +173,7 @@ impl Document {
         }
         let prepared =
             scratch.prepare_structural_assignment_raw(selected_range.clone(), assignment)?;
+        let insertion_caret = prepared.insertion_caret;
         publish(
             &mut scratch,
             prepared,
@@ -210,6 +211,7 @@ impl Document {
         {
             return Err(DocumentError::VerificationFailed.into());
         }
+        prepared.insertion_caret = insertion_caret;
         prepared.summary.kind = ModelChangeKind::SemanticStyle;
         Ok(Some(prepared))
     }

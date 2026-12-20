@@ -118,6 +118,7 @@ pub use fragments::{FragmentEdit, ReplacementFragment};
 pub(crate) use replacement::RecordedReplacement;
 pub(super) use replacement::PatchComposition;
 
+use super::edit_boundary::InsertionKind;
 use super::formatted_text::{FormattedTextSpliceStats, LogicalGraphemeSnapshot};
 use super::line_endings::{detect, normalize, normalize_literal};
 use super::projection::{
@@ -1031,6 +1032,9 @@ pub struct PreparedModelTransaction {
     expected_history: HistoryLocation,
     expected_edit_group_depth: usize,
     expected_edit_group_generation: u64,
+    /// Explicit destination of the invoking caret when an edit creates
+    /// several possible owners at the original visible boundary.
+    pub(crate) insertion_caret: Option<usize>,
     pub(super) summary: ModelChangeSummary,
     pub(super) text_position_map: PositionMap,
     /// Exact presentation dependency of a verified source-only mutation whose
@@ -1925,6 +1929,7 @@ impl Document {
             expected_edit_group_generation: self.edit_group_generation,
             summary,
             text_position_map,
+            insertion_caret: None,
             layout_invalidation: None,
             reprojected_region: None,
             planned_history_navigation,
@@ -2344,8 +2349,20 @@ impl Document {
         let retry = (!authored_syntax && self.format() == Format::Markdown
             && edits.iter().any(|edit| edit.replacement.contains(['[', ']'])))
             .then(|| (edits.clone(), explicit_source_patches.clone()));
+        // Verify a paragraph or hard break regardless of its command entry
+        // path. Replacements, authored conversions and compound changes can
+        // intentionally change roles and have their own semantic contracts.
+        let split = match edits.as_slice() {
+            [edit] if !authored_syntax && self.format().is_markdown()
+                && edit.range.is_empty() && edit.replacement == "\n"
+                && self.projection().table_cell_at(edit.range.start).is_none() => Some(edit.range.clone()),
+            _ => None,
+        };
         let prepared = self.prepare_text_edits_with_spelling(
             edits, explicit_source_patches, authored_syntax, BracketEscapes::Simplify);
+        if let (Some(range), Ok(candidate)) = (split, &prepared) {
+            markdown_split::verify_survivors(self, candidate, &range)?;
+        }
         match (prepared, retry) {
             (Err(ModelTransactionError::Document(DocumentError::VerificationFailed)), Some((edits, patches))) =>
                 self.prepare_text_edits_with_spelling(edits, patches, authored_syntax, BracketEscapes::Keep),
@@ -5918,6 +5935,13 @@ impl Document {
                     } else {
                         map_start(start)
                     }..map(end);
+                    // Only the list ancestry is inherited. The new body has
+                    // its own delimiters, including a newly filled empty row.
+                    if let Some(parsed) = regional_projection.blocks_for_region(&block.range)
+                        .into_iter().find(|parsed| parsed.range == block.range)
+                    {
+                        block.syntax = parsed.syntax.clone();
+                    }
                     block
                 })
                 .collect();
@@ -6281,6 +6305,31 @@ impl Document {
             return Ok(None);
         };
 
+        // This strategy moves contributors without parsing. An edit inside
+        // recorded delimiters must also refresh their relative coordinates.
+        if let Some(syntax) = &block.syntax {
+            // A trimmed multiline code span cannot be reparsed from the
+            // edited physical row. Its literal body absorbs the edit, while
+            // the closing delimiter moves in source coordinates.
+            if !markdown_inline_code || syntax.pairs.len() != 1 || edited_line != block.range {
+                return Ok(None);
+            }
+            let mut syntax = (**syntax).clone();
+            let pair = &mut syntax.pairs[0];
+            let body = self.markdown_body_start(&block)?;
+            if patch.range.start < body + pair.opening.end || patch.range.end > body + pair.closing.start
+                || edit.range.start < block.range.start + pair.text.start
+                || edit.range.end > block.range.start + pair.text.end
+                || edit.range.len() == pair.text.len() && edit.replacement.is_empty()
+            {
+                return Ok(None);
+            }
+            pair.text.end = pair.text.end - edit.range.len() + edit.replacement.len();
+            pair.max_end = pair.text.end;
+            pair.closing = pair.closing.start - patch.range.len() + patch.replacement.len()
+                ..pair.closing.end - patch.range.len() + patch.replacement.len();
+            block.syntax = Some(std::sync::Arc::new(syntax));
+        }
         let old_line = if markdown_code && !markdown_list && !markdown_table {
             edited_line.clone()
         } else {

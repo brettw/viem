@@ -174,6 +174,8 @@ impl CodeBlockKind {
 
 #[derive(Clone, Debug)]
 pub struct BlockAttributes {
+    /// Relative offsets survive rebasing an unchanged block in a regional projection.
+    pub(super) syntax: Option<Arc<ParagraphSyntax>>,
     /// GFM task marker on the first paragraph of an item; hidden source syntax.
     pub task_checkbox: Option<bool>,
     /// Parser-owned prose eligibility, independent of assigned style names.
@@ -206,7 +208,30 @@ pub(super) struct ListEditing {
     pub unindent: bool,
 }
 
+/// Only paragraphs with concealed syntax need a record. Formatted positions
+/// are relative to the paragraph, source positions to its parsed content.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct ParagraphSyntax {
+    pub leading: usize,
+    pub empty_start: Option<usize>,
+    pub heading_prefix: usize,
+    pub pairs: Vec<InlinePair>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct InlinePair {
+    pub text: Range<usize>,
+    pub opening: Range<usize>,
+    pub closing: Range<usize>,
+    pub max_end: usize,
+}
+
 impl Block {
+    pub(crate) fn heading_level(&self) -> Option<u8> {
+        if let BlockKind::Heading(level) = self.kind { return Some(level); }
+        self.style.0.strip_prefix("Heading")?.parse().ok().filter(|n| (1..=6).contains(n))
+    }
+
     pub fn is_front_matter(&self) -> bool { self.code_kind == CodeBlockKind::FrontMatter }
 
     pub(crate) fn language_label(&self) -> String {
@@ -224,13 +249,13 @@ impl Block {
             BlockKind::ListItem { item_start, .. } => ListEditing { item_start, indent: true, unindent: true },
             _ => ListEditing::default(),
         };
-        Self { id, range, attributes: Arc::new(BlockAttributes { task_checkbox: None, checkbox_insertable: false, kind, style, direct_formatting, list_editing, quote_depth: 0, containers: Arc::from([]), list_loose: false, thematic_break: false, markdown_html: false, code_kind: CodeBlockKind::Ordinary, code_language: None, code_language_label: false }) }
+        Self { id, range, attributes: Arc::new(BlockAttributes { syntax: None, task_checkbox: None, checkbox_insertable: false, kind, style, direct_formatting, list_editing, quote_depth: 0, containers: Arc::from([]), list_loose: false, thematic_break: false, markdown_html: false, code_kind: CodeBlockKind::Ordinary, code_language: None, code_language_label: false }) }
     }
 
     pub fn paragraph(id: u64, range: Range<usize>) -> Self {
         static DEFAULT: OnceLock<Arc<BlockAttributes>> = OnceLock::new();
         Self { id, range, attributes: DEFAULT.get_or_init(|| Arc::new(BlockAttributes {
-            task_checkbox: None, checkbox_insertable: false, kind: BlockKind::Paragraph, style: "Paragraph".into(), direct_formatting: None, quote_depth: 0, containers: Arc::from([]), list_loose: false, thematic_break: false, markdown_html: false, code_kind: CodeBlockKind::Ordinary, code_language: None, code_language_label: false,
+            syntax: None, task_checkbox: None, checkbox_insertable: false, kind: BlockKind::Paragraph, style: "Paragraph".into(), direct_formatting: None, quote_depth: 0, containers: Arc::from([]), list_loose: false, thematic_break: false, markdown_html: false, code_kind: CodeBlockKind::Ordinary, code_language: None, code_language_label: false,
             list_editing: ListEditing::default(),
         })).clone() }
     }
@@ -290,6 +315,14 @@ impl PartialEq for Block {
 
 impl PartialEq for BlockAttributes {
     fn eq(&self, other: &Self) -> bool {
+        self.syntax == other.syntax && self.same_presentation(other)
+    }
+}
+
+impl BlockAttributes {
+    /// Spelling changes can move hidden delimiters without changing any
+    /// paragraph property. Storage reuse must still compare both.
+    pub(super) fn same_presentation(&self, other: &Self) -> bool {
         self.kind == other.kind && self.containers.len() == other.containers.len()
             && self.containers.iter().zip(other.containers.iter()).all(|(a, b)| {
                 a.starts_here == b.starts_here && a.ends_here == b.ends_here
@@ -316,8 +349,7 @@ impl RangedItem for Block {
                 | if !self.style.is_code_block() && !(self.list_level().is_none() && key != 0)
                     && (self.quote_depth > 0 || self.list_level().is_some()
                         && (self.list_editing.unindent || !matches!(self.kind, BlockKind::ListItem { .. }))) { 32 } else { 0 }
-                | if matches!(self.kind, BlockKind::Heading(_)) || self.style.0.strip_prefix("Heading")
-                    .and_then(|level| level.parse::<u8>().ok()).is_some_and(|level| (1..=6).contains(&level)) { 8 } else { 0 }
+                | if self.heading_level().is_some() { 8 } else { 0 }
                 // A list grammar restart may cross ordinary empty paragraphs,
                 // but must stop at every other unrelated owner.
                 | if key == 0 && !(self.range.is_empty() && self.kind == BlockKind::Paragraph
@@ -330,6 +362,9 @@ impl RangedItem for Block {
         // Immutable payloads alone own their strings; one entry charges both.
         let owned = self.style.0.capacity() + self.code_language.as_ref().map_or(0, String::capacity) + 16;
         visitor.arc_owning_once(&self.attributes, owned, |visitor| {
+            if let Some(syntax) = &self.syntax {
+                visitor.arc_owning(syntax, syntax.pairs.capacity() * std::mem::size_of::<InlinePair>(), |_| {});
+            }
             if !self.containers.is_empty() {
                 visitor.arc(&self.containers, |visitor| {
                     for member in self.containers.iter() {
@@ -3316,7 +3351,9 @@ impl FormattedDocument {
         if token.is_empty() || self.provenance.containing_source(token.start, &self.text).is_some() {
             return None;
         }
-        let (before, after) = self.provenance.uncovered_neighbors(token.start);
+        // Query inside the spelling so a zero-width caret seed at its
+        // opening boundary does not count as the following contributor.
+        let (before, after) = self.provenance.uncovered_neighbors(token.start + 1);
         let (left, upstream) = before.unwrap_or((self.source_content_start, 0));
         let (right, downstream) = after.unwrap_or((self.source_content_end, self.text.byte_len()));
         (left <= token.start && token.end <= right && upstream == downstream).then_some(upstream)
@@ -3547,6 +3584,7 @@ impl FormattedDocument {
                 };
             }
             field!("range", a_range, b_range);
+            field!("syntax", a.syntax, b.syntax);
             field!("kind", a.kind, b.kind);
             field!("style", a.style, b.style);
             field!("quote_depth", a.quote_depth, b.quote_depth);
@@ -6829,6 +6867,17 @@ fn project_markdown_lines(
         let rules: Vec<_> = builder.inline_rules[first_rule..].iter().copied()
             .take_while(|at| *at <= output_end).collect();
         if rules.is_empty() {
+            if !definition && !thematic_break {
+                let body = normalized.source_at(content_start);
+                let heading_prefix = block_syntax.filter(|s| matches!(s.role, super::markdown_syntax::BlockRole::Heading(_)))
+                    .map_or(0, |s| body.saturating_sub(s.range.start));
+                // Headings, quotes and list items already have the content
+                // seed emitted above. Only unseeded prose needs a row offset.
+                let empty_start = (output_start == output_end && content_start < content_end
+                    && !quoted && matches!(block.kind, BlockKind::Paragraph))
+                    .then(|| body.saturating_sub(quote.map_or(at, |row| row.range.start)));
+                builder.install_inline_syntax(&mut block, body, empty_start, heading_prefix);
+            }
             builder.blocks.push(block);
         } else {
             let mut start = output_start;
@@ -6983,6 +7032,9 @@ struct MarkdownBuilder<'a> {
     inline_hard_breaks: Vec<usize>,
     inline_rules: Vec<usize>,
     inline_paragraph_start: usize,
+    first_inline_source: Option<usize>,
+    inline_pairs: Vec<InlinePair>,
+    tag_openings: Vec<(String, Range<usize>, usize)>,
     blocks: Vec<Block>,
     styles: Vec<StyleSpan>,
     inline_images: Vec<InlineImage>,
@@ -7015,6 +7067,9 @@ impl<'a> MarkdownBuilder<'a> {
             inline_hard_breaks: Vec::new(),
             inline_rules: Vec::new(),
             inline_paragraph_start: 0,
+            first_inline_source: None,
+            inline_pairs: Vec::new(),
+            tag_openings: Vec::new(),
             blocks: Vec::new(),
             styles: Vec::new(),
             inline_images: Vec::new(),
@@ -7028,6 +7083,9 @@ impl<'a> MarkdownBuilder<'a> {
 
     fn parse_inline(&mut self, start: usize, end: usize) {
         self.html_raw_text = None;
+        self.first_inline_source = None;
+        self.inline_pairs.clear();
+        self.tag_openings.clear();
         self.inline_paragraph_start = self.output.len();
         // Without a grammar opener, an escape, an entity, a code span
         // or an extended autolink, only source mapping remains. Keep
@@ -7062,6 +7120,34 @@ impl<'a> MarkdownBuilder<'a> {
         for (_, start, application, slot) in entries {
             self.finish_html_scope(start, self.output.len(), application, slot);
         }
+    }
+
+    fn install_inline_syntax(&mut self, block: &mut Block, body: usize, empty_start: Option<usize>, heading_prefix: usize) {
+        let output_start = block.range.start;
+        let leading = self.first_inline_source.unwrap_or(body).saturating_sub(body);
+        if empty_start.is_some() || leading != 0 || heading_prefix != 0 || !self.inline_pairs.is_empty() {
+            let mut pairs = std::mem::take(&mut self.inline_pairs);
+            pairs.sort_unstable_by_key(|pair| pair.opening.start);
+            let mut max_end = 0;
+            pairs.retain_mut(|pair| {
+                if pair.opening.start < body || pair.text.start < output_start { return false; }
+                pair.text = pair.text.start - output_start..pair.text.end - output_start;
+                pair.opening = pair.opening.start - body..pair.opening.end - body;
+                pair.closing = pair.closing.start - body..pair.closing.end - body;
+                max_end = max_end.max(pair.text.end);
+                pair.max_end = max_end;
+                true
+            });
+            pairs.shrink_to_fit();
+            block.syntax = Some(Arc::new(ParagraphSyntax { leading, empty_start, heading_prefix, pairs }));
+        }
+    }
+
+    fn record_pair(&mut self, start: usize, opening: Range<usize>, closing: Range<usize>) {
+        if start >= self.output.len() || opening.end > closing.start { return; }
+        self.inline_pairs.push(InlinePair {
+            text: start..self.output.len(), opening, closing, max_end: 0,
+        });
     }
 
     fn parse_inline_depth(&mut self, start: usize, end: usize, depth: usize) {
@@ -7115,6 +7201,8 @@ impl<'a> MarkdownBuilder<'a> {
             }).cloned() {
                 use super::markdown_syntax::InlineKind;
                 let output = self.output.len();
+                let paired = matches!(inline.kind, InlineKind::Strong | InlineKind::Emphasis
+                    | InlineKind::Strike | InlineKind::Link | InlineKind::Reference { .. });
                 match inline.kind {
                     InlineKind::Image { destination, text, title, inline: is_inline } => {
                         let source = self.unit_at(at).unwrap().source.start..self.unit_at(inline.range.end - 1).unwrap().source.end;
@@ -7181,6 +7269,14 @@ impl<'a> MarkdownBuilder<'a> {
                         } else {
                             self.html_tag(inline.range.clone());
                         }
+                    }
+                }
+                if paired {
+                    if let (Some(opening), Some(closing)) = (
+                        self.input.source_hull(&(inline.range.start..inline.inner.start)),
+                        self.input.source_hull(&(inline.inner.end..inline.range.end)),
+                    ) {
+                        self.record_pair(output, opening, closing);
                     }
                 }
                 at = inline.range.end;
@@ -7262,6 +7358,12 @@ impl<'a> MarkdownBuilder<'a> {
                             range: output_start..self.output.len(),
                             application: StyleApplication::Named("Code".into()),
                         });
+                    }
+                    if let (Some(opening), Some(closing)) = (
+                        self.input.source_hull(&(at..at + length)),
+                        self.input.source_hull(&(close..close + length)),
+                    ) {
+                        self.record_pair(output_start, opening, closing);
                     }
                     at = close + length;
                     continue;
@@ -7359,6 +7461,9 @@ impl<'a> MarkdownBuilder<'a> {
     }
 
     fn push_provenance(&mut self, span: ProvenanceSpan) {
+        if self.first_inline_source.is_none() && !span.formatted.is_empty() {
+            self.first_inline_source = Some(span.source.start);
+        }
         self.provenance.push(span, &self.output);
     }
 

@@ -843,6 +843,8 @@ impl MarkdownBuilder<'_> {
                 }
                 let start = self.output.len();
                 let mut nested = None;
+                self.inline_pairs.clear();
+                self.first_inline_source = None;
                 let (source_range, html) = if let Some(cell) = next {
                     let mut info = cell.info;
                     source_cells.push(info.element.clone());
@@ -915,6 +917,13 @@ impl MarkdownBuilder<'_> {
                     let mut block = Block::new(0, range.clone(), kind, style.into(), formatting);
                     block.quote_depth = quote_depth;
                     block.markdown_html = !html.as_ref().is_some_and(|c| c.markdown);
+                    if self.inline_paragraph_start == start && !self.inline_pairs.is_empty()
+                        && html.as_ref().is_some_and(|c| c.blocks.len() == 1 && c.blocks[0].markdown)
+                    {
+                        let body = self.first_inline_source.unwrap_or(source_range.start)
+                            .min(self.inline_pairs.iter().map(|pair| pair.opening.start).min().unwrap());
+                        self.install_inline_syntax(&mut block, body, None, 0);
+                    }
                     self.blocks.push(block);
                     emitted = true;
                 }
@@ -1186,6 +1195,9 @@ pub(super) fn pipe_grid(
                     None,
                 );
                 block.quote_depth = quote_depth;
+                if nested.is_none() && !range.is_empty() {
+                    builder.install_inline_syntax(&mut block, source.start, None, 0);
+                }
                 builder.blocks.push(block);
                 cells.push(MarkdownTableCell {
                     id: 0,

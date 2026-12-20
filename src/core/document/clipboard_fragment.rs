@@ -728,6 +728,29 @@ impl Document {
         let whole = range == (0..self.projection().text_tree().byte_len())
             && !self.projection().table_cell_at(range.start)
                 .is_some_and(|(_, _, cell)| range.end <= cell.range.end);
+        // A copied paragraph boundary has no body of its own. Its raw
+        // spelling can include the old quote or list prefix, which need
+        // not be the right prefix or source position at the destination.
+        if !whole && self.format().is_markdown() && range.is_empty()
+            && text == "\n" && export.hard_breaks == [0] && !export.requires_source_semantics
+            && self.projection().table_cell_at(range.start).is_none()
+            && self.projection().blocks_for_region(&range).iter().any(|block|
+                !block.style.is_code_block() && !block.markdown_html
+                    && (block.quote_depth > 0 || block.list_level().is_some() || block.heading_level().is_some()))
+        {
+            let split = if self.can_insert_list_paragraph(range.start) {
+                self.prepare_list_paragraph(range.start, BoundaryAffinity::Downstream)
+            } else {
+                self.prepare_paragraph_split(range.start)
+            };
+            match split.and_then(|prepared| verify_styles(prepared, &export, range.clone(), false, self)) {
+                Ok(prepared) => return Ok(Some(prepared)),
+                // A copied boundary can itself carry paragraph formatting.
+                // Try its source spellings below under the same verification.
+                Err(ModelTransactionError::Document(DocumentError::UnsupportedFormatting)) => {}
+                Err(error) => return Err(error),
+            }
+        }
         // When the destination already supplies exactly the copied inline
         // appearance, plain insertion avoids splitting or respelling its
         // existing delimiters. Source-only semantics need the source path.
@@ -1562,7 +1585,7 @@ fn selected_markdown_source(
             }
         }
         if let Some(owner) = document.projection().blocks_for_region(range).iter()
-            .find(|block| block.range == *range && matches!(block.kind, super::super::BlockKind::Heading(_))) {
+            .find(|block| block.range == *range && block.heading_level().is_some()) {
             if let Some(heading) = syntax.blocks.iter().find(|heading|
                 matches!(heading.role, super::super::markdown_syntax::BlockRole::Heading(_))
                     && heading.content.start <= hull.start && hull.end <= heading.content.end) {
@@ -1583,6 +1606,26 @@ fn selected_markdown_source(
     let start = normalized(hull.start).ok_or(DocumentError::AmbiguousProjection)?;
     let mut prefixes: Vec<_> = task_prefix.into_iter().collect();
     let mut suffixes = Vec::new();
+    // Whole link labels carry the authored delimiters and destination.
+    // Recreating them from paint runs would turn automatic link underline
+    // into direct formatting and normalize the destination spelling.
+    for block in document.projection().blocks_for_region(range) {
+        let Some(syntax) = &block.syntax else { continue };
+        let base = document.markdown_body_start(&block)?;
+        for pair in &syntax.pairs {
+            let label = block.range.start + pair.text.start..block.range.start + pair.text.end;
+            if range.start > label.start || label.end > range.end { continue; }
+            let opening = base + pair.opening.start..base + pair.opening.end;
+            let closing = base + pair.closing.start..base + pair.closing.end;
+            if (label.start == range.start || label.end == range.end)
+                && document.encoding().decode_region(&bytes(opening.clone())?, opening.start)?.text == "["
+                && document.encoding().decode_region(&bytes(closing.clone())?, closing.start)?.text.starts_with("](")
+            {
+                if label.start == range.start { prefixes.push(opening); }
+                if label.end == range.end { suffixes.push(closing); }
+            }
+        }
+    }
     // Markdown semantic spans identify their authored delimiter runs. Copy
     // those runs at a cut edge, retaining underscore/star/backtick spelling.
     for span in document.projection().style_spans_for_region(range) {

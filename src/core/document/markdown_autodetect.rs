@@ -694,9 +694,9 @@ impl Document {
             }
             if heading || bullet || quote || ordered || rule || task {
                 if let Some(patch) = self.markdown_literal_syntax(start..caret)? {
-                    let at = if super::super::edit_boundary::paragraph_at(self, start)?
-                        .is_some_and(|block| block.range.start == start) {
-                        self.markdown_block_prefix_at(patch.range.start)?
+                    let at = if let Some(block) = super::super::edit_boundary::paragraph_at(self, start)?
+                        .filter(|block| block.range.start == start) {
+                        self.insertion_site(&block, start, BoundaryAffinity::Downstream, super::InsertionKind::Prefix)?
                     } else { patch.range.start };
                     let mut patches = vec![patch];
                     // A Markdown rule must occupy its line. A passive inline
@@ -1015,7 +1015,7 @@ impl Document {
         let language = self.projection().default_code_language(block.range.start).unwrap_or_default();
         let mut syntax = format!("{first_prefix}{fence}{language}{nl}{body}{nl}{continued}{fence}");
         let at = if marker == block.range {
-            self.markdown_block_prefix_at(body_source.start)?
+            self.markdown_body_start(&block)?
         } else {
             body_source.start
         };

@@ -83,7 +83,7 @@ fn typing_after_open_above_an_indented_list_continuation_keeps_prose_styles() {
             key(&mut core, view, Key::Escape);
             assert_eq!(core.document().text(), "foo\nx\nbar");
             assert_eq!(core.document().source_bytes(),
-                format!("{marker}foo\n\n{indentation}x<span></span>\n- bar").as_bytes());
+                format!("{marker}foo\n\n{indentation}x<span></span>\n\n{}bar", " ".repeat(if marker == "- " { 2 } else { 4 })).as_bytes());
             assert!(core.document().projection().style_spans().is_empty(),
                 "{source:?}: {:?}", core.document().projection().style_spans());
             assert_eq!(work.full_projection_candidates, 0, "{work:?}");
@@ -125,7 +125,7 @@ fn typing_in_an_opened_empty_list_continuation_excludes_unrelated_styled_prose()
         let measured = (work.source_decoded_bytes, work.projected_formatted_bytes);
         if let Some(previous) = previous { assert_eq!(previous, measured); }
         previous = Some(measured);
-        let saved = source.replacen("\tbar", "\tx<span></span>\n- bar", 1).into_bytes();
+        let saved = source.replacen("\tbar", "\tx<span></span>\n\n    bar", 1).into_bytes();
         assert_eq!(document.source_bytes(), saved);
         reopen(&document);
         commands.handle(&mut document, InputEvent::Key(Key::Escape)).unwrap();

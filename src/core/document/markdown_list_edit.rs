@@ -73,7 +73,7 @@ impl Document {
         let owner = blocks.get(owner_index).filter(|owner| {
             matches!(owner.kind, BlockKind::ListItem { level: owner_level, item_start: true, .. } if owner_level == level)
         }).ok_or(DocumentError::AmbiguousProjection)?;
-        let body = self.paragraph_insertion_point(&owner, owner.range.start, true)?;
+        let body = self.markdown_body_start(&owner)?;
         let line = self.state().source_hard_lines.line_at_offset(body)
             .and_then(|index| self.state().source_hard_lines.get(index))
             .ok_or(DocumentError::AmbiguousProjection)?;
@@ -175,9 +175,7 @@ impl Document {
         let block = edit_boundary::paragraph_at(self, at)?
             .ok_or(DocumentError::AmbiguousProjection)?;
         let (owner, decoded, continuation) = self.markdown_list_continuation_context(at)?;
-        let source_at = self.structural_insertion_point(
-            &block, at, at == block.range.start || affinity == BoundaryAffinity::Downstream && at < block.range.end,
-        )?;
+        let source_at = self.insertion_site(&block, at, affinity, InsertionKind::Block)?;
         let mut separator = format!("\n{}\n{continuation}", continuation.trim_end_matches([' ', '\t']));
         if at == block.range.start {
             separator.insert_str(0, "<span></span>");
@@ -192,22 +190,16 @@ impl Document {
             if !block.range.is_empty() || self.markdown_inline_suffix(source_at)?.is_none() {
                 separator.push_str("<span></span>");
             }
-        } else if let Some(level) = block.style.0.strip_prefix("Heading")
-            .and_then(|level| level.parse::<usize>().ok()).filter(|level| (1..=6).contains(level))
-        {
-            separator.push_str(&"#".repeat(level));
+        } else if let Some(level) = block.heading_level().filter(|_| at != block.range.start) {
+            separator.push_str(&"#".repeat(level as usize));
             separator.push(' ');
         }
         // A folded ending contributes one visible space. Replace that exact
         // source run with the new separator instead of first deleting it in a
         // scratch document, which would require an unrelated full reprojection.
         let edit = TextEdit::new(at..at + usize::from(folded_source.is_some()), "\n");
-        let mut patches = markdown_split::patches_with_separator(
-            self, &edit.range, &edit.replacement, &separator, Some(source_at),
-        )?.unwrap_or(vec![SourcePatch::primary(
-            folded_source.clone().unwrap_or(source_at..source_at),
-            self.encoding().encode_fragment(&spell_logical_breaks(&separator, self.file_format()))?,
-        )]);
+        let source = folded_source.clone().unwrap_or(source_at..source_at);
+        let mut patches = markdown_split::separator_patches(self, &edit.range, source, &separator)?;
         if let (Some(folded), Some(end)) = (&folded_source, folded_prefix_end) {
             let patch = patches.iter_mut().find(|patch|
                 patch.range.start <= folded.start && folded.end <= patch.range.end)
@@ -251,7 +243,9 @@ impl Document {
         {
             return Err(DocumentError::VerificationFailed.into());
         }
-        markdown_split::verify_survivors(self, &prepared, &replaced)?;
+        if !replaced.is_empty() {
+            markdown_split::verify_survivors(self, &prepared, &replaced)?;
+        }
         Ok(prepared)
     }
 
@@ -630,7 +624,14 @@ impl Document {
                 .map(|block| edit_boundary::is_code_paragraph(self, &block))
                 .transpose()?
                 .unwrap_or(false);
-            if code || self.projection().table_cell_at(origin).is_some() {
+            let in_cell = self.projection().table_cell_at(origin).is_some();
+            if in_cell {
+                let side = if after { BoundaryAffinity::Upstream } else { BoundaryAffinity::Downstream };
+                if let Some(prepared) = self.prepare_markdown_cell_break(at, side, true)? {
+                    return Ok(prepared);
+                }
+            }
+            if code || in_cell {
                 let payload = FormattedTextPayload::new(&self.hard_line_snapshot(), "\n", vec![0])
                     .map_err(|_| DocumentError::VerificationFailed)?;
                 return self.prepare_formatted_payload_edits(vec![FormattedPayloadEdit::new(at..at, payload)]);
@@ -686,6 +687,9 @@ impl Document {
             return self.prepare_markdown_supporting_patches(support, |doc| {
                 doc.prepare_open_paragraph_with_following(at, origin, after, following_override)
             });
+        }
+        if !block.range.is_empty() && block.list_level().is_some() && block.heading_level().is_some() {
+            return self.prepare_list_paragraph(at, BoundaryAffinity::Downstream);
         }
         let origin =
             edit_boundary::paragraph_at(self, origin)?.ok_or(DocumentError::VerificationFailed)?;
@@ -864,7 +868,6 @@ impl Document {
         {
             return Err(DocumentError::VerificationFailed.into());
         }
-        markdown_split::verify_survivors(self, &prepared, &(at..at))?;
         Ok(prepared)
     }
 
@@ -879,6 +882,14 @@ impl Document {
             .into_iter()
             .find(|block| block.range.start <= at && at <= block.range.end)
             .ok_or(DocumentError::VerificationFailed)?;
+        // An opening before a continuation belongs to the same item. A
+        // heading is also a leaf inside the item. Its following paragraph
+        // inherits the container while the heading stays on its own text.
+        if !block.range.is_empty() && (block.heading_level().is_some()
+            || at == block.range.start && matches!(block.kind, BlockKind::ListItem { item_start: false, .. }))
+        {
+            return self.prepare_list_paragraph(at, BoundaryAffinity::Downstream);
+        }
         let window = self.projection().list_window(&(at..at));
         let lists = &window.structure;
         let item = lists.lists.iter().flat_map(|list| &list.items)
@@ -899,10 +910,7 @@ impl Document {
         let BlockKind::ListItem { ordered, ordinal, .. } = first_paragraph.kind else {
             return Err(DocumentError::UnsupportedFormatting.into());
         };
-        let body_source = self
-            .projection()
-            .source_insertion_point(first_paragraph.range.start, true)
-            .ok_or(DocumentError::AmbiguousProjection)?;
+        let body_source = self.markdown_body_start(first_paragraph)?;
         let source_line = self
             .state()
             .source_hard_lines
@@ -929,14 +937,10 @@ impl Document {
                 new_first_task = Some(SourcePatch::primary(state..state + space.len(), space));
             } else { prefix.push_str("[ ] "); }
         }
-        let replacement = self.encoding().encode_fragment(&format!(
-            "{}{prefix}",
-            self.file_format().spelling()
-        ))?;
-        let source_at = self.structural_insertion_point(&block, at, at == block.range.start)?;
+        let mut separator = format!("\n{prefix}");
+        let source_at = self.insertion_site(&block, at, BoundaryAffinity::Downstream, InsertionKind::Split)?;
         let edit = TextEdit::new(at..at, "\n");
         let mut range = source_at..source_at;
-        let mut replacement = replacement;
         let inner_quote = block.containers.iter().rposition(|member|
             member.container.kind == ContainerKind::ListItem)
             .is_some_and(|item| block.containers[item + 1..].iter().any(|member|
@@ -946,12 +950,10 @@ impl Document {
             // Materialize either empty side of the split without changing
             // its list or quote ownership or adding visible content.
             if at == block.range.start && block.id == first_paragraph.id {
-                let mut body = self.encoding().encode_fragment("<span></span>")?;
-                body.extend(replacement);
-                replacement = body;
+                separator.insert_str(0, "<span></span>");
             }
             if at == block.range.end {
-                replacement.extend(self.encoding().encode_fragment("<span></span>")?);
+                separator.push_str("<span></span>");
             }
         }
         let mut materializes_empty_body = block.range.is_empty() && block.kind == BlockKind::Paragraph;
@@ -959,9 +961,7 @@ impl Document {
             if matches!(block.kind, BlockKind::Paragraph) {
                 // An editable raw separator has no source body to retain.
                 // Keep its body before appending the new item's marker.
-                let mut support = self.encoding().encode_fragment("<span></span>")?;
-                support.extend(replacement);
-                replacement = support;
+                separator.insert_str(0, "<span></span>");
             } else if block.range.is_empty() {
                 // Keep an existing passive empty body with the old item.
                 // A physically blank quoted continuation needs such a body
@@ -977,22 +977,13 @@ impl Document {
                 range = at..at;
                 if crate::document::markdown_quotes::container_prefix(&decoded.text[..end]) == end {
                     materializes_empty_body = true;
-                    let mut support = self.encoding().encode_fragment("<span></span>")?;
-                    support.extend(replacement);
-                    replacement = support;
+                    separator.insert_str(0, "<span></span>");
                 }
             } else {
-                let mut support = self.encoding().encode_fragment("<span></span>")?;
-                support.extend(replacement);
-                replacement = support;
+                separator.insert_str(0, "<span></span>");
             }
         }
-        let split = if range.is_empty() && !block.range.is_empty() && !inner_quote {
-            markdown_split::patches_with_separator(
-                self, &edit.range, "\n", &format!("\n{prefix}"), Some(source_at),
-            )?
-        } else { None };
-        let mut patches = split.unwrap_or_else(|| vec![SourcePatch::primary(range, replacement)]);
+        let mut patches = markdown_split::separator_patches(self, &edit.range, range, &separator)?;
         if let Some(patch) = new_first_task { patches.push(patch); }
         if materializes_empty_body {
             let (_, _, continuation) = self.markdown_list_continuation_context(at)?;
@@ -1028,9 +1019,7 @@ impl Document {
             // determined by the same source parser used on reopen.
             return self.prepare_reprojected_source_patches(patches);
         }
-        let prepared = self.prepare_text_edits_with_patches(vec![edit], Some(patches))?;
-        markdown_split::verify_survivors(self, &prepared, &(at..at))?;
-        Ok(prepared)
+        self.prepare_text_edits_with_patches(vec![edit], Some(patches))
     }
 }
 

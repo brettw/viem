@@ -71,7 +71,11 @@ fn late_wysiwyg_continuation_moves_and_sorts_are_local_and_preserve_owners() {
         assert_eq!(document.resolve_text_anchor(retained_anchor).unwrap().value().unwrap().offset(), retained_offset);
         let new_owner = document.projection().blocks_for_region(&(new_offset..new_offset + 1))[0].clone();
         assert_eq!(new_owner.id, owner.id);
-        assert_eq!(new_owner.attributes, owner.attributes);
+        // The paragraph owner survives, but the delimiter pair around
+        // zebra moves with the word. Compare its new offsets to a fresh
+        // parse below, including all syntax in the attribute comparison.
+        assert!(new_owner.attributes.same_presentation(&owner.attributes));
+        assert_ne!(new_owner.syntax, owner.syntax);
         assert_eq!(document.projection().text_tree().slice(new_owner.range.clone()).unwrap(),
             "apple zebra retained last");
         let reopened = Document::from_bytes(document.source_bytes(), Encoding::Utf8, Format::Markdown).unwrap();

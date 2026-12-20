@@ -13,17 +13,37 @@ pub(super) fn verify_survivors(
     let PreparedPublication::State(state) = &prepared.publication else { return Ok(()) };
     let before = document.projection();
     let after = &state.projection;
-    let shift = after.text_tree().byte_len() as isize - before.text_tree().byte_len() as isize;
     let mut candidate = None;
     for (at, left) in [(range.start, true), (range.end, false)] {
         let Some(block) = crate::document::edit_boundary::paragraph_at(document, at)? else { continue };
         if block.markdown_html || block.style.is_code_block() || block.thematic_break { continue; }
         let region = if left { block.range.start..at } else { at..block.range.end };
         if region.is_empty() { continue; }
-        let start = region.start.checked_add_signed(if left { 0 } else { shift })
+        // Map the outer edge inward. The split itself can have several
+        // source-backed destinations (for example a newly inserted table).
+        let edge = if left { region.start } else { region.end };
+        let mapped = prepared.text_position_map().map_text_point(
+            document.text_point(edge)?,
+            if left { Association::AfterInsertion } else { Association::BeforeInsertion },
+            if left { BoundaryAffinity::Downstream } else { BoundaryAffinity::Upstream },
+            DeletionRecovery::PreferFollowingThenPreceding,
+        ).map_err(|_| DocumentError::VerificationFailed)?.value().ok_or(DocumentError::VerificationFailed)?.offset();
+        let start = mapped.checked_sub(if left { 0 } else { region.len() })
             .ok_or(DocumentError::VerificationFailed)?;
-        super::list_indent::verify_shifted_character_styles(before, after, &region, start)
-            .map_err(|_| DocumentError::UnsupportedFormatting)?;
+        // An item split deliberately creates a new sibling. Compare the
+        // enclosing path, not snapshot-local container IDs or ordinals.
+        // The list paragraph operation additionally verifies item identity.
+        if block.list_level().is_some() || block.quote_depth > 0 {
+            let retained = after.blocks_for_region(&(start..start + region.len())).into_iter()
+                .find(|b| b.range.contains(&start)).ok_or(DocumentError::VerificationFailed)?;
+            if retained.quote_depth != block.quote_depth || retained.list_level() != block.list_level()
+                || !retained.containers.iter().map(|m| &m.container.kind)
+                    .eq(block.containers.iter().map(|m| &m.container.kind))
+            {
+                return Err(DocumentError::VerificationFailed);
+            }
+        }
+        super::list_indent::verify_shifted_character_styles(before, after, &region, start)?;
 
         // Check actual retained labels. "Markdown reference" also decorates
         // editable definition text, which may legitimately cease to be a
@@ -45,7 +65,7 @@ pub(super) fn verify_survivors(
         for link in original {
             if !current.any(|span| span == link) || document.link_at(document.text_point(region.start + link.start)?)?
                 != new.link_at(new.text_point(start + link.start)?)? {
-                return Err(DocumentError::UnsupportedFormatting);
+                return Err(DocumentError::VerificationFailed);
             }
         }
     }
@@ -153,6 +173,22 @@ pub(super) fn hard_break_patches(
     patches_with_scope_policy(document, &(at..at), "\n", separator, Some(source_at), true)
 }
 
+/// All structural separators, including a whole inserted table, make the
+/// same transition across inline scopes. The owner supplies only the spelling
+/// to write between the closed left side and the reopened right side.
+pub(super) fn separator_patches(
+    document: &Document,
+    range: &Range<usize>,
+    source: Range<usize>,
+    separator: &str,
+) -> Result<Vec<SourcePatch>, ModelTransactionError> {
+    if let Some(patches) = patches_with_separator(document, range, "\n", separator, Some(source.start))? {
+        return Ok(patches);
+    }
+    let spelling = spell_logical_breaks(separator, document.file_format());
+    Ok(vec![SourcePatch::primary(source, document.encoding().encode_fragment(&spelling)?)])
+}
+
 pub(super) fn patches_with_separator(
     document: &Document,
     range: &Range<usize>,
@@ -234,7 +270,7 @@ fn patches_with_scope_policy(
             if let Some(block) = crate::document::edit_boundary::paragraph_at(document, range.start)?
                 .filter(|b| !b.range.is_empty() && b.range.start == range.start)
             {
-                let outer = document.structural_insertion_point(&block, range.start, true)?;
+                let outer = document.insertion_site(&block, range.start, BoundaryAffinity::Downstream, InsertionKind::Split)?;
                 if outer < at {
                     return Ok(Some(vec![SourcePatch::primary(outer..outer,
                         document.encoding().encode_fragment(&spell_logical_breaks(separator, document.file_format()))?)]));
@@ -371,62 +407,56 @@ fn patches_with_scope_policy(
 fn split_scopes(
     document: &Document, range: &Range<usize>, line: &Range<usize>,
 ) -> Result<Vec<Scope>, ModelTransactionError> {
-    let html = html_scopes(document, range, line)?;
-    Ok(resolve_scopes(document, range, line, html)?.unwrap_or_default())
-}
-
-fn html_scopes(
-    document: &Document, range: &Range<usize>, line: &Range<usize>,
-) -> Result<Vec<Scope>, ModelTransactionError> {
-    use crate::document::{html, markdown_syntax::{inlines, InlineKind}};
-    let projection = document.projection();
-    let mut scopes = Vec::new();
-    if line.is_empty() { return Ok(scopes); }
-    let Some(body) = projection.source_range(line.clone()) else { return Ok(scopes) };
-    let lines = &document.state().source_hard_lines;
-    let row = |at| lines.line_at_offset(at).and_then(|i| lines.get(i))
-        .ok_or(DocumentError::AmbiguousProjection);
-    let start = row(body.start)?.start;
-    let end = row(body.end.saturating_sub(1).max(body.start))?.end;
-    let bytes = document.source_bytes_in(start..end)?;
-    if !bytes.contains(&b'<') { return Ok(scopes); }
-    let decoded = document.encoding().decode_region(&bytes, start)?;
-    let input = normalize(&decoded, document.file_format());
-    let text = &input.text;
-    let mut stack = Vec::new();
-    for item in inlines(text, 0..text.len(), "").into_values() {
-        if !matches!(item.kind, InlineKind::Html) { continue; }
-        let raw = &text[item.range.clone()];
-        let Some(html::Token { kind: html::TokenKind::Tag(tag), .. }) = html::tokenize(raw).into_iter().next()
-            else { continue };
-        if html::void(&tag.name) || raw.ends_with("/>") { continue; }
-        let token = input.source_at(item.range.start)..input.source_at(item.range.end);
-        let Some(at) = projection.hidden_inline_position(&token) else { continue };
-        if !tag.end {
-            stack.push((tag, raw, token, at));
-            continue;
+    use crate::document::html;
+    let Some(block) = crate::document::edit_boundary::paragraph_at(document, range.start)?
+        .filter(|block| range.end <= block.range.end) else { return Ok(Vec::new()); };
+    let Some(syntax) = &block.syntax else {
+        // Raw cells have their own fragment parser and source coordinates.
+        if document.projection().table_cell_at(range.start).is_some() {
+            return Ok(inline_scopes(document, range, line)?.unwrap_or_default());
         }
-        let Some((open, spelling, opening, from)) = stack.pop() else { continue };
-        if open.name != tag.name { stack.clear(); continue; }
-        if from >= at || from > range.end || at < range.start || from < line.start || at > line.end { continue; }
-        // Only the original opener may carry an anchor. Keep all other
-        // attributes, including link destinations, on reopened scopes.
-        let mut marker = spelling.to_owned();
-        if from < range.start && (open.attribute("id").is_some() || open.attribute("name").is_some()) {
-            marker = format!("<{}", open.name);
-            for (name, value) in &open.attribute_ranges {
-                if matches!(name.as_str(), "id" | "name") { continue; }
-                marker.push(' ');
-                marker.push_str(name);
-                if !value.is_empty() {
-                    marker.push('=');
-                    marker.push_str(&spelling[value.clone()]);
+        return Ok(Vec::new());
+    };
+    let body = document.markdown_body_start(&block)?;
+    let spelling = |span: &Range<usize>| -> Result<String, DocumentError> {
+        let bytes = document.source_bytes_in(span.clone())?;
+        let decoded = document.encoding().decode_region(&bytes, span.start)?;
+        Ok(normalize(&decoded, document.file_format()).text)
+    };
+    let mut scopes = Vec::new();
+    let start = range.start - block.range.start;
+    let end = range.end - block.range.start;
+    let first = syntax.pairs.partition_point(|pair| pair.max_end < start);
+    for pair in syntax.pairs[first..].iter().take_while(|pair| pair.text.start <= end) {
+        if pair.text.end < start { continue; }
+        let formatted = block.range.start + pair.text.start..block.range.start + pair.text.end;
+        let opening = body + pair.opening.start..body + pair.opening.end;
+        let closing = body + pair.closing.start..body + pair.closing.end;
+        let mut marker = spelling(&opening)?;
+        // Only an opener we actually duplicate needs attribute processing.
+        // Its original side retains the unique identity of a named anchor.
+        if formatted.start < range.start && marker.starts_with('<') {
+            if let Some(html::Token { kind: html::TokenKind::Tag(tag), .. }) =
+                html::tokenize(&marker).into_iter().next()
+            {
+                if tag.attribute("id").is_some() || tag.attribute("name").is_some() {
+                    let raw = marker;
+                    marker = format!("<{}", tag.name);
+                    for (name, value) in &tag.attribute_ranges {
+                        if matches!(name.as_str(), "id" | "name") { continue; }
+                        marker.push(' ');
+                        marker.push_str(name);
+                        if !value.is_empty() {
+                            marker.push('=');
+                            marker.push_str(&raw[value.clone()]);
+                        }
+                    }
+                    marker.push('>');
                 }
             }
-            marker.push('>');
         }
-        scopes.push(Scope { formatted: from..at, opening, closing: token,
-            marker, closing_marker: raw.to_owned() });
+        let closing_marker = spelling(&closing)?;
+        scopes.push(Scope { formatted, opening, closing, marker, closing_marker });
     }
     Ok(scopes)
 }
@@ -435,15 +465,6 @@ fn inline_scopes(
     document: &Document,
     range: &Range<usize>,
     line: &Range<usize>,
-) -> Result<Option<Vec<Scope>>, ModelTransactionError> {
-    resolve_scopes(document, range, line, Vec::new())
-}
-
-fn resolve_scopes(
-    document: &Document,
-    range: &Range<usize>,
-    line: &Range<usize>,
-    mut scopes: Vec<Scope>,
 ) -> Result<Option<Vec<Scope>>, ModelTransactionError> {
     let projection = document.projection();
     let mut pending = projection
@@ -530,7 +551,7 @@ fn resolve_scopes(
             ));
         }
     }
-    scopes.extend(link_scopes(document, line)?);
+    let mut scopes = link_scopes(document, line)?;
     // Inner scopes can share a visible endpoint with outer scopes. Resolve the
     // adjacent delimiters first, then step over them to recover outer spelling.
     while !pending.is_empty() {
@@ -1021,6 +1042,20 @@ fn repair_flanking_pass(
         }) {
             continue;
         }
+        // An indented list continuation can parse as literal code in
+        // isolation. Test its exact pair with the paragraph's owner prefix
+        // removed, only when the marker starts the retained leaf.
+        if document.projection().blocks_for_region(&scope.formatted).iter()
+            .any(|block| block.list_level().is_some() && block.range.start == scope.formatted.start)
+            && input.text[..extent.start].ends_with([' ', '\t'])
+        {
+            let leaf = &input.text[extent.start..];
+            if super::super::markdown_syntax::inlines(leaf, 0..leaf.len(), "").get(&0)
+                .is_some_and(|pair| same_role(&pair.kind) && pair.range.end == extent.len())
+            {
+                continue;
+            }
+        }
         // An explicit typing choice may intentionally split this pair into
         // two scopes. Accept that spelling only when the original markers
         // stay hidden and every retained neighboring contributor keeps its role.
@@ -1266,6 +1301,56 @@ fn flanking_scope_query_range(
 mod tests {
     use super::*;
     use crate::document::Encoding;
+
+    #[test]
+    fn only_concealed_inline_suffixes_need_a_retained_paragraph() {
+        for (suffix, hidden) in [
+            ("<span id='keep'></span>", true),
+            ("<br>", false),
+            ("<https://example.com>", false),
+            ("<!-- visible -->", false),
+            ("<span></span><br>", false),
+        ] {
+            let doc = Document::from_bytes(
+                format!("a{suffix}").into_bytes(), Encoding::Utf8, Format::Markdown,
+            ).unwrap();
+            assert_eq!(doc.markdown_inline_suffix(1).unwrap().is_some(), hidden, "{suffix}");
+        }
+    }
+
+    #[test]
+    fn survivor_positions_ignore_changes_in_other_paragraphs() {
+        let doc = Document::from_bytes(
+            b"**ab**\n\nz".to_vec(), Encoding::Utf8, Format::Markdown,
+        ).unwrap();
+        let prepared = doc.prepare_text_edits(vec![
+            TextEdit::new(1..1, "\n"), TextEdit::new(4..4, "extra"),
+        ]).unwrap();
+        verify_survivors(&doc, &prepared, &(1..1)).unwrap();
+    }
+
+    #[test]
+    fn split_reads_only_intersecting_delimiters_in_a_long_paragraph() {
+        use crate::document::measure_document_work;
+        let mut costs = Vec::new();
+        for count in [64, 1024] {
+            let padding = "unrelated <em>text</em> ".repeat(count);
+            let doc = Document::from_bytes(
+                format!("{padding}<u>**ab**</u> {padding}").into_bytes(),
+                Encoding::Utf8, Format::Markdown,
+            ).unwrap();
+            let at = "unrelated text ".len() * count + 1;
+            let (patches, work) = measure_document_work(|| patches(&doc, &(at..at), "\n"));
+            let patches = patches.unwrap().unwrap();
+            assert_eq!(patches.len(), 1);
+            assert_eq!(patches[0].replacement, b"**</u>\n\n<u>**");
+            assert_eq!(work.source_full_materializations, 0);
+            assert_eq!(work.formatted_full_materialized_bytes, 0);
+            costs.push((work.source_range_materialized_bytes, work.source_decoded_bytes));
+        }
+        assert_eq!(costs[0], costs[1]);
+        assert!(costs[0].0 < 128, "{costs:?}");
+    }
 
     #[test]
     fn flanking_scope_discovery_does_not_walk_unrelated_long_islands() {

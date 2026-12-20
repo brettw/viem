@@ -287,6 +287,7 @@ impl Document {
         }
         // Text verification alone cannot detect a paragraph being swallowed
         // by its neighbor. Verify every assigned block through the change map.
+        let caret_assignment = enabled && range.is_empty() && added != 0;
         for (range, retained_prefix) in targets {
             let retained_list = (!enabled).then(|| self.projection().blocks_for_region(&range)
                 .into_iter().find(|block| block.range == range)
@@ -307,6 +308,9 @@ impl Document {
                 .value()
                 .ok_or(DocumentError::AmbiguousProjection)?
                 .offset();
+            if caret_assignment && range.is_empty() {
+                prepared.insertion_caret = Some(at);
+            }
             let expected = if enabled { "Code Block" } else { "Paragraph" };
             if !candidate
                 .projection
@@ -444,7 +448,7 @@ impl Document {
         let mut edges = FenceEdges::default();
         if !code {
             let visible = if body.is_empty() {
-                let at = self.markdown_block_prefix_at(body.start)?;
+                let at = self.markdown_body_start(block)?;
                 at..at
             } else { body };
             edges = fence_edges(&input, visible)?;

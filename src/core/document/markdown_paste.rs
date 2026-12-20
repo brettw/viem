@@ -191,7 +191,7 @@ impl Document {
 
         let leading = before;
         let retained_empty = destination.range.is_empty()
-            && scratch.markdown_inline_suffix(scratch.structural_insertion_point(&destination, at, true)?)?.is_some();
+            && scratch.markdown_inline_suffix(scratch.insertion_site(&destination, at, BoundaryAffinity::Downstream, InsertionKind::Block)?)?.is_some();
         let following = after || merge_tail || retained_empty;
         let split = if blocks.is_empty() { merge_tail || paste.terminated && after } else { leading && following };
         // Split before the head joins the first part, so pasted text never
@@ -407,7 +407,7 @@ impl Document {
     }
 
     /// Split the paragraph at `at` as Enter does, retaining its containers.
-    fn prepare_paragraph_split(&self, at: usize) -> Result<PreparedModelTransaction, ModelTransactionError> {
+    pub(super) fn prepare_paragraph_split(&self, at: usize) -> Result<PreparedModelTransaction, ModelTransactionError> {
         let block = self.paragraph_at(at)?;
         if matches!(block.kind, BlockKind::ListItem { .. } | BlockKind::Heading(_)) || block.quote_depth > 0 {
             return self.prepare_model_request(ModelRequest::ContinueList {
@@ -554,7 +554,7 @@ impl Document {
         let lines = &self.state().source_hard_lines;
         let projection = self.projection();
         let source = if block.range.is_empty() {
-            let at = self.structural_insertion_point(block, block.range.start, true)?;
+            let at = self.insertion_site(block, block.range.start, BoundaryAffinity::Downstream, InsertionKind::Block)?;
             Some(at..at)
         } else { projection.source_range(block.range.clone()) };
         let Some(source) = source else { return Ok(None) };

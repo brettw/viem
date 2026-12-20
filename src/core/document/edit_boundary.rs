@@ -3,59 +3,59 @@
 use super::{Block, Document, DocumentError};
 use std::ops::Range;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum InsertionKind {
+    Inline,
+    HardBreak,
+    Split,
+    Block,
+    Prefix,
+}
+
 impl Document {
-    /// At an empty paragraph, the outer downstream point can be past the
-    /// final line ending. Start at the paragraph's own editable body instead.
-    pub(super) fn paragraph_insertion_point(
-        &self, block: &Block, at: usize, downstream: bool,
-    ) -> Result<usize, DocumentError> {
-        if block.range == (at..at) {
-            let body = self.projection().paragraph_source_extent(block)
-                .ok_or(DocumentError::AmbiguousProjection)?;
-            return self.markdown_block_prefix_at(body.start);
+    /// The parser places the body after the container and heading markers,
+    /// before any inline syntax. Empty paragraphs have a source seed instead
+    /// of a first contributor, which may be after all their invisible tags.
+    pub(super) fn markdown_body_start(&self, block: &Block) -> Result<usize, DocumentError> {
+        let first = self.projection().paragraph_source_extent(block)
+            .ok_or(DocumentError::AmbiguousProjection)?.start;
+        let Some(syntax) = &block.syntax else { return Ok(first) };
+        if let Some(offset) = syntax.empty_start {
+            let (_, line) = self.physical_line_ranges(self.physical_line_index_at_source(first)?)?;
+            return line.start.checked_add(offset).filter(|point| *point <= line.end)
+                .ok_or(DocumentError::AmbiguousProjection);
         }
-        self.projection().source_insertion_point(at, downstream)
-            .ok_or(DocumentError::AmbiguousProjection)
+        first.checked_sub(syntax.leading).ok_or(DocumentError::AmbiguousProjection)
     }
 
-    /// A new block belongs outside inline scopes, but inside the existing
-    /// quote, list and task prefixes. A hard break or ordinary typing keeps
-    /// its inline affinity. Interior splits balance scopes in markdown_split.
-    pub(super) fn structural_insertion_point(
-        &self, block: &Block, at: usize, downstream: bool,
+    /// Inline input follows affinity. Structural syntax at the start of a
+    /// paragraph goes outside its delimiters, still inside the container.
+    /// Opening a whole block also precedes the retained heading marker.
+    pub(super) fn insertion_site(
+        &self, block: &Block, at: usize, affinity: super::BoundaryAffinity, kind: InsertionKind,
     ) -> Result<usize, DocumentError> {
-        let point = self.paragraph_insertion_point(block, at, downstream)?;
-        if at == block.range.start && !block.range.is_empty()
+        use InsertionKind::*;
+        if at < block.range.start || at > block.range.end { return Err(DocumentError::AmbiguousProjection); }
+        if kind == Inline {
+            return super::source_edit::document_insertion_point(self, at, Some(affinity))?
+                .ok_or(DocumentError::AmbiguousProjection);
+        }
+        if block.range.is_empty() || at == block.range.start && kind != HardBreak
             && !block.markdown_html && !block.style.is_code_block()
             && self.projection().table_cell_at(at).is_none()
         {
-            return self.markdown_block_prefix_at(point);
+            let body = self.markdown_body_start(block)?;
+            if kind == Block {
+                return body.checked_sub(block.syntax.as_ref().map_or(0, |s| s.heading_prefix))
+                    .ok_or(DocumentError::AmbiguousProjection);
+            }
+            return Ok(body);
         }
-        Ok(point)
-    }
-
-    /// The caller establishes the first visible contributor (or the empty
-    /// body). Only the gap before it can contain hidden opening syntax.
-    /// Read the prefix, never the possibly very long following prose.
-    pub(super) fn markdown_block_prefix_at(&self, body: usize) -> Result<usize, DocumentError> {
-        let index = self.physical_line_index_at_source(body)?;
-        let line = self.state().source_hard_lines.get(index).ok_or(DocumentError::AmbiguousProjection)?;
-        if body == line.start { return Ok(body); }
-        let bytes = self.source_bytes_in(line.start..body)?;
-        let decoded = self.encoding().decode_region(&bytes, line.start)?;
-        // A lone '*' before the first character is an emphasis opener.
-        // Include a nonblank sentinel so the container grammar cannot
-        // interpret the truncated prefix as a bare list marker.
-        let mut prefix = decoded.text.clone();
-        prefix.push('x');
-        let mut start = super::markdown_quotes::container_prefix(&prefix);
-        if start > 0 {
-            start += super::markdown_blocks::task_prefix_length(&prefix[start..]).unwrap_or(0);
-        }
-        if prefix[start..].starts_with(['<', '*', '_', '~', '[', '`']) {
-            return decoded.source_boundary(start).ok_or(DocumentError::AmbiguousProjection);
-        }
-        Ok(body)
+        let downstream = at == block.range.start
+            || affinity == super::BoundaryAffinity::Downstream
+                && (at < block.range.end || kind == Block && block.heading_level().is_some());
+        self.projection().source_insertion_point(at, downstream)
+            .ok_or(DocumentError::AmbiguousProjection)
     }
 
     /// A visible body can end before the physical line's retained inline
@@ -67,7 +67,10 @@ impl Document {
             || self.source_bytes_in(at..at + opener.len())? != opener {
             return Ok(None);
         }
-        Ok(Some(at..line.end))
+        // A visible comment, autolink or break can also begin with "<".
+        // Only an entirely concealed gap is retained inline furniture.
+        let suffix = at..line.end;
+        Ok(self.projection().hidden_inline_position(&suffix).map(|_| suffix))
     }
 
     /// Deleting the final unterminated row also removes its preceding break.

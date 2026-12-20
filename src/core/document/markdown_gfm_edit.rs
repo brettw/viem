@@ -235,8 +235,11 @@ impl Document {
         for patch in prepared.summary.source_patches.iter().rev() {
             composition.splice(patch.range(), patch.replacement());
         }
+        let caret = prepared.insertion_caret;
         scratch.commit_model_transaction(prepared)?;
-        self.prepare_text_edits_with_patches(edits, Some(composition.source_patches()))
+        let mut result = self.prepare_text_edits_with_patches(edits, Some(composition.source_patches()))?;
+        result.insertion_caret = caret;
+        Ok(result)
     }
 
     pub(super) fn markdown_structural_support(

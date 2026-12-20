@@ -298,11 +298,7 @@ impl Document {
             let prepared = self.prepare_text_edits(vec![TextEdit::new(at..at, "\n")])?;
             return self.verify_hard_break_paragraph(prepared, &block);
         }
-        let source_at = self.paragraph_insertion_point(
-            &block, at,
-            at == block.range.start
-                || affinity == BoundaryAffinity::Downstream && at < self.text().len(),
-        )?;
+        let source_at = self.insertion_site(&block, at, affinity, InsertionKind::HardBreak)?;
         let before_folded_ending = at < block.range.end
             && self.projection().text_tree().slice(at..at + 1).as_deref() == Ok(" ")
             && self.projection().source_range(at..at + 1).is_some_and(|range| {
@@ -315,7 +311,7 @@ impl Document {
                 && (matches!(span.application, StyleApplication::Semantic(SemanticInlineStyle::Strong | SemanticInlineStyle::Emphasis))
                     || matches!(span.application, StyleApplication::Direct(ref properties) if properties.strikethrough == Some(true))));
         let inline_html = self.format() == Format::Markdown
-            && (matches!(block.kind, super::super::BlockKind::Heading(_))
+            && (block.heading_level().is_some()
                 || block.markdown_html
                 || at == block.range.end
                 || before_folded_ending
@@ -333,39 +329,14 @@ impl Document {
             // stable in an empty quote/item, where blank continuation lines
             // otherwise acquire paragraph or empty-item structure.
             "<br>".to_owned()
+        } else if block.list_level().is_some() {
+            format!("\\\n{}", self.markdown_list_continuation_context(at)?.2)
         } else {
-            let source_start = self
-                .projection()
-                .source_insertion_point(block.range.start, true)
-                .ok_or(DocumentError::AmbiguousProjection)?;
-            let line_index = self
-                .state()
-                .source_hard_lines
-                .line_at_offset(source_start)
-                .ok_or(DocumentError::AmbiguousProjection)?;
-            let line = self
-                .state()
-                .source_hard_lines
-                .get(line_index)
-                .ok_or(DocumentError::AmbiguousProjection)?;
-            let bytes = self
-                .state()
-                .source
-                .bytes_in(line.clone())
-                .ok_or(DocumentError::AmbiguousProjection)?;
-            let text = self.encoding().decode_region(&bytes, line.start)?.text;
-            let quote_length = super::super::markdown_quotes::prefix(&text);
-            let quote = &text[..quote_length];
-            let indentation = if matches!(block.kind, super::super::BlockKind::ListItem { .. }) {
-                super::super::markdown_blocks::marker_prefix_length(&text[quote_length..])
-                    .unwrap_or_else(|| {
-                        text[quote_length..].len()
-                            - text[quote_length..].trim_start_matches([' ', '\t']).len()
-                    })
-            } else {
-                0
-            };
-            format!("\\\n{quote}{}", " ".repeat(indentation))
+            let start = self.markdown_body_start(&block)?;
+            let (_, line) = self.physical_line_ranges(self.physical_line_index_at_source(start)?)?;
+            let bytes = self.source_bytes_in(line.start..start)?;
+            let prefix = self.encoding().decode_region(&bytes, line.start)?.text;
+            format!("\\\n{}", &prefix[..super::super::markdown_quotes::prefix(&prefix)])
         };
         if inline_html && block.range.is_empty() {
             if let Some(line) = self.state().source_hard_lines.line_at_offset(source_at)
