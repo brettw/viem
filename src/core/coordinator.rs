@@ -6951,11 +6951,7 @@ impl<P: TextMeasurementProvider> Core<P> {
                     ImmediateLayoutIntent::PreserveViewport
                 };
                 let viewport_changed = target_view.layout.viewport_top() != old_viewport_top;
-                // A confirmed :global keeps its undo group open between
-                // answers, owned by this view exactly like Insert typing.
-                let mut remains_in_edit =
-                    matches!(target_view.commands.mode(), Mode::Insert | Mode::Replace)
-                        || target_view.commands.holds_substitute_confirmation_group(&self.document);
+                let mut remains_in_edit = target_view.commands.holds_input_edit_group(&self.document);
                 if let Some(floor) = self.replay_undo_floor {
                     debug_assert!(
                         history_navigation || self.document.edit_group_depth() >= floor,

@@ -33,10 +33,9 @@ impl<P: TextMeasurementProvider> Core<P> {
             self.document.suspend_edit_group();
             ParkedEditGroup { owner, restoration: self.edit_group_restoration.take() }
         });
-        if self.views.get(&view_id).is_some_and(|view| {
-            matches!(view.commands.mode(), Mode::Insert | Mode::Replace)
-                || view.commands.holds_substitute_confirmation_group(&self.document)
-        }) {
+        if self.views.get(&view_id).is_some_and(|view|
+            view.commands.holds_input_edit_group(&self.document)
+        ) {
             self.document.begin_edit_group();
             self.edit_group_owner = Some(view_id);
         }

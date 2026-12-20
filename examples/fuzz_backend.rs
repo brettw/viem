@@ -37,7 +37,7 @@ fn options() -> Result<Option<Options>, String> {
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         if arg == "--help" || arg == "-h" {
-            println!("fuzz_backend --suite core|model|projection --seed N --steps N --sessions N --trace PATH\n\
+            println!("fuzz_backend --suite core|model|projection|tables --seed N --steps N --sessions N --trace PATH\n\
                       fuzz_backend --replay INPUT.jsonl --trace REPLAY.jsonl\n\
                       Use scripts/fuzz-backend.py for campaigns, RSS limits and timeouts.\n\
                       Every action is flushed before execution. Nonzero exit means a finding or invalid input.");
@@ -56,7 +56,7 @@ fn options() -> Result<Option<Options>, String> {
             _ => return Err(format!("unknown option {arg}")),
         }
     }
-    if !["core", "model", "projection"].contains(&o.suite.as_str()) {
+    if !["core", "model", "projection", "tables"].contains(&o.suite.as_str()) {
         return Err("unknown suite".into());
     }
     if o.sessions == 0 || o.steps == 0 {
@@ -121,7 +121,7 @@ fn run_suite(
     recorder: &mut Recorder,
 ) -> Result<RunStats, String> {
     match suite {
-        "core" => core::run(seed, steps, replay, recorder),
+        "core" | "tables" => core::run(seed, steps, replay, recorder, suite == "tables"),
         "model" => model::run(seed, steps, replay, recorder),
         "projection" => projection::run(seed, steps, replay, recorder),
         _ => Err(format!("unknown replay suite {suite}")),

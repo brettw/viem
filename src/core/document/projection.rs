@@ -1825,11 +1825,21 @@ impl FormattedDocument {
         self.tables=self.tables.splice_transformed(table_index..table_index+1,vec![table],0,0,0,0,&mut stats)?;
         Some(stats)
     }
-    pub(super) fn extend_table_terminal_source(&mut self, end:usize) {
-        if let Some(table)=self.tables.iter_mut().last() {
-            table.source_range.end=end;
-            if let Some(row)=table.rows.iter_mut().last() {row.source_range.end=end;}
-            if let Some(row)=table.source_rows.iter_mut().last() {row.source_range.end=end;}
+    pub(super) fn extend_table_terminal_source(&mut self, end: usize) {
+        // A local parse of a pipe-table edit can produce HTML on promotion.
+        // Its source ranges already end at </tr> and </table>. Only pipe
+        // rows own their line endings, including a final delimiter row.
+        let Some(table) = self.tables.iter_mut().last().filter(|table| table.html.is_none()) else {
+            return;
+        };
+        table.source_range.end = end;
+        if let Some(source_row) = table.source_rows.iter_mut().last() {
+            source_row.source_range.end = end;
+            if !source_row.delimiter {
+                if let Some(row) = table.rows.iter_mut().last() {
+                    row.source_range.end = end;
+                }
+            }
         }
     }
     pub fn table_at(&self, offset: usize) -> Option<&super::MarkdownTable> {

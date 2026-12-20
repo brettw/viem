@@ -6135,9 +6135,9 @@ impl Document {
             let mut text = self.projection().text_tree().slice(cell.range.clone())
                 .map_err(DocumentError::FormattedTextStorage)?;
             text.replace_range(edit.range.start - cell.range.start..edit.range.end - cell.range.start, &edit.replacement);
-            if text.starts_with([' ', '\t']) || text.ends_with([' ', '\t']) {
-                // Cell-edge whitespace is parsed, not inherited. Its protection
-                // must be verified against a newly parsed table row.
+            if text.is_empty() || text.starts_with([' ', '\t']) || text.ends_with([' ', '\t']) {
+                // Reparse edge padding. When a cell becomes empty its caret
+                // belongs before that padding, even if the old text began later.
                 return Ok(None);
             }
         }

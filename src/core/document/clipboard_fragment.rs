@@ -755,7 +755,16 @@ impl Document {
                     | Event::Start(Tag::Paragraph | Tag::Emphasis | Tag::Strong | Tag::Strikethrough)
                     | Event::End(TagEnd::Paragraph | TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough)),
                 }) && passive_scopes.is_empty();
-        if simple_inline {
+        // A text yank crossing the edge of an HTML cell may include closing
+        // table tags in its source. Try the receiving cell's own spelling
+        // first. Require the same visible breaks, styles and links, and keep
+        // structural clipboard data on the dedicated table path.
+        let cell_text = export.table_cells.is_empty()
+            && !text.contains('\u{fffc}')
+            && self.projection().table_cell_at(range.start).is_some_and(|(grid, _, cell)| {
+                grid.html.is_some() && range.end <= cell.range.end
+            });
+        if simple_inline || cell_text {
             let payload = FormattedTextPayload::new(&self.hard_line_snapshot(), text, export.hard_breaks.clone())
                 .map_err(|_| DocumentError::FormattedPayloadCannotReproject)?;
             for affinity in [None, Some(BoundaryAffinity::Upstream), Some(BoundaryAffinity::Downstream)] {
@@ -767,7 +776,7 @@ impl Document {
                     return Ok(Some(prepared));
                 }
             }
-            if export.source_bytes.is_empty() && !export.source_plain_text.is_empty() {
+            if simple_inline && export.source_bytes.is_empty() && !export.source_plain_text.is_empty() {
                 // Nonrectangular text copied across table cells has no single
                 // source interval. Its portable text/style runs are complete;
                 // paste them into the one destination cell as ordinary text.

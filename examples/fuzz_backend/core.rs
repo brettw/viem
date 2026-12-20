@@ -9,6 +9,9 @@ use serde_json::{json, Value};
 use std::collections::VecDeque;
 use unicode_segmentation::UnicodeSegmentation;
 
+#[path = "tables.rs"]
+mod tables;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Action {
@@ -54,6 +57,19 @@ enum Action {
         offset: usize,
         extend: bool,
     },
+    Cells {
+        view: usize,
+        grid: usize,
+        anchor: (usize, usize),
+        active: (usize, usize),
+    },
+    GridEdit {
+        view: usize,
+        grid: usize,
+        row: usize,
+        column: usize,
+        edit: tables::Edit,
+    },
     RecycleView {
         view: usize,
         width: f32,
@@ -77,6 +93,11 @@ fn key(name: &str) -> Result<Key, String> {
     Ok(match name {
         "Escape" => Key::Escape,
         "Enter" => Key::Enter,
+        "ShiftEnter" => Key::ShiftEnter,
+        "Tab" => Key::Tab,
+        "BackTab" => Key::BackTab,
+        "Ctrl-w" => Key::Ctrl('w'),
+        "Ctrl-u" => Key::Ctrl('u'),
         "Backspace" => Key::Backspace,
         "Delete" => Key::Delete,
         "Left" => Key::Left,
@@ -280,6 +301,7 @@ fn allowed_policy(error: &CoreError) -> bool {
         error,
         CoreError::Document(
             DocumentError::AmbiguousProjection
+                | DocumentError::UnsupportedTableEdit(_)
                 | DocumentError::UnsupportedFormatting
                 | DocumentError::FormattedPayloadCannotReproject
                 | DocumentError::UnrepresentableFormattedCharacter { .. }
@@ -293,6 +315,7 @@ fn expected_status(status: &CommandStatus) -> bool {
             matches!(
                 message.as_str(),
                 "no previous change"
+                    | "jump list is empty"
                     | "text object is empty"
                     | "not enough characters on line"
                     | "no line changes to undo"
@@ -301,6 +324,7 @@ fn expected_status(status: &CommandStatus) -> bool {
                     | "already at the newest document state"
                     | "text object could not be resolved: NotFound"
             ) || message.starts_with("empty register ")
+                || message.starts_with("Cannot paste ") && message.contains(" cells into a ")
         }
         // Explicit refusals, such as an unknown Normal command or a table
         // edit that needs a cell selection; `dispatch` checks they change nothing.
@@ -324,7 +348,8 @@ fn dispatch(
     let before_context = json!({"source":String::from_utf8_lossy(&before),"text":core.view_document(view).text(),
         "format":format!("{:?}",core.view_document(view).format()),
         "cursor":core.command_state(view).map(|s|s.cursor()),
-        "mode":core.command_state(view).map(|s|format!("{:?}",s.mode()))});
+        "mode":core.command_state(view).map(|s|format!("{:?}",s.mode())),
+        "register":core.command_state(view).and_then(|s|s.register('"')).map(|r|json!({"kind":format!("{:?}",r.kind),"text":r.text}))});
     // Frontends dispatch through `handle_with_layout`, which satisfies exact
     // layout demands before retrying; plain `handle` leaves them to an
     // asynchronous scheduler this harness does not have.
@@ -436,6 +461,7 @@ pub fn run(
     steps: usize,
     replay: Option<&[Value]>,
     recorder: &mut Recorder,
+    table_suite: bool,
 ) -> Result<RunStats, String> {
     let mut rng = Rng::new(seed);
     let mut queue = VecDeque::new();
@@ -447,6 +473,11 @@ pub fn run(
         let action = if let Some(actions) = replay {
             serde_json::from_value(actions[index].clone())
                 .map_err(|e| format!("action {index}: {e}"))?
+        } else if table_suite {
+            if queue.is_empty() {
+                tables::generate(&mut rng, core.as_ref(), &mut queue);
+            }
+            queue.pop_front().unwrap()
         } else if index == 0 {
             initial(&mut rng)
         } else {
@@ -554,6 +585,25 @@ pub fn run(
                         (*view, None, true)
                     }
                 }
+                Action::Cells { view, grid, anchor, active } => {
+                    let id = *views.get(*view).ok_or("invalid view slot")?;
+                    let doc = core.view_document(id);
+                    let table = doc.projection().tables().get(*grid).ok_or("missing grid")?.id;
+                    core.select_table_cells(id, doc.id(), doc.revision(),
+                        Some(viem_core::command::TableSelectionExtent {
+                            table, anchor_row: anchor.0, anchor_column: anchor.1,
+                            active_row: active.0, active_column: active.1,
+                        })).map_err(|e| format!("select cells: {e:?}"))?;
+                    (*view, None, true)
+                }
+                Action::GridEdit { view, grid, row, column, edit } => {
+                    let doc = core.view_document(*views.get(*view).ok_or("invalid view slot")?);
+                    let table = doc.projection().tables().get(*grid).ok_or("missing grid")?.id;
+                    (*view, Some(CoreEvent::TableEdit {
+                        document: doc.id(), revision: doc.revision(),
+                        intent: edit.intent(table, *row, *column),
+                    }), false)
+                }
                 Action::RecycleView {
                     view,
                     width,
@@ -571,20 +621,20 @@ pub fn run(
                     let id = *views.get(*view).ok_or("invalid view slot")?;
                     if core.document().history_status().can_undo {
                         let original = core.view_document(id).text().to_string();
-                        dispatch(
-                            core,
-                            id,
-                            CoreEvent::Input(InputEvent::key('u')),
-                            &mut stats,
-                            recorder,
-                        )?;
-                        dispatch(
-                            core,
-                            id,
-                            CoreEvent::Input(InputEvent::Key(Key::Ctrl('r'))),
-                            &mut stats,
-                            recorder,
-                        )?;
+                        // A rejected edit can leave the other view with a
+                        // selection. Visual u would lowercase it, not undo.
+                        let actions = if table_suite && core.command_state(id).unwrap().mode()
+                            != viem_core::command::Mode::Normal
+                        {
+                            use viem_core::document::HistoryNavigationRequest::{Redo, Undo};
+                            [CoreEvent::NavigateHistory(Undo), CoreEvent::NavigateHistory(Redo)]
+                        } else {
+                            [CoreEvent::Input(InputEvent::key('u')),
+                             CoreEvent::Input(InputEvent::Key(Key::Ctrl('r')))]
+                        };
+                        for action in actions {
+                            dispatch(core, id, action, &mut stats, recorder)?;
+                        }
                         if core.document().source_bytes() != before
                             || core.view_document(id).text() != original
                         {
@@ -608,6 +658,10 @@ pub fn run(
                             doc.text(),
                             reopened.text()
                         ));
+                    }
+                    if table_suite && !tables::same_grids(doc, &reopened) {
+                        eprintln!("CURRENT {:#?}\nFRESH {:#?}", doc.projection().tables(), reopened.projection().tables());
+                        return Err(format!("fresh grid differs after reopening {:?}", String::from_utf8_lossy(&before)));
                     }
                     (0, None, true)
                 }

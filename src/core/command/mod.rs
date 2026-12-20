@@ -1737,6 +1737,15 @@ impl CommandInterpreter {
         self.mode
     }
 
+    /// Tab presents a nonempty cell as a Visual selection while keeping
+    /// the insertion session alive. Its undo group still belongs to this
+    /// view, including on a second Tab or a switch to another writer.
+    pub(crate) fn holds_input_edit_group(&self, document: &Document) -> bool {
+        matches!(self.mode, Mode::Insert | Mode::Replace)
+            || self.table_tab_selection
+            || self.holds_substitute_confirmation_group(document)
+    }
+
     pub fn cursor(&self) -> usize {
         self.cursor
     }

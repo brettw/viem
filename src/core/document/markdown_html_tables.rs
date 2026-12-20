@@ -1063,7 +1063,22 @@ pub(super) fn project(
     } else if !tail.is_empty() {
         builder.grid_boundary(hard);
         let start = builder.output.len();
-        builder.grid_content(tail.clone(), hard, &mut Vec::new());
+        // A standalone comment after the grid is literal source, including
+        // tabs and repeated spaces. Passive HTML would collapse them.
+        let suffix = &input.text[tail.clone()];
+        if let Some(at) = suffix.find("<!--").filter(|&at| {
+            !suffix.contains('\n')
+                && html::table_line_comment_end(suffix) == Some(suffix.len())
+                && suffix[at + 4..].strip_suffix("-->").is_some_and(|body| !body.contains("-->"))
+        }) {
+            builder.emit_range(tail.start + at, tail.end);
+            builder.styles.push(StyleSpan {
+                range: start..builder.output.len(),
+                application: StyleApplication::Automatic("Comment".into()),
+            });
+        } else {
+            builder.grid_content(tail.clone(), hard, &mut Vec::new());
+        }
         // An empty paragraph before a disclosure closes has no visible
         // character to map. Give it a caret between its two authored tags.
         if builder.output.len() == start {

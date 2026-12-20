@@ -102,6 +102,29 @@ fn split_only_divides_target_and_reuses_boundary() {
     }
 }
 #[test]
+fn splitting_a_terminated_pipe_table_keeps_the_reopened_row_and_table_boundaries() {
+    for (body, horizontal) in [("| C | D |\n", true), ("| C | D |\n", false), ("", false)] {
+        let source = format!("before\n\n| A | B |\n| --- | --- |\n{body}\nafter");
+        let mut d = doc(&source);
+        edit(&mut d, |table| TableEditIntent::Split {
+            table, row: 0, column: 0, horizontal,
+        });
+        let edited = d.source_bytes();
+        let fresh = Document::from_bytes(edited.clone(), Encoding::Utf8, Format::Markdown).unwrap();
+        let table = &d.projection().tables()[0];
+        let reopened = &fresh.projection().tables()[0];
+        assert_eq!(table.html.is_some(), !body.is_empty());
+        assert_eq!(table.source_range, reopened.source_range);
+        assert_eq!(table.rows.last().unwrap().source_range, reopened.rows.last().unwrap().source_range);
+        assert_eq!(table.source_rows.last(), reopened.source_rows.last());
+        assert!(d.undo());
+        assert_eq!(d.source_bytes(), source.as_bytes());
+        assert!(d.redo());
+        assert_eq!(d.source_bytes(), edited);
+    }
+}
+
+#[test]
 fn promotion_preserves_inline_spelling_and_prose() {
     let src =
         "before\n\n| A | B |\n| --- | ---: |\n| **one** | two |\n| # Title | `a\\|b` |\n\nafter";

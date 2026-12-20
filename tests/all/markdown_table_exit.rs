@@ -262,6 +262,57 @@ fn exiting_after_a_same_line_comment_keeps_the_comment_visible_and_anchored() {
 }
 
 #[test]
+fn backward_deletion_stops_at_the_paragraph_opened_after_a_table_comment() {
+    let original = "before\n\n<p><table><tr><td>solo</td></tr></table></p><!-- note -->\n\nafter";
+    let (mut core, view) = editor(original, table_shape(original).0);
+    press(&mut core, view, [InputEvent::key('o')]);
+    let opened = source(&core);
+    assert_eq!(opened, original.replace("\n\nafter", "\n\n\n\nafter"));
+    let at = core.command_state(view).unwrap().cursor();
+    let revision = core.document().revision();
+    for key in [Key::Ctrl('w'), Key::Ctrl('u'), Key::Backspace] {
+        let result = core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(key))).unwrap();
+        assert_eq!(result.command.unwrap().status, viem_core::command::CommandStatus::Complete, "{key:?}");
+        assert_eq!(core.document().revision(), revision, "{key:?}");
+        assert_eq!(core.command_state(view).unwrap().cursor(), at, "{key:?}");
+        assert_eq!(source(&core), opened, "{key:?}");
+    }
+    press(&mut core, view, [InputEvent::text("x"), InputEvent::Key(Key::Escape)]);
+    assert_eq!(source(&core), original.replace("\n\nafter", "\n\nx\n\nafter"));
+    undo(&mut core, view);
+    assert_eq!(source(&core), original);
+}
+
+#[test]
+fn insertions_at_a_trailing_comment_keep_the_table_and_literal_whitespace() {
+    let table = "<p><table><tr><td>solo</td></tr></table></p>";
+    let original = format!("{table}<!-- note -->");
+    for (offset, input, inserted) in [
+        (0, InputEvent::text(" | "), " | "),
+        (1, InputEvent::Key(Key::Tab), "\t"),
+        (2, InputEvent::Key(Key::BackTab), "\t"),
+        (4, InputEvent::Key(Key::BackTab), "\t"),
+        (8, InputEvent::text("  "), "  "),
+    ] {
+        let at = "solo\n".len() + offset;
+        let (mut core, view) = editor(&original, at);
+        let mut expected = core.document().text().to_owned();
+        expected.insert_str(at, inserted);
+        press(&mut core, view, [InputEvent::key('i'), input, InputEvent::Key(Key::Escape)]);
+        let edited = source(&core);
+        assert!(edited.starts_with(table), "{offset}: {edited}");
+        assert_eq!(core.document().text(), expected, "{offset}: {edited}");
+        let fresh = Document::from_bytes(edited.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
+        assert_eq!(fresh.text(), expected, "{offset}: {edited}");
+        assert_eq!(fresh.projection().tables().len(), 1);
+        undo(&mut core, view);
+        assert_eq!(source(&core), original);
+        core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Redo)).unwrap();
+        assert_eq!(source(&core), edited);
+    }
+}
+
+#[test]
 fn empty_row_enter_exits_after_the_closing_paragraph() {
     let original = "<p><table><tr><td>A</td></tr><tr><td></td></tr></table></p>";
     let (mut core, view) = editor(original, table_shape(original).0);

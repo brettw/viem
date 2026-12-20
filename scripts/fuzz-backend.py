@@ -25,6 +25,7 @@ from typing import Any, Dict, List, Optional
 
 
 REPO = Path(__file__).resolve().parents[1]
+SUITES = ["core", "model", "projection", "tables"]
 MIB = 1024 * 1024
 U64_MAX = (1 << 64) - 1
 
@@ -376,7 +377,7 @@ def positive_float(value: str) -> float:
 
 def options(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--suite", choices=["core", "model", "projection", "all"], default="core")
+    parser.add_argument("--suite", choices=[*SUITES, "all"], default="core")
     parser.add_argument("--seed", type=int, default=1, help="first unsigned 64-bit seed")
     parser.add_argument("--cases", type=positive_int, default=10, help="consecutive seeds per suite")
     parser.add_argument("--steps", type=positive_int, default=1000)
@@ -445,7 +446,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     metadata["binary_sha256"] = file_sha256(binary)
     metadata["binary_mtime_ns"] = binary.stat().st_mtime_ns
     write_json(output / "metadata.json", metadata)
-    suites = ["core", "model", "projection"] if args.suite == "all" else [args.suite]
+    suites = SUITES if args.suite == "all" else [args.suite]
     cases = [(suite, args.seed + index) for suite in suites for index in range(args.cases)]
     if args.replay:
         cases = [("replay", None)]

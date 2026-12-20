@@ -39,6 +39,24 @@ impl Document {
                     && table.range.end == self.projection().text_tree().byte_len())
     }
 
+    /// A visible comment on the closing table line moves the structural
+    /// separator after the comment. Check the same boundary used by `o`.
+    pub(crate) fn is_table_exit_boundary(&self, at: usize) -> bool {
+        let projection = self.projection();
+        if let Some(table) = projection.table_at(at) {
+            return table.range.end == at;
+        }
+        if projection.tables().is_empty() || projection.text_tree().byte_chunk_at(at).first() != Some(&b'\n') {
+            return false;
+        }
+        projection.blocks_for_region(&(at..at)).iter()
+            .find(|block| block.markdown_html && block.range.end == at)
+            .and_then(|block| block.range.start.checked_sub(1))
+            .and_then(|end| projection.table_at(end).filter(|table| table.html.is_some() && table.range.end == end))
+            .and_then(|table| self.table_exit(table.range.end, false).ok().flatten())
+            .is_some_and(|exit| exit.break_at == at)
+    }
+
     pub(super) fn prepare_table_exit(&self, at: usize, remove_empty_row: bool) -> Result<PreparedModelTransaction, ModelTransactionError> {
         let exit = self.table_exit(at, remove_empty_row)?.ok_or(DocumentError::UnsupportedFormatting)?;
         let nested = self.projection().table_at(at)

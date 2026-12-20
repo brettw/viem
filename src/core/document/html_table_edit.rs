@@ -1365,6 +1365,28 @@ impl Document {
         let markdown = meta.markdown_at(local.clone());
         let pre = block.is_some_and(|b| b.kind == crate::document::HtmlTableBlockKind::Code);
         if markdown && !edit.replacement.contains('\n') {
+            // An empty line between Markdown blocks is a separator, not an
+            // editable paragraph. Keep the same empty owner Enter creates
+            // when deletion clears just one of several paragraphs.
+            if edit.replacement.is_empty() && !local.is_empty() && meta.blocks.len() > 1
+                && block.is_some_and(|b| b.range == local
+                    && matches!(b.kind, crate::document::HtmlTableBlockKind::Paragraph
+                        | crate::document::HtmlTableBlockKind::Quote))
+            {
+                let runs = super::super::source_edit::visible_runs(self.projection(), &edit.range);
+                if let Some(source) = runs.ok().filter(|runs| runs.len() == 1)
+                    .map(|mut runs| runs.remove(0).source)
+                    .filter(|s| cell.source_range.start <= s.start && s.end <= cell.source_range.end)
+                {
+                    let text = self.projection().text_tree().slice(edit.range.clone())
+                        .map_err(DocumentError::FormattedTextStorage)?;
+                    if self.table_source_text(source.clone())? == text {
+                        return Ok(Some(vec![SourcePatch::primary(
+                            source, self.encoding().encode_fragment("<span></span>")?,
+                        )]));
+                    }
+                }
+            }
             // The cell is one editor block, but each Markdown paragraph
             // inside it has its own whitespace-sensitive edges.
             let in_code = match affinity.filter(|_| edit.range.is_empty()) {

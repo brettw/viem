@@ -1071,6 +1071,70 @@ fn place(core: &mut Editor, view: ViewId, at: usize, extend: bool) {
 }
 
 #[test]
+fn dd_before_an_empty_last_cell_does_not_select_that_cell() {
+    for (grid, expected) in [
+        ("<table><tr><td>solo</td></tr><tr><td></td></tr></table>",
+            "<table><tr><td></td></tr></table>"),
+        ("<table><tr><td>solo</td><td></td></tr></table>",
+            "<table><tr><td></td><td></td></tr></table>"),
+        ("| solo |\n| - |\n|  |", "|  |\n| - |\n|  |"),
+    ] {
+        let original = format!("before\n\n{grid}\n\nafter");
+        let (mut core, view) = editor(&original);
+        place(&mut core, view, "before\ns".len(), false);
+        for _ in 0..2 {
+            core.handle_with_layout(view, CoreEvent::Input(InputEvent::key('d')))
+                .unwrap_or_else(|error| panic!("{grid:?}: {error:?}"));
+        }
+        let saved = core.document().source_bytes();
+        assert_eq!(saved, format!("before\n\n{expected}\n\nafter").as_bytes(), "{grid:?}");
+        let fresh = Document::from_bytes(saved.clone(), Encoding::Utf8, Format::Markdown).unwrap();
+        assert_eq!(fresh.text(), core.document().text(), "{grid:?}");
+        assert_eq!(core.command_state(view).unwrap().cursor(), "before\n".len(), "{grid:?}");
+        round_trip_history(&mut core, view, original.as_bytes(), &saved).unwrap();
+    }
+}
+
+#[test]
+fn dd_on_the_only_table_line_leaves_a_same_line_comment() {
+    for (open, close, body) in [
+        ("", "", "solo"),
+        ("<p>", "</p>", "solo"),
+        ("<p>", "</p>", ""),
+        ("<div align='center'><p>", "</p></div>", "\n\nzab cd\n\n"),
+    ] {
+        let original = format!("before\n\n{open}<table><tr><td>{body}</td></tr></table>{close}<!-- note -->\n\nafter");
+        let (mut core, view) = editor(&original);
+        place(&mut core, view, "before\n".len() + usize::from(!body.is_empty()), false);
+        for _ in 0..2 {
+            core.handle_with_layout(view, CoreEvent::Input(InputEvent::key('d')))
+                .unwrap_or_else(|error| panic!("{original:?}: {error:?}"));
+        }
+        assert_eq!(core.document().text(), "before\n<!-- note -->\nafter", "{original:?}");
+        assert_eq!(core.command_state(view).unwrap().cursor(), "before\n".len());
+        let saved = core.document().source_bytes();
+        assert_eq!(saved, b"before\n\n<!-- note -->\n\nafter");
+        round_trip_history(&mut core, view, original.as_bytes(), &saved).unwrap();
+    }
+}
+
+#[test]
+fn backspace_from_wrapped_table_through_comment_deletes_only_selected_text() {
+    let original = "before\r\n\r\n<p><table><tr><td>solo\\</td><td></td></tr></table></p><!-- note -->\r\n\r\nafter";
+    let (mut core, view) = editor(original);
+    let end = core.document().text().len();
+    place(&mut core, view, "before\nsolo".len(), false);
+    place(&mut core, view, end, true);
+    core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(Key::Backspace))).unwrap();
+    assert_eq!(core.document().text(), "before\n");
+    let saved = core.document().source_bytes();
+    let reopened = Document::from_bytes(saved.clone(), Encoding::Utf8, Format::Markdown).unwrap();
+    assert_eq!(reopened.text(), "before\n");
+    assert!(reopened.projection().tables().is_empty());
+    round_trip_history(&mut core, view, original.as_bytes(), &saved).unwrap();
+}
+
+#[test]
 fn selection_reaching_into_a_table_from_outside_selects_the_whole_table() {
     for source in [
         "before\n\n| A | B |\n| - | - |\n| x | y |\n\nafter",
@@ -1256,5 +1320,52 @@ fn changing_all_raw_text_starts_a_markdown_region_in_the_emptied_cell() {
         assert_eq!(core.document().source_bytes(), edited, "{change}");
         assert_eq!(core.document().text(), "x");
         round_trip_history(&mut core, view, source.as_bytes(), edited).unwrap();
+    }
+}
+
+#[test]
+fn deleting_only_the_grid_text_retains_the_comment_on_its_own_line() {
+    for (wrapper, closing) in [("", ""), ("<p>", "</p>")] {
+        let grid = "<table><tr><td>one</td></tr><tr><td>two</td></tr></table>";
+        let original = format!("before\n\n{wrapper}{grid}{closing}<!--\t note -->\n\nafter");
+        let (mut core, view) = editor(&original);
+        let table = core.document().projection().tables()[0].range.clone();
+        place(&mut core, view, table.end, false);
+        place(&mut core, view, table.start, true);
+        core.handle_with_layout(view, CoreEvent::Input(InputEvent::key('x'))).unwrap();
+        assert_eq!(core.document().text(), "before\n\n<!--\t note -->\nafter");
+        let saved = core.document().source_bytes();
+        assert!(saved.ends_with(b"<!--\t note -->\n\nafter"));
+        let fresh = Document::from_bytes(saved.clone(), Encoding::Utf8, Format::Markdown).unwrap();
+        assert_eq!(fresh.text(), core.document().text());
+        assert!(fresh.projection().tables().is_empty());
+        round_trip_history(&mut core, view, original.as_bytes(), &saved).unwrap();
+    }
+}
+
+#[test]
+fn repeated_cell_traversal_does_not_block_a_column_edit_in_another_view() {
+    use viem_core::document::TableEditIntent;
+    for (key, start) in [(Key::BackTab, 4), (Key::Tab, 0)] {
+        let original = "<table><tr><td>1</td><td>2</td><td>3</td></tr></table>";
+        let (mut core, writer) = editor(original);
+        let reader = core.add_view(MockTextMeasurementProvider::new(), 180., 300.);
+        place(&mut core, reader, start, false);
+        for k in [Key::Char('i'), key, key, Key::Escape] {
+            core.handle_with_layout(reader, CoreEvent::Input(InputEvent::Key(k))).unwrap();
+        }
+        assert!(!core.document().history_status().can_undo);
+        let table = core.document().projection().tables()[0].id;
+        core.handle_with_layout(writer, CoreEvent::TableEdit {
+            document: core.document().id(),
+            revision: core.document().revision(),
+            intent: TableEditIntent::InsertColumn { table, column: 0, after: true },
+        }).unwrap();
+        let inserted = original.replace("<td>2", "<td></td><td>2");
+        assert_eq!(core.document().source_bytes(), inserted.as_bytes());
+        core.handle(writer, CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo)).unwrap();
+        assert_eq!(core.document().source_bytes(), original.as_bytes());
+        core.handle(writer, CoreEvent::NavigateHistory(HistoryNavigationRequest::Redo)).unwrap();
+        assert_eq!(core.document().source_bytes(), inserted.as_bytes());
     }
 }

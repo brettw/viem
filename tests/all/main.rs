@@ -201,6 +201,9 @@ mod diff_mode;
 mod markdown_autodetect;
 
 mod markdown_table_commands;
+mod markdown_table_cross_sweep;
+mod markdown_table_selection_sweep;
+mod markdown_table_motion_sweep;
 
 mod markdown_table_ffi;
 

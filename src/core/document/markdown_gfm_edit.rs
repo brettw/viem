@@ -255,6 +255,14 @@ impl Document {
         // then retained by this state for as long as history keeps it.
         let text = self.projection().text_tree();
         for edit in edits {
+            // A selection can enclose whole grids with both endpoints in
+            // prose, bypassing the cell-specific translation of either edge.
+            if !edit.range.is_empty() {
+                let tables = self.projection().tables();
+                self.require_editable_tables(
+                    tables.partition_point_end(edit.range.start)..tables.partition_point_start(edit.range.end),
+                )?;
+            }
             if !edit.replacement.contains('\n')
                 && !text.slice(edit.range.clone()).map_err(DocumentError::FormattedTextStorage)?.contains('\n')
                 && !self.projection().blocks_for_region(&edit.range).iter().any(|block|

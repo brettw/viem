@@ -86,19 +86,18 @@ pub(super) fn replacement_insertion(
     let Some(destination) = &inherited.link else {
         return Ok(None);
     };
+    // A table separator has no character context. Changing the suffix of
+    // a linked cell (including its last line after a <br>) leaves the
+    // insertion inside the retained label, just like a suffix at EOF.
+    let at_cell_end = document.projection().table_cell_at(at)
+        .is_some_and(|(_, _, cell)| !cell.range.is_empty() && at == cell.range.end);
+    let downstream = affinity == BoundaryAffinity::Downstream && !at_cell_end
+        && at < document.projection().text_tree().byte_len();
     let source = document
         .projection()
-        .source_insertion_point(
-            at,
-            affinity == BoundaryAffinity::Downstream && at < document.text().len(),
-        )
+        .source_insertion_point(at, downstream)
         .ok_or(DocumentError::AmbiguousProjection)?;
-    // At EOF the only insertion side is before the retained closing syntax.
-    // A change of the link suffix therefore still types into that link even
-    // when its inherited selection affinity is downstream. Do not nest a new
-    // link inside the retained label merely because there is no next character.
-    let current = if at > 0 && (affinity == BoundaryAffinity::Upstream
-        || at == document.projection().text_tree().byte_len()) {
+    let current = if at > 0 && !downstream {
         document
             .hard_line_snapshot()
             .previous_grapheme_boundary(at)
@@ -106,7 +105,7 @@ pub(super) fn replacement_insertion(
     } else {
         at
     };
-    if current < document.text().len()
+    if current < document.projection().text_tree().byte_len()
         && document.link_at(document.text_point(current)?)?.as_ref() == Some(destination)
     {
         return Ok(None);

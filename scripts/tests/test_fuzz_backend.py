@@ -160,10 +160,11 @@ print(json.dumps(records[-1]))
         completed = subprocess.run(command, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20, **child_options())
         self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
         summary = json.loads((output / "summary.json").read_text())
-        self.assertEqual(summary["cases_completed"], 6)
+        self.assertEqual(summary["cases_completed"], 8)
         self.assertEqual([case["name"] for case in summary["cases"]], [
             "00001-core-seed-41", "00002-core-seed-42", "00003-model-seed-41", "00004-model-seed-42",
-            "00005-projection-seed-41", "00006-projection-seed-42"])
+            "00005-projection-seed-41", "00006-projection-seed-42",
+            "00007-tables-seed-41", "00008-tables-seed-42"])
         metadata = json.loads((output / "metadata.json").read_text())
         self.assertIn("git_dirty", metadata)
         self.assertEqual(metadata["binary_sha256"], fuzz.file_sha256(binary))

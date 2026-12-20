@@ -341,3 +341,101 @@ fn deleting_one_paragraph_of_a_merged_cell_keeps_the_others() {
         check_source(&merged(before), 4, &[C('d'), C('d')], &merged(first));
     }
 }
+
+#[test]
+fn deleting_a_word_that_fills_one_cell_paragraph_keeps_its_caret() {
+    let body = "\n\none\n\ntwo\n\n";
+    check(body, 0, &[C('d'), C('i'), C('w')], "\n\n<span></span>\n\ntwo\n\n");
+    check(body, 4, &[C('d'), C('w')], "\n\none\n\n<span></span>\n\n");
+}
+
+#[test]
+fn single_cell_commands_at_each_character_preserve_the_rest_of_the_grid() {
+    use unicode_segmentation::UnicodeSegmentation;
+    for source in [
+        "| left | a🌱éb |\n| --- | --- |\n| lower | last |",
+        &table("a🌱éb"),
+        &table("\n\na🌱éb\n\n"),
+    ] {
+        let text = "a🌱éb";
+        for (offset, grapheme) in text.grapheme_indices(true) {
+            let end = offset + grapheme.len();
+            for (keys, range, value) in [
+                (&[C('i'), C(' '), Escape][..], offset..offset, " "),
+                (&[C('a'), C('|'), Escape], end..end, "|"),
+                (&[C('r'), C('Z')], offset..end, "Z"),
+                (&[C('x')], offset..end, ""),
+                (&[C('s'), C('Q'), Escape], offset..end, "Q"),
+                (&[C('D')], offset..text.len(), ""),
+                (&[C('y'), C('y'), C('p')], text.len()..text.len(), "\na🌱éb"),
+                (&[C('y'), C('y'), C('P')], 0..0, "a🌱éb\n"),
+            ] {
+                let label = format!("{source:?} at {offset} {keys:?}");
+                let mut expected = text.to_owned();
+                expected.replace_range(range, value);
+                let open = |bytes: Vec<u8>| Document::from_bytes(bytes, Encoding::Utf8, Format::Markdown).unwrap();
+                let mut core = Core::new(open(source.as_bytes().to_vec()));
+                let view = core.add_view(MockTextMeasurementProvider::new(), 600., 400.);
+                let at = core.document().text().find(text).unwrap() + offset;
+                core.handle_with_layout(view, CoreEvent::PlaceCursor {
+                    document_revision: core.document().revision(), text_offset: at,
+                    affinity: BoundaryAffinity::Downstream, extend_selection: false,
+                }).unwrap();
+                for key in keys {
+                    let result = core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(*key)))
+                        .unwrap_or_else(|e| panic!("{label}: {e:?}")).command.unwrap();
+                    assert!(matches!(result.status, CommandStatus::Complete | CommandStatus::Pending | CommandStatus::Cancelled),
+                        "{label}: {:?}", result.status);
+                }
+                let saved = core.document().source_bytes();
+                for doc in [core.document(), &open(saved.clone())] {
+                    let grid = &doc.projection().tables()[0];
+                    assert_eq!((grid.rows.len(), grid.columns.len()), (2, 2), "{label}");
+                    assert_eq!(doc.text(), format!("left\n{expected}\nlower\nlast"), "{label}");
+                    assert_eq!(&doc.text()[grid.rows[0].cells[1].range.clone()], expected, "{label}");
+                }
+                core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo)).unwrap();
+                assert_eq!(core.document().source_bytes(), source.as_bytes(), "{label}");
+                core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Redo)).unwrap();
+                assert_eq!(core.document().source_bytes(), saved, "{label}");
+            }
+        }
+    }
+}
+
+#[test]
+fn deleting_the_last_word_of_a_quoted_markdown_cell_keeps_the_paragraph() {
+    let quote = |s: &str| format!("> {}", table(s).replace('\n', "\r\n> "));
+    check_source(&quote("\n\nfoo\n\nz\n\n"), 4, &[C('d'), C('w')],
+        &quote("\n\nfoo\n\n<span></span>\n\n"));
+}
+
+#[test]
+fn putting_yanked_lines_across_a_grid_boundary_uses_only_their_text_in_the_cell() {
+    let source = "before\n\n<table><tr><td>one</td><td>two</td></tr></table>\n\nafter";
+    let at = "before\none\n".len();
+    for (key, expected) in [('P', "two<br>after<br>two"), ('p', "two<br>two<br>after")] {
+        let document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
+        let mut core = Core::new(document);
+        let view = core.add_view(MockTextMeasurementProvider::new(), 480., 300.);
+        let place = CoreEvent::PlaceCursor {
+            document_revision: core.document().revision(), text_offset: at,
+            affinity: BoundaryAffinity::Downstream, extend_selection: false,
+        };
+        core.handle_with_layout(view, place.clone()).unwrap();
+        for k in [C('V'), C('j'), C('y'), Escape] {
+            core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(k))).unwrap();
+        }
+        assert_eq!(core.command_state(view).unwrap().register('"').unwrap().text, "two\nafter\n");
+        core.handle_with_layout(view, place).unwrap();
+        core.handle_with_layout(view, CoreEvent::Input(InputEvent::key(key))).unwrap();
+        let saved = core.document().source_bytes();
+        assert_eq!(saved, source.replace("two", expected).as_bytes(), "{key}");
+        let fresh = Document::from_bytes(saved.clone(), Encoding::Utf8, Format::Markdown).unwrap();
+        assert_eq!(fresh.text(), core.document().text());
+        core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo)).unwrap();
+        assert_eq!(core.document().source_bytes(), source.as_bytes());
+        core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Redo)).unwrap();
+        assert_eq!(core.document().source_bytes(), saved);
+    }
+}

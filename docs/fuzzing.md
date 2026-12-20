@@ -20,6 +20,14 @@ cargo run --release --example fuzz_backend -- --suite core --seed 1 --steps 1000
 cargo run --release --example fuzz_backend -- --replay trace.jsonl --trace replay.jsonl
 ```
 
+Use `python3 scripts/fuzz-backend.py --suite tables --cases 40 --steps 160 --keep-going`
+to exercise Preview commands in pipe and HTML tables. The generator chooses
+positions from the current grid after edits, moves between cells and prose,
+and mixes text selections, cell rectangles and structural edits in two views.
+Reopening checks the visible text, grid geometry and source ranges. A trace
+records the individual input events so it can be replayed after the generator
+changes. Use the ordinary table tests for exact command results.
+
 `cargo run --release --example history_memory -- --policy default --steps 1500`
 measures undo retention in isolation; run each policy in its own process.
 

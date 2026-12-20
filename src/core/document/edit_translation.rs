@@ -305,7 +305,8 @@ impl Document {
         }
         if self.format() == Format::Markdown && !edit.replacement.contains('\n') {
             let nearby = edit.range.start.saturating_sub(1)..(edit.range.end + 1).min(self.projection().text_tree().byte_len());
-            let literal = self.projection().style_spans_for_region(&nearby).iter().any(|span| {
+            let styles = self.projection().style_spans_for_region(&nearby);
+            let literal = styles.iter().any(|span| {
                 span.range.start <= edit.range.start && edit.range.end <= span.range.end
                     && matches!(&span.application, StyleApplication::Automatic(id) if matches!(id.0.as_str(), "Markdown reference" | "Comment"))
             });
@@ -333,13 +334,25 @@ impl Document {
                         .ok_or(DocumentError::AmbiguousProjection)?
                 };
                 let outside_comment = edit.range.is_empty()
-                    && self.projection().style_spans_for_region(&nearby).iter().any(|span|
+                    && styles.iter().any(|span|
                         span.application == StyleApplication::Automatic("Comment".into())
                             && (span.range.start == edit.range.start
                                 || span.range.end == edit.range.start
                                     && self.projection().text_tree().slice(span.range.clone())
                                         .is_ok_and(|text| text.ends_with("-->"))));
-                let replacement = if outside_comment {
+                // Outside a trailing table comment, or when splitting its
+                // delimiter, the insertion is raw HTML. Tabs and edge spaces
+                // need references there. The intact body remains literal.
+                let at = edit.range.start;
+                let table_comment_edge = html && edit.range.is_empty() && styles.iter().any(|span|
+                    span.application == StyleApplication::Automatic("Comment".into())
+                        && span.range.start <= at && at <= span.range.end
+                        && (at < span.range.start + 4 || at + 3 > span.range.end)
+                        && span.range.start.checked_sub(1).and_then(|before| self.projection().table_at(before))
+                            .is_some_and(|grid| grid.html.is_some() && grid.range.end + 1 == span.range.start));
+                let replacement = if table_comment_edge {
+                    super::markdown_html_edit::literal_html(&edit.replacement, self.encoding())
+                } else if outside_comment {
                     self.escape_markdown_source_text(range.start, &edit.replacement)?
                 } else if html && !literal {
                     super::markdown_html_edit::literal_html(&edit.replacement, self.encoding())

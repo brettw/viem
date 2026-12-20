@@ -376,8 +376,7 @@ impl CommandInterpreter {
             {
                 lines
                     .previous_grapheme_boundary(self.cursor)
-                    .and_then(|at| document.projection().table_at(at).map(|table| (at, table)))
-                    .is_some_and(|(at, table)| at == table.range.end && self.cursor > at)
+                    .is_some_and(|at| self.cursor > at && document.is_table_exit_boundary(at))
                     // Backspace may remove list/code treatment without
                     // joining the preceding table. Let that semantic action
                     // run before protecting the inter-owner separator.

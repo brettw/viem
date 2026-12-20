@@ -553,6 +553,17 @@ impl Document {
         };
         Ok((prepared, caret))
     }
+    pub(super) fn require_editable_tables(
+        &self,
+        indices: impl IntoIterator<Item = usize>,
+    ) -> Result<(), ModelTransactionError> {
+        let tables = self.projection().tables();
+        if indices.into_iter().any(|i| tables[i].html.as_ref().is_some_and(|html| !html.editable)) {
+            return Err(unsupported("The selection includes a protected HTML table."));
+        }
+        Ok(())
+    }
+
     pub(super) fn prepare_table_line_deletion(
         &self,
         range: &Range<usize>,
@@ -581,24 +592,21 @@ impl Document {
         let Some(&first) = touched.first() else {
             return Ok(None);
         };
-        if touched.iter().any(|&index| {
-            self.projection().tables()[index]
-                .html
-                .as_ref()
-                .is_some_and(|h| !h.editable)
-        }) {
-            return Err(unsupported(
-                "The selection includes a protected HTML table.",
-            ));
-        }
+        self.require_editable_tables(touched.iter().copied())?;
         let table = self.projection().tables().get(first).expect("touched table");
+        // A linewise range includes the separator before the next cell.
+        // If that cell is empty, its start is also its end. Count only
+        // selected content when deciding whether a whole row or grid goes.
+        let text = self.projection().text_tree();
+        let content_end = range.end - usize::from(!range.is_empty()
+            && range.end < text.byte_len() && text.byte_chunk_at(range.end - 1).first() == Some(&b'\n'));
         // A complete table also leaves its separator and container lines to
         // ordinary line deletion, like any other selected block.
-        if range.start <= table.range.start && range.end >= table.range.end
+        if range.start <= table.range.start && content_end >= table.range.end
             || range.start < table.range.start
             || range.end > self.table_line_end(table)
         {
-            return self.prepare_table_spanning_line_deletion(range, &touched).map(Some);
+            return self.prepare_table_spanning_line_deletion(range, content_end, &touched).map(Some);
         }
         let table_index = first;
         let first = table
@@ -611,7 +619,7 @@ impl Document {
         let mut partial = Vec::new();
         for index in first..last {
             let row = &table.rows[index];
-            if range.start <= row.range.start && range.end >= row.range.end {
+            if range.start <= row.range.start && content_end >= row.range.end {
                 full_rows.push(index);
                 continue;
             }
@@ -693,13 +701,14 @@ impl Document {
     fn prepare_table_spanning_line_deletion(
         &self,
         range: &Range<usize>,
+        content_end: usize,
         touched: &[usize],
     ) -> Result<PreparedModelTransaction, ModelTransactionError> {
         let tables = self.projection().tables();
         let first = tables.get(touched[0]).expect("touched table").clone();
         let last = tables.get(*touched.last().unwrap()).expect("touched table").clone();
         let head = (range.start > first.range.start).then_some(&first);
-        let tail = (range.end < last.range.end && range.start < last.range.start).then_some(&last);
+        let tail = (content_end < last.range.end && range.start < last.range.start).then_some(&last);
         let mut scratch = self.scratch_document();
         let mut sources = super::replacement::PatchComposition::new(self.source_byte_len());
         let mut formatted =
@@ -723,7 +732,7 @@ impl Document {
             record(&mut scratch, prepared)?;
         }
         let placeholder = "x";
-        let heading = self.encoding().encode_fragment(&format!("# {placeholder}"))?;
+        let heading = format!("# {placeholder}");
         for &index in touched.iter().rev() {
             let table = tables.get(index).expect("touched table");
             if head.is_some_and(|head| head.id == table.id)
@@ -736,24 +745,25 @@ impl Document {
                 return Err(DocumentError::VerificationFailed.into());
             };
             let before = scratch.projection().text_tree().byte_len();
-            let prepared = scratch.prepare_reprojected_source_patches(vec![SourcePatch::primary(
-                if table.html.is_some() {table.source_range.clone()} else {first_row.source_body.start..last_row.source_body.end},
-                heading.clone(),
-            )])?;
+            let patch = if table.html.is_some() {
+                scratch.html_table_placeholder(table, &heading)?
+                    .unwrap_or(SourcePatch::primary(table.source_range.clone(), self.encoding().encode_fragment(&heading)?))
+            } else {
+                SourcePatch::primary(first_row.source_body.start..last_row.source_body.end, self.encoding().encode_fragment(&heading)?)
+            };
+            let prepared = scratch.prepare_reprojected_source_patches(vec![patch])?;
             record(&mut scratch, prepared)?;
             let text = scratch.projection().text_tree();
             let end = table.range.start + placeholder.len();
-            let shrink = before
-                .checked_sub(text.byte_len())
-                .filter(|&shrink| shrink + placeholder.len() == table.range.len())
-                .ok_or(DocumentError::VerificationFailed)?;
-            if text.slice(table.range.start..end).map_err(DocumentError::FormattedTextStorage)?
+            // The substitute grows an empty one-cell table by one character.
+            if text.byte_len() != before - table.range.len() + placeholder.len()
+                || text.slice(table.range.start..end).map_err(DocumentError::FormattedTextStorage)?
                 != placeholder
                 || scratch.projection().table_at(table.range.start).is_some()
             {
                 return Err(DocumentError::VerificationFailed.into());
             }
-            lines.end -= shrink;
+            lines.end = lines.end - table.range.len() + placeholder.len();
         }
         let through_end = range.end == self.projection().text_tree().byte_len();
         if let Some(table) = head.filter(|table| through_end && range.end > table.range.end) {
@@ -1195,6 +1205,59 @@ fn delimiter(alignment: TableAlignment) -> String {
 }
 
 impl Document {
+    /// A Markdown placeholder must stand outside raw HTML. Include only
+    /// balanced presentation wrappers enclosing the table alone, and put a
+    /// same-line comment on its own line to preserve its displayed boundary.
+    fn html_table_placeholder(&self, table: &MarkdownTable, text: &str) -> Result<Option<SourcePatch>, ModelTransactionError> {
+        use crate::document::html::{self, TokenKind};
+        let source = &table.source_range;
+        let content = |at| {
+            let index = self.state().source_hard_lines.line_at_offset(at)
+                .ok_or(DocumentError::AmbiguousProjection)?;
+            self.physical_line_ranges(index).map(|(_, content)| content)
+        };
+        let start = content(source.start)?.start;
+        let end = content(source.end - 1)?.end;
+        let opening = self.table_source_text(start..source.start)?;
+        let closing = self.table_source_text(source.end..end)?;
+        let prefix = &opening[..self.markdown_container_prefix_len(&opening)];
+        let wrappers = &opening[prefix.len()..];
+        let mut stack = Vec::new();
+        if wrappers.is_empty() && closing.trim().is_empty() { return Ok(None); }
+        for token in html::tokenize(wrappers) {
+            match token.kind {
+                TokenKind::Tag(tag) if !tag.end && matches!(tag.name.as_str(), "p" | "div") => stack.push(tag.name),
+                TokenKind::Text if wrappers[token.range].trim().is_empty() => {}
+                _ => return Ok(None),
+            }
+        }
+        let mut through = 0;
+        for token in html::tokenize(&closing) {
+            if stack.is_empty() { break; }
+            match token.kind {
+                TokenKind::Tag(tag) if tag.end && stack.last() == Some(&tag.name) => { stack.pop(); }
+                TokenKind::Text if closing[token.range.clone()].trim().is_empty() => {}
+                _ => return Ok(None),
+            }
+            through = token.range.end;
+        }
+        if !stack.is_empty() { return Ok(None); }
+        let tail = &closing[through..];
+        if text.is_empty() && tail.trim().is_empty() { return Ok(None); }
+        let mut body = text.to_owned();
+        if !tail.trim().is_empty() {
+            if html::table_line_comment_end(tail).is_none() { return Ok(None); }
+            // Deleting the visible range leaves a real empty paragraph
+            // between the preceding prose and the comment.
+            if body.is_empty() { body.push_str("<span></span>"); }
+            let newline = self.file_format().spelling();
+            body.push_str(&format!("{newline}{}{newline}{prefix}", prefix.trim_end()));
+        }
+        let start = start + self.encoding().encode_fragment(prefix)?.len();
+        let end = source.end + self.encoding().encode_fragment(&closing[..through])?.len();
+        Ok(Some(SourcePatch::primary(start..end, self.encoding().encode_fragment(&body)?)))
+    }
+
     /// A whole table and the text beside it are two supported changes: the
     /// table is replaced by an empty paragraph, which the text edit then joins
     /// to its neighbor. Compose their patches; the caller verifies the result.
@@ -1213,6 +1276,13 @@ impl Document {
             ));
         }
         if table.html.is_some() {
+            // An immediately following comment has its own displayed line.
+            // Keep that line separate when only the grid text is selected.
+            if replacement.is_empty() {
+                if let Some(patch) = self.html_table_placeholder(table, "")? {
+                    return Ok(patch);
+                }
+            }
             return Ok(SourcePatch::primary(
                 table.source_range.clone(),
                 self.encoding()
@@ -1236,7 +1306,7 @@ impl Document {
         edit: &TextEdit,
         table: Range<usize>,
     ) -> Result<Vec<SourcePatch>, ModelTransactionError> {
-        let text = if edit.range.start < table.start {
+        let mut text = if edit.range.start < table.start {
             edit.range.start..table.start
         } else {
             table.start..edit.range.end - table.len()
@@ -1257,7 +1327,22 @@ impl Document {
             scratch.commit_model_transaction(prepared)?;
             Ok(())
         };
-        let removal = scratch.prepare_reprojected_source_patches(vec![scratch.whole_table_text_patch(owner, "")?])?;
+        let placeholder = match &owner.html {
+            Some(html) if !html.editable => return Err(unsupported("The selection includes a protected HTML table.")),
+            Some(_) => scratch.html_table_placeholder(owner, "x")?,
+            None => None,
+        };
+        let removal = if let Some(patch) = placeholder {
+            // Include the temporary character in the second edit so it
+            // replaces the same paragraph even when a comment follows.
+            text.end += 1;
+            scratch.prepare_text_edits_with_patches(
+                vec![TextEdit::new(table.clone(), "x")],
+                Some(vec![patch]),
+            )?
+        } else {
+            scratch.prepare_reprojected_source_patches(vec![scratch.whole_table_text_patch(owner, "")?])?
+        };
         apply(&mut scratch, removal)?;
         // The text edit must not reach the removed table's position again.
         if scratch.projection().table_at(table.start).is_some_and(|other| other.range.start == table.start) {

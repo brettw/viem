@@ -207,8 +207,10 @@ class ValidationTests(unittest.TestCase):
         root = SCRIPTS.parent
         for cases in contracts.values():
             for behavior, selected in cases.items():
-                module, function = selected.split('::', 1)
+                module, *nested, function = selected.split('::')
                 source = (root / 'tests/all' / f'{module}.rs').read_text(encoding='utf-8')
+                for name in nested:
+                    self.assertIn(f'mod {name} {{', source, behavior)
                 if function: self.assertIn(f'fn {function}(', source, behavior)
 
     def test_cargo_artifacts_use_reported_paths_and_distinct_baseline_logs(self):
