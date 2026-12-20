@@ -1310,7 +1310,7 @@ impl CommandInterpreter {
                 let edits = self.visual_indent_edits(document, &range, operator, applications)?;
                 document.apply_edits(edits)?;
             } else if operator == Operator::Delete && extent.whole && !in_html_cell && cell_tail.is_none() {
-                document.delete_visual_text(range.clone())?;
+                document.delete_visual_text(range.clone(), extent.last_visual_row)?;
             } else if operator == Operator::Change {
                 changed_cursor = Some(delete_with_cursor(document, range.clone())?);
             } else if matches!(operator, Operator::Lowercase | Operator::Uppercase | Operator::ToggleCase | Operator::Rot13) {

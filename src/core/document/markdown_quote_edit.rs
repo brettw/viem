@@ -227,8 +227,12 @@ impl Document {
             format!("\n{}\n{continuation_prefix}", prefix.trim_end_matches([' ', '\t']))
         };
         let edit = TextEdit::new(at..at, "\n");
-        let source_at = crate::document::source_edit::insertion_point(self.projection(), at, None)
-            .ok_or(DocumentError::AmbiguousProjection)?;
+        let source_at = if !code && at == block.range.start && !block.range.is_empty() {
+            self.structural_insertion_point(&block, at, true)?
+        } else {
+            crate::document::source_edit::insertion_point(self.projection(), at, None)
+                .ok_or(DocumentError::AmbiguousProjection)?
+        };
         let syntax = logical.replace('\n', self.file_format().spelling());
         Ok(Some((edit, source_at..source_at, syntax)))
     }
@@ -240,16 +244,27 @@ impl Document {
         let Some((edit, source_range, syntax)) = self.markdown_quote_enter_syntax(at)? else {
             return Ok(None);
         };
-        let mut patches = vec![SourcePatch::primary(
+        let balanced = if source_range.is_empty() && edit.replacement == "\n"
+            && crate::document::edit_boundary::paragraph_at(self, at)?
+                .is_some_and(|block| !block.style.is_code_block() && !block.range.is_empty())
+        {
+            super::markdown_split::patches_with_separator(
+                self, &edit.range, "\n", &syntax.replace(self.file_format().spelling(), "\n"),
+                Some(source_range.start),
+            )?
+        } else { None };
+        let mut patches = balanced.unwrap_or(vec![SourcePatch::primary(
             source_range,
             self.encoding().encode_fragment(&syntax)?,
-        )];
+        )]);
         self.preserve_markdown_edit_boundaries(
             std::slice::from_ref(&edit),
             std::iter::once(&edit.range),
             &mut patches,
         )?;
-        Ok(Some(self.prepare_text_edits_with_patches(vec![edit], Some(patches))?))
+        let prepared = self.prepare_text_edits_with_patches(vec![edit], Some(patches))?;
+        super::markdown_split::verify_survivors(self, &prepared, &(at..at))?;
+        Ok(Some(prepared))
     }
 
     /// Removing quote treatment from an alert's first paragraph also removes

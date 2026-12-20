@@ -135,7 +135,7 @@ fn insert_empty_header_body_then_edit_and_undo_exactly() {
     }
 }
 #[test]
-fn rows_columns_alignment_and_header_clearing() {
+fn rows_columns_and_alignment_survive_header_removal() {
     let mut document = doc("| A | B |\n| :- | -: |\n| x | y |\n", Format::Markdown);
     let table = document.projection().tables()[0].id;
     action(
@@ -173,9 +173,12 @@ fn rows_columns_alignment_and_header_clearing() {
     assert_eq!(document.text(), "A\nB\nx\ny");
     let table = document.projection().tables()[0].id;
     action(&mut document, TableEditIntent::DeleteRows { table, rows: 0..1 });
-    assert_eq!(document.text(), "\n\nx\ny", "Deleting the header clears it instead of promoting a row");
-    assert_eq!(document.projection().tables()[0].rows.len(), 2);
-    let table = document.projection().tables()[0].id;
+    assert_eq!(document.text(), "x\ny");
+    let grid = &document.projection().tables()[0];
+    assert_eq!(grid.rows.len(), 1);
+    assert_eq!(grid.columns, [TableAlignment::Left, TableAlignment::Right]);
+    assert!(grid.rows[0].cells.iter().all(|cell| !cell.html.as_ref().unwrap().header));
+    let table = grid.id;
     action(
         &mut document,
         TableEditIntent::DeleteColumns { table, columns: 1..2 },
@@ -189,7 +192,7 @@ fn rows_columns_alignment_and_header_clearing() {
     assert_eq!(document.text(), "");
 }
 #[test]
-fn row_groups_delete_body_rows_and_clear_a_retained_header() {
+fn deleting_row_groups_promotes_only_when_the_header_is_removed_and_body_rows_remain() {
     let source = "| A | B |\n| - | - |\n| c | d |\n| e | f |\n| g | h |\n";
     let mut document = doc(source, Format::Markdown);
     let table = document.projection().tables()[0].id;
@@ -199,27 +202,46 @@ fn row_groups_delete_body_rows_and_clear_a_retained_header() {
     assert!(document.undo());
     assert_eq!(document.source_bytes(), source.as_bytes());
 
-    // The header survives a group that does not cover the whole table.
     let table = document.projection().tables()[0].id;
     let caret = action(&mut document, TableEditIntent::DeleteRows { table, rows: 0..2 });
-    assert_eq!(document.source_bytes(), b"|  |  |\n| - | - |\n| e | f |\n| g | h |\n");
-    assert_eq!(document.projection().tables()[0].rows[0].cells[0].range.start, caret);
+    assert_eq!(document.text(), "e\nf\ng\nh");
+    let grid = &document.projection().tables()[0];
+    assert_eq!(grid.rows.len(), 2);
+    assert!(grid.rows.iter().all(|row| !row.html.as_ref().unwrap().head));
+    assert_eq!(grid.rows[0].cells[0].range.start, caret);
     assert!(document.undo());
-    let table = document.projection().tables()[0].id;
-    action(&mut document, TableEditIntent::DeleteRows { table, rows: 0..1 });
-    assert_eq!(document.source_bytes(), b"|  |  |\n| - | - |\n| c | d |\n| e | f |\n| g | h |\n");
-    // Clearing an already empty header alone changes nothing.
-    let table = document.projection().tables()[0].id;
-    let revision = document.revision();
-    action(&mut document, TableEditIntent::DeleteRows { table, rows: 0..1 });
-    assert_eq!(document.revision(), revision);
-    assert!(document.undo());
+    assert_eq!(document.source_bytes(), source.as_bytes());
 
     let table = document.projection().tables()[0].id;
     action(&mut document, TableEditIntent::DeleteRows { table, rows: 0..4 });
     assert!(document.projection().tables().is_empty());
+    assert_eq!(document.source_bytes(), b"");
     assert!(document.undo());
     assert_eq!(document.source_bytes(), source.as_bytes());
+}
+
+#[test]
+fn deleting_an_empty_pipe_header_preserves_formatted_data_and_neighbors() {
+    let source = "before\r\n\r\n| | |\r\n| :-: | -: |\r\n| **one** | [two](target) |\r\n\r\nafter";
+    let mut document = doc(source, Format::Markdown);
+    let table = document.projection().tables()[0].id;
+    let caret = action(&mut document, TableEditIntent::DeleteRows { table, rows: 0..1 });
+    let edited = String::from_utf8(document.source_bytes()).unwrap();
+    assert!(edited.starts_with("before\r\n\r\n<table><tbody>"));
+    assert!(edited.ends_with("</tbody></table>\r\n\r\nafter"));
+    assert!(!edited.contains("<th"));
+    assert!(edited.contains("<td align=\"center\">\r\n\r\n**one**\r\n\r\n</td>"));
+    assert!(edited.contains("<td align=\"right\">\r\n\r\n[two](target)\r\n\r\n</td>"));
+    let reopened = doc(&edited, Format::Markdown);
+    assert_eq!(reopened.text(), "before\none\ntwo\nafter");
+    assert_eq!(document.text(), reopened.text());
+    let grid = &reopened.projection().tables()[0];
+    assert_eq!(grid.rows[0].cells[0].range.start, caret);
+    assert_eq!(grid.columns, [TableAlignment::Center, TableAlignment::Right]);
+    assert!(document.undo());
+    assert_eq!(document.source_bytes(), source.as_bytes());
+    assert!(document.redo());
+    assert_eq!(document.source_bytes(), edited.as_bytes());
 }
 #[test]
 fn column_groups_delete_together_including_short_rows() {
@@ -259,16 +281,28 @@ fn typing_pipe_multiline_and_missing_cell() {
         .contains("p\\|q<br>r"));
 }
 #[test]
-fn deleting_the_header_clears_it_and_keeps_extra_body_cells() {
-    let mut document = doc("a | b\n- | -\nx | y | hidden\n", Format::Markdown);
+fn deleting_the_header_rejects_surplus_source_cells_only_in_surviving_rows() {
+    use viem_core::document::{DocumentError, ModelTransactionError};
+    let mut document = doc("a | b\n- | -\nx | y | hidden\np | q\n", Format::Markdown);
     let original = document.source_bytes();
     let table = document.projection().tables()[0].id;
-    action(&mut document, TableEditIntent::DeleteRows { table, rows: 0..1 });
-    assert_eq!(document.projection().tables()[0].rows.len(), 2);
-    assert!(document.projection().tables()[0].rows[0].cells.iter().all(|cell| cell.range.is_empty()));
-    assert!(String::from_utf8(document.source_bytes()).unwrap().contains("x | y | hidden"));
+    let revision = document.revision();
+    assert!(matches!(
+        document.prepare_table_edit(document.id(), revision, TableEditIntent::DeleteRows { table, rows: 0..1 }),
+        Err(ModelTransactionError::Document(DocumentError::UnsupportedTableEdit(_)))
+    ));
+    assert_eq!(document.revision(), revision);
+    assert_eq!(document.source_bytes(), original);
+    assert!(!document.undo());
+    action(&mut document, TableEditIntent::DeleteRows { table, rows: 0..2 });
+    assert_eq!(document.text(), "p\nq");
+    assert!(document.projection().tables()[0].html.is_some());
     assert!(document.undo());
     assert_eq!(document.source_bytes(), original);
+}
+#[test]
+fn inserting_a_column_keeps_surplus_source_cells_hidden() {
+    let mut document = doc("a | b\n- | -\nx | y | hidden\n", Format::Markdown);
     let table = document.projection().tables()[0].id;
     action(
         &mut document,
@@ -768,7 +802,7 @@ fn whole_cell_replacement_keeps_first_character_style() {
         .contains("**new**"));
 }
 #[test]
-fn missing_cells_can_clear_and_a_ragged_table_header_clears() {
+fn missing_cells_can_clear_and_remain_empty_after_header_removal() {
     let mut document = doc("a | b | c\n- | - | -\nvalue\n", Format::Markdown);
     let table = document.projection().tables()[0].id;
     action(
@@ -783,8 +817,10 @@ fn missing_cells_can_clear_and_a_ragged_table_header_clears() {
     assert!(document.undo());
     let table = document.projection().tables()[0].id;
     action(&mut document, TableEditIntent::DeleteRows { table, rows: 0..1 });
-    assert_eq!(document.text(), "\n\n\nvalue\n\n");
-    assert_eq!(document.projection().tables()[0].columns.len(), 3);
+    assert_eq!(document.text(), "value\n\n");
+    let grid = &document.projection().tables()[0];
+    assert_eq!(grid.columns.len(), 3);
+    assert!(grid.rows[0].cells.iter().all(|cell| !cell.missing));
 }
 #[test]
 fn table_insertion_splits_inline_style_without_exposing_delimiters() {
@@ -855,7 +891,7 @@ fn table_noop_actions_do_not_create_history_or_dirty_source() {
     }
 }
 #[test]
-fn owned_table_header_insertion_and_clearing_keep_list_and_quote_prefixes() {
+fn owned_table_row_insertion_and_header_removal_keep_list_and_quote_prefixes() {
     for source in ["- a | b\n  - | -\n  c | d\n", "> a | b\n> - | -\n> c | d\n"] {
         let mut document = doc(source, Format::Markdown);
         let table = document.projection().tables()[0].id;
@@ -871,7 +907,8 @@ fn owned_table_header_insertion_and_clearing_keep_list_and_quote_prefixes() {
         assert!(document.undo());
         let table = document.projection().tables()[0].id;
         action(&mut document, TableEditIntent::DeleteRows { table, rows: 0..1 });
-        assert_eq!(document.text(), "\n\nc\nd");
+        assert_eq!(document.text(), "c\nd");
+        assert!(document.projection().tables()[0].html.is_some());
         assert!(
             document.projection().blocks()[0].quote_depth > 0
                 || !document.projection().blocks()[0].containers.is_empty()
@@ -1120,9 +1157,9 @@ fn audit_no_op_inline_formatting_through_cell_boundary() {
     }
 }
 
-/// Tables nested in list and quote owners are reparsed alone; their cells
-/// inherit the owners' context. Every table intent must stay regional and
-/// match a fresh parse, including the owners' identities around the table.
+/// Edits within a pipe table stay regional when they preserve its boundaries.
+/// All edits, including HTML promotion, must match a fresh parse with the same
+/// list and quote owners around the table.
 #[test]
 fn nested_table_intents_stay_regional_and_match_a_fresh_parse() {
     use viem_core::document::{ProjectionWorkScope, SemanticInlineStyle};
@@ -1189,19 +1226,24 @@ fn nested_table_intents_stay_regional_and_match_a_fresh_parse() {
                 Ok(prepared) => prepared,
                 Err(error) => { failures.push(format!("{source:?} {intent:?}: {error:?}")); continue; }
             };
-            // Like a top-level table's, the final row's ending separates the
-            // table from following content, so changing it is verified completely.
-            let final_ending = match &intent {
+            // Changing the final ending or converting the whole table to HTML
+            // can affect the ownership of the following block.
+            let changes_boundary = match &intent {
                 TableEditIntent::InsertRow { row, after: true, .. } => row + 1 == rows,
-                TableEditIntent::DeleteRows { rows: deleted, .. } => deleted.end == rows,
+                TableEditIntent::DeleteRows { rows: deleted, .. } => deleted.start == 0 || deleted.end == rows,
                 _ => false,
             };
-            if !final_ending
+            if !changes_boundary
                 && prepared.summary().projection_work().scope() != ProjectionWorkScope::RegionalHardLines {
                 failures.push(format!("{source:?} {intent:?}: {:?}", prepared.summary().projection_work().scope()));
             }
             document.commit_model_transaction(prepared).unwrap();
             let fresh = doc(&String::from_utf8(document.source_bytes()).unwrap(), Format::Markdown);
+            if matches!(&intent, TableEditIntent::DeleteRows { rows, .. } if rows.start == 0) {
+                let grid = &fresh.projection().tables()[0];
+                assert!(grid.html.is_some(), "{source:?} {intent:?}");
+                assert_eq!(grid.rows.len(), rows - 1, "{source:?} {intent:?}");
+            }
             assert_eq!(document.text(), fresh.text(), "{source:?} {intent:?}");
             assert_eq!(table_shape(&document), table_shape(&fresh), "{source:?} {intent:?}");
             assert_eq!(block_shape(&document), block_shape(&fresh), "{source:?} {intent:?}");

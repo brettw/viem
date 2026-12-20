@@ -304,27 +304,17 @@ impl Document {
                 }
                 if rows == (0..table.rows.len()) {
                     remove = true;
+                } else if rows.start == 0 {
+                    // GFM requires a header. Keep the surviving rows as data.
+                    return self.prepare_grid_edit(table, intent);
                 } else {
-                    // A table keeps its header row. Deleting it, alone or with
-                    // body rows, clears its cells instead of promoting a row.
-                    if rows.start == 0 {
-                        for column in 0..table.columns.len() {
-                            if !table.rows[0].cells[column].range.is_empty() {
-                                patches.extend(self.table_cell_replacement(table, 0, column, "")?);
-                            }
-                        }
-                    }
-                    let body = rows.start.max(1)..rows.end;
-                    for row in body.clone() {
+                    for row in rows.clone() {
                         patches.push(SourcePatch::primary(
                             table.rows[row].source_range.clone(),
                             Vec::new(),
                         ));
                     }
-                    if patches.is_empty() {
-                        return Ok((self.no_op_prepared(), table.rows[0].cells[0].range.start));
-                    }
-                    expected_rows -= body.len();
+                    expected_rows -= rows.len();
                     target_row = rows.start.min(expected_rows - 1);
                 }
             }
@@ -567,6 +557,7 @@ impl Document {
     pub(super) fn prepare_table_line_deletion(
         &self,
         range: &Range<usize>,
+        content_end: usize,
     ) -> Result<Option<PreparedModelTransaction>, ModelTransactionError> {
         if self.format() != Format::Markdown {
             return Ok(None);
@@ -594,12 +585,6 @@ impl Document {
         };
         self.require_editable_tables(touched.iter().copied())?;
         let table = self.projection().tables().get(first).expect("touched table");
-        // A linewise range includes the separator before the next cell.
-        // If that cell is empty, its start is also its end. Count only
-        // selected content when deciding whether a whole row or grid goes.
-        let text = self.projection().text_tree();
-        let content_end = range.end - usize::from(!range.is_empty()
-            && range.end < text.byte_len() && text.byte_chunk_at(range.end - 1).first() == Some(&b'\n'));
         // A complete table also leaves its separator and container lines to
         // ordinary line deletion, like any other selected block.
         if range.start <= table.range.start && content_end >= table.range.end
@@ -611,7 +596,7 @@ impl Document {
         let table_index = first;
         let first = table
             .rows
-            .partition_point(|row| row.range.end <= range.start);
+            .partition_point(|row| row.range.end < range.start);
         let last = table
             .rows
             .partition_point(|row| row.range.start < range.end);
@@ -619,6 +604,9 @@ impl Document {
         let mut partial = Vec::new();
         for index in first..last {
             let row = &table.rows[index];
+            if !row.has_content_cells() {
+                continue;
+            }
             if range.start <= row.range.start && content_end >= row.range.end {
                 full_rows.push(index);
                 continue;
@@ -652,7 +640,8 @@ impl Document {
             let prepared = scratch.prepare_text_edits(vec![TextEdit::new(selected, "")])?;
             apply(&mut scratch, prepared)?;
         }
-        // Complete rows are contiguous. Deleting the header among them clears it.
+        // Complete rows are contiguous. Delete them together so any
+        // conversion to a headerless table sees only the surviving rows.
         if let (Some(&first), Some(&last)) = (full_rows.first(), full_rows.last()) {
             let table = scratch.projection().tables()[table_index].id;
             let (prepared, _) = scratch.prepare_table_edit(
@@ -727,7 +716,7 @@ impl Document {
             ..tail.map_or(range.end, |table| table.range.start);
         if let Some(table) = tail {
             let prepared = scratch
-                .prepare_table_line_deletion(&(table.range.start..range.end))?
+                .prepare_table_line_deletion(&(table.range.start..range.end), content_end)?
                 .ok_or(DocumentError::VerificationFailed)?;
             record(&mut scratch, prepared)?;
         }
@@ -788,12 +777,12 @@ impl Document {
             if !scratch.line_deletion_tables(&lines).is_empty() {
                 return Err(DocumentError::VerificationFailed.into());
             }
-            let prepared = scratch.prepare_line_deletion(lines)?;
+            let prepared = scratch.prepare_line_deletion(lines, None)?;
             record(&mut scratch, prepared)?;
         }
         if let Some(table) = head.filter(|table| range.start < table.range.end) {
             let prepared = scratch
-                .prepare_table_line_deletion(&(range.start..table.range.end))?
+                .prepare_table_line_deletion(&(range.start..table.range.end), table.range.end)?
                 .ok_or(DocumentError::VerificationFailed)?;
             record(&mut scratch, prepared)?;
         }
@@ -991,7 +980,7 @@ impl Document {
             .find(|block| block.range.start <= range.start && range.start <= block.range.end);
         let mut source = if range.is_empty() {
             let owner = block.as_ref().ok_or(DocumentError::AmbiguousProjection)?;
-            let at = self.paragraph_insertion_point(owner, range.start, true)?;
+            let at = self.structural_insertion_point(owner, range.start, true)?;
             at..at
         } else {
             self.projection()
@@ -1087,6 +1076,7 @@ impl Document {
                 self.encoding().encode_fragment(&spell_logical_breaks(&body, self.file_format()))?)]);
         self.preserve_markdown_edit_boundaries(std::slice::from_ref(&edit),
             std::iter::once(&edit.range), &mut patches)?;
+        self.repair_markdown_reference_dependents(std::slice::from_ref(&edit), &mut patches)?;
         patches.sort_by_key(|patch| (patch.range.start, patch.range.end));
         let header = self.encoding().encode_fragment(&spell_logical_breaks(&header, self.file_format()))?;
         let mut delta = 0isize;
@@ -1149,7 +1139,7 @@ impl Document {
         }
         let caret = table.rows[0].cells[0].range.start;
         let heading = block.filter(|block| matches!(block.kind, BlockKind::Heading(_)));
-        if let Some(block) = heading {
+        let prepared = if let Some(block) = heading {
             let mut points = Vec::new();
             if block.range.start < range.start {
                 points.push(self.previous_grapheme_boundary(range.start).ok_or(DocumentError::AmbiguousProjection)?);
@@ -1192,8 +1182,9 @@ impl Document {
             {
                 return Err(DocumentError::VerificationFailed.into());
             }
-            return Ok((prepared, caret));
-        }
+            prepared
+        } else { prepared };
+        markdown_split::verify_survivors(self, &prepared, &range)?;
         Ok((prepared, caret))
     }
 }

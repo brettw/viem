@@ -744,15 +744,78 @@ fn visible_unicode_space_survives_a_merge() {
 }
 
 #[test]
-fn deleting_a_header_alone_keeps_the_html_head_and_body() {
-    let mut d =
-        doc("<table><thead><tr><th>A</th></tr></thead><tbody><tr><td>B</td></tr></tbody></table>");
-    edit(&mut d, |table| TableEditIntent::DeleteRows {
-        table,
-        rows: 0..1,
-    });
-    assert_eq!(
-        d.source_bytes(),
-        b"<table><thead><tr><th></th></tr></thead><tbody><tr><td>B</td></tr></tbody></table>"
+fn deleting_a_header_updates_only_explicit_references_to_removed_cells() {
+    let deleted = "<tr><th id=group colspan=2>Group</th></tr>";
+    let source = format!(concat!(
+        "<table><thead>{}<tr><th id='a&amp;b'>A</th><th id=b>B</th></tr></thead>",
+        "<tbody><tr><td headers='group a&amp;b' width=50>X</td><td headers=group>Y</td></tr>",
+        "<tr><td headers='a&amp;b'>Z</td><td headers=b>W</td></tr></tbody></table>"
+    ), deleted);
+    let mut d = doc(&source);
+    edit(&mut d, |table| TableEditIntent::DeleteRows { table, rows: 0..1 });
+    let expected = source.replace(deleted, "")
+        .replace("headers='group a&amp;b'", "headers=\"a&amp;b\"")
+        .replace("headers=group", "headers=\"\"");
+    assert_eq!(d.source_bytes(), expected.as_bytes());
+    let data = &d.projection().tables()[0].rows[1];
+    assert_eq!(data.cells[0].html.as_ref().unwrap().headers.as_deref(), Some("a&b"));
+    assert_eq!(data.cells[1].html.as_ref().unwrap().headers.as_deref(), Some(""));
+    assert!(d.undo());
+    assert_eq!(d.source_bytes(), source.as_bytes());
+    assert!(d.redo());
+    assert_eq!(d.source_bytes(), expected.as_bytes());
+}
+
+#[test]
+fn deleting_an_ambiguous_header_reference_is_atomic() {
+    let source = "<table><thead><tr><th id=h>A</th></tr><tr><th id=h>B</th></tr></thead><tr><td headers=h>C</td></tr></table>";
+    let mut d = doc(source);
+    let table = d.projection().tables()[0].id;
+    let intent = TableEditIntent::DeleteRows { table, rows: 0..1 };
+    assert!(d.prepare_table_edit(d.id(), d.revision(), intent).is_err());
+    assert_eq!(d.source_bytes(), source.as_bytes());
+    assert!(!d.undo());
+}
+
+#[test]
+fn deleting_the_widest_header_moves_surviving_spans_and_drops_empty_tracks() {
+    let source = concat!(
+        "<table><thead><tr><th rowspan=2>A</th><th colspan=2>B</th></tr>",
+        "<tr><th>C</th></tr></thead><tr><td>X</td><td>Y</td></tr></table>"
     );
+    let mut d = doc(source);
+    edit(&mut d, |table| TableEditIntent::DeleteRows { table, rows: 0..1 });
+    let grid = &d.projection().tables()[0];
+    assert_eq!(grid.columns.len(), 2);
+    assert_eq!(grid.rows.len(), 2);
+    assert_eq!(grid.rows[0].cells[0].html.as_ref().unwrap().rowspan, 1);
+    assert_eq!(d.text(), "A\nC\nX\nY");
+    assert!(d.undo());
+    assert_eq!(d.source_bytes(), source.as_bytes());
+}
+
+#[test]
+fn deleting_header_rows_preserves_the_other_rows_and_authored_sections() {
+    let first = "<tr><th>Group</th></tr>\n";
+    let second = "<tr><th>Label</th></tr>\n";
+    let source = format!(
+        "<table><thead align='left'>\n{first}{second}</thead><tbody><tr><td>B</td></tr></tbody></table>"
+    );
+    for rows in [0..1, 1..2, 0..2] {
+        let mut d = doc(&source);
+        let mut expected = source.clone();
+        for r in rows.clone() {
+            expected = expected.replace([first, second][r], "");
+        }
+        let caret = edit(&mut d, |table| TableEditIntent::DeleteRows { table, rows: rows.clone() });
+        assert_eq!(d.source_bytes(), expected.as_bytes());
+        let table = &d.projection().tables()[0];
+        assert_eq!(table.rows.len(), 3 - rows.len());
+        assert_eq!(caret, table.rows[rows.start].cells[0].range.start);
+        assert!(!table.rows.last().unwrap().cells[0].html.as_ref().unwrap().header);
+        assert!(d.undo());
+        assert_eq!(d.source_bytes(), source.as_bytes());
+        assert!(d.redo());
+        assert_eq!(d.source_bytes(), expected.as_bytes());
+    }
 }

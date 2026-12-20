@@ -210,8 +210,8 @@ const ROW_FIXTURES: &[&str] = &[
     "## h\n\n\n<details>\n<summary>s</summary>\n\n| x | y |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n\n</details>\n\n**b**\n\n```text\nc\n\nd\n```\n\n## e",
 ];
 
-/// Selected lines disappear, except that cells in partially selected rows,
-/// and the header of a surviving table, are cleared in place.
+/// Selected lines disappear, except that cells in partially selected rows
+/// are cleared in place.
 fn expected_line_deletion(document: &Document, anchor: usize, cursor: usize) -> String {
     let text = document.text();
     let mut lines = Vec::new();
@@ -234,9 +234,8 @@ fn expected_line_deletion(document: &Document, anchor: usize, cursor: usize) -> 
         }
         let cleared = tables.iter().any(|table| {
             table.range.start <= line.start && line.end <= table.range.end && !covers(&table.range)
-                && table.rows.iter().enumerate().any(|(row_index, row)| {
-                    row.range.start <= line.start && line.end <= row.range.end
-                        && (row_index == 0 || !covers(&row.range))
+                && table.rows.iter().any(|row| {
+                    row.range.start <= line.start && line.end <= row.range.end && !covers(&row.range)
                 })
         });
         if cleared {
@@ -334,7 +333,11 @@ fn line_deletion_into_a_large_details_table_keeps_its_later_rows() {
     // HTML owner instead. The last selected row is only partly selected.
     let source = format!("## h\n\n{}", large_details_table(40));
     let after = delete_rows_and_check_undo(&source, "h\n", 5);
-    let expected = format!("|  |  |\n|---|---|\n|  | v2 |\n{}", &source[source.find("| r3 ").unwrap()..]);
+    let mut expected = String::from("<table><tbody>\n<tr><td></td><td>\n\nv2\n\n</td></tr>\n");
+    for row in 3..40 {
+        expected.push_str(&format!("<tr><td>\n\nr{row}\n\n</td><td>\n\nv{row}\n\n</td></tr>\n"));
+    }
+    expected.push_str("</tbody></table>\n\n</details>\n\nafter");
     assert_eq!(after, expected);
 }
 

@@ -318,24 +318,30 @@ fn whole_table_visual_selection_delete_removes_hidden_delimiter() {
     assert_eq!(core.document().source_bytes(), SOURCE.as_bytes());
 }
 #[test]
-fn one_column_dd_on_the_header_clears_it_without_promoting_a_row() {
+fn one_column_dd_removes_the_header_and_follows_the_first_data_row() {
     let source = "| header |\n| :--: |\n| body |\n| last |";
     let (mut core, view) = editor(source);
     for input in [InputEvent::key('d'), InputEvent::key('d')] {
         core.handle(view, CoreEvent::Input(input)).unwrap();
     }
-    assert_eq!(core.document().source_bytes(), b"|  |\n| :--: |\n| body |\n| last |");
-    assert_eq!(core.document().projection().tables()[0].rows.len(), 3);
-    assert_eq!(
-        core.document().projection().tables()[0].columns[0],
-        viem_core::document::TableAlignment::Center
-    );
+    assert_eq!(core.document().text(), "body\nlast");
+    let table = &core.document().projection().tables()[0];
+    assert_eq!(table.rows.len(), 2);
+    assert_eq!(core.command_state(view).unwrap().cursor(), table.rows[0].cells[0].range.start);
+    for row in &table.rows {
+        let cell = row.cells[0].html.as_ref().unwrap();
+        assert!(!cell.header);
+        assert_eq!(cell.alignment, viem_core::document::TableAlignment::Center);
+    }
+    let edited = core.document().source_bytes();
     core.handle(
         view,
         CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo),
     )
     .unwrap();
     assert_eq!(core.document().source_bytes(), source.as_bytes());
+    core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Redo)).unwrap();
+    assert_eq!(core.document().source_bytes(), edited);
 }
 #[test]
 fn insert_register_matrix_grows_right_and_down_with_exact_undo() {
@@ -1077,7 +1083,7 @@ fn dd_before_an_empty_last_cell_does_not_select_that_cell() {
             "<table><tr><td></td></tr></table>"),
         ("<table><tr><td>solo</td><td></td></tr></table>",
             "<table><tr><td></td><td></td></tr></table>"),
-        ("| solo |\n| - |\n|  |", "|  |\n| - |\n|  |"),
+        ("| solo |\n| - |\n|  |", "<table><tbody>\n<tr><td></td></tr>\n</tbody></table>"),
     ] {
         let original = format!("before\n\n{grid}\n\nafter");
         let (mut core, view) = editor(&original);
@@ -1092,6 +1098,28 @@ fn dd_before_an_empty_last_cell_does_not_select_that_cell() {
         assert_eq!(fresh.text(), core.document().text(), "{grid:?}");
         assert_eq!(core.command_state(view).unwrap().cursor(), "before\n".len(), "{grid:?}");
         round_trip_history(&mut core, view, original.as_bytes(), &saved).unwrap();
+    }
+}
+
+#[test]
+fn dd_on_a_single_column_header_keeps_the_body_even_when_a_cell_is_empty() {
+    for (header, body) in [("", "data"), ("header", ""), ("", "")] {
+        for source in [
+            format!("| {header} |\n| - |\n| {body} |"),
+            format!("<table><thead><tr><th>{header}</th></tr></thead><tbody><tr><td>{body}</td></tr></tbody></table>"),
+        ] {
+            let (mut core, view) = editor(&source);
+            for _ in 0..2 {
+                core.handle_with_layout(view, CoreEvent::Input(InputEvent::key('d'))).unwrap();
+            }
+            let saved = core.document().source_bytes();
+            assert_eq!(core.document().text(), body, "{source}");
+            let tables = core.document().projection().tables();
+            assert_eq!(tables.len(), 1, "{source}");
+            assert_eq!(tables[0].rows.len(), 1, "{source}");
+            assert!(!tables[0].rows[0].cells[0].html.as_ref().unwrap().header);
+            round_trip_history(&mut core, view, source.as_bytes(), &saved).unwrap();
+        }
     }
 }
 

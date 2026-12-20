@@ -304,6 +304,9 @@ pub enum ModelRequest {
         document: DocumentId,
         revision: Revision,
         range: Range<usize>,
+        /// At EOF the separator before an empty cell and the cell itself
+        /// have the same end offset. Which row did the selection end on?
+        last_visual_row: Option<usize>,
     },
     /// Remove all content and its enclosing formatting scopes, retaining the
     /// source format's document envelope and metadata.
@@ -1343,7 +1346,8 @@ impl Document {
             ModelRequest::TransformPhysicalSource { range, transform, .. } =>
                 self.prepare_physical_source_transform(range, transform),
             ModelRequest::ApplyTextEdits { edits, .. } => self.prepare_text_edits(edits),
-            ModelRequest::DeleteLines { range, .. } => self.prepare_line_deletion(range),
+            ModelRequest::DeleteLines { range, last_visual_row, .. } =>
+                self.prepare_line_deletion(range, last_visual_row),
             ModelRequest::ClearDocumentContent { .. } => self.prepare_clear_document_content(),
             ModelRequest::SetSemanticStyle {
                 range,
@@ -2215,24 +2219,35 @@ impl Document {
     pub(super) fn prepare_line_deletion(
         &self,
         range: Range<usize>,
+        last_visual_row: Option<usize>,
     ) -> Result<PreparedModelTransaction, ModelTransactionError> {
         self.validate_range(&range)?;
         let selected = range.clone();
         let range = self.line_deletion_text_range(range);
-        if range == (0..self.projection().text_tree().byte_len()) {
+        // A linewise range includes the separator before the next cell.
+        // Count only selected content when deciding whether the last cell,
+        // its row or the whole table was selected, including at EOF.
+        let text = self.projection().text_tree();
+        let trailing_cell = range.end == text.byte_len()
+            && last_visual_row.is_some_and(|at| at < range.end)
+            && self.projection().table_cell_at(range.end).is_some_and(|(_, _, cell)| cell.range.is_empty());
+        if !trailing_cell && range == (0..text.byte_len()) {
             return self.prepare_clear_document_content();
         }
-        if let Some(prepared) = self.prepare_table_line_deletion(&range)? { return Ok(prepared); }
+        let content_end = range.end - usize::from(!range.is_empty()
+            && (range.end < text.byte_len() || trailing_cell)
+            && text.byte_chunk_at(range.end - 1).first() == Some(&b'\n'));
+        if let Some(prepared) = self.prepare_table_line_deletion(&range, content_end)? { return Ok(prepared); }
         if self.format() == Format::Markdown {
             let markers = self.deleted_alert_marker_patches(&range)?;
             if !markers.is_empty() {
                 return self.prepare_markdown_supporting_patches(markers, |scratch|
-                    scratch.prepare_line_deletion(selected.clone()));
+                    scratch.prepare_line_deletion(selected.clone(), last_visual_row));
             }
             let support = self.markdown_structural_support(&[TextEdit::new(range.clone(), "")], Some(&selected))?;
             if !support.is_empty() {
                 return self.prepare_markdown_supporting_patches(support, |scratch|
-                    scratch.prepare_line_deletion(selected.clone()));
+                    scratch.prepare_line_deletion(selected.clone(), last_visual_row));
             }
         }
         if self.format() == Format::Markdown {

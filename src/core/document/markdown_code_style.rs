@@ -1,31 +1,55 @@
 //! Fenced paragraph assignment shared by Markdown's two presentations.
 use super::*;
 
-/// Code must never absorb an empty inline element. Keep a trailing run of
-/// tags after the closing fence. An element inside the body cannot move to
-/// that boundary, so decline conversion instead of erasing it. Parse inline
-/// tokens so escaped tags and literal examples in code spans stay literal.
-pub(super) fn fence_suffix(
+/// A fence cannot share its line with inline HTML. Keep standalone
+/// elements at their original side of the code, outside the replacement.
+/// Never erase a named anchor or relocate an interior element to an edge.
+#[derive(Default)]
+pub(super) struct FenceEdges {
+    pub prefix_end: Option<usize>,
+    pub suffix_start: Option<usize>,
+}
+
+pub(super) fn fence_edges(
     input: &crate::document::line_endings::NormalizedText,
-    body_end: usize,
-) -> Result<Option<usize>, DocumentError> {
-    use crate::document::markdown_syntax::{inlines, InlineKind};
+    body: Range<usize>,
+) -> Result<FenceEdges, DocumentError> {
+    use crate::document::{html, markdown_syntax::{inlines, InlineKind}};
     let raw = &input.text;
-    if !raw.contains('<') { return Ok(None); }
-    let inline = inlines(raw, 0..raw.len(), "");
-    let mut suffix = None;
-    for tag in inline.values().filter(|item| matches!(item.kind, InlineKind::Html)) {
-        if raw[tag.range.clone()].starts_with("</") { continue; }
-        let at = input.source_at(tag.range.start);
-        if at >= body_end {
-            suffix.get_or_insert(at);
-        } else if inline.get(&tag.range.end).is_some_and(|next|
-            matches!(next.kind, InlineKind::Html) && raw[next.range.clone()].starts_with("</"))
-        {
-            return Err(DocumentError::UnsupportedFormatting);
+    let mut edges = FenceEdges::default();
+    if !raw.contains('<') { return Ok(edges); }
+    let mut stack = Vec::new();
+    for item in inlines(raw, 0..raw.len(), "").into_values() {
+        if !matches!(item.kind, InlineKind::Html) { continue; }
+        let text = &raw[item.range.clone()];
+        let Some(html::Token { kind: html::TokenKind::Tag(tag), .. }) =
+            html::tokenize(text).into_iter().next() else { continue };
+        let start = input.source_at(item.range.start);
+        let end = input.source_at(item.range.end);
+        if tag.end {
+            let Some((name, opening, anchor)) = stack.pop() else { continue };
+            if tag.name != name { return Err(DocumentError::UnsupportedFormatting); }
+            if end <= body.start {
+                if stack.is_empty() { edges.prefix_end = Some(end); }
+            } else if anchor || opening == start {
+                return Err(DocumentError::UnsupportedFormatting);
+            }
+        } else if start >= body.end {
+            edges.suffix_start = Some(start);
+            break;
+        } else if text.ends_with("/>") || html::void(&tag.name) {
+            if end <= body.start {
+                edges.prefix_end = Some(end);
+            } else if tag.name != "br" {
+                return Err(DocumentError::UnsupportedFormatting);
+            }
+        } else {
+            let anchor = tag.attribute("id").is_some() || tag.attribute("name").is_some();
+            stack.push((tag.name, end, anchor));
         }
     }
-    Ok(suffix)
+    if !stack.is_empty() { return Err(DocumentError::UnsupportedFormatting); }
+    Ok(edges)
 }
 
 impl Document {
@@ -71,7 +95,7 @@ impl Document {
                 .text_tree()
                 .slice(block.range.clone())
                 .map_err(DocumentError::FormattedTextStorage)?;
-            let (source, raw, keep_suffix) = self.markdown_paragraph_source(&block, !enabled)?;
+            let (mut source, mut raw, edges) = self.markdown_paragraph_source(&block, !enabled)?;
             let (body_range, body_syntax, opening, closing) = if enabled {
                 // Removing a nested item's own treatment leaves its leaf in
                 // the parent item. Keep that parent's continuation prefix on
@@ -96,16 +120,29 @@ impl Document {
                 let fence = "`".repeat(width);
                 let language = self.projection().default_code_language(block.range.start).unwrap_or_default();
                 let body = quote_lines(body, container);
+                let mut opening = format!("{container}{fence}{language}\n");
                 let mut closing = format!("\n{container}{fence}");
-                if keep_suffix {
+                if edges.prefix_end.is_some() {
+                    opening.insert(0, '\n');
+                    retained.push(TextEdit::new(block.range.start..block.range.start, "\n"));
+                }
+                if edges.suffix_start.is_some() {
                     closing.push('\n');
                     closing.push_str(container);
                     retained.push(TextEdit::new(block.range.end..block.range.end, "\n"));
                 }
+                if let Some(end) = edges.prefix_end {
+                    let prefix = self.state().source.bytes_in(source.start..end)
+                        .ok_or(DocumentError::AmbiguousProjection)?;
+                    let decoded = self.encoding().decode_region(&prefix, source.start)?;
+                    let length = normalize(&decoded, self.file_format()).text.len();
+                    raw.drain(..length);
+                    source.start = end;
+                }
                 (
                     0..raw.len(),
                     body,
-                    format!("{container}{fence}{language}\n"),
+                    opening,
                     closing,
                 )
             } else if let Some(code) =
@@ -174,7 +211,11 @@ impl Document {
                     .encode_fragment(&text.replace('\n', self.file_format().spelling()))
             };
             let body_start = source.start + encode(&raw[..body_range.start])?.len();
-            let body_end = source.start + encode(&raw[..body_range.end])?.len();
+            let body_end = if body_range.end == raw.len() {
+                source.end
+            } else {
+                source.start + encode(&raw[..body_range.end])?.len()
+            };
             if body_start != source.start || !opening.is_empty() {
                 patches.push(SourcePatch::primary(
                     source.start..body_start,
@@ -193,13 +234,13 @@ impl Document {
                     encode(&closing)?,
                 ));
             }
-            targets.push(block.range);
+            targets.push((block.range, edges.prefix_end.is_some()));
         }
         if !enabled {
             if let (Some(first), Some(last)) = (targets.first(), targets.last()) {
                 patches.extend(markdown_block_styles::code_removal_patches(
                     self,
-                    &(first.start..last.end),
+                    &(first.0.start..last.0.end),
                 )?);
             }
         }
@@ -216,7 +257,7 @@ impl Document {
                 combined.push(patch);
             }
         }
-        let empty_removal = !enabled && targets.len() == 1 && targets[0].is_empty();
+        let empty_removal = !enabled && targets.len() == 1 && targets[0].0.is_empty();
         let added = retained.len();
         let mut prepared = if added != 0 {
             self.prepare_text_edits_with_patch_policy(retained, Some(combined), true)?
@@ -225,7 +266,7 @@ impl Document {
             // explicit syntax patches still need a bounded verification band;
             // an unqualified source-only edit would rebuild the whole file.
             self.prepare_text_edits_with_patch_policy(
-                vec![TextEdit::new(targets[0].clone(), "")], Some(combined), true,
+                vec![TextEdit::new(targets[0].0.clone(), "")], Some(combined), true,
             )?
         } else {
             self.prepare_text_edits_with_patches(Vec::new(), Some(combined))?
@@ -246,7 +287,7 @@ impl Document {
         }
         // Text verification alone cannot detect a paragraph being swallowed
         // by its neighbor. Verify every assigned block through the change map.
-        for range in targets {
+        for (range, retained_prefix) in targets {
             let retained_list = (!enabled).then(|| self.projection().blocks_for_region(&range)
                 .into_iter().find(|block| block.range == range)
                 .and_then(|block| match block.kind {
@@ -259,7 +300,7 @@ impl Document {
                 .text_position_map()
                 .map_text_point(
                     self.text_point(range.start)?,
-                    Association::BeforeInsertion,
+                    if retained_prefix { Association::AfterInsertion } else { Association::BeforeInsertion },
                     BoundaryAffinity::Downstream,
                     DeletionRecovery::PreferFollowingThenPreceding,
                 )?
@@ -308,8 +349,8 @@ impl Document {
             {
                 return Ok(None);
             }
-            let (source, raw, keep_suffix) = self.markdown_paragraph_source(block, false)?;
-            if keep_suffix { return Ok(None); }
+            let (source, raw, edges) = self.markdown_paragraph_source(block, false)?;
+            if edges.prefix_end.is_some() || edges.suffix_start.is_some() { return Ok(None); }
             let opening = raw.lines().next().unwrap_or("");
             let prefix = &opening[..super::super::markdown_quotes::prefix(opening)];
             if container.get_or_insert_with(|| prefix.to_owned()) != prefix
@@ -365,7 +406,7 @@ impl Document {
         &self,
         block: &super::super::Block,
         code: bool,
-    ) -> Result<(Range<usize>, String, bool), DocumentError> {
+    ) -> Result<(Range<usize>, String, FenceEdges), DocumentError> {
         let projection = self.projection();
         let body = projection
             .source_range(block.range.clone())
@@ -400,15 +441,19 @@ impl Document {
             .ok_or(DocumentError::AmbiguousProjection)?;
         let decoded = self.encoding().decode_region(&bytes, source.start)?;
         let mut input = normalize(&decoded, self.file_format());
+        let mut edges = FenceEdges::default();
         if !code {
-            let end = if body.is_empty() { self.markdown_block_prefix_at(&body)? } else { body.end };
-            if let Some(end) = fence_suffix(&input, end)? {
+            let visible = if body.is_empty() {
+                let at = self.markdown_block_prefix_at(body.start)?;
+                at..at
+            } else { body };
+            edges = fence_edges(&input, visible)?;
+            if let Some(end) = edges.suffix_start {
                 source.end = end;
                 input.text.truncate(input.normalized_at(end));
-                return Ok((source, input.text, true));
             }
         }
-        Ok((source, input.text, false))
+        Ok((source, input.text, edges))
     }
 }
 

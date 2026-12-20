@@ -113,8 +113,8 @@ internal static class TableInteractionTests
                 pane.HoverTableForTest(Hover(row, true));
                 Check(Names().SequenceEqual(expected) && (row == 0 || Names().Contains($"Delete row {row + 1}")),
                     $"both row gutters expose identical actions for row {row + 1}");
-                Check(row != 0 || Names().SequenceEqual(new[] { "Insert row below header row" }),
-                    "header row toolbar only inserts a row below");
+                Check(row != 0 || Names().SequenceEqual(new[] { "Delete header row", "Insert row below header row" }),
+                    "header row toolbar offers deletion and insertion below");
             }
             pane.HoverTableForTest(Hover(1, true));
             var widget = pane.VisibleTableWidgetForTest!;
@@ -153,8 +153,8 @@ internal static class TableInteractionTests
             Check(view.TableContext().rows == rowCount + 1 && Math.Min(kept.anchor_row, kept.active_row) == 2 && Math.Max(kept.anchor_row, kept.active_row) == rowCount,
                 "inserting above selected rows keeps them selected");
             SelectCells(0, 0, 0, 1);
-            Check(Names().SequenceEqual(new[] { "Clear header row", "Insert row below header row" }),
-                "a selected header row cannot gain a row above it");
+            Check(Names().SequenceEqual(new[] { "Delete header row", "Insert row below header row" }),
+                "a selected header row has the same actions as its gutter");
 
             // The strip along the table's top selects complete columns.
             var head = view.Layout().TableCells.First(cell => cell.row == 0 && cell.column == 1);
@@ -205,6 +205,18 @@ internal static class TableInteractionTests
                 .SequenceEqual(new[] { "Split horizontal", "Split vertical" }),
                 "the selected merged cell can be split on either axis");
             view.Undo(); pane.Refresh();
+            var beforeDelete = document.Source(document.State.document_revision);
+            tableId = view.Layout().TableCells.First().table_id;
+            SelectCells(0, 0, 0, 2);
+            new ButtonAutomationPeer(Buttons().Single(button => AutomationProperties.GetName(button) == "Delete header row")).Invoke();
+            await InputRoutingTests.Settle(); pane.Refresh();
+            var headerless = view.TableContext();
+            Check(headerless.rows == rowCount && (headerless.flags & (VIEM_TABLE_HTML | VIEM_TABLE_HEADER)) == VIEM_TABLE_HTML
+                && !document.FormattedText().Contains("Head", StringComparison.Ordinal)
+                && document.FormattedText().Contains("Second", StringComparison.Ordinal),
+                "deleting a pipe header retains the body as HTML data rows");
+            view.Undo(); pane.Refresh();
+            Check(document.Source(document.State.document_revision).SequenceEqual(beforeDelete), "undo restores the exact pipe table");
             view.SetMarkdownPreview(false); pane.Refresh();
             pane.HoverTableForTest(Hover(1, true));
             Check(pane.VisibleTableWidgetForTest == null, "Markdown Preview off does not show right or left row widgets");

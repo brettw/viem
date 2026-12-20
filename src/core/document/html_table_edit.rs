@@ -272,12 +272,12 @@ impl Origin {
             "td"
         }
     }
-    fn opening(&self, doc: &Document, table: &MarkdownTable) -> ResultOf<String> {
+    fn opening(&self, grid: &Grid<'_>) -> ResultOf<String> {
         let old = self
             .old
-            .and_then(|(r, c)| table.rows[r].cells[c].html.as_ref());
+            .and_then(|(r, c)| grid.table.rows[r].cells[c].html.as_ref());
         let mut text = if let Some(h) = old {
-            doc.table_source_text(h.opening.clone())?
+            grid.doc.table_source_text(h.opening.clone())?
         } else {
             format!("<{}>", self.tag())
         };
@@ -305,6 +305,10 @@ impl Origin {
             }
             text.replace_range(range, "");
         }
+        if let Some(headers) = grid.updated_headers.get(&(self.row, self.col)) {
+            let value = headers.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;");
+            set_attribute(&mut text, "headers", &value)?;
+        }
         Ok(text)
     }
 }
@@ -316,6 +320,8 @@ struct Grid<'a> {
     cols: usize,
     cells: Vec<Origin>,
     new_body: bool,
+    /// Explicit header lists affected by a row deletion, keyed by new origin.
+    updated_headers: std::collections::HashMap<Position, String>,
     transferred_id: Option<(Position, &'a HtmlTableCell)>,
     merged_content: Vec<Range<usize>>,
     line: String,
@@ -365,6 +371,7 @@ impl<'a> Grid<'a> {
             cols: table.columns.len(),
             cells,
             new_body: false,
+            updated_headers: Default::default(),
             transferred_id: None,
             merged_content: Vec::new(),
             line,
@@ -620,12 +627,18 @@ impl<'a> Grid<'a> {
             *size = end - *start;
             *size > 0
         });
+        if row_axis && self.table.html.is_some() && !self.rows.is_empty() {
+            // The removed row may have been the only one defining trailing
+            // columns. HTML has no separate column count to retain them.
+            self.cols = self.cells.iter().map(|o| o.col + o.width).max()
+                .ok_or_else(|| unsupported("The remaining rows have no cells."))?;
+        }
         let target = range.start.min((len - range.len()).saturating_sub(1));
         Ok(if row_axis { (target, 0) } else { (0, target) })
     }
 
     fn serialize(&self, cell: &Origin) -> ResultOf<String> {
-        let opening = cell.opening(self.doc, self.table)?;
+        let opening = cell.opening(self)?;
         let body = if let Some(text) = &cell.body {
             text.clone()
         } else if let Some((r, c)) = cell.old {
@@ -642,12 +655,11 @@ impl<'a> Grid<'a> {
     }
 
     fn promote(&self) -> ResultOf<Vec<SourcePatch>> {
-        if self
-            .table
-            .source_rows
-            .iter()
-            .any(|row| row.source_cells.len() > self.table.columns.len())
-        {
+        // Surplus cells in a deleted row go with the row. Never drop
+        // unprojected source from a row that will survive promotion.
+        if self.rows.iter().flatten().any(|&r| {
+            self.table.source_rows[r + usize::from(r != 0)].source_cells.len() > self.table.columns.len()
+        }) {
             return Err(unsupported("Promotion would discard extra source cells."));
         }
         let start = self.table.source_rows[0].source_body.start;
@@ -658,8 +670,8 @@ impl<'a> Grid<'a> {
             .ok_or(DocumentError::VerificationFailed)?
             .source_body
             .end;
-        let mut text = String::from("<table><thead>");
-        let mut in_head = true;
+        let mut in_head = self.rows.first() == Some(&Some(0));
+        let mut text = String::from(if in_head { "<table><thead>" } else { "<table><tbody>" });
         for r in 0..self.rows.len() {
             if in_head && self.rows[r].is_some_and(|i| i > 0) {
                 text.push_str("</thead><tbody>");
@@ -701,7 +713,7 @@ impl<'a> Grid<'a> {
         &self.cells[lo..hi]
     }
 
-    fn patch_html(&self, insert_before: bool) -> ResultOf<Vec<SourcePatch>> {
+    fn patch_html(&mut self, insert_before: bool) -> ResultOf<Vec<SourcePatch>> {
         let mut patches = Vec::new();
         let mut add = |range: Range<usize>, text: &str| -> ResultOf<()> {
             patches.push(SourcePatch::primary(
@@ -730,6 +742,7 @@ impl<'a> Grid<'a> {
             })
             .flat_map(str::split_ascii_whitespace)
             .collect::<std::collections::HashSet<_>>();
+        let mut removed_headers = std::collections::HashSet::new();
         for (r, row) in self.table.rows.iter().enumerate() {
             for (c, cell) in row.cells.iter().enumerate() {
                 if cell.missing || surviving.contains(&(r, c)) {
@@ -757,8 +770,13 @@ impl<'a> Grid<'a> {
                             "Removing this cell would discard an unknown attribute.",
                         ));
                     }
-                    if h.id.as_deref().is_some_and(|id| referenced.contains(id)) {
-                        return Err(unsupported("Another cell still refers to this header."));
+                    if let Some(id) = h.id.as_deref().filter(|id| referenced.contains(id)) {
+                        if !h.header || self.rows.len() == self.table.rows.len() {
+                            return Err(unsupported("Another cell still refers to this header."));
+                        }
+                        if !removed_headers.insert(id) {
+                            return Err(unsupported("The header ID is ambiguous."));
+                        }
                     }
                     if self
                         .doc
@@ -768,6 +786,23 @@ impl<'a> Grid<'a> {
                         return Err(unsupported(
                             "This change would move or discard an anchored comment.",
                         ));
+                    }
+                }
+            }
+        }
+        if !removed_headers.is_empty() {
+            for o in &self.cells {
+                let Some((r, c)) = o.old else { continue };
+                let Some(h) = &self.table.rows[r].cells[c].html else { continue };
+                if h.id.as_deref().is_some_and(|id| removed_headers.contains(id)) {
+                    return Err(unsupported("The header ID is ambiguous."));
+                }
+                if let Some(ids) = h.headers.as_deref() {
+                    if ids.split_ascii_whitespace().any(|id| removed_headers.contains(id)) {
+                        // An explicit empty list suppresses inferred associations.
+                        let remaining = ids.split_ascii_whitespace()
+                            .filter(|id| !removed_headers.contains(id)).collect::<Vec<_>>();
+                        self.updated_headers.insert((o.row, o.col), remaining.join(" "));
                     }
                 }
             }
@@ -832,8 +867,9 @@ impl<'a> Grid<'a> {
                     || meta.rowspan != o.height
                     || meta.colspan != o.width
                     || o.align.is_some()
+                    || self.updated_headers.contains_key(&(r, o.col))
                 {
-                    let mut opening = o.opening(self.doc, self.table)?;
+                    let mut opening = o.opening(self)?;
                     if let Some((_, donor)) = self.transferred_id.filter(|(at, _)| *at == (rr, cc)) {
                         transfer_id(&mut opening, &self.doc.table_source_text(donor.opening.clone())?)?;
                     }
@@ -935,6 +971,9 @@ impl<'a> Grid<'a> {
                 at == (o.row, o.col) && h.id != donor.id
             }) {
                 return Err(unsupported("Merging would change the cell ID."));
+            }
+            if self.updated_headers.get(&(o.row, o.col)).is_some_and(|ids| h.headers.as_deref() != Some(ids.as_str())) {
+                return Err(unsupported("Removing this row would change header associations."));
             }
             if cell.missing || h.rowspan != o.height || h.colspan != o.width || h.header != o.header
             {
@@ -1209,27 +1248,6 @@ impl Document {
             } => grid.split(row, column, horizontal)?,
             InsertRow { row, after, .. } => grid.insert(true, row, after)?,
             InsertColumn { column, after, .. } => grid.insert(false, column, after)?,
-            DeleteRows { rows, .. }
-                if rows.len() == 1
-                    && rows.end <= table.rows.len()
-                    && table.rows[rows.start]
-                        .html
-                        .as_ref()
-                        .is_some_and(|row| row.head)
-                    && table
-                        .rows
-                        .iter()
-                        .any(|row| row.html.as_ref().is_some_and(|h| !h.head && !h.foot)) =>
-            {
-                return self.prepare_grid_edit(
-                    table,
-                    ClearCells {
-                        table: table.id,
-                        rows,
-                        columns: 0..table.columns.len(),
-                    },
-                );
-            }
             DeleteRows { rows, .. } => grid.delete(true, rows)?,
             DeleteColumns { columns, .. } => grid.delete(false, columns)?,
             SetAlignment {

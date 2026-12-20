@@ -1,6 +1,57 @@
 //! Keep inline delimiter scopes valid when edits split or join formatted lines.
 use super::*;
 
+/// A split may add a separator, a whole table or pasted blocks. The
+/// retained sides keep their inline properties and link targets even when
+/// the new owner or the spelling of the delimiters changes. Compare style
+/// boundaries within the touched paragraph only, never the entire buffer.
+pub(super) fn verify_survivors(
+    document: &Document,
+    prepared: &PreparedModelTransaction,
+    range: &Range<usize>,
+) -> Result<(), DocumentError> {
+    let PreparedPublication::State(state) = &prepared.publication else { return Ok(()) };
+    let before = document.projection();
+    let after = &state.projection;
+    let shift = after.text_tree().byte_len() as isize - before.text_tree().byte_len() as isize;
+    let mut candidate = None;
+    for (at, left) in [(range.start, true), (range.end, false)] {
+        let Some(block) = crate::document::edit_boundary::paragraph_at(document, at)? else { continue };
+        if block.markdown_html || block.style.is_code_block() || block.thematic_break { continue; }
+        let region = if left { block.range.start..at } else { at..block.range.end };
+        if region.is_empty() { continue; }
+        let start = region.start.checked_add_signed(if left { 0 } else { shift })
+            .ok_or(DocumentError::VerificationFailed)?;
+        super::list_indent::verify_shifted_character_styles(before, after, &region, start)
+            .map_err(|_| DocumentError::UnsupportedFormatting)?;
+
+        // Check actual retained labels. "Markdown reference" also decorates
+        // editable definition text, which may legitimately cease to be a
+        // definition, or turn its dependent reference into an inline link.
+        let to = start..start + region.len();
+        let links = |projection: &FormattedDocument, band: &Range<usize>| {
+            projection.style_spans_for_region(band).into_iter().filter_map(|span| {
+                matches!(span.application, StyleApplication::Automatic(ref id) if id.0 == "Link")
+                    .then(|| span.range.start.saturating_sub(band.start)..span.range.end.min(band.end) - band.start)
+            }).collect::<Vec<_>>()
+        };
+        let original = links(before, &region);
+        if original.is_empty() { continue; }
+        let mut current = links(after, &to).into_iter();
+        let new = match &candidate {
+            Some(new) => new,
+            None => candidate.insert(document.prepared_candidate_document(prepared)?),
+        };
+        for link in original {
+            if !current.any(|span| span == link) || document.link_at(document.text_point(region.start + link.start)?)?
+                != new.link_at(new.text_point(start + link.start)?)? {
+                return Err(DocumentError::UnsupportedFormatting);
+            }
+        }
+    }
+    Ok(())
+}
+
 struct Scope {
     formatted: Range<usize>,
     opening: Range<usize>,
@@ -156,9 +207,18 @@ fn patches_with_scope_policy(
     } else if range.end > line.end {
         return Ok(None);
     }
-    let Some(mut scopes) = inline_scopes(document, range, &line)? else {
-        return Ok(None);
-    };
+    // Inline pairs may straddle a <br> or a physical hard break. Resolve
+    // both delimiters in their owning paragraph, even when the insertion
+    // itself touches just one of its lines.
+    if !hard_break && replacement.contains('\n') {
+        if let Some(block) = crate::document::edit_boundary::paragraph_at(document, range.start)?
+            .filter(|block| !block.markdown_html && !block.style.is_code_block()
+                && block.range.start <= line.start && line.end <= block.range.end)
+        {
+            line = block.range;
+        }
+    }
+    let mut scopes = split_scopes(document, range, &line)?;
     if hard_break {
         // Emphasis, passive inline formatting and links can cross a hard
         // break. Only literal code must close around the break's syntax.
@@ -170,6 +230,17 @@ fn patches_with_scope_policy(
         else {
             return Ok(None);
         };
+        if insertion_source.is_none() && replacement == "\n" {
+            if let Some(block) = crate::document::edit_boundary::paragraph_at(document, range.start)?
+                .filter(|b| !b.range.is_empty() && b.range.start == range.start)
+            {
+                let outer = document.structural_insertion_point(&block, range.start, true)?;
+                if outer < at {
+                    return Ok(Some(vec![SourcePatch::primary(outer..outer,
+                        document.encoding().encode_fragment(&spell_logical_breaks(separator, document.file_format()))?)]));
+                }
+            }
+        }
         at..at
     } else {
         let Some(source) = projection.source_range(range.clone()) else {
@@ -294,10 +365,85 @@ fn patches_with_scope_policy(
     Ok(Some(supporting))
 }
 
+/// Splitting needs physical pairs even for unstyled HTML and tags with
+/// attributes. Keep these out of delimiter cleanup: an authored empty tag
+/// is source content, never a disposable emphasis delimiter.
+fn split_scopes(
+    document: &Document, range: &Range<usize>, line: &Range<usize>,
+) -> Result<Vec<Scope>, ModelTransactionError> {
+    let html = html_scopes(document, range, line)?;
+    Ok(resolve_scopes(document, range, line, html)?.unwrap_or_default())
+}
+
+fn html_scopes(
+    document: &Document, range: &Range<usize>, line: &Range<usize>,
+) -> Result<Vec<Scope>, ModelTransactionError> {
+    use crate::document::{html, markdown_syntax::{inlines, InlineKind}};
+    let projection = document.projection();
+    let mut scopes = Vec::new();
+    if line.is_empty() { return Ok(scopes); }
+    let Some(body) = projection.source_range(line.clone()) else { return Ok(scopes) };
+    let lines = &document.state().source_hard_lines;
+    let row = |at| lines.line_at_offset(at).and_then(|i| lines.get(i))
+        .ok_or(DocumentError::AmbiguousProjection);
+    let start = row(body.start)?.start;
+    let end = row(body.end.saturating_sub(1).max(body.start))?.end;
+    let bytes = document.source_bytes_in(start..end)?;
+    if !bytes.contains(&b'<') { return Ok(scopes); }
+    let decoded = document.encoding().decode_region(&bytes, start)?;
+    let input = normalize(&decoded, document.file_format());
+    let text = &input.text;
+    let mut stack = Vec::new();
+    for item in inlines(text, 0..text.len(), "").into_values() {
+        if !matches!(item.kind, InlineKind::Html) { continue; }
+        let raw = &text[item.range.clone()];
+        let Some(html::Token { kind: html::TokenKind::Tag(tag), .. }) = html::tokenize(raw).into_iter().next()
+            else { continue };
+        if html::void(&tag.name) || raw.ends_with("/>") { continue; }
+        let token = input.source_at(item.range.start)..input.source_at(item.range.end);
+        let Some(at) = projection.hidden_inline_position(&token) else { continue };
+        if !tag.end {
+            stack.push((tag, raw, token, at));
+            continue;
+        }
+        let Some((open, spelling, opening, from)) = stack.pop() else { continue };
+        if open.name != tag.name { stack.clear(); continue; }
+        if from >= at || from > range.end || at < range.start || from < line.start || at > line.end { continue; }
+        // Only the original opener may carry an anchor. Keep all other
+        // attributes, including link destinations, on reopened scopes.
+        let mut marker = spelling.to_owned();
+        if from < range.start && (open.attribute("id").is_some() || open.attribute("name").is_some()) {
+            marker = format!("<{}", open.name);
+            for (name, value) in &open.attribute_ranges {
+                if matches!(name.as_str(), "id" | "name") { continue; }
+                marker.push(' ');
+                marker.push_str(name);
+                if !value.is_empty() {
+                    marker.push('=');
+                    marker.push_str(&spelling[value.clone()]);
+                }
+            }
+            marker.push('>');
+        }
+        scopes.push(Scope { formatted: from..at, opening, closing: token,
+            marker, closing_marker: raw.to_owned() });
+    }
+    Ok(scopes)
+}
+
 fn inline_scopes(
     document: &Document,
     range: &Range<usize>,
     line: &Range<usize>,
+) -> Result<Option<Vec<Scope>>, ModelTransactionError> {
+    resolve_scopes(document, range, line, Vec::new())
+}
+
+fn resolve_scopes(
+    document: &Document,
+    range: &Range<usize>,
+    line: &Range<usize>,
+    mut scopes: Vec<Scope>,
 ) -> Result<Option<Vec<Scope>>, ModelTransactionError> {
     let projection = document.projection();
     let mut pending = projection
@@ -384,7 +530,7 @@ fn inline_scopes(
             ));
         }
     }
-    let mut scopes = link_scopes(document, &line)?;
+    scopes.extend(link_scopes(document, line)?);
     // Inner scopes can share a visible endpoint with outer scopes. Resolve the
     // adjacent delimiters first, then step over them to recover outer spelling.
     while !pending.is_empty() {

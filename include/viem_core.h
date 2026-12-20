@@ -1685,9 +1685,8 @@ typedef struct ViemLogicalSelectionIdentity {
  * complete columns. row..row_end and column..column_end then name the selected
  * group, and row, column and delete actions of that kind apply to the group.
  * Insertions go outside the group and keep it selected. Alignment applies to
- * every column of a column group and keeps it selected. Deleting rows that
- * include the header but not every row clears the header instead of deleting
- * it, with or without a group. */
+ * every column of a column group and keeps it selected. Deleting the header
+ * of a pipe table keeps any surviving rows as HTML data rows. */
 #define VIEM_TABLE_ROW_SELECTION 16u
 #define VIEM_TABLE_COLUMN_SELECTION 32u
 #define VIEM_TABLE_CAN_MERGE 64u

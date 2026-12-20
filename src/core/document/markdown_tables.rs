@@ -380,8 +380,7 @@ pub enum TableEditIntent {
         after: bool,
     },
     /// Deletes a contiguous row group. Deleting every row removes the table.
-    /// Otherwise a table keeps its header row: a group that includes it
-    /// clears its cells instead of deleting it.
+    /// Removing a pipe header leaves the surviving data rows in HTML.
     DeleteRows {
         table: u64,
         rows: Range<usize>,

@@ -880,7 +880,7 @@ fn selected_complete_rows_are_one_target_and_insertions_keep_the_selection() {
 }
 
 #[test]
-fn selected_row_groups_with_the_header_clear_it_or_remove_the_table() {
+fn deleting_a_selected_header_and_body_row_leaves_only_the_remaining_data_rows() {
     let f = table_ffi_fixture(TABLE, VIEM_FORMAT_MARKDOWN);
     select_cells(&f, (1, 2), (0, 0));
     let rows = context(&f);
@@ -889,8 +889,23 @@ fn selected_row_groups_with_the_header_clear_it_or_remove_the_table() {
     assert_eq!(perform(&f, rows, VIEM_TABLE_INSERT_ROW_BELOW), ViemStatus::Ok);
     assert_eq!(selected_cells(&f), Some(((1, 2), (0, 0))));
     assert_eq!(perform(&f, context(&f), VIEM_TABLE_DELETE_ROW), ViemStatus::Ok);
-    assert_eq!(source(&f), b"|  |  |  |\n| :-- | :-: | --: |\n|  |  |  |\n| four | five | six |");
+    assert_eq!(selected_cells(&f), None);
+    let first = context(&f);
+    assert_eq!((first.rows, first.row, first.column), (2, 0, 0));
+    assert_eq!(first.flags & (VIEM_TABLE_HTML | VIEM_TABLE_HEADER), VIEM_TABLE_HTML);
+    let remaining = cells(&f);
+    assert_eq!(remaining.len(), 6);
+    assert_eq!(remaining.iter().filter(|c| c.row == 0 && c.text_start == c.text_end).count(), 3);
+    let html = String::from_utf8(source(&f)).unwrap();
+    assert!(!html.contains("<th"));
+    for word in ["four", "five", "six"] {
+        assert!(html.contains(word));
+    }
+}
 
+#[test]
+fn deleting_all_selected_pipe_rows_removes_the_table() {
+    let f = table_ffi_fixture(TABLE, VIEM_FORMAT_MARKDOWN);
     select_cells(&f, (0, 0), (2, 2));
     let all = context(&f);
     assert_eq!(
@@ -982,15 +997,35 @@ fn selected_column_groups_share_one_alignment_and_keep_the_selection() {
 }
 
 #[test]
-fn deleting_the_header_row_by_itself_clears_it() {
+fn deleting_the_pipe_header_removes_header_associations_and_keeps_column_alignment() {
     let f = table_ffi_fixture(TABLE, VIEM_FORMAT_MARKDOWN);
     let header = context(&f);
-    assert_eq!(header.row, 0);
+    assert_ne!(header.flags & VIEM_TABLE_HEADER, 0);
     assert_eq!(perform(&f, header, VIEM_TABLE_DELETE_ROW), ViemStatus::Ok);
-    assert_eq!(
-        source(&f),
-        b"|  |  |  |\n| :-- | :-: | --: |\n| one | two | three |\n| four | five | six |"
-    );
+    let first = context(&f);
+    assert_eq!((first.rows, first.columns, first.row, first.column), (2, 3, 0, 0));
+    let remaining = cells(&f);
+    assert_eq!(remaining.len(), 6);
+    let alignment = [VIEM_TABLE_ALIGN_LEFT, VIEM_TABLE_ALIGN_CENTER, VIEM_TABLE_ALIGN_RIGHT];
+    for cell in &remaining {
+        assert_eq!(cell.flags & (VIEM_TABLE_HTML | VIEM_TABLE_HEADER), VIEM_TABLE_HTML);
+        assert_eq!(cell.alignment, alignment[cell.column as usize]);
+        assert!(headers(&f, cell).is_empty());
+    }
+    assert_eq!(perform(&f, header, VIEM_TABLE_DELETE_ROW), ViemStatus::StaleRevision);
+    assert_eq!(context(&f), first);
+    assert_eq!(perform(&f, first, VIEM_TABLE_INSERT_ROW_ABOVE), ViemStatus::Ok);
+}
+#[test]
+fn deleting_the_only_header_row_removes_a_table_without_body_rows() {
+    for original in ["| H |\n| --- |", "<table><thead><tr><th>H</th></tr></thead></table>"] {
+        let f = table_ffi_fixture(original.as_bytes(), VIEM_FORMAT_MARKDOWN);
+        let header = context(&f);
+        assert_ne!(header.flags & VIEM_TABLE_HEADER, 0);
+        assert_eq!(perform(&f, header, VIEM_TABLE_DELETE_ROW), ViemStatus::Ok);
+        assert_eq!(source(&f), b"");
+        assert_eq!(context(&f).flags & VIEM_TABLE_IN_TABLE, 0);
+    }
 }
 #[test]
 fn headerless_insertion_starts_in_a_data_cell_and_allows_a_row_above() {

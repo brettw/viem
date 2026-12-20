@@ -172,7 +172,7 @@ impl Document {
         // This is the same structural intention as Visual Line deletion. Its
         // reverse rules repair code/emphasis scopes, tables and paragraph edges
         // without allowing a physical endpoint to erase retained appearance.
-        let mut prepared = self.prepare_line_deletion(range.clone())?;
+        let mut prepared = self.prepare_line_deletion(range.clone(), None)?;
         let visible = self.addressed_source_range(range.clone(), None, None)?;
         let hidden = if physical_start {
             source.start..visible.start.min(source.end)

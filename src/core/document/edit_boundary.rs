@@ -12,25 +12,50 @@ impl Document {
         if block.range == (at..at) {
             let body = self.projection().paragraph_source_extent(block)
                 .ok_or(DocumentError::AmbiguousProjection)?;
-            return self.markdown_block_prefix_at(&body);
+            return self.markdown_block_prefix_at(body.start);
         }
         self.projection().source_insertion_point(at, downstream)
             .ok_or(DocumentError::AmbiguousProjection)
     }
 
-    /// Given the source of an empty body or a shortcut filling it, put
-    /// block syntax before any leading hidden inline markup. Ordinary typing
-    /// still follows the existing inline boundary, including after the tags.
-    pub(super) fn markdown_block_prefix_at(&self, body: &Range<usize>) -> Result<usize, DocumentError> {
-        let index = self.physical_line_index_at_source(body.start)?;
-        let (_, line) = self.physical_line_ranges(index)?;
-        if body.end == line.end && line.start < body.start {
-            let first = self.physical_first_nonblank_source(index)?;
-            if first < body.start && self.markdown_inline_suffix(first)?.is_some() {
-                return Ok(first);
-            }
+    /// A new block belongs outside inline scopes, but inside the existing
+    /// quote, list and task prefixes. A hard break or ordinary typing keeps
+    /// its inline affinity. Interior splits balance scopes in markdown_split.
+    pub(super) fn structural_insertion_point(
+        &self, block: &Block, at: usize, downstream: bool,
+    ) -> Result<usize, DocumentError> {
+        let point = self.paragraph_insertion_point(block, at, downstream)?;
+        if at == block.range.start && !block.range.is_empty()
+            && !block.markdown_html && !block.style.is_code_block()
+            && self.projection().table_cell_at(at).is_none()
+        {
+            return self.markdown_block_prefix_at(point);
         }
-        Ok(body.start)
+        Ok(point)
+    }
+
+    /// The caller establishes the first visible contributor (or the empty
+    /// body). Only the gap before it can contain hidden opening syntax.
+    /// Read the prefix, never the possibly very long following prose.
+    pub(super) fn markdown_block_prefix_at(&self, body: usize) -> Result<usize, DocumentError> {
+        let index = self.physical_line_index_at_source(body)?;
+        let line = self.state().source_hard_lines.get(index).ok_or(DocumentError::AmbiguousProjection)?;
+        if body == line.start { return Ok(body); }
+        let bytes = self.source_bytes_in(line.start..body)?;
+        let decoded = self.encoding().decode_region(&bytes, line.start)?;
+        // A lone '*' before the first character is an emphasis opener.
+        // Include a nonblank sentinel so the container grammar cannot
+        // interpret the truncated prefix as a bare list marker.
+        let mut prefix = decoded.text.clone();
+        prefix.push('x');
+        let mut start = super::markdown_quotes::container_prefix(&prefix);
+        if start > 0 {
+            start += super::markdown_blocks::task_prefix_length(&prefix[start..]).unwrap_or(0);
+        }
+        if prefix[start..].starts_with(['<', '*', '_', '~', '[', '`']) {
+            return decoded.source_boundary(start).ok_or(DocumentError::AmbiguousProjection);
+        }
+        Ok(body)
     }
 
     /// A visible body can end before the physical line's retained inline

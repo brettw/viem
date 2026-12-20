@@ -146,22 +146,18 @@ internal sealed partial class EditorPane
         HideTableWidget();
     }
     private static bool PipeHeader(ViemTableContext context) => context.row == 0 && (context.flags & VIEM_TABLE_HTML) == 0;
+    private static bool AllRows(ViemTableContext context) => context.row == 0 && context.row_end == context.rows;
+    private static bool AllColumns(ViemTableContext context) => context.column == 0 && context.column_end == context.columns;
     private static bool EditableTable(ViemTableContext context) =>
         (context.flags & (VIEM_TABLE_IN_TABLE | VIEM_TABLE_READ_ONLY)) == VIEM_TABLE_IN_TABLE;
     private static string TableRowsName(ViemTableContext context) =>
         context.row_end - context.row > 1 ? $"rows {context.row + 1}–{context.row_end}" : PipeHeader(context) ? "header row" : $"row {context.row + 1}";
     private static string TableColumnsName(ViemTableContext context) =>
         context.column_end - context.column > 1 ? $"columns {context.column + 1}–{context.column_end}" : $"column {context.column + 1}";
-    // What deleting the context's rows does, named plainly: deleting every
-    // row removes the table, and a group with the header clears the header.
     internal static string TableDeleteRowsName(ViemTableContext context) =>
-        context.row == 0 && context.row_end >= context.rows ? "Delete table"
-        : PipeHeader(context) ? (context.row_end > 1
-            ? $"Clear header row, delete {(context.row_end - 1 > 1 ? $"rows 2–{context.row_end}" : "row 2")}" : "Clear header row")
-        : $"Delete {TableRowsName(context)}";
-    // Deleting every column removes the table.
+        AllRows(context) ? "Delete table" : $"Delete {TableRowsName(context)}";
     internal static string TableDeleteColumnsName(ViemTableContext context) =>
-        context.column == 0 && context.column_end >= context.columns ? "Delete table" : $"Delete {TableColumnsName(context)}";
+        AllColumns(context) ? "Delete table" : $"Delete {TableColumnsName(context)}";
     private static string TableAlignmentName(ViemTableContext context) =>
         string.Concat(char.ToUpperInvariant(TableColumnsName(context)[0]).ToString(), TableColumnsName(context).AsSpan(1), " alignment");
 
@@ -176,21 +172,13 @@ internal sealed partial class EditorPane
         tableWidget.Child = row; tableWidget.Background = (Brush)Application.Current.Resources["SolidBackgroundFillColorBaseBrush"];
         var actions = new List<(string Name, string Icon, uint Action)>();
         string rows = TableRowsName(context), columns = TableColumnsName(context);
-        bool header = PipeHeader(context);
         if (kind is TableHoverKind.Column or TableHoverKind.ColumnSelection) {
             actions.Add(($"Insert column left of {columns}", "+←", 4));
             actions.Add((TableAlignmentName(context), context.alignment == 2 ? "\uE8E3" : context.alignment == 3 ? "\uE8E2" : "\uE8E4", 7));
             actions.Add((TableDeleteColumnsName(context), "−", 6));
             actions.Add(($"Insert column right of {columns}", "+→", 5));
-        } else if (kind == TableHoverKind.RowSelection) {
-            if (!header) actions.Add(($"Insert row above {rows}", "+↑", 1));
-            actions.Add((TableDeleteRowsName(context), "−", 3));
-            actions.Add(($"Insert row below {rows}", "+↓", 2));
-        } else if (header) {
-            // The header row can only gain a body row below it.
-            actions.Add(("Insert row below header row", "+↓", 2));
         } else {
-            actions.Add(($"Insert row above {rows}", "+↑", 1));
+            if (!PipeHeader(context)) actions.Add(($"Insert row above {rows}", "+↑", 1));
             actions.Add((TableDeleteRowsName(context), "−", 3));
             actions.Add(($"Insert row below {rows}", "+↓", 2));
         }
@@ -269,11 +257,11 @@ internal sealed partial class EditorPane
             if (rowGroup || !columnGroup) {
                 if (!PipeHeader(context)) Add($"Insert row above {rows}", 1);
                 Add($"Insert row below {rows}", 2);
-                // The header row alone has no delete; a selected group clears it.
-                if (rowGroup || !PipeHeader(context)) Add(TableDeleteRowsName(context), 3);
+                Add(TableDeleteRowsName(context), 3);
             }
             if (rowGroup && !columnGroup) return;
-            Add($"Insert column left of {columns}", 4); Add($"Insert column right of {columns}", 5); Add(TableDeleteColumnsName(context), 6);
+            Add($"Insert column left of {columns}", 4); Add($"Insert column right of {columns}", 5);
+            if (!(AllRows(context) && AllColumns(context))) Add(TableDeleteColumnsName(context), 6);
             var alignment = new MenuFlyoutSubItem { Text = TableAlignmentName(context) };
             var choices = TableAlignmentMenu(context); while (choices.Items.Count > 0) { var item = choices.Items[0]; choices.Items.RemoveAt(0); alignment.Items.Add(item); }
             menu.Items.Add(alignment);

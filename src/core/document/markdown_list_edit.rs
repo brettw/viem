@@ -175,7 +175,7 @@ impl Document {
         let block = edit_boundary::paragraph_at(self, at)?
             .ok_or(DocumentError::AmbiguousProjection)?;
         let (owner, decoded, continuation) = self.markdown_list_continuation_context(at)?;
-        let source_at = self.paragraph_insertion_point(
+        let source_at = self.structural_insertion_point(
             &block, at, at == block.range.start || affinity == BoundaryAffinity::Downstream && at < block.range.end,
         )?;
         let mut separator = format!("\n{}\n{continuation}", continuation.trim_end_matches([' ', '\t']));
@@ -220,6 +220,7 @@ impl Document {
         self.preserve_markdown_edit_boundaries(
             std::slice::from_ref(&edit), std::iter::once(&edit.range), &mut patches,
         )?;
+        let replaced = edit.range.clone();
         let prepared = self.prepare_text_edits_with_patches(vec![edit], Some(patches))?;
         let PreparedPublication::State(candidate) = &prepared.publication else {
             return Err(DocumentError::VerificationFailed.into());
@@ -250,6 +251,7 @@ impl Document {
         {
             return Err(DocumentError::VerificationFailed.into());
         }
+        markdown_split::verify_survivors(self, &prepared, &replaced)?;
         Ok(prepared)
     }
 
@@ -862,6 +864,7 @@ impl Document {
         {
             return Err(DocumentError::VerificationFailed.into());
         }
+        markdown_split::verify_survivors(self, &prepared, &(at..at))?;
         Ok(prepared)
     }
 
@@ -930,10 +933,7 @@ impl Document {
             "{}{prefix}",
             self.file_format().spelling()
         ))?;
-        let source_at = self
-            .projection()
-            .source_insertion_point(at, at == block.range.start)
-            .ok_or(DocumentError::AmbiguousProjection)?;
+        let source_at = self.structural_insertion_point(&block, at, at == block.range.start)?;
         let edit = TextEdit::new(at..at, "\n");
         let mut range = source_at..source_at;
         let mut replacement = replacement;
@@ -987,7 +987,12 @@ impl Document {
                 replacement = support;
             }
         }
-        let mut patches = vec![SourcePatch::primary(range, replacement)];
+        let split = if range.is_empty() && !block.range.is_empty() && !inner_quote {
+            markdown_split::patches_with_separator(
+                self, &edit.range, "\n", &format!("\n{prefix}"), Some(source_at),
+            )?
+        } else { None };
+        let mut patches = split.unwrap_or_else(|| vec![SourcePatch::primary(range, replacement)]);
         if let Some(patch) = new_first_task { patches.push(patch); }
         if materializes_empty_body {
             let (_, _, continuation) = self.markdown_list_continuation_context(at)?;
@@ -1023,7 +1028,9 @@ impl Document {
             // determined by the same source parser used on reopen.
             return self.prepare_reprojected_source_patches(patches);
         }
-        self.prepare_text_edits_with_patches(vec![edit], Some(patches))
+        let prepared = self.prepare_text_edits_with_patches(vec![edit], Some(patches))?;
+        markdown_split::verify_survivors(self, &prepared, &(at..at))?;
+        Ok(prepared)
     }
 }
 

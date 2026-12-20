@@ -501,7 +501,7 @@ fn verify_character_styles(
         boundaries.insert(span.range.start);
         boundaries.insert(span.range.end);
     }
-    verify_character_style_boundaries(before, after, boundaries.into_iter()
+    verify_character_style_boundaries(before, after, 0, boundaries.into_iter()
         .filter(|at| *at < before.text().len()))
 }
 
@@ -511,18 +511,32 @@ pub(super) fn verify_character_styles_in(
     after: &FormattedDocument,
     region: &Range<usize>,
 ) -> Result<(), DocumentError> {
+    verify_shifted_character_styles(before, after, region, region.start)
+}
+
+pub(super) fn verify_shifted_character_styles(
+    before: &FormattedDocument,
+    after: &FormattedDocument,
+    region: &Range<usize>,
+    destination: usize,
+) -> Result<(), DocumentError> {
+    let shift = destination as isize - region.start as isize;
+    let to = destination..destination + region.len();
     let mut boundaries = BTreeSet::from([region.start]);
-    for span in before.style_spans_for_region(region).iter().chain(&after.style_spans_for_region(region)) {
-        boundaries.insert(span.range.start.max(region.start));
-        boundaries.insert(span.range.end);
+    for (projection, band) in [(before, region), (after, &to)] {
+        for span in projection.style_spans_for_region(band) {
+            boundaries.insert(region.start + span.range.start.saturating_sub(band.start));
+            boundaries.insert(region.start + (span.range.end.min(band.end) - band.start));
+        }
     }
-    verify_character_style_boundaries(before, after, boundaries.into_iter()
+    verify_character_style_boundaries(before, after, shift, boundaries.into_iter()
         .filter(|at| *at < region.end))
 }
 
 fn verify_character_style_boundaries(
     before: &FormattedDocument,
     after: &FormattedDocument,
+    shift: isize,
     boundaries: impl Iterator<Item = usize>,
 ) -> Result<(), DocumentError> {
     let state = |projection: &FormattedDocument, at: usize| {
@@ -551,7 +565,8 @@ fn verify_character_style_boundaries(
         (direct, named, semantic)
     };
     for at in boundaries {
-        if state(before, at) != state(after, at) {
+        let mapped = at.checked_add_signed(shift).ok_or(DocumentError::VerificationFailed)?;
+        if state(before, at) != state(after, mapped) {
             return Err(DocumentError::VerificationFailed);
         }
     }

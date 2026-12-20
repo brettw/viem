@@ -221,10 +221,18 @@ fn audit_narrow_nested_table_insert_and_row_delete_recover_on_resize() {
         document: core.document().id(), revision: core.document().revision(),
         intent: TableEditIntent::DeleteRows { table, rows: 0..1 },
     }).unwrap();
+    assert_eq!(core.document().text(), "1\n2");
+    let grid = &core.document().projection().tables()[0];
+    assert!(grid.html.is_some());
+    assert_eq!(core.command_state(view).unwrap().cursor(), grid.rows[0].cells[0].range.start);
     core.handle(view, viem_core::CoreEvent::SetViewportOrigin {left: 0., top: Some(f32::MAX)}).unwrap();
     for (width,height) in [(40.,30.),(300.,200.)] {
         core.handle(view, viem_core::CoreEvent::Resize {width,height}).unwrap();
-        assert!(!core.layout(view).unwrap().snapshot().unwrap().rows.is_empty());
+        let snapshot = core.layout(view).unwrap().snapshot().unwrap();
+        let cells = snapshot.table_cells();
+        assert!(!cells.is_empty());
+        assert!(cells.iter().all(|cell| cell.row == 0));
+        audit_caret(&core, view);
     }
 }
 fn document(source: &str, format: Format) -> Document {

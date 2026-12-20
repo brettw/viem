@@ -2012,11 +2012,7 @@ impl Document {
     /// Delete complete logical/visual lines with explicit structural ownership.
     /// Partial paragraphs remain ordinary body-text edits in each adapter.
     pub fn delete_lines(&mut self, range: Range<usize>) -> Result<(), DocumentError> {
-        self.execute_compat_request(ModelRequest::DeleteLines {
-            document: self.id,
-            revision: self.revision(),
-            range,
-        })
+        self.delete_visual_text(range, None)
     }
 
     /// Delete an explicitly selected complete document, including content

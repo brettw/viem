@@ -190,7 +190,9 @@ impl Document {
         let blocks = &units[usize::from(merge_head)..units.len() - usize::from(merge_tail)];
 
         let leading = before;
-        let following = after || merge_tail;
+        let retained_empty = destination.range.is_empty()
+            && scratch.markdown_inline_suffix(scratch.structural_insertion_point(&destination, at, true)?)?.is_some();
+        let following = after || merge_tail || retained_empty;
         let split = if blocks.is_empty() { merge_tail || paste.terminated && after } else { leading && following };
         // Split before the head joins the first part, so pasted text never
         // joins the following text, even transiently: a bare URL would
@@ -254,6 +256,9 @@ impl Document {
         } else {
             prepared
         };
+        if !blocks.is_empty() {
+            super::markdown_split::verify_survivors(self, &prepared, &range)?;
+        }
         Ok(Some((prepared, caret)))
     }
 
@@ -548,9 +553,10 @@ impl Document {
     fn paragraph_source_lines(&self, block: &Block) -> Result<Option<Range<usize>>, DocumentError> {
         let lines = &self.state().source_hard_lines;
         let projection = self.projection();
-        let source = projection.source_range(block.range.clone())
-            .filter(|source| !source.is_empty())
-            .or_else(|| projection.source_insertion_point(block.range.start, true).map(|at| at..at));
+        let source = if block.range.is_empty() {
+            let at = self.structural_insertion_point(block, block.range.start, true)?;
+            Some(at..at)
+        } else { projection.source_range(block.range.clone()) };
         let Some(source) = source else { return Ok(None) };
         let (Some(first), Some(mut last)) = (
             lines.line_at_offset(source.start),

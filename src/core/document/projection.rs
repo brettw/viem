@@ -3310,6 +3310,18 @@ impl FormattedDocument {
         })
     }
 
+    /// Recover an inline token's visible boundary only when the entire
+    /// spelling lies in the gap between contributors at one text point.
+    pub(super) fn hidden_inline_position(&self, token: &Range<usize>) -> Option<usize> {
+        if token.is_empty() || self.provenance.containing_source(token.start, &self.text).is_some() {
+            return None;
+        }
+        let (before, after) = self.provenance.uncovered_neighbors(token.start);
+        let (left, upstream) = before.unwrap_or((self.source_content_start, 0));
+        let (right, downstream) = after.unwrap_or((self.source_content_end, self.text.byte_len()));
+        (left <= token.start && token.end <= right && upstream == downstream).then_some(upstream)
+    }
+
     /// The uncovered source range containing an offset that no contributor
     /// contains, with the formatted edges of its neighbors.
     fn hidden_gap(

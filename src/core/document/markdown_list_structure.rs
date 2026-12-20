@@ -39,8 +39,12 @@ pub(super) fn joining_patches(
             return Ok(None);
         }
     }
-    let at = projection
-        .source_insertion_point(last.range.start, true)
+    // A continuation table begins at its opening tag. Its first visible
+    // cell may be several physical lines later, especially after promotion.
+    let at = projection.table_at(last.range.start)
+        .filter(|grid| grid.html.is_some() && grid.range.start == last.range.start)
+        .map(|grid| grid.source_range.start)
+        .or_else(|| projection.source_insertion_point(last.range.start, true))
         .ok_or(DocumentError::AmbiguousProjection)?;
     let line = document
         .state()

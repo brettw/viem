@@ -129,6 +129,7 @@ pub(super) fn prepare<R: ExRegisterReader + ?Sized>(
                             document: document.id(),
                             revision: document.revision(),
                             range: range.text.clone(),
+                            last_visual_row: None,
                         });
                     }
                     plan.outcome.navigation = Some(ExNavigation::TextOffset(
@@ -139,6 +140,7 @@ pub(super) fn prepare<R: ExRegisterReader + ?Sized>(
                         document: document.id(),
                         revision: document.revision(),
                         range: range.text.clone(),
+                        last_visual_row: None,
                     });
                     plan.outcome.navigation = Some(ExNavigation::TextOffset(range.text.start));
                 }

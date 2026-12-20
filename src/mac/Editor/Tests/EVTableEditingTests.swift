@@ -187,12 +187,36 @@ final class EVTableEditingTests: XCTestCase {
         let menu = NSMenu()
         interaction.appendMenu(to: menu, event: key)
         XCTAssertFalse(menu.items.contains { $0.title.hasPrefix("Insert row above") })
-        XCTAssertFalse(menu.items.contains { $0.title.hasPrefix("Delete") && $0.title.hasSuffix("row") },
-            "The header row by itself has no delete")
+        XCTAssertNotNil(menu.item(withTitle: "Delete header row"))
         XCTAssertTrue(menu.items.contains { $0.title == "Insert row below header row" })
         XCTAssertTrue(menu.items.contains { $0.title == "Insert column left of column 1" })
         let align = try XCTUnwrap(menu.items.first { $0.title == "Column 1 alignment" }?.submenu)
         XCTAssertEqual(align.items.map(\.title), ["Default", "Left", "Center", "Right"])
+    }
+
+    func testContextMenuDeletesOnlyTheTargetedHTMLHeaderRow() throws {
+        let row = "<tr><th>First</th></tr>"
+        let source = "<table><thead>\(row)<tr><th>Second</th></tr></thead><tbody><tr><td>Data</td></tr></tbody></table>"
+        let (backend, surface, session) = try surface(source)
+        let key = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 0))
+        let menu = try XCTUnwrap(surface.editorView.menu(for: key))
+        menu.performActionForItem(at: try XCTUnwrap(menu.items.firstIndex { $0.title == "Delete row 1" }))
+        XCTAssertEqual(try backend.serializedSource(typeName: EVDocument.markdownType),
+            Data(source.replacingOccurrences(of: row, with: "").utf8))
+        _ = try session.undo()
+        XCTAssertEqual(try backend.serializedSource(typeName: EVDocument.markdownType), Data(source.utf8))
+    }
+
+    func testSoleHeaderCellHasOneDeleteTableCommand() throws {
+        let (backend, surface, _) = try surface("| Header |\n| --- |")
+        let key = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 0))
+        let menu = try XCTUnwrap(surface.editorView.menu(for: key))
+        let deletes = menu.items.indices.filter { menu.items[$0].title == "Delete table" }
+        XCTAssertEqual(deletes.count, 1)
+        menu.performActionForItem(at: try XCTUnwrap(deletes.first))
+        XCTAssertEqual(try backend.serializedSource(typeName: EVDocument.markdownType), Data())
     }
 
     func testRowHoverWorksOnBothSidesWithoutChangingSelectionAndKeepsItsTargetIntoWidget() throws {
@@ -215,7 +239,7 @@ final class EVTableEditingTests: XCTestCase {
                 XCTAssertFalse(widget.isHidden)
                 let labels = widget.arrangedSubviews.compactMap { $0.accessibilityLabel() }
                 XCTAssertEqual(labels, cell.row == 0
-                    ? ["Insert row below header row"]
+                    ? ["Delete header row", "Insert row below header row"]
                     : ["Insert row above row \(cell.row + 1)", "Delete row \(cell.row + 1)", "Insert row below row \(cell.row + 1)"])
                 if right { XCTAssertGreaterThanOrEqual(widget.frame.minX, table.maxX, "Prefer the side that activated the widget when there is room") }
                 // Cross the gap and enter a button without rebuilding or retargeting it.
@@ -384,8 +408,9 @@ final class EVTableEditingTests: XCTestCase {
             Data("| A | B |\n| --- | --- |\n|  |  |\n| three | 3 |".utf8))
     }
 
-    func testSelectedRowsIncludingTheHeaderClearItWithoutInsertingAbove() throws {
-        let (backend, surface, session) = try surface("| A | B |\n| --- | --- |\n| one | 1 |\n| two | 2 |")
+    func testDeletingSelectedRowsIncludingTheHeaderPreservesRemainingDataInHTML() throws {
+        let source = "| A | B |\n| --- | --- |\n| one | 1 |\n| two | 2 |"
+        let (backend, surface, session) = try surface(source)
         let editor = surface.editorView
         let snapshot = try XCTUnwrap(surface.layoutSnapshot)
         let interaction = EVTableInteraction(editor: editor)
@@ -395,10 +420,16 @@ final class EVTableEditingTests: XCTestCase {
             _ = try session.selectPointerRow(y: CGFloat(cell.rect.y + cell.rect.height / 2), in: snapshot.info, extending: y)
         }
         surface.refreshPresentation(); interaction.invalidate()
-        XCTAssertEqual(buttons(widget), ["Clear header row, delete row 2", "Insert row below rows 1–2"])
-        try press("Clear header row, delete row 2", in: widget)
-        XCTAssertEqual(try backend.serializedSource(typeName: EVDocument.markdownType),
-            Data("|  |  |\n| --- | --- |\n| two | 2 |".utf8))
+        XCTAssertEqual(buttons(widget), ["Delete rows 1–2", "Insert row below rows 1–2"])
+        try press("Delete rows 1–2", in: widget)
+        XCTAssertEqual(try session.tableSelection().active, 0)
+        let context = try session.tableContext()
+        XCTAssertEqual(context.rows, 1)
+        XCTAssertNotEqual(context.flags & UInt32(VIEM_TABLE_HTML), 0)
+        XCTAssertEqual(context.flags & UInt32(VIEM_TABLE_HEADER), 0)
+        XCTAssertEqual(try backend.formattedText(), "two\n2")
+        _ = try session.undo()
+        XCTAssertEqual(try backend.serializedSource(typeName: EVDocument.markdownType), Data(source.utf8))
     }
 
     func testColumnStripSelectsColumnsAndShowsGroupControlsAtTheLastColumn() throws {
@@ -490,6 +521,30 @@ final class EVTableEditingTests: XCTestCase {
                 XCTAssertTrue(widget.isHidden)
             }
         }
+    }
+
+    func testAccessibleDeleteHeaderRowKeepsBodyAsData() throws {
+        let source = "| Head |\n| --- |\n| Body |"
+        let (backend, surface, session) = try surface(source)
+        let window = EVTestFocusWindow(contentRect: NSRect(x: 100, y: 200, width: 700, height: 400),
+                                       styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = surface
+        defer { window.close() }
+        surface.refreshPresentation()
+        let interaction = EVTableInteraction(editor: surface.editorView)
+        let table = try XCTUnwrap(interaction.accessibilityTables().first)
+        let rows = try XCTUnwrap(table.accessibilityRows() as? [NSAccessibilityElement])
+        let first = try XCTUnwrap(rows.first?.accessibilityChildren() as? [NSAccessibilityElement])
+        let actions = try XCTUnwrap(first.first?.accessibilityCustomActions())
+        let handler = try XCTUnwrap(actions.first { $0.name == "Delete header row" }?.handler)
+        XCTAssertTrue(handler())
+        XCTAssertEqual(try backend.formattedText(), "Body")
+        let context = try session.tableContext()
+        XCTAssertNotEqual(context.flags & UInt32(VIEM_TABLE_HTML), 0)
+        XCTAssertEqual(context.flags & UInt32(VIEM_TABLE_HEADER), 0)
+        _ = try session.undo()
+        XCTAssertEqual(try backend.serializedSource(typeName: EVDocument.markdownType), Data(source.utf8))
     }
 
     func testAccessibleHeadersUseExplicitIDsAndReuseSpanningOrigins() throws {

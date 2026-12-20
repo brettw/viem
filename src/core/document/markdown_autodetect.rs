@@ -553,7 +553,8 @@ impl Document {
             // A space that would activate an ordered marker can be protected
             // by the ordinary edit translator until recognition runs.
             let marker_space = ch == ' ' && raw == "&#32;" && index + 1 == visible.len()
-                && self.markdown_inline_suffix(source.end)?.is_some();
+                && super::super::edit_boundary::paragraph_at(self, range.start)?.is_some_and(|block|
+                    block.range.start == range.start && block.list_level().is_none());
             let ordinary_reference = (protected_content || ch.is_ascii_punctuation() || marker_space)
                 && raw.starts_with('&')
                 && raw.ends_with(';')
@@ -693,7 +694,10 @@ impl Document {
             }
             if heading || bullet || quote || ordered || rule || task {
                 if let Some(patch) = self.markdown_literal_syntax(start..caret)? {
-                    let at = self.markdown_block_prefix_at(&patch.range)?;
+                    let at = if super::super::edit_boundary::paragraph_at(self, start)?
+                        .is_some_and(|block| block.range.start == start) {
+                        self.markdown_block_prefix_at(patch.range.start)?
+                    } else { patch.range.start };
                     let mut patches = vec![patch];
                     // A Markdown rule must occupy its line. A passive inline
                     // rule can share that line with retained markup.
@@ -1011,29 +1015,41 @@ impl Document {
         let language = self.projection().default_code_language(block.range.start).unwrap_or_default();
         let mut syntax = format!("{first_prefix}{fence}{language}{nl}{body}{nl}{continued}{fence}");
         let at = if marker == block.range {
-            self.markdown_block_prefix_at(&body_source)?
+            self.markdown_block_prefix_at(body_source.start)?
         } else {
             body_source.start
         };
         let marker_after_tags = at < body_source.start;
-        let body_end = if marker_after_tags { at } else { body_source.end };
-        let suffix = match markdown_code_style::fence_suffix(&normalized, body_end) {
-            Ok(suffix) => suffix,
+        let visible = if marker_after_tags { at..at } else { body_source.clone() };
+        let edges = match markdown_code_style::fence_edges(&normalized, visible) {
+            Ok(edges) => edges,
             Err(DocumentError::UnsupportedFormatting) => return Ok(None),
             Err(error) => return Err(error),
         };
-        let mut edits = vec![TextEdit::new(marker, "")];
+        let suffix = edges.suffix_start;
+        let mut edits = Vec::new();
+        if edges.prefix_end.is_some() {
+            syntax.replace_range(..first_prefix.len(), &format!("{nl}{continued}"));
+            if marker.start == block.range.start {
+                edits.push(TextEdit::new(marker, "\n"));
+            } else {
+                edits.push(TextEdit::new(block.range.start..block.range.start, "\n"));
+                edits.push(TextEdit::new(marker, ""));
+            }
+        } else {
+            edits.push(TextEdit::new(marker, ""));
+        }
         if suffix.is_some() {
             syntax.push_str(nl);
             syntax.push_str(&continued);
             if caret == block.range.end {
-                edits[0].replacement.push('\n');
+                edits.last_mut().unwrap().replacement.push('\n');
             } else {
                 edits.push(TextEdit::new(block.range.end..block.range.end, "\n"));
             }
         }
         let mut patches = vec![SourcePatch::primary(
-            physical.start..suffix.unwrap_or(end),
+            edges.prefix_end.unwrap_or(physical.start)..suffix.unwrap_or(end),
             self.encoding().encode_fragment(&syntax)?,
         )];
         if marker_after_tags && suffix.is_some() {
@@ -1042,7 +1058,7 @@ impl Document {
         Ok(Some(Recognition {
             patches,
             edits,
-            caret: block.range.start,
+            caret: block.range.start + usize::from(edges.prefix_end.is_some()),
             exit_source: None,
         }))
     }

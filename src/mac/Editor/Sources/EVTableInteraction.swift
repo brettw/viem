@@ -21,6 +21,8 @@ private final class EVTableMenuAction: NSObject {
 
 private extension ViemTableContext {
     var pipeHeader: Bool { row == 0 && flags & UInt32(VIEM_TABLE_HTML) == 0 }
+    var allRows: Bool { row == 0 && row_end == rows }
+    var allColumns: Bool { column == 0 && column_end == columns }
     var targetsGroup: Bool { flags & UInt32(VIEM_TABLE_ROW_SELECTION | VIEM_TABLE_COLUMN_SELECTION) != 0 }
     var editableTable: Bool {
         flags & UInt32(VIEM_TABLE_IN_TABLE | VIEM_TABLE_READ_ONLY) == UInt32(VIEM_TABLE_IN_TABLE)
@@ -231,19 +233,11 @@ final class EVTableInteraction: NSObject, NSMenuDelegate {
     private static func columnsName(_ context: ViemTableContext) -> String {
         context.column_end - context.column > 1 ? "columns \(context.column + 1)–\(context.column_end)" : "column \(context.column + 1)"
     }
-    /// What deleting the context's rows does, named plainly: deleting every
-    /// row removes the table, and a group with the header clears the header.
     static func deleteRowsName(_ context: ViemTableContext) -> String {
-        if context.row == 0 && context.row_end >= context.rows { return "Delete table" }
-        if context.pipeHeader {
-            let body = context.row_end - 1 > 1 ? "rows 2–\(context.row_end)" : "row 2"
-            return context.row_end > 1 ? "Clear header row, delete \(body)" : "Clear header row"
-        }
-        return "Delete \(rowsName(context))"
+        context.allRows ? "Delete table" : "Delete \(rowsName(context))"
     }
-    /// Deleting every column removes the table.
     static func deleteColumnsName(_ context: ViemTableContext) -> String {
-        context.column == 0 && context.column_end >= context.columns ? "Delete table" : "Delete \(columnsName(context))"
+        context.allColumns ? "Delete table" : "Delete \(columnsName(context))"
     }
     private static func alignmentName(_ context: ViemTableContext) -> String {
         let columns = columnsName(context)
@@ -255,7 +249,6 @@ final class EVTableInteraction: NSObject, NSMenuDelegate {
         let column = kind == .column || kind == .columnSelection
         target = context; targetKind = kind; targetIdentity = identity; targetViewport = editor.viewportOrigin
         for view in widget.arrangedSubviews { widget.removeArrangedSubview(view); view.removeFromSuperview() }
-        let header = context.pipeHeader
         let rows = Self.rowsName(context), columns = Self.columnsName(context)
         var actions: [(String, String, UInt32)] = []
         switch kind {
@@ -263,13 +256,9 @@ final class EVTableInteraction: NSObject, NSMenuDelegate {
             actions.append(("Insert column left of \(columns)", "+←", 4))
             actions.append((Self.alignmentName(context), "", 7))
             actions += [(Self.deleteColumnsName(context), "−", 6), ("Insert column right of \(columns)", "+→", 5)]
-        case .rowSelection:
-            if !header { actions.append(("Insert row above \(rows)", "+↑", 1)) }
+        case .rowSelection, .rowLeft, .rowRight:
+            if !context.pipeHeader { actions.append(("Insert row above \(rows)", "+↑", 1)) }
             actions += [(Self.deleteRowsName(context), "−", 3), ("Insert row below \(rows)", "+↓", 2)]
-        case .rowLeft, .rowRight:
-            // The header row can only gain a body row below it.
-            actions = header ? [("Insert row below header row", "+↓", 2)]
-                : [("Insert row above \(rows)", "+↑", 1), (Self.deleteRowsName(context), "−", 3), ("Insert row below \(rows)", "+↓", 2)]
         }
         for (label, glyph, action) in actions {
             let button = NSButton(title: glyph, target: self, action: action == 7 ? #selector(alignmentPopup(_:)) : #selector(widgetAction(_:)))
@@ -423,13 +412,14 @@ final class EVTableInteraction: NSObject, NSMenuDelegate {
         if rowGroup || !columnGroup {
             if !context.pipeHeader { menu.addItem(menuItem("Insert row above \(rows)", context: context, action: 1)) }
             menu.addItem(menuItem("Insert row below \(rows)", context: context, action: 2))
-            // The header row alone has no delete; a selected group clears it.
-            if rowGroup || !context.pipeHeader { menu.addItem(menuItem(Self.deleteRowsName(context), context: context, action: 3)) }
+            menu.addItem(menuItem(Self.deleteRowsName(context), context: context, action: 3))
         }
         if columnGroup || !rowGroup {
             menu.addItem(menuItem("Insert column left of \(columns)", context: context, action: 4))
             menu.addItem(menuItem("Insert column right of \(columns)", context: context, action: 5))
-            menu.addItem(menuItem(Self.deleteColumnsName(context), context: context, action: 6))
+            if !(context.allRows && context.allColumns) {
+                menu.addItem(menuItem(Self.deleteColumnsName(context), context: context, action: 6))
+            }
             let alignment = NSMenuItem(title: Self.alignmentName(context), action: nil, keyEquivalent: "")
             alignment.submenu = alignmentMenu(context); menu.addItem(alignment)
         }
@@ -494,12 +484,11 @@ final class EVTableInteraction: NSObject, NSMenuDelegate {
         let target = selection.selects(cell) ? selection : pointed
         let deleteColumn = pointed.columns == 1 ? "Delete table" : "Delete column"
         var actions: [(String, UInt32, UInt32)] = [("Insert row below", 2, 0), ("Insert column left", 4, 0), ("Insert column right", 5, 0), (deleteColumn, 6, 0), ("Align column left", 7, 1), ("Align column center", 7, 2), ("Align column right", 7, 3), ("Use default column alignment", 7, 0)]
-        if !pointed.pipeHeader {
-            actions.insert(("Insert row above", 1, 0), at: 0)
-            if pointed.rows > 1 || pointed.columns > 1 {
-                actions.insert((pointed.rows == 1 ? "Delete table" : "Delete row", 3, 0), at: 1)
-            }
+        if !(pointed.allRows && pointed.allColumns) {
+            let deleteRow = pointed.allRows || pointed.pipeHeader ? Self.deleteRowsName(pointed) : "Delete row"
+            actions.insert((deleteRow, 3, 0), at: 0)
         }
+        if !pointed.pipeHeader { actions.insert(("Insert row above", 1, 0), at: 0) }
         func customAction(_ title: String, _ action: EVTableMenuAction) -> NSAccessibilityCustomAction {
             NSAccessibilityCustomAction(name: title) { [weak self] in
                 MainActor.assumeIsolated {

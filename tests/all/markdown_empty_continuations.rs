@@ -93,6 +93,7 @@ fn deleting_first_paragraph_promotes_surviving_continuation_into_the_same_list_i
                 document: document.id(),
                 revision: document.revision(),
                 range: 0..2,
+                last_visual_row: None,
             })
             .unwrap();
         assert_eq!(document.text(), "b\nc");

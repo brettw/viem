@@ -31,7 +31,7 @@ Until a stage can represent a construct, preserve the affected source
 visibly and losslessly. Never show a partial table that drops content.
 Read-only Preview content remains searchable, selectable and copyable.
 
-**Outside this plan** are changing the header of an existing table,
+**Outside this plan** are toggling the header role of existing rows,
 a general format converter, width handles, a CSS engine and per-table
 scrollbars. HTML grids get the same row and column controls as pipe
 tables (see [row and column controls](#row-and-column-controls)), and
@@ -43,7 +43,7 @@ can be left the same way.
 | --- | --- |
 | Insert with **Header** checked | A GFM pipe table with one header, a delimiter and the requested body rows. |
 | Insert with **Header** unchecked | An HTML `table` with a `tbody` of `tr` and `td` elements. No `thead`, `th` or placeholder row. |
-| Edit a pipe table | Keep pipes while the result fits GFM. Merge always needs HTML. A split needs HTML if it introduces spans or a second header row. |
+| Edit a pipe table | Keep pipes while the result fits GFM. Merge always needs HTML. A split needs HTML if it introduces spans or a second header row. Removing the header converts any remaining rows to a headerless HTML table. |
 | Edit an HTML table | Keep HTML, even after splitting the last span. Undo restores the exact prior source. |
 
 [GFM §4.10](https://github.github.com/gfm/#example-198) requires a
@@ -517,8 +517,9 @@ line within one cell and a physical source line are distinct.
   adding a newline or deleting a neighbor. Follow the
   [deletion caret policy](docs/markdown-feature-contracts.md#line-deletion-caret-policy)
   as the remaining text reflows. Reject unsupported cross-cell line
-  operations. Gutter selection covers a complete grid row. Deleting just
-  the header row clears it when body rows remain. Deleting a selection
+  operations. Gutter selection covers a complete grid row. Delete row
+  removes a header row just like a body row, alone or as part of a group.
+  Clearing cell contents keeps the row and its role. Deleting a selection
   of every cell removes the table and its hidden delimiter. Clearing the
   text of the sole cell in a one-cell table keeps the cell. Preserve
   whole-table selection when a drag reaches into a table from outside.
@@ -634,6 +635,9 @@ column before or after, delete rows and columns, and set column alignment.
   shrinks spans that cross it. A spanning cell that originates in a deleted
   row or column moves its origin to the next surviving slot, keeping its
   content. Deleting the last row or column removes the table, as for pipes.
+  When deleting rows, remove references to their deleted header cells
+  from explicit `headers` lists. Keep an emptied list explicit to avoid
+  inferring new associations. Preserve authored row group tags.
 - Column alignment writes `align` on each single-column origin in the
   column. Default removes its explicit alignment and restores inheritance.
   Preserve row and group values and multi-column cells. Splitting and
@@ -650,7 +654,9 @@ column before or after, delete rows and columns, and set column alignment.
   For example, horizontally splitting a body cell in a one-column pipe
   table only requires another body row. For promotion, rewrite just the
   affected table and any necessary block separators in the same transaction
-  as the command. Use a `thead` with `th` cells and a `tbody` for data.
+  as the command. Use a `thead` with `th` cells only when headers remain.
+  Put surviving data in a `tbody` with `td` cells. Never turn a data row
+  into a replacement header.
   Preserve column alignment on the corresponding cells. Use the existing
   insertion rules for quote and list prefixes, surrounding prose and EOF.
 - Write **every nonempty promoted cell** as a Markdown region, including

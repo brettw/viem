@@ -229,6 +229,31 @@ impl Document {
         at: usize,
     ) -> Result<(PreparedModelTransaction, usize), ModelTransactionError> {
         self.validate_typing_named_style(&"Comment".into())?;
+        // A comment is its own literal scope. When inline delimiters meet
+        // the caret, close and reopen them around the comment just as for a
+        // paragraph boundary. This also keeps the caret outside HTML code.
+        if let Some(block) = crate::document::edit_boundary::paragraph_at(self, at)?
+            .filter(|b| !b.markdown_html && !b.style.is_code_block() && !b.is_front_matter()
+                && self.projection().table_cell_at(at).is_none())
+        {
+            let point = self.paragraph_insertion_point(&block, at, at != block.range.end)?;
+            if let Some(patches) = super::markdown_split::patches_with_separator(
+                self, &(at..at), "\n", "<span><!--  --></span>", Some(point),
+            )? {
+                let prepared = self.prepare_text_edits_with_patch_policy(
+                    vec![TextEdit::new(at..at, "<!--  -->")], Some(patches), true,
+                )?;
+                if let PreparedPublication::State(candidate) = &prepared.publication {
+                    let target = at..at + "<!--  -->".len();
+                    if candidate.projection.style_spans_for_region(&target).iter()
+                        .any(|span| is_comment(span) && span.range == target) {
+                        super::markdown_split::verify_survivors(self, &prepared, &(at..at))?;
+                        return Ok((prepared, at + 5));
+                    }
+                }
+                return Err(DocumentError::UnsupportedFormatting.into());
+            }
+        }
         let mut scratch = self.scratch_document();
         let mut sources = PatchComposition::new(self.source_byte_len());
         let mut formatted = PatchComposition::new(self.projection().text_tree().byte_len());

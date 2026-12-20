@@ -316,8 +316,10 @@ Track them in [MARKDOWN_GAPS.md](MARKDOWN_GAPS.md) and keep
 [the feature demo](docs/markdown_demo.md) current. Follow the
 [table specification](tables.md) for Preview editing and layout. New tables with a
 header use GFM pipes. Headerless tables and cell spans require HTML.
-Remember the insertion checkbox only for this run of the app. Merge and
-split may promote the affected pipe table to HTML when necessary. Keep
+Remember the insertion checkbox only for this run of the app. Delete
+header rows like any other row. When a pipe table loses its header,
+keep the remaining rows as HTML data rows. Merge and split may also
+promote the affected pipe table to HTML when necessary. Keep
 existing HTML tables in HTML. Use Markdown regions for promoted content
 and first input in truly empty HTML cells. Format existing raw HTML prose
 with passive HTML elements. See [cell formatting](tables.md#formatting-and-first-input-in-html-cells).

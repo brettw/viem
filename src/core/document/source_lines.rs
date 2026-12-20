@@ -583,8 +583,13 @@ impl Document {
     }
     /// Explicit row deletion removes complete items structurally. Adapters
     /// retain the surrounding list when only part of a wrapped item is covered.
-    pub fn delete_visual_text(&mut self, range: Range<usize>) -> Result<(), DocumentError> {
-        self.delete_lines(range)
+    pub fn delete_visual_text(&mut self, range: Range<usize>, last_visual_row: Option<usize>) -> Result<(), DocumentError> {
+        self.execute_compat_request(ModelRequest::DeleteLines {
+            document: self.id(),
+            revision: self.revision(),
+            range,
+            last_visual_row,
+        })
     }
 }
 

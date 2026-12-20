@@ -474,6 +474,7 @@ fn mixed_table_edge_uses_structural_deletion_and_reopens_exactly() {
             document: expected.id(),
             revision: expected.revision(),
             range: row,
+            last_visual_row: None,
         })
         .unwrap();
     run(&mut core, view, ":1,.d");
