@@ -1,6 +1,33 @@
 //! Fenced paragraph assignment shared by Markdown's two presentations.
 use super::*;
 
+/// Code must never absorb an empty inline element. Keep a trailing run of
+/// tags after the closing fence. An element inside the body cannot move to
+/// that boundary, so decline conversion instead of erasing it. Parse inline
+/// tokens so escaped tags and literal examples in code spans stay literal.
+pub(super) fn fence_suffix(
+    input: &crate::document::line_endings::NormalizedText,
+    body_end: usize,
+) -> Result<Option<usize>, DocumentError> {
+    use crate::document::markdown_syntax::{inlines, InlineKind};
+    let raw = &input.text;
+    if !raw.contains('<') { return Ok(None); }
+    let inline = inlines(raw, 0..raw.len(), "");
+    let mut suffix = None;
+    for tag in inline.values().filter(|item| matches!(item.kind, InlineKind::Html)) {
+        if raw[tag.range.clone()].starts_with("</") { continue; }
+        let at = input.source_at(tag.range.start);
+        if at >= body_end {
+            suffix.get_or_insert(at);
+        } else if inline.get(&tag.range.end).is_some_and(|next|
+            matches!(next.kind, InlineKind::Html) && raw[next.range.clone()].starts_with("</"))
+        {
+            return Err(DocumentError::UnsupportedFormatting);
+        }
+    }
+    Ok(suffix)
+}
+
 impl Document {
     pub(super) fn prepare_markdown_code_style(
         &self,
@@ -32,6 +59,7 @@ impl Document {
         }
         let mut patches = Vec::new();
         let mut targets = Vec::new();
+        let mut retained = Vec::new();
         for block in blocks {
             let is_code = block.style.is_code_block()
                 || super::super::markdown_quotes::is_fenced_block(self, &block)?;
@@ -43,7 +71,7 @@ impl Document {
                 .text_tree()
                 .slice(block.range.clone())
                 .map_err(DocumentError::FormattedTextStorage)?;
-            let (source, raw) = self.markdown_paragraph_source(&block, !enabled)?;
+            let (source, raw, keep_suffix) = self.markdown_paragraph_source(&block, !enabled)?;
             let (body_range, body_syntax, opening, closing) = if enabled {
                 // Removing a nested item's own treatment leaves its leaf in
                 // the parent item. Keep that parent's continuation prefix on
@@ -68,11 +96,17 @@ impl Document {
                 let fence = "`".repeat(width);
                 let language = self.projection().default_code_language(block.range.start).unwrap_or_default();
                 let body = quote_lines(body, container);
+                let mut closing = format!("\n{container}{fence}");
+                if keep_suffix {
+                    closing.push('\n');
+                    closing.push_str(container);
+                    retained.push(TextEdit::new(block.range.end..block.range.end, "\n"));
+                }
                 (
                     0..raw.len(),
                     body,
                     format!("{container}{fence}{language}\n"),
-                    format!("\n{container}{fence}"),
+                    closing,
                 )
             } else if let Some(code) =
                 super::super::markdown_indented_code::source_block(self, &block)?
@@ -183,7 +217,10 @@ impl Document {
             }
         }
         let empty_removal = !enabled && targets.len() == 1 && targets[0].is_empty();
-        let mut prepared = if empty_removal {
+        let added = retained.len();
+        let mut prepared = if added != 0 {
+            self.prepare_text_edits_with_patch_policy(retained, Some(combined), true)?
+        } else if empty_removal {
             // An empty owner's removal keeps formatted text unchanged. Its
             // explicit syntax patches still need a bounded verification band;
             // an unqualified source-only edit would rebuild the whole file.
@@ -202,8 +239,8 @@ impl Document {
         // The authored empty edit already verified exact text equality over
         // its dependency band. Check owner count without materializing every
         // paragraph; the target's resulting treatment is checked below.
-        if (!empty_removal && candidate.projection.text() != self.text())
-            || candidate.projection.block_count() != self.projection().block_count()
+        if (!empty_removal && added == 0 && candidate.projection.text() != self.text())
+            || candidate.projection.block_count() != self.projection().block_count() + added
         {
             return Err(DocumentError::VerificationFailed.into());
         }
@@ -271,7 +308,8 @@ impl Document {
             {
                 return Ok(None);
             }
-            let (source, raw) = self.markdown_paragraph_source(block, false)?;
+            let (source, raw, keep_suffix) = self.markdown_paragraph_source(block, false)?;
+            if keep_suffix { return Ok(None); }
             let opening = raw.lines().next().unwrap_or("");
             let prefix = &opening[..super::super::markdown_quotes::prefix(opening)];
             if container.get_or_insert_with(|| prefix.to_owned()) != prefix
@@ -327,7 +365,7 @@ impl Document {
         &self,
         block: &super::super::Block,
         code: bool,
-    ) -> Result<(Range<usize>, String), DocumentError> {
+    ) -> Result<(Range<usize>, String, bool), DocumentError> {
         let projection = self.projection();
         let body = projection
             .source_range(block.range.clone())
@@ -344,7 +382,7 @@ impl Document {
         let last = lines
             .line_at_offset(body.end.saturating_sub(1).max(body.start))
             .ok_or(DocumentError::AmbiguousProjection)?;
-        let source = if code {
+        let mut source = if code {
             let fence = super::super::markdown_code::fenced_source(self, block)?
                 .ok_or(DocumentError::UnsupportedFormatting)?;
             fence.opening.start..fence.closing_content_end.unwrap_or(body.end)
@@ -353,20 +391,7 @@ impl Document {
                 .get(first)
                 .ok_or(DocumentError::AmbiguousProjection)?
                 .start;
-            let line = lines.get(last).ok_or(DocumentError::AmbiguousProjection)?;
-            let bytes = self
-                .state()
-                .source
-                .bytes_in(line.clone())
-                .ok_or(DocumentError::AmbiguousProjection)?;
-            let decoded = self.encoding().decode_region(&bytes, line.start)?;
-            let normalized = normalize(&decoded, self.file_format());
-            let end = normalized
-                .endings
-                .last()
-                .filter(|ending| ending.source.end == line.end)
-                .map_or(line.end, |ending| ending.source.start);
-            start..end
+            start..self.physical_line_ranges(last)?.1.end
         };
         let bytes = self
             .state()
@@ -374,7 +399,16 @@ impl Document {
             .bytes_in(source.clone())
             .ok_or(DocumentError::AmbiguousProjection)?;
         let decoded = self.encoding().decode_region(&bytes, source.start)?;
-        Ok((source, normalize(&decoded, self.file_format()).text))
+        let mut input = normalize(&decoded, self.file_format());
+        if !code {
+            let end = if body.is_empty() { self.markdown_block_prefix_at(&body)? } else { body.end };
+            if let Some(end) = fence_suffix(&input, end)? {
+                source.end = end;
+                input.text.truncate(input.normalized_at(end));
+                return Ok((source, input.text, true));
+            }
+        }
+        Ok((source, input.text, false))
     }
 }
 

@@ -362,6 +362,84 @@ fn encoding_line_endings_quoted_closers_and_invalid_patterns_remain_exact() {
 }
 
 #[test]
+fn block_shortcuts_preserve_empty_inline_markup() {
+    let mut failures = Vec::new();
+    for source in ["- Item\n\n<span></span>\n", "a\n\n<span id='keep'></span>\n\nb", "<span></span>\n\nnext"] {
+        for marker in ["1. ", "12) ", "- ", "# ", "> ", "---", "*** ", "___ ", "~~~", "```"] {
+            let (mut d, mut c) = fixture(source);
+            let index = d.projection().blocks().iter().position(|b| b.range.is_empty()).unwrap();
+            let at = d.projection().blocks()[index].range.start;
+            for _ in 0..index { key(&mut d, &mut c, Key::Char('j')); }
+            key(&mut d, &mut c, Key::Char('i'));
+            type_keys(&mut d, &mut c, marker);
+            let saved = String::from_utf8(d.source_bytes()).unwrap();
+            let hidden = &source[source.find('<').unwrap()..source.find("</span>").unwrap() + 7];
+            assert_eq!(saved.matches(hidden).count(), 1, "{marker:?} in {source:?}: {saved:?}");
+            if c.cursor() != at {
+                failures.push(format!("{marker:?} in {source:?}: {saved:?} caret {}", c.cursor()));
+                continue;
+            }
+            let fresh = reopened(&d);
+            assert_eq!(fresh.text(), d.text());
+            for doc in [&d, &fresh] {
+                let block = &doc.projection().blocks()[index];
+                let ok = match marker {
+                    "1. " | "12) " => block.style.0 == "NumberedList1",
+                    "- " => block.style.0 == "BulletedList1",
+                    "# " => block.style.0 == "Heading1",
+                    "> " => block.quote_depth == 1,
+                    "~~~" | "```" => block.style.0 == "Code Block",
+                    _ => block.thematic_break,
+                };
+                assert!(ok, "{marker:?} in {source:?}: {saved:?}");
+            }
+            key(&mut d, &mut c, Key::Escape);
+            key(&mut d, &mut c, Key::Char('u'));
+            assert_eq!(d.source_bytes(), source.as_bytes());
+            key(&mut d, &mut c, Key::Ctrl('r'));
+            assert_eq!(d.source_bytes(), saved.as_bytes());
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn empty_inline_markup_survives_encoded_block_shortcuts() {
+    use viem_core::document::FileFormat;
+    for encoding in [Encoding::Utf8, Encoding::Latin1, Encoding::Utf16Le, Encoding::Utf16Be] {
+        let encode = |s: &str| -> Vec<u8> {
+            match encoding {
+                Encoding::Utf8 => s.as_bytes().to_vec(),
+                Encoding::Latin1 => s.chars().map(|c| c as u8).collect(),
+                Encoding::Utf16Le => s.encode_utf16().flat_map(u16::to_le_bytes).collect(),
+                Encoding::Utf16Be => s.encode_utf16().flat_map(u16::to_be_bytes).collect(),
+            }
+        };
+        let bom = if encoding == Encoding::Latin1 { "" } else { "\u{feff}" };
+        let prefix = encode(&format!("{bom}é\r\n\n"));
+        let suffix = encode("<span id='é'></span>\r\n");
+        let original = [prefix.as_slice(), suffix.as_slice()].concat();
+        for (marker, syntax) in [("1. ", "1. "), ("~~~", "~~~\r\n\r\n~~~\r\n")] {
+            let open = |bytes| Document::from_bytes_with_file_format(
+                bytes, encoding, Format::Markdown, FileFormat::Dos).unwrap();
+            let mut d = open(original.clone());
+            let mut c = CommandInterpreter::new();
+            key(&mut d, &mut c, Key::Char('G'));
+            key(&mut d, &mut c, Key::Char('i'));
+            type_keys(&mut d, &mut c, marker);
+            let saved = d.source_bytes();
+            assert_eq!(saved, [prefix.as_slice(), &encode(syntax), &suffix].concat(), "{encoding:?} {marker}");
+            assert_eq!(open(saved.clone()).text(), d.text());
+            key(&mut d, &mut c, Key::Escape);
+            key(&mut d, &mut c, Key::Char('u'));
+            assert_eq!(d.source_bytes(), original);
+            key(&mut d, &mut c, Key::Ctrl('r'));
+            assert_eq!(d.source_bytes(), saved);
+        }
+    }
+}
+
+#[test]
 fn fenced_blocks_and_rules_preserve_paragraph_owners_and_nearby_source() {
     for source in [
         "",

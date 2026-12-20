@@ -189,6 +189,47 @@ fn table_insertion_and_following_typing_have_separate_undo_units() {
 }
 
 #[test]
+fn insert_table_on_final_empty_span_after_list() {
+    for source in ["- Item\n\n<span></span>\n", "- Item\r\n\r\n<span></span>"] {
+        for header in [true, false] {
+            let (mut core, view) = editor(source);
+            core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(Key::Char('G')))).unwrap();
+            let range = core.list_selection_identity(view).unwrap().range();
+            assert_eq!(core.document().text(), "Item\n");
+            assert_eq!(range, "Item\n".len().."Item\n".len());
+            let intent = if header {
+                TableEditIntent::Insert { range, columns: 2, body_rows: 1 }
+            } else {
+                TableEditIntent::InsertHeaderless { range, columns: 2, body_rows: 1 }
+            };
+            core.handle(view, CoreEvent::TableEdit {
+                document: core.document().id(),
+                revision: core.document().revision(),
+                intent,
+            }).unwrap();
+            let table = &core.document().projection().tables()[0];
+            assert_eq!(table.range.start, "Item\n".len());
+            assert_eq!(table.columns.len(), 2);
+            assert_eq!(table.rows.len(), 1 + usize::from(header));
+            assert_eq!(core.command_state(view).unwrap().cursor(), table.rows[0].cells[0].range.start);
+            assert_eq!(core.command_state(view).unwrap().mode(), Mode::Insert);
+            let inserted = core.document().source_bytes();
+            let (prefix, suffix) = source.split_at(source.find('<').unwrap());
+            assert!(inserted.starts_with(prefix.as_bytes()));
+            assert!(inserted.ends_with(suffix.as_bytes()));
+            let reopened = Document::from_bytes(inserted.clone(), Encoding::Utf8, Format::Markdown).unwrap();
+            assert_eq!(reopened.text(), core.document().text());
+            assert_eq!(reopened.projection().tables()[0].range, table.range);
+            core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape))).unwrap();
+            core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo)).unwrap();
+            assert_eq!(core.document().source_bytes(), source.as_bytes());
+            core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Redo)).unwrap();
+            assert_eq!(core.document().source_bytes(), inserted);
+        }
+    }
+}
+
+#[test]
 fn insert_table_on_opened_blank_line_after_heading() {
     for source in ["## Heading\n\nFollowing paragraph", "Heading\n-------\n\nFollowing paragraph"] {
         for keys in [vec![Key::Char('o')], vec![Key::Char('A'), Key::Enter], vec![Key::Char('j'), Key::Char('O')]] {

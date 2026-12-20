@@ -276,17 +276,15 @@ impl Document {
         let visible = format!("<!-- {body} -->");
         // A comment at a physical line start otherwise makes the rest of that
         // line an HTML block. Keep any unselected suffix in its prose context.
-        let source_line_start = self
-            .state()
-            .source_hard_lines
-            .line_at_offset(source.start)
-            .and_then(|line| self.state().source_hard_lines.get(line))
-            .is_some_and(|line| line.start == source.start);
+        let (_, line) = self.physical_line_ranges(self.physical_line_index_at_source(source.start)?)?;
+        // A hidden suffix is just as vulnerable to block HTML parsing as
+        // visible prose, even when the comment fills the projected paragraph.
+        let source_line_start = line.start == source.start;
         let inline = blocks.iter().any(|block| {
             block.quote_depth > 0
                 || matches!(block.kind, super::super::BlockKind::ListItem { .. })
                 || (source_line_start || block.range.start == range.start)
-                    && range.end < block.range.end
+                    && (range.end < block.range.end || source.end < line.end)
         });
         let syntax = if inline {
             format!("<span>{visible}</span>")

@@ -73,8 +73,7 @@ impl Document {
         let owner = blocks.get(owner_index).filter(|owner| {
             matches!(owner.kind, BlockKind::ListItem { level: owner_level, item_start: true, .. } if owner_level == level)
         }).ok_or(DocumentError::AmbiguousProjection)?;
-        let body = self.projection().source_insertion_point(owner.range.start, true)
-            .ok_or(DocumentError::AmbiguousProjection)?;
+        let body = self.paragraph_insertion_point(&owner, owner.range.start, true)?;
         let line = self.state().source_hard_lines.line_at_offset(body)
             .and_then(|index| self.state().source_hard_lines.get(index))
             .ok_or(DocumentError::AmbiguousProjection)?;
@@ -176,6 +175,9 @@ impl Document {
         let block = edit_boundary::paragraph_at(self, at)?
             .ok_or(DocumentError::AmbiguousProjection)?;
         let (owner, decoded, continuation) = self.markdown_list_continuation_context(at)?;
+        let source_at = self.paragraph_insertion_point(
+            &block, at, at == block.range.start || affinity == BoundaryAffinity::Downstream && at < block.range.end,
+        )?;
         let mut separator = format!("\n{}\n{continuation}", continuation.trim_end_matches([' ', '\t']));
         if at == block.range.start {
             separator.insert_str(0, "<span></span>");
@@ -187,16 +189,15 @@ impl Document {
             // Blank indented lines alone are trivia, and cannot preserve an
             // editable continuation on save/reopen. This passive empty inline
             // body gives the paragraph an exact source-backed owner.
-            separator.push_str("<span></span>");
+            if !block.range.is_empty() || self.markdown_inline_suffix(source_at)?.is_none() {
+                separator.push_str("<span></span>");
+            }
         } else if let Some(level) = block.style.0.strip_prefix("Heading")
             .and_then(|level| level.parse::<usize>().ok()).filter(|level| (1..=6).contains(level))
         {
             separator.push_str(&"#".repeat(level));
             separator.push(' ');
         }
-        let source_at = self.projection().source_insertion_point(
-            at, at == block.range.start || affinity == BoundaryAffinity::Downstream && at < block.range.end,
-        ).ok_or(DocumentError::AmbiguousProjection)?;
         // A folded ending contributes one visible space. Replace that exact
         // source run with the new separator instead of first deleting it in a
         // scratch document, which would require an unrelated full reprojection.

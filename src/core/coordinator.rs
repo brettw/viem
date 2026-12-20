@@ -5259,6 +5259,21 @@ impl<P: TextMeasurementProvider> Core<P> {
         }
 
         let projection_change = matches!(request, ModelRequest::SetViewFormat { .. });
+        // A fence can leave a paragraph after it to retain hidden markup.
+        // Keep the invoking caret in the newly styled empty body. Other
+        // views still follow their own anchors to the retained source.
+        let code_caret = match &request {
+            ModelRequest::AssignNamedStyle { range, namespace: StyleNamespace::Block, style, .. }
+            | ModelRequest::SetParagraphStyle { range, style, .. }
+                if style.is_code_block() && range.is_empty()
+                    && preflight.text_position_map().target_len() > preflight.text_position_map().source_len()
+                    && self.document.paragraph_range_at(range.start)?.is_empty()
+                    && self.list_selection_identity(view_id)?.kind() == LogicalSelectionKind::None =>
+            {
+                Some(self.document.prepared_text_point(&preflight, range.start)?.offset())
+            }
+            _ => None,
+        };
         let capture_anchors = if projection_change {
             CommandInterpreter::capture_format_position_anchors
         } else {
@@ -5269,6 +5284,9 @@ impl<P: TextMeasurementProvider> Core<P> {
             preflight,
             capture_anchors,
             |core, id, commands| {
+                if let Some(at) = code_caret.filter(|_| id == view_id) {
+                    commands.set_cursor(&core.document, at);
+                }
                 if projection_change {
                     commands.retire_table_selection(&core.document);
                     commands.follow_format_line_mode(core.document.format());

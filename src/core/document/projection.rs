@@ -6791,7 +6791,7 @@ fn project_markdown_lines(
                 // parser paragraph starts after that ending. The empty task
                 // caret still belongs to the marker's physical source row.
                 quote.map_or(content_at, |row| row.range.end)
-            } else if heading.is_some() || quoted || task.is_some() { content_at } else {
+            } else if heading.is_some() || quoted || task.is_some() || content_start < content_end { content_at } else {
                 context.map_or_else(|| quote.map_or(content_at, |quote| quote.content_start), |context| context.content_start)
             };
             builder.push_provenance(ProvenanceSpan {

@@ -4,6 +4,47 @@ use super::{Block, Document, DocumentError};
 use std::ops::Range;
 
 impl Document {
+    /// At an empty paragraph, the outer downstream point can be past the
+    /// final line ending. Start at the paragraph's own editable body instead.
+    pub(super) fn paragraph_insertion_point(
+        &self, block: &Block, at: usize, downstream: bool,
+    ) -> Result<usize, DocumentError> {
+        if block.range == (at..at) {
+            let body = self.projection().paragraph_source_extent(block)
+                .ok_or(DocumentError::AmbiguousProjection)?;
+            return self.markdown_block_prefix_at(&body);
+        }
+        self.projection().source_insertion_point(at, downstream)
+            .ok_or(DocumentError::AmbiguousProjection)
+    }
+
+    /// Given the source of an empty body or a shortcut filling it, put
+    /// block syntax before any leading hidden inline markup. Ordinary typing
+    /// still follows the existing inline boundary, including after the tags.
+    pub(super) fn markdown_block_prefix_at(&self, body: &Range<usize>) -> Result<usize, DocumentError> {
+        let index = self.physical_line_index_at_source(body.start)?;
+        let (_, line) = self.physical_line_ranges(index)?;
+        if body.end == line.end && line.start < body.start {
+            let first = self.physical_first_nonblank_source(index)?;
+            if first < body.start && self.markdown_inline_suffix(first)?.is_some() {
+                return Ok(first);
+            }
+        }
+        Ok(body.start)
+    }
+
+    /// A visible body can end before the physical line's retained inline
+    /// markup. Block syntax cannot consume those bytes or make them literal.
+    pub(super) fn markdown_inline_suffix(&self, at: usize) -> Result<Option<Range<usize>>, DocumentError> {
+        let (_, line) = self.physical_line_ranges(self.physical_line_index_at_source(at)?)?;
+        let opener = self.encoding().encode_fragment("<")?;
+        if at + opener.len() > line.end
+            || self.source_bytes_in(at..at + opener.len())? != opener {
+            return Ok(None);
+        }
+        Ok(Some(at..line.end))
+    }
+
     /// Deleting the final unterminated row also removes its preceding break.
     /// Keep this separate from the requested rows: that supporting boundary
     /// does not select the preceding paragraph, especially an empty owner.

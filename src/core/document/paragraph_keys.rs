@@ -298,14 +298,11 @@ impl Document {
             let prepared = self.prepare_text_edits(vec![TextEdit::new(at..at, "\n")])?;
             return self.verify_hard_break_paragraph(prepared, &block);
         }
-        let source_at = self
-            .projection()
-            .source_insertion_point(
-                at,
-                at == block.range.start
-                    || affinity == BoundaryAffinity::Downstream && at < self.text().len(),
-            )
-            .ok_or(DocumentError::AmbiguousProjection)?;
+        let source_at = self.paragraph_insertion_point(
+            &block, at,
+            at == block.range.start
+                || affinity == BoundaryAffinity::Downstream && at < self.text().len(),
+        )?;
         let before_folded_ending = at < block.range.end
             && self.projection().text_tree().slice(at..at + 1).as_deref() == Ok(" ")
             && self.projection().source_range(at..at + 1).is_some_and(|range| {

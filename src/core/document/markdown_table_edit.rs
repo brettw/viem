@@ -984,11 +984,14 @@ impl Document {
                 "A table cannot be inserted inside another table or literal code.",
             ));
         }
+        let block = self
+            .projection()
+            .blocks_for_region(&(range.start..range.start))
+            .into_iter()
+            .find(|block| block.range.start <= range.start && range.start <= block.range.end);
         let mut source = if range.is_empty() {
-            let at = self
-                .projection()
-                .source_insertion_point(range.start, true)
-                .ok_or(DocumentError::AmbiguousProjection)?;
+            let owner = block.as_ref().ok_or(DocumentError::AmbiguousProjection)?;
+            let at = self.paragraph_insertion_point(owner, range.start, true)?;
             at..at
         } else {
             self.projection()
@@ -996,11 +999,6 @@ impl Document {
                 .ok_or(DocumentError::AmbiguousProjection)?
         };
         let newline = "\n";
-        let block = self
-            .projection()
-            .blocks_for_region(&(range.start..range.start))
-            .into_iter()
-            .find(|block| block.range.start <= range.start && range.start <= block.range.end);
         let mut prefix = String::new();
         let mut bare_item_start = false;
         if let Some(block) = &block {
@@ -1032,7 +1030,11 @@ impl Document {
         let mut body = if bare_item_start { " ".to_owned() } else { String::new() };
         let needs_before = !at_paragraph_start && source.start
             > self.state().source_hard_lines.get(0).map_or(0, |range| range.start);
-        if needs_before {
+        // HTML table tags after a task checkbox are inline text. Start
+        // that block on a continuation line in the same item.
+        let after_task = !include_header && at_paragraph_start
+            && block.as_ref().is_some_and(|block| block.task_checkbox.is_some());
+        if needs_before || after_task {
             body.push_str(newline);
             body.push_str(&prefix);
             body.push_str(newline);
@@ -1071,6 +1073,7 @@ impl Document {
         body.push_str(newline);
         if range.end == self.projection().text_tree().byte_len()
             && block.as_ref().is_some_and(|block| matches!(block.kind, BlockKind::ListItem { .. }))
+            && self.markdown_inline_suffix(source.end)?.is_none()
         {
             // No following item body owns terminal indentation. Emitting
             // it here would turn an editable empty boundary into spaces.

@@ -262,6 +262,8 @@ fn inline_authoring_in_empty_paragraphs_keeps_neighbors_and_exact_history() {
         "- \n\nparagraph",
         "\n\n## Heading",
         "paragraph\n\n",
+        "- Item\n\n<span></span>\n",
+        "<span id='keep'></span>\n\nnext",
         "before\n\n<span></span>\n\nparagraph",
         "> before\n>\n> <span></span>\n>\n> paragraph",
         "- first\n\n  <span></span>\n\n  paragraph",
@@ -371,5 +373,126 @@ fn inline_authoring_in_quoted_empty_markup_preserves_source_outside_the_insertio
         verify_inline_authoring(core.document(), 7, action);
         let fresh = Document::from_bytes(saved, Encoding::Utf8, Format::Markdown).unwrap();
         verify_inline_authoring(&fresh, 7, action);
+    }
+}
+
+#[test]
+fn empty_inline_markup_keeps_block_insertions_at_the_paragraph_body() {
+    let mut failures = Vec::new();
+    use viem_core::command::Key;
+    use viem_core::document::{StyleNamespace, TableEditIntent};
+    for (prefix, suffix) in [
+        ("- Item\n\n", "\n"), ("", "\n\nnext"), ("a\n\n", "\n\nb"),
+        ("# ", "\n"), ("- ", "\n"), ("1. ", "\n"), ("- item\n\n  ", "\n"),
+        ("> ", "\n"), ("- [ ] ", "\n"),
+    ] {
+        for action in ["Comment", "Shift-Enter", "Table", "Headerless", "Code Block"] {
+            let hidden = "<span id='keep'></span>";
+            let source = format!("{prefix}{hidden}{suffix}");
+            let context = format!("{action} in {source:?}");
+            let document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
+            let at = document.projection().blocks().iter().find(|b| b.range.is_empty()).unwrap().range.start;
+            let mut core = Core::new(document);
+            let view = core.add_view(MockTextMeasurementProvider::new(), 600., 400.);
+            core.handle(view, CoreEvent::Input(InputEvent::key('i'))).unwrap();
+            core.handle(view, CoreEvent::PlaceCursor {
+                document_revision: core.document().revision(), text_offset: at,
+                affinity: BoundaryAffinity::Downstream, extend_selection: false,
+            }).unwrap();
+            let expected = core.list_selection_identity(view).unwrap();
+            let event = match action {
+                "Shift-Enter" => CoreEvent::Input(InputEvent::Key(Key::ShiftEnter)),
+                "Table" | "Headerless" => CoreEvent::TableEdit {
+                    document: core.document().id(),
+                    revision: core.document().revision(),
+                    intent: if action == "Table" {
+                        TableEditIntent::Insert { range: at..at, columns: 2, body_rows: 1 }
+                    } else {
+                        TableEditIntent::InsertHeaderless { range: at..at, columns: 2, body_rows: 1 }
+                    },
+                },
+                _ => CoreEvent::AssignNamedStyle {
+                    expected, style_sheet_revision: core.document().projection().style_sheet().revision,
+                    namespace: if action == "Comment" { StyleNamespace::Character } else { StyleNamespace::Block },
+                    style: action.into(),
+                },
+            };
+            if let Err(err) = core.handle_with_layout(view, event) {
+                failures.push(format!("{context}: {err:?}"));
+                continue;
+            }
+            let caret = core.command_state(view).unwrap().cursor();
+            let saved = core.document().source_bytes();
+            let raw = std::str::from_utf8(&saved).unwrap();
+            assert_eq!(raw.matches(hidden).count(), 1, "{context}: {raw:?}");
+            match action {
+                "Comment" => {
+                    assert!(core.document().text()[at..].starts_with("<!--  -->"), "{context}");
+                    assert_eq!(caret, at + 5, "{context}");
+                }
+                "Shift-Enter" => assert_eq!(caret, at + 1, "{context}"),
+                "Code Block" => {
+                    if caret != at { failures.push(format!("{context}: {raw:?} caret {caret} expected {at}")); }
+                    assert!(core.document().projection().blocks().iter().any(|b|
+                        b.range == (at..at) && b.style.0 == "Code Block"), "{context}: {raw:?}");
+                }
+                _ => {
+                    let table = &core.document().projection().tables()[0];
+                    assert_eq!(caret, table.rows[0].cells[0].range.start, "{context}");
+                    assert_eq!(table.html.is_some(), action == "Headerless");
+                }
+            }
+            reopens_as_displayed(&core, &context);
+            core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape))).unwrap();
+            core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo)).unwrap();
+            assert_eq!(core.document().source_bytes(), source.as_bytes(), "{context}");
+            core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Redo)).unwrap();
+            assert_eq!(core.document().source_bytes(), saved, "{context}");
+            if action == "Code Block" {
+                if core.command_state(view).unwrap().mode() == viem_core::command::Mode::Normal {
+                    core.handle(view, CoreEvent::Input(InputEvent::key('i'))).unwrap();
+                }
+                core.handle(view, CoreEvent::Input(InputEvent::text("X"))).unwrap();
+                let code = core.document().projection().blocks().iter().find(|b| b.style.0 == "Code Block").unwrap();
+                assert_eq!(&core.document().text()[code.range.clone()], "X", "{context}");
+                reopens_as_displayed(&core, &context);
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn code_assignment_cannot_erase_an_empty_element_inside_visible_text() {
+    use viem_core::document::{ModelRequest, StyleNamespace};
+    let source = "one<span id='here'></span>two";
+    let doc = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
+    let request = ModelRequest::AssignNamedStyle {
+        document: doc.id(), revision: doc.revision(), range: 0..0,
+        namespace: StyleNamespace::Block, style: "Code Block".into(),
+    };
+    assert!(doc.prepare_model_request(request).is_err());
+    assert_eq!(doc.source_bytes(), source.as_bytes());
+    assert!(!doc.history_status().can_undo);
+}
+
+#[test]
+fn list_paragraph_insert_reuses_the_retained_empty_body() {
+    use viem_core::command::Key;
+    for prefix in ["- ", "1. ", "- [ ] ", "- item\n\n  "] {
+        let source = format!("{prefix}<span id='keep'></span>\n");
+        let document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
+        let mut core = Core::new(document);
+        let view = core.add_view(MockTextMeasurementProvider::new(), 600., 400.);
+        for key in [Key::Char('G'), Key::Char('i'), Key::AltEnter] {
+            core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(key)))
+                .unwrap_or_else(|err| panic!("{source:?} {key:?}: {err:?}"));
+        }
+        let saved = String::from_utf8(core.document().source_bytes()).unwrap();
+        assert!(saved.ends_with("<span id='keep'></span>\n"), "{saved:?}");
+        assert_eq!(saved.matches("<span").count(), 2, "{saved:?}");
+        reopens_as_displayed(&core, &source);
+        core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo)).unwrap();
+        assert_eq!(core.document().source_bytes(), source.as_bytes());
     }
 }
