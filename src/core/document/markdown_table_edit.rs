@@ -1131,7 +1131,7 @@ impl Document {
         }
         let caret = table.rows[0].cells[0].range.start;
         let heading = block.filter(|block| block.heading_level().is_some());
-        let prepared = if let Some(block) = heading {
+        let mut prepared = if let Some(block) = heading {
             let mut points = Vec::new();
             if block.range.start < range.start {
                 points.push(self.previous_grapheme_boundary(range.start).ok_or(DocumentError::AmbiguousProjection)?);
@@ -1177,6 +1177,7 @@ impl Document {
             prepared
         } else { prepared };
         markdown_split::verify_survivors(self, &prepared, &range)?;
+        self.record_structural_placeholders(&mut prepared)?;
         Ok((prepared, caret))
     }
 }

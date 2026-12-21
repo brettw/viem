@@ -855,9 +855,6 @@ impl CommandInterpreter {
                 ).map_err(command_document_error)?;
                 document.commit_model_transaction(prepared).map_err(command_document_error)?;
                 self.cursor = cursor;
-                if *key == Key::Enter {
-                    document.note_generated_placeholder(cursor);
-                }
                 self.note_paragraph_key(*key);
                 if let Some(session) = self.insert_session.as_mut() {
                     session.replace_journal.push(ReplaceJournalEntry {

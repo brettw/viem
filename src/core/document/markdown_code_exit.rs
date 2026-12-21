@@ -94,7 +94,8 @@ impl Document {
             SourcePatch::primary(after..after, self.encoding().encode_fragment(&syntax)?),
         ];
         let cursor = tail.start + 1;
-        let prepared = self.prepare_exit_split(tail.clone(), patches)?;
+        let mut prepared = self.prepare_exit_split(tail.clone(), patches)?;
+        self.record_structural_placeholders(&mut prepared)?;
         let PreparedPublication::State(candidate) = &prepared.publication else {
             return Err(DocumentError::VerificationFailed.into());
         };

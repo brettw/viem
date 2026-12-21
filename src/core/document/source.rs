@@ -4,6 +4,7 @@
 //! slices of the same buffer and concatenation builds a balanced persistent
 //! rope, so a revision shares every untouched byte with its predecessor.
 
+use super::range_index::{OrderedRangeStore, RangedItem};
 use crate::persistent::{Item, Tree, View, Work};
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
@@ -52,6 +53,17 @@ impl SourceArtifactDigest {
 pub(crate) struct SourceSnapshot {
     identity: SourceSnapshotIdentity,
     pieces: Tree<Piece>,
+    // A sparse provenance index. Undo and projection switches share it
+    // with the source. Reopening bytes never infers temporary syntax.
+    placeholders: Option<Arc<OrderedRangeStore<Placeholder>>>,
+}
+
+#[derive(Clone, Debug)]
+struct Placeholder(Range<usize>);
+
+impl RangedItem for Placeholder {
+    fn range(&self) -> &Range<usize> { &self.0 }
+    fn with_range(&self, range: Range<usize>) -> Self { Self(range) }
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -112,12 +124,16 @@ impl SourceSnapshot {
         visitor: &mut super::history_memory::MemoryVisitor<'_>,
     ) {
         visitor.tree(&self.pieces, |_| 0, |piece, visitor| visitor.arc(&piece.bytes, |_| {}));
+        if let Some(index) = &self.placeholders {
+            visitor.arc(index, |visitor| index.visit_retained_memory(visitor));
+        }
     }
 
     pub(crate) fn new(bytes: Vec<u8>) -> Self {
         Self {
             identity: SourceSnapshotIdentity::fresh(),
             pieces: pieces_from_bytes(&bytes),
+            placeholders: None,
         }
     }
 
@@ -348,6 +364,42 @@ impl SourceSnapshot {
         }
     }
 
+    pub(super) fn has_generated_placeholders(&self) -> bool {
+        self.placeholders.is_some()
+    }
+
+    pub(super) fn placeholder_in(&self, row: Range<usize>) -> Option<Range<usize>> {
+        let index = self.placeholders.as_ref()?;
+        let first = index.partition_point_start(row.start);
+        let range = index.get(first)?.0;
+        (range.end <= row.end && index.partition_point_start(row.end) == first + 1).then_some(range)
+    }
+
+    pub(super) fn record_placeholder(&mut self, range: Range<usize>) {
+        let marker = Placeholder(range);
+        let next = if let Some(index) = &self.placeholders {
+            let at = index.partition_point_start(marker.0.start);
+            if index.get(at).is_some_and(|p| p.0 == marker.0) { return; }
+            index.splice(at..at, vec![marker], 0, 0, &mut Default::default())
+                .expect("a newly inserted placeholder has final source coordinates")
+        } else {
+            OrderedRangeStore::new(vec![marker])
+        };
+        self.placeholders = Some(Arc::new(next));
+    }
+
+    /// Editing through a placeholder revokes its provenance. A disjoint
+    /// edit shifts the suffix lazily, including an insertion at either edge.
+    fn splice_placeholders(&self, start: usize, end: usize, len: usize) -> Option<Arc<OrderedRangeStore<Placeholder>>> {
+        let index = self.placeholders.as_ref()?;
+        let first = index.partition_point_end(start);
+        if first == index.len() { return Some(index.clone()); }
+        let last = index.partition_point_start(end);
+        let next = index.splice(first..last, Vec::new(), end, start + len, &mut Default::default())
+            .expect("source splice preserves ordered placeholder offsets");
+        (!next.is_empty()).then(|| Arc::new(next))
+    }
+
     pub(crate) fn replace(&self, start: usize, end: usize, replacement: Vec<u8>) -> Option<Self> {
         if start > end || end > self.len() {
             return None;
@@ -364,6 +416,7 @@ impl SourceSnapshot {
         Some(Self {
             identity: SourceSnapshotIdentity::fresh(),
             pieces: concat(&concat(&before, &pieces_from_bytes(&replacement)), &after),
+            placeholders: self.splice_placeholders(start, end, replacement.len()),
         })
     }
 
@@ -653,6 +706,22 @@ fn sha256(input: &[u8]) -> [u8; 32] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn placeholder_ownership_tracks_disjoint_edits_and_expires_on_overwrite() {
+        let mut original = SourceSnapshot::new(vec![0; 32]);
+        original.record_placeholder(20..25);
+        original.record_placeholder(5..10);
+        let moved = original.replace(5, 5, vec![0; 4]).unwrap()
+            .replace(14, 18, Vec::new()).unwrap();
+        assert_eq!(moved.placeholder_in(0..15), Some(9..14));
+        assert_eq!(moved.placeholder_in(15..32), Some(20..25));
+        let touched = moved.replace(10, 11, vec![0]).unwrap();
+        assert_eq!(touched.placeholder_in(0..15), None);
+        assert_eq!(touched.placeholder_in(15..32), Some(20..25));
+        assert_eq!(original.placeholder_in(0..15), Some(5..10));
+        assert!(!touched.replace(23, 23, vec![1]).unwrap().has_generated_placeholders());
+    }
 
     #[test]
     fn empty_splice_preserves_the_exact_persistent_root() {
@@ -968,6 +1037,7 @@ mod tests {
             let changed = SourceSnapshot {
                 identity: SourceSnapshotIdentity::fresh(),
                 pieces,
+                placeholders: None,
             };
             assert_diff_reconstructs(&original, &changed);
             assert_diff_reconstructs(&changed, &original);

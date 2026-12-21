@@ -1535,3 +1535,194 @@ fn block_paste_preserves_spaces_and_literal_carriage_returns_at_splits() {
         assert_exact_undo_redo(&mut e, src, &saved, &saved);
     }
 }
+
+#[test]
+fn typing_after_a_terminal_table_retires_only_the_generated_span() {
+    for prefix in ["- ", "- > ", "> - ", "1. > ", "- - - "] {
+        for action in ["Table", "HTML"] {
+            let src = format!("{prefix}<span></span>abc");
+            let mut e = Editor::open(&src, Format::Markdown);
+            edit(&mut e, 3, action, &src);
+            e.key(Key::Escape);
+            let empty = e.source();
+            assert!(empty.ends_with("<span></span>"), "{empty:?}");
+            e.type_keys("GAQ");
+            e.key(Key::Escape);
+            let filled = e.source();
+            assert_eq!(
+                filled,
+                format!("{}Q", empty.strip_suffix("<span></span>").unwrap())
+            );
+            assert_reopens_as_displayed(e.document(), &filled);
+            assert_exact_undo_redo(&mut e, &empty, &filled, &filled);
+        }
+    }
+}
+
+#[test]
+fn typing_on_the_empty_side_of_a_list_split_retires_the_generated_span() {
+    for prefix in ["- - - ", "* * * ", "> - - - ", "- > "] {
+        for action in ["O", "Enter"] {
+            let src = format!("{prefix}**abc**");
+            let mut e = Editor::open(&src, Format::Markdown);
+            edit(&mut e, 0, action, &src);
+            let empty = e.source();
+            assert!(
+                empty.starts_with(&format!("{prefix}<span></span>")),
+                "{empty:?}"
+            );
+            if action == "Enter" {
+                e.place(0);
+            }
+            e.type_keys("Q");
+            e.key(Key::Escape);
+            let filled = e.source();
+            assert_eq!(filled, empty.replacen("<span></span>", "Q", 1));
+            assert_reopens_as_displayed(e.document(), &filled);
+            let mut authored = Editor::open(&empty, Format::Markdown);
+            authored.type_keys("iQ");
+            assert!(authored.source().contains("<span></span>"), "{empty:?}");
+        }
+    }
+}
+
+#[test]
+fn characterwise_put_before_list_text_keeps_the_retained_item_and_markup() {
+    for (prefix, continued) in [
+        ("- q\n\n  ", true),
+        ("1. q\n\n   ", true),
+        ("- q\n- ", false),
+        ("- q\n  - ", false),
+        ("> - q\n> - ", false),
+    ] {
+        for body in [
+            "abc",
+            "**abc**",
+            "<u>abc</u>",
+            "[abc](d)",
+            "<span id='keep'></span>abc",
+        ] {
+            let src = format!("X\n\nY\n\n{prefix}{body}");
+            for (keys, payload) in [("gg0vj\"ay", "X\nY"), ("gg0vjj\"ay", "X\nY\nq")] {
+                let mut e = Editor::open(&src, Format::Markdown);
+                let at = e.document().text().rfind("abc").unwrap();
+                let old = context(e.document(), at);
+                let owner = path(e.document(), at);
+                let mut visible = e.document().text().to_owned();
+                visible.insert_str(at, payload);
+                e.type_keys(keys);
+                e.place(at);
+                e.type_keys("\"aP");
+                let saved = e.source();
+                let d = e.document();
+                assert_eq!(d.text(), visible, "{src:?} {keys} -> {saved:?}");
+                assert_eq!(path(d, at + payload.len()), owner, "{saved:?}");
+                assert_eq!(context(d, at + payload.len()), old, "{saved:?}");
+                assert!(saved.ends_with(body), "{saved:?}");
+                if continued {
+                    let blocks = d.projection().blocks();
+                    let item = blocks[2].containers.last().unwrap().container.id;
+                    assert!(
+                        blocks[3..]
+                            .iter()
+                            .all(|b| b.containers.last().unwrap().container.id == item),
+                        "{saved:?}"
+                    );
+                }
+                assert_reopens_as_displayed(d, &saved);
+                assert_exact_undo_redo(&mut e, &src, &saved, &saved);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_generated_span_follows_other_edits_and_survives_undo_until_filled() {
+    let src = "intro\n\n- - - abc";
+    let mut e = Editor::open(src, Format::Markdown);
+    edit(&mut e, 6, "O", src);
+    e.key(Key::Escape);
+    e.type_keys("ggIbefore ");
+    e.key(Key::Escape);
+    let empty = e.source();
+    assert!(empty.contains("- - - <span></span>"), "{empty:?}");
+    for ch in ["R", "S"] {
+        e.place(e.document().text().find("\n\n").unwrap() + 1);
+        e.type_keys("i");
+        e.type_keys(ch);
+        e.key(Key::Escape);
+        let filled = e.source();
+        assert_eq!(filled, empty.replacen("<span></span>", ch, 1));
+        assert_reopens_as_displayed(e.document(), &filled);
+        e.type_keys("u");
+        assert_eq!(e.source(), empty);
+    }
+}
+
+#[test]
+fn rich_paste_after_inline_code_keeps_the_closed_code_and_pasted_style() {
+    let src = "a \x60b\x60 c \x60d\x60 e";
+    let mut e = Editor::open(src, Format::Markdown);
+    e.type_keys("i");
+    e.place(7);
+    let code = context(e.document(), 6);
+    e.paste_plain("**md** | x\n\n- y");
+    let saved = e.source();
+    let d = e.document();
+    assert_eq!(d.text(), "a b c dmd | x\ny\n e", "{saved:?}");
+    assert_eq!(context(d, 6), code);
+    let bold = Editor::open("**md**", Format::Markdown);
+    assert_eq!(context(d, 7), context(bold.document(), 0), "{saved:?}");
+    assert_reopens_as_displayed(d, &saved);
+    assert_exact_undo_redo(&mut e, src, &saved, &saved);
+}
+
+#[test]
+fn multiline_payloads_use_the_paragraph_start_with_either_affinity() {
+    use viem_core::document::{
+        BoundaryAffinity, FormattedPayloadEdit, FormattedPayloadEditRequest, FormattedTextPayload,
+    };
+    for (src, expected) in [
+        ("- q\n\n  abc", "- q\n\n  X\n\n  Yabc"),
+        ("- q\n- **abc**", "- q\n- X\n- Y**abc**"),
+        ("- q\n  - <u>abc</u>", "- q\n  - X\n  - Y<u>abc</u>"),
+        ("> - q\n> - abc", "> - q\n> - X\n> - Yabc"),
+    ] {
+        for affinity in [BoundaryAffinity::Downstream, BoundaryAffinity::Upstream] {
+            let mut d =
+                Document::from_bytes(src.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
+                    .unwrap();
+            let at = d.text().find("abc").unwrap();
+            let before = context(&d, at);
+            let payload =
+                FormattedTextPayload::new(&d.hard_line_snapshot(), "X\nY", vec![1]).unwrap();
+            let edit = FormattedPayloadEdit::new(at..at, payload).with_boundary_affinity(affinity);
+            let prepared = d
+                .prepare_formatted_payload_request(FormattedPayloadEditRequest::new(
+                    d.id(),
+                    d.revision(),
+                    vec![edit],
+                ))
+                .unwrap();
+            d.commit_model_transaction(prepared).unwrap();
+            assert_eq!(
+                String::from_utf8(d.source_bytes()).unwrap(),
+                expected,
+                "{src:?} {affinity:?}"
+            );
+            assert_eq!(context(&d, at + 3), before, "{expected:?}");
+            assert_reopens_as_displayed(&d, expected);
+        }
+    }
+}
+
+#[test]
+fn rich_text_fills_a_generated_list_paragraph_without_leaving_markup() {
+    let src = "- - - abc";
+    let mut e = Editor::open(src, Format::Markdown);
+    edit(&mut e, 0, "O", src);
+    e.paste_plain("**Q**");
+    let saved = e.source();
+    assert_eq!(saved, "- - - **Q**\n    - abc");
+    assert_reopens_as_displayed(e.document(), &saved);
+}

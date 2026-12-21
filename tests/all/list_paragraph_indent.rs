@@ -105,12 +105,12 @@ fn tab_after_leaving_a_list_matches_option_enter_and_shift_tab_leaves_again() {
         assert!(matches!(last_kind(&core), BlockKind::ListItem { item_start: false, .. }), "{original:?}");
         keys(&mut core, view, "x");
         assert_eq!(source(&core), continued, "{original:?}");
+        assert!(!continued.contains("<span></span>"), "{continued:?}");
         reopen(&core);
         key(&mut core, view, Key::Left);
         key(&mut core, view, Key::BackTab);
         let lifted = source(&core);
-        // Typing into bare blank rows spells the paragraph without the
-        // passive body that the moved paragraph retains.
+        // A moved paragraph retains its original final terminator.
         if !terminated { assert_eq!(lifted, outside, "{original:?}"); }
         assert_eq!(core.document().text(), outside_text, "{original:?}");
         assert_eq!(last_kind(&core), BlockKind::Paragraph, "{original:?}");

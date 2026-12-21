@@ -84,15 +84,15 @@ pub(super) fn empty_insertion_patches(
     )]))
 }
 
-const PLACEHOLDER: &str = "<span></span>";
+pub(super) const PLACEHOLDER: &str = "<span></span>";
 
 /// The source range of the empty `<span></span>` that alone keeps the empty
 /// paragraph at `at` open inside a quote or list item.
-pub(super) fn placeholder_source_range(
+pub(super) fn generated_placeholder_range(
     document: &super::Document,
     at: usize,
 ) -> Result<Option<Range<usize>>, super::DocumentError> {
-    if document.format() != super::Format::Markdown {
+    if document.format() != super::Format::Markdown || !document.state().source.has_generated_placeholders() {
         return Ok(None);
     }
     if let Some(table) = document.projection().table_at(at) {
@@ -117,13 +117,8 @@ pub(super) fn placeholder_source_range(
     for downstream in [true, false] {
         let Some(source) = document.projection().source_insertion_point(at, downstream) else { continue };
         let Some(line) = lines.line_at_offset(source).and_then(|index| lines.get(index)) else { continue };
-        let bytes = document.state().source.bytes_in(line.clone()).ok_or(super::DocumentError::AmbiguousProjection)?;
-        let decoded = document.encoding().decode_region(&bytes, line.start)?.text;
-        let text = decoded.trim_end_matches(['\r', '\n']);
-        let container = container_prefix(text);
-        if text[container..].trim_end_matches([' ', '\t']) == PLACEHOLDER {
-            let start = line.start + document.encoding().encode_fragment(&text[..container])?.len();
-            return Ok(Some(start..start + document.encoding().encode_fragment(PLACEHOLDER)?.len()));
+        if let Some(range) = document.state().source.placeholder_in(line) {
+            return Ok(Some(range));
         }
     }
     Ok(None)
@@ -140,10 +135,7 @@ pub(super) fn placeholder_insertion_patches(
     if !range.is_empty() || replacement.is_empty() || replacement.contains('\n') {
         return Ok(None);
     }
-    let Some(source) = placeholder_source_range(document, range.start)? else { return Ok(None) };
-    if !document.is_generated_placeholder(&source) {
-        return Ok(None);
-    }
+    let Some(source) = generated_placeholder_range(document, range.start)? else { return Ok(None) };
     let syntax = document.escape_markdown_source_text(source.start, replacement)?;
     Ok(Some(vec![super::SourcePatch::primary(source, document.encoding().encode_fragment(&syntax)?)]))
 }

@@ -202,18 +202,6 @@ impl Document {
         Some((block.range.start, fenced))
     }
 
-    /// Record that the empty paragraph at `at` is held open by a placeholder
-    /// the current edit generated, so the next typed text may replace it.
-    pub(crate) fn note_generated_placeholder(&mut self, at: usize) {
-        self.generated_placeholder = super::markdown_quotes::placeholder_source_range(self, at).ok().flatten()
-            .map(|range| (self.revision(), range));
-    }
-
-    pub(super) fn is_generated_placeholder(&self, range: &Range<usize>) -> bool {
-        self.generated_placeholder.as_ref().is_some_and(|(revision, generated)|
-            *revision == self.revision() && generated == range)
-    }
-
     pub(crate) fn preview_code_capabilities(&self, range: &Range<usize>) -> Option<(bool, bool)> {
         self.preview_code_lines(range).ok().flatten().map(|lines| self.preview_code_shift_capabilities(&lines))
     }

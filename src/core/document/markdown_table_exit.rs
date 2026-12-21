@@ -68,7 +68,7 @@ impl Document {
             patches.push(SourcePatch::primary(row, Vec::new()));
         }
         patches.push(SourcePatch::primary(exit.source, separator));
-        let prepared = if exit.break_at == exit.tail.end {
+        let mut prepared = if exit.break_at == exit.tail.end {
             self.prepare_exit_split(exit.tail.clone(), patches)?
         } else {
             // Keep the comment outside both edits so its anchors survive
@@ -80,6 +80,7 @@ impl Document {
             edits.push(TextEdit::new(exit.break_at..exit.break_at, "\n"));
             self.prepare_text_edits_with_patch_policy(edits, Some(patches), true)?
         };
+        self.record_structural_placeholders(&mut prepared)?;
         let PreparedPublication::State(candidate) = &prepared.publication else {
             return Err(DocumentError::VerificationFailed.into());
         };

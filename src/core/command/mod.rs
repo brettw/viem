@@ -837,7 +837,6 @@ impl EditSessionProgram {
 /// Code context an Insert Enter starts from.
 #[derive(Clone, Copy, Debug)]
 struct CodeEnterContext {
-    in_code: bool,
     indented_start: Option<usize>,
 }
 
@@ -10990,23 +10989,17 @@ impl CommandInterpreter {
     fn code_enter_context(&self, document: &Document) -> CodeEnterContext {
         let in_code = document.preview_code_language(self.cursor).is_some();
         CodeEnterContext {
-            in_code,
             indented_start: in_code.then(|| document.preview_code_block_kind(self.cursor)).flatten()
                 .and_then(|(start, fenced)| (!fenced).then_some(start)),
         }
     }
 
-    /// An Enter that leaves a Preview code block may write a placeholder to
-    /// keep the new paragraph in its quote or list; the first typed text
-    /// replaces it. One that adds a blank last row to indented code fences
-    /// the block, which leaving Insert undoes when it can.
+    /// Enter on a blank last row of indented code fences the block,
+    /// which leaving Insert undoes when it can.
     fn after_code_enter(&mut self, document: &mut Document, before: CodeEnterContext,
         result: &Result<CommandOutput, DocumentError>) {
         if result.is_err() {
             return;
-        }
-        if before.in_code && document.preview_code_language(self.cursor).is_none() {
-            document.note_generated_placeholder(self.cursor);
         }
         if let Some(start) = before.indented_start
             .filter(|start| document.preview_code_block_kind(self.cursor) == Some((*start, true)))
@@ -16590,13 +16583,10 @@ fn prepared_list_enter_cursor(document: &Document, prepared: &PreparedModelTrans
     prepared_cursor(document, prepared, at, Association::AfterInsertion)
 }
 
-/// Commit a table exit and note the placeholder that may hold its new
-/// paragraph open in a quote or list item, so typing replaces it.
 pub(super) fn commit_table_exit(document: &mut Document, request: ModelRequest, cursor: usize) -> Result<usize, DocumentError> {
     let prepared = document.prepare_model_request(request).map_err(command_document_error)?;
     document.prepared_text_point(&prepared, cursor)?;
     document.commit_model_transaction(prepared).map_err(command_document_error)?;
-    document.note_generated_placeholder(cursor);
     Ok(cursor)
 }
 

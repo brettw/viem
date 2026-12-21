@@ -87,6 +87,10 @@ container, including its first and last lines.
   with the same open-line intention as `o`/`O`; only how a copy is inserted
   differs. Rich rows are inserted with their copied formatting; code receives
   them, and plain registers everywhere, as literal lines.
+- A characterwise put at the start of a list continuation keeps the
+  inserted paragraphs and retained text in the same item. At the start
+  of an item's first paragraph, additional paragraphs may open siblings.
+  The original text keeps its inline markup.
 - `o`, `O` and Enter at a line's end keep the new line in the container.
 - Opening above a list continuation keeps the new paragraph and the
   continuation in the same item. A heading inside a list is a paragraph of
@@ -120,6 +124,9 @@ container, including its first and last lines.
   editable paragraph after it in the same list item and quotes as the
   table. An empty inline span can hold that place when indentation alone
   would end the item.
+- The first text in an empty paragraph replaces the span generated to
+  hold it open. This applies even after editing elsewhere or undoing
+  input. Spans already in a file when opened remain authored source.
 - Turning either button off with the caret on an empty final line of a quote
   or code block that has other lines ends the container before that line, as
   Enter's exit does.

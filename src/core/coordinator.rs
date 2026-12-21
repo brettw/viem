@@ -6185,11 +6185,7 @@ impl<P: TextMeasurementProvider> Core<P> {
                     return Err(CoreError::StaleLogicalSelection);
                 }
                 self.reject_table_block_formatting(&expected)?;
-                // Ending a contained code block at its final blank row leaves a
-                // placeholder paragraph, which typing replaces as after Enter.
-                let leaving_code = expected.range().is_empty()
-                    && self.document.preview_code_language(expected.range().start).is_some();
-                let result = self.apply_native_model_request(
+                return self.apply_native_model_request(
                     view_id,
                     ModelRequest::SetParagraphStyle {
                         document: expected.document(),
@@ -6198,14 +6194,6 @@ impl<P: TextMeasurementProvider> Core<P> {
                         style,
                     },
                 );
-                if result.is_ok() && leaving_code {
-                    if let Some(at) = self.views.get(&view_id).map(|view| view.commands.cursor())
-                        .filter(|at| self.document.preview_code_language(*at).is_none())
-                    {
-                        self.document.note_generated_placeholder(at);
-                    }
-                }
-                return result;
             }
             CoreEvent::AssignNamedStyle {
                 expected,

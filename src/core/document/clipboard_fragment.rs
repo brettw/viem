@@ -846,6 +846,18 @@ impl Document {
             vec![0..self.source_byte_len()]
         } else if let Some(plan) = &plan {
             plan.ranges.clone()
+        } else if source_edit.range.is_empty() && self.format().is_markdown() {
+            // A rich fragment carries its own delimiters. After a split the
+            // caret can be at the very end of a code span, where the normal
+            // typing point lies inside the closing ticks.
+            let at = source_edit.range.start;
+            if let Some(empty) = super::super::markdown_quotes::generated_placeholder_range(self, at)? {
+                vec![empty]
+            } else if let Some(close) = super::super::markdown_code::closing_boundary(self, at)? {
+                vec![close.end..close.end]
+            } else {
+                super::super::rich_text::text_source_runs(self, &source_edit.range)?
+            }
         } else {
             super::super::rich_text::text_source_runs(self, &source_edit.range)?
         };

@@ -325,9 +325,9 @@ fn multiline_rich_paste_uses_the_first_touching_list_owner() {
         ("> - parent\n>   - child\n> - tail", 7,
             "> - parent\n>   - X\n>   - Ychild\n> - tail"),
         ("- parent\n  - child\n\n  continuation\n- tail", 13,
-            "- parent\n  - child\n\n  X\n- Ycontinuation\n- tail"),
+            "- parent\n  - child\n\n  X\n\n  Ycontinuation\n- tail"),
         ("- first\n\n  <span></span>\n- tail", 6,
-            "- first\n\n  X\n- Y<span></span>\n- tail"),
+            "- first\n\n  X\n\n  Y<span></span>\n- tail"),
         ("-\n- tail", 0, "- X\n- Y\n- tail"),
     ] {
         let mut document = open(source.as_bytes(), Format::Markdown);

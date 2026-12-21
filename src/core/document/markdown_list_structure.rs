@@ -956,16 +956,16 @@ fn paragraph_insertion_patches(
     }).ok_or(DocumentError::AmbiguousProjection)?;
     let row = document.markdown_body_prefix(&owner)?;
     let markers = row.text.as_str();
-    // Opening a sibling would leave a quote entered partway through
-    // this item. Continue that quoted paragraph at its own depth.
-    let continuation = if block.quote_depth > owner.quote_depth {
-        let (_, _, prefix) = document.markdown_list_continuation_at_depth(at, &block, block.quote_depth)
+    // A continuation has no label of its own. Its breaks belong to
+    // the same item, even when the payload ends with a paragraph break.
+    let continuation = if block.id != owner.id || block.heading_level().is_some() {
+        let prefix = document.markdown_continuation_prefix(&block, at)
             .map_err(|_| DocumentError::AmbiguousProjection)?;
         Some(super::markdown_split::paragraph_separator(&block, at, &prefix))
     } else { None };
     let parsed = crate::document::markdown_blocks::ListPrefix::parse(markers, !owner.range.is_empty())
         .ok_or(DocumentError::AmbiguousProjection)?;
-    let insert_before_label = at == owner.range.start
+    let insert_before_label = continuation.is_none() && at == owner.range.start
         && breaks
             .last()
             .is_some_and(|last| *last + 1 == text.len());
@@ -1011,13 +1011,18 @@ fn paragraph_insertion_patches(
     let source_at = if insert_before_label {
         row.source_boundary(parsed.marker.start).ok_or(DocumentError::AmbiguousProjection)?
     } else {
-        document.insertion_site(&block, at, affinity.unwrap_or(BoundaryAffinity::Downstream), InsertionKind::Inline)?
+        // A paragraph payload at the start precedes retained inline
+        // openers. Putting it inside would strand them across list items.
+        document.insertion_site(&block, at, affinity.unwrap_or(BoundaryAffinity::Downstream), InsertionKind::Split)?
     };
     if !insert_before_label && block.range.is_empty() && !markers.ends_with([' ', '\t']) {
         syntax.insert(0, ' ');
     }
+    let target = if !insert_before_label && block.range.is_empty() {
+        super::super::markdown_quotes::generated_placeholder_range(document, at)?
+    } else { None };
     Ok(Some(vec![SourcePatch::primary(
-        source_at..source_at,
+        target.unwrap_or(source_at..source_at),
         document.encoding().encode_fragment(&syntax)?,
     )]))
 }

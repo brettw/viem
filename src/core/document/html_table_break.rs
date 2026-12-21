@@ -114,13 +114,11 @@ impl Document {
                         from..to,
                         self.encoding().encode_fragment(&replacement)?,
                     );
-                    return self
-                        .prepare_text_edits_with_patch_policy(
-                            vec![TextEdit::new(at..at, "")],
-                            Some(vec![patch]),
-                            true,
-                        )
-                        .map(Some);
+                    let mut prepared = self.prepare_text_edits_with_patch_policy(
+                        vec![TextEdit::new(at..at, "")], Some(vec![patch]), true,
+                    )?;
+                    self.record_structural_placeholders(&mut prepared)?;
+                    return Ok(Some(prepared));
                 }
                 if ordered {
                     // Only the following siblings using this marker and
@@ -222,7 +220,8 @@ impl Document {
         {
             return Err(DocumentError::AmbiguousProjection.into());
         }
-        let prepared = self.prepare_exit_split(at..at, patches)?;
+        let mut prepared = self.prepare_exit_split(at..at, patches)?;
+        self.record_structural_placeholders(&mut prepared)?;
         let PreparedPublication::State(candidate) = &prepared.publication else {
             return Err(DocumentError::VerificationFailed.into());
         };

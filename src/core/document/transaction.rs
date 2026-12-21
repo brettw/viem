@@ -1251,7 +1251,6 @@ impl Document {
             configuration: self.configuration.clone(),
             view_format_prefetch: Default::default(),
             reference_cache: Default::default(),
-            generated_placeholder: None,
         }
     }
 
@@ -1315,6 +1314,31 @@ impl Document {
         })
     }
 
+    /// Only structural generators call this, never typing, paste or source
+    /// edits. Mark the exact spans in their new separator syntax. Retained
+    /// authored spans and their attributes are never disposable.
+    pub(super) fn record_structural_placeholders(
+        &self, prepared: &mut PreparedModelTransaction,
+    ) -> Result<(), DocumentError> {
+        let PreparedPublication::State(state) = &mut prepared.publication else { return Ok(()) };
+        if !self.format().is_markdown() { return Ok(()); }
+        let marker = self.encoding().encode_fragment(super::markdown_quotes::PLACEHOLDER)?;
+        let mut delta = 0isize;
+        for patch in &prepared.summary.source_patches {
+            let start = patch.range.start.checked_add_signed(delta).ok_or(DocumentError::VerificationFailed)?;
+            delta += patch.replacement.len() as isize - patch.range.len() as isize;
+            for (offset, _) in patch.replacement.windows(marker.len()).enumerate().filter(|(_, bytes)| *bytes == marker) {
+                // A composed patch can copy existing syntax. In that case
+                // its ownership is ambiguous, so keep it verbatim.
+                if patch.range.len() >= marker.len() && self.source_bytes_in(patch.range())?
+                    .windows(marker.len()).any(|bytes| bytes == marker) { break; }
+                let position = start + offset;
+                state.source.record_placeholder(position..position + marker.len());
+            }
+        }
+        Ok(())
+    }
+
     /// Prepare and verify a revision-bound model operation without mutation.
     pub fn prepare_model_request(
         &self,
@@ -1330,6 +1354,12 @@ impl Document {
             .is_markdown()
             .then(|| markdown_numbering::scope(&request))
             .flatten();
+        let structural_paragraph = matches!(request, ModelRequest::OpenLine { .. }
+            | ModelRequest::ContinueList { .. } | ModelRequest::InsertListParagraph { .. }
+            | ModelRequest::IndentListParagraph { .. } | ModelRequest::IndentList { .. }
+            | ModelRequest::SetListStyle { .. })
+            // Backspace exits an empty list item through a paragraph reset.
+            || matches!(&request, ModelRequest::SetParagraphStyle { range, .. } if range.is_empty());
         let prepared = match request {
             ModelRequest::ApplyFragmentEdits { edits, .. } => self.prepare_fragment_edits(edits),
             ModelRequest::SetInlineProperty { range, property, enabled, .. } => self.prepare_preserving_autolinks(&range,
@@ -1448,6 +1478,7 @@ impl Document {
         let mut prepared = if let Some(range) = numbering {
             self.prepare_markdown_numbering(prepared, range)?
         } else { prepared };
+        if structural_paragraph { self.record_structural_placeholders(&mut prepared)?; }
         self.attach_prepared_source_map(&mut prepared)?;
         Ok(prepared)
     }

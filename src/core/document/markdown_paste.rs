@@ -100,6 +100,18 @@ fn push_unit(text: &str, mut range: Range<usize>, paragraph: bool, units: &mut V
     }
 }
 
+/// Only an unrepresentable fragment may fall back to literal paste.
+/// A failed verification must reach the transaction owner unchanged.
+fn rich_paste_candidate<T>(
+    candidate: Result<Option<T>, ModelTransactionError>,
+) -> Result<Option<T>, ModelTransactionError> {
+    match candidate {
+        Err(ModelTransactionError::Document(DocumentError::UnsupportedFormatting
+            | DocumentError::FormattedPayloadCannotReproject | DocumentError::AmbiguousProjection)) => Ok(None),
+        other => other,
+    }
+}
+
 impl Document {
     /// Interpret external text as Markdown at `range` in Markdown Preview.
     /// `None` means the destination keeps literal text (code, tables and
@@ -161,7 +173,7 @@ impl Document {
             if text == source {
                 return Ok(None);
             }
-            return Ok(self.prepare_rich_paragraph(range.clone(), source, &fragment, &text).ok().flatten()
+            return Ok(self.prepare_rich_paragraph(range.clone(), source, &fragment, &text)?
                 .map(|prepared| (prepared, range.start + text.len())));
         }
         if self.projection().table_cell_at(range.start).is_some()
@@ -169,13 +181,7 @@ impl Document {
         {
             return Ok(None);
         }
-        match self.prepare_structural_markdown_paste(range, &paste) {
-            // An unsupported destination can keep literal input. A failed
-            // proof of a supported edit must never retry as escaped text.
-            Err(error @ ModelTransactionError::Document(DocumentError::VerificationFailed)) => Err(error),
-            Err(_) => Ok(None),
-            Ok(result) => Ok(result),
-        }
+        rich_paste_candidate(self.prepare_structural_markdown_paste(range, &paste))
     }
 
     /// Code spans, code blocks, tables, rules and passive HTML keep literal text.
@@ -378,10 +384,7 @@ impl Document {
                 .map_err(|_| DocumentError::FormattedPayloadCannotReproject)?;
             Some(self.prepare_formatted_payload_edits(vec![FormattedPayloadEdit::new(at..at, payload)])?)
         } else {
-            // A partial paragraph touching an inline code delimiter may
-            // have no rich representation. As for a single-paragraph paste,
-            // let the destination keep the payload literal in that case.
-            self.prepare_rich_paragraph(at..at, source, &fragment, &text).ok().flatten()
+            self.prepare_rich_paragraph(at..at, source, &fragment, &text)?
         };
         Ok(prepared.map(|prepared| (prepared, text.len())))
     }
@@ -398,11 +401,11 @@ impl Document {
         text: &str,
     ) -> Result<Option<PreparedModelTransaction>, ModelTransactionError> {
         if self.bare_url_meets_neighbor(&range, source)? {
-            if let Some(prepared) = self.prepare_verbatim_paragraph(range.clone(), source, text).ok().flatten() {
+            if let Some(prepared) = rich_paste_candidate(self.prepare_verbatim_paragraph(range.clone(), source, text))? {
                 return Ok(Some(prepared));
             }
         }
-        self.prepare_clipboard_fragment(range, fragment, text)
+        rich_paste_candidate(self.prepare_clipboard_fragment(range, fragment, text))
     }
 
     /// Whether a bare URL at either end of pasted Markdown touches a word
@@ -815,7 +818,15 @@ fn common_suffix(left: &str, right: &str) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::Paste;
+    use super::{rich_paste_candidate, DocumentError, ModelTransactionError, Paste};
+
+    #[test]
+    fn rich_paste_only_falls_back_for_unrepresentable_input() {
+        let failed = |error: DocumentError| rich_paste_candidate::<()>(Err(error.into()));
+        assert!(matches!(failed(DocumentError::VerificationFailed),
+            Err(ModelTransactionError::Document(DocumentError::VerificationFailed))));
+        assert!(matches!(failed(DocumentError::UnsupportedFormatting), Ok(None)));
+    }
 
     #[test]
     fn units_are_top_level_blocks_with_whole_lines() {
