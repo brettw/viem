@@ -124,9 +124,11 @@ container, including its first and last lines.
   editable paragraph after it in the same list item and quotes as the
   table. An empty inline span can hold that place when indentation alone
   would end the item.
-- The first text in an empty paragraph replaces the span generated to
-  hold it open. This applies even after editing elsewhere or undoing
-  input. Spans already in a file when opened remain authored source.
+- Typing or pasting blocks into an empty paragraph replaces the span
+  generated to hold it open, keeping the surrounding list item and quotes.
+  Deleting the last character restores the span in the same edit when
+  the paragraph needs it. This applies even after editing elsewhere or
+  undoing input. Spans already in a file when opened remain authored source.
 - Turning either button off with the caret on an empty final line of a quote
   or code block that has other lines ends the container before that line, as
   Enter's exit does.

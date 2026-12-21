@@ -1726,3 +1726,162 @@ fn rich_text_fills_a_generated_list_paragraph_without_leaving_markup() {
     assert_eq!(saved, "- - - **Q**\n    - abc");
     assert_reopens_as_displayed(e.document(), &saved);
 }
+
+#[test]
+fn deleting_the_last_character_restores_a_reusable_list_paragraph() {
+    for (action, src) in [
+        ("O", "- q\n\n  abc"),
+        ("O", "1. q\n\n   abc"),
+        ("O", "- - - abc"),
+        ("O", "* * * **abc**"),
+        ("O", "> - - - abc"),
+        ("O", "- > abc"),
+        ("O", "> - > abc"),
+        ("O", "- # abc"),
+        ("o", "- # abc"),
+    ] {
+        let mut e = Editor::open(src, Format::Markdown);
+        let at = e.document().text().find("abc").unwrap();
+        edit(&mut e, at, action, src);
+        let empty = e.source();
+        assert!(empty.contains("<span></span>"), "{src:?} -> {empty:?}");
+        e.type_keys("Q");
+        assert_eq!(e.source(), empty.replace("<span></span>", "Q"));
+        e.key(Key::Backspace);
+        assert_eq!(e.source(), empty, "{src:?}");
+        assert_reopens_as_displayed(e.document(), src);
+        e.type_keys("R");
+        e.key(Key::Escape);
+        let filled = empty.replace("<span></span>", "R");
+        assert_eq!(e.source(), filled, "{src:?}");
+        assert_reopens_as_displayed(e.document(), src);
+        assert_exact_undo_redo(&mut e, src, &filled, src);
+    }
+}
+
+#[test]
+fn deleting_and_retyping_after_a_table_keeps_the_paragraph_in_its_item() {
+    for src in ["- abc", "> - abc", "- > abc", "1. > abc", "- - - abc"] {
+        for action in ["Table", "HTML"] {
+            let mut e = Editor::open(src, Format::Markdown);
+            edit(&mut e, 3, action, src);
+            e.key(Key::Escape);
+            let empty = e.source();
+            e.type_keys("GAQ");
+            e.key(Key::Escape);
+            let filled = e.source();
+            e.type_keys("x");
+            assert_eq!(e.source(), empty, "{src:?} {action}");
+            assert_reopens_as_displayed(e.document(), src);
+            assert_exact_undo_redo(&mut e, &filled, &empty, src);
+            e.type_keys("GAR");
+            assert_eq!(e.source(), empty.replace("<span></span>", "R"));
+            assert_reopens_as_displayed(e.document(), src);
+        }
+    }
+}
+
+#[test]
+fn a_block_paste_fills_a_generated_paragraph_in_its_container() {
+    for (src, prefix) in [
+        ("- q\n\n  abc", "  "),
+        ("1. q\n\n   abc", "   "),
+        ("- > abc", "  > "),
+        ("> - > abc", ">   > "),
+        ("- # abc", "  "),
+        ("- - - abc", "      "),
+        ("# abc", ""),
+    ] {
+        let mut e = Editor::open(src, Format::Markdown);
+        let at = e.document().text().find("abc").unwrap();
+        edit(&mut e, at, "O", src);
+        let empty = e.source();
+        e.paste_plain("P1\n\nP2\n");
+        let saved = e.source();
+        assert_eq!(
+            saved,
+            empty.replace("<span></span>", &format!("P1\n{prefix}\n{prefix}P2")),
+            "{src:?}"
+        );
+        assert_reopens_as_displayed(e.document(), &saved);
+        assert_exact_undo_redo(&mut e, &empty, &saved, &saved);
+    }
+}
+
+#[test]
+fn block_paste_replaces_the_paragraph_after_a_terminal_table() {
+    for (src, prefix) in [("- abc", "  "), ("- > abc", "  > "), ("> - abc", ">   ")] {
+        for action in ["Table", "HTML"] {
+            let mut e = Editor::open(src, Format::Markdown);
+            edit(&mut e, 3, action, src);
+            e.key(Key::Escape);
+            let empty = e.source();
+            e.type_keys("GA");
+            e.paste_plain("P1\n\nP2\n");
+            let saved = e.source();
+            assert_eq!(
+                saved,
+                empty.replace("<span></span>", &format!("P1\n{prefix}\n{prefix}P2")),
+                "{src:?} {action}"
+            );
+            assert!(e.document().text().ends_with("P1\nP2"), "{saved:?}");
+            assert_reopens_as_displayed(e.document(), &saved);
+            assert_exact_undo_redo(&mut e, &empty, &saved, &saved);
+        }
+    }
+}
+
+#[test]
+fn a_multiline_paste_after_a_code_span_keeps_the_head_outside_code() {
+    for (src, at) in [
+        ("`abc`", 3),
+        ("a `bc` d", 4),
+        ("- `abc`", 3),
+        ("> `abc`", 3),
+    ] {
+        for paste in ["x\n\ny", "x\n\ny\n"] {
+            let mut e = Editor::open(src, Format::Markdown);
+            let code = context(e.document(), at - 1);
+            e.type_keys("i");
+            e.place(at);
+            e.paste_plain(paste);
+            let saved = e.source();
+            assert!(saved.contains("`x\n"), "{src:?} -> {saved:?}");
+            assert_eq!(context(e.document(), at - 1), code);
+            assert_eq!(context(e.document(), at), (vec![], None));
+            assert_reopens_as_displayed(e.document(), &saved);
+            assert_exact_undo_redo(&mut e, src, &saved, &saved);
+        }
+    }
+}
+
+#[test]
+fn a_characterwise_put_before_an_item_heading_keeps_the_heading_on_its_text() {
+    for (keys, result) in [
+        ("gg0vj$\"ay", "- X\n\n  Y\n\n  # q"),
+        ("gg0vj\"ay", "- X\n\n  # Yq"),
+    ] {
+        let src = "X\n\nY\n\n- # q\n\n  abc";
+        let mut e = Editor::open(src, Format::Markdown);
+        e.type_keys(keys);
+        e.place(e.document().text().find('q').unwrap());
+        e.type_keys("\"aP");
+        let saved = e.source();
+        assert_eq!(saved, format!("X\n\nY\n\n{result}\n\n  abc"));
+        assert_reopens_as_displayed(e.document(), &saved);
+        assert_exact_undo_redo(&mut e, src, &saved, &saved);
+    }
+}
+
+#[test]
+fn emptying_a_paragraph_does_not_make_an_authored_span_disposable() {
+    for src in ["- q\n\n  <span></span>Q", "- - - Q<span id='keep'></span>"] {
+        let mut e = Editor::open(src, Format::Markdown);
+        e.place(e.document().text().find('Q').unwrap());
+        e.type_keys("x");
+        assert_eq!(e.source(), src.replace('Q', ""));
+        e.type_keys("iR");
+        assert_eq!(e.source().replace('R', ""), src.replace('Q', ""));
+        assert_reopens_as_displayed(e.document(), src);
+    }
+}

@@ -726,32 +726,24 @@ pub(super) fn preserve_empty_item_boundaries(
     patches: &mut Vec<SourcePatch>,
 ) -> Result<(), DocumentError> {
     let projection = document.projection();
-    for edit in edits.iter().filter(|edit| edit.replacement.is_empty()) {
+    for (index, edit) in edits.iter().enumerate() {
+        if edit.range.is_empty() || !edit.replacement.is_empty() { continue; }
         for block in projection.blocks_for_region(&edit.range) {
-            if block.range.is_empty() || edit.range != block.range
+            if !markdown_block_styles::empties_body(&edits[index..], &block.range)
                 || !matches!(block.kind, BlockKind::ListItem { item_start: true, .. }) {
                 continue;
             }
-            if block.containers.iter().rposition(|member|
-                member.container.kind == super::super::ContainerKind::ListItem)
-                .is_some_and(|item| block.containers[item + 1..].iter().any(|member|
-                    member.container.kind == super::super::ContainerKind::Quote))
+            if block.heading_level().is_some() || block.style.is_code_block() || block.markdown_html {
+                continue;
+            }
+            // The same bare marker that needs a body when opening a line
+            // needs it again after the last character has been deleted.
+            if super::markdown_list_edit::quote_inside_item(&block)
+                || crate::document::markdown_blocks::ListPrefix::parse(
+                    &document.markdown_body_prefix(&block)?.text, true,
+                ).is_some_and(|markers| markers.needs_empty_body)
             {
-                // A heading already supplies an empty leaf, and the sole
-                // document paragraph has an empty fallback. Neither needs
-                // synthetic body syntax that would survive later cc typing.
-                if block.style.0.starts_with("Heading") || projection.block_count() == 1 {
-                    continue;
-                }
-                // An empty quote nested inside an item otherwise has no body
-                // leaf on reopen. Keep the selected paragraph as an explicit
-                // passive empty body, without retaining any selected text.
-                let end = projection.source_insertion_point(block.range.end, false)
-                    .ok_or(DocumentError::AmbiguousProjection)?;
-                if let Some(patch) = patches.iter_mut().find(|patch|
-                    patch.range.start < end && end <= patch.range.end && patch.replacement.is_empty()) {
-                    patch.replacement = document.encoding().encode_fragment("<span></span>")?;
-                }
+                markdown_block_styles::preserve_empty_body(document, &block, patches)?;
                 continue;
             }
             let next = projection.blocks_for_region(&(block.range.end + 1..block.range.end + 1))
@@ -775,12 +767,7 @@ pub(super) fn preserve_empty_item_boundaries(
                 } else {
                     // Prose needs its retained separator and an empty first
                     // body; otherwise it collapses or leaves the item's owner.
-                    let end = projection.source_insertion_point(block.range.end, false)
-                        .ok_or(DocumentError::AmbiguousProjection)?;
-                    if let Some(patch) = patches.iter_mut().find(|patch|
-                        patch.range.start < end && end <= patch.range.end && patch.replacement.is_empty()) {
-                        patch.replacement = document.encoding().encode_fragment("<span></span>")?;
-                    }
+                    markdown_block_styles::preserve_empty_body(document, &block, patches)?;
                 }
             }
         }
@@ -1002,6 +989,20 @@ fn paragraph_insertion_patches(
         }
         start = boundary + 1;
     }
+    // Complete paragraphs precede the retained heading marker. Only a
+    // trailing partial paragraph joins the body after that marker.
+    let affinity = affinity.unwrap_or(BoundaryAffinity::Downstream);
+    if at == block.range.start && block.heading_level().is_some() && !block.range.is_empty() {
+        let point = document.insertion_site(&block, at, affinity, InsertionKind::Block)?;
+        let mut patches = vec![SourcePatch::primary(point..point, document.encoding().encode_fragment(&syntax)?)];
+        if start < text.len() {
+            let body = document.insertion_site(&block, at, affinity, InsertionKind::Split)?;
+            let mut tail = String::new();
+            push_segment(&mut tail, &text[start..], true);
+            patches.push(SourcePatch::primary(body..body, document.encoding().encode_fragment(&tail)?));
+        }
+        return Ok(Some(patches));
+    }
     push_segment(&mut syntax, &text[start..], true);
     if !insert_before_label && at == block.range.end && start == text.len()
         && super::markdown_list_edit::quote_inside_item(&block)
@@ -1013,7 +1014,7 @@ fn paragraph_insertion_patches(
     } else {
         // A paragraph payload at the start precedes retained inline
         // openers. Putting it inside would strand them across list items.
-        document.insertion_site(&block, at, affinity.unwrap_or(BoundaryAffinity::Downstream), InsertionKind::Split)?
+        document.insertion_site(&block, at, affinity, InsertionKind::Split)?
     };
     if !insert_before_label && block.range.is_empty() && !markers.ends_with([' ', '\t']) {
         syntax.insert(0, ' ');

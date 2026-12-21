@@ -181,7 +181,7 @@ impl Document {
         {
             return Ok(None);
         }
-        rich_paste_candidate(self.prepare_structural_markdown_paste(range, &paste))
+        rich_paste_candidate(self.prepare_structural_markdown_paste(range, affinity, &paste))
     }
 
     /// Code spans, code blocks, tables, rules and passive HTML keep literal text.
@@ -198,6 +198,7 @@ impl Document {
     fn prepare_structural_markdown_paste(
         &self,
         range: Range<usize>,
+        affinity: BoundaryAffinity,
         paste: &Paste,
     ) -> Result<Option<(PreparedModelTransaction, usize)>, ModelTransactionError> {
         let mut scratch = self.scratch_document();
@@ -231,16 +232,22 @@ impl Document {
         // A top-level block would terminate the parent of a continuation
         // or nested item. Keep the intervening blocks inside that item.
         // The same applies between two halves of a heading in an item.
-        if !merge_head && !merge_tail && !blocks.is_empty() && after
-            && (matches!(destination.kind, BlockKind::ListItem { item_start: false, .. })
-                || destination.list_level().is_some_and(|level| level > 0
-                    || before && destination.heading_level().is_some()))
-        {
+        // A generated empty paragraph is the destination itself. Fill it
+        // in place, keeping every enclosing item and quote.
+        let placeholder = if destination.range.is_empty() {
+            super::super::markdown_quotes::generated_placeholder_range(&scratch, at)?
+        } else { None };
+        let inside_item = after && (matches!(destination.kind, BlockKind::ListItem { item_start: false, .. })
+            || destination.list_level().is_some_and(|level| level > 0
+                || before && destination.heading_level().is_some()));
+        if !merge_head && !merge_tail && !blocks.is_empty() && (inside_item || placeholder.is_some()) {
             let markdown = paste.source(blocks);
             let expected = Document::from_bytes(markdown.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)?;
             let mut parent = destination.containers.iter().map(|m| m.container.kind).collect::<Vec<_>>();
             let mut syntax = String::new();
-            let (point, prefix) = if !before && destination.task_checkbox.is_some() {
+            let (point, prefix) = if let Some(empty) = &placeholder {
+                (empty.start, scratch.markdown_continuation_prefix(&destination, at)?)
+            } else if !before && destination.task_checkbox.is_some() {
                 // A checkbox must precede prose. Inserting a heading after
                 // it makes the heading literal. Place the pasted blocks
                 // just before the task marker, still in the parent item.
@@ -267,18 +274,20 @@ impl Document {
                 (scratch.insertion_site(&destination, at, BoundaryAffinity::Downstream, InsertionKind::Block)?,
                     scratch.markdown_continuation_prefix(&destination, at)?)
             };
-            let separator = markdown_split::paragraph_separator(&destination, at, &prefix);
             let mut text = String::new();
             if before {
                 syntax.push_str(&markdown_split::paragraph_separator(&destination, destination.range.end, &prefix));
                 text.push('\n');
             }
             syntax.push_str(&markdown.replace('\n', &format!("\n{prefix}")));
-            syntax.push_str(&separator);
             text.push_str(expected.text());
-            text.push('\n');
+            if after {
+                syntax.push_str(&markdown_split::paragraph_separator(&destination, at, &prefix));
+                text.push('\n');
+            }
             let edit = TextEdit::new(at..at, &text);
-            let mut patches = markdown_split::separator_patches(&scratch, &edit.range, point..point, &syntax)?;
+            let target = placeholder.unwrap_or(point..point);
+            let mut patches = markdown_split::separator_patches(&scratch, &edit.range, target, &syntax)?;
             scratch.preserve_markdown_edit_boundaries(
                 std::slice::from_ref(&edit), std::iter::once(&edit.range), &mut patches,
             )?;
@@ -306,7 +315,7 @@ impl Document {
             apply(&mut scratch, prepared)?;
         }
         if merge_head {
-            let Some((prepared, length)) = scratch.prepare_pasted_paragraph(at, paste.source(&units[..1]))? else {
+            let Some((prepared, length)) = scratch.prepare_pasted_paragraph(at, affinity, paste.source(&units[..1]))? else {
                 return Ok(None);
             };
             apply(&mut scratch, prepared)?;
@@ -336,7 +345,7 @@ impl Document {
             caret = if following { end + 1 } else { end };
         }
         if merge_tail {
-            let Some((prepared, length)) = scratch.prepare_pasted_paragraph(caret, paste.source(&units[last..]))? else {
+            let Some((prepared, length)) = scratch.prepare_pasted_paragraph(caret, affinity, paste.source(&units[last..]))? else {
                 return Ok(None);
             };
             apply(&mut scratch, prepared)?;
@@ -376,13 +385,15 @@ impl Document {
     fn prepare_pasted_paragraph(
         &self,
         at: usize,
+        affinity: BoundaryAffinity,
         source: &str,
     ) -> Result<Option<(PreparedModelTransaction, usize)>, ModelTransactionError> {
         let (fragment, text) = markdown_fragment(self, source)?;
         let prepared = if text == source {
             let payload = FormattedTextPayload::new(&self.hard_line_snapshot(), &text, Vec::new())
                 .map_err(|_| DocumentError::FormattedPayloadCannotReproject)?;
-            Some(self.prepare_formatted_payload_edits(vec![FormattedPayloadEdit::new(at..at, payload)])?)
+            let edit = FormattedPayloadEdit::new(at..at, payload).with_boundary_affinity(affinity);
+            Some(self.prepare_formatted_payload_edits(vec![edit])?)
         } else {
             self.prepare_rich_paragraph(at..at, source, &fragment, &text)?
         };

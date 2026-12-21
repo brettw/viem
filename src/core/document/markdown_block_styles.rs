@@ -594,6 +594,45 @@ pub(super) fn remove_empty_continuation_prefixes(
     Ok(())
 }
 
+/// Ordered edits starting here can remove a body in several adjacent
+/// pieces. The boundary repair and the local parser must agree when the
+/// last piece leaves an empty paragraph.
+pub(super) fn empties_body(edits: &[TextEdit], range: &Range<usize>) -> bool {
+    let mut at = range.start;
+    for edit in edits {
+        if edit.range.start != at || !edit.replacement.is_empty() {
+            break;
+        }
+        at = edit.range.end;
+        if at >= range.end {
+            return at == range.end && !range.is_empty();
+        }
+    }
+    false
+}
+
+/// Give a retained paragraph a body only if the deletion removes all
+/// of its syntax. An authored anchor can already hold the paragraph open.
+pub(super) fn preserve_empty_body(
+    document: &Document,
+    block: &super::super::Block,
+    patches: &mut [SourcePatch],
+) -> Result<(), DocumentError> {
+    let start = document.markdown_body_start(block)?;
+    let end = document.projection().source_insertion_point(block.range.end, false)
+        .ok_or(DocumentError::AmbiguousProjection)?;
+    let (_, line) = document.physical_line_ranges(document.physical_line_index_at_source(end)?)?;
+    let mut retained = Vec::new();
+    super::super::source_edit::append_uncovered_deletions(&(start..line.end), patches, &mut retained);
+    if retained.is_empty() {
+        if let Some(patch) = patches.iter_mut().find(|patch|
+            patch.range.start < end && end <= patch.range.end && patch.replacement.is_empty()) {
+            patch.replacement = document.encoding().encode_fragment(super::super::markdown_quotes::PLACEHOLDER)?;
+        }
+    }
+    Ok(())
+}
+
 /// An emptied continuation paragraph joins its two physical separators into
 /// one run. Preserve both retained logical boundaries: Markdown represents two
 /// paragraph boundaries with four physical endings, not three. An emptied
@@ -604,13 +643,8 @@ pub(super) fn preserve_empty_continuation_paragraphs(
     patches: &mut Vec<SourcePatch>,
 ) -> Result<(), DocumentError> {
     let projection = document.projection();
-    let mut seen = BTreeSet::new();
-    let mut deletions = edits
-        .iter()
-        .filter(|edit| !edit.range.is_empty() && edit.replacement.is_empty())
-        .collect::<Vec<_>>();
-    deletions.sort_by_key(|edit| (edit.range.start, edit.range.end));
-    for edit in &deletions {
+    for (index, edit) in edits.iter().enumerate() {
+        if edit.range.is_empty() || !edit.replacement.is_empty() { continue; }
         for block in projection.blocks_for_region(&edit.range) {
             if block.range.is_empty()
                 || block.style.is_code_block()
@@ -622,18 +656,8 @@ pub(super) fn preserve_empty_continuation_paragraphs(
                         ..
                     }
                 )
-                || block.range.start != edit.range.start
-                || !seen.insert(block.id)
+                || !empties_body(&edits[index..], &block.range)
             {
-                continue;
-            }
-            let mut deleted_end = block.range.start;
-            for deletion in &deletions {
-                if deletion.range.start == deleted_end {
-                    deleted_end = deletion.range.end;
-                }
-            }
-            if deleted_end != block.range.end {
                 continue;
             }
             let first = block.range.start == 0;
@@ -657,6 +681,12 @@ pub(super) fn preserve_empty_continuation_paragraphs(
                     other.range.start < boundary.end && boundary.start < other.range.end
                 })
             }) {
+                continue;
+            }
+            // Blank lines can preserve the paragraph count but cannot
+            // own list indentation. Supply a body before prefix cleanup.
+            if matches!(block.kind, BlockKind::ListItem { .. }) && !block.markdown_html {
+                preserve_empty_body(document, &block, patches)?;
                 continue;
             }
             let mut count = 0;

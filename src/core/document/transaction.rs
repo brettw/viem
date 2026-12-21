@@ -1314,8 +1314,8 @@ impl Document {
         })
     }
 
-    /// Only structural generators call this, never typing, paste or source
-    /// edits. Mark the exact spans in their new separator syntax. Retained
+    /// Structural generators and visible deletions can create an empty
+    /// paragraph. Mark the exact spans in their new syntax. Retained
     /// authored spans and their attributes are never disposable.
     pub(super) fn record_structural_placeholders(
         &self, prepared: &mut PreparedModelTransaction,
@@ -2619,6 +2619,9 @@ impl Document {
             PreparedPublication::State(candidate),
         );
         prepared.reprojected_region = reprojected_region;
+        if !authored_syntax && edits.iter().all(|edit| edit.replacement.is_empty()) {
+            self.record_structural_placeholders(&mut prepared)?;
+        }
         Ok(prepared)
     }
 
@@ -3218,6 +3221,9 @@ impl Document {
             PreparedPublication::State(candidate),
         );
         prepared.reprojected_region = built.reprojected_region;
+        if text_edits.iter().all(|edit| edit.replacement.is_empty()) {
+            self.record_structural_placeholders(&mut prepared)?;
+        }
         Ok(prepared)
     }
 
@@ -6806,7 +6812,7 @@ impl Document {
             return false;
         }
         let mut source_bodies = Vec::new();
-        for edit in edits {
+        for (index, edit) in edits.iter().enumerate() {
             if markdown_list_structure::empty_insertion_patches(self, &edit.range, &edit.replacement)
                 .is_ok_and(|patches| patches.is_some())
             {
@@ -6825,8 +6831,7 @@ impl Document {
             else {
                 return false;
             };
-            if edit.replacement.is_empty() && !block.range.is_empty()
-                && edit.range.start <= block.range.start && block.range.end <= edit.range.end {
+            if markdown_block_styles::empties_body(&edits[index..], &block.range) {
                 // An empty item can change the enclosing list's looseness.
                 return false;
             }
