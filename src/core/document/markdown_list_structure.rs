@@ -148,7 +148,19 @@ pub(super) fn joining_patches(
             .encoding()
             .encode_fragment(&decoded.text[..prefix])?
             .len() };
+    // A join can fill either empty side. Include only generated bodies
+    // in the deletion, never identical inline syntax from the file.
+    let has_text = first.range.start < range.start || range.end < last.range.end || !replacement.is_empty();
     let mut sources = vec![start..end];
+    if has_text {
+        for block in [first, last] {
+            if block.range.is_empty() {
+                if let Some(marker) = super::super::markdown_quotes::generated_placeholder_range(document, block.range.start)? {
+                    sources.push(marker);
+                }
+            }
+        }
+    }
     for selected in [range.start..first.range.end, last.range.start..range.end] {
         if !selected.is_empty() {
             sources.extend(
@@ -193,7 +205,7 @@ pub(super) fn joining_patches(
         let bytes = document
             .state()
             .source
-            .bytes_in(line.start..start)
+            .bytes_in(line.start..merged[0].start)
             .ok_or(DocumentError::AmbiguousProjection)?;
         let prefix = document.encoding().decode_region(&bytes, line.start)?.text;
         if !prefix.ends_with([' ', '\t']) {
@@ -717,6 +729,17 @@ pub(super) fn empty_insertion_patches(
     )]))
 }
 
+/// Opening a sibling and emptying an existing item must both account
+/// for the paragraph that will follow the empty marker.
+pub(super) fn following_continuation(
+    document: &Document, block: &crate::document::Block,
+) -> Option<crate::document::Block> {
+    let at = block.range.end + 1;
+    document.projection().blocks_for_region(&(at..at)).into_iter().find(|next|
+        next.range.start == at && matches!(next.kind, BlockKind::ListItem { item_start: false, .. })
+            && next.list_item_owner() == block.list_item_owner())
+}
+
 /// An empty item cannot interrupt preceding prose, including its parent.
 /// A dash can instead underline that prose as a Setext heading. Preserve the
 /// item with a local blank separator when an edit creates that spelling.
@@ -746,12 +769,7 @@ pub(super) fn preserve_empty_item_boundaries(
                 markdown_block_styles::preserve_empty_body(document, &block, patches)?;
                 continue;
             }
-            let next = projection.blocks_for_region(&(block.range.end + 1..block.range.end + 1))
-                .into_iter().find(|next| next.range.start == block.range.end + 1);
-            if !next.as_ref().is_some_and(|next|
-                matches!(next.kind, BlockKind::ListItem { item_start: false, .. })) {
-                continue;
-            }
+            let Some(next) = following_continuation(document, &block) else { continue; };
             let at = document.markdown_body_start(&block)?;
             let Some(row) = document.state().source_hard_lines.line_at_offset(at)
                 .and_then(|index| document.state().source_hard_lines.get(index + 1)) else { continue; };
@@ -761,7 +779,7 @@ pub(super) fn preserve_empty_item_boundaries(
             let text = decoded.text.trim_end_matches(['\r', '\n']);
             if text[super::super::markdown_quotes::prefix(text)..].trim().is_empty()
                 && !patches.iter().any(|patch| patch.range.start < row.end && row.start < patch.range.end) {
-                if next.as_ref().unwrap().style.is_code_block() {
+                if next.style.is_code_block() {
                     // Literal code keeps a boundary after a bare marker.
                     patches.push(SourcePatch::primary(row, Vec::new()));
                 } else {

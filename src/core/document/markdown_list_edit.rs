@@ -877,8 +877,13 @@ impl Document {
         let source_at = self.insertion_site(&block, at, BoundaryAffinity::Downstream, InsertionKind::Split)?;
         let edit = TextEdit::new(at..at, "\n");
         let mut range = source_at..source_at;
-        if quote_inside_item(&block) || at == block.range.start && markers.needs_empty_body {
-            // Bare quotes and thematic breaks have no item paragraph.
+        let following = if at == block.range.end && !block.range.is_empty() {
+            super::markdown_list_structure::following_continuation(self, &block)
+        } else { None };
+        let needs_body = following.as_ref().is_some_and(|next| !next.style.is_code_block());
+        if quote_inside_item(&block) || at == block.range.start && markers.needs_empty_body || needs_body {
+            // A bare marker cannot keep a following prose continuation
+            // across a blank line. Bare quotes and rules also need a body.
             // Materialize either empty side of the split without changing
             // its list or quote ownership or adding visible content.
             if at == block.range.start && block.id == first_paragraph.id {
@@ -922,21 +927,15 @@ impl Document {
             let body_at = patches[0].range.start;
             self.preserve_empty_list_body_prefix(body_at, &continuation, &mut patches)?;
         }
-        if at == block.range.end && !block.range.is_empty() {
-            let next = self.projection().blocks_for_region(&(at + 1..at + 1))
-                .into_iter().find(|next| next.range.start == at + 1);
-            if next.is_some_and(|next| matches!(next.kind, BlockKind::ListItem { item_start: false, .. })) {
-                // A blank line after a newly empty marker ends that item in
-                // GFM. Its following body already supplies the next paragraph,
-                // so retain one ending and keep that body within the new item.
-                if let Some(row) = self.state().source_hard_lines.line_at_offset(source_at)
-                    .and_then(|index| self.state().source_hard_lines.get(index + 1)) {
-                    let bytes = self.state().source.bytes_in(row.clone())
-                        .ok_or(DocumentError::AmbiguousProjection)?;
-                    let decoded = self.encoding().decode_region(&bytes, row.start)?;
-                    if decoded.text.trim_matches(['\r', '\n']).is_empty() {
-                        patches.push(SourcePatch::primary(row, Vec::new()));
-                    }
+        if following.is_some_and(|next| next.style.is_code_block()) {
+            // Literal code keeps its own boundary after a bare marker.
+            if let Some(row) = self.state().source_hard_lines.line_at_offset(source_at)
+                .and_then(|index| self.state().source_hard_lines.get(index + 1)) {
+                let bytes = self.state().source.bytes_in(row.clone())
+                    .ok_or(DocumentError::AmbiguousProjection)?;
+                let decoded = self.encoding().decode_region(&bytes, row.start)?;
+                if decoded.text.trim_matches(['\r', '\n']).is_empty() {
+                    patches.push(SourcePatch::primary(row, Vec::new()));
                 }
             }
         }

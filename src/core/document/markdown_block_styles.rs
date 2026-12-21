@@ -556,6 +556,13 @@ pub(super) fn remove_empty_continuation_prefixes(
                     .encoding()
                     .encode_fragment(&decoded.text[..prefix])?
                     .len();
+            // Joining the next body into a generated empty paragraph
+            // consumes its placeholder but still uses this indentation.
+            if document.state().source.placeholder_in(line.clone()).is_some()
+                && patches.iter().any(|patch| patch.range.start <= end && end < patch.range.end)
+            {
+                continue;
+            }
             if body_start >= end
                 || document
                     .projection()
@@ -619,6 +626,11 @@ pub(super) fn preserve_empty_body(
     patches: &mut [SourcePatch],
 ) -> Result<(), DocumentError> {
     let start = document.markdown_body_start(block)?;
+    // A whole-paragraph deletion (including clearing the sole paragraph)
+    // owns the list prefix too. Only a retained owner needs an empty body.
+    if patches.iter().any(|patch| patch.range.start < start && start <= patch.range.end) {
+        return Ok(());
+    }
     let end = document.projection().source_insertion_point(block.range.end, false)
         .ok_or(DocumentError::AmbiguousProjection)?;
     let (_, line) = document.physical_line_ranges(document.physical_line_index_at_source(end)?)?;

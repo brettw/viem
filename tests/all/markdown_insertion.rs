@@ -1885,3 +1885,92 @@ fn emptying_a_paragraph_does_not_make_an_authored_span_disposable() {
         assert_reopens_as_displayed(e.document(), src);
     }
 }
+
+#[test]
+fn backspace_joins_a_restored_continuation_without_leaving_a_span() {
+    for (src, joined) in [
+        ("- q\n\n  abc", "- q"),
+        ("1. q\n\n   abc", "1. q"),
+        ("- q\n\n  **abc**", "- q"),
+        ("- q\n\n  abc\n\n  zzz", "- q\n\n  zzz"),
+        ("> - q\n>\n>   abc", "> - q"),
+    ] {
+        let mut e = Editor::open(src, Format::Markdown);
+        e.type_keys("i");
+        e.place(e.document().text().find("abc").unwrap() + 3);
+        for _ in 0..3 {
+            e.key(Key::Backspace);
+        }
+        assert!(e.source().contains("<span></span>"), "{src:?}");
+        e.key(Key::Backspace);
+        assert_eq!(e.source(), joined, "{src:?}");
+        assert_reopens_as_displayed(e.document(), src);
+        assert_exact_undo_redo(&mut e, src, joined, src);
+    }
+}
+
+#[test]
+fn opening_an_item_after_joining_an_empty_continuation_keeps_the_following_text() {
+    let src = "- q\n\n  abc\n\n  zzz";
+    let mut e = Editor::open(src, Format::Markdown);
+    e.type_keys("i");
+    e.place(5);
+    for _ in 0..4 {
+        e.key(Key::Backspace);
+    }
+    e.key(Key::Escape);
+    e.type_keys("ggoZ");
+    let saved = e.source();
+    assert_eq!(saved, "- q\n- Z\n\n  zzz");
+    assert_reopens_as_displayed(e.document(), src);
+    assert_exact_undo_redo(&mut e, "- q\n\n  zzz", &saved, src);
+}
+
+#[test]
+fn joining_in_either_direction_removes_only_generated_spans() {
+    use crate::markdown_test_support::EncodedFixture;
+    use viem_core::document::FileFormat;
+
+    for (encoding, file_format) in [
+        (Encoding::Utf8, FileFormat::Unix),
+        (Encoding::Utf16Le, FileFormat::Dos),
+        (Encoding::Utf16Be, FileFormat::Mac),
+        (Encoding::Latin1, FileFormat::Dos),
+    ] {
+        let fixture = EncodedFixture {
+            encoding,
+            file_format,
+            bom: encoding != Encoding::Latin1,
+        };
+        let mut d = fixture.open("- q\n\n  abc\n\n  zzz");
+        d.delete(2..5).unwrap();
+        let empty = "- q\n\n  <span></span>\n\n  zzz";
+        let joined = fixture.bytes("- q\n\n  zzz");
+        assert_eq!(d.source_bytes(), fixture.bytes(empty));
+        d.delete(2..3).unwrap();
+        fixture.assert_history(&mut d, &fixture.bytes(empty), &joined);
+        assert!(d.undo());
+        d.delete(1..2).unwrap();
+        fixture.assert_history(&mut d, &fixture.bytes(empty), &joined);
+
+        let mut authored = fixture.open(empty);
+        authored.delete(1..2).unwrap();
+        assert_eq!(
+            authored.source_bytes(),
+            fixture.bytes("- q<span></span>\n\n  zzz")
+        );
+    }
+}
+
+#[test]
+fn deleting_the_whole_document_does_not_restore_a_list_body() {
+    for src in ["- > abc", "- - - abc", "* * * **abc**", "> - > abc"] {
+        let mut e = Editor::open(src, Format::Markdown);
+        e.type_keys("0v$d");
+        assert_eq!(e.source(), "", "{src:?}");
+        assert_reopens_as_displayed(e.document(), src);
+        assert_exact_undo_redo(&mut e, src, "", src);
+        e.type_keys("iZ");
+        assert_eq!(e.source(), "Z", "{src:?}");
+    }
+}

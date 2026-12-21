@@ -127,8 +127,10 @@ container, including its first and last lines.
 - Typing or pasting blocks into an empty paragraph replaces the span
   generated to hold it open, keeping the surrounding list item and quotes.
   Deleting the last character restores the span in the same edit when
-  the paragraph needs it. This applies even after editing elsewhere or
-  undoing input. Spans already in a file when opened remain authored source.
+  the paragraph needs it. Joining it with text or deleting the paragraph
+  itself removes the generated span. These rules also apply after editing
+  elsewhere or undoing input. Spans already in a file when opened remain
+  authored source.
 - Turning either button off with the caret on an empty final line of a quote
   or code block that has other lines ends the container before that line, as
   Enter's exit does.
