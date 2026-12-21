@@ -483,17 +483,135 @@ impl Document {
         }
     }
 
-    /// Enter on an empty nested item lifts it one level, as Backspace does;
-    /// only an empty top-level item exits the list.
-    pub(super) fn prepare_empty_nested_item_lift(
+    pub(super) fn prepare_empty_list_item_join(
+        &self,
+        at: usize,
+    ) -> Result<PreparedModelTransaction, ModelTransactionError> {
+        let block = edit_boundary::paragraph_at(self, at)?
+            .filter(|block| self.projection().can_join_empty_item_to_previous(block))
+            .ok_or(DocumentError::UnsupportedFormatting)?;
+        let blocks = self.projection().list_indentation_blocks();
+        let index = blocks.index_touching_point(at).ok_or(DocumentError::AmbiguousProjection)?;
+        let level = block.list_level().ok_or(DocumentError::AmbiguousProjection)?;
+        let key = u16::from(level) + 1;
+        let boundary = |summary: super::super::range_index::NavigationSummary|
+            summary.minimum < key || summary.minimum_start <= key;
+        let sibling = blocks.find_navigation(0..index, true, boundary)
+            .ok_or(DocumentError::AmbiguousProjection)?;
+        let previous = blocks.get(sibling)
+            .filter(|previous| previous.list_level() == Some(level))
+            .ok_or(DocumentError::AmbiguousProjection)?;
+
+        // Remove just the separator and marker. Authored invisible spans
+        // stay at the join, while a generated empty body goes with its item.
+        let body = self.markdown_body_start(&block)?;
+        let row = self.physical_line_index_at_source(body)?;
+        let (_, line) = self.physical_line_ranges(row)?;
+        let prior_row = row.checked_sub(1).ok_or(DocumentError::AmbiguousProjection)?;
+        let (_, above) = self.physical_line_ranges(prior_row)?;
+        let mut patches = vec![SourcePatch::primary(above.end..body, Vec::new())];
+        if let Some(placeholder) = self.state().source.placeholder_in(body..line.end) {
+            patches.push(SourcePatch::primary(placeholder, Vec::new()));
+        }
+
+        // The two markers can have different widths, notably at 9 -> 10.
+        // Shift only the transferred rows, before renumbering later siblings.
+        let width = |owner: &crate::document::Block| -> Result<usize, DocumentError> {
+            let prefix = self.markdown_body_prefix(owner)?;
+            let markers = ListPrefix::parse(&prefix.text, !owner.range.is_empty())
+                .ok_or(DocumentError::AmbiguousProjection)?;
+            let quote = super::super::markdown_quotes::prefix(&markers.continuation);
+            Ok(markdown_numbering::columns(&markers.continuation[quote..]))
+        };
+        let current = width(&block)?;
+        let delta = width(&previous)? as isize - current as isize;
+        if delta != 0 {
+            let end = blocks.find_navigation(index + 1..blocks.len(), false, boundary).unwrap_or(blocks.len());
+            let last = blocks.get(end - 1).ok_or(DocumentError::AmbiguousProjection)?;
+            let extent = self.projection().paragraph_source_extent(&last).ok_or(DocumentError::AmbiguousProjection)?;
+            let last_row = self.physical_line_index_at_source(extent.end.saturating_sub(1).max(extent.start))?;
+            let mut indents = BTreeMap::new();
+            Self::resize_list_indents(self.state(), row + 1..=last_row, current, delta, &mut indents)?;
+            Self::append_indent_patches(self.state(), indents, &mut patches)?;
+        }
+        let start = at.checked_sub(1).ok_or(DocumentError::AmbiguousProjection)?;
+        let prepared = self.prepare_text_edits_with_patch_policy(
+            vec![TextEdit::new(start..at, "")], Some(patches), true,
+        )?;
+
+        // A change of owner can leave every displayed character unchanged.
+        // Check the new boundary against the sibling in the same projection.
+        let PreparedPublication::State(candidate) = &prepared.publication else {
+            return Err(DocumentError::VerificationFailed.into());
+        };
+        let joined = candidate.projection.list_indentation_blocks();
+        let owner = joined.get(sibling).and_then(|before| before.list_item_owner())
+            .ok_or(DocumentError::VerificationFailed)?;
+        if !joined.get(index).is_some_and(|next| next.range.start == at
+            && next.containers.iter().any(|member| member.container.id == owner))
+        {
+            return Err(DocumentError::VerificationFailed.into());
+        }
+        Ok(prepared)
+    }
+
+    /// Resolve Enter at a leaf boundary before dispatching to quote or
+    /// list editing. Opening a line beside the leaf has a different style.
+    pub(super) fn prepare_markdown_enter_at_block_start(
         &self,
         at: usize,
     ) -> Result<Option<PreparedModelTransaction>, ModelTransactionError> {
         let Some(block) = edit_boundary::paragraph_at(self, at)? else { return Ok(None) };
+        if let Some(level) = block.heading_split_level(at) {
+            return self.prepare_heading_start_split(&block, level).map(Some);
+        }
+        // Enter on an empty nested item lifts it one level.
         if !block.range.is_empty() || !matches!(block.kind, BlockKind::ListItem { level: 1.., item_start: true, .. }) {
             return Ok(None);
         }
         Ok(self.prepare_list_indent(at..at, true).ok())
+    }
+
+    fn prepare_heading_start_split(
+        &self, block: &crate::document::Block, level: u8,
+    ) -> Result<PreparedModelTransaction, ModelTransactionError> {
+        // Insert before the complete heading, leaving its inline anchors,
+        // closing hashes or Setext underline attached to the original text.
+        let at = block.range.start;
+        let site = self.insertion_site(block, at, BoundaryAffinity::Downstream, InsertionKind::Block)?;
+        let (_, row) = self.physical_line_ranges(self.physical_line_index_at_source(site)?)?;
+        let start = row.start.max(self.projection().source_content_start());
+        let bytes = self.source_bytes_in(start..site)?;
+        let prefix = self.encoding().decode_region(&bytes, start)?.text;
+        let sibling = matches!(block.kind, BlockKind::ListItem { item_start: true, .. });
+        let mut syntax = format!("{} ", "#".repeat(usize::from(level)));
+        if sibling {
+            // A shared row can open multiple items. Repeat only the innermost
+            // marker, retaining its width until the numbering pass can move
+            // all its descendants together (including across 9 -> 10).
+            let markers = ListPrefix::parse(&prefix, true).ok_or(DocumentError::AmbiguousProjection)?;
+            syntax.push('\n');
+            syntax.push_str(markers.parent());
+            syntax.push_str(&prefix[markers.marker.start..]);
+        } else {
+            syntax.push_str(&markdown_split::paragraph_separator(block, at, &prefix));
+        }
+        let edit = TextEdit::new(at..at, "\n");
+        let patches = markdown_split::separator_patches(self, &edit.range, site..site, &syntax)?;
+        let prepared = self.prepare_text_edits_with_patches(vec![edit], Some(patches))?;
+        let PreparedPublication::State(candidate) = &prepared.publication else {
+            return Err(DocumentError::VerificationFailed.into());
+        };
+        let blocks = candidate.projection.blocks_for_region(&(at..at + 1));
+        let upper = blocks.iter().find(|b| b.range == (at..at)).ok_or(DocumentError::VerificationFailed)?;
+        let lower = blocks.iter().find(|b| b.range.start == at + 1).ok_or(DocumentError::VerificationFailed)?;
+        if upper.style != block.style || lower.style != block.style
+            || !upper.containers.iter().map(|m| m.container.kind).eq(block.containers.iter().map(|m| m.container.kind))
+            || (upper.list_item_owner() != lower.list_item_owner()) != sibling
+        {
+            return Err(DocumentError::VerificationFailed.into());
+        }
+        Ok(prepared)
     }
 
     /// An empty first item of a nested list needs a blank line to interrupt
@@ -554,11 +672,15 @@ impl Document {
         at: usize,
         block: &crate::document::Block,
     ) -> Result<PreparedModelTransaction, ModelTransactionError> {
-        // Enter before the first character opens ordinary prose above the
-        // heading, as O does. Only an interior split has two styled halves.
-        let above = at == block.range.start && !block.range.is_empty() && block.heading_level().is_some();
-        let following_override = (!above && at < block.range.end).then(|| block.style.clone());
-        self.prepare_open_paragraph_with_following(at, at, !above, following_override)
+        // Passive HTML headings keep the existing open-above operation.
+        // Their tags cannot be split by inserting Markdown syntax.
+        if block.markdown_html && at == block.range.start && !block.range.is_empty()
+            && block.heading_level().is_some()
+        {
+            return self.prepare_open_paragraph(at, at, false);
+        }
+        let following_override = (at < block.range.end).then(|| block.style.clone());
+        self.prepare_open_paragraph_with_following(at, at, true, following_override)
     }
 
     pub(super) fn prepare_open_line(
@@ -863,7 +985,8 @@ impl Document {
         // transferred continuation indentation with it (for example 9 -> 10).
         let next = ordinal.saturating_add(1);
         let provisional = if ordered && next <= 999_999_999
-            && next.ilog10() > ordinal.max(1).ilog10() && block.splits_item_before_descendants(at)
+            && next.ilog10() > ordinal.max(1).ilog10()
+            && at == block.range.end && !block.range.is_empty() && self.projection().has_following_item_content(&block)
         {
             ordinal
         } else { next };
@@ -885,12 +1008,10 @@ impl Document {
         let source_at = self.insertion_site(&block, at, BoundaryAffinity::Downstream, InsertionKind::Split)?;
         let edit = TextEdit::new(at..at, "\n");
         let mut range = source_at..source_at;
-        let following = if at == block.range.end && !block.range.is_empty() {
-            super::markdown_list_structure::following_continuation(self, &block)
-        } else { None };
-        let needs_body = following.as_ref().is_some_and(|next| !next.style.is_code_block());
+        let needs_body = at == block.range.end && !block.range.is_empty()
+            && super::markdown_list_structure::needs_body_before_descendants(self, &block, &[])?;
         if quote_inside_item(&block) || at == block.range.start && markers.needs_empty_body || needs_body {
-            // A bare marker cannot keep a following prose continuation
+            // A bare marker cannot keep the rest of its item
             // across a blank line. Bare quotes and rules also need a body.
             // Materialize either empty side of the split without changing
             // its list or quote ownership or adding visible content.
@@ -934,18 +1055,6 @@ impl Document {
             let (_, _, continuation) = self.markdown_list_continuation_context(at)?;
             let body_at = patches[0].range.start;
             self.preserve_empty_list_body_prefix(body_at, &continuation, &mut patches)?;
-        }
-        if following.is_some_and(|next| next.style.is_code_block()) {
-            // Literal code keeps its own boundary after a bare marker.
-            if let Some(row) = self.state().source_hard_lines.line_at_offset(source_at)
-                .and_then(|index| self.state().source_hard_lines.get(index + 1)) {
-                let bytes = self.state().source.bytes_in(row.clone())
-                    .ok_or(DocumentError::AmbiguousProjection)?;
-                let decoded = self.encoding().decode_region(&bytes, row.start)?;
-                if decoded.text.trim_matches(['\r', '\n']).is_empty() {
-                    patches.push(SourcePatch::primary(row, Vec::new()));
-                }
-            }
         }
         self.preserve_markdown_edit_boundaries(
             std::slice::from_ref(&edit),

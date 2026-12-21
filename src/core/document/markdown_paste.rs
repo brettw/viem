@@ -524,6 +524,13 @@ impl Document {
     /// Split the paragraph at `at` as Enter does, retaining its containers.
     pub(super) fn prepare_paragraph_split(&self, at: usize) -> Result<PreparedModelTransaction, ModelTransactionError> {
         let block = self.paragraph_at(at)?;
+        // A pasted boundary before a heading opens space for the payload.
+        // Only Enter creates a new empty heading above the retained one.
+        if block.heading_split_level(at).is_some() {
+            return self.prepare_model_request(ModelRequest::OpenLine {
+                document: self.id(), revision: self.revision(), at, origin: at, after: false,
+            });
+        }
         if matches!(block.kind, BlockKind::ListItem { .. } | BlockKind::Heading(_)) || block.quote_depth > 0 {
             return self.prepare_model_request(ModelRequest::ContinueList {
                 document: self.id(), revision: self.revision(), at,

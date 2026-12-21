@@ -145,6 +145,13 @@ impl Document {
         } else if at != block.range.start {
             return Ok(None);
         }
+        if !empty_quote_only && self.projection().can_join_empty_item_to_previous(&block) {
+            return Ok(Some(ModelRequest::JoinEmptyListItem {
+                document: self.id(),
+                revision: self.revision(),
+                at,
+            }));
+        }
         if !empty_quote_only
             && matches!(
                 block.kind,

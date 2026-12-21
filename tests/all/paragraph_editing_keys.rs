@@ -64,13 +64,14 @@ fn insert_at(core: &mut Editor, view: ViewId, at: usize) {
 }
 
 #[test]
-fn enter_opens_prose_at_heading_edges_and_preserves_both_halves_inside() {
+fn enter_keeps_heading_style_until_the_end_of_the_heading() {
     for (format, source, current) in [
         (Format::Markdown, "# Title", "Heading1"),
-
+        (Format::Markdown, "## Title ##", "Heading2"),
+        (Format::Markdown, "Title\n=====", "Heading1"),
     ] {
         for (at, expected_text, expected_styles) in [
-            (0, "\nTitle", vec!["Paragraph", current]),
+            (0, "\nTitle", vec![current, current]),
             (2, "Ti\ntle", vec![current, current]),
             (5, "Title\n", vec![current, "Paragraph"]),
         ] {

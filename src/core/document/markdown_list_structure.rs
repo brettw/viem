@@ -729,15 +729,25 @@ pub(super) fn empty_insertion_patches(
     )]))
 }
 
-/// Opening a sibling and emptying an existing item must both account
-/// for the paragraph that will follow the empty marker.
-pub(super) fn following_continuation(
-    document: &Document, block: &crate::document::Block,
-) -> Option<crate::document::Block> {
-    let at = block.range.end + 1;
-    document.projection().blocks_for_region(&(at..at)).into_iter().find(|next|
-        next.range.start == at && matches!(next.kind, BlockKind::ListItem { item_start: false, .. })
-            && next.list_item_owner() == block.list_item_owner())
+/// A bare marker followed by a blank line can strand the rest of the
+/// item outside the list. Keep the separator and give the marker an empty
+/// body both when splitting and when erasing the last character.
+pub(super) fn needs_body_before_descendants(
+    document: &Document, block: &crate::document::Block, patches: &[SourcePatch],
+) -> Result<bool, DocumentError> {
+    if !document.projection().has_following_item_content(block) { return Ok(false); }
+    let extent = document.projection().paragraph_source_extent(block)
+        .ok_or(DocumentError::AmbiguousProjection)?;
+    let lines = &document.state().source_hard_lines;
+    let Some(row) = lines.line_at_offset(extent.end).and_then(|index| lines.get(index + 1))
+        else { return Ok(false); };
+    if patches.iter().any(|patch| patch.range.start < row.end && row.start < patch.range.end) {
+        return Ok(false);
+    }
+    let bytes = document.state().source.bytes_in(row.clone()).ok_or(DocumentError::AmbiguousProjection)?;
+    let decoded = document.encoding().decode_region(&bytes, row.start)?;
+    let text = decoded.text.trim_end_matches(['\r', '\n']);
+    Ok(text[super::super::markdown_quotes::prefix(text)..].trim().is_empty())
 }
 
 /// An empty item cannot interrupt preceding prose, including its parent.
@@ -765,28 +775,9 @@ pub(super) fn preserve_empty_item_boundaries(
                 || crate::document::markdown_blocks::ListPrefix::parse(
                     &document.markdown_body_prefix(&block)?.text, true,
                 ).is_some_and(|markers| markers.needs_empty_body)
+                || needs_body_before_descendants(document, &block, patches)?
             {
                 markdown_block_styles::preserve_empty_body(document, &block, patches)?;
-                continue;
-            }
-            let Some(next) = following_continuation(document, &block) else { continue; };
-            let at = document.markdown_body_start(&block)?;
-            let Some(row) = document.state().source_hard_lines.line_at_offset(at)
-                .and_then(|index| document.state().source_hard_lines.get(index + 1)) else { continue; };
-            let bytes = document.state().source.bytes_in(row.clone())
-                .ok_or(DocumentError::AmbiguousProjection)?;
-            let decoded = document.encoding().decode_region(&bytes, row.start)?;
-            let text = decoded.text.trim_end_matches(['\r', '\n']);
-            if text[super::super::markdown_quotes::prefix(text)..].trim().is_empty()
-                && !patches.iter().any(|patch| patch.range.start < row.end && row.start < patch.range.end) {
-                if next.style.is_code_block() {
-                    // Literal code keeps a boundary after a bare marker.
-                    patches.push(SourcePatch::primary(row, Vec::new()));
-                } else {
-                    // Prose needs its retained separator and an empty first
-                    // body; otherwise it collapses or leaves the item's owner.
-                    markdown_block_styles::preserve_empty_body(document, &block, patches)?;
-                }
             }
         }
     }

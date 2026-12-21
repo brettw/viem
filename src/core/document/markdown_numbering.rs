@@ -31,6 +31,7 @@ pub(super) fn scope(request: &ModelRequest) -> Option<NumberingScope> {
         | ModelRequest::IndentList { range, .. }
         | ModelRequest::DeleteLines { range, .. } => range.clone(),
         ModelRequest::ContinueList { at, .. }
+        | ModelRequest::JoinEmptyListItem { at, .. }
         | ModelRequest::OpenLine { at, .. }
         | ModelRequest::IndentListParagraph { at, .. } => *at..*at,
         _ => return None,
@@ -230,19 +231,7 @@ impl Document {
                 number = number.saturating_add(1);
             }
         }
-        for ((start, end), (old, delta)) in indents {
-            if delta == 0 {
-                continue;
-            }
-            let target = columns(&old)
-                .checked_add_signed(delta)
-                .ok_or(DocumentError::VerificationFailed)?;
-            let prefix = resized_indent(&old, target);
-            patches.push(SourcePatch::primary(
-                start..end,
-                candidate.encoding.encode_fragment(&prefix)?,
-            ));
-        }
+        Self::append_indent_patches(candidate, indents, &mut patches)?;
         if patches.is_empty() {
             return Ok(prepared);
         }
@@ -424,31 +413,63 @@ impl Document {
                 .source_hard_lines
                 .line_at_offset(end.saturating_sub(1).max(line.start))
                 .ok_or(DocumentError::AmbiguousProjection)?;
-            for index in first_line + 1..=last_line {
-                let line = state
-                    .source_hard_lines
-                    .get(index)
-                    .ok_or(DocumentError::AmbiguousProjection)?;
-                let bytes = state
-                    .source
-                    .bytes_in(line.start..line.end)
-                    .ok_or(DocumentError::AmbiguousProjection)?;
-                let text = state.encoding.decode_region(&bytes, line.start)?.text;
-                let quote = super::super::markdown_quotes::prefix(&text);
-                let indent =
-                    text[quote..].len() - text[quote..].trim_start_matches([' ', '\t']).len();
-                let old = &text[quote..quote + indent];
-                let width = columns(old);
-                if width < content_columns || text[quote..].trim().is_empty() {
-                    continue;
-                }
-                let start = line.start + state.encoding.encode_fragment(&text[..quote])?.len();
-                let end = start + state.encoding.encode_fragment(old)?.len();
-                indents
-                    .entry((start, end))
-                    .and_modify(|(_, change)| *change += delta)
-                    .or_insert((old.to_owned(), delta));
+            Self::resize_list_indents(state, first_line + 1..=last_line, content_columns, delta, indents)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn resize_list_indents(
+        state: &DocumentState,
+        lines: std::ops::RangeInclusive<usize>,
+        content_columns: usize,
+        delta: isize,
+        indents: &mut BTreeMap<(usize, usize), (String, isize)>,
+    ) -> Result<(), DocumentError> {
+        for index in lines {
+            let line = state
+                .source_hard_lines
+                .get(index)
+                .ok_or(DocumentError::AmbiguousProjection)?;
+            let bytes = state
+                .source
+                .bytes_in(line.start..line.end)
+                .ok_or(DocumentError::AmbiguousProjection)?;
+            let text = state.encoding.decode_region(&bytes, line.start)?.text;
+            let quote = super::super::markdown_quotes::prefix(&text);
+            let indent =
+                text[quote..].len() - text[quote..].trim_start_matches([' ', '\t']).len();
+            let old = &text[quote..quote + indent];
+            let width = columns(old);
+            if width < content_columns || text[quote..].trim().is_empty() {
+                continue;
             }
+            let start = line.start + state.encoding.encode_fragment(&text[..quote])?.len();
+            let end = start + state.encoding.encode_fragment(old)?.len();
+            indents
+                .entry((start, end))
+                .and_modify(|(_, change)| *change += delta)
+                .or_insert((old.to_owned(), delta));
+        }
+        Ok(())
+    }
+
+    pub(super) fn append_indent_patches(
+        state: &DocumentState,
+        indents: BTreeMap<(usize, usize), (String, isize)>,
+        patches: &mut Vec<SourcePatch>,
+    ) -> Result<(), DocumentError> {
+        for ((start, end), (old, delta)) in indents {
+            if delta == 0 {
+                continue;
+            }
+            let target = columns(&old)
+                .checked_add_signed(delta)
+                .ok_or(DocumentError::VerificationFailed)?;
+            let prefix = resized_indent(&old, target);
+            patches.push(SourcePatch::primary(
+                start..end,
+                state.encoding.encode_fragment(&prefix)?,
+            ));
         }
         Ok(())
     }
@@ -478,7 +499,7 @@ fn ordered_marker_prefix(text: &str, level: u8) -> Option<(usize, usize)> {
     marker.and_then(|(start, content, ordered)| ordered.then_some((start, content)))
 }
 
-fn columns(text: &str) -> usize {
+pub(super) fn columns(text: &str) -> usize {
     text.bytes().fold(0, |column, byte| {
         column + if byte == b'\t' { 4 - column % 4 } else { 1 }
     })

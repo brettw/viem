@@ -374,6 +374,12 @@ pub enum ModelRequest {
         revision: Revision,
         at: usize,
     },
+    /// Give an empty item's remaining paragraphs and child lists to its previous sibling.
+    JoinEmptyListItem {
+        document: DocumentId,
+        revision: Revision,
+        at: usize,
+    },
     /// Replace two trailing empty code lines with a paragraph after the block.
     ExitCodeBlock {
         document: DocumentId,
@@ -478,6 +484,7 @@ impl ModelRequest {
             | Self::SetParagraphStyle { document, .. }
             | Self::AssignNamedStyle { document, .. }
             | Self::ContinueList { document, .. }
+            | Self::JoinEmptyListItem { document, .. }
             | Self::ExitCodeBlock { document, .. }
             | Self::ExitTable { document, .. }
             | Self::InsertListParagraph { document, .. }
@@ -511,6 +518,7 @@ impl ModelRequest {
             | Self::SetParagraphStyle { revision, .. }
             | Self::AssignNamedStyle { revision, .. }
             | Self::ContinueList { revision, .. }
+            | Self::JoinEmptyListItem { revision, .. }
             | Self::ExitCodeBlock { revision, .. }
             | Self::ExitTable { revision, .. }
             | Self::InsertListParagraph { revision, .. }
@@ -1355,7 +1363,8 @@ impl Document {
             .then(|| markdown_numbering::scope(&request))
             .flatten();
         let structural_paragraph = matches!(request, ModelRequest::OpenLine { .. }
-            | ModelRequest::ContinueList { .. } | ModelRequest::InsertListParagraph { .. }
+            | ModelRequest::ContinueList { .. } | ModelRequest::JoinEmptyListItem { .. }
+            | ModelRequest::InsertListParagraph { .. }
             | ModelRequest::IndentListParagraph { .. } | ModelRequest::IndentList { .. }
             | ModelRequest::SetListStyle { .. })
             // Backspace exits an empty list item through a paragraph reset.
@@ -1440,6 +1449,7 @@ impl Document {
                 };
                 self.prepare_persisted_style_intent(intent)
             }
+            ModelRequest::JoinEmptyListItem { at, .. } => self.prepare_empty_list_item_join(at),
             ModelRequest::ContinueList { at, .. } => self.prepare_structural_list_enter(at),
             ModelRequest::ExitCodeBlock { at, .. } => self.prepare_code_block_exit(at),
             ModelRequest::ExitTable { at, remove_empty_row, .. } => self.prepare_table_exit(at, remove_empty_row),
@@ -3999,7 +4009,7 @@ impl Document {
         &self, at: usize,
     ) -> Result<PreparedModelTransaction, ModelTransactionError> {
         if self.format() == Format::Markdown {
-            if let Some(prepared) = self.prepare_empty_nested_item_lift(at)? {
+            if let Some(prepared) = self.prepare_markdown_enter_at_block_start(at)? {
                 return Ok(prepared);
             }
         }

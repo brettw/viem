@@ -232,6 +232,15 @@ impl Block {
         self.style.0.strip_prefix("Heading")?.parse().ok().filter(|n| (1..=6).contains(n))
     }
 
+    /// Enter splits a nonempty Markdown heading before its first character.
+    /// Passive HTML and an already empty heading keep their own key rules.
+    pub(crate) fn heading_split_level(&self, at: usize) -> Option<u8> {
+        if self.markdown_html || self.range.start != at || self.range.is_empty() {
+            return None;
+        }
+        self.heading_level()
+    }
+
     pub fn is_front_matter(&self) -> bool { self.code_kind == CodeBlockKind::FrontMatter }
 
     pub(crate) fn language_label(&self) -> String {

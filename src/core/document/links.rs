@@ -1815,6 +1815,9 @@ impl Document {
         };
         let mut retained = 0usize;
         let input_truncated = self.visit_link_headings(256 * 1024, |heading| {
+            // Empty headings still participate in fragment numbering, but
+            // offer no label to choose in the destination picker.
+            if heading.text.trim().is_empty() { return true; }
             retained = retained
                 .saturating_add(heading.text.len())
                 .saturating_add(heading.destination.len());

@@ -427,10 +427,14 @@ Deliberate presentation differences from GitHub:
   the current `fileformat`; Shift-Enter writes an internal hard break
   (backslash, or `<br>` where a physical ending would change structure). Code
   and preformatted text use literal endings.
+- Enter at the start of a nonempty Markdown heading leaves an empty heading
+  of the same level above it, in a sibling item if the heading starts a list
+  item. The caret stays with the original text. `O` opens ordinary prose.
 - Enter or Backspace on an empty list item removes one level of list treatment
-  and immediately updates the caret's indentation. If Enter created the
-  item and transferred following paragraphs or child lists to it, immediate
-  Backspace reverses the split and returns them to the original item.
+  and immediately updates the caret's indentation, with one exception.
+  When the empty item has a previous sibling and owns later paragraphs or
+  child lists, Backspace removes the empty item and transfers that content
+  to the previous sibling, however the caret reached the empty item.
   Option-Enter/Alt-Enter creates a paragraph within the item. Tab at the
   start of a paragraph that follows a list joins the item owning the list's
   last block, spelled as Option-Enter there would. Shift-Tab at the start

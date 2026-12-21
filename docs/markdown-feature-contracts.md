@@ -95,9 +95,14 @@ container, including its first and last lines.
 - Opening above a list continuation keeps the new paragraph and the
   continuation in the same item. A heading inside a list is a paragraph of
   that item. Opening beside it keeps the heading on its text and creates
-  ordinary item prose. In every container, Enter before the first character
-  of a heading opens ordinary prose above it. Splitting inside the heading
-  retains its level on both halves. A hard break stays inside the heading.
+  ordinary item prose.
+- In every container, Enter before the first character of a nonempty Markdown
+  heading leaves an empty heading of the same level above it. The caret stays
+  at the start of the original text. If the heading starts a list item, the
+  new heading starts a sibling item. A continuation stays in the same item.
+  Immediate Backspace restores the original source. `O` opens ordinary prose
+  above the heading. Splitting inside retains the level on both halves.
+  A hard break stays inside the heading.
 - A code fence needs its own line. When converting prose with a standalone
   HTML anchor at either edge, keep that anchor in an editable empty paragraph
   on its original side of the fence. For example, converting

@@ -61,15 +61,6 @@ impl Block {
             .count().checked_sub(1).map(|level| level.min(u8::MAX as usize) as u8)
     }
 
-    /// Enter here opens a sibling that takes over later paragraphs or
-    /// child lists. Only the innermost item can transfer its remaining body.
-    pub(crate) fn splits_item_before_descendants(&self, at: usize) -> bool {
-        at == self.range.end && !self.range.is_empty()
-            && matches!(self.kind, BlockKind::ListItem { .. })
-            && self.containers.iter().rev().find(|member| member.container.kind == ContainerKind::ListItem)
-                .is_some_and(|item| !item.ends_here)
-    }
-
     pub(super) fn list_item_owner(&self) -> Option<ContainerIdentity> {
         self.containers.iter().rev()
             .find(|member| matches!(member.container.kind, ContainerKind::ListItem | ContainerKind::List { .. }))
@@ -92,6 +83,23 @@ impl Block {
 }
 
 impl FormattedDocument {
+    /// Only the innermost item transfers its remaining body. Trailing
+    /// separator rows can still be inside the parsed item, but are not
+    /// continuation paragraphs or child lists.
+    pub(super) fn has_following_item_content(&self, block: &Block) -> bool {
+        let Some(owner) = block.list_item_owner() else { return false; };
+        let at = block.range.end + 1;
+        at <= self.text_tree().byte_len() && self.blocks_for_region(&(at..at)).iter().any(|next|
+            next.range.start == at && matches!(next.kind, BlockKind::ListItem { .. })
+                && next.containers.iter().any(|member| member.container.id == owner))
+    }
+
+    pub(super) fn can_join_empty_item_to_previous(&self, block: &Block) -> bool {
+        block.range.is_empty() && !block.markdown_html && !block.style.is_code_block()
+            && matches!(block.kind, BlockKind::ListItem { item_start: true, container_start: false, .. })
+            && self.has_following_item_content(block)
+    }
+
     /// Resolve an item's first leaf from the persistent navigation index.
     /// Continuation paragraphs never require enumerating their surrounding list.
     pub(super) fn list_item_first_block(&self, block: &Block) -> Option<Block> {

@@ -406,8 +406,9 @@ impl CommandInterpreter {
             let mut exit_source = None;
             let heading_enter = document.format().is_markdown() && prefix.text.is_empty()
                 && document.projection().blocks_for_region(&(start..start)).iter()
-                    .any(|block| matches!(block.kind, crate::document::BlockKind::Heading(_))
-                        && block.range.start <= start && start <= block.range.end);
+                    .any(|block| block.heading_split_level(start).is_some()
+                        || matches!(block.kind, crate::document::BlockKind::Heading(_))
+                            && block.range.start <= start && start <= block.range.end);
             let (prepared, after) = if heading_enter {
                 let prepared = document.prepare_model_request(ModelRequest::ContinueList {
                     document: document.id(), revision: document.revision(), at: start,

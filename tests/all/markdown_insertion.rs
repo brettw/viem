@@ -1040,6 +1040,9 @@ fn split_matrix(action: &str, middle_only: bool) {
             "- - ",
             "> [!NOTE]\n> ",
             "> [!NOTE]\n> # ",
+            "1. # ",
+            "> > # ",
+            "- - # ",
         ]
         .map(str::to_owned),
     ) {
@@ -1121,13 +1124,246 @@ fn split_matrix(action: &str, middle_only: bool) {
                         .iter()
                         .find(|b| b.range == (at..at))
                         .unwrap();
-                    assert!(!blank.style.0.starts_with("Heading"), "{message}");
+                    assert_eq!(blank.style, leaf.style, "{message}");
+                    assert_eq!(
+                        blank
+                            .containers
+                            .iter()
+                            .map(|m| m.container.kind)
+                            .collect::<Vec<_>>(),
+                        path(before, start),
+                        "{message}"
+                    );
+                    let retained = doc
+                        .projection()
+                        .blocks()
+                        .iter()
+                        .find(|b| b.range.start == at + 1)
+                        .unwrap();
+                    let item = leaf.containers.iter().rposition(|m| {
+                        m.container.kind == viem_core::document::ContainerKind::ListItem
+                    });
+                    for (index, (left, right)) in blank
+                        .containers
+                        .iter()
+                        .zip(retained.containers.iter())
+                        .enumerate()
+                    {
+                        if left.container.kind == viem_core::document::ContainerKind::ListItem {
+                            let sibling = matches!(
+                                leaf.kind,
+                                viem_core::document::BlockKind::ListItem {
+                                    item_start: true,
+                                    ..
+                                }
+                            ) && item == Some(index);
+                            assert_eq!(
+                                left.container.id != right.container.id,
+                                sibling,
+                                "{message}"
+                            );
+                        }
+                    }
                 }
                 assert_exact_undo_redo(&mut e, &src, &saved, &message);
             }
         }
     }
 }
+
+#[test]
+fn heading_start_split_round_trips_in_each_container() {
+    for (src, split) in [
+        ("# Title", "# \n\n# Title"),
+        ("## Title ##", "## \n\n## Title ##"),
+        ("Title\n=====", "# \n\nTitle\n====="),
+        (
+            "### <span id='keep'></span>Title",
+            "### \n\n### <span id='keep'></span>Title",
+        ),
+        ("#### Title\r\n", "#### \r\n\r\n#### Title\r\n"),
+        ("before\n##### Title", "before\n##### \n\n##### Title"),
+        ("* ###### Title", "* ###### \n* ###### Title"),
+        (
+            "- # <span id='keep'></span>Title",
+            "- # \n- # <span id='keep'></span>Title",
+        ),
+        (
+            "> 9) # Title\n>    - child",
+            "> 9) # \n> 10) # Title\n>     - child",
+        ),
+        ("- q\n\n  > # Title", "- q\n\n  > # \n  >\n  > # Title"),
+        ("> # Title", "> # \n>\n> # Title"),
+        ("> [!NOTE]\n> ## Title", "> [!NOTE]\n> ## \n>\n> ## Title"),
+        ("- # Title", "- # \n- # Title"),
+        ("> Title\n> =====", "> # \n>\n> Title\n> ====="),
+        ("- Title\n  =====", "- # \n- Title\n  ====="),
+        (
+            "- q\n\n  Title\n  -----",
+            "- q\n\n  ## \n\n  Title\n  -----",
+        ),
+        ("- q\n\n  # Title", "- q\n\n  # \n\n  # Title"),
+        ("- q\n  - # Title", "- q\n  - # \n  - # Title"),
+        ("- - # Title", "- - # \n  - # Title"),
+        ("- > # Title", "- > # \n- > # Title"),
+        ("> - # Title", "> - # \n> - # Title"),
+        (
+            "9. # Title\n\n   child\n10. end",
+            "9. # \n10. # Title\n\n    child\n11. end",
+        ),
+    ] {
+        let mut e = Editor::open(src, Format::Markdown);
+        let at = e.document().text().find("Title").unwrap();
+        edit(&mut e, at, "Enter", src);
+        assert_eq!(e.source(), split, "{src:?}");
+        assert_eq!(
+            e.core.command_state(e.view).unwrap().cursor(),
+            at + 1,
+            "{src:?}"
+        );
+        assert_reopens_as_displayed(e.document(), src);
+        e.key(Key::Backspace);
+        assert_eq!(e.source(), src, "{src:?}");
+        assert_eq!(
+            e.core.command_state(e.view).unwrap().cursor(),
+            at,
+            "{src:?}"
+        );
+
+        let mut e = Editor::open(src, Format::Markdown);
+        edit(&mut e, at, "Enter", src);
+        assert_exact_undo_redo(&mut e, src, split, src);
+        e.type_keys("i");
+        e.place(at);
+        e.type_keys("X");
+        assert_eq!(e.source(), split.replacen("# ", "# X", 1), "{src:?}");
+        assert_reopens_as_displayed(e.document(), src);
+    }
+}
+
+#[test]
+fn heading_start_split_in_replace_mode_restores_the_original_source() {
+    for (src, expected) in [
+        ("> # Title", "> # \n>\n> # Title"),
+        ("- # Title", "- # \n- # Title"),
+        ("- q\n\n  # Title", "- q\n\n  # \n\n  # Title"),
+    ] {
+        let mut e = Editor::open(src, Format::Markdown);
+        e.place_at("Title");
+        e.type_keys("R");
+        e.key(Key::Enter);
+        assert_eq!(e.source(), expected, "{src:?}");
+        e.key(Key::Backspace);
+        assert_eq!(e.source(), src, "{src:?}");
+    }
+}
+
+#[test]
+fn heading_backspace_in_the_new_empty_heading_matches_a_reopened_document() {
+    for src in ["# Title", "> # Title", "- # Title", "- q\n\n  # Title"] {
+        let mut e = Editor::open(src, Format::Markdown);
+        let at = e.document().text().find("Title").unwrap();
+        edit(&mut e, at, "Enter", src);
+        let mut reopened = Editor::open(&e.source(), Format::Markdown);
+        reopened.type_keys("i");
+        for editor in [&mut e, &mut reopened] {
+            editor.place(at);
+            editor.key(Key::Backspace);
+            assert_reopens_as_displayed(editor.document(), src);
+        }
+        assert_eq!(e.source(), reopened.source(), "{src:?}");
+        assert_eq!(
+            e.core.command_state(e.view).unwrap().cursor(),
+            reopened.core.command_state(reopened.view).unwrap().cursor(),
+            "{src:?}"
+        );
+    }
+}
+
+#[test]
+fn heading_start_repeated_enter_leaves_only_named_picker_targets() {
+    let mut e = Editor::open("# Title", Format::Markdown);
+    edit(&mut e, 0, "Enter", "# Title");
+    e.key(Key::Enter);
+    assert_eq!(e.source(), "# \n\n# \n\n# Title");
+    let list = e.document().link_headings().unwrap();
+    assert_eq!(list.headings.len(), 1);
+    assert_eq!(list.headings[0].destination, "#title");
+    assert_eq!(list.headings[0].offset, 2);
+}
+
+#[test]
+fn heading_enter_on_an_empty_heading_keeps_its_container_exit_rule() {
+    for (src, expected) in [("# ", "# \n\n"), ("- # ", "# "), ("> # ", "> ")] {
+        let mut e = Editor::open(src, Format::Markdown);
+        edit(&mut e, 0, "Enter", src);
+        assert_eq!(e.source(), expected, "{src:?}");
+        assert_exact_undo_redo(&mut e, src, expected, src);
+    }
+}
+
+#[test]
+fn heading_enter_does_not_split_passive_html() {
+    let src = "<h2>Title</h2>";
+    let mut e = Editor::open(src, Format::Markdown);
+    e.type_keys("i");
+    e.place(0);
+    let result = e
+        .core
+        .handle_with_layout(e.view, CoreEvent::Input(InputEvent::Key(Key::Enter)));
+    assert!(
+        matches!(
+            result,
+            Err(viem_core::CoreError::Document(
+                viem_core::document::DocumentError::UnsupportedFormatting
+            ))
+        ),
+        "{:?} {:?}",
+        e.source(),
+        result.err()
+    );
+    assert_eq!(e.source(), src);
+}
+
+#[test]
+fn heading_open_above_and_below_still_create_prose() {
+    for src in [
+        "# Title",
+        "> # Title",
+        "- # Title",
+        "- q\n\n  # Title",
+        "> [!NOTE]\n> # Title",
+    ] {
+        for action in ["O", "o", "Enter"] {
+            let mut e = Editor::open(src, Format::Markdown);
+            let start = e.document().text().find("Title").unwrap();
+            let at = if action == "Enter" {
+                start + "Title".len()
+            } else {
+                start
+            };
+            edit(&mut e, at, action, src);
+            e.type_keys("X");
+            let saved = e.source();
+            let doc = e.document();
+            let x = doc.text().find('X').unwrap();
+            let title = doc.text().find("Title").unwrap();
+            assert_eq!(x < title, action == "O", "{action} {saved:?}");
+            let blocks = doc.projection().blocks();
+            let paragraph = blocks.iter().find(|b| b.range.contains(&x)).unwrap();
+            let heading = blocks.iter().find(|b| b.range.contains(&title)).unwrap();
+            assert!(
+                !paragraph.style.0.starts_with("Heading"),
+                "{action} {saved:?}"
+            );
+            assert_eq!(heading.style.0, "Heading1", "{action} {saved:?}");
+            assert_eq!(path(doc, x), path(doc, title), "{action} {saved:?}");
+            assert_reopens_as_displayed(doc, &saved);
+            assert_exact_undo_redo(&mut e, src, &saved, action);
+        }
+    }
+}
+
 #[test]
 fn mid_heading_and_container_enter() {
     split_matrix("Enter", false);
@@ -1975,8 +2211,29 @@ fn deleting_the_whole_document_does_not_restore_a_list_body() {
     }
 }
 
+fn open_empty_sibling(e: &mut Editor, at: usize, action: &str, src: &str) {
+    if action == "o" {
+        e.place(at - 1);
+        e.type_keys("o");
+        return;
+    }
+    edit(e, at, "Enter", src);
+    match action {
+        "Enter" => {}
+        "type and erase" => {
+            e.type_keys("Z");
+            e.key(Key::Backspace);
+        }
+        "revisit" => {
+            e.key(Key::Escape);
+            e.type_keys("i");
+        }
+        _ => unreachable!(),
+    }
+}
+
 #[test]
-fn backspace_reverses_enter_before_the_rest_of_a_list_item() {
+fn backspace_transfers_descendants_of_an_empty_item_to_its_previous_sibling() {
     for src in [
         "- q\n\n  abc",
         "1. q\n\n   abc",
@@ -1990,25 +2247,73 @@ fn backspace_reverses_enter_before_the_rest_of_a_list_item() {
         "- first\n\n  q\n\n  abc",
         "9. q\n\n   abc\n10. t",
         "- [x] q\n\n  abc",
+        "- q\n  - r",
+        "9. q\n   - r",
+        "- [ ] q\n\n  abc",
+        "- **q**\n\n  abc",
+        "- q\r\n\r\n  abc",
+        "9. q\n\n   abc",
+        "- q\n\n  - r",
+    ] {
+        for action in ["Enter", "o", "type and erase", "revisit"] {
+            let mut e = Editor::open(src, Format::Markdown);
+            let at = e.document().text().find('q').unwrap() + 1;
+            let before = e.document().text().to_owned();
+            open_empty_sibling(&mut e, at, action, src);
+            let split = e.source();
+            let case = format!("{action} on {src:?} produced {split:?}");
+            assert_ne!(split, src, "{case}");
+            assert_reopens_as_displayed(e.document(), &split);
+            e.core
+                .handle_with_layout(e.view, CoreEvent::Input(InputEvent::Key(Key::Backspace)))
+                .unwrap_or_else(|error| panic!("{case}: {error:?}"));
+            assert_eq!(e.source(), src, "{case}");
+            assert_eq!(e.document().text(), before, "{src:?}");
+            assert_eq!(
+                e.core.command_state(e.view).unwrap().cursor(),
+                at,
+                "{src:?}"
+            );
+            assert_reopens_as_displayed(e.document(), &case);
+            if action == "revisit" {
+                assert_exact_undo_redo(&mut e, &split, src, &case);
+            }
+        }
+    }
+}
+
+#[test]
+fn backspace_transfers_existing_children_and_preserves_authored_anchors() {
+    for (src, joined) in [
+        ("- q\n- \n  - r", "- q\n  - r"),
+        (
+            "- q\n- <span id='keep'></span>\n\n  abc",
+            "- q<span id='keep'></span>\n\n  abc",
+        ),
     ] {
         let mut e = Editor::open(src, Format::Markdown);
-        let at = e.document().text().find('q').unwrap() + 1;
-        let before = e.document().text().to_owned();
-        edit(&mut e, at, "Enter", src);
-        let split = e.source();
-        assert_ne!(split, src);
-        assert_reopens_as_displayed(e.document(), &split);
-        e.core
-            .handle_with_layout(e.view, CoreEvent::Input(InputEvent::Key(Key::Backspace)))
-            .unwrap_or_else(|error| panic!("{src:?} -> {split:?}: {error:?}"));
-        assert_eq!(e.source(), src, "after Enter produced {split:?}");
-        assert_eq!(e.document().text(), before, "{src:?}");
-        assert_eq!(
-            e.core.command_state(e.view).unwrap().cursor(),
-            at,
-            "{src:?}"
-        );
+        e.type_keys("i");
+        e.place(2);
+        e.key(Key::Backspace);
+        assert_eq!(e.source(), joined, "{src:?}");
         assert_reopens_as_displayed(e.document(), src);
+        assert_exact_undo_redo(&mut e, src, joined, src);
+    }
+}
+
+#[test]
+fn backspace_on_a_childless_empty_item_still_lifts_it() {
+    for (src, expected) in [("- q", "q\n"), ("- q\n- t", "q\n\nt")] {
+        for action in ["Enter", "o", "type and erase", "revisit"] {
+            let mut e = Editor::open(src, Format::Markdown);
+            open_empty_sibling(&mut e, 1, action, src);
+            e.key(Key::Backspace);
+            assert_eq!(e.document().text(), expected, "{action} {src:?}");
+            let empty = &e.document().projection().blocks()[1];
+            assert!(empty.range.is_empty());
+            assert_eq!(empty.style.0, "Paragraph");
+            assert_reopens_as_displayed(e.document(), src);
+        }
     }
 }
 
