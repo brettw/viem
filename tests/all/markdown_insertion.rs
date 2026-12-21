@@ -1974,3 +1974,77 @@ fn deleting_the_whole_document_does_not_restore_a_list_body() {
         assert_eq!(e.source(), "Z", "{src:?}");
     }
 }
+
+#[test]
+fn backspace_reverses_enter_before_the_rest_of_a_list_item() {
+    for src in [
+        "- q\n\n  abc",
+        "1. q\n\n   abc",
+        "- q\n\n  abc\n\n  zzz",
+        "- q\n\n  abc\n  - child",
+        "- q\n  - r\n\n    abc",
+        "- q\n\n  ```\n  c\n  ```",
+        "> - q\n>\n>   abc",
+        "- q\n\n  abc\n- t",
+        "- outer\n  - q\n\n    **abc**",
+        "- first\n\n  q\n\n  abc",
+        "9. q\n\n   abc\n10. t",
+        "- [x] q\n\n  abc",
+    ] {
+        let mut e = Editor::open(src, Format::Markdown);
+        let at = e.document().text().find('q').unwrap() + 1;
+        let before = e.document().text().to_owned();
+        edit(&mut e, at, "Enter", src);
+        let split = e.source();
+        assert_ne!(split, src);
+        assert_reopens_as_displayed(e.document(), &split);
+        e.core
+            .handle_with_layout(e.view, CoreEvent::Input(InputEvent::Key(Key::Backspace)))
+            .unwrap_or_else(|error| panic!("{src:?} -> {split:?}: {error:?}"));
+        assert_eq!(e.source(), src, "after Enter produced {split:?}");
+        assert_eq!(e.document().text(), before, "{src:?}");
+        assert_eq!(
+            e.core.command_state(e.view).unwrap().cursor(),
+            at,
+            "{src:?}"
+        );
+        assert_reopens_as_displayed(e.document(), src);
+    }
+}
+
+#[test]
+fn enter_resizes_transferred_continuations_with_the_ordered_marker() {
+    let src = "9. q\n\n   abc\n10. t";
+    let mut e = Editor::open(src, Format::Markdown);
+    edit(&mut e, 1, "Enter", src);
+    e.type_keys("Z");
+    let saved = e.source();
+    assert_eq!(saved, "9. q\n10. Z\n\n    abc\n11. t");
+    assert_reopens_as_displayed(e.document(), &saved);
+    assert_exact_undo_redo(&mut e, src, &saved, src);
+}
+
+#[test]
+fn visual_row_join_includes_the_emptied_continuation() {
+    for (src, joined) in [
+        ("- q\n\n  abc", "- q"),
+        ("- q\n\n  abc\n\n  zzz", "- q\n\n  zzz"),
+        ("> - q\n>\n>   abc", "> - q"),
+    ] {
+        for keys in ["kJ", "kgJ"] {
+            let mut e = Editor::open(src, Format::Markdown);
+            e.place_at("abc");
+            e.type_keys("0d$");
+            let empty = e.source();
+            assert!(empty.contains("<span></span>"), "{empty:?}");
+            for key in keys.chars() {
+                e.core
+                    .handle_with_layout(e.view, CoreEvent::Input(InputEvent::key(key)))
+                    .unwrap();
+            }
+            assert_eq!(e.source(), joined, "{src:?} {keys}");
+            assert_reopens_as_displayed(e.document(), src);
+            assert_exact_undo_redo(&mut e, &empty, joined, src);
+        }
+    }
+}

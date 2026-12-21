@@ -11039,10 +11039,13 @@ impl CommandInterpreter {
                         self.cleanup_generated_indent(document)?;
                     }
                     let floor = self.insert_session.as_ref().map(|session| session.unit_floor);
+                    // Backspace normally lifts an empty item. If Enter gave
+                    // it part of the old item, reverse that split instead.
                     let restore_split = document.format() == Format::Markdown
                         && document.projection().blocks_for_region(&(self.cursor..self.cursor)).iter()
-                            .any(|block| block.quote_depth == 0
-                                && !matches!(block.kind, crate::document::BlockKind::ListItem { .. }));
+                            .any(|block| block.splits_item_before_descendants(self.cursor)
+                                || block.quote_depth == 0
+                                    && !matches!(block.kind, crate::document::BlockKind::ListItem { .. }));
                     let (cursor, floor, record) = continue_list_with_cursor(document, self.cursor, floor, restore_split)?;
                     self.cursor = cursor;
                     if let (Some(session), Some(floor)) = (self.insert_session.as_mut(), floor) {

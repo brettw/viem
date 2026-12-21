@@ -2152,10 +2152,13 @@ impl CommandInterpreter {
             Ok(extent) => extent,
             Err(error) => return Ok(Err(error)),
         };
-        Ok(Ok(hard_line_count_for_range(
-            &document.hard_line_snapshot(),
-            &extent.text,
-        )))
+        // The last selected row can be empty at EOF. Its start still
+        // identifies the row even though it contributes no selected bytes.
+        let lines = document.hard_line_snapshot();
+        let line = |at| lines.line_at_offset(at).map(|line| line.index())
+            .map_err(|_| DocumentError::AmbiguousProjection);
+        let last = extent.last_visual_row.ok_or(DocumentError::AmbiguousProjection)?;
+        Ok(Ok(line(last)?.saturating_sub(line(extent.text.start)?) + 1))
     }
     pub(super) fn join_physical_lines(
         &mut self,

@@ -61,6 +61,15 @@ impl Block {
             .count().checked_sub(1).map(|level| level.min(u8::MAX as usize) as u8)
     }
 
+    /// Enter here opens a sibling that takes over later paragraphs or
+    /// child lists. Only the innermost item can transfer its remaining body.
+    pub(crate) fn splits_item_before_descendants(&self, at: usize) -> bool {
+        at == self.range.end && !self.range.is_empty()
+            && matches!(self.kind, BlockKind::ListItem { .. })
+            && self.containers.iter().rev().find(|member| member.container.kind == ContainerKind::ListItem)
+                .is_some_and(|item| !item.ends_here)
+    }
+
     pub(super) fn list_item_owner(&self) -> Option<ContainerIdentity> {
         self.containers.iter().rev()
             .find(|member| matches!(member.container.kind, ContainerKind::ListItem | ContainerKind::List { .. }))

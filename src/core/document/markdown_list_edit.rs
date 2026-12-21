@@ -859,7 +859,15 @@ impl Document {
         let decoded = self.markdown_body_prefix(first_paragraph)?;
         let markers = ListPrefix::parse(&decoded.text, !first_paragraph.range.is_empty())
             .ok_or(DocumentError::AmbiguousProjection)?;
-        let mut prefix = markers.sibling(ordered, ordinal.saturating_add(1));
+        // Keep the marker width until the numbering pass can resize the
+        // transferred continuation indentation with it (for example 9 -> 10).
+        let next = ordinal.saturating_add(1);
+        let provisional = if ordered && next <= 999_999_999
+            && next.ilog10() > ordinal.max(1).ilog10() && block.splits_item_before_descendants(at)
+        {
+            ordinal
+        } else { next };
+        let mut prefix = markers.sibling(ordered, provisional);
         let mut new_first_task = None;
         if first_paragraph.task_checkbox.is_some() {
             if at == first_paragraph.range.start && !first_paragraph.range.is_empty() {
