@@ -162,7 +162,6 @@ impl CodeBlockKind {
         match self { Self::Ordinary => 2, Self::FrontMatter => 1 }
     }
     pub fn supplies_language_default(self) -> bool { self == Self::Ordinary }
-    pub fn creatable_in_preview(self) -> bool { self == Self::Ordinary }
     pub fn clipboard_representation(self) -> CodeClipboardRepresentation {
         match self { Self::Ordinary => CodeClipboardRepresentation::Source,
             Self::FrontMatter => CodeClipboardRepresentation::FencedYaml }
@@ -467,6 +466,55 @@ impl RangedItem for InlineReference {
 
 /// Markdown code blocks resolve syntax names through the Code definitions
 /// merged into the layout sheet under their display names.
+/// Whether an edit hull maps the old text length to the new one, sharing
+/// its start and the unchanged suffix; without a hull the lengths match.
+fn splice_hull_fits(hull: Option<&(Range<usize>, Range<usize>)>, old_len: usize, new_len: usize) -> bool {
+    match hull {
+        Some((old_hull, new_hull)) => old_hull.start == new_hull.start
+            && old_hull.end <= old_len
+            && new_hull.end <= new_len
+            && old_len as i128 - old_hull.end as i128 == new_len as i128 - new_hull.end as i128,
+        None => old_len == new_len,
+    }
+}
+
+/// Drop the spans that end inside an edit hull and shift the rest.
+fn splice_out_hull(
+    spans: &IntervalRangeStore<StyleSpan>,
+    (old_hull, new_hull): &(Range<usize>, Range<usize>),
+    stats: &mut RangeSpliceStats,
+) -> Option<IntervalRangeStore<StyleSpan>> {
+    let indices = spans.overlapping_index_span(old_hull);
+    let kept = spans.get_range(&indices)?.into_iter().filter(|span| span.range.end <= old_hull.start).collect();
+    spans.splice(indices, kept, old_hull.end, new_hull.end, stats)
+}
+
+/// Trim the spans overlapping `region` to its outside and add `added`.
+fn replace_region_spans(
+    spans: &IntervalRangeStore<StyleSpan>,
+    region: &Range<usize>,
+    added: Vec<StyleSpan>,
+    stats: &mut RangeSpliceStats,
+) -> Option<IntervalRangeStore<StyleSpan>> {
+    let indices = spans.overlapping_index_span(region);
+    let items = spans.get_range(&indices)?;
+    let mut replacement = Vec::with_capacity(items.len() + added.len());
+    for span in items {
+        if span.range.start >= region.end || span.range.end <= region.start {
+            replacement.push(span);
+            continue;
+        }
+        if span.range.start < region.start {
+            replacement.push(span.with_range(span.range.start..region.start));
+        }
+        if span.range.end > region.end {
+            replacement.push(span.with_range(region.end..span.range.end));
+        }
+    }
+    replacement.extend(added);
+    spans.splice(indices, replacement, 0, 0, stats)
+}
+
 fn markdown_code_style_names(sheet: &StyleSheet) -> std::collections::BTreeMap<&str, &StyleId> {
     sheet.character_styles()
         .filter(|style| style.id.0.starts_with("__code/"))
@@ -4098,19 +4146,7 @@ impl FormattedDocument {
             .filter(|presentation| Arc::ptr_eq(&presentation.sheet, &sheet)) else { return false };
         let old_len = previous.text.byte_len();
         let new_len = self.text.byte_len();
-        match hull {
-            Some((old_hull, new_hull)) => {
-                if old_hull.start != new_hull.start
-                    || old_hull.end > old_len
-                    || new_hull.end > new_len
-                    || old_len as i128 - old_hull.end as i128 != new_len as i128 - new_hull.end as i128
-                {
-                    return false;
-                }
-            }
-            None if old_len != new_len => return false,
-            None => {}
-        }
+        if !splice_hull_fits(hull, old_len, new_len) { return false; }
         let mut spans = old.spans.clone();
         let mut stats = RangeSpliceStats::default();
         // Remove the old owners before mapping offsets. Replacing only their
@@ -4118,56 +4154,19 @@ impl FormattedDocument {
         // before an unchanged newline that the text diff excludes.
         for (region, _) in replaced {
             if region.end > old_len { return false; }
-            let indices = spans.overlapping_index_span(region);
-            let Some(items) = spans.get_range(&indices) else { return false };
-            let mut kept = Vec::with_capacity(items.len());
-            for span in items {
-                if span.range.start >= region.end || span.range.end <= region.start {
-                    kept.push(span);
-                } else {
-                    if span.range.start < region.start {
-                        kept.push(span.with_range(span.range.start..region.start));
-                    }
-                    if span.range.end > region.end {
-                        kept.push(span.with_range(region.end..span.range.end));
-                    }
-                }
-            }
-            let Some(next) = spans.splice(indices, kept, 0, 0, &mut stats) else { return false };
+            let Some(next) = replace_region_spans(&spans, region, Vec::new(), &mut stats) else { return false };
             spans = next;
         }
-        if let Some((old_hull, new_hull)) = hull {
-            let indices = spans.overlapping_index_span(old_hull);
-            let Some(items) = spans.get_range(&indices) else { return false };
-            let kept = items.into_iter().filter(|span| span.range.end <= old_hull.start).collect();
-            let Some(next) = spans.splice(indices, kept, old_hull.end, new_hull.end, &mut stats) else {
-                return false;
-            };
+        if let Some(hull) = hull {
+            let Some(next) = splice_out_hull(&spans, hull, &mut stats) else { return false };
             spans = next;
         }
         let names = markdown_code_style_names(&sheet);
         for (_, region) in replaced {
-            if region.end > new_len {
-                return false;
-            }
-            let indices = spans.overlapping_index_span(region);
-            let Some(items) = spans.get_range(&indices) else { return false };
-            let mut replacement = Vec::with_capacity(items.len());
-            for span in &items {
-                if span.range.start >= region.end || span.range.end <= region.start {
-                    replacement.push(span.clone());
-                    continue;
-                }
-                if span.range.start < region.start {
-                    replacement.push(span.with_range(span.range.start..region.start));
-                }
-                if span.range.end > region.end {
-                    replacement.push(span.with_range(region.end..span.range.end));
-                }
-            }
-            replacement.extend(runs_in(region).iter().filter_map(|run| self.automatic_span(&names, run))
-                .filter(|span| span.range.start < region.end && region.start < span.range.end));
-            let Some(next) = spans.splice(indices, replacement, 0, 0, &mut stats) else { return false };
+            if region.end > new_len { return false; }
+            let added = runs_in(region).iter().filter_map(|run| self.automatic_span(&names, run))
+                .filter(|span| span.range.start < region.end && region.start < span.range.end).collect::<Vec<_>>();
+            let Some(next) = replace_region_spans(&spans, region, added, &mut stats) else { return false };
             spans = next;
         }
         self.markdown_code_presentation = Some(Arc::new(MarkdownCodePresentation { sheet, spans }));
@@ -4194,53 +4193,19 @@ impl FormattedDocument {
         }
         let old_len = previous.text.byte_len();
         let new_len = self.text.byte_len();
-        match hull {
-            Some((old_hull, new_hull)) => {
-                if old_hull.start != new_hull.start
-                    || old_hull.end > old_len
-                    || new_hull.end > new_len
-                    || old_len as i128 - old_hull.end as i128 != new_len as i128 - new_hull.end as i128
-                {
-                    return false;
-                }
-            }
-            None if old_len != new_len => return false,
-            None => {}
-        }
+        if !splice_hull_fits(hull, old_len, new_len) { return false; }
         let mut styles = previous.styles.clone();
         let mut stats = RangeSpliceStats::default();
-        if let Some((old_hull, new_hull)) = hull {
-            let indices = styles.overlapping_index_span(old_hull);
-            let Some(items) = styles.get_range(&indices) else { return false };
-            let kept = items.into_iter().filter(|span| span.range.end <= old_hull.start).collect();
-            let Some(next) = styles.splice(indices, kept, old_hull.end, new_hull.end, &mut stats) else {
-                return false;
-            };
+        if let Some(hull) = hull {
+            let Some(next) = splice_out_hull(&styles, hull, &mut stats) else { return false };
             styles = next;
         }
         let names = code_style_names(&sheet);
         for region in replaced {
-            if region.end > new_len {
-                return false;
-            }
-            let indices = styles.overlapping_index_span(region);
-            let Some(items) = styles.get_range(&indices) else { return false };
-            let mut replacement = Vec::with_capacity(items.len());
-            for span in &items {
-                if span.range.start >= region.end || span.range.end <= region.start {
-                    replacement.push(span.clone());
-                    continue;
-                }
-                if span.range.start < region.start {
-                    replacement.push(span.with_range(span.range.start..region.start));
-                }
-                if span.range.end > region.end {
-                    replacement.push(span.with_range(region.end..span.range.end));
-                }
-            }
-            replacement.extend(runs_in(region).iter().filter_map(|run| self.automatic_span(&names, run))
-                .filter(|span| span.range.start < region.end && region.start < span.range.end));
-            let Some(next) = styles.splice(indices, replacement, 0, 0, &mut stats) else { return false };
+            if region.end > new_len { return false; }
+            let added = runs_in(region).iter().filter_map(|run| self.automatic_span(&names, run))
+                .filter(|span| span.range.start < region.end && region.start < span.range.end).collect::<Vec<_>>();
+            let Some(next) = replace_region_spans(&styles, region, added, &mut stats) else { return false };
             styles = next;
         }
         self.document_style = DocumentStyleAssignment::new(sheet.base_paragraph.clone());

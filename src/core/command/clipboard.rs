@@ -1011,14 +1011,6 @@ impl MemoryClipboardProvider {
         self.next_failure = Some(MemoryClipboardError::Injected(message.into()));
     }
 
-    pub fn read_count(&self) -> usize {
-        self.reads
-    }
-
-    pub fn write_count(&self) -> usize {
-        self.writes
-    }
-
     pub fn content(&self, target: ClipboardTarget) -> Option<&ClipboardContent> {
         self.entries.get(&target).map(|(_, content)| content)
     }

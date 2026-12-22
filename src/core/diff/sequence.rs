@@ -15,12 +15,6 @@ pub enum Run {
 }
 
 impl Run {
-    pub fn base_len(self) -> usize {
-        match self {
-            Run::Equal(length) => length,
-            Run::Change { base, .. } => base,
-        }
-    }
 
     pub fn new_len(self) -> usize {
         match self {

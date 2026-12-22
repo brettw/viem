@@ -66,10 +66,6 @@ pub struct ContainerNode {
 pub struct ContainerStructure { pub revision: Revision, pub containers: Vec<ContainerNode> }
 
 impl ContainerKind {
-    pub fn style_role(self) -> super::BlockRole { match self {
-        Self::Quote => super::BlockRole::Quote, Self::CodeBlock => super::BlockRole::CodeBlock,
-        Self::List { .. } => super::BlockRole::List, Self::ListItem => super::BlockRole::ListItem,
-    } }
     pub(super) fn default_style(self) -> StyleId { match self {
         Self::Quote => "Block quote", Self::CodeBlock => "Code Block",
         Self::List { ordered: false } => "Bulleted List", Self::List { ordered: true } => "Numbered List",

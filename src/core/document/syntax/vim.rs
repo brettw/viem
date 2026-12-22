@@ -206,14 +206,6 @@ impl VimProgram {
     ) -> Result<Arc<Self>, Vec<VimDiagnostic>> {
         loader::directory(root.as_ref(), language, limits)
     }
-    pub fn load_directory_cancellable(
-        root: impl AsRef<Path>,
-        language: &str,
-        limits: VimLoadLimits,
-        cancel: Arc<std::sync::atomic::AtomicBool>,
-    ) -> Result<Arc<Self>, Vec<VimDiagnostic>> {
-        loader::directory_cancellable(root.as_ref(), language, limits, cancel)
-    }
     pub fn load_directory_with_context(
         root: impl AsRef<Path>,
         language: &str,

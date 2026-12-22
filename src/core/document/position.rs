@@ -210,17 +210,6 @@ impl TextPoint {
         Ok(self.offset().cmp(&other.offset()))
     }
 
-    /// Return the snapshot-local byte distance between two ordered text points.
-    pub fn distance_to(self, other: Self) -> Result<usize, PositionError> {
-        validate_text_pair(self, other)?;
-        other
-            .offset()
-            .checked_sub(self.offset())
-            .ok_or(PositionError::InvertedRange {
-                start: self.offset(),
-                end: other.offset(),
-            })
-    }
 }
 
 /// A checked half-open range in one source part and source snapshot.
@@ -759,21 +748,6 @@ impl TextAnchor {
 
     pub fn source_provenance(self) -> Option<SourceAnchorProvenance> {
         self.backing.and_then(|backing| backing.provenance)
-    }
-
-    /// Resolve only in the anchor's exact current snapshot.
-    pub fn resolve_exact(
-        self,
-        document: DocumentId,
-        revision: Revision,
-    ) -> Result<MappingOutcome<TextPoint>, PositionError> {
-        validate_document(document, self.document)?;
-        validate_revision(revision, self.revision)?;
-        Ok(MappingOutcome::Exact(text_point_unchecked(
-            self.document,
-            self.revision,
-            self.offset,
-        )))
     }
 
     fn with_location(self, revision: Revision, offset: usize) -> Self {

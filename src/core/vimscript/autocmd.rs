@@ -162,9 +162,6 @@ impl AutocmdTable {
     pub fn remove_id(&mut self, id: u64) {
         self.entries.retain(|entry| entry.id != id);
     }
-    pub fn contains_id(&self, id: u64) -> bool {
-        self.entries.iter().any(|entry| entry.id == id)
-    }
     pub fn entries(&self) -> &[Autocmd] {
         &self.entries
     }

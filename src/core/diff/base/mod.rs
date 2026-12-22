@@ -35,9 +35,6 @@ pub enum BaseKind {
 }
 
 impl BaseKind {
-    pub fn is_git(&self) -> bool {
-        matches!(self, Self::Unstaged | Self::Head | Self::Branch(_) | Self::Commit(_))
-    }
 }
 
 /// One loaded base: its bytes, or absence when the file doesn't exist in that

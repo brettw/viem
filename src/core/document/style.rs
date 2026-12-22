@@ -2,6 +2,15 @@ mod defaults;
 pub(super) mod variants;
 mod parent_candidates;
 pub use variants::ThemeVariant;
+/// Undo a tentative map insertion: put back the replaced value, or remove
+/// the key if the insertion added it.
+fn restore_entry<V>(map: &mut BTreeMap<StyleId, V>, id: &StyleId, old: Option<V>) {
+    match old {
+        Some(old) => { map.insert(id.clone(), old); }
+        None => { map.remove(id); }
+    }
+}
+
 #[cfg(test)]
 mod percentage_tests;
 pub use defaults::StyleDefaultsError;
@@ -2141,16 +2150,8 @@ impl StyleSheet {
         // Theme-variant traversal resolves definitions by both ID and metadata.
         let old_metadata = self.block_metadata.insert(style.id.clone(), metadata);
         if let Err(error) = self.validate_block_cycles() {
-            if let Some(old) = old {
-                self.block_styles.insert(old.id.clone(), old);
-            } else {
-                self.block_styles.remove(&style.id);
-            }
-            if let Some(old_metadata) = old_metadata {
-                self.block_metadata.insert(style.id.clone(), old_metadata);
-            } else {
-                self.block_metadata.remove(&style.id);
-            }
+            restore_entry(&mut self.block_styles, &style.id, old);
+            restore_entry(&mut self.block_metadata, &style.id, old_metadata);
             return Err(error);
         }
         self.revision = next_revision;
@@ -2175,16 +2176,8 @@ impl StyleSheet {
             .insert(style.id.clone(), style.clone());
         let old_metadata = self.character_metadata.insert(style.id.clone(), metadata);
         if let Err(error) = self.validate_character_cycles() {
-            if let Some(old) = old {
-                self.character_styles.insert(old.id.clone(), old);
-            } else {
-                self.character_styles.remove(&style.id);
-            }
-            if let Some(old_metadata) = old_metadata {
-                self.character_metadata.insert(style.id.clone(), old_metadata);
-            } else {
-                self.character_metadata.remove(&style.id);
-            }
+            restore_entry(&mut self.character_styles, &style.id, old);
+            restore_entry(&mut self.character_metadata, &style.id, old_metadata);
             return Err(error);
         }
         self.revision = next_revision;
@@ -3019,10 +3012,6 @@ macro_rules! sparse_property_operations {
                     changed.insert(StyleProperty::$property);
                 })+
                 changed
-            }
-
-            pub fn declared_properties(&self) -> BTreeSet<StyleProperty> {
-                self.changed_properties(&Self::default())
             }
 
             pub(super) fn clear_declaration(&mut self, property: StyleProperty) -> bool {

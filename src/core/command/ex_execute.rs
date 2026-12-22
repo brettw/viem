@@ -473,9 +473,6 @@ impl TaggedExFileRequest {
         &self.request
     }
 
-    pub fn into_request(self) -> ExFileRequest {
-        self.request
-    }
 }
 
 /// Source-authoritative storage work derived from one Ex write-family
@@ -542,12 +539,6 @@ pub enum ExPostWriteDisposition {
 }
 
 impl ExPostWriteDisposition {
-    pub fn ready_request(&self) -> Option<&TaggedExFileRequest> {
-        match self {
-            Self::Ready(request) => Some(request),
-            _ => None,
-        }
-    }
 }
 
 /// Model publication plus any now-authorized host action for one completed Ex
@@ -1012,10 +1003,6 @@ impl ExPlan {
 
     pub fn expected_revision(&self) -> Revision {
         self.expected_revision
-    }
-
-    pub fn staged_register_effects(&self) -> &[ExRegisterEffect] {
-        &self.outcome.register_effects
     }
 
     fn empty(document: &Document) -> Self {

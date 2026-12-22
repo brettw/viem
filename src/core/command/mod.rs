@@ -4497,11 +4497,6 @@ impl CommandInterpreter {
         let explicit_count = self.count.take();
         let count = explicit_count.unwrap_or(1).max(1);
         let output = match key {
-            Key::Char('"') => {
-                self.count = explicit_count;
-                self.register_pending = true;
-                CommandOutput::pending()
-            }
             Key::Char('g') => {
                 let register = self.requested_register.take();
                 self.pending = Pending::G {
@@ -4514,19 +4509,6 @@ impl CommandInterpreter {
             Key::Char('Z') => {
                 self.requested_register = None;
                 self.pending = Pending::SaveQuit;
-                CommandOutput::pending()
-            }
-            Key::Char('z') => {
-                self.pending = Pending::Z {
-                    count,
-                    count_explicit: explicit_count.is_some(),
-                };
-                CommandOutput::pending()
-            }
-            Key::Ctrl('w') => {
-                self.pending = Pending::Window {
-                    count: explicit_count,
-                };
                 CommandOutput::pending()
             }
             Key::Char(character @ ('d' | 'c' | 'y' | '>' | '<' | '=')) => {
@@ -4550,30 +4532,6 @@ impl CommandInterpreter {
                 self.pending = Pending::ReplaceCharacter { count, register };
                 CommandOutput::pending()
             }
-            Key::Char(command @ ('f' | 'F' | 't' | 'T')) => {
-                self.pending = Pending::Find {
-                    forward: matches!(command, 'f' | 't'),
-                    till: matches!(command, 't' | 'T'),
-                    count,
-                };
-                CommandOutput::pending()
-            }
-            Key::Char(';') => self.repeat_find(document, false, count),
-            Key::Char(',') => self.repeat_find(document, true, count),
-            Key::Char('/') => {
-                self.enter_search(SearchDirection::Forward, count);
-                CommandOutput {
-                    mode_changed: true,
-                    ..CommandOutput::pending()
-                }
-            }
-            Key::Char('?') => {
-                self.enter_search(SearchDirection::Backward, count);
-                CommandOutput {
-                    mode_changed: true,
-                    ..CommandOutput::pending()
-                }
-            }
             Key::Char(':') => {
                 self.enter_command_line(CommandLineKind::Ex);
                 CommandOutput {
@@ -4581,8 +4539,6 @@ impl CommandInterpreter {
                     ..CommandOutput::pending()
                 }
             }
-            Key::Char('n') => self.repeat_search(document, false, count),
-            Key::Char('N') => self.repeat_search(document, true, count),
             Key::Char('v') => self.enter_visual(
                 document,
                 Mode::VisualCharacter,
@@ -4594,18 +4550,6 @@ impl CommandInterpreter {
             }
             Key::Char('m') => {
                 self.pending = Pending::SetMark;
-                CommandOutput::pending()
-            }
-            Key::Char(command @ ('[' | ']')) => {
-                self.pending = Pending::Bracket { forward: command == ']', count };
-                CommandOutput::pending()
-            }
-            Key::Char('`') => {
-                self.pending = Pending::JumpMark { linewise: false };
-                CommandOutput::pending()
-            }
-            Key::Char('\'') => {
-                self.pending = Pending::JumpMark { linewise: true };
                 CommandOutput::pending()
             }
             Key::Char('q') => {
@@ -4621,8 +4565,6 @@ impl CommandInterpreter {
                 self.pending = Pending::MacroPlay { count };
                 CommandOutput::pending()
             }
-            Key::Ctrl('o' | 'O') => self.navigate_jump(document, false, count),
-            Key::Ctrl('i' | 'I') => self.navigate_jump(document, true, count),
             Key::Ctrl('g' | 'G') => info_message(self.file_report(document)),
             // CTRL-^ (CTRL-6 on most keyboards). Viem has no buffer numbers
             // for a count to name.
@@ -4643,57 +4585,16 @@ impl CommandInterpreter {
             // Native frontends draw every published state; there is no
             // stale screen for CTRL-L to repaint.
             Key::Ctrl('l' | 'L') => CommandOutput::complete(),
-            Key::Left => self.move_cursor(document, Motion::ArrowHorizontal(-1), count),
-            Key::Right => self.move_cursor(document, Motion::ArrowHorizontal(1), count),
             Key::Char('h') | Key::Backspace => {
                 self.move_cursor(document, self.horizontal_key_motion(key), count)
             }
-            Key::Char('l') | Key::Char(' ') => {
-                self.move_cursor(document, self.horizontal_key_motion(key), count)
-            }
-            Key::Char('j') | Key::Down => self.move_cursor(document, Motion::Vertical(1), count),
-            Key::Char('k') | Key::Up => self.move_cursor(document, Motion::Vertical(-1), count),
-            Key::Char('+') | Key::Enter => {
-                self.move_cursor(document, Motion::LineOffsetFirstNonBlank(1), count)
-            }
-            Key::Char('-') => {
-                self.move_cursor(document, Motion::LineOffsetFirstNonBlank(-1), count)
-            }
-            Key::Char('0') => self.move_cursor(document, Motion::LineStart, 1),
-            Key::Char('^') => self.move_cursor(document, Motion::FirstNonBlank, 1),
-            Key::Home => self.move_cursor(document, self.home_motion(document), 1),
-            Key::Char('$') | Key::End => self.move_cursor(document, Motion::LineEnd, count),
-            Key::Char('|') => self.move_cursor(document, Motion::Column(count), 1),
-            Key::Char('w') => self.move_cursor(document, Motion::WordForward(false), count),
-            Key::Char('W') => self.move_cursor(document, Motion::WordForward(true), count),
-            Key::Char('e') => self.move_cursor(document, Motion::WordEnd(false), count),
-            Key::Char('E') => self.move_cursor(document, Motion::WordEnd(true), count),
-            Key::Char('b') => self.move_cursor(document, Motion::WordBackward(false), count),
-            Key::Char('B') => self.move_cursor(document, Motion::WordBackward(true), count),
-            Key::Char('(') => self.move_cursor_as_jump(document, Motion::Sentence(false), count),
-            Key::Char(')') => self.move_cursor_as_jump(document, Motion::Sentence(true), count),
-            Key::Char('{') => self.move_cursor_as_jump(document, Motion::Paragraph(false), count),
-            Key::Char('}') => self.move_cursor_as_jump(document, Motion::Paragraph(true), count),
-            Key::Char('%') => {
-                if let Some(percent) = explicit_count {
-                    let Some(line) = physical_percentage_line(document, percent) else {
-                        return Some(invalid_percentage(percent));
-                    };
-                    self.goto_physical_line(document, line)
-                } else {
-                    self.match_pair_motion(document)
+            _ => match self.controller_only_shared_action(document, key, explicit_count, count) {
+                Some(output) => output,
+                None => {
+                    self.count = explicit_count;
+                    return None;
                 }
-            }
-            Key::Char('*') => self.search_word_at_cursor(document, true, true, count),
-            Key::Char('#') => self.search_word_at_cursor(document, false, true, count),
-            Key::Char('G') => match explicit_count {
-                Some(line) => self.goto_physical_line(document, line),
-                None => self.goto_line(document, document.line_count()),
             },
-            _ => {
-                self.count = explicit_count;
-                return None;
-            }
         };
         Some(output)
     }
@@ -4831,31 +4732,13 @@ impl CommandInterpreter {
         let explicit_count = self.count.take();
         let count = explicit_count.unwrap_or(1).max(1);
         let output = match key {
-            Key::Ctrl('w') => {
-                self.pending = Pending::Window {
-                    count: explicit_count,
-                };
-                CommandOutput::pending()
-            }
             Key::Char('m') => { self.pending = Pending::SetMark; CommandOutput::pending() }
             Key::Char(':') => self.enter_visual_ex(document),
-            Key::Char('"') => {
-                self.count = explicit_count;
-                self.register_pending = true;
-                CommandOutput::pending()
-            }
             Key::Char('g') => {
                 self.pending = Pending::G {
                     count,
                     count_explicit: explicit_count.is_some(),
                     register: None,
-                };
-                CommandOutput::pending()
-            }
-            Key::Char('z') => {
-                self.pending = Pending::Z {
-                    count,
-                    count_explicit: explicit_count.is_some(),
                 };
                 CommandOutput::pending()
             }
@@ -4867,6 +4750,74 @@ impl CommandInterpreter {
                         TextObjectScope::Around
                     },
                     count,
+                };
+                CommandOutput::pending()
+            }
+            Key::Char('o' | 'O') => {
+                self.swap_visual_ends(document);
+                CommandOutput {
+                    cursor_moved: true,
+                    ..CommandOutput::complete()
+                }
+            }
+            Key::Char('v') => {
+                self.mode = Mode::VisualCharacter;
+                CommandOutput {
+                    mode_changed: true,
+                    ..CommandOutput::complete()
+                }
+            }
+            Key::Char('V') => {
+                self.mode = Mode::VisualLine;
+                CommandOutput {
+                    mode_changed: true,
+                    ..CommandOutput::complete()
+                }
+            }
+            Key::Char('r') => {
+                self.pending = Pending::ReplaceVisual;
+                CommandOutput::pending()
+            }
+            Key::Char('h') => {
+                self.move_cursor(document, Motion::Horizontal(-1), count)
+            }
+            Key::Ctrl('l' | 'L') => CommandOutput::complete(),
+            _ => match self.controller_only_shared_action(document, key, explicit_count, count) {
+                Some(output) => output,
+                None => {
+                    self.count = explicit_count;
+                    return None;
+                }
+            },
+        };
+        Some(output)
+    }
+
+    /// Pending commands, searches and motions that Normal and characterwise
+    /// Visual handle identically without mutating the document.
+    fn controller_only_shared_action(
+        &mut self,
+        document: &Document,
+        key: Key,
+        explicit_count: Option<usize>,
+        count: usize,
+    ) -> Option<CommandOutput> {
+        Some(match key {
+            Key::Char('"') => {
+                self.count = explicit_count;
+                self.register_pending = true;
+                CommandOutput::pending()
+            }
+            Key::Char('z') => {
+                self.pending = Pending::Z {
+                    count,
+                    count_explicit: explicit_count.is_some(),
+                };
+                CommandOutput::pending()
+            }
+            Key::Ctrl('w') => {
+                self.pending = Pending::Window {
+                    count: explicit_count,
                 };
                 CommandOutput::pending()
             }
@@ -4896,8 +4847,10 @@ impl CommandInterpreter {
             }
             Key::Char('n') => self.repeat_search(document, false, count),
             Key::Char('N') => self.repeat_search(document, true, count),
-            Key::Char('*') => self.search_word_at_cursor(document, true, true, count),
-            Key::Char('#') => self.search_word_at_cursor(document, false, true, count),
+            Key::Char(command @ ('[' | ']')) => {
+                self.pending = Pending::Bracket { forward: command == ']', count };
+                CommandOutput::pending()
+            }
             Key::Char('`') => {
                 self.pending = Pending::JumpMark { linewise: false };
                 CommandOutput::pending()
@@ -4906,40 +4859,10 @@ impl CommandInterpreter {
                 self.pending = Pending::JumpMark { linewise: true };
                 CommandOutput::pending()
             }
-            Key::Char(command @ ('[' | ']')) => {
-                self.pending = Pending::Bracket { forward: command == ']', count };
-                CommandOutput::pending()
-            }
-            Key::Char('o' | 'O') => {
-                self.swap_visual_ends(document);
-                CommandOutput {
-                    cursor_moved: true,
-                    ..CommandOutput::complete()
-                }
-            }
-            Key::Char('v') => {
-                self.mode = Mode::VisualCharacter;
-                CommandOutput {
-                    mode_changed: true,
-                    ..CommandOutput::complete()
-                }
-            }
-            Key::Char('V') => {
-                self.mode = Mode::VisualLine;
-                CommandOutput {
-                    mode_changed: true,
-                    ..CommandOutput::complete()
-                }
-            }
-            Key::Char('r') => {
-                self.pending = Pending::ReplaceVisual;
-                CommandOutput::pending()
-            }
+            Key::Ctrl('o' | 'O') => self.navigate_jump(document, false, count),
+            Key::Ctrl('i' | 'I') => self.navigate_jump(document, true, count),
             Key::Left => self.move_cursor(document, Motion::ArrowHorizontal(-1), count),
             Key::Right => self.move_cursor(document, Motion::ArrowHorizontal(1), count),
-            Key::Char('h') => {
-                self.move_cursor(document, Motion::Horizontal(-1), count)
-            }
             Key::Char('l') | Key::Char(' ') => {
                 self.move_cursor(document, self.horizontal_key_motion(key), count)
             }
@@ -4976,19 +4899,14 @@ impl CommandInterpreter {
                     self.match_pair_motion(document)
                 }
             }
+            Key::Char('*') => self.search_word_at_cursor(document, true, true, count),
+            Key::Char('#') => self.search_word_at_cursor(document, false, true, count),
             Key::Char('G') => match explicit_count {
                 Some(line) => self.goto_physical_line(document, line),
                 None => self.goto_line(document, document.line_count()),
             },
-            Key::Ctrl('o' | 'O') => self.navigate_jump(document, false, count),
-            Key::Ctrl('i' | 'I') => self.navigate_jump(document, true, count),
-            Key::Ctrl('l' | 'L') => CommandOutput::complete(),
-            _ => {
-                self.count = explicit_count;
-                return None;
-            }
-        };
-        Some(output)
+            _ => return None,
+        })
     }
 
     /// `K`: look up a keyword with 'keywordprg'. A value beginning with `:`

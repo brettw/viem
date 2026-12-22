@@ -387,48 +387,9 @@ impl Document {
                 }
             }
         }
-        let edits = source_backed_reprojection_edits_with_patches(&old_local, &regional, patches)
-            .into_iter().map(|edit| TextEdit::new(
-                edit.range.start + block_range.start..edit.range.end + block_range.start,
-                edit.replacement)).collect::<Vec<_>>();
-        let edits = matching_requested_edits(expected, &block_range,
-            self.projection().text_tree().byte_len(), &regional)?.unwrap_or(edits);
-        let persistent = edits.iter().map(|edit| (edit.range.clone(), edit.replacement.as_str())).collect::<Vec<_>>();
-        let (target_text, text_work) = self.projection().text_tree()
-            .splice_prevalidated_batch_with_stats(&persistent).map_err(DocumentError::FormattedTextStorage)?;
-        let first_hard = self.projection().hard_line_at_offset(block_range.start).ok_or(DocumentError::VerificationFailed)?;
-        let last_hard = self.projection().hard_line_at_offset(block_range.end).ok_or(DocumentError::VerificationFailed)?;
-        let new_formatted = block_range.start..block_range.start + regional.text_tree().byte_len();
-        let projected_bytes = regional.text_tree().byte_len();
-        let projected_lines = regional.hard_line_count();
-        let mut next_id = self.next_projected_block_id;
-        let (projection, range_work) = splice_line_local_projection(self.projection(), regional, revision,
-            first_hard..last_hard + 1, block_range.clone(), old_source, new_source,
-            target_text, source.len(), false, true, &edits, patches, None, &mut next_id)
-            .map_err(super::super::block_identity_document_error)?;
-        let (source_hard_lines, source_work) = self.state().source_hard_lines
-            .replace_ranges_with_stats(first_line..if end == self.source_byte_len() {
-                self.state().source_hard_lines.len()
-            } else { last_line + 1 }, &source_rows)
-            .ok_or(DocumentError::VerificationFailed)?;
-        if source_hard_lines.source_end() != source.len() { return Err(DocumentError::VerificationFailed.into()); }
-        let splices = grapheme_closed_snapshot_map_splices(self.projection(), &projection, &edits)?;
-        let map = PositionMap::for_text_snapshots(self.id, self.revision(), revision,
-            self.projection(), &projection, splices)?;
-        let formatted_splices = edits.iter().map(|edit| Splice::new(edit.range.clone(), edit.replacement.len()))
-            .collect::<Result<Vec<_>, _>>()?;
-        let state = DocumentState {
-            transient_list_separator: None, revision, source, projection, source_hard_lines,
-            encoding: self.encoding(), kind: self.state().kind, file_format: self.file_format(),
-            file_format_origin: self.file_format_origin(), line_ending_evidence: self.line_ending_evidence(),
-            has_bom: self.state().has_bom,
-        };
-        Ok(Some((self.prepared(revision, ModelChangeSummary {
-            kind: ModelChangeKind::TextEdits, source_patches: patches.to_vec(), formatted_splices,
-            projection_work: ProjectionWorkStatistics::regional(old_bytes + new_bytes,
-                projected_bytes, projected_lines, text_work, range_work, source_work),
-            style_change: None, conversion_warnings: Vec::new(),
-        }, map, None, next_id, PreparedPublication::State(state)), block_range, new_formatted)))
+        self.publish_regional_paragraph(old_local, regional, source_rows, patches, expected, block_range,
+            revision, old_source, new_source, source, first_line, last_line, end, old_bytes + new_bytes)
+            .map(Some)
     }
 
 
@@ -632,11 +593,37 @@ impl Document {
             .filter(|block| matches!(block.kind, super::super::BlockKind::ListItem { item_start: true, .. }))
             .map(item_kind).collect::<Vec<_>>();
         if item_kinds(&old_local) != item_kinds(&regional) { return candidate::decline(Strategy::ListParagraph, "list item kinds changed"); }
+        self.publish_regional_paragraph(old_local, regional, source_rows, patches, Some((expected_edits, target_text)), block_range,
+            revision, old_source, new_source, source, first_line, last_line, end, old_bytes + new_bytes)
+            .map(|(prepared, old, new)| Some(ListParagraphReprojection::Candidate(prepared, old, new)))
+    }
+
+    /// Publish a verified regional paragraph or list reprojection: translate
+    /// its local edits, splice the projection and source rows, and prepare
+    /// the transaction.
+    #[allow(clippy::too_many_arguments)]
+    fn publish_regional_paragraph(
+        &self,
+        old_local: FormattedDocument,
+        regional: FormattedDocument,
+        source_rows: Vec<Range<usize>>,
+        patches: &[SourcePatch],
+        expected: Option<(&[TextEdit], &FormattedTextTree)>,
+        block_range: Range<usize>,
+        revision: Revision,
+        old_source: Range<usize>,
+        new_source: Range<usize>,
+        source: super::super::source::SourceSnapshot,
+        first_line: usize,
+        last_line: usize,
+        end: usize,
+        parsed_bytes: usize,
+    ) -> Result<(PreparedModelTransaction, Range<usize>, Range<usize>), ModelTransactionError> {
         let edits = source_backed_reprojection_edits_with_patches(&old_local, &regional, patches)
             .into_iter().map(|edit| TextEdit::new(
                 edit.range.start + block_range.start..edit.range.end + block_range.start,
                 edit.replacement)).collect::<Vec<_>>();
-        let edits = matching_requested_edits(Some((expected_edits, target_text)), &block_range,
+        let edits = matching_requested_edits(expected, &block_range,
             self.projection().text_tree().byte_len(), &regional)?.unwrap_or(edits);
         let persistent = edits.iter().map(|edit| (edit.range.clone(), edit.replacement.as_str())).collect::<Vec<_>>();
         let (target_text, text_work) = self.projection().text_tree()
@@ -668,11 +655,12 @@ impl Document {
             file_format_origin: self.file_format_origin(), line_ending_evidence: self.line_ending_evidence(),
             has_bom: self.state().has_bom,
         };
-        Ok(Some(ListParagraphReprojection::Candidate(self.prepared(revision, ModelChangeSummary {
+        Ok((self.prepared(revision, ModelChangeSummary {
             kind: ModelChangeKind::TextEdits, source_patches: patches.to_vec(), formatted_splices,
-            projection_work: ProjectionWorkStatistics::regional(old_bytes + new_bytes,
+            projection_work: ProjectionWorkStatistics::regional(parsed_bytes,
                 projected_bytes, projected_lines, text_work, range_work, source_work),
             style_change: None, conversion_warnings: Vec::new(),
-        }, map, None, next_id, PreparedPublication::State(state)), block_range, new_formatted)))
+        }, map, None, next_id, PreparedPublication::State(state)), block_range, new_formatted))
     }
+
 }

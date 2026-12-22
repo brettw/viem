@@ -66,9 +66,6 @@ impl CandidateStrategy {
         }
     }
 
-    pub fn is_regional(self) -> bool {
-        self != Self::Complete
-    }
 }
 
 /// What one strategy concluded about one edit.

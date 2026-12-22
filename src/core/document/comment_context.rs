@@ -68,9 +68,6 @@ impl CommentLineContext {
     pub fn is_unknown(&self) -> bool {
         self.status == CommentContextStatus::Unknown
     }
-    pub fn is_compatibility(&self) -> bool {
-        self.status == CommentContextStatus::Compatibility
-    }
     /// A caret at an unfinished comment's line end remains inside it; a caret
     /// after a closing delimiter does not. Opening delimiter bytes are included.
     pub fn comment_at(&self, byte: usize) -> Option<&NativeCommentSpan> {
@@ -90,9 +87,6 @@ impl CommentLineContext {
                 range.contains(&byte)
                     || (byte == self.line_length && range.end == byte && self.protected_to_line_end)
             })
-    }
-    pub fn has_native_comment(&self) -> bool {
-        !self.comments.is_empty()
     }
 }
 

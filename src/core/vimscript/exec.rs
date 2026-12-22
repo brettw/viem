@@ -461,10 +461,6 @@ impl Runtime {
         self.msg_silent > 0
     }
 
-    pub fn is_idle(&self) -> bool {
-        self.frames.is_empty()
-    }
-
     pub fn set_fuel(&mut self, fuel: u64) {
         self.fuel = fuel;
     }

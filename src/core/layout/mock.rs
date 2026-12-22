@@ -56,16 +56,8 @@ impl MockTextMeasurementProvider {
         self.default_font_is_monospaced = monospaced;
     }
 
-    pub fn set_ligatures(&mut self, enabled: bool) {
-        self.ligatures = enabled;
-    }
-
     pub fn set_response_generation_override(&mut self, generation: Option<MetricsGeneration>) {
         self.response_generation_override = generation;
-    }
-
-    pub fn fail_next_batch(&mut self, message: impl Into<String>) {
-        self.fail_next_batches(1, message);
     }
 
     pub fn fail_next_batches(&mut self, count: usize, message: impl Into<String>) {

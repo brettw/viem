@@ -78,20 +78,6 @@ pub(super) fn directory(
 ) -> Result<Arc<VimProgram>, Vec<VimDiagnostic>> {
     directory_with_context(root, language, limits, &VimSetupContext::default(), None)
 }
-pub(super) fn directory_cancellable(
-    root: &Path,
-    language: &str,
-    limits: VimLoadLimits,
-    cancel: Arc<AtomicBool>,
-) -> Result<Arc<VimProgram>, Vec<VimDiagnostic>> {
-    directory_with_context(
-        root,
-        language,
-        limits,
-        &VimSetupContext::default(),
-        Some(cancel.as_ref()),
-    )
-}
 pub(super) fn directory_with_context(
     root: &Path,
     language: &str,

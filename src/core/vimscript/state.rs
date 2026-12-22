@@ -153,11 +153,6 @@ impl ScriptState {
     pub fn window_vars(&self, view: u64) -> Dict {
         lock(&self.0.window_vars).entry(view).or_default().clone()
     }
-    pub fn forget_window(&self, view: u64) {
-        if let Some(dict) = lock(&self.0.window_vars).remove(&view) {
-            dict.clear_recursive();
-        }
-    }
 
     /// Set a `v:` variable, bypassing its read-only lock.
     pub fn set_vvar(&self, name: &str, value: Value) {

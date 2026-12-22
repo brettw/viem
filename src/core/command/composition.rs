@@ -15,7 +15,6 @@ use crate::document::{
     DocumentError, DocumentId, FormattedPayloadEdit,
     FormattedTextPayload, FormattedTextTree, MappingOutcome, ModelRequest, ModelTransactionError,
     PositionError, PreparedModelTransaction, Revision, StyleProperty, StylePropertyValue, TextEdit,
-    TextRange,
 };
 
 /// Normalized composition input emitted after a frontend has converted its
@@ -40,14 +39,6 @@ pub struct CompositionTarget {
 }
 
 impl CompositionTarget {
-    /// Construct a target from an already checked formatted range.
-    pub fn from_text_range(range: TextRange) -> Self {
-        Self {
-            document_id: range.start().document(),
-            revision: range.start().revision(),
-            replacement_range: range.start().offset()..range.end().offset(),
-        }
-    }
 
     /// Construct and validate a target in the current formatted snapshot.
     pub fn at_offsets(

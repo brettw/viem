@@ -501,10 +501,6 @@ impl LayoutJobRequest {
         self.provider_requirements.measurement_environment_id
     }
 
-    pub fn provider_threading(&self) -> ProviderThreading {
-        self.provider_requirements.threading
-    }
-
     pub fn region(&self) -> &LayoutJobRegion {
         &self.region
     }

@@ -2695,14 +2695,6 @@ impl ViewLayout {
         Ok(())
     }
 
-    /// Resume using style runs derived from the formatted projection.
-    pub fn clear_style_runs_override(&mut self) {
-        if self.style_runs_are_override {
-            self.style_runs_are_override = false;
-            self.bump_configuration(true);
-        }
-    }
-
     pub fn width(&self) -> f32 {
         self.width
     }
