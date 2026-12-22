@@ -166,6 +166,9 @@ impl Document {
         if block.range.is_empty() && block.kind == BlockKind::Paragraph {
             self.preserve_empty_list_body_prefix(source_at, &continuation, &mut patches)?;
         }
+        if at == block.range.start && folded_source.is_none() {
+            patches.extend(self.separate_from_preceding_prose(&block, source_at, &continuation)?);
+        }
         self.preserve_markdown_edit_boundaries(
             std::slice::from_ref(&edit), std::iter::once(&edit.range), &mut patches,
         )?;
@@ -204,6 +207,54 @@ impl Document {
             markdown_split::verify_survivors(self, &prepared, &replaced)?;
         }
         Ok(prepared)
+    }
+
+    /// A block that interrupts item prose (an ATX heading, quote or fence)
+    /// may start on the row after that prose. A paragraph inserted before it
+    /// would instead continue the prose lazily, so separate it with a blank
+    /// row carrying the container's quote markers. Item first rows are left
+    /// alone: a blank row between items would only loosen the list.
+    pub(super) fn separate_from_preceding_prose(
+        &self,
+        block: &crate::document::Block,
+        source_at: usize,
+        continuation: &str,
+    ) -> Result<Option<SourcePatch>, ModelTransactionError> {
+        if matches!(block.kind, BlockKind::ListItem { item_start: true, .. }) {
+            return Ok(None);
+        }
+        let lines = &self.state().source_hard_lines;
+        let Some(index) = lines.line_at_offset(source_at) else { return Ok(None) };
+        let (Some(row), Some(previous)) = (lines.get(index), index.checked_sub(1).and_then(|i| lines.get(i)))
+            else { return Ok(None) };
+        let decode = |range: std::ops::Range<usize>| -> Result<String, DocumentError> {
+            let bytes = self.state().source.bytes_in(range.clone()).ok_or(DocumentError::AmbiguousProjection)?;
+            Ok(self.encoding().decode_region(&bytes, range.start)?.text)
+        };
+        // Only prose continues lazily; headings, code, HTML and rules end
+        // at their own row.
+        let start = block.range.start;
+        let prose = start > 0 && self.projection().blocks_for_region(&(start - 1..start - 1)).iter().any(|prior|
+            prior.range.end + 1 == start && !prior.range.is_empty() && prior.heading_level().is_none()
+                && !prior.style.is_code_block() && !prior.markdown_html && !prior.thematic_break);
+        if !prose {
+            return Ok(None);
+        }
+        let lead = decode(row.start..source_at)?;
+        let lead_prefix = super::super::markdown_quotes::container_prefix(&lead);
+        let above = decode(previous.clone())?;
+        let above = above.trim_end_matches(['\r', '\n']);
+        let above_prefix = super::super::markdown_quotes::container_prefix(above);
+        // A deeper quote marker interrupts the prose by itself.
+        let quotes = |prefix: &str| prefix.matches('>').count();
+        if lead_prefix != lead.len() || above[above_prefix..].trim().is_empty()
+            || quotes(&lead) > quotes(&above[..above_prefix])
+        {
+            return Ok(None);
+        }
+        let blank = format!("{}\n", continuation.trim_end_matches([' ', '\t']));
+        let spelling = super::super::spell_logical_breaks(&blank, self.file_format());
+        Ok(Some(SourcePatch::primary(row.start..row.start, self.encoding().encode_fragment(&spelling)?)))
     }
 
     /// A separator caret can follow existing blank-row indentation. Reusing
@@ -474,6 +525,9 @@ impl Document {
         if self.projection().table_cell_at(at).is_some() {return self.prepare_text_edits(vec![TextEdit::new(at..at,"\n")]);}
         let block =
             edit_boundary::paragraph_at(self, at)?.ok_or(DocumentError::VerificationFailed)?;
+        if block.markdown_html {
+            return self.prepare_passive_html_break(at);
+        }
         if block.list_level().is_some() && !self.is_trailing_blank_list_paragraph(&block)? {
             let mut prepared = self.prepare_markdown_list_split(at, false)?;
             self.record_interruption_separator(&mut prepared, at)?;
@@ -667,18 +721,18 @@ impl Document {
         Ok(self.encoding().decode_region(&bytes, line.start)?.text.trim().is_empty())
     }
 
+    /// Passive HTML owns its element boundaries, which Markdown paragraph
+    /// syntax cannot split. Enter and line opens add a break inside the
+    /// element in every container, as they already do at the top level.
+    pub(super) fn prepare_passive_html_break(&self, at: usize) -> Result<PreparedModelTransaction, ModelTransactionError> {
+        self.prepare_text_edits_with_patches(vec![TextEdit::new(at..at, "\n")], None)
+    }
+
     fn prepare_markdown_paragraph_enter(
         &self,
         at: usize,
         block: &crate::document::Block,
     ) -> Result<PreparedModelTransaction, ModelTransactionError> {
-        // Passive HTML headings keep the existing open-above operation.
-        // Their tags cannot be split by inserting Markdown syntax.
-        if block.markdown_html && at == block.range.start && !block.range.is_empty()
-            && block.heading_level().is_some()
-        {
-            return self.prepare_open_paragraph(at, at, false);
-        }
         let following_override = (at < block.range.end).then(|| block.style.clone());
         self.prepare_open_paragraph_with_following(at, at, true, following_override)
     }
@@ -742,6 +796,9 @@ impl Document {
     ) -> Result<PreparedModelTransaction, ModelTransactionError> {
         let block =
             edit_boundary::paragraph_at(self, at)?.ok_or(DocumentError::VerificationFailed)?;
+        if self.format() == Format::Markdown && block.markdown_html {
+            return self.prepare_passive_html_break(at);
+        }
         if self.format() == Format::Markdown
             && matches!(block.kind, BlockKind::ListItem { ordered: true, ordinal: 999_999_999.., .. })
         {

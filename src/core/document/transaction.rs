@@ -4009,6 +4009,11 @@ impl Document {
         &self, at: usize,
     ) -> Result<PreparedModelTransaction, ModelTransactionError> {
         if self.format() == Format::Markdown {
+            if self.projection().table_cell_at(at).is_none()
+                && super::edit_boundary::paragraph_at(self, at)?.is_some_and(|block| block.markdown_html)
+            {
+                return self.prepare_passive_html_break(at);
+            }
             if let Some(prepared) = self.prepare_markdown_enter_at_block_start(at)? {
                 return Ok(prepared);
             }

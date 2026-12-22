@@ -103,6 +103,12 @@ container, including its first and last lines.
   Immediate Backspace restores the original source. `O` opens ordinary prose
   above the heading. Splitting inside retains the level on both halves.
   A hard break stays inside the heading.
+- Markdown separators cannot split a passive HTML element such as `<h2>` or
+  `<p>`. In every container, Enter, `o` and `O` in one add a `<br>` inside the
+  element, keeping its tags, style and containers.
+- An ATX heading, quote or fence can interrupt item prose on the next row.
+  A paragraph opened or pasted before it gets a blank row (with the
+  container's quote markers), or it would continue that prose lazily.
 - A code fence needs its own line. When converting prose with a standalone
   HTML anchor at either edge, keep that anchor in an editable empty paragraph
   on its original side of the fence. For example, converting

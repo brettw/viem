@@ -286,8 +286,11 @@ impl Document {
                 text.push('\n');
             }
             let edit = TextEdit::new(at..at, &text);
-            let target = placeholder.unwrap_or(point..point);
-            let mut patches = markdown_split::separator_patches(&scratch, &edit.range, target, &syntax)?;
+            let target = placeholder.clone().unwrap_or(point..point);
+            let mut patches = markdown_split::separator_patches(&scratch, &edit.range, target.clone(), &syntax)?;
+            if !before && placeholder.is_none() && blocks[0].paragraph {
+                patches.extend(scratch.separate_from_preceding_prose(&destination, target.start, &prefix)?);
+            }
             scratch.preserve_markdown_edit_boundaries(
                 std::slice::from_ref(&edit), std::iter::once(&edit.range), &mut patches,
             )?;

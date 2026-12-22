@@ -1303,29 +1303,6 @@ fn heading_enter_on_an_empty_heading_keeps_its_container_exit_rule() {
 }
 
 #[test]
-fn heading_enter_does_not_split_passive_html() {
-    let src = "<h2>Title</h2>";
-    let mut e = Editor::open(src, Format::Markdown);
-    e.type_keys("i");
-    e.place(0);
-    let result = e
-        .core
-        .handle_with_layout(e.view, CoreEvent::Input(InputEvent::Key(Key::Enter)));
-    assert!(
-        matches!(
-            result,
-            Err(viem_core::CoreError::Document(
-                viem_core::document::DocumentError::UnsupportedFormatting
-            ))
-        ),
-        "{:?} {:?}",
-        e.source(),
-        result.err()
-    );
-    assert_eq!(e.source(), src);
-}
-
-#[test]
 fn heading_open_above_and_below_still_create_prose() {
     for src in [
         "# Title",
@@ -2351,5 +2328,108 @@ fn visual_row_join_includes_the_emptied_continuation() {
             assert_reopens_as_displayed(e.document(), src);
             assert_exact_undo_redo(&mut e, &empty, joined, src);
         }
+    }
+}
+
+/// Markdown separators cannot split a passive HTML element, so Enter and
+/// line opens add a break inside it in every container, as at the top level.
+#[test]
+fn passive_html_blocks_take_breaks_inside_the_element_in_every_container() {
+    for prefix in ["", "> ", "- ", "> - ", "- > ", "1. "] {
+        for (open, close) in [("<h2>", "</h2>"), ("<p>", "</p>")] {
+            let src = format!("{prefix}{open}Title{close}");
+            let start = Editor::open(&src, Format::Markdown).document().projection().blocks()[0].range.start;
+            for (name, at, keys, body) in [
+                ("Enter at start", start, None, "<br>ZTitle"),
+                ("Enter inside", start + 2, None, "Ti<br>Ztle"),
+                ("Enter at end", start + 5, None, "Title<br>Z"),
+                ("O", start, Some("OZ"), "Z<br>Title"),
+                ("o", start, Some("oZ"), "Title<br>Z"),
+            ] {
+                let case = format!("{name} in {src:?}");
+                let mut editor = Editor::open(&src, Format::Markdown);
+                let original = editor.document().projection().blocks()[0].clone();
+                match keys {
+                    Some(keys) => {
+                        editor.place(at);
+                        editor.type_keys(keys);
+                    }
+                    None => {
+                        editor.type_keys("i");
+                        editor.place(at);
+                        editor.key(Key::Enter);
+                        editor.type_keys("Z");
+                    }
+                }
+                let saved = editor.source();
+                assert_eq!(saved, format!("{prefix}{open}{body}{close}"), "{case}");
+                let blocks = editor.document().projection().blocks();
+                assert_eq!(blocks.len(), 1, "{case}");
+                assert_eq!(blocks[0].style, original.style, "{case}");
+                assert!(
+                    blocks[0].containers.iter().map(|m| m.container.kind)
+                        .eq(original.containers.iter().map(|m| m.container.kind)),
+                    "{case}"
+                );
+                assert_reopens_as_displayed(editor.document(), &case);
+                assert_exact_undo_redo(&mut editor, &src, &saved, &case);
+            }
+        }
+    }
+}
+
+/// An ATX heading may interrupt item prose on the following row. A paragraph
+/// opened or pasted before it needs a blank row, or it would continue the
+/// prose lazily. Blocks that interrupt prose themselves need no blank row.
+#[test]
+fn paragraphs_inserted_before_a_block_that_interrupts_item_prose_stay_separate() {
+    for (src, opened, pasted, heading) in [
+        ("- q\n  # Title", "- q\n\n  Z\n\n  # Title", "- q\n\n  p\n\n  # Title", "- q\n  ## X\n\n  # Title"),
+        ("1. q\n   # Title", "1. q\n\n   Z\n\n   # Title", "1. q\n\n   p\n\n   # Title", "1. q\n   ## X\n\n   # Title"),
+        ("> - q\n>   # Title", "> - q\n>\n>   Z\n>\n>   # Title", "> - q\n>\n>   p\n>\n>   # Title",
+            "> - q\n>   ## X\n>\n>   # Title"),
+        ("- q\n  - r\n    # Title", "- q\n  - r\n\n    Z\n\n    # Title", "- q\n  - r\n\n    p\n\n    # Title",
+            "- q\n  - r\n    ## X\n\n    # Title"),
+        // A heading above ends at its own row, so nothing continues lazily.
+        ("- q\n  # A\n  # Title", "- q\n  # A\n  Z\n\n  # Title", "- q\n  # A\n  p\n\n  # Title",
+            "- q\n  # A\n  ## X\n\n  # Title"),
+    ] {
+        let at = Editor::open(src, Format::Markdown).document().text().find("Title").unwrap();
+        for (name, expected) in [("O", opened), ("paste", pasted), ("heading paste", heading)] {
+            let case = format!("{name} before the heading in {src:?}");
+            let mut editor = Editor::open(src, Format::Markdown);
+            editor.place(at);
+            match name {
+                "O" => editor.type_keys("OZ"),
+                _ => {
+                    editor.type_keys("i");
+                    editor.place(at);
+                    editor.paste_plain(if name == "paste" { "p\n" } else { "## X\n" });
+                }
+            }
+            let saved = editor.source();
+            assert_eq!(saved, expected, "{case}");
+            let title = editor.document().projection().blocks().last().unwrap().clone();
+            assert_eq!(title.style.0, "Heading1", "{case}");
+            assert_reopens_as_displayed(editor.document(), &case);
+            assert_exact_undo_redo(&mut editor, src, &saved, &case);
+        }
+        // Several pasted paragraphs keep their own boundaries in the item.
+        let mut editor = Editor::open(src, Format::Markdown);
+        editor.type_keys("i");
+        editor.place(at);
+        editor.paste_plain("p\n\nq\n");
+        let text = editor.document().text().to_owned();
+        let shown = Editor::open(src, Format::Markdown).document().text().to_owned();
+        assert_eq!(text, shown.replacen("Title", "p\nq\nTitle", 1), "multiple paragraphs in {src:?}");
+        let owner = |editor: &Editor, needle: &str| {
+            let at = editor.document().text().rfind(needle).unwrap();
+            editor.document().projection().blocks().iter().find(|b| b.range.contains(&at)).unwrap()
+                .containers.iter().map(|m| m.container.id).collect::<Vec<_>>()
+        };
+        assert_eq!(owner(&editor, "p"), owner(&editor, "Title"), "multiple paragraphs in {src:?}");
+        let saved = editor.source();
+        assert_reopens_as_displayed(editor.document(), src);
+        assert_exact_undo_redo(&mut editor, src, &saved, src);
     }
 }
