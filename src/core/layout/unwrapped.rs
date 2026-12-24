@@ -23,11 +23,23 @@ struct DirectionRun {
     left: f64,
 }
 
+#[derive(Clone)]
 struct FragmentSummary {
     text: Range<usize>,
+    /// The text its shaping depended on.
+    context: Range<usize>,
     runs: Range<usize>,
     whitespace_leading: bool,
     whitespace_advance: f64,
+    whitespace_leading_after: bool,
+    /// Tab advances depend on the preceding line advance.
+    has_tabs: bool,
+    width: f64,
+    metrics: TextMetrics,
+    font_height: f32,
+    leading_indent_width: f64,
+    marker_width: f32,
+    marker_end: Option<usize>,
 }
 
 #[derive(PartialEq)]
@@ -54,6 +66,123 @@ struct SummaryKey {
     render_policy: Option<RenderRunPolicy>,
 }
 
+impl SummaryKey {
+    /// Whether an earlier summary's shaping can be reused, fragment by
+    /// fragment, for this key: everything but the text, the line's position
+    /// and the style runs (checked per fragment) must match.
+    fn reuse_compatible(&self, other: &Self) -> bool {
+        self.code_wrap == other.code_wrap
+            && self.aligned_indent_width == other.aligned_indent_width
+            && self.whitespace_style == other.whitespace_style
+            && self.whitespace_basis == other.whitespace_basis
+            && self.whitespace_tabstop == other.whitespace_tabstop
+            && self.whitespace_leading == other.whitespace_leading
+            && self.whitespace_advance == other.whitespace_advance
+            && self.line == self.context_line
+            && other.line == other.context_line
+            && self.default_style == other.default_style
+            && self.inline_images.is_empty()
+            && other.inline_images.is_empty()
+            && self.image_max_width == other.image_max_width
+            && self.direction == other.direction
+            && self.marker.is_none()
+            && other.marker.is_none()
+            && self.scale == other.scale
+            && self.environment == other.environment
+            && self.metrics == other.metrics
+            && self.render_policy == other.render_policy
+    }
+}
+
+/// An earlier summary of the same line and the text change since it.
+struct IncrementalBase {
+    summary: Arc<LineSummary>,
+    style_runs: Vec<ShapeStyleRun>,
+    /// The changed bytes in the earlier and current text, if any changed.
+    change: Option<(Range<usize>, Range<usize>)>,
+}
+
+/// An earlier fragment's text and shaping context in current coordinates.
+struct MappedFragment {
+    text: Range<usize>,
+    context: Range<usize>,
+    old_start: usize,
+}
+
+impl MappedFragment {
+    fn shift(&self, range: &Range<usize>) -> Range<usize> {
+        range.start - self.old_start + self.text.start..range.end - self.old_start + self.text.start
+    }
+}
+
+impl IncrementalBase {
+    /// The fragment's position in the current text when its shaping context
+    /// lies entirely before or after the change.
+    fn map(&self, fragment: &FragmentSummary) -> Option<MappedFragment> {
+        let shift = match &self.change {
+            None => 0,
+            Some((old, _)) if fragment.context.end <= old.start => 0,
+            Some((old, new)) if fragment.context.start >= old.end && fragment.text.start > old.start => {
+                new.end as isize - old.end as isize
+            }
+            Some(_) => return None,
+        };
+        let text = fragment.text.start.checked_add_signed(shift)?..fragment.text.end.checked_add_signed(shift)?;
+        let context = fragment.context.start.checked_add_signed(shift)?..fragment.context.end.checked_add_signed(shift)?;
+        Some(MappedFragment { text, context, old_start: fragment.text.start })
+    }
+
+    /// Whether shaping the mapped fragment now would reproduce the earlier
+    /// result: the same context text and boundaries, styles and whitespace
+    /// state. Leading indentation is always shaped again because its
+    /// alignment depends on the whole indentation prefix.
+    #[allow(clippy::too_many_arguments)]
+    fn reusable(
+        &self,
+        old: &FragmentSummary,
+        mapped: &MappedFragment,
+        tree: &FormattedTextTree,
+        line: &Range<usize>,
+        style_runs: &[ShapeStyleRun],
+        whitespace_leading: bool,
+        whitespace_advance: f64,
+    ) -> Result<bool, LayoutComputationError> {
+        if old.whitespace_leading
+            || whitespace_leading
+            || (old.has_tabs && old.whitespace_advance.to_bits() != whitespace_advance.to_bits())
+            || mapped.context.start < line.start
+            || mapped.context.end > line.end
+            || mapped.text.end > line.end
+        {
+            return Ok(false);
+        }
+        if !tree.is_grapheme_boundary(mapped.text.start).map_err(text_error)?
+            || !tree.is_grapheme_boundary(mapped.text.end).map_err(text_error)?
+            || context(tree, &mapped.text, line)? != mapped.context
+        {
+            return Ok(false);
+        }
+        Ok(clipped_style_runs(&self.style_runs, &old.context)
+            .eq(clipped_style_runs(style_runs, &mapped.context)))
+    }
+}
+
+/// Style runs that intersect a range, relative to its start.
+fn clipped_style_runs<'a>(
+    runs: &'a [ShapeStyleRun],
+    range: &Range<usize>,
+) -> impl Iterator<Item = (Range<usize>, &'a ResolvedTextStyle)> + 'a {
+    let range = range.clone();
+    let first = runs.partition_point(|run| run.text_range.end <= range.start);
+    runs[first..]
+        .iter()
+        .take_while(move |run| run.text_range.start < range.end)
+        .map(move |run| {
+            (run.text_range.start.max(range.start) - range.start
+                ..run.text_range.end.min(range.end) - range.start, &run.style)
+        })
+}
+
 struct LineSummary {
     whitespace_unit: f32,
     leading_indent_width: f64,
@@ -70,12 +199,53 @@ struct LineSummary {
 pub(super) struct UnwrappedSummaryCache {
     entries: VecDeque<(SummaryKey, Arc<LineSummary>, usize)>,
     bytes: usize,
+    /// The texts of the two most recent snapshots summarized, so that a
+    /// summary of either can seed an incremental one after an edit. Two
+    /// cover every line laid out in the same pass after the edit; older
+    /// snapshots' text is not retained.
+    recent_trees: VecDeque<FormattedTextTree>,
 }
 
 impl UnwrappedSummaryCache {
     pub fn clear(&mut self) {
         self.entries = VecDeque::new();
         self.bytes = 0;
+        self.recent_trees = VecDeque::new();
+    }
+
+    /// The most recent compatible summary of the same line in a retained
+    /// snapshot, with the text change since then.
+    fn incremental_base(&self, key: &SummaryKey, tree: &FormattedTextTree) -> Option<IncrementalBase> {
+        self.entries.iter().rev().find_map(|(cached, summary, _)| {
+            if !cached.reuse_compatible(key) {
+                return None;
+            }
+            let old_tree = self
+                .recent_trees
+                .iter()
+                .find(|old| old.snapshot_identity() == cached.text)?;
+            let change = old_tree.changed_extent(tree);
+            let map = |offset: usize| match &change {
+                None => Some(offset),
+                Some((old, _)) if offset <= old.start => Some(offset),
+                Some((old, new)) if offset >= old.end => {
+                    (offset - old.end).checked_add(new.end)
+                }
+                Some(_) => None,
+            };
+            // The earlier line must be this line: the change may lie inside
+            // it but not across either end.
+            let start = map(cached.line.start)?;
+            let end = match &change {
+                Some((old, new)) if cached.line.end == old.end && old.start >= cached.line.start => new.end,
+                _ => map(cached.line.end)?,
+            };
+            (start == key.line.start && end == key.line.end).then(|| IncrementalBase {
+                summary: Arc::clone(summary),
+                style_runs: cached.style_runs.clone(),
+                change,
+            })
+        })
     }
 
     fn get(&mut self, key: &SummaryKey) -> Option<Arc<LineSummary>> {
@@ -89,7 +259,13 @@ impl UnwrappedSummaryCache {
         Some(summary)
     }
 
-    fn insert(&mut self, key: SummaryKey, summary: Arc<LineSummary>) {
+    fn insert(&mut self, key: SummaryKey, summary: Arc<LineSummary>, tree: &FormattedTextTree) {
+        if !self.recent_trees.iter().any(|recent| recent.shares_root_with(tree)) {
+            if self.recent_trees.len() == 2 {
+                self.recent_trees.pop_front();
+            }
+            self.recent_trees.push_back(tree.clone());
+        }
         const MAX_BYTES: usize = 8 * 1024 * 1024;
         const MAX_ENTRIES: usize = 32;
         fn style_bytes(style: &ResolvedTextStyle) -> usize {
@@ -155,6 +331,7 @@ fn next_break(
 
 fn add_statistics(total: &mut LayoutWorkStatistics, work: LayoutWorkStatistics) {
     total.segmented_text_bytes += work.segmented_text_bytes;
+    total.reused_shaping_fragment_count += work.reused_shaping_fragment_count;
     total.shaping_fragment_count += work.shaping_fragment_count;
     total.maximum_shaping_fragment_bytes = total
         .maximum_shaping_fragment_bytes
@@ -829,27 +1006,78 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
             let summary = if let Some(summary) = self.unwrapped_summary_cache.get(&summary_key) {
                 summary
             } else {
-                let mut fragments = Vec::new();
-                let mut runs: Vec<DirectionRun> = Vec::new();
-                let mut font_height = 0.0_f32;
-                let mut metrics = TextMetrics {
-                    cap_height: 0.0,
-                    ascent: 0.0,
-                    descent: 0.0,
-                    leading: 0.0,
+                // After an edit or a style change, shaping outside the
+                // change's context is reused from an earlier summary of the
+                // same line; only the fragments the change can affect are
+                // shaped again.
+                let base = if overflow_slice.is_none() {
+                    self.unwrapped_summary_cache.incremental_base(&summary_key, tree)
+                } else {
+                    None
                 };
+                let mut fragments: Vec<FragmentSummary> = Vec::new();
+                let mut runs: Vec<DirectionRun> = Vec::new();
                 let mut at = line_range.start;
+                // A fragment's last cluster can extend past its text end; the
+                // following fragment's clusters then start after it.
                 let mut expected = at;
-                let mut width = 0.0f64;
-                let mut marker_width = 0.0f32;
-                let mut marker_end = line_range.start;
                 let mut whitespace_leading = summary_key.whitespace_leading;
                 let mut whitespace_advance = f64::from_bits(summary_key.whitespace_advance);
-                let mut leading_indent_width = 0.0;
-                let mut measuring_leading_indent = whitespace_leading;
+                let mut next_base = 0;
+                let mut reused_fragments = 0;
                 while at < line_range.end {
                     control.checkpoint()?;
-                    let end = chunk_end(tree, at, line_range.end)?;
+                    let mut end = chunk_end(tree, at, line_range.end)?;
+                    if let Some(base) = &base {
+                        let old_fragments = &base.summary.fragments;
+                        while old_fragments.get(next_base).is_some_and(|old| {
+                            base.map(old).is_none_or(|mapped| mapped.text.start < at)
+                        }) {
+                            next_base += 1;
+                        }
+                        if let Some((old, mapped)) = old_fragments
+                            .get(next_base)
+                            .and_then(|old| Some((old, base.map(old)?)))
+                        {
+                            let old_runs = &base.summary.runs[old.runs.clone()];
+                            if mapped.text.start == at
+                                && expected == at
+                                && old_runs.first().is_some_and(|run| run.text.start == old.text.start)
+                                && base.reusable(old, &mapped, tree, full_range, style_runs,
+                                    whitespace_leading, whitespace_advance)?
+                            {
+                                expected = mapped.shift(&old_runs.last().expect("nonempty runs").text).end;
+                                let run_start = runs.len();
+                                runs.extend(base.summary.runs[old.runs.clone()].iter().map(|run| DirectionRun {
+                                    text: mapped.shift(&run.text),
+                                    ..run.clone()
+                                }));
+                                fragments.push(FragmentSummary {
+                                    text: mapped.text.clone(),
+                                    context: mapped.context.clone(),
+                                    runs: run_start..runs.len(),
+                                    whitespace_leading,
+                                    whitespace_advance,
+                                    marker_end: old.marker_end.map(|end| mapped.shift(&(end..end)).start),
+                                    ..old.clone()
+                                });
+                                whitespace_leading = old.whitespace_leading_after;
+                                whitespace_advance += old.width;
+                                at = mapped.text.end;
+                                next_base += 1;
+                                reused_fragments += 1;
+                                continue;
+                            }
+                            // End the shaped fragment where a reusable one
+                            // can resume, when that boundary survives.
+                            if at < mapped.text.start
+                                && mapped.text.start < end
+                                && tree.is_grapheme_boundary(mapped.text.start).map_err(text_error)?
+                            {
+                                end = mapped.text.start;
+                            }
+                        }
+                    }
                     let mut fragment = self.shape_unwrapped_fragment(
                         document_id,
                         document_revision,
@@ -865,7 +1093,6 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                         &control,
                     )?;
                     let initial_whitespace = (whitespace_leading, whitespace_advance);
-                    font_height = font_height.max(fragment.default_metrics.height());
                     let actual_end = fragment.clusters.last().map_or(end, |c| c.text_range.end);
                     let whitespace_text = tree.slice(at..actual_end).map_err(text_error)?;
                     (whitespace_leading, whitespace_advance, _) = self.layout_whitespace_clusters(
@@ -887,7 +1114,22 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                     self.align_indent_clusters(&mut fragment.clusters, full_range.start, view,
                         &styles.whitespace_shaping_style, document_id, document_revision, &control)?;
                     whitespace_advance += fragment.clusters.iter().map(|c| f64::from(c.advance)).sum::<f64>() - original_advance;
-                    let run_start = runs.len();
+                    let mut summary = FragmentSummary {
+                        text: at..end,
+                        context: context(tree, &(at..end), full_range)?,
+                        runs: runs.len()..runs.len(),
+                        whitespace_leading: initial_whitespace.0,
+                        whitespace_advance: initial_whitespace.1,
+                        whitespace_leading_after: whitespace_leading,
+                        has_tabs: whitespace_text.contains('\t'),
+                        width: 0.0,
+                        metrics: TextMetrics { cap_height: 0.0, ascent: 0.0, descent: 0.0, leading: 0.0 },
+                        font_height: fragment.default_metrics.height(),
+                        leading_indent_width: 0.0,
+                        marker_width: 0.0,
+                        marker_end: None,
+                    };
+                    let mut measuring_leading_indent = initial_whitespace.0;
                     for cluster in &fragment.clusters {
                         if cluster.text_range.start != expected
                             || cluster.text_range.end > line_range.end
@@ -904,14 +1146,15 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                             measuring_leading_indent =
                                 spelling.bytes().all(|byte| byte == b' ' || byte == b'\t');
                             if measuring_leading_indent {
-                                leading_indent_width += f64::from(cluster.advance);
+                                summary.leading_indent_width += f64::from(cluster.advance);
                             }
                         }
+                        let metrics = &mut summary.metrics;
                         metrics.cap_height = metrics.cap_height.max(cluster.metrics.cap_height);
                         metrics.ascent = metrics.ascent.max(cluster.metrics.ascent);
                         metrics.descent = metrics.descent.max(cluster.metrics.descent);
                         metrics.leading = metrics.leading.max(cluster.metrics.leading);
-                        width += f64::from(cluster.advance);
+                        summary.width += f64::from(cluster.advance);
                         if paragraph
                             .style
                             .list_marker_range
@@ -921,10 +1164,10 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                                     && cluster.text_range.end <= marker.end
                             })
                         {
-                            marker_width += cluster.advance;
-                            marker_end = cluster.text_range.end;
+                            summary.marker_width += cluster.advance;
+                            summary.marker_end = Some(cluster.text_range.end);
                         }
-                        let extends_run = runs.len() > run_start
+                        let extends_run = runs.len() > summary.runs.start
                             && runs.last().is_some_and(|run| {
                                 run.level == cluster.bidi_level
                                     && run.text.end == cluster.text_range.start
@@ -944,12 +1187,8 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                     }
                     // Keep run ownership within each shaping fragment. Even a
                     // uniform multi-gigabyte line therefore has a sparse index.
-                    fragments.push(FragmentSummary {
-                        whitespace_leading: initial_whitespace.0,
-                        whitespace_advance: initial_whitespace.1,
-                        text: at..end,
-                        runs: run_start..runs.len(),
-                    });
+                    summary.runs.end = runs.len();
+                    fragments.push(summary);
                     statistics.segmented_text_bytes += end - at;
                     statistics.shaping_fragment_count += 1;
                     statistics.maximum_shaping_fragment_bytes =
@@ -961,8 +1200,26 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                         LayoutError::MalformedMeasurement("streamed line is incomplete").into(),
                     );
                 }
+                statistics.reused_shaping_fragment_count += reused_fragments;
+                let mut metrics = TextMetrics { cap_height: 0.0, ascent: 0.0, descent: 0.0, leading: 0.0 };
+                let mut font_height = 0.0_f32;
+                let mut width = 0.0f64;
+                let mut leading_indent_width = 0.0;
+                let mut marker_width = 0.0f32;
+                let mut marker_end = line_range.start;
+                for fragment in &fragments {
+                    metrics.cap_height = metrics.cap_height.max(fragment.metrics.cap_height);
+                    metrics.ascent = metrics.ascent.max(fragment.metrics.ascent);
+                    metrics.descent = metrics.descent.max(fragment.metrics.descent);
+                    metrics.leading = metrics.leading.max(fragment.metrics.leading);
+                    font_height = font_height.max(fragment.font_height);
+                    width += fragment.width;
+                    leading_indent_width += fragment.leading_indent_width;
+                    marker_width += fragment.marker_width;
+                    marker_end = fragment.marker_end.unwrap_or(marker_end);
+                }
                 if summary_key.code_wrap
-                    && measuring_leading_indent
+                    && fragments.last().is_some_and(|fragment| fragment.whitespace_leading_after)
                     && line_range.start == full_range.start
                     && line_range.end < full_range.end
                 {
@@ -997,7 +1254,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                     marker_end,
                 });
                 self.unwrapped_summary_cache
-                    .insert(summary_key, Arc::clone(&summary));
+                    .insert(summary_key, Arc::clone(&summary), tree);
                 summary
             };
             whitespace_unit = summary.whitespace_unit;
@@ -1570,9 +1827,10 @@ mod tests {
         document.insert(100_000, "W").unwrap();
         let edited_work = materialize(&document, &mut engine, &mut view, 3, 100_000);
         assert!(view.snapshot().unwrap().rows[0].width > width);
+        assert!(edited_work.reused_shaping_fragment_count() > 0);
         assert!(
-            edited_work.segmented_text_bytes >= 2 * 1024 * 1024,
-            "an edited tree cannot reuse an old width summary"
+            edited_work.segmented_text_bytes < 64 * 1024,
+            "an edit reshapes only the fragments around it, not the whole word"
         );
         engine.clear_caches();
         assert!(engine.unwrapped_summary_cache.entries.is_empty());
@@ -1581,6 +1839,60 @@ mod tests {
             .unwrap()
             .logical_endpoint_geometry(100_000, BoundaryAffinity::Downstream)
             .is_ok());
+    }
+
+    #[test]
+    fn edited_unwrapped_line_reuses_unchanged_fragments_and_matches_fresh_layout() {
+        // Mixed scripts, combining marks and emoji cross fragment edges. A
+        // tab moves with every edit before it, so only the prefix has tabs.
+        let unit = "fi AV e\u{301} שלום مرحبا 👩\u{200d}🚀 word ";
+        let mut document = Document::new("\tword ".repeat(1000) + &unit.repeat(5000));
+        assert!(document.text().len() > super::super::super::jobs::MAX_LONG_LINE_LAYOUT_SLICE_BYTES);
+        let mut engine = LayoutEngine::new(MockTextMeasurementProvider::new());
+        let mut view = ViewLayout::new(320.0, 80.0);
+        view.set_wrap(false);
+        let len = document.text().len();
+        let space_after = |document: &Document, at: usize| at + document.text().as_bytes()[at..]
+            .iter().position(|byte| *byte == b' ').unwrap();
+        let middle = space_after(&document, len / 2);
+        materialize(&document, &mut engine, &mut view, 1, middle);
+        let mut job = 1;
+        type Edit = fn(&Document, usize) -> (Range<usize>, &'static str);
+        let edits: [Edit; 6] = [
+            |_, middle| (middle..middle, "x"),
+            |_, middle| (middle..middle, "שלום e\u{301}"),
+            |document, middle| {
+                let end = middle + 40 + document.text().as_bytes()[middle + 40..]
+                    .iter().position(|byte| *byte == b' ').unwrap();
+                (middle..end, "")
+            },
+            |_, _| (0..0, "\t"),
+            |document, _| (document.text().len()..document.text().len(), " tail"),
+            |_, _| (10..10, "🚀"),
+        ];
+        for edit in edits {
+            let (range, text) = edit(&document, middle);
+            let start = range.start;
+            document.replace(range, text).unwrap();
+            let focus = start + text.len();
+            job += 1;
+            let work = materialize(&document, &mut engine, &mut view, job, focus);
+            assert!(work.reused_shaping_fragment_count() > 0, "edit at {start} reshaped every fragment");
+            let mut fresh_engine = LayoutEngine::new(MockTextMeasurementProvider::new());
+            let mut fresh_view = ViewLayout::new(320.0, 80.0);
+            fresh_view.set_wrap(false);
+            materialize(&document, &mut fresh_engine, &mut fresh_view, 1, focus);
+            let (actual, expected) = (view.snapshot().unwrap(), fresh_view.snapshot().unwrap());
+            let (actual, expected) = (&actual.rows[0], &expected.rows[0]);
+            assert_eq!(actual.width, expected.width, "edit at {start}");
+            assert_eq!((actual.baseline, actual.line_advance), (expected.baseline, expected.line_advance));
+            assert_eq!(actual.clusters.len(), expected.clusters.len());
+            for (actual, expected) in actual.clusters.iter().zip(&expected.clusters) {
+                assert_eq!(actual.text_range, expected.text_range);
+                assert!((actual.x - expected.x).abs() <= 0.02, "edit at {start}: cluster {:?}", actual.text_range);
+                assert_eq!((actual.advance, actual.bidi_level), (expected.advance, expected.bidi_level));
+            }
+        }
     }
 
     #[test]

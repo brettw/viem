@@ -8,7 +8,8 @@ mod provenance_runs;
 use provenance_runs::{ProvenanceIndex, ProvenanceRun};
 
 use super::formatted_text::{
-    FormattedTextError, FormattedTextTree, LeafBoundarySide, LogicalGraphemeSnapshot,
+    FormattedTextError, FormattedTextSnapshotIdentity, FormattedTextTree, LeafBoundarySide,
+    LogicalGraphemeSnapshot,
 };
 use super::line_endings::{LogicalUnit, NormalizedText};
 use super::position::ProjectedAnchorBacking;
@@ -1714,6 +1715,7 @@ pub struct FormattedDocument {
     /// wholly tree-backed until a legacy caller explicitly requests `text()`.
     flat_text: Arc<OnceLock<Arc<str>>>,
     comment_context_cache: super::comment_context::SharedCommentContextCache,
+    block_fingerprints: BlockFingerprintCache,
     blocks: OrderedRangeStore<Block>,
     /// Authoritative hard-line structure. This is intentionally distinct from
     /// both the block tree and the text tree's lexical U+000A aggregates. The
@@ -2234,6 +2236,7 @@ impl FormattedDocument {
             text,
             flat_text: compatibility_text,
             comment_context_cache: super::comment_context::fresh_cache(),
+            block_fingerprints: BlockFingerprintCache::default(),
             tables: Default::default(),
             table_lines: None,
             blocks: OrderedRangeStore::new(blocks),
@@ -2526,12 +2529,11 @@ impl FormattedDocument {
                 .find(|block| block.range.start == offset || offset < block.range.end)
                 .or_else(|| touching.last()),
         }?;
-        let text = self.text.slice(selected.range.clone()).ok()?;
         Some(ProjectedBlockBoundary::new(
             selected.id,
             offset.checked_sub(selected.range.start)?,
             selected.range.len(),
-            stable_text_fingerprint(&text),
+            self.block_fingerprint(selected.id, selected.range.clone())?,
         ))
     }
 
@@ -2543,8 +2545,7 @@ impl FormattedDocument {
         if block.range.len() != identity.block_len() || identity.local_byte() > block.range.len() {
             return None;
         }
-        let text = self.text.slice(block.range.clone()).ok()?;
-        if stable_text_fingerprint(&text) != identity.content_fingerprint() {
+        if self.block_fingerprint(block.id, block.range.clone())? != identity.content_fingerprint() {
             return None;
         }
         let offset = block.range.start.checked_add(identity.local_byte())?;
@@ -2552,6 +2553,26 @@ impl FormattedDocument {
             .ok()
             .filter(|boundary| *boundary)
             .map(|_| offset)
+    }
+
+    /// A block's content fingerprint. Capturing an anchor fingerprints its
+    /// block, so a large block (an enormous line) is hashed once per text
+    /// snapshot rather than for every cursor, mark and viewport anchor.
+    fn block_fingerprint(&self, id: u64, range: Range<usize>) -> Option<u64> {
+        const CACHED_BLOCK_BYTES: usize = 4096;
+        if range.end > self.text.byte_len() || range.start > range.end {
+            return None;
+        }
+        if range.len() < CACHED_BLOCK_BYTES {
+            return Some(stable_tree_fingerprint(&self.text, range));
+        }
+        let identity = self.text.snapshot_identity();
+        if let Some(fingerprint) = self.block_fingerprints.get(&identity, id, &range) {
+            return Some(fingerprint);
+        }
+        let fingerprint = stable_tree_fingerprint(&self.text, range.clone());
+        self.block_fingerprints.insert(identity, id, range, fingerprint);
+        Some(fingerprint)
     }
 
     fn anchor_context_fingerprints(&self, offset: usize) -> (Option<u64>, Option<u64>) {
@@ -4667,15 +4688,64 @@ enum Side {
     Downstream,
 }
 
-fn stable_text_fingerprint(text: &str) -> u64 {
+const FINGERPRINT_SEED: u64 = 0xcbf2_9ce4_8422_2325;
+
+fn fingerprint_bytes(hash: u64, bytes: &[u8]) -> u64 {
     // FNV-1a is sufficient here: the stable block ID and byte length are also
     // checked, and this fingerprint is a stale-anchor guard rather than a
     // persistence or security digest.
-    text.as_bytes()
-        .iter()
-        .fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
-            (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3)
-        })
+    bytes.iter().fold(hash, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3)
+    })
+}
+
+fn stable_text_fingerprint(text: &str) -> u64 {
+    fingerprint_bytes(FINGERPRINT_SEED, text.as_bytes())
+}
+
+/// [`stable_text_fingerprint`] of a range of the tree, without copying it.
+fn stable_tree_fingerprint(tree: &FormattedTextTree, range: Range<usize>) -> u64 {
+    let mut hash = FINGERPRINT_SEED;
+    let mut at = range.start;
+    while at < range.end {
+        let chunk = tree.byte_chunk_at(at);
+        if chunk.is_empty() {
+            break;
+        }
+        let chunk = &chunk[..chunk.len().min(range.end - at)];
+        hash = fingerprint_bytes(hash, chunk);
+        at += chunk.len();
+    }
+    hash
+}
+
+/// Recent large-block fingerprints. Entries name the text snapshot they were
+/// computed from, so projections of any revision may share the cache.
+#[derive(Clone, Debug, Default)]
+struct BlockFingerprintCache(
+    Arc<std::sync::Mutex<std::collections::VecDeque<(FormattedTextSnapshotIdentity, u64, Range<usize>, u64)>>>,
+);
+
+impl BlockFingerprintCache {
+    const CAPACITY: usize = 8;
+
+    fn get(&self, text: &FormattedTextSnapshotIdentity, id: u64, range: &Range<usize>) -> Option<u64> {
+        let entries = self.0.lock().ok()?;
+        entries
+            .iter()
+            .find(|(cached, cached_id, cached_range, _)| cached == text && *cached_id == id && cached_range == range)
+            .map(|entry| entry.3)
+    }
+
+    fn insert(&self, text: FormattedTextSnapshotIdentity, id: u64, range: Range<usize>, fingerprint: u64) {
+        let Ok(mut entries) = self.0.lock() else {
+            return;
+        };
+        if entries.len() == Self::CAPACITY {
+            entries.pop_front();
+        }
+        entries.push_back((text, id, range, fingerprint));
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -5880,6 +5950,7 @@ pub(crate) fn splice_line_local_projection(
         text: target_text,
         flat_text: Arc::new(OnceLock::new()),
         comment_context_cache: super::comment_context::prefix_cache(&previous.comment_context_cache, comment_prefix_end),
+        block_fingerprints: previous.block_fingerprints.clone(),
         tables: Default::default(),
         table_lines: None,
         blocks,
@@ -7535,6 +7606,29 @@ mod tests {
     use crate::document::history::History;
     use crate::document::line_endings::{normalize, FileFormat};
     use crate::document::{Encoding, Splice};
+
+    #[test]
+    fn large_block_fingerprints_are_memoized_per_text_snapshot() {
+        let text = "word ".repeat(4000);
+        let mut document = crate::document::Document::new(text.clone());
+        let projection = document.projection().clone();
+        let anchor = projection.block_anchor_at(10_000, BoundaryAffinity::Downstream).unwrap();
+        assert!(anchor.block_len() >= 4096);
+        let block = projection.blocks.items().find(|block| block.id == anchor.block()).unwrap();
+        assert_eq!(anchor.content_fingerprint(), stable_text_fingerprint(&text[block.range.clone()]));
+        assert_eq!(projection.resolve_block_boundary(anchor), Some(10_000));
+        // The same length and block, but different text, must not reuse the
+        // memoized fingerprint of the earlier snapshot.
+        document.replace(15_000..15_001, "W").unwrap();
+        let edited = document.projection();
+        if let Some(block) = edited.blocks.items().find(|block| block.id == anchor.block()) {
+            assert_eq!(block.range.len(), anchor.block_len());
+            assert_eq!(edited.resolve_block_boundary(anchor), None);
+        }
+        let current = edited.block_anchor_at(10_000, BoundaryAffinity::Downstream).unwrap();
+        assert_ne!(current.content_fingerprint(), anchor.content_fingerprint());
+        assert_eq!(edited.resolve_block_boundary(current), Some(10_000));
+    }
 
     #[test]
     fn indexed_interior_and_hidden_source_queries_match_contributor_scans() {

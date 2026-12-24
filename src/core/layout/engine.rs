@@ -176,6 +176,8 @@ pub struct LayoutWorkStatistics {
     table_measured_text_bytes: usize,
     segmented_text_bytes: usize,
     shaping_fragment_count: usize,
+    /// Shaping fragments of enormous unwrapped lines reused across an edit.
+    pub(super) reused_shaping_fragment_count: usize,
     maximum_shaping_fragment_bytes: usize,
     wrapped_cluster_count: usize,
     maximum_wrap_checkpoint_clusters: usize,
@@ -188,6 +190,10 @@ impl LayoutWorkStatistics {
     pub fn table_measured_text_bytes(self) -> usize { self.table_measured_text_bytes }
     pub fn segmented_text_bytes(self) -> usize {
         self.segmented_text_bytes
+    }
+
+    pub fn reused_shaping_fragment_count(self) -> usize {
+        self.reused_shaping_fragment_count
     }
 
     pub fn shaping_fragment_count(self) -> usize {
@@ -221,6 +227,7 @@ impl LayoutWorkStatistics {
             table_measured_text_bytes: self.table_measured_text_bytes + other.table_measured_text_bytes,
             segmented_text_bytes: self.segmented_text_bytes + other.segmented_text_bytes,
             shaping_fragment_count: self.shaping_fragment_count + other.shaping_fragment_count,
+            reused_shaping_fragment_count: self.reused_shaping_fragment_count + other.reused_shaping_fragment_count,
             maximum_shaping_fragment_bytes: self.maximum_shaping_fragment_bytes.max(other.maximum_shaping_fragment_bytes),
             wrapped_cluster_count: self.wrapped_cluster_count + other.wrapped_cluster_count,
             maximum_wrap_checkpoint_clusters: self.maximum_wrap_checkpoint_clusters.max(other.maximum_wrap_checkpoint_clusters),
@@ -3652,6 +3659,8 @@ impl ViewLayout {
                 exact.clear();
                 if line.is_elided() {
                     next_index.set_hidden_range(line.hard_line_index..line.hard_line_index + line.hard_line_span())?;
+                } else if let Some(height) = extrapolated_long_line_height(line) {
+                    next_index.extend_line_estimate(line.hard_line_index, height)?;
                 }
                 continue;
             }
@@ -4140,6 +4149,19 @@ fn translate_partial_snapshot(
     refreshed.total_height_is_exact = total.is_exact();
     refreshed.rebind_revision(revision);
     Ok(refreshed)
+}
+
+/// A partially wrapped giant line estimates its full height from the bytes
+/// its completed slices consumed, so scrolling past the measured part resumes
+/// from a nearby checkpoint instead of treating the line as one default row
+/// and wrapping everything up to the document end.
+fn extrapolated_long_line_height(line: &RegionalHardLineLayout) -> Option<f64> {
+    let checkpoint = line.next_checkpoint.as_ref()?;
+    let consumed = checkpoint.next_text_offset().checked_sub(line.hard_line_range.start)?;
+    if consumed == 0 { return None; }
+    let total = line.hard_line_range.len() as f64;
+    let height = f64::from(checkpoint.completed_height()) * total / consumed as f64;
+    (height.is_finite() && height > 0.0).then_some(height.max(line.height))
 }
 
 fn height_as_layout_unit(height: f64) -> Result<f32, ViewHeightIndexError> {

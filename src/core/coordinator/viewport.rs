@@ -368,8 +368,8 @@ pub(super) fn include_preceding_rows<P: TextMeasurementProvider>(
                 if next.next_text_offset() <= work_start {
                     return Err(LayoutJobError::InvalidLongLineCheckpoint("preceding viewport continuation did not advance").into());
                 }
-                core.views.get_mut(&view_id).expect("validated editing view")
-                    .long_line_checkpoints.insert(&core.document, next.clone());
+                let view = core.views.get_mut(&view_id).expect("validated editing view");
+                view.long_line_checkpoints.insert(&core.document, &view.layout, next.clone());
                 tail = Some(candidate.regional_snapshot().clone());
                 checkpoint = Some(next);
                 continue;

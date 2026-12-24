@@ -184,7 +184,13 @@ impl<P: TextMeasurementProvider> Core<P> {
             update_viewport_anchor(&self.document, view);
             view.viewport_anchor
         };
-        if self.satisfy_long_line_input_demand(view_id, demand, top, height, preserved_anchor)? {
+        // Publishing syntax between the slices of one demand would leave the
+        // continuation checkpoint laid out for a stale configuration.
+        self.poll_syntax();
+        let deferred = std::mem::replace(&mut self.syntax_poll_deferred, true);
+        let satisfied = self.satisfy_long_line_input_demand(view_id, demand, top, height, preserved_anchor);
+        self.syntax_poll_deferred = deferred;
+        if satisfied? {
             return Ok(());
         }
         let mut region = ViewportLayoutRegion::new(requested, top, height)?;
@@ -277,6 +283,7 @@ impl<P: TextMeasurementProvider> Core<P> {
             view.long_line_checkpoints.discard_stale(&self.document, &view.layout, requirements);
             view.long_line_checkpoints.before(line.clone(), required.start)
         };
+        let cold = checkpoint.is_none();
         let relative_top = top - self.views[&view_id].layout.hard_line_prefix_height(hard_line)
             .map_err(LayoutError::from)?.height() as f32;
         let mut preceding: Option<crate::layout::RegionalLayoutSnapshot> = None;
@@ -330,11 +337,14 @@ impl<P: TextMeasurementProvider> Core<P> {
                 return Ok(true);
             }
             let Some(next) = next.filter(|next| next.next_text_offset() > work_start) else { break; };
-            self.views.get_mut(&view_id).expect("validated view")
-                .long_line_checkpoints.insert(&self.document, next.clone());
+            let view = self.views.get_mut(&view_id).expect("validated view");
+            view.long_line_checkpoints.insert(&self.document, &view.layout, next.clone());
             preceding = Some(candidate.regional_snapshot().clone());
             checkpoint = Some(next);
         }
+        // Without a cached continuation (a geometry change retired them all),
+        // the ordinary path lays out the line up to the demanded rows.
+        if cold { return Ok(false); }
         Err(LayoutMotionError::OutsideMaterializedCoverage(demand.clone()).into())
     }
 }

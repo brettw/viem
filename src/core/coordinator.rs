@@ -2812,7 +2812,7 @@ impl<P: TextMeasurementProvider> Core<P> {
         view.engine.install_table_measurements(table_measurements);
         if let Some(checkpoint) = checkpoint {
             view.long_line_checkpoints
-                .insert(&self.document, checkpoint);
+                .insert(&self.document, &view.layout, checkpoint);
         }
         if view
             .active_layout_work
@@ -3404,11 +3404,8 @@ impl<P: TextMeasurementProvider> Core<P> {
                 .ok_or(LayoutJobError::InvalidLongLineCheckpoint(
                     "continuation did not reach or advance toward the requested caret",
                 ))?;
-            self.views
-                .get_mut(&view_id)
-                .expect("layout view remains attached")
-                .long_line_checkpoints
-                .insert(&self.document, next.clone());
+            let view = self.views.get_mut(&view_id).expect("layout view remains attached");
+            view.long_line_checkpoints.insert(&self.document, &view.layout, next.clone());
             candidate.retain_viewport_tail(preceding_tail.as_ref());
             preceding_tail = Some(candidate.regional_snapshot().clone());
             checkpoint = Some(next);
@@ -3539,6 +3536,7 @@ impl<P: TextMeasurementProvider> Core<P> {
         offset: f64,
         requested_top: f32,
         horizontal_focus: Option<(usize, Option<f32>)>,
+        past_estimated_end: bool,
     ) -> Result<Option<Vec<LongLineLayoutCheckpoint>>, CoreError> {
         let projection = self.document.projection();
         let count = projection.presentation_line_count();
@@ -3592,6 +3590,22 @@ impl<P: TextMeasurementProvider> Core<P> {
             }
             let current = &candidate.regional_snapshot().lines()[0];
             let ends_before_target = current.rows().last().is_some_and(|row| row.y + row.height() < relative_top);
+            let reaches_end = next.is_none() && line + 1 == count
+                && current.rows().last().is_some_and(|row| row.y + row.height() < relative_top + height);
+            if past_estimated_end && reaches_end {
+                // The request lies beyond the measured end, so it shows the
+                // document end exactly as document-end materialization would.
+                if current.rows().last().is_some_and(|row| row.y + row.height() < height) { return Ok(None); }
+                candidate.retain_viewport_tail(preceding.as_ref().filter(|previous|
+                    previous.lines().len() == 1 && previous.hard_lines().end == line + 1));
+                install_layout_job(staged_layout, LayoutInstallTarget {
+                    document_id: self.document.id(), document_revision: self.document.revision(),
+                    measurement_environment_id: requirements.measurement_environment_id,
+                    metrics_generation: requirements.metrics_generation,
+                }, candidate)?;
+                staged_layout.set_viewport_top(if staged_layout.has_shared_scroll_range() { requested_top } else { f32::MAX })?;
+                return Ok(Some(checkpoints));
+            }
             if ends_before_target && next.is_some() {
                 candidate.retain_viewport_tail(preceding.as_ref().filter(|previous|
                     previous.lines().len() == 1 && previous.hard_lines().end == line + 1));
@@ -3785,7 +3799,20 @@ impl<P: TextMeasurementProvider> Core<P> {
         let offset_from_target_line = (f64::from(requested_top) - target_line_top).max(0.0);
 
         let mut new_checkpoints = Vec::new();
-        if target_hit.is_none() {
+        // Past the estimated extent, a sliced final line resumes from its
+        // nearest checkpoint instead of wrapping everything to the line end:
+        // its estimated height is only a placeholder until measured.
+        let long_last_line = if target_hit.is_none() {
+            self.materialize_long_line_requested_viewport(
+                view_id, &mut staged_layout, requirements, immediate_layout_context,
+                target_line, offset_from_target_line, requested_top, horizontal_focus, true,
+            )?
+        } else {
+            None
+        };
+        if let Some(checkpoints) = long_last_line {
+            new_checkpoints = checkpoints;
+        } else if target_hit.is_none() {
             new_checkpoints = self.materialize_document_end(
                 view_id,
                 &mut staged_layout,
@@ -3798,7 +3825,7 @@ impl<P: TextMeasurementProvider> Core<P> {
             }
         } else if let Some(checkpoints) = self.materialize_long_line_requested_viewport(
             view_id, &mut staged_layout, requirements, immediate_layout_context,
-            target_line, offset_from_target_line, requested_top, horizontal_focus,
+            target_line, offset_from_target_line, requested_top, horizontal_focus, false,
         )? {
             new_checkpoints = checkpoints;
         } else {
@@ -3941,7 +3968,7 @@ impl<P: TextMeasurementProvider> Core<P> {
         cancel_obsolete_layout_work(view, document_revision, requirements);
         for checkpoint in new_checkpoints {
             view.long_line_checkpoints
-                .insert(&self.document, checkpoint);
+                .insert(&self.document, &view.layout, checkpoint);
         }
         view.observed_metrics_generation = requirements.metrics_generation;
         update_viewport_anchor(&self.document, view);
@@ -4021,6 +4048,9 @@ impl<P: TextMeasurementProvider> Core<P> {
                 .flatten();
             let view = self.views.get_mut(&id).expect("listed view");
             if map.source_revision() != map.target_revision() {
+                // Only checkpoints current before the edit may be carried
+                // across it.
+                view.long_line_checkpoints.retain_current_configuration(&view.layout);
                 if let Some(edit) = view.diff_edit_viewport.take() {
                     edit.continue_edit(view, map)?;
                 }
@@ -4039,12 +4069,29 @@ impl<P: TextMeasurementProvider> Core<P> {
                     typing.rebase(&self.document, &change, &mut view.layout);
                 }
                 if !indent_dirty.is_empty() && view.layout.whitespace_presentation().align_indents_to_previous_line {
+                    // A line's alignment depends on preceding lines, so an
+                    // edit leaves its own line's alignment unchanged; the
+                    // rebase below verifies that line's text before each
+                    // checkpoint. Only checkpoints in following lines whose
+                    // alignment can change are retired.
+                    // A history move is not one bounded change, but its map
+                    // still names the first changed offset.
+                    let edited_start = match &change {
+                        DocumentLayoutChange::Local { new_hull, .. } => Some(new_hull.start),
+                        DocumentLayoutChange::Full => map.replacements().map(|(_, new)| new.start).min(),
+                    };
+                    let edited_line = edited_start
+                        .and_then(|start| self.document.projection().presentation_line_at_offset(start));
+                    if edited_line == Some(indent_dirty.start) {
+                        view.long_line_checkpoints.retire_lines(indent_dirty.start + 1..indent_dirty.end);
+                    } else {
+                        view.long_line_checkpoints = LongLineCheckpointCache::default();
+                    }
                     view.layout.invalidate_geometry_lines(indent_dirty);
-                    view.long_line_checkpoints = LongLineCheckpointCache::default();
                 }
                 view.engine.rebase_document_change(&change);
             }
-            view.long_line_checkpoints.rebase(&self.document, map);
+            view.long_line_checkpoints.rebase(&self.document, map, &view.layout);
             let Some(current) = view.viewport_anchor else {
                 continue;
             };
@@ -14192,6 +14239,68 @@ mod long_line_focus_tests {
         );
         keys(&mut core, view, "$");
         assert_caret_visible(&core, view);
+    }
+
+    #[test]
+    fn paint_only_changes_keep_long_line_checkpoints_and_geometry_changes_retire_them() {
+        let mut core = Core::new(Document::new("abcdef ".repeat(30_000)));
+        let view = core.add_view(MockTextMeasurementProvider::new(), 90.0, 200.0);
+        core.handle(view, CoreEvent::SetLineMode(LineMode::PhysicalSource)).unwrap();
+        keys(&mut core, view, "$0");
+        let checkpoints = core.views[&view].long_line_checkpoints.len();
+        assert!(checkpoints >= 3);
+        core.views.get_mut(&view).unwrap().layout.invalidate_syntax_presentation(false);
+        let jobs = core.next_layout_job.unwrap();
+        keys(&mut core, view, "$");
+        assert_caret_visible(&core, view);
+        assert!(core.next_layout_job.unwrap() - jobs <= 2, "new colors do not rewrap the line");
+        assert!(core.views[&view].long_line_checkpoints.len() >= checkpoints);
+        keys(&mut core, view, "0");
+        assert!(core.views.get_mut(&view).unwrap().layout.invalidate_geometry_lines(0..1));
+        let jobs = core.next_layout_job.unwrap();
+        keys(&mut core, view, "$");
+        assert_caret_visible(&core, view);
+        assert!(core.next_layout_job.unwrap() - jobs > checkpoints as u64, "changed geometry wraps the line again");
+    }
+
+    #[test]
+    fn a_partly_wrapped_long_line_estimates_its_full_height() {
+        let source = "word ".repeat(60_000) + "\nlast";
+        let mut core = Core::new(Document::new(source));
+        let view = core.add_view(MockTextMeasurementProvider::new(), 400.0, 300.0);
+        let estimate = core.views[&view].layout.hard_line_range_height(0..1).unwrap();
+        assert!(!estimate.is_exact());
+        let jobs = core.next_layout_job.unwrap();
+        core.handle(view, CoreEvent::SetViewportOrigin { left: 0.0, top: Some(estimate.height() as f32 / 2.0) }).unwrap();
+        assert!(core.next_layout_job.unwrap() - jobs <= 4,
+            "the middle of the line is reached through the checkpoints before it, not by wrapping to the end");
+        assert!(core.layout(view).unwrap().snapshot().unwrap().rows.last().unwrap().text_range.end < 200_000);
+        core.handle(view, CoreEvent::SetViewportOrigin { left: 0.0, top: Some(f32::MAX) }).unwrap();
+        let exact = core.views[&view].layout.hard_line_range_height(0..1).unwrap();
+        assert!(exact.is_exact());
+        let ratio = estimate.height() / exact.height();
+        assert!((0.9..1.1).contains(&ratio), "estimate {} for exact height {}", estimate.height(), exact.height());
+    }
+
+    #[test]
+    fn undo_at_the_end_of_a_long_code_line_resumes_from_earlier_checkpoints() {
+        let source = "let a = 1; ".repeat(24_000);
+        let document = Document::from_bytes(source.clone().into_bytes(), crate::document::Encoding::Utf8,
+            crate::document::Format::Code).unwrap();
+        let mut core = Core::new(document);
+        let view = core.add_view(MockTextMeasurementProvider::new(), 90.0, 200.0);
+        assert!(core.views[&view].layout.whitespace_presentation().align_indents_to_previous_line);
+        core.handle(view, CoreEvent::SetLineMode(LineMode::PhysicalSource)).unwrap();
+        keys(&mut core, view, "$axy");
+        core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape))).unwrap();
+        let checkpoints = core.views[&view].long_line_checkpoints.len();
+        assert!(checkpoints >= 3);
+        let jobs = core.next_layout_job.unwrap();
+        keys(&mut core, view, "u");
+        assert_eq!(core.document().source_bytes(), source.as_bytes());
+        assert_caret_visible(&core, view);
+        assert!(core.next_layout_job.unwrap() - jobs <= 3, "undo resumes before the change instead of wrapping the line again");
+        assert!(core.views[&view].long_line_checkpoints.len() >= checkpoints - 1);
     }
 }
 

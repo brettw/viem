@@ -532,6 +532,19 @@ impl ViewHeightIndex {
         self.replace_range(range, Self::one(HeightRun { line_count: 1, height, extent: height, exact: false }))
     }
 
+    /// Raise one unmeasured line's estimate to at least `height`. A measured
+    /// line keeps its height, and a larger estimate is never lowered. O(log n).
+    pub(crate) fn extend_line_estimate(&mut self, hard_line: usize, height: f64) -> Result<(), ViewHeightIndexError> {
+        validate_height(height)?;
+        let range = hard_line..hard_line.checked_add(1).ok_or(ViewHeightIndexError::LineCountOverflow)?;
+        let current = self.range_height(range.clone())?;
+        if current.is_exact() || current.height() >= height {
+            return Ok(());
+        }
+        self.validate_replacement(&range, 1, height)?;
+        self.replace_range(range, Self::one(HeightRun { line_count: 1, height, extent: height, exact: false }))
+    }
+
     /// Grow or shrink one line by `delta`, keeping the rest of its height, as
     /// an estimate: margin added to or removed from a line keeps what was
     /// learned about its text. A line that would lose all its height takes

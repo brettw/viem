@@ -26,6 +26,15 @@ built from `AGENTS.md`, so pin those bytes when comparing builds.
 cargo run --release --offline --example editor_perf -- markdown 4194304 /tmp/viem-editor.json
 ```
 
+**Long lines.** The [long-line probe](../examples/long_line_perf.rs) opens one
+hard line (1 MiB by default) of prose, a single word, JSON or JavaScript, or
+short lines around one long line. It scrolls, moves, types, undoes and waits
+for syntax, wrapped and unwrapped, with mock shaping:
+
+```sh
+cargo run --release --offline --example long_line_perf -- js 1048576 /tmp/viem-long-line.json
+```
+
 **Code pipeline.** Setting the report variable switches the bounded-interaction
 test to million-line and 100 MiB fixtures and records timings:
 
@@ -103,7 +112,9 @@ and the corresponding `live` counts. Later updates can still add colors.
   regional (large containers, global references, table-adjacent edits, a blank
   final row). Emptied structural owners use the full fallback.
 - **Cold giant lines:** retained geometry doesn't bound first-pass metric
-  discovery or a distant cold jump.
+  discovery or a distant cold jump. The first unwrapped view of a 1 MiB line
+  shapes it completely (about 400 ms with mock shaping), and paging past the end
+  of a wrapped one lays it out again from its start.
 - **Native memory accounting:** the allocator probe omits native shapers, glyph
   storage and syntax trees; there is no whole-app memory measurement.
 - **Lazy table caches:** borrowed table and row lookups can grow caches after

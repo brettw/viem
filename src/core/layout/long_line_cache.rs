@@ -13,6 +13,10 @@ pub(crate) struct LongLineCheckpointCache {
 struct Entry {
     checkpoint: LongLineLayoutCheckpoint,
     dependency: Option<Dependency>,
+    /// The view's geometry generation when the checkpoint was known current.
+    /// A later configuration change that left its line's geometry unchanged
+    /// (a paint-only change such as new syntax colors) keeps it valid.
+    geometry_generation: Option<u64>,
 }
 struct Dependency {
     prefix: TextRange,
@@ -35,15 +39,37 @@ impl LongLineCheckpointCache {
         view: &ViewLayout,
         requirements: LayoutProviderRequirements,
     ) {
+        self.retain_current_configuration(view);
         self.entries.retain(|_, entry| {
             let checkpoint = &entry.checkpoint;
             checkpoint.document_id() == document.id()
                 && checkpoint.document_revision() == document.revision()
-                && checkpoint.configuration_generation() == view.configuration_generation()
                 && checkpoint.measurement_environment_id()
                     == requirements.measurement_environment_id
                 && checkpoint.metrics_generation() == requirements.metrics_generation
         });
+    }
+    /// Keep only checkpoints laid out for the view's current configuration,
+    /// rebinding those whose line geometry a later configuration change
+    /// (a paint-only change such as new syntax colors) left unchanged.
+    pub(crate) fn retain_current_configuration(&mut self, view: &ViewLayout) {
+        self.entries.retain(|_, entry| {
+            let checkpoint = &mut entry.checkpoint;
+            if checkpoint.configuration_generation() != view.configuration_generation()
+                && entry.geometry_generation.is_some_and(|generation| {
+                    let line = checkpoint.hard_line_index;
+                    view.geometry_unchanged_since(generation, &(line..line + 1))
+                })
+            {
+                checkpoint.configuration_generation = view.configuration_generation();
+                entry.geometry_generation = Some(view.geometry_generation());
+            }
+            checkpoint.configuration_generation() == view.configuration_generation()
+        });
+    }
+    /// Retire the checkpoints of the given hard lines.
+    pub(crate) fn retire_lines(&mut self, lines: Range<usize>) {
+        self.entries.retain(|_, entry| !lines.contains(&entry.checkpoint.hard_line_index));
     }
     pub(crate) fn before(
         &self,
@@ -69,14 +95,23 @@ impl LongLineCheckpointCache {
             .find(|(_, entry)| entry.checkpoint.completed_height() <= height)
             .map(|(_, entry)| entry.checkpoint.clone())
     }
-    pub(crate) fn insert(&mut self, document: &Document, checkpoint: LongLineLayoutCheckpoint) {
+    pub(crate) fn insert(
+        &mut self,
+        document: &Document,
+        view: &ViewLayout,
+        checkpoint: LongLineLayoutCheckpoint,
+    ) {
         const MAX_CHECKPOINTS: usize = 256;
         let dependency = capture_dependency(document, &checkpoint);
+        let geometry_generation = (checkpoint.configuration_generation()
+            == view.configuration_generation())
+        .then(|| view.geometry_generation());
         self.entries.insert(
             checkpoint.next_text_offset(),
             Entry {
                 checkpoint,
                 dependency,
+                geometry_generation,
             },
         );
         while self.entries.len() > MAX_CHECKPOINTS {
@@ -84,7 +119,11 @@ impl LongLineCheckpointCache {
             self.entries.remove(&oldest);
         }
     }
-    pub(crate) fn rebase(&mut self, document: &Document, map: &PositionMap) {
+    /// Carry checkpoints across an edit after `view` has absorbed it. Call
+    /// [`Self::retain_current_configuration`] before the view absorbs the
+    /// edit. A checkpoint survives only when the text and layout styles
+    /// before it are unchanged; its line's geometry is then current again.
+    pub(crate) fn rebase(&mut self, document: &Document, map: &PositionMap, view: &ViewLayout) {
         self.entries.retain(|_, entry| {
             let Some(dependency) = &mut entry.dependency else {
                 return false;
@@ -129,6 +168,9 @@ impl LongLineCheckpointCache {
             checkpoint.document_revision = map.target_revision();
             checkpoint.hard_line_range.end = end;
             dependency.prefix = prefix;
+            if entry.geometry_generation.is_some() {
+                entry.geometry_generation = Some(view.geometry_generation());
+            }
             true
         });
     }
@@ -180,9 +222,12 @@ fn capture_dependency(
 fn clipped_styles(document: &Document, range: Range<usize>) -> Option<DocumentLayoutStyles> {
     let mut styles =
         DocumentLayoutStyles::resolve_region(document.projection(), range.clone()).ok()?;
+    // Wrapping depends on geometry, never on paint-only styles such as syntax
+    // colors, which would otherwise exceed the bound below in highlighted code.
+    styles.paint_runs = Vec::new();
     // Dense style documents can still reuse same-revision checkpoints without
     // retaining an unbounded copy of all preceding style runs per checkpoint.
-    if styles.shaping_runs.len() + styles.paint_runs.len() + styles.paragraphs.len() > 128 {
+    if styles.shaping_runs.len() + styles.paragraphs.len() > 128 {
         return None;
     }
     for paragraph in &mut styles.paragraphs {
@@ -190,9 +235,6 @@ fn clipped_styles(document: &Document, range: Range<usize>) -> Option<DocumentLa
             paragraph.text_range.start.max(range.start)..paragraph.text_range.end.min(range.end);
     }
     for run in &mut styles.shaping_runs {
-        run.text_range = run.text_range.start.max(range.start)..run.text_range.end.min(range.end);
-    }
-    for run in &mut styles.paint_runs {
         run.text_range = run.text_range.start.max(range.start)..run.text_range.end.min(range.end);
     }
     Some(styles)
