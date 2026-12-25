@@ -1,5 +1,14 @@
 use super::*;
 
+/// The hard lines a line-local reparse covers while it is being widened.
+struct RegionLines {
+    first: usize,
+    last: usize,
+    /// Whether the region was widened over a complete list.
+    list_grammar: bool,
+    retained_separator: Option<Range<usize>>,
+}
+
 /// One edit and its source patch, confined to one formatted line region.
 struct LocalLineEdit<'a> {
     edit: &'a TextEdit,
@@ -2292,426 +2301,48 @@ impl Document {
         source_patches: &[SourcePatch],
         authored_syntax: bool,
     ) -> Result<Option<LineLocalProjectionRegion>, ModelTransactionError> {
-        if markdown_html_edit::edit_changes_literal_html_grammar(self, edits)? {
-            return candidate::decline(Strategy::LineLocal, "edit changes literal HTML grammar");
-        }
-        if self.markdown_edit_needs_reference_context(edits) {
-            return candidate::decline(Strategy::LineLocal, "edit needs reference definitions");
-        }
-        if edits.iter().any(|edit| {
-            self.projection().table_at(edit.range.start).is_some()
-                || self.projection().table_at(edit.range.end).is_some()
-        }) {
-            return candidate::decline(Strategy::LineLocal, "edit touches a table");
-        }
+        let Some(()) = self.check_line_local_edits(edits)? else {
+            return Ok(None);
+        };
         let fills_empty_item = self.markdown_edits_fill_empty_list_item(edits);
-        if self.format() == Format::Markdown
-            && edits.iter().any(|edit| {
-                // Unclosed HTML can own text beyond the regional list context.
-                self.projection()
-                    .blocks_for_region(&edit.range)
-                    .iter()
-                    .any(|block| {
-                        block.range.is_empty()
-                            && block.kind == super::super::BlockKind::Paragraph
-                            && self
-                                .projection()
-                                .blocks_for_region(
-                                    &(block.range.start.saturating_sub(1)
-                                        ..block
-                                            .range
-                                            .end
-                                            .saturating_add(1)
-                                            .min(self.projection().text_tree().byte_len())),
-                                )
-                                .iter()
-                                .any(|neighbor| neighbor.markdown_html)
-                    })
-            })
-        {
-            return candidate::decline(Strategy::LineLocal, "empty paragraph beside unclosed HTML");
-        }
-        // An explicit prose separator proves independence from the following
-        // paragraph. Capture its small source contributor, never that body's
-        // potentially unbounded physical line.
-        let mut retained_separator = if self.format() == Format::Markdown {
-            edits
-                .first()
-                .and_then(|edit| {
-                    let line = self.projection().hard_line_at_offset(edit.range.start)?;
-                    let row = self.projection().hard_line_range(line)?;
-                    if !edits.iter().all(|edit| {
-                        row.start <= edit.range.start
-                            && edit.range.end <= row.end
-                            && !edit.replacement.contains(['\n', '\r'])
-                    }) {
-                        return None;
-                    }
-                    let blocks = self.projection().blocks_for_region(&row);
-                    if !blocks.iter().any(|block| {
-                        block.range == row
-                            && block.kind == super::super::BlockKind::Paragraph
-                            && block.quote_depth == 0
-                            && !block.markdown_html
-                    }) {
-                        return None;
-                    }
-                    self.projection()
-                        .provenance_for_region(&(row.end..row.end + 1))
-                        .into_iter()
-                        .find(|span| {
-                            span.formatted == (row.end..row.end + 1) && !span.source.is_empty()
-                        })
-                        .map(|span| span.source)
-                })
-                .filter(|boundary| {
-                    markdown_block_styles::explicit_paragraph_separator(
-                        self,
-                        boundary,
-                        source_patches,
-                    )
-                    .unwrap_or(false)
-                })
-        } else {
-            None
+        let retained_separator = self.retained_paragraph_separator(edits, source_patches);
+        let Some(()) = self.check_line_local_patches(
+            edits,
+            source_patches,
+            authored_syntax,
+            fills_empty_item,
+            retained_separator.as_ref(),
+        )?
+        else {
+            return Ok(None);
+        };
+        let Some((first_line, last_line)) = self.edited_hard_lines(edits)? else {
+            return Ok(None);
+        };
+        let mut region = RegionLines {
+            first: first_line,
+            last: last_line,
+            list_grammar: false,
+            retained_separator,
         };
         if self.format() == Format::Markdown {
-            for patch in source_patches.iter().filter(|_| !authored_syntax) {
-                let old = self
-                    .state()
-                    .source
-                    .bytes_in(patch.range.clone())
-                    .ok_or(DocumentError::VerificationFailed)?;
-                for bytes in [&old, &patch.replacement] {
-                    let decoded = self.encoding().decode_region(bytes, patch.range.start)?;
-                    if !normalize(&decoded, self.file_format()).endings.is_empty() {
-                        if !fills_empty_item
-                            && !retained_separator.as_ref().is_some_and(|separator| {
-                                separator.start < patch.range.start
-                                    && patch.range.end <= separator.end
-                            })
-                        {
-                            return candidate::decline(
-                                Strategy::LineLocal,
-                                "patch changes line endings outside a retained separator",
-                            );
-                        }
-                    }
-                }
-            }
-        }
-        if self.format().is_markdown()
-            && edits.iter().any(|edit| {
-                (!authored_syntax && edit.replacement.contains(['`', '~']))
-                    || self
-                        .projection()
-                        .blocks_for_region(&edit.range)
-                        .iter()
-                        .any(|block| {
-                            block.markdown_html
-                                || super::super::edit_boundary::is_code_paragraph(self, block)
-                                    .unwrap_or(true)
-                        })
-            })
-        {
-            return candidate::decline(Strategy::LineLocal, "code, HTML or fence-delimiter edit");
-        }
-        if edits.is_empty() {
-            return candidate::decline(Strategy::LineLocal, "no retained edits");
-        }
-        for edit in edits.iter().filter(|_| !self.format().is_literal()) {
-            let replaced = self
-                .projection()
-                .text_tree()
-                .slice(edit.range.clone())
-                .map_err(DocumentError::FormattedTextStorage)?;
-            if edit.replacement.contains('\r')
-                || replaced.contains('\r')
-                || edit.replacement.contains('\n')
-                || replaced.contains('\n')
-            {
-                // Edits that change hard-line topology require the whole pipeline.
-                return candidate::decline(Strategy::LineLocal, "edit changes hard-line topology");
-            }
-        }
-
-        let mut first_line = usize::MAX;
-        let mut last_line = 0usize;
-        let mut list_grammar_region = false;
-        for edit in edits {
-            let Some(line) = self.projection().hard_line_at_offset(edit.range.start) else {
-                return candidate::decline(Strategy::LineLocal, "edited hard line not found");
+            let Some(()) = self.widen_markdown_region(
+                edits,
+                source_patches,
+                authored_syntax,
+                fills_empty_item,
+                &mut region,
+            )?
+            else {
+                return Ok(None);
             };
-            let Some(line_range) = self.projection().hard_line_range(line) else {
-                return candidate::decline(Strategy::LineLocal, "edited hard line not found");
-            };
-            if edit.range.start < line_range.start
-                || (!self.format().is_literal() && edit.range.end > line_range.end)
-            {
-                return candidate::decline(Strategy::LineLocal, "edit spans hard lines");
-            }
-            first_line = first_line.min(line);
-            last_line = last_line.max(if self.format().is_literal() {
-                self.projection()
-                    .hard_line_at_offset(edit.range.end)
-                    .unwrap_or(line)
-            } else {
-                line
-            });
         }
-        if self.format() == Format::Markdown {
-            let start = self.projection().hard_line_range(first_line).unwrap().start;
-            let end = self.projection().hard_line_range(last_line).unwrap().end;
-            let blocks = self.projection().blocks_for_region(&(start..end));
-            if let (Some(first), Some(last)) = (blocks.first(), blocks.last()) {
-                first_line = first_line.min(
-                    self.projection()
-                        .hard_line_at_offset(first.range.start)
-                        .unwrap(),
-                );
-                last_line = last_line.max(
-                    self.projection()
-                        .hard_line_at_offset(last.range.end)
-                        .unwrap(),
-                );
-            }
-            // A setext heading's underline is a separate source row. When an
-            // edit replaces the heading's whole text, the regional parse loses
-            // the contributor that ties its row to that underline and would
-            // publish a paragraph.
-            if blocks.iter().any(|block| {
-                matches!(block.kind, super::super::BlockKind::Heading(_))
-                    && !block.range.is_empty()
-                    && edits.iter().any(|edit| {
-                        edit.range.start <= block.range.start && block.range.end <= edit.range.end
-                    })
-                    && self.markdown_setext_heading(block).unwrap_or(true)
-            }) {
-                return candidate::decline(
-                    Strategy::LineLocal,
-                    "edit replaces a setext heading's whole text",
-                );
-            }
-            // Authored rows added at an empty paragraph (an alert marker
-            // above its empty body) leave no visible row for the regional row
-            // map to pair with the neighbor captured below that paragraph.
-            if authored_syntax
-                && blocks.iter().any(|block| block.range.is_empty())
-                && source_patches.iter().any(|patch| {
-                    patch.replacement.contains(&b'\n') || patch.replacement.contains(&b'\r')
-                })
-            {
-                return candidate::decline(
-                    Strategy::LineLocal,
-                    "authored rows at an empty paragraph",
-                );
-            }
-            // New block syntax before blank rows can take ownership of them
-            // (an item owns following blank lines), which the edited row's
-            // parse cannot see.
-            if authored_syntax
-                && last_line + 1 < self.projection().hard_line_count()
-                && self
-                    .projection()
-                    .blocks_for_region(&self.projection().hard_line_range(last_line + 1).unwrap())
-                    .iter()
-                    .any(|block| block.range.is_empty())
-            {
-                return candidate::decline(
-                    Strategy::LineLocal,
-                    "authored syntax precedes empty paragraphs",
-                );
-            }
-            if fills_empty_item && last_line + 1 < self.projection().hard_line_count() {
-                // Filling an empty marker can change the ownership of the
-                // following indented paragraph. Its support separator and the
-                // affected neighbor are part of the same list grammar proof.
-                let next = self.projection().hard_line_range(last_line + 1).unwrap();
-                let neighbors = self.projection().blocks_for_region(&next);
-                if neighbors.iter().any(|block| block.markdown_html) {
-                    return candidate::decline(
-                        Strategy::LineLocal,
-                        "HTML follows a filled empty list item",
-                    );
-                }
-                // Filled, the item can also own the blank rows after it. The
-                // block beyond them decides where it ends, which a parse that
-                // stops at those rows cannot see.
-                if neighbors.iter().any(|block| block.range.is_empty()) {
-                    return candidate::decline(
-                        Strategy::LineLocal,
-                        "blank rows follow a filled empty list item",
-                    );
-                }
-                if let Some(last) = neighbors.last() {
-                    last_line = self
-                        .projection()
-                        .hard_line_at_offset(last.range.end)
-                        .unwrap();
-                    retained_separator = None;
-                }
-            }
-            // Prose can absorb the next physical line as a setext underline
-            // or continuation. Verify sensitive neighbors with the edit
-            // instead of inheriting their old projection.
-            if last_line + 1 < self.projection().hard_line_count() {
-                let next = self.projection().hard_line_range(last_line + 1).unwrap();
-                let neighbors = self.projection().blocks_for_region(&next);
-                if retained_separator.is_none()
-                    && blocks.iter().any(|block| {
-                        block.range.is_empty() && block.kind == super::super::BlockKind::Paragraph
-                    })
-                {
-                    if neighbors.iter().any(|block| {
-                        block.markdown_html
-                            || super::super::edit_boundary::is_code_paragraph(self, block)
-                                .unwrap_or(true)
-                    }) {
-                        return candidate::decline(
-                            Strategy::LineLocal,
-                            "code or HTML follows the edited prose",
-                        );
-                    }
-                    if let Some(last) = neighbors.last() {
-                        last_line = self
-                            .projection()
-                            .hard_line_at_offset(last.range.end)
-                            .unwrap();
-                    }
-                }
-            }
-            // A quote marker added or removed at a row's start can join the
-            // edited rows to an adjacent container, or split them from one.
-            // That ownership change reaches beyond the edited rows. List
-            // markers are covered by the list-context checks below.
-            if self.patches_change_row_quote_prefix(source_patches)?
-                && [first_line.checked_sub(1), Some(last_line + 1)]
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|line| self.projection().hard_line_range(line))
-                    .any(|row| {
-                        self.projection()
-                            .blocks_for_region(&row)
-                            .iter()
-                            .any(|block| !block.containers.is_empty())
-                    })
-            {
-                return candidate::decline(
-                    Strategy::LineLocal,
-                    "quote syntax beside another container",
-                );
-            }
-            if !self.can_inherit_markdown_list_context(edits, source_patches) {
-                let in_list = |line| {
-                    self.projection()
-                        .hard_line_range(line)
-                        .is_some_and(|range| {
-                            self.projection()
-                                .blocks_for_region(&range)
-                                .iter()
-                                .any(|block| {
-                                    matches!(block.kind, super::super::BlockKind::ListItem { .. })
-                                        || block.containers.iter().any(|member| {
-                                            matches!(
-                                                member.container.kind,
-                                                super::super::ContainerKind::List { .. }
-                                            )
-                                        })
-                                })
-                        })
-                };
-                let empty_beside_list = blocks.iter().any(|block| block.range.is_empty())
-                    && (first_line.checked_sub(1).is_some_and(in_list)
-                        || (last_line + 1 < self.projection().hard_line_count()
-                            && in_list(last_line + 1)));
-                if authored_syntax || (first_line..=last_line).any(in_list) || empty_beside_list {
-                    // List grammar reaches adjacent items even when an editable
-                    // empty paragraph lies between them. Creation also changes
-                    // a neighboring list's first item and tight/loose spacing.
-                    // Only literal body edits can inherit those dependencies.
-                    let indexed = self.projection().list_indentation_blocks();
-                    let first = indexed
-                        .index_touching_point(
-                            self.projection().hard_line_range(first_line).unwrap().start,
-                        )
-                        .ok_or(DocumentError::VerificationFailed)?;
-                    let last = indexed
-                        .index_touching_point(
-                            self.projection().hard_line_range(last_line).unwrap().end,
-                        )
-                        .ok_or(DocumentError::VerificationFailed)?;
-                    let first = indexed
-                        .find_navigation(0..first, true, |summary| summary.flags & 16 != 0)
-                        .map_or(0, |index| index + 1);
-                    let end = indexed
-                        .find_navigation(last + 1..indexed.len(), false, |summary| {
-                            summary.flags & 16 != 0
-                        })
-                        .unwrap_or(indexed.len());
-                    // A complete list is a grammar dependency in its own right:
-                    // its item count is independent of the small paragraph-band
-                    // limit. The first unrelated owner still ends this region.
-                    list_grammar_region = indexed
-                        .find_navigation(first..end, false, |summary| summary.maximum > 0)
-                        .is_some();
-                    if list_grammar_region {
-                        let list_first = self
-                            .projection()
-                            .hard_line_at_offset(indexed.get(first).unwrap().range.start)
-                            .unwrap();
-                        let list_last = self
-                            .projection()
-                            .hard_line_at_offset(indexed.get(end - 1).unwrap().range.end)
-                            .unwrap();
-                        if list_last != last_line {
-                            retained_separator = None;
-                        }
-                        first_line = list_first;
-                        last_line = list_last;
-                    }
-                }
-            }
-            if list_grammar_region && first_line > 0 {
-                let start = self.projection().hard_line_range(first_line).unwrap().start;
-                let boundary = self
-                    .projection()
-                    .source_range(start - 1..start)
-                    .ok_or(DocumentError::AmbiguousProjection)?;
-                if !markdown_block_styles::explicit_paragraph_separator(self, &boundary, &[])?
-                    || !markdown_block_styles::explicit_paragraph_separator(
-                        self,
-                        &boundary,
-                        source_patches,
-                    )?
-                {
-                    // A nonempty marker may interrupt prose where an empty
-                    // marker cannot. Capture that preceding owner so a parse
-                    // cannot silently borrow a missing outer separator.
-                    let previous = self.projection().blocks_for_region(&(start - 1..start - 1));
-                    let Some(previous) = previous.iter().find(|block| block.range.end < start)
-                    else {
-                        return candidate::decline(
-                            Strategy::LineLocal,
-                            "list grammar region has no preceding owner",
-                        );
-                    };
-                    if previous.range.len() > 32768
-                        || !previous.containers.is_empty()
-                        || previous.markdown_html
-                        || previous.quote_depth != 0
-                    {
-                        return candidate::decline(
-                            Strategy::LineLocal,
-                            "list grammar region follows a structural owner",
-                        );
-                    }
-                    first_line = self
-                        .projection()
-                        .hard_line_at_offset(previous.range.start)
-                        .unwrap();
-                }
-            }
-        }
+        let RegionLines {
+            first: first_line,
+            last: last_line,
+            list_grammar: list_grammar_region,
+            retained_separator,
+        } = region;
         let hard_lines = first_line..last_line.saturating_add(1);
         if hard_lines.is_empty()
             || (!self.format().is_literal()
@@ -2765,21 +2396,545 @@ impl Document {
             }
         }
 
-        // Equal row counts do not establish a Markdown mapping: paragraph
-        // separators can hide source rows while inline <br> creates others.
+        let Some((source_lines, old_source)) = self.region_source(
+            last_line,
+            retained_separator.as_ref(),
+            &hard_lines,
+            &old_formatted,
+            &first_formatted,
+            &last_formatted,
+        )?
+        else {
+            return Ok(None);
+        };
+        if source_patches.iter().any(|patch| {
+            patch.part != SourcePartId::PRIMARY
+                || patch.range.start < old_source.start
+                || patch.range.end > old_source.end
+        }) {
+            return candidate::decline(
+                Strategy::LineLocal,
+                "patch extends beyond the regional source",
+            );
+        }
+        if authored_syntax && !list_grammar_region && old_source.len() > 32768 {
+            return Err(DocumentError::UnsupportedFormatting.into());
+        }
+
+        Ok(Some(LineLocalProjectionRegion {
+            hard_lines,
+            source_lines,
+            old_formatted,
+            old_source,
+            retained_separator,
+        }))
+    }
+
+    /// Declines edits whose dependencies reach beyond their hard lines:
+    /// literal HTML grammar, reference definitions, tables, and an empty
+    /// paragraph beside unclosed HTML.
+    fn check_line_local_edits(
+        &self,
+        edits: &[TextEdit],
+    ) -> Result<Option<()>, ModelTransactionError> {
+        if markdown_html_edit::edit_changes_literal_html_grammar(self, edits)? {
+            return candidate::decline(Strategy::LineLocal, "edit changes literal HTML grammar");
+        }
+        if self.markdown_edit_needs_reference_context(edits) {
+            return candidate::decline(Strategy::LineLocal, "edit needs reference definitions");
+        }
+        if edits.iter().any(|edit| {
+            self.projection().table_at(edit.range.start).is_some()
+                || self.projection().table_at(edit.range.end).is_some()
+        }) {
+            return candidate::decline(Strategy::LineLocal, "edit touches a table");
+        }
+        if self.format() == Format::Markdown
+            && edits.iter().any(|edit| {
+                // Unclosed HTML can own text beyond the regional list context.
+                self.projection()
+                    .blocks_for_region(&edit.range)
+                    .iter()
+                    .any(|block| {
+                        block.range.is_empty()
+                            && block.kind == super::super::BlockKind::Paragraph
+                            && self
+                                .projection()
+                                .blocks_for_region(
+                                    &(block.range.start.saturating_sub(1)
+                                        ..block
+                                            .range
+                                            .end
+                                            .saturating_add(1)
+                                            .min(self.projection().text_tree().byte_len())),
+                                )
+                                .iter()
+                                .any(|neighbor| neighbor.markdown_html)
+                    })
+            })
+        {
+            return candidate::decline(Strategy::LineLocal, "empty paragraph beside unclosed HTML");
+        }
+        Ok(Some(()))
+    }
+
+    /// The source of an explicit prose separator after the single edited
+    /// paragraph row. It proves independence from the following paragraph,
+    /// so the region captures this small contributor, never that body's
+    /// potentially unbounded physical line.
+    fn retained_paragraph_separator(
+        &self,
+        edits: &[TextEdit],
+        source_patches: &[SourcePatch],
+    ) -> Option<Range<usize>> {
+        if self.format() == Format::Markdown {
+            edits
+                .first()
+                .and_then(|edit| {
+                    let line = self.projection().hard_line_at_offset(edit.range.start)?;
+                    let row = self.projection().hard_line_range(line)?;
+                    if !edits.iter().all(|edit| {
+                        row.start <= edit.range.start
+                            && edit.range.end <= row.end
+                            && !edit.replacement.contains(['\n', '\r'])
+                    }) {
+                        return None;
+                    }
+                    let blocks = self.projection().blocks_for_region(&row);
+                    if !blocks.iter().any(|block| {
+                        block.range == row
+                            && block.kind == super::super::BlockKind::Paragraph
+                            && block.quote_depth == 0
+                            && !block.markdown_html
+                    }) {
+                        return None;
+                    }
+                    self.projection()
+                        .provenance_for_region(&(row.end..row.end + 1))
+                        .into_iter()
+                        .find(|span| {
+                            span.formatted == (row.end..row.end + 1) && !span.source.is_empty()
+                        })
+                        .map(|span| span.source)
+                })
+                .filter(|boundary| {
+                    markdown_block_styles::explicit_paragraph_separator(
+                        self,
+                        boundary,
+                        source_patches,
+                    )
+                    .unwrap_or(false)
+                })
+        } else {
+            None
+        }
+    }
+
+    /// Declines patches that change line endings outside a retained
+    /// separator, code, HTML or fence-delimiter edits, and edits that change
+    /// hard-line topology.
+    fn check_line_local_patches(
+        &self,
+        edits: &[TextEdit],
+        source_patches: &[SourcePatch],
+        authored_syntax: bool,
+        fills_empty_item: bool,
+        retained_separator: Option<&Range<usize>>,
+    ) -> Result<Option<()>, ModelTransactionError> {
+        if self.format() == Format::Markdown {
+            for patch in source_patches.iter().filter(|_| !authored_syntax) {
+                let old = self
+                    .state()
+                    .source
+                    .bytes_in(patch.range.clone())
+                    .ok_or(DocumentError::VerificationFailed)?;
+                for bytes in [&old, &patch.replacement] {
+                    let decoded = self.encoding().decode_region(bytes, patch.range.start)?;
+                    if !normalize(&decoded, self.file_format()).endings.is_empty() {
+                        if !fills_empty_item
+                            && !retained_separator.is_some_and(|separator| {
+                                separator.start < patch.range.start
+                                    && patch.range.end <= separator.end
+                            })
+                        {
+                            return candidate::decline(
+                                Strategy::LineLocal,
+                                "patch changes line endings outside a retained separator",
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        if self.format().is_markdown()
+            && edits.iter().any(|edit| {
+                (!authored_syntax && edit.replacement.contains(['`', '~']))
+                    || self
+                        .projection()
+                        .blocks_for_region(&edit.range)
+                        .iter()
+                        .any(|block| {
+                            block.markdown_html
+                                || super::super::edit_boundary::is_code_paragraph(self, block)
+                                    .unwrap_or(true)
+                        })
+            })
+        {
+            return candidate::decline(Strategy::LineLocal, "code, HTML or fence-delimiter edit");
+        }
+        if edits.is_empty() {
+            return candidate::decline(Strategy::LineLocal, "no retained edits");
+        }
+        for edit in edits.iter().filter(|_| !self.format().is_literal()) {
+            let replaced = self
+                .projection()
+                .text_tree()
+                .slice(edit.range.clone())
+                .map_err(DocumentError::FormattedTextStorage)?;
+            if edit.replacement.contains('\r')
+                || replaced.contains('\r')
+                || edit.replacement.contains('\n')
+                || replaced.contains('\n')
+            {
+                // Edits that change hard-line topology require the whole pipeline.
+                return candidate::decline(Strategy::LineLocal, "edit changes hard-line topology");
+            }
+        }
+        Ok(Some(()))
+    }
+
+    /// The first and last hard lines the edits touch.
+    fn edited_hard_lines(
+        &self,
+        edits: &[TextEdit],
+    ) -> Result<Option<(usize, usize)>, ModelTransactionError> {
+        let mut first_line = usize::MAX;
+        let mut last_line = 0usize;
+        for edit in edits {
+            let Some(line) = self.projection().hard_line_at_offset(edit.range.start) else {
+                return candidate::decline(Strategy::LineLocal, "edited hard line not found");
+            };
+            let Some(line_range) = self.projection().hard_line_range(line) else {
+                return candidate::decline(Strategy::LineLocal, "edited hard line not found");
+            };
+            if edit.range.start < line_range.start
+                || (!self.format().is_literal() && edit.range.end > line_range.end)
+            {
+                return candidate::decline(Strategy::LineLocal, "edit spans hard lines");
+            }
+            first_line = first_line.min(line);
+            last_line = last_line.max(if self.format().is_literal() {
+                self.projection()
+                    .hard_line_at_offset(edit.range.end)
+                    .unwrap_or(line)
+            } else {
+                line
+            });
+        }
+        Ok(Some((first_line, last_line)))
+    }
+
+    /// Widens a Markdown region over the blocks, neighbors and list grammar
+    /// its edits depend on.
+    fn widen_markdown_region(
+        &self,
+        edits: &[TextEdit],
+        source_patches: &[SourcePatch],
+        authored_syntax: bool,
+        fills_empty_item: bool,
+        region: &mut RegionLines,
+    ) -> Result<Option<()>, ModelTransactionError> {
+        let start = self.projection().hard_line_range(region.first).unwrap().start;
+        let end = self.projection().hard_line_range(region.last).unwrap().end;
+        let blocks = self.projection().blocks_for_region(&(start..end));
+        if let (Some(first), Some(last)) = (blocks.first(), blocks.last()) {
+            region.first = region.first.min(
+                self.projection()
+                    .hard_line_at_offset(first.range.start)
+                    .unwrap(),
+            );
+            region.last = region.last.max(
+                self.projection()
+                    .hard_line_at_offset(last.range.end)
+                    .unwrap(),
+            );
+        }
+        // A setext heading's underline is a separate source row. When an
+        // edit replaces the heading's whole text, the regional parse loses
+        // the contributor that ties its row to that underline and would
+        // publish a paragraph.
+        if blocks.iter().any(|block| {
+            matches!(block.kind, super::super::BlockKind::Heading(_))
+                && !block.range.is_empty()
+                && edits.iter().any(|edit| {
+                    edit.range.start <= block.range.start && block.range.end <= edit.range.end
+                })
+                && self.markdown_setext_heading(block).unwrap_or(true)
+        }) {
+            return candidate::decline(
+                Strategy::LineLocal,
+                "edit replaces a setext heading's whole text",
+            );
+        }
+        // Authored rows added at an empty paragraph (an alert marker
+        // above its empty body) leave no visible row for the regional row
+        // map to pair with the neighbor captured below that paragraph.
+        if authored_syntax
+            && blocks.iter().any(|block| block.range.is_empty())
+            && source_patches.iter().any(|patch| {
+                patch.replacement.contains(&b'\n') || patch.replacement.contains(&b'\r')
+            })
+        {
+            return candidate::decline(
+                Strategy::LineLocal,
+                "authored rows at an empty paragraph",
+            );
+        }
+        // New block syntax before blank rows can take ownership of them
+        // (an item owns following blank lines), which the edited row's
+        // parse cannot see.
+        if authored_syntax
+            && region.last + 1 < self.projection().hard_line_count()
+            && self
+                .projection()
+                .blocks_for_region(&self.projection().hard_line_range(region.last + 1).unwrap())
+                .iter()
+                .any(|block| block.range.is_empty())
+        {
+            return candidate::decline(
+                Strategy::LineLocal,
+                "authored syntax precedes empty paragraphs",
+            );
+        }
+        if fills_empty_item && region.last + 1 < self.projection().hard_line_count() {
+            // Filling an empty marker can change the ownership of the
+            // following indented paragraph. Its support separator and the
+            // affected neighbor are part of the same list grammar proof.
+            let next = self.projection().hard_line_range(region.last + 1).unwrap();
+            let neighbors = self.projection().blocks_for_region(&next);
+            if neighbors.iter().any(|block| block.markdown_html) {
+                return candidate::decline(
+                    Strategy::LineLocal,
+                    "HTML follows a filled empty list item",
+                );
+            }
+            // Filled, the item can also own the blank rows after it. The
+            // block beyond them decides where it ends, which a parse that
+            // stops at those rows cannot see.
+            if neighbors.iter().any(|block| block.range.is_empty()) {
+                return candidate::decline(
+                    Strategy::LineLocal,
+                    "blank rows follow a filled empty list item",
+                );
+            }
+            if let Some(last) = neighbors.last() {
+                region.last = self
+                    .projection()
+                    .hard_line_at_offset(last.range.end)
+                    .unwrap();
+                region.retained_separator = None;
+            }
+        }
+        // Prose can absorb the next physical line as a setext underline
+        // or continuation. Verify sensitive neighbors with the edit
+        // instead of inheriting their old projection.
+        if region.last + 1 < self.projection().hard_line_count() {
+            let next = self.projection().hard_line_range(region.last + 1).unwrap();
+            let neighbors = self.projection().blocks_for_region(&next);
+            if region.retained_separator.is_none()
+                && blocks.iter().any(|block| {
+                    block.range.is_empty() && block.kind == super::super::BlockKind::Paragraph
+                })
+            {
+                if neighbors.iter().any(|block| {
+                    block.markdown_html
+                        || super::super::edit_boundary::is_code_paragraph(self, block)
+                            .unwrap_or(true)
+                }) {
+                    return candidate::decline(
+                        Strategy::LineLocal,
+                        "code or HTML follows the edited prose",
+                    );
+                }
+                if let Some(last) = neighbors.last() {
+                    region.last = self
+                        .projection()
+                        .hard_line_at_offset(last.range.end)
+                        .unwrap();
+                }
+            }
+        }
+        // A quote marker added or removed at a row's start can join the
+        // edited rows to an adjacent container, or split them from one.
+        // That ownership change reaches beyond the edited rows. List
+        // markers are covered by the list-context checks below.
+        if self.patches_change_row_quote_prefix(source_patches)?
+            && [region.first.checked_sub(1), Some(region.last + 1)]
+                .into_iter()
+                .flatten()
+                .filter_map(|line| self.projection().hard_line_range(line))
+                .any(|row| {
+                    self.projection()
+                        .blocks_for_region(&row)
+                        .iter()
+                        .any(|block| !block.containers.is_empty())
+                })
+        {
+            return candidate::decline(
+                Strategy::LineLocal,
+                "quote syntax beside another container",
+            );
+        }
+        self.widen_to_list_grammar(edits, source_patches, authored_syntax, &blocks, region)
+    }
+
+    /// Widens the region over a list whose grammar the edits can change,
+    /// with the owner before it when no explicit separator proves
+    /// independence.
+    fn widen_to_list_grammar(
+        &self,
+        edits: &[TextEdit],
+        source_patches: &[SourcePatch],
+        authored_syntax: bool,
+        blocks: &[super::super::Block],
+        region: &mut RegionLines,
+    ) -> Result<Option<()>, ModelTransactionError> {
+        if !self.can_inherit_markdown_list_context(edits, source_patches) {
+            let in_list = |line| {
+                self.projection()
+                    .hard_line_range(line)
+                    .is_some_and(|range| {
+                        self.projection()
+                            .blocks_for_region(&range)
+                            .iter()
+                            .any(|block| {
+                                matches!(block.kind, super::super::BlockKind::ListItem { .. })
+                                    || block.containers.iter().any(|member| {
+                                        matches!(
+                                            member.container.kind,
+                                            super::super::ContainerKind::List { .. }
+                                        )
+                                    })
+                            })
+                    })
+            };
+            let empty_beside_list = blocks.iter().any(|block| block.range.is_empty())
+                && (region.first.checked_sub(1).is_some_and(in_list)
+                    || (region.last + 1 < self.projection().hard_line_count()
+                        && in_list(region.last + 1)));
+            if authored_syntax || (region.first..=region.last).any(in_list) || empty_beside_list {
+                // List grammar reaches adjacent items even when an editable
+                // empty paragraph lies between them. Creation also changes
+                // a neighboring list's first item and tight/loose spacing.
+                // Only literal body edits can inherit those dependencies.
+                let indexed = self.projection().list_indentation_blocks();
+                let first = indexed
+                    .index_touching_point(
+                        self.projection().hard_line_range(region.first).unwrap().start,
+                    )
+                    .ok_or(DocumentError::VerificationFailed)?;
+                let last = indexed
+                    .index_touching_point(
+                        self.projection().hard_line_range(region.last).unwrap().end,
+                    )
+                    .ok_or(DocumentError::VerificationFailed)?;
+                let first = indexed
+                    .find_navigation(0..first, true, |summary| summary.flags & 16 != 0)
+                    .map_or(0, |index| index + 1);
+                let end = indexed
+                    .find_navigation(last + 1..indexed.len(), false, |summary| {
+                        summary.flags & 16 != 0
+                    })
+                    .unwrap_or(indexed.len());
+                // A complete list is a grammar dependency in its own right:
+                // its item count is independent of the small paragraph-band
+                // limit. The first unrelated owner still ends this region.
+                region.list_grammar = indexed
+                    .find_navigation(first..end, false, |summary| summary.maximum > 0)
+                    .is_some();
+                if region.list_grammar {
+                    let list_first = self
+                        .projection()
+                        .hard_line_at_offset(indexed.get(first).unwrap().range.start)
+                        .unwrap();
+                    let list_last = self
+                        .projection()
+                        .hard_line_at_offset(indexed.get(end - 1).unwrap().range.end)
+                        .unwrap();
+                    if list_last != region.last {
+                        region.retained_separator = None;
+                    }
+                    region.first = list_first;
+                    region.last = list_last;
+                }
+            }
+        }
+        if region.list_grammar && region.first > 0 {
+            let start = self.projection().hard_line_range(region.first).unwrap().start;
+            let boundary = self
+                .projection()
+                .source_range(start - 1..start)
+                .ok_or(DocumentError::AmbiguousProjection)?;
+            if !markdown_block_styles::explicit_paragraph_separator(self, &boundary, &[])?
+                || !markdown_block_styles::explicit_paragraph_separator(
+                    self,
+                    &boundary,
+                    source_patches,
+                )?
+            {
+                // A nonempty marker may interrupt prose where an empty
+                // marker cannot. Capture that preceding owner so a parse
+                // cannot silently borrow a missing outer separator.
+                let previous = self.projection().blocks_for_region(&(start - 1..start - 1));
+                let Some(previous) = previous.iter().find(|block| block.range.end < start)
+                else {
+                    return candidate::decline(
+                        Strategy::LineLocal,
+                        "list grammar region has no preceding owner",
+                    );
+                };
+                if previous.range.len() > 32768
+                    || !previous.containers.is_empty()
+                    || previous.markdown_html
+                    || previous.quote_depth != 0
+                {
+                    return candidate::decline(
+                        Strategy::LineLocal,
+                        "list grammar region follows a structural owner",
+                    );
+                }
+                region.first = self
+                    .projection()
+                    .hard_line_at_offset(previous.range.start)
+                    .unwrap();
+            }
+        }
+        Ok(Some(()))
+    }
+
+    /// The physical source rows and source range of a region.
+    fn region_source(
+        &self,
+        last_line: usize,
+        retained_separator: Option<&Range<usize>>,
+        hard_lines: &Range<usize>,
+        old_formatted: &Range<usize>,
+        first_formatted: &Range<usize>,
+        last_formatted: &Range<usize>,
+    ) -> Result<Option<(Range<usize>, Range<usize>)>, ModelTransactionError> {
         let mut source_lines = if !self.format().is_markdown()
             && self.state().source_hard_lines.len() == self.projection().hard_line_count()
         {
             hard_lines.clone()
         } else if self.format().is_markdown() {
-            let provenance = self.projection().provenance_for_region(&old_formatted);
+            let provenance = self.projection().provenance_for_region(old_formatted);
             let (source_start, source_end) = match (provenance.first(), provenance.last()) {
                 (Some(first), Some(last)) => (first.source.start, last.source.end),
                 _ => {
                     // An empty paragraph contributes no provenance span; its
                     // editable boundary still identifies the physical row.
                     let Ok(range) =
-                        super::super::rich_text::text_source_range(self, &old_formatted)
+                        super::super::rich_text::text_source_range(self, old_formatted)
                     else {
                         return candidate::decline(
                             Strategy::LineLocal,
@@ -2825,7 +2980,7 @@ impl Document {
             .get(source_lines.start)
             .ok_or(DocumentError::VerificationFailed)?
             .start;
-        let old_source_end = if let Some(separator) = &retained_separator {
+        let old_source_end = if let Some(separator) = retained_separator {
             source_lines.end = self
                 .state()
                 .source_hard_lines
@@ -2864,27 +3019,7 @@ impl Document {
                 .source_range(old_formatted.clone())
                 .ok_or(DocumentError::AmbiguousProjection)?;
         }
-        if source_patches.iter().any(|patch| {
-            patch.part != SourcePartId::PRIMARY
-                || patch.range.start < old_source.start
-                || patch.range.end > old_source.end
-        }) {
-            return candidate::decline(
-                Strategy::LineLocal,
-                "patch extends beyond the regional source",
-            );
-        }
-        if authored_syntax && !list_grammar_region && old_source.len() > 32768 {
-            return Err(DocumentError::UnsupportedFormatting.into());
-        }
-
-        Ok(Some(LineLocalProjectionRegion {
-            hard_lines,
-            source_lines,
-            old_formatted,
-            old_source,
-            retained_separator,
-        }))
+        Ok(Some((source_lines, old_source)))
     }
 }
 /// What a Markdown parse determines inside `range`: block kinds and
