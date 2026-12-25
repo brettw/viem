@@ -128,7 +128,7 @@ impl Document {
         let Some(block) = self.keyboard_paragraph(at)? else {
             return Ok(None);
         };
-        let quote = block.style == StyleId::from("Block quote") || block.quote_depth > 0;
+        let quote = block.style.is_block_quote() || block.quote_depth > 0;
         if empty_quote_only {
             // Literal code owns its blank lines even inside a quotation.
             if super::super::edit_boundary::is_code_paragraph(self, &block)? {
@@ -287,7 +287,7 @@ impl Document {
             }
         }
         if self.format() == Format::Markdown
-            && (block.style == StyleId::from("Block quote") || block.quote_depth > 0)
+            && (block.style.is_block_quote() || block.quote_depth > 0)
             && super::super::markdown_quotes::is_fenced_block(self, &block)?
         {
             let prepared = self
@@ -295,7 +295,7 @@ impl Document {
                 .ok_or(DocumentError::AmbiguousProjection)?;
             return self.verify_hard_break_paragraph(prepared, &block);
         }
-        if self.format() == Format::Markdown && block.style == StyleId::from("Code Block") {
+        if self.format() == Format::Markdown && block.style.is_code_block() {
             // HTML's ordinary text insertion writes <br> with its verified
             // whitespace protections. Verify paragraph ownership as well as
             // the requested text, including at empty and terminal boundaries.

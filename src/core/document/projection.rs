@@ -41,6 +41,7 @@ use identity::*;
 pub(crate) use markdown_builder::*;
 pub use source_map::*;
 pub(crate) use splice::*;
+use tables::table_presentation_lines;
 pub use types::*;
 
 /// Disposable automatic styles are separate from semantic spans and configuration.

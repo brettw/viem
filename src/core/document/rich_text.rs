@@ -3,7 +3,7 @@
 use super::line_endings::NormalizedText;
 use super::{
     Block, BlockKind, BlockProperties, CharacterProperties, DecodingDiagnostic, DocumentError,
-    FormattedDocument, ProvenanceSpan, Revision, StyleApplication, StyleSheet, StyleSpan,
+    FormattedDocument, ProvenanceSpan, Revision, StyleApplication, StyleId, StyleSheet, StyleSpan,
 };
 use std::ops::Range;
 
@@ -224,7 +224,7 @@ impl<'a> Builder<'a> {
             .paragraph_style
             .clone()
             .unwrap_or_else(|| match &self.kind {
-                BlockKind::Heading(level) => format!("Heading{level}").as_str().into(),
+                BlockKind::Heading(level) => StyleId::heading(*level),
                 BlockKind::ListItem { ordered, level, .. } => {
                     self.style_sheet.list_style_id(*ordered, *level)
                 }

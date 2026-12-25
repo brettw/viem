@@ -67,7 +67,7 @@ pub struct ContainerStructure { pub revision: Revision, pub containers: Vec<Cont
 
 impl ContainerKind {
     pub(super) fn default_style(self) -> StyleId { match self {
-        Self::Quote => "Block quote", Self::CodeBlock => "Code Block",
+        Self::Quote => StyleId::BLOCK_QUOTE, Self::CodeBlock => StyleId::CODE_BLOCK,
         Self::List { ordered: false } => "Bulleted List", Self::List { ordered: true } => "Numbered List",
         Self::ListItem => "List item",
     }.into() }

@@ -48,6 +48,13 @@ impl StyleId {
     pub const BLOCK_QUOTE: &'static str = "Block quote";
     pub const IMAGE: &'static str = "Image";
     pub const COMMENT: &'static str = "Comment";
+    pub const TABLE_HEADER: &'static str = "Table header";
+    pub const TABLE_CELL: &'static str = "Table cell";
+
+    /// The paragraph style of a Markdown heading level.
+    pub fn heading(level: u8) -> Self {
+        Self(format!("Heading{level}"))
+    }
 
     pub fn is_code_block(&self) -> bool {
         self.0 == Self::CODE_BLOCK

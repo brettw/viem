@@ -163,7 +163,7 @@ pub(crate) fn splice_line_local_projection(
     // A regional text edit must extend that same paragraph rather than demand
     // that the captured physical line cover its entire source extent.
     let partial_preserved_block = previous_region_blocks.len() == 1
-        && matches!(previous_region_blocks[0].style.0.as_str(), "Code Block" | "Block quote")
+        && (previous_region_blocks[0].style.is_code_block() || previous_region_blocks[0].style.is_block_quote())
         && previous_region_blocks[0].range.start <= old_formatted.start
         && old_formatted.end <= previous_region_blocks[0].range.end
         && regional.blocks.len() == 1

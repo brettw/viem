@@ -6,7 +6,7 @@ use super::line_endings::NormalizedText;
 use super::rich_text::Builder;
 use super::{
     BlockKind, BlockProperties, CharacterProperties, Color, FontSlant, FormattedDocument,
-    LineSpacing, ParagraphAlignment, Revision, WritingDirection,
+    LineSpacing, ParagraphAlignment, Revision, StyleId, WritingDirection,
 };
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -942,24 +942,20 @@ fn project_tokens(
                 if tag.name == "pre" {
                     frame.preserve_whitespace = true;
                     frame.preserve_newlines = true;
-                    frame.paragraph_style = Some("Code Block".into());
+                    frame.paragraph_style = Some(StyleId::CODE_BLOCK.into());
                 } else if matches!(tag.name.as_str(), "code" | "kbd" | "samp" | "tt") {
                     frame.named_character = Some("Code".into());
                 } else if containing_item.is_some()
                     && tag.name.len() == 2
                     && tag.name.starts_with('h')
                 {
-                    frame.paragraph_style = Some(
-                        format!("Heading{}", tag.name.as_bytes()[1] - b'0')
-                            .as_str()
-                            .into(),
-                    );
+                    frame.paragraph_style = Some(StyleId::heading(tag.name.as_bytes()[1] - b'0'));
                 }
                 if frame.paragraph_style.is_none() {
                     if let BlockKind::Heading(level) = frame.kind {
                         if builder
                             .style_sheet
-                            .block_style(&format!("Heading{level}").as_str().into())
+                            .block_style(&StyleId::heading(level))
                             .is_none()
                         {
                             frame.paragraph_style =

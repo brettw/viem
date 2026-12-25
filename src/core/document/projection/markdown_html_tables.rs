@@ -886,9 +886,9 @@ impl MarkdownBuilder<'_> {
                 let range = start..self.output.len();
                 if !missing {
                     let style = if html.as_ref().is_some_and(|c| c.header) {
-                        "Table header"
+                        StyleId::TABLE_HEADER
                     } else {
-                        "Table cell"
+                        StyleId::TABLE_CELL
                     };
                     let mut kind = kind.clone();
                     if emitted {
@@ -1141,9 +1141,9 @@ pub(super) fn pipe_grid(
         let row_start = builder.output.len();
         let raw_end = normalized_at(source_row.body.end);
         let style = if source_row.delimiter || projected.rows.is_empty() {
-            "Table header"
+            StyleId::TABLE_HEADER
         } else {
-            "Table cell"
+            StyleId::TABLE_CELL
         };
         let mut cells = Vec::new();
         if !source_row.delimiter {

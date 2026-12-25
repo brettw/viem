@@ -177,7 +177,7 @@ pub(super) fn project_markdown_lines(
         }
         let quote_depth = containers.iter().map(|container| container.quote_depth).max().unwrap_or(0);
         let list = containers.iter().rev().find(|container| container.list.is_some()).copied();
-        let block_syntax = syntax.blocks.get(syntax.blocks.partition_point(|block| block.range.end <= at))
+        let block_syntax = first_ending_after(&syntax.blocks, at, |block| &block.range)
             .filter(|block| block.range.start <= source_end);
         let quote = source_at.and_then(|at| quote_context
             .get(quote_context.partition_point(|line| line.range.start <= at).saturating_sub(1))
@@ -224,7 +224,7 @@ pub(super) fn project_markdown_lines(
             line_index += 1;
             continue;
         }
-        if let Some(table) = syntax.tables.get(syntax.tables.partition_point(|table| table.range.end <= at)).filter(|table| !block_context.in_cell && table.range.start <= source_end && at < table.range.end) {
+        if let Some(table) = first_ending_after(&syntax.tables, at, |table| &table.range).filter(|table| !block_context.in_cell && table.range.start <= source_end && at < table.range.end) {
             // All table rows belong to the same enclosing list item. Only
             // its first projected block can own an authored list marker.
             let table_kind = |first: bool| {
@@ -349,7 +349,7 @@ pub(super) fn project_markdown_lines(
             }
             builder.blocks.push(Block::new(0, output_start..builder.output.len(), markdown_presented_kind(
                 context.map_or(BlockKind::Paragraph, |context| context.kind.clone())),
-                "Code Block".into(), None));
+                StyleId::CODE_BLOCK.into(), None));
             if let Some(block) = builder.blocks.last_mut() {
                 block.kind = presented_kind(block.kind.clone());
                 block.quote_depth = quote_depth;
@@ -365,7 +365,7 @@ pub(super) fn project_markdown_lines(
             normalized.unit_at_or_after_source(context.content_start)
                 .map_or(line.end, |unit| unit.normalized.start).min(line.end)
         });
-        let fence = syntax.code.get(syntax.code.partition_point(|code| code.range.end <= at))
+        let fence = first_ending_after(&syntax.code, at, |code| &code.range)
             .filter(|code| code.fenced && code.range.start <= source_end && at < code.range.end);
         let front_matter = syntax.front_matter.as_ref().filter(|front| front.range.start == at);
         let fence_marker = front_matter.map(|_| (b'-', 3))
@@ -425,7 +425,7 @@ pub(super) fn project_markdown_lines(
                 }
                 builder.blocks.push(Block::new(0, output_start..builder.output.len(), markdown_presented_kind(
                         context.map_or(BlockKind::Paragraph, |context| context.kind.clone()),
-                    ), "Code Block".into(), None));
+                    ), StyleId::CODE_BLOCK.into(), None));
             } else {
                 let body_at = input_lines
                     .get(line_index + 1)
@@ -439,7 +439,7 @@ pub(super) fn project_markdown_lines(
                 });
                 builder.blocks.push(Block::new(0, output_start..output_start, markdown_presented_kind(
                         context.map_or(BlockKind::Paragraph, |context| context.kind.clone()),
-                    ), "Code Block".into(), None));
+                    ), StyleId::CODE_BLOCK.into(), None));
             }
             if let Some(block) = builder.blocks.last_mut() {
                 block.kind = presented_kind(block.kind.clone());
@@ -468,7 +468,7 @@ pub(super) fn project_markdown_lines(
             content_start = semantic_start;
         }
         if context.is_none() {
-            if let Some(paragraph) = syntax.paragraphs.get(syntax.paragraphs.partition_point(|range| range.end <= at))
+            if let Some(paragraph) = first_ending_after(&syntax.paragraphs, at, |range| range)
                 .filter(|range| at <= range.start && range.start <= source_end) {
                 content_start = content_start.max(normalized_at(paragraph.start).min(line.end));
             }
@@ -495,7 +495,7 @@ pub(super) fn project_markdown_lines(
         // Quote markers after a list prefix belong to the container too.
         if quoted && heading.is_none() { content_start += super::super::markdown_quotes::prefix(&normalized.text[content_start..content_end]); }
         kind = presented_kind(kind);
-        let task = syntax.tasks.get(syntax.tasks.partition_point(|(range, _)| range.end <= at))
+        let task = first_ending_after(&syntax.tasks, at, |(range, _)| range)
             .filter(|(range, _)| range.start <= source_end && at <= range.start)
             .filter(|_| matches!(kind, BlockKind::ListItem { item_start: true, .. }));
         if let Some((marker, _)) = task {
@@ -505,7 +505,7 @@ pub(super) fn project_markdown_lines(
                 content_start += 1;
             }
         }
-        let definition = syntax.definitions.get(syntax.definitions.partition_point(|range| range.end <= at)).is_some_and(|range| range.start <= source_end && at < range.end);
+        let definition = first_ending_after(&syntax.definitions, at, |range| range).is_some_and(|range| range.start <= source_end && at < range.end);
         if definition {
             let start = builder.output.len();
             builder.emit_range(content_start, content_end);
@@ -526,7 +526,7 @@ pub(super) fn project_markdown_lines(
             // would turn valid emphasis, links and code spans into literals.
             if !thematic_break {
                 while normalized.endings.get(line_index).is_some_and(|ending| {
-                    let html = syntax.inline_html.get(syntax.inline_html.partition_point(|range| range.end <= ending.source.start))
+                    let html = first_ending_after(&syntax.inline_html, ending.source.start, |range| range)
                         .is_some_and(|range| range.start <= ending.source.start && ending.source.end < range.end);
                     html || explicit_breaks.contains(&ending.source.end)
                 }) {
@@ -579,8 +579,8 @@ pub(super) fn project_markdown_lines(
                 source: at..at,
             });
         }
-        let style = if let Some(level) = heading { StyleId(format!("Heading{level}")) } else { match kind {
-            BlockKind::Heading(level) => format!("Heading{level}").as_str().into(),
+        let style = if let Some(level) = heading { StyleId::heading(level) } else { match kind {
+            BlockKind::Heading(level) => StyleId::heading(level),
             BlockKind::Paragraph => "Paragraph".into(),
             BlockKind::ListItem { ordered, level, .. } => {
                 StyleId(format!("{}{}", if ordered { "NumberedList" } else { "BulletedList" }, u16::from(level).min(3) + 1))
@@ -665,18 +665,11 @@ pub(super) fn project_markdown_lines(
     lines.push(start..text_len);
     projection.install_hard_line_partition(lines);
     if !tables.is_empty() {
-        let mut presentation = Vec::new(); let mut index=0;
-        for table in &tables {
-            while index < projection.hard_lines.len() && projection.hard_lines.get(index).unwrap().range.start < table.range.start { presentation.push(projection.hard_lines.get(index).unwrap()); index+=1; }
-            for row in &table.rows {
-                if row.has_content_cells() {
-                    presentation.push(HardLine { id:0,range:row.range.clone(),separator_length:1 });
-                }
-            }
-            while index < projection.hard_lines.len() && projection.hard_lines.get(index).unwrap().range.start <= table.range.end { index+=1; }
-        }
-        while index < projection.hard_lines.len() { presentation.push(projection.hard_lines.get(index).unwrap()); index+=1; }
-        projection.table_lines=Some(OrderedRangeStore::new(presentation));
+        // Row identities are installed after projection.
+        let rows = tables.iter().map(|table| (table.range.clone(), (&table.rows).into_iter()
+            .filter(|row| row.has_content_cells())
+            .map(|row| HardLine { id:0,range:row.range.clone(),separator_length:1 })));
+        projection.table_lines=Some(table_presentation_lines(&projection.hard_lines, rows));
     }
     // The construction vector can have nearly twice the final table count.
     // Release that spare storage before later projection passes, as the
@@ -684,6 +677,11 @@ pub(super) fn project_markdown_lines(
     tables.shrink_to_fit();
     projection.tables=tables.into();
     projection
+}
+
+/// The first of `items`, ordered by range, whose range ends after `at`.
+fn first_ending_after<T>(items: &[T], at: usize, range: impl Fn(&T) -> &Range<usize>) -> Option<&T> {
+    items.get(items.partition_point(|item| range(item).end <= at))
 }
 
 pub(in crate::document) fn markdown_fence(line: &str) -> Option<(u8, usize)> {

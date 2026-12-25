@@ -97,21 +97,15 @@ impl FormattedDocument {
     }
     pub(super) fn rebuild_table_presentation_lines(&mut self) {
         if self.tables.is_empty() {self.table_lines=None;return;}
-        let mut presentation=Vec::new();let mut index=0;
-        for ordinal in 0..self.tables.len() {
+        let tables = (0..self.tables.len()).map(|ordinal| {
             let table = self.tables.get_owned(ordinal).expect("table ordinal");
-            while index<self.hard_lines.len() && self.hard_lines.get(index).unwrap().range.start<table.range.start {presentation.push(self.hard_lines.get(index).unwrap());index+=1;}
             // This full scan needs transient records, not a borrowed cache
             // entry and lookup path for every row in the snapshot.
-            for row in table.rows.get_range(&(0..table.rows.len())).expect("table row range") {
-                if row.has_content_cells() {
-                    presentation.push(HardLine{id:row.id,range:row.range,separator_length:1});
-                }
-            }
-            while index<self.hard_lines.len() && self.hard_lines.get(index).unwrap().range.start<=table.range.end {index+=1;}
-        }
-        while index<self.hard_lines.len() {presentation.push(self.hard_lines.get(index).unwrap());index+=1;}
-        self.table_lines=Some(OrderedRangeStore::new(presentation));
+            let rows = table.rows.get_range(&(0..table.rows.len())).expect("table row range");
+            (table.range, rows.into_iter().filter(|row| row.has_content_cells())
+                .map(|row| HardLine{id:row.id,range:row.range,separator_length:1}))
+        });
+        self.table_lines=Some(table_presentation_lines(&self.hard_lines, tables));
     }
     pub(super) fn install_table_ids(&mut self, next_id:u64, previous:Option<&Self>, patches: &[super::super::SourcePatch]) -> Result<u64,BlockIdentityError> {
         self.install_table_ids_in(next_id, previous.map(|previous|(previous,0..previous.tables.len())), 0..self.tables.len(), patches)
@@ -215,4 +209,26 @@ impl FormattedDocument {
         Ok(next_id)
     }
 
+}
+
+/// Presentation lines: the hard lines with each table's lines replaced by its
+/// content rows.
+pub(super) fn table_presentation_lines<R: IntoIterator<Item = HardLine>>(
+    hard_lines: &OrderedRangeStore<HardLine>,
+    tables: impl IntoIterator<Item = (Range<usize>, R)>,
+) -> OrderedRangeStore<HardLine> {
+    let mut presentation = Vec::new();
+    let mut index = 0;
+    for (range, rows) in tables {
+        while let Some(line) = hard_lines.get(index).filter(|line| line.range.start < range.start) {
+            presentation.push(line);
+            index += 1;
+        }
+        presentation.extend(rows);
+        while hard_lines.get(index).is_some_and(|line| line.range.start <= range.end) {
+            index += 1;
+        }
+    }
+    presentation.extend((index..hard_lines.len()).map(|index| hard_lines.get(index).unwrap()));
+    OrderedRangeStore::new(presentation)
 }
