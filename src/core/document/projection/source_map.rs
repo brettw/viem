@@ -419,9 +419,16 @@ impl FormattedDocument {
         // Empty paragraphs have no owned content leaf. Their neighboring
         // separator allocations can follow other rows in a permutation, while
         // the retained paragraph identity names the empty owner itself.
-        if let Some(identity) = anchor.projected_block_boundary().filter(|block| block.block_len() == 0) {
+        if let Some(identity) = anchor
+            .projected_block_boundary()
+            .filter(|block| block.block_len() == 0)
+        {
             if let Some(offset) = self.resolve_block_boundary(identity) {
-                return Ok(MappingOutcome::Moved(TextPoint { document, revision: self.revision, offset }));
+                return Ok(MappingOutcome::Moved(TextPoint {
+                    document,
+                    revision: self.revision,
+                    offset,
+                }));
             }
         }
         if let Some((preceding, following)) = anchor.projected_leaf_boundaries() {
@@ -552,7 +559,8 @@ impl FormattedDocument {
         if block.range.len() != identity.block_len() || identity.local_byte() > block.range.len() {
             return None;
         }
-        if self.block_fingerprint(block.id, block.range.clone())? != identity.content_fingerprint() {
+        if self.block_fingerprint(block.id, block.range.clone())? != identity.content_fingerprint()
+        {
             return None;
         }
         let offset = block.range.start.checked_add(identity.local_byte())?;
@@ -578,7 +586,8 @@ impl FormattedDocument {
             return Some(fingerprint);
         }
         let fingerprint = stable_tree_fingerprint(&self.text, range.clone());
-        self.block_fingerprints.insert(identity, id, range, fingerprint);
+        self.block_fingerprints
+            .insert(identity, id, range, fingerprint);
         Some(fingerprint)
     }
 
@@ -657,7 +666,8 @@ impl FormattedDocument {
         }
 
         if self.literal_encoding.is_some() {
-            let span = self.literal_span_for_source(source_offset)
+            let span = self
+                .literal_span_for_source(source_offset)
                 .ok_or(SourceToTextError::UnmappedBoundary { source_offset })?;
             if let Some(formatted) = self.literal_text_in_span(&span, source_offset) {
                 return self.checked_source_mapping(source_offset, formatted, affinity, relation);
@@ -666,11 +676,13 @@ impl FormattedDocument {
             let opaque = self.has_decoding_diagnostic_overlapping(&span.formatted);
             return Err(if opaque {
                 SourceToTextError::InteriorOpaqueUnit {
-                    source_range: span.source, formatted_range: span.formatted,
+                    source_range: span.source,
+                    formatted_range: span.formatted,
                 }
             } else {
                 SourceToTextError::InteriorMappedUnit {
-                    source_range: span.source, formatted_range: span.formatted,
+                    source_range: span.source,
+                    formatted_range: span.formatted,
                 }
             });
         }
@@ -679,7 +691,10 @@ impl FormattedDocument {
         // an exact boundary is found without scanning the document's provenance.
         let mut upstream = Vec::new();
         let mut downstream = Vec::new();
-        for boundary in self.provenance.boundaries_touching(&(source_offset..source_offset), &self.text) {
+        for boundary in self
+            .provenance
+            .boundaries_touching(&(source_offset..source_offset), &self.text)
+        {
             if boundary.source.start != source_offset {
                 continue;
             }
@@ -716,10 +731,14 @@ impl FormattedDocument {
         // when a format parser has reordered its visible children. Only a
         // point with no exact contributor boundary is an interior source unit.
         if let Some(span) = self.provenance.containing_source(source_offset, &self.text) {
-            let opaque = self.decoding_diagnostics.query_touching(&span.formatted).iter().any(|diagnostic| {
-                diagnostic.source_range.start <= source_offset
-                    && source_offset < diagnostic.source_range.end
-            });
+            let opaque = self
+                .decoding_diagnostics
+                .query_touching(&span.formatted)
+                .iter()
+                .any(|diagnostic| {
+                    diagnostic.source_range.start <= source_offset
+                        && source_offset < diagnostic.source_range.end
+                });
             return Err(if opaque {
                 SourceToTextError::InteriorOpaqueUnit {
                     source_range: span.source.clone(),
@@ -784,8 +803,16 @@ impl FormattedDocument {
 
     /// Recover an inline token's visible boundary only when the entire
     /// spelling lies in the gap between contributors at one text point.
-    pub(in crate::document) fn hidden_inline_position(&self, token: &Range<usize>) -> Option<usize> {
-        if token.is_empty() || self.provenance.containing_source(token.start, &self.text).is_some() {
+    pub(in crate::document) fn hidden_inline_position(
+        &self,
+        token: &Range<usize>,
+    ) -> Option<usize> {
+        if token.is_empty()
+            || self
+                .provenance
+                .containing_source(token.start, &self.text)
+                .is_some()
+        {
             return None;
         }
         // Query inside the spelling so a zero-width caret seed at its
@@ -806,8 +833,13 @@ impl FormattedDocument {
             let (preceding, following) = self.provenance.uncovered_neighbors(source_offset);
             let start = preceding.map_or(self.source_content_start, |(source, _)| source);
             let end = following.map_or(self.source_content_end, |(source, _)| source);
-            return (start < end && start <= source_offset && source_offset <= end)
-                .then(|| (start..end, preceding.map(|(_, formatted)| formatted), following.map(|(_, formatted)| formatted)));
+            return (start < end && start <= source_offset && source_offset <= end).then(|| {
+                (
+                    start..end,
+                    preceding.map(|(_, formatted)| formatted),
+                    following.map(|(_, formatted)| formatted),
+                )
+            });
         }
         // Reordered contributors: follow the formatted-order source frontier.
         let mut source_start = self.source_content_start;
@@ -838,51 +870,109 @@ impl FormattedDocument {
     /// Attach parser-owned scopes before publishing stable paragraph identities.
     /// Source positions select membership only during projection; retained paths
     /// contain identities and declarations, never mutable document offsets.
-    pub(in crate::document) fn install_source_containers(&mut self, mut scopes: Vec<super::super::containers::SourceContainer>) {
-        if scopes.is_empty() { return; }
-        scopes.sort_by(|a, b| a.range.start.cmp(&b.range.start).then_with(|| b.range.end.cmp(&a.range.end)));
-        let owners: Vec<_> = scopes.iter().map(|scope| {
-            let defined = |style: &StyleId| self.style_sheet.block_style(style).is_some()
-                && !self.style_sheet.configuration_deleted(style, true);
-            // A missing alert style still presents as an ordinary quote.
-            let style = [Some(scope.style.clone()), scope.alert.map(|_| scope.kind.default_style())].into_iter().flatten()
-                .find(defined).unwrap_or_else(|| self.style_sheet.base_paragraph.clone());
-            Arc::new(super::super::ContainerAttributes { id: super::super::containers::provisional_identity(), kind: scope.kind,
-                style, direct_formatting: scope.direct_formatting.clone(), alert: scope.alert })
-        }).collect();
+    pub(in crate::document) fn install_source_containers(
+        &mut self,
+        mut scopes: Vec<super::super::containers::SourceContainer>,
+    ) {
+        if scopes.is_empty() {
+            return;
+        }
+        scopes.sort_by(|a, b| {
+            a.range
+                .start
+                .cmp(&b.range.start)
+                .then_with(|| b.range.end.cmp(&a.range.end))
+        });
+        let owners: Vec<_> = scopes
+            .iter()
+            .map(|scope| {
+                let defined = |style: &StyleId| {
+                    self.style_sheet.block_style(style).is_some()
+                        && !self.style_sheet.configuration_deleted(style, true)
+                };
+                // A missing alert style still presents as an ordinary quote.
+                let style = [
+                    Some(scope.style.clone()),
+                    scope.alert.map(|_| scope.kind.default_style()),
+                ]
+                .into_iter()
+                .flatten()
+                .find(defined)
+                .unwrap_or_else(|| self.style_sheet.base_paragraph.clone());
+                Arc::new(super::super::ContainerAttributes {
+                    id: super::super::containers::provisional_identity(),
+                    kind: scope.kind,
+                    style,
+                    direct_formatting: scope.direct_formatting.clone(),
+                    alert: scope.alert,
+                })
+            })
+            .collect();
         let mut blocks = self.blocks.to_vec();
         let mut active: Vec<usize> = Vec::new();
         let mut next = 0;
         for block in &mut blocks {
-            let at = self.provenance_touching(&(block.range.start..block.range.start)).into_iter()
-                .find(|span| span.formatted.start <= block.range.start &&
-                    (block.range.start < span.formatted.end || span.formatted.is_empty()))
+            let at = self
+                .provenance_touching(&(block.range.start..block.range.start))
+                .into_iter()
+                .find(|span| {
+                    span.formatted.start <= block.range.start
+                        && (block.range.start < span.formatted.end || span.formatted.is_empty())
+                })
                 .map(|span| span.source.start)
                 .or_else(|| self.source_insertion_point(block.range.start, true));
-            let Some(at) = at else { continue; };
+            let Some(at) = at else {
+                continue;
+            };
             // Source-visible paragraphs include their outer marker bytes. A
             // nested owner's opener may occur after that first source point;
             // its scope still owns this same paragraph's visible body.
-            let source_end = self.source_insertion_point(block.range.end, false).unwrap_or(at).max(at);
+            let source_end = self
+                .source_insertion_point(block.range.end, false)
+                .unwrap_or(at)
+                .max(at);
             let owns = |index: usize| {
                 let scope = &scopes[index];
-                at < scope.range.end || block.range.is_empty() && at == scope.range.end && (scope.owns_empty_end || match scope.kind {
-                    super::super::ContainerKind::Quote => block.quote_depth > 0,
-                    super::super::ContainerKind::CodeBlock => block.style.is_code_block(),
-                    super::super::ContainerKind::List { .. } | super::super::ContainerKind::ListItem => matches!(block.kind, BlockKind::ListItem { .. }),
-                })
+                at < scope.range.end
+                    || block.range.is_empty()
+                        && at == scope.range.end
+                        && (scope.owns_empty_end
+                            || match scope.kind {
+                                super::super::ContainerKind::Quote => block.quote_depth > 0,
+                                super::super::ContainerKind::CodeBlock => {
+                                    block.style.is_code_block()
+                                }
+                                super::super::ContainerKind::List { .. }
+                                | super::super::ContainerKind::ListItem => {
+                                    matches!(block.kind, BlockKind::ListItem { .. })
+                                }
+                            })
             };
             active.retain(|index| owns(*index));
             while next < scopes.len() && scopes[next].range.start <= source_end {
-                if owns(next) { active.push(next); }
+                if owns(next) {
+                    active.push(next);
+                }
                 next += 1;
             }
-            if active.is_empty() { continue; }
-            let path = active.iter().map(|index| super::super::ContainerMembership {
-                container: owners[*index].clone(), starts_here: false, ends_here: false,
-            }).chain(block.containers.iter().cloned()).collect::<Vec<_>>();
+            if active.is_empty() {
+                continue;
+            }
+            let path = active
+                .iter()
+                .map(|index| super::super::ContainerMembership {
+                    container: owners[*index].clone(),
+                    starts_here: false,
+                    ends_here: false,
+                })
+                .chain(block.containers.iter().cloned())
+                .collect::<Vec<_>>();
             block.containers = path.into();
-            block.quote_depth = block.containers.iter().filter(|member| member.container.kind == super::super::ContainerKind::Quote).count();
+            block.quote_depth = block
+                .containers
+                .iter()
+                .filter(|member| member.container.kind == super::super::ContainerKind::Quote)
+                .count();
         }
         super::super::containers::mark_edges(&mut blocks);
         self.blocks = OrderedRangeStore::new(blocks);
@@ -895,23 +985,42 @@ impl FormattedDocument {
     }
 
     pub(crate) fn provenance_for_region(&self, range: &Range<usize>) -> Vec<ProvenanceSpan> {
-        self.provenance.query_overlapping(range, &self.text).into_iter()
-            .map(|span| self.clip_literal_span(span, range)).collect()
+        self.provenance
+            .query_overlapping(range, &self.text)
+            .into_iter()
+            .map(|span| self.clip_literal_span(span, range))
+            .collect()
     }
 
     pub(crate) fn provenance_touching(&self, range: &Range<usize>) -> Vec<ProvenanceSpan> {
-        self.provenance.query_touching(range, &self.text).into_iter()
-            .map(|span| self.clip_literal_span(span, range)).collect()
+        self.provenance
+            .query_touching(range, &self.text)
+            .into_iter()
+            .map(|span| self.clip_literal_span(span, range))
+            .collect()
     }
 
-    pub(super) fn clip_literal_span(&self, span: ProvenanceSpan, range: &Range<usize>) -> ProvenanceSpan {
-        if self.literal_encoding.is_none() { return span; }
+    pub(super) fn clip_literal_span(
+        &self,
+        span: ProvenanceSpan,
+        range: &Range<usize>,
+    ) -> ProvenanceSpan {
+        if self.literal_encoding.is_none() {
+            return span;
+        }
         let start = span.formatted.start.max(range.start);
         let end = span.formatted.end.min(range.end);
-        if let Some((source_start, source_end)) = self.literal_source_in_span(&span, start)
-            .zip(self.literal_source_in_span(&span, end)) {
-            ProvenanceSpan { formatted: start..end, source: source_start..source_end }
-        } else { span }
+        if let Some((source_start, source_end)) = self
+            .literal_source_in_span(&span, start)
+            .zip(self.literal_source_in_span(&span, end))
+        {
+            ProvenanceSpan {
+                formatted: start..end,
+                source: source_start..source_end,
+            }
+        } else {
+            span
+        }
     }
 
     /// A literal span's first UTF-16 offset and source bytes per UTF-16 code
@@ -931,33 +1040,55 @@ impl FormattedDocument {
     }
 
     fn literal_source_in_span(&self, span: &ProvenanceSpan, at: usize) -> Option<usize> {
-        if at == span.formatted.start { return Some(span.source.start); }
-        if at == span.formatted.end { return Some(span.source.end); }
+        if at == span.formatted.start {
+            return Some(span.source.start);
+        }
+        if at == span.formatted.end {
+            return Some(span.source.end);
+        }
         if self.literal_encoding? == super::super::Encoding::Utf8 {
             // A UTF-8 span whose lengths differ holds undecodable bytes.
-            return (span.formatted.len() == span.source.len() && span.formatted.contains(&at)
-                && self.text.is_char_boundary(at).ok()?).then_some(span.source.start + at - span.formatted.start);
+            return (span.formatted.len() == span.source.len()
+                && span.formatted.contains(&at)
+                && self.text.is_char_boundary(at).ok()?)
+            .then_some(span.source.start + at - span.formatted.start);
         }
-        if !span.formatted.contains(&at) { return None; }
+        if !span.formatted.contains(&at) {
+            return None;
+        }
         let (first, width) = self.literal_units(span)?;
         let units = self.text.utf16_offset_for_byte(at).ok()?;
         Some(span.source.start + (units - first) * width)
     }
 
     fn literal_text_in_span(&self, span: &ProvenanceSpan, source: usize) -> Option<usize> {
-        if source == span.source.start { return Some(span.formatted.start); }
-        if source == span.source.end { return Some(span.formatted.end); }
-        if self.literal_encoding? == super::super::Encoding::Utf8 {
-            if span.formatted.len() != span.source.len() { return None; }
-            let at = span.formatted.start.checked_add(source.checked_sub(span.source.start)?)?;
-            return (source < span.source.end && self.text.is_char_boundary(at).ok()?).then_some(at);
+        if source == span.source.start {
+            return Some(span.formatted.start);
         }
-        if !span.source.contains(&source) { return None; }
+        if source == span.source.end {
+            return Some(span.formatted.end);
+        }
+        if self.literal_encoding? == super::super::Encoding::Utf8 {
+            if span.formatted.len() != span.source.len() {
+                return None;
+            }
+            let at = span
+                .formatted
+                .start
+                .checked_add(source.checked_sub(span.source.start)?)?;
+            return (source < span.source.end && self.text.is_char_boundary(at).ok()?)
+                .then_some(at);
+        }
+        if !span.source.contains(&source) {
+            return None;
+        }
         let (first, width) = self.literal_units(span)?;
         let offset = source - span.source.start;
         // An offset inside a code unit, or between a surrogate pair's units,
         // is not a scalar boundary.
-        if offset % width != 0 { return None; }
+        if offset % width != 0 {
+            return None;
+        }
         self.text.byte_offset_for_utf16(first + offset / width).ok()
     }
 
@@ -965,23 +1096,39 @@ impl FormattedDocument {
         self.literal_encoding?;
         // Literal contributors are stored whole, so boundary items are points.
         let index = self.provenance.boundary_partition_start(source);
-        let boundary = self.provenance.boundary_get(index).filter(|at| at.source.start == source)
-            .or_else(|| index.checked_sub(1).and_then(|at| self.provenance.boundary_get(at)))?;
+        let boundary = self
+            .provenance
+            .boundary_get(index)
+            .filter(|at| at.source.start == source)
+            .or_else(|| {
+                index
+                    .checked_sub(1)
+                    .and_then(|at| self.provenance.boundary_get(at))
+            })?;
         let at = boundary.formatted.start;
-        self.provenance.query_touching(&(at..at), &self.text).into_iter()
+        self.provenance
+            .query_touching(&(at..at), &self.text)
+            .into_iter()
             .find(|span| span.source.start <= source && source <= span.source.end)
     }
 
     fn literal_source_unit(&self, span: &ProvenanceSpan, source: usize) -> ProvenanceSpan {
-        let Some(encoding) = self.literal_encoding else { return span.clone(); };
-        let Ok(text) = self.text.slice(span.formatted.clone()) else { return span.clone(); };
-        if encoding.encoded_text_len(&text) != span.source.len() { return span.clone(); }
+        let Some(encoding) = self.literal_encoding else {
+            return span.clone();
+        };
+        let Ok(text) = self.text.slice(span.formatted.clone()) else {
+            return span.clone();
+        };
+        if encoding.encoded_text_len(&text) != span.source.len() {
+            return span.clone();
+        }
         let mut at = span.source.start;
         for (offset, ch) in text.char_indices() {
             let end = at + encoding.scalar_source_width(ch);
             if at < source && source < end {
                 return ProvenanceSpan {
-                    formatted: span.formatted.start + offset..span.formatted.start + offset + ch.len_utf8(),
+                    formatted: span.formatted.start + offset
+                        ..span.formatted.start + offset + ch.len_utf8(),
                     source: at..end,
                 };
             }
@@ -992,22 +1139,41 @@ impl FormattedDocument {
 
     /// Expand a literal edit to existing bounded mapping-run boundaries. This
     /// projection window is independent of user grapheme selection boundaries.
-    pub(crate) fn literal_projection_extent(&self, range: &Range<usize>) -> Option<(Range<usize>, Range<usize>)> {
+    pub(crate) fn literal_projection_extent(
+        &self,
+        range: &Range<usize>,
+    ) -> Option<(Range<usize>, Range<usize>)> {
         self.literal_encoding?;
-        if range.start > range.end || range.end > self.text.byte_len() { return None; }
+        if range.start > range.end || range.end > self.text.byte_len() {
+            return None;
+        }
         if self.text.byte_len() == 0 {
             return Some((0..0, self.source_content_start..self.source_content_start));
         }
-        let first = self.provenance.query_touching(&(range.start..range.start), &self.text).into_iter().next()?;
-        let last = self.provenance.query_touching(&(range.end..range.end), &self.text).into_iter().last()?;
-        Some((first.formatted.start..last.formatted.end, first.source.start..last.source.end))
+        let first = self
+            .provenance
+            .query_touching(&(range.start..range.start), &self.text)
+            .into_iter()
+            .next()?;
+        let last = self
+            .provenance
+            .query_touching(&(range.end..range.end), &self.text)
+            .into_iter()
+            .last()?;
+        Some((
+            first.formatted.start..last.formatted.end,
+            first.source.start..last.source.end,
+        ))
     }
 
     /// Regional batches are applied from right to left. Assign their fresh
     /// paragraph identities in final document order, just as one projection
     /// does, while visiting only blocks touched by the inserted regions.
     pub(crate) fn order_new_literal_block_ids(
-        &mut self, previous_length: usize, edits: &[TextEdit], first_id: u64,
+        &mut self,
+        previous_length: usize,
+        edits: &[TextEdit],
+        first_id: u64,
     ) -> Result<(), BlockIdentityError> {
         if self.literal_encoding.is_none() || self.blocks.len() != self.hard_lines.len() {
             return Err(BlockIdentityError::InvalidProjection);
@@ -1017,7 +1183,9 @@ impl FormattedDocument {
         for mapping in mappings {
             for block in self.blocks.query_touching(&mapping.new) {
                 if block.id >= first_id {
-                    let index = self.blocks.index_touching_point(block.range.start)
+                    let index = self
+                        .blocks
+                        .index_touching_point(block.range.start)
                         .ok_or(BlockIdentityError::InvalidProjection)?;
                     fresh.insert(index, block);
                 }
@@ -1025,17 +1193,28 @@ impl FormattedDocument {
         }
         let mut stats = RangeSpliceStats::default();
         for (ordinal, (index, mut block)) in fresh.into_iter().enumerate() {
-            let id = first_id.checked_add(ordinal as u64).ok_or(BlockIdentityError::Exhausted)?;
-            if block.id == id { continue; }
-            let mut line = self.hard_lines.get(index).ok_or(BlockIdentityError::InvalidProjection)?;
+            let id = first_id
+                .checked_add(ordinal as u64)
+                .ok_or(BlockIdentityError::Exhausted)?;
+            if block.id == id {
+                continue;
+            }
+            let mut line = self
+                .hard_lines
+                .get(index)
+                .ok_or(BlockIdentityError::InvalidProjection)?;
             if line.id != block.id || line.range != block.range {
                 return Err(BlockIdentityError::InvalidProjection);
             }
             block.id = id;
             line.id = id;
-            self.blocks = self.blocks.splice(index..index + 1, vec![block], 0, 0, &mut stats)
+            self.blocks = self
+                .blocks
+                .splice(index..index + 1, vec![block], 0, 0, &mut stats)
                 .ok_or(BlockIdentityError::InvalidProjection)?;
-            self.hard_lines = self.hard_lines.splice(index..index + 1, vec![line], 0, 0, &mut stats)
+            self.hard_lines = self
+                .hard_lines
+                .splice(index..index + 1, vec![line], 0, 0, &mut stats)
                 .ok_or(BlockIdentityError::InvalidProjection)?;
         }
         Ok(())
@@ -1043,14 +1222,24 @@ impl FormattedDocument {
 
     /// Source-contained contributors, including content reordered by a format
     /// parser. The source boundary index keeps this query local to the owner.
-    pub(crate) fn provenance_contained_in_source(&self, range: &Range<usize>) -> Vec<ProvenanceSpan> {
+    pub(crate) fn provenance_contained_in_source(
+        &self,
+        range: &Range<usize>,
+    ) -> Vec<ProvenanceSpan> {
         let mut result = Vec::new();
         let mut seen = std::collections::BTreeSet::new();
         for boundary in self.provenance.boundaries_touching(range, &self.text) {
             for span in self.provenance_touching(&(boundary.formatted..boundary.formatted)) {
-                if !span.formatted.is_empty() && !span.source.is_empty()
-                    && range.start <= span.source.start && span.source.end <= range.end
-                    && seen.insert((span.formatted.start, span.formatted.end, span.source.start, span.source.end))
+                if !span.formatted.is_empty()
+                    && !span.source.is_empty()
+                    && range.start <= span.source.start
+                    && span.source.end <= range.end
+                    && seen.insert((
+                        span.formatted.start,
+                        span.formatted.end,
+                        span.source.start,
+                        span.source.end,
+                    ))
                 {
                     result.push(span);
                 }
@@ -1068,7 +1257,9 @@ impl FormattedDocument {
     ) -> Option<usize> {
         if self.literal_encoding.is_some() {
             if let Some(span) = self.literal_span_for_source(source) {
-                if let Some(point) = self.literal_text_in_span(&span, source) { return Some(point); }
+                if let Some(point) = self.literal_text_in_span(&span, source) {
+                    return Some(point);
+                }
                 // Presentation-only recovery from an interior encoding unit.
                 let text = self.text.slice(span.formatted.clone()).ok()?;
                 let encoding = self.literal_encoding?;
@@ -1077,17 +1268,27 @@ impl FormattedDocument {
                     for (offset, ch) in text.char_indices() {
                         let end = at + encoding.scalar_source_width(ch);
                         if source < end {
-                            return Some(span.formatted.start + offset + if downstream { ch.len_utf8() } else { 0 });
+                            return Some(
+                                span.formatted.start
+                                    + offset
+                                    + if downstream { ch.len_utf8() } else { 0 },
+                            );
                         }
                         at = end;
                     }
                 }
-                return Some(if downstream { span.formatted.end } else { span.formatted.start });
+                return Some(if downstream {
+                    span.formatted.end
+                } else {
+                    span.formatted.start
+                });
             }
         }
         let following = self.provenance.following_boundary(source, &self.text);
         if following == Some(source) {
-            let exact = self.provenance.boundaries_touching(&(source..source), &self.text);
+            let exact = self
+                .provenance
+                .boundaries_touching(&(source..source), &self.text);
             let side = if downstream {
                 Side::Downstream
             } else {
@@ -1116,7 +1317,8 @@ impl FormattedDocument {
 
     #[cfg(test)]
     pub(crate) fn source_boundary_query_work(&self, source: usize) -> (usize, usize) {
-        self.provenance.boundary_query_work(&(source.saturating_sub(1)..source.saturating_add(1)))
+        self.provenance
+            .boundary_query_work(&(source.saturating_sub(1)..source.saturating_add(1)))
     }
 
     pub(crate) fn has_monotonic_grapheme_provenance(&self) -> bool {
@@ -1125,8 +1327,10 @@ impl FormattedDocument {
         let mut previous: Option<ProvenanceRun> = None;
         self.provenance.stored().all(|span| {
             let ordered = (!span.source.is_empty() || span.formatted.is_empty())
-                && previous.as_ref().is_none_or(|before| before.source.end <= span.source.start
-                    && before.formatted.end <= span.formatted.start);
+                && previous.as_ref().is_none_or(|before| {
+                    before.source.end <= span.source.start
+                        && before.formatted.end <= span.formatted.start
+                });
             previous = Some(span);
             ordered
         })
@@ -1142,14 +1346,20 @@ impl FormattedDocument {
     ) -> Result<Vec<Range<usize>>, FormattedTextError> {
         let mut ranges = Vec::new();
         for source in source_ranges {
-            if source.is_empty() { continue; }
+            if source.is_empty() {
+                continue;
+            }
             // A parser may reorder visible children. Query every local source
             // contributor rather than assuming endpoint order describes all
             // of them; compact/partial runs still need the nearest-edge band.
             let contained = self.provenance_contained_in_source(&source);
             if contained.is_empty() {
-                let Some(start) = self.nearest_text_boundary_for_source(source.start, true) else { continue; };
-                let Some(end) = self.nearest_text_boundary_for_source(source.end, false) else { continue; };
+                let Some(start) = self.nearest_text_boundary_for_source(source.start, true) else {
+                    continue;
+                };
+                let Some(end) = self.nearest_text_boundary_for_source(source.end, false) else {
+                    continue;
+                };
                 ranges.push(start.min(end)..start.max(end));
             } else {
                 ranges.extend(contained.into_iter().map(|span| span.formatted));
@@ -1168,21 +1378,30 @@ impl FormattedDocument {
         for range in &mut ranges {
             if range.start > range.end || range.end > self.text.byte_len() {
                 return Err(FormattedTextError::InvalidRange {
-                    start: range.start, end: range.end, length: self.text.byte_len(),
+                    start: range.start,
+                    end: range.end,
+                    length: self.text.byte_len(),
                 });
             }
             if !self.is_logical_grapheme_boundary(range.start)? {
-                range.start = self.previous_logical_grapheme_boundary(range.start)?.unwrap_or(0);
+                range.start = self
+                    .previous_logical_grapheme_boundary(range.start)?
+                    .unwrap_or(0);
             }
             if !self.is_logical_grapheme_boundary(range.end)? {
-                range.end = self.next_logical_grapheme_boundary(range.end)?.unwrap_or(self.text.byte_len());
+                range.end = self
+                    .next_logical_grapheme_boundary(range.end)?
+                    .unwrap_or(self.text.byte_len());
             }
         }
         ranges.retain(|range| !range.is_empty());
         ranges.sort_by_key(|range| (range.start, range.end));
         let mut merged: Vec<Range<usize>> = Vec::with_capacity(ranges.len());
         for range in ranges {
-            if let Some(previous) = merged.last_mut().filter(|previous| range.start <= previous.end) {
+            if let Some(previous) = merged
+                .last_mut()
+                .filter(|previous| range.start <= previous.end)
+            {
                 previous.end = previous.end.max(range.end);
             } else {
                 merged.push(range);
@@ -1200,7 +1419,9 @@ impl FormattedDocument {
     ) -> Result<Vec<(usize, String, Option<Range<usize>>)>, FormattedTextError> {
         if range.start > range.end || range.end > self.text.byte_len() {
             return Err(FormattedTextError::InvalidRange {
-                start: range.start, end: range.end, length: self.text.byte_len(),
+                start: range.start,
+                end: range.end,
+                length: self.text.byte_len(),
             });
         }
         for at in [range.start, range.end] {
@@ -1211,14 +1432,19 @@ impl FormattedDocument {
         let mut result = Vec::new();
         let mut at = range.start;
         while at < range.end {
-            let end = self.next_logical_grapheme_boundary(at)?
+            let end = self
+                .next_logical_grapheme_boundary(at)?
                 .ok_or(FormattedTextError::UnicodeBoundaryResolutionFailed)?;
-            if end > range.end { return Err(FormattedTextError::NotGraphemeBoundary(range.end)); }
+            if end > range.end {
+                return Err(FormattedTextError::NotGraphemeBoundary(range.end));
+            }
             let item = self.text.slice(at..end)?;
             result.push((at, item, self.source_range(at..end)));
             at = end;
         }
-        super::super::work_statistics::record(|stats| stats.source_relocation_graphemes_visited += result.len());
+        super::super::work_statistics::record(|stats| {
+            stats.source_relocation_graphemes_visited += result.len()
+        });
         Ok(result)
     }
 
@@ -1337,9 +1563,12 @@ impl FormattedDocument {
         }
         if range.is_empty() {
             if self.literal_encoding.is_some() {
-                return self.source_boundary(range.start, Side::Downstream).map(|at| at..at);
+                return self
+                    .source_boundary(range.start, Side::Downstream)
+                    .map(|at| at..at);
             }
-            return super::super::source_edit::insertion_point(self, range.start, None).map(|at| at..at);
+            return super::super::source_edit::insertion_point(self, range.start, None)
+                .map(|at| at..at);
         }
         let start = self.source_boundary(range.start, Side::Downstream)?;
         let end = self.source_boundary(range.end, Side::Upstream)?;
@@ -1353,11 +1582,18 @@ impl FormattedDocument {
         self.source_range(block.range.clone())
     }
 
-    pub(crate) fn empty_paragraph_source_points(&self) -> impl Iterator<Item = Result<(usize, usize), super::super::DocumentError>> + '_ {
-        self.blocks.items().filter(|block| block.range.is_empty()).map(|block| {
-            let source = self.paragraph_source_extent(&block).ok_or(super::super::DocumentError::AmbiguousProjection)?;
-            Ok((block.range.start, source.start))
-        })
+    pub(crate) fn empty_paragraph_source_points(
+        &self,
+    ) -> impl Iterator<Item = Result<(usize, usize), super::super::DocumentError>> + '_ {
+        self.blocks
+            .items()
+            .filter(|block| block.range.is_empty())
+            .map(|block| {
+                let source = self
+                    .paragraph_source_extent(&block)
+                    .ok_or(super::super::DocumentError::AmbiguousProjection)?;
+                Ok((block.range.start, source.start))
+            })
     }
 
     /// Return the ordered source ranges which contribute visible content to a
@@ -1444,7 +1680,9 @@ impl FormattedDocument {
 
         let adjacent = self.provenance.query_touching(&(at..at), &self.text);
         if self.literal_encoding.is_some() {
-            return adjacent.iter().find_map(|span| self.literal_source_in_span(span, at));
+            return adjacent
+                .iter()
+                .find_map(|span| self.literal_source_in_span(span, at));
         }
         let preceding = adjacent
             .iter()

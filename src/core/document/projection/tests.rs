@@ -8,20 +8,35 @@ fn large_block_fingerprints_are_memoized_per_text_snapshot() {
     let text = "word ".repeat(4000);
     let mut document = crate::document::Document::new(text.clone());
     let projection = document.projection().clone();
-    let anchor = projection.block_anchor_at(10_000, BoundaryAffinity::Downstream).unwrap();
+    let anchor = projection
+        .block_anchor_at(10_000, BoundaryAffinity::Downstream)
+        .unwrap();
     assert!(anchor.block_len() >= 4096);
-    let block = projection.blocks.items().find(|block| block.id == anchor.block()).unwrap();
-    assert_eq!(anchor.content_fingerprint(), stable_text_fingerprint(&text[block.range.clone()]));
+    let block = projection
+        .blocks
+        .items()
+        .find(|block| block.id == anchor.block())
+        .unwrap();
+    assert_eq!(
+        anchor.content_fingerprint(),
+        stable_text_fingerprint(&text[block.range.clone()])
+    );
     assert_eq!(projection.resolve_block_boundary(anchor), Some(10_000));
     // The same length and block, but different text, must not reuse the
     // memoized fingerprint of the earlier snapshot.
     document.replace(15_000..15_001, "W").unwrap();
     let edited = document.projection();
-    if let Some(block) = edited.blocks.items().find(|block| block.id == anchor.block()) {
+    if let Some(block) = edited
+        .blocks
+        .items()
+        .find(|block| block.id == anchor.block())
+    {
         assert_eq!(block.range.len(), anchor.block_len());
         assert_eq!(edited.resolve_block_boundary(anchor), None);
     }
-    let current = edited.block_anchor_at(10_000, BoundaryAffinity::Downstream).unwrap();
+    let current = edited
+        .block_anchor_at(10_000, BoundaryAffinity::Downstream)
+        .unwrap();
     assert_ne!(current.content_fingerprint(), anchor.content_fingerprint());
     assert_eq!(edited.resolve_block_boundary(current), Some(10_000));
 }
@@ -36,32 +51,62 @@ fn indexed_interior_and_hidden_source_queries_match_contributor_scans() {
     ];
     let mut gaps = 0;
     for source in sources {
-        for (encoding, format) in [(Encoding::Utf8, Format::Markdown), (Encoding::Utf16Le, Format::Markdown)] {
+        for (encoding, format) in [
+            (Encoding::Utf8, Format::Markdown),
+            (Encoding::Utf16Le, Format::Markdown),
+        ] {
             let bytes = encoding.encode_fragment(source).unwrap();
-            let document = crate::document::Document::from_bytes(bytes.clone(), encoding, format).unwrap();
+            let document =
+                crate::document::Document::from_bytes(bytes.clone(), encoding, format).unwrap();
             let projection = document.projection();
             let spans = projection.provenance();
             for at in 0..=bytes.len() {
-                let interior = spans.iter()
-                    .find(|span| span.source.start < at && at < span.source.end).cloned();
-                assert_eq!(projection.provenance.containing_source(at, &projection.text), interior,
-                    "{source:?} {format:?} {encoding:?} at {at}");
-                let edge = spans.iter().any(|span| span.source.start == at || span.source.end == at);
-                if interior.is_some() || edge || !projection.source_ordered { continue; }
+                let interior = spans
+                    .iter()
+                    .find(|span| span.source.start < at && at < span.source.end)
+                    .cloned();
+                assert_eq!(
+                    projection
+                        .provenance
+                        .containing_source(at, &projection.text),
+                    interior,
+                    "{source:?} {format:?} {encoding:?} at {at}"
+                );
+                let edge = spans
+                    .iter()
+                    .any(|span| span.source.start == at || span.source.end == at);
+                if interior.is_some() || edge || !projection.source_ordered {
+                    continue;
+                }
                 // The formatted-order frontier scan this index replaces.
                 let mut start = projection.source_content_start;
                 let mut upstream = None;
                 let mut expected = None;
                 for span in projection.provenance.stored() {
                     if start < span.source.start && start <= at && at <= span.source.start {
-                        expected = Some((start..span.source.start, upstream, Some(span.formatted.start)));
+                        expected = Some((
+                            start..span.source.start,
+                            upstream,
+                            Some(span.formatted.start),
+                        ));
                         break;
                     }
-                    if span.source.end > start { start = span.source.end; upstream = Some(span.formatted.end); }
+                    if span.source.end > start {
+                        start = span.source.end;
+                        upstream = Some(span.formatted.end);
+                    }
                 }
-                let expected = expected.or_else(|| (start < projection.source_content_end && start <= at
-                    && at <= projection.source_content_end).then_some((start..projection.source_content_end, upstream, None)));
-                assert_eq!(projection.hidden_gap(at), expected, "{source:?} {format:?} {encoding:?} at {at}");
+                let expected = expected.or_else(|| {
+                    (start < projection.source_content_end
+                        && start <= at
+                        && at <= projection.source_content_end)
+                        .then_some((start..projection.source_content_end, upstream, None))
+                });
+                assert_eq!(
+                    projection.hidden_gap(at),
+                    expected,
+                    "{source:?} {format:?} {encoding:?} at {at}"
+                );
                 gaps += 1;
             }
         }
@@ -75,7 +120,11 @@ fn literal_grapheme_ranges_stream_long_latin1_and_utf16_lines() {
     // text tree's UTF-16 aggregates; re-encoding the line's prefix for
     // every grapheme made this walk quadratic in the line length.
     for encoding in [Encoding::Latin1, Encoding::Utf16Le, Encoding::Utf16Be] {
-        let unit = if encoding == Encoding::Latin1 { "aé" } else { "aé😀" };
+        let unit = if encoding == Encoding::Latin1 {
+            "aé"
+        } else {
+            "aé😀"
+        };
         let line = unit.repeat(4_000);
         let bytes = encoding.encode_fragment(&line).unwrap();
         let decoded = encoding.decode(&bytes).unwrap();
@@ -85,18 +134,35 @@ fn literal_grapheme_ranges_stream_long_latin1_and_utf16_lines() {
         let mut graphemes = 0;
         for (_, item, range) in projection.source_grapheme_ranges() {
             let width = encoding.encoded_text_len(item);
-            assert_eq!(range, Some(source..source + width), "{encoding:?} at source {source}");
+            assert_eq!(
+                range,
+                Some(source..source + width),
+                "{encoding:?} at source {source}"
+            );
             source += width;
             graphemes += 1;
         }
-        assert_eq!((graphemes, source), (line.chars().count(), bytes.len()), "{encoding:?}");
+        assert_eq!(
+            (graphemes, source),
+            (line.chars().count(), bytes.len()),
+            "{encoding:?}"
+        );
     }
 }
 
 #[test]
 fn compact_literal_mapping_matches_dense_oracle_at_every_source_boundary() {
-    for encoding in [Encoding::Utf8, Encoding::Latin1, Encoding::Utf16Le, Encoding::Utf16Be] {
-        let body = if encoding == Encoding::Latin1 { "aé\r\nz\rb\n" } else { "aé😀e\u{301}\r\nz\rb\n" };
+    for encoding in [
+        Encoding::Utf8,
+        Encoding::Latin1,
+        Encoding::Utf16Le,
+        Encoding::Utf16Be,
+    ] {
+        let body = if encoding == Encoding::Latin1 {
+            "aé\r\nz\rb\n"
+        } else {
+            "aé😀e\u{301}\r\nz\rb\n"
+        };
         let mut bytes = encoding.bom_bytes().to_vec();
         bytes.extend(encoding.encode_fragment(body).unwrap());
         match encoding {
@@ -114,15 +180,25 @@ fn compact_literal_mapping_matches_dense_oracle_at_every_source_boundary() {
             assert_eq!(compact.text(), dense.text());
             for source in 0..=bytes.len() {
                 for affinity in [BoundaryAffinity::Upstream, BoundaryAffinity::Downstream] {
-                    assert_eq!(compact.map_source_boundary(Revision(7), source, affinity),
-                        dense.map_source_boundary(Revision(7), source, affinity), "{encoding:?} {format:?} source={source}");
+                    assert_eq!(
+                        compact.map_source_boundary(Revision(7), source, affinity),
+                        dense.map_source_boundary(Revision(7), source, affinity),
+                        "{encoding:?} {format:?} source={source}"
+                    );
                 }
             }
-            let boundaries = compact.text().char_indices().map(|(at, _)| at)
-                .chain(std::iter::once(compact.text().len())).collect::<Vec<_>>();
+            let boundaries = compact
+                .text()
+                .char_indices()
+                .map(|(at, _)| at)
+                .chain(std::iter::once(compact.text().len()))
+                .collect::<Vec<_>>();
             for &start in &boundaries {
                 for &end in boundaries.iter().filter(|&&end| end >= start) {
-                    assert_eq!(compact.source_range(start..end), dense.source_range(start..end));
+                    assert_eq!(
+                        compact.source_range(start..end),
+                        dense.source_range(start..end)
+                    );
                 }
             }
         }
@@ -132,48 +208,108 @@ fn compact_literal_mapping_matches_dense_oracle_at_every_source_boundary() {
 #[test]
 fn many_literal_hard_lines_do_not_create_scalar_or_line_mapping_tables() {
     let source = "x\n".repeat(100_000);
-    let document = crate::document::Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::PlainText).unwrap();
+    let document = crate::document::Document::from_bytes(
+        source.as_bytes().to_vec(),
+        Encoding::Utf8,
+        Format::PlainText,
+    )
+    .unwrap();
     let projection = document.projection();
     assert_eq!(projection.hard_line_count(), 100_001);
-    assert!(projection.provenance.runs.len() <= source.len().div_ceil(super::super::encoding::MAPPING_CHUNK_BYTES));
-    assert!(projection.provenance.boundaries.as_ref().is_none_or(|boundaries| boundaries.len() <= projection.provenance.runs.len() * 2));
+    assert!(
+        projection.provenance.runs.len()
+            <= source
+                .len()
+                .div_ceil(super::super::encoding::MAPPING_CHUNK_BYTES)
+    );
+    assert!(projection
+        .provenance
+        .boundaries
+        .as_ref()
+        .is_none_or(|boundaries| boundaries.len() <= projection.provenance.runs.len() * 2));
     assert_eq!(projection.source_range(12345..12346), Some(12345..12346));
 }
 
 #[test]
 fn compact_literal_edit_windows_match_dense_source_patches_across_chunks() {
-    for encoding in [Encoding::Utf8, Encoding::Latin1, Encoding::Utf16Le, Encoding::Utf16Be] {
+    for encoding in [
+        Encoding::Utf8,
+        Encoding::Latin1,
+        Encoding::Utf16Le,
+        Encoding::Utf16Be,
+    ] {
         for file_format in [FileFormat::Unix, FileFormat::Dos] {
-            let body = if encoding == Encoding::Latin1 { "éabcd\r\n" } else { "é😀e\u{301}abcd\r\n" };
+            let body = if encoding == Encoding::Latin1 {
+                "éabcd\r\n"
+            } else {
+                "é😀e\u{301}abcd\r\n"
+            };
             let mut source = encoding.bom_bytes().to_vec();
             source.extend(encoding.encode_fragment(&body.repeat(900)).unwrap());
             let mut document = crate::document::Document::from_bytes_with_file_format(
-                source.clone(), encoding, Format::PlainText, file_format).unwrap();
+                source.clone(),
+                encoding,
+                Format::PlainText,
+                file_format,
+            )
+            .unwrap();
             let mut seed = 31_u64;
             for step in 0..24 {
                 let decoded = encoding.decode(&source).unwrap();
                 let normalized = normalize(&decoded, file_format);
-                let oracle = project_plain(&normalized, document.revision(), decoded.bom_len, source.len());
-                let boundaries = oracle.text().char_indices().map(|(at, _)| at)
+                let oracle = project_plain(
+                    &normalized,
+                    document.revision(),
+                    decoded.bom_len,
+                    source.len(),
+                );
+                let boundaries = oracle
+                    .text()
+                    .char_indices()
+                    .map(|(at, _)| at)
                     .chain(std::iter::once(oracle.text().len()))
-                    .filter(|&at| oracle.is_logical_grapheme_boundary(at).unwrap()).collect::<Vec<_>>();
+                    .filter(|&at| oracle.is_logical_grapheme_boundary(at).unwrap())
+                    .collect::<Vec<_>>();
                 seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
                 let index = seed as usize % boundaries.len();
                 let end = (index + step % 3).min(boundaries.len() - 1);
                 let range = boundaries[index]..boundaries[end];
                 let replacement = if step % 5 == 0 { "\n" } else { "é" };
                 let patch = oracle.source_range(range.clone()).unwrap();
-                let physical = if replacement == "\n" && file_format == FileFormat::Dos { "\r\n" } else { replacement };
+                let physical = if replacement == "\n" && file_format == FileFormat::Dos {
+                    "\r\n"
+                } else {
+                    replacement
+                };
                 source.splice(patch, encoding.encode_fragment(physical).unwrap());
                 document.replace(range, replacement).unwrap();
-                assert_eq!(document.source_bytes(), source, "{encoding:?} {file_format:?} step={step}");
+                assert_eq!(
+                    document.source_bytes(),
+                    source,
+                    "{encoding:?} {file_format:?} step={step}"
+                );
                 let decoded = encoding.decode(&source).unwrap();
                 let normalized = normalize(&decoded, file_format);
                 assert_eq!(document.text(), normalized.text);
                 let source_at = source.len() / 2;
-                let reopened = project_plain(&normalized, document.revision(), decoded.bom_len, source.len());
-                assert_eq!(document.projection().map_source_boundary(document.revision(), source_at, BoundaryAffinity::Downstream),
-                    reopened.map_source_boundary(document.revision(), source_at, BoundaryAffinity::Downstream));
+                let reopened = project_plain(
+                    &normalized,
+                    document.revision(),
+                    decoded.bom_len,
+                    source.len(),
+                );
+                assert_eq!(
+                    document.projection().map_source_boundary(
+                        document.revision(),
+                        source_at,
+                        BoundaryAffinity::Downstream
+                    ),
+                    reopened.map_source_boundary(
+                        document.revision(),
+                        source_at,
+                        BoundaryAffinity::Downstream
+                    )
+                );
             }
         }
     }
@@ -191,7 +327,8 @@ fn markdown(source: &str) -> FormattedDocument {
 
 #[test]
 fn markdown_front_matter_projects_literal_yaml_with_hidden_delimiters() {
-    let source = "---\nname: **literal**\ndescription: [unfinished\n\n----\n> literal\n---\n\n# Heading";
+    let source =
+        "---\nname: **literal**\ndescription: [unfinished\n\n----\n> literal\n---\n\n# Heading";
     let projected = markdown(source);
     let expected = "name: **literal**\ndescription: [unfinished\n\n----\n> literal\nHeading";
     assert_eq!(projected.text(), expected);
@@ -205,8 +342,13 @@ fn markdown_front_matter_projects_literal_yaml_with_hidden_delimiters() {
     assert!(!projected.blocks()[1].is_front_matter());
     assert_eq!(projected.blocks()[1].kind, BlockKind::Heading(1));
     assert!(projected.default_code_language(0).is_none());
-    assert_eq!(projected.map_source_boundary(Revision(1), 4, BoundaryAffinity::Downstream)
-        .unwrap().formatted_offset, 0);
+    assert_eq!(
+        projected
+            .map_source_boundary(Revision(1), 4, BoundaryAffinity::Downstream)
+            .unwrap()
+            .formatted_offset,
+        0
+    );
 }
 
 #[test]
@@ -217,8 +359,13 @@ fn markdown_front_matter_empty_body_has_an_owned_caret_boundary() {
         assert_eq!(projected.blocks().len(), 1);
         assert!(projected.blocks()[0].is_front_matter());
         assert_eq!(projected.blocks()[0].range, 0..0);
-        assert_eq!(projected.map_source_boundary(Revision(1), 4, BoundaryAffinity::Downstream)
-            .unwrap().formatted_offset, 0);
+        assert_eq!(
+            projected
+                .map_source_boundary(Revision(1), 4, BoundaryAffinity::Downstream)
+                .unwrap()
+                .formatted_offset,
+            0
+        );
     }
 }
 
@@ -227,24 +374,46 @@ fn markdown_front_matter_recognition_is_disabled_in_nonleading_bands() {
     let source = "---\nname: Example\n---";
     let decoded = Encoding::Utf8.decode(source.as_bytes()).unwrap();
     let normalized = normalize(&decoded, FileFormat::Unix);
-    let projected = project_band(&normalized, Format::Markdown, Revision(1), 0, source.len(), false);
-    assert!(projected.blocks().iter().all(|block| !block.is_front_matter()));
+    let projected = project_band(
+        &normalized,
+        Format::Markdown,
+        Revision(1),
+        0,
+        source.len(),
+        false,
+    );
+    assert!(projected
+        .blocks()
+        .iter()
+        .all(|block| !block.is_front_matter()));
     assert!(projected.blocks().iter().any(|block| block.thematic_break));
-    assert!(projected.blocks().iter().any(|block| block.kind == BlockKind::Heading(2)));
+    assert!(projected
+        .blocks()
+        .iter()
+        .any(|block| block.kind == BlockKind::Heading(2)));
 }
 
 #[test]
 fn markdown_front_matter_preserves_normalized_encoded_body_provenance() {
     for file_format in [FileFormat::Unix, FileFormat::Dos, FileFormat::Mac] {
-        let ending = match file_format { FileFormat::Unix => "\n", FileFormat::Dos => "\r\n", FileFormat::Mac => "\r" };
+        let ending = match file_format {
+            FileFormat::Unix => "\n",
+            FileFormat::Dos => "\r\n",
+            FileFormat::Mac => "\r",
+        };
         let source = ["---", "name: café", "second: true", "---"].join(ending);
         let decoded = Encoding::Utf8.decode(source.as_bytes()).unwrap();
         let normalized = normalize(&decoded, file_format);
         let projected = project(&normalized, Format::Markdown, Revision(1), 0, source.len());
         assert_eq!(projected.text(), "name: café\nsecond: true");
         assert!(projected.blocks()[0].is_front_matter());
-        assert_eq!(projected.map_source_boundary(Revision(1), 3 + ending.len(), BoundaryAffinity::Downstream)
-            .unwrap().formatted_offset, 0);
+        assert_eq!(
+            projected
+                .map_source_boundary(Revision(1), 3 + ending.len(), BoundaryAffinity::Downstream)
+                .unwrap()
+                .formatted_offset,
+            0
+        );
     }
 }
 
@@ -253,15 +422,33 @@ fn reordered_source_bounds_include_distant_runs_after_a_lazy_suffix_shift() {
     let n = 2 * crate::document::range_index::RANGE_INDEX_LEAF_ITEMS + 1;
     let mut positions = (0..n).collect::<Vec<_>>();
     positions.swap(1, n - 2);
-    let runs = IntervalRangeStore::new(positions.into_iter().enumerate().map(|(i, source)| {
-        ProvenanceRun::indivisible(ProvenanceSpan { formatted: i..i+1, source: source..source+1 })
-    }).collect());
-    let shifted = runs.splice_transformed(1..1, vec![], 1, 1, Some((1, 4)), None,
-        &mut RangeSpliceStats::default()).unwrap();
+    let runs = IntervalRangeStore::new(
+        positions
+            .into_iter()
+            .enumerate()
+            .map(|(i, source)| {
+                ProvenanceRun::indivisible(ProvenanceSpan {
+                    formatted: i..i + 1,
+                    source: source..source + 1,
+                })
+            })
+            .collect(),
+    );
+    let shifted = runs
+        .splice_transformed(
+            1..1,
+            vec![],
+            1,
+            1,
+            Some((1, 4)),
+            None,
+            &mut RangeSpliceStats::default(),
+        )
+        .unwrap();
     assert_eq!(shifted.auxiliary_bounds(0..0), None);
-    assert_eq!(shifted.auxiliary_bounds(0..n/2), Some(0..n+2));
-    assert_eq!(shifted.auxiliary_bounds(n/2..n), Some(4..n+3));
-    assert_eq!(shifted.auxiliary_bounds(2..n-2), Some(5..n+1));
+    assert_eq!(shifted.auxiliary_bounds(0..n / 2), Some(0..n + 2));
+    assert_eq!(shifted.auxiliary_bounds(n / 2..n), Some(4..n + 3));
+    assert_eq!(shifted.auxiliary_bounds(2..n - 2), Some(5..n + 1));
 }
 
 #[test]
@@ -270,18 +457,40 @@ fn empty_caret_seeds_do_not_reorder_real_source_contributors() {
     assert!(projected.source_ordered);
     for provenance in [
         vec![
-            ProvenanceSpan { formatted: 0..1, source: 2..3 },
-            ProvenanceSpan { formatted: 1..2, source: 0..1 },
+            ProvenanceSpan {
+                formatted: 0..1,
+                source: 2..3,
+            },
+            ProvenanceSpan {
+                formatted: 1..2,
+                source: 0..1,
+            },
         ],
         vec![
-            ProvenanceSpan { formatted: 0..1, source: 2..3 },
-            ProvenanceSpan { formatted: 1..1, source: 0..1 },
-            ProvenanceSpan { formatted: 1..2, source: 3..4 },
+            ProvenanceSpan {
+                formatted: 0..1,
+                source: 2..3,
+            },
+            ProvenanceSpan {
+                formatted: 1..1,
+                source: 0..1,
+            },
+            ProvenanceSpan {
+                formatted: 1..2,
+                source: 3..4,
+            },
         ],
     ] {
         let projected = FormattedDocument::from_parts(
-            Revision(1), "ab".to_owned(), blocks_for_plain_text("ab"), Vec::new(),
-            provenance, Vec::new(), StyleSheet::default(), 0, 4,
+            Revision(1),
+            "ab".to_owned(),
+            blocks_for_plain_text("ab"),
+            Vec::new(),
+            provenance,
+            Vec::new(),
+            StyleSheet::default(),
+            0,
+            4,
         );
         assert!(!projected.source_ordered);
     }
@@ -354,15 +563,11 @@ fn many_separate_paragraph_splits_inherit_direct_properties_locally() {
 #[test]
 fn batched_grapheme_provenance_matches_checked_point_queries() {
     for (format, source) in [
-        (
-            Format::PlainText,
-            "A\r\nB e\u{301} क्‍ष 👩🏽‍💻 🇺🇸🇨🇦\n\u{301}end",
-        ),
+        (Format::PlainText, "A\r\nB e\u{301} क्‍ष 👩🏽‍💻 🇺🇸🇨🇦\n\u{301}end"),
         (
             Format::Markdown,
             "# e\u{301} **bold**\n\n- item\n  continuation\n\n```\ncode\n\n```",
         ),
-
     ] {
         let document = super::super::Document::from_bytes(
             source.as_bytes().to_vec(),
@@ -421,8 +626,12 @@ fn batched_grapheme_provenance_matches_checked_point_queries() {
 
 #[test]
 fn local_contributor_lookup_includes_whole_graphemes_and_reordered_children() {
-    let document = super::super::Document::from_bytes("before\n\ne\u{301} after".as_bytes().to_vec(),
-        super::super::Encoding::Utf8, Format::Markdown).unwrap();
+    let document = super::super::Document::from_bytes(
+        "before\n\ne\u{301} after".as_bytes().to_vec(),
+        super::super::Encoding::Utf8,
+        Format::Markdown,
+    )
+    .unwrap();
     let projection = document.projection();
     let ranges = projection.source_grapheme_lookup_ranges([9..11]).unwrap();
     assert_eq!(ranges.len(), 1);
@@ -430,14 +639,38 @@ fn local_contributor_lookup_includes_whole_graphemes_and_reordered_children() {
     assert_eq!(items, vec![(7, "e\u{301}".into(), Some(8..11))]);
 
     let base = plain("ABC".into(), Revision(0));
-    let projection = FormattedDocument::from_parts(Revision(0), "ABC".into(), base.blocks().to_vec(),
-        vec![], vec![ProvenanceSpan { formatted: 0..1, source: 2..3 },
-            ProvenanceSpan { formatted: 1..2, source: 0..1 },
-            ProvenanceSpan { formatted: 2..3, source: 1..2 }],
-        vec![], StyleSheet::default(), 0, 3);
-    assert_eq!(projection.source_grapheme_lookup_ranges([0..2]).unwrap(), vec![1..3]);
-    assert_eq!(projection.source_grapheme_ranges_in(&(1..3)).unwrap(),
-        vec![(1, "B".into(), Some(0..1)), (2, "C".into(), Some(1..2))]);
+    let projection = FormattedDocument::from_parts(
+        Revision(0),
+        "ABC".into(),
+        base.blocks().to_vec(),
+        vec![],
+        vec![
+            ProvenanceSpan {
+                formatted: 0..1,
+                source: 2..3,
+            },
+            ProvenanceSpan {
+                formatted: 1..2,
+                source: 0..1,
+            },
+            ProvenanceSpan {
+                formatted: 2..3,
+                source: 1..2,
+            },
+        ],
+        vec![],
+        StyleSheet::default(),
+        0,
+        3,
+    );
+    assert_eq!(
+        projection.source_grapheme_lookup_ranges([0..2]).unwrap(),
+        vec![1..3]
+    );
+    assert_eq!(
+        projection.source_grapheme_ranges_in(&(1..3)).unwrap(),
+        vec![(1, "B".into(), Some(0..1)), (2, "C".into(), Some(1..2))]
+    );
 }
 
 #[test]
@@ -672,8 +905,10 @@ fn markdown_plain_paragraphs_keep_encoded_ranges_across_inline_markup() {
         for word in ["café 中文", "α", "β", "尾😀"] {
             let at = projected.text().find(word).unwrap();
             let start = encoding.encoded_text_len(&source[..source.find(word).unwrap()]);
-            assert_eq!(projected.source_range(at..at + word.len()),
-                Some(start..start + encoding.encoded_text_len(word)));
+            assert_eq!(
+                projected.source_range(at..at + word.len()),
+                Some(start..start + encoding.encoded_text_len(word))
+            );
         }
     }
 }
@@ -681,17 +916,28 @@ fn markdown_plain_paragraphs_keep_encoded_ranges_across_inline_markup() {
 #[test]
 fn markdown_recognizes_each_inline_construct_in_otherwise_plain_prose() {
     for (body, visible) in [
-        ("*one*", "one"), ("_two_", "two"), ("~~three~~", "three"),
-        ("`four`", "four"), ("\\!", "!"), ("&amp;", "&"), ("<br>", "\n"),
+        ("*one*", "one"),
+        ("_two_", "two"),
+        ("~~three~~", "three"),
+        ("`four`", "four"),
+        ("\\!", "!"),
+        ("&amp;", "&"),
+        ("<br>", "\n"),
         ("[label](dest)", "label"),
     ] {
-        assert_eq!(markdown(&format!("before {body} after")).text(), format!("before {visible} after"));
+        assert_eq!(
+            markdown(&format!("before {body} after")).text(),
+            format!("before {visible} after")
+        );
     }
     for url in ["http://a.b", "https://a.b", "www.a.b", "a@b.c"] {
         let projected = markdown(&format!("before {url} after"));
-        assert!(projected.style_spans().iter().any(|span|
-            span.application == StyleApplication::Automatic("Link".into())
-                && &projected.text()[span.range.clone()] == url), "{url}");
+        assert!(
+            projected.style_spans().iter().any(|span| span.application
+                == StyleApplication::Automatic("Link".into())
+                && &projected.text()[span.range.clone()] == url),
+            "{url}"
+        );
     }
 }
 
@@ -826,24 +1072,57 @@ fn source_boundary_affinity_selects_distinct_projection_sides() {
 #[test]
 fn source_boundary_unique_preferred_side_ignores_ambiguous_opposite_side() {
     for (source_ranges, source_offset, affinity, expected, ambiguous) in [
-        ([0..1, 1..2, 1..3], 1, BoundaryAffinity::Upstream, 1, vec![1, 2]),
-        ([0..2, 1..2, 2..3], 2, BoundaryAffinity::Downstream, 2, vec![1, 2]),
+        (
+            [0..1, 1..2, 1..3],
+            1,
+            BoundaryAffinity::Upstream,
+            1,
+            vec![1, 2],
+        ),
+        (
+            [0..2, 1..2, 2..3],
+            2,
+            BoundaryAffinity::Downstream,
+            2,
+            vec![1, 2],
+        ),
     ] {
         let projected = FormattedDocument::from_parts(
-            Revision(7), "abc".to_owned(), blocks_for_plain_text("abc"), Vec::new(),
-            source_ranges.into_iter().enumerate().map(|(at, source)| ProvenanceSpan {
-                formatted: at..at + 1, source,
-            }).collect(),
-            Vec::new(), StyleSheet::default(), 0, 3,
+            Revision(7),
+            "abc".to_owned(),
+            blocks_for_plain_text("abc"),
+            Vec::new(),
+            source_ranges
+                .into_iter()
+                .enumerate()
+                .map(|(at, source)| ProvenanceSpan {
+                    formatted: at..at + 1,
+                    source,
+                })
+                .collect(),
+            Vec::new(),
+            StyleSheet::default(),
+            0,
+            3,
         );
-        assert_eq!(projected.map_source_boundary(Revision(7), source_offset, affinity)
-            .unwrap().formatted_offset, expected);
+        assert_eq!(
+            projected
+                .map_source_boundary(Revision(7), source_offset, affinity)
+                .unwrap()
+                .formatted_offset,
+            expected
+        );
         let opposite = match affinity {
             BoundaryAffinity::Upstream => BoundaryAffinity::Downstream,
             BoundaryAffinity::Downstream => BoundaryAffinity::Upstream,
         };
-        assert_eq!(projected.map_source_boundary(Revision(7), source_offset, opposite),
-            Err(SourceToTextError::AmbiguousBoundary { source_offset, candidates: ambiguous }));
+        assert_eq!(
+            projected.map_source_boundary(Revision(7), source_offset, opposite),
+            Err(SourceToTextError::AmbiguousBoundary {
+                source_offset,
+                candidates: ambiguous
+            })
+        );
     }
 }
 
@@ -851,8 +1130,14 @@ fn source_boundary_unique_preferred_side_ignores_ambiguous_opposite_side() {
 fn implicit_html_paragraph_close_keeps_its_downstream_source_boundary() {
     for (source, boundary, expected) in [("<p>a<p>b", 4, 1), ("<p><p>b", 3, 0)] {
         let projected = markdown(source);
-        assert_eq!(projected.map_source_boundary(projected.revision(), boundary,
-            BoundaryAffinity::Downstream).unwrap().formatted_offset, expected, "{source}");
+        assert_eq!(
+            projected
+                .map_source_boundary(projected.revision(), boundary, BoundaryAffinity::Downstream)
+                .unwrap()
+                .formatted_offset,
+            expected,
+            "{source}"
+        );
     }
 }
 
@@ -1076,12 +1361,17 @@ fn format_predicates_have_exact_membership() {
     const ALL: [Format; 3] = [Format::PlainText, Format::Markdown, Format::Code];
 
     fn members(predicate: fn(Format) -> bool) -> Vec<Format> {
-        ALL.into_iter().filter(|format| predicate(*format)).collect()
+        ALL.into_iter()
+            .filter(|format| predicate(*format))
+            .collect()
     }
 
     assert_eq!(members(Format::is_markdown), [Format::Markdown]);
     assert_eq!(members(Format::is_code), [Format::Code]);
-    assert_eq!(members(Format::is_literal), [Format::PlainText, Format::Code]);
+    assert_eq!(
+        members(Format::is_literal),
+        [Format::PlainText, Format::Code]
+    );
     // Every format is exactly one of literal or Markdown.
     for format in ALL {
         assert_ne!(format.is_markdown(), format.is_literal(), "{format:?}");

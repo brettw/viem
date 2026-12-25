@@ -16,7 +16,13 @@ impl FormattedDocument {
         // Anchors then recover through block identity and source provenance.
         const EDITS_PER_LEAF: usize = 4;
         const EDIT_ALLOWANCE: usize = 32;
-        if edits.len() > self.text.leaf_count().saturating_mul(EDITS_PER_LEAF).saturating_add(EDIT_ALLOWANCE) {
+        if edits.len()
+            > self
+                .text
+                .leaf_count()
+                .saturating_mul(EDITS_PER_LEAF)
+                .saturating_add(EDIT_ALLOWANCE)
+        {
             return Ok(());
         }
         let edits: Vec<_> = edits
@@ -28,8 +34,11 @@ impl FormattedDocument {
             return Err(FormattedTextError::ResultTextMismatch);
         }
         let first_change = edits.iter().map(|(range, _)| range.start).min();
-        let before = first_change.and_then(|at| previous.hard_lines.index_touching_point(at)).unwrap_or(0);
-        self.comment_context_cache = super::super::comment_context::prefix_cache(&previous.comment_context_cache, before);
+        let before = first_change
+            .and_then(|at| previous.hard_lines.index_touching_point(at))
+            .unwrap_or(0);
+        self.comment_context_cache =
+            super::super::comment_context::prefix_cache(&previous.comment_context_cache, before);
         self.text = persistent;
         Ok(())
     }
@@ -44,8 +53,12 @@ impl FormattedDocument {
     ) -> Result<(), FormattedTextError> {
         let mut text = self.text.clone();
         for (source, target) in relocations {
-            if source.is_empty() { continue; }
-            let end = target.checked_add(source.len()).ok_or(FormattedTextError::ArithmeticOverflow)?;
+            if source.is_empty() {
+                continue;
+            }
+            let end = target
+                .checked_add(source.len())
+                .ok_or(FormattedTextError::ArithmeticOverflow)?;
             if previous.text.slice(source.clone())? != text.slice(*target..end)? {
                 return Err(FormattedTextError::ResultTextMismatch);
             }
@@ -67,40 +80,65 @@ impl FormattedDocument {
         changed: &[Range<usize>],
         mut next_id: u64,
     ) -> Result<u64, BlockIdentityError> {
-        if self.literal_encoding.is_none() || previous.literal_encoding.is_none()
-            || self.blocks.len() != self.hard_lines.len() {
+        if self.literal_encoding.is_none()
+            || previous.literal_encoding.is_none()
+            || self.blocks.len() != self.hard_lines.len()
+        {
             return Err(BlockIdentityError::InvalidProjection);
         }
         let mut assignments = std::collections::BTreeMap::new();
         let mut transferred = std::collections::HashSet::new();
         for (source, destination) in relocations {
             for old in previous.blocks.query_touching(source) {
-                if old.range.start < source.start || old.range.end > source.end
-                    || (!source.is_empty() && old.range.start == source.end) {
+                if old.range.start < source.start
+                    || old.range.end > source.end
+                    || (!source.is_empty() && old.range.start == source.end)
+                {
                     continue;
                 }
-                let start = destination.checked_add(old.range.start - source.start)
+                let start = destination
+                    .checked_add(old.range.start - source.start)
                     .ok_or(BlockIdentityError::Exhausted)?;
-                let end = start.checked_add(old.range.len()).ok_or(BlockIdentityError::Exhausted)?;
-                let Some(index) = self.blocks.index_touching_point(start) else { continue; };
-                let Some(target) = self.blocks.get(index).filter(|block| block.range == (start..end)) else { continue; };
-                if target.kind != old.kind { continue; }
+                let end = start
+                    .checked_add(old.range.len())
+                    .ok_or(BlockIdentityError::Exhausted)?;
+                let Some(index) = self.blocks.index_touching_point(start) else {
+                    continue;
+                };
+                let Some(target) = self
+                    .blocks
+                    .get(index)
+                    .filter(|block| block.range == (start..end))
+                else {
+                    continue;
+                };
+                if target.kind != old.kind {
+                    continue;
+                }
                 if !transferred.insert(old.id) || assignments.insert(index, old.id).is_some() {
                     return Err(BlockIdentityError::InvalidProjection);
                 }
             }
         }
-        if assignments.is_empty() { return Ok(next_id); }
+        if assignments.is_empty() {
+            return Ok(next_id);
+        }
         let mut affected = std::collections::BTreeMap::new();
         for range in changed {
             for block in self.blocks.query_touching(range) {
-                let index = self.blocks.index_touching_point(block.range.start)
+                let index = self
+                    .blocks
+                    .index_touching_point(block.range.start)
                     .ok_or(BlockIdentityError::InvalidProjection)?;
                 affected.insert(index, block);
             }
         }
         for index in assignments.keys() {
-            affected.entry(*index).or_insert(self.blocks.get(*index).ok_or(BlockIdentityError::InvalidProjection)?);
+            affected.entry(*index).or_insert(
+                self.blocks
+                    .get(*index)
+                    .ok_or(BlockIdentityError::InvalidProjection)?,
+            );
         }
         let mut stats = RangeSpliceStats::default();
         for (index, mut block) in affected {
@@ -109,15 +147,28 @@ impl FormattedDocument {
                 block.id = *id;
             } else if transferred.contains(&block.id) {
                 block.id = next_id;
-                next_id = next_id.checked_add(1).ok_or(BlockIdentityError::Exhausted)?;
+                next_id = next_id
+                    .checked_add(1)
+                    .ok_or(BlockIdentityError::Exhausted)?;
             }
-            if block.id == old_id { continue; }
-            let mut line = self.hard_lines.get(index).ok_or(BlockIdentityError::InvalidProjection)?;
-            if line.range != block.range { return Err(BlockIdentityError::InvalidProjection); }
-            line.id = block.id;
-            self.blocks = self.blocks.splice(index..index + 1, vec![block], 0, 0, &mut stats)
+            if block.id == old_id {
+                continue;
+            }
+            let mut line = self
+                .hard_lines
+                .get(index)
                 .ok_or(BlockIdentityError::InvalidProjection)?;
-            self.hard_lines = self.hard_lines.splice(index..index + 1, vec![line], 0, 0, &mut stats)
+            if line.range != block.range {
+                return Err(BlockIdentityError::InvalidProjection);
+            }
+            line.id = block.id;
+            self.blocks = self
+                .blocks
+                .splice(index..index + 1, vec![block], 0, 0, &mut stats)
+                .ok_or(BlockIdentityError::InvalidProjection)?;
+            self.hard_lines = self
+                .hard_lines
+                .splice(index..index + 1, vec![line], 0, 0, &mut stats)
                 .ok_or(BlockIdentityError::InvalidProjection)?;
         }
         super::super::work_statistics::record(|work| {
@@ -139,7 +190,10 @@ impl FormattedDocument {
         self.text = previous.text.clone();
         self.flat_text = previous.flat_text.clone();
         if self.hard_lines == previous.hard_lines {
-            self.comment_context_cache = super::super::comment_context::prefix_cache(&previous.comment_context_cache, usize::MAX);
+            self.comment_context_cache = super::super::comment_context::prefix_cache(
+                &previous.comment_context_cache,
+                usize::MAX,
+            );
         }
         Ok(())
     }
@@ -255,7 +309,13 @@ impl FormattedDocument {
         );
         let mappings = build_edit_mappings(previous.text().len(), self.text().len(), edits)?;
         for old in &old_lines {
-            let block = Block::new(old.id, old.range.clone(), BlockKind::Paragraph, "Paragraph".into(), None);
+            let block = Block::new(
+                old.id,
+                old.range.clone(),
+                BlockKind::Paragraph,
+                "Paragraph".into(),
+                None,
+            );
             let target = if let Some(witness) =
                 block_identity_witness(previous.text(), &block, &mappings)?
             {
@@ -304,11 +364,13 @@ impl FormattedDocument {
         let next_id = allocate_unassigned_block_ids(&mut blocks, next_id)?;
         super::super::containers::reconcile(&mut blocks, &[], false);
         self.blocks = OrderedRangeStore::new(blocks);
-        let next_id=self.install_table_ids(next_id,None,&[])?;
+        let next_id = self.install_table_ids(next_id, None, &[])?;
         let next_id = self.assign_initial_hard_line_ids(next_id)?;
         // Initial validation used the construction string. Literal snapshots
         // publish only bounded text buffers; a legacy flat read remains lazy.
-        if self.literal_encoding.is_some() { self.flat_text = Arc::new(OnceLock::new()); }
+        if self.literal_encoding.is_some() {
+            self.flat_text = Arc::new(OnceLock::new());
+        }
         Ok(next_id)
     }
 
@@ -348,10 +410,12 @@ impl FormattedDocument {
         super::super::containers::reconcile(&mut blocks, &previous_blocks, false);
         self.blocks = OrderedRangeStore::new(blocks);
         self.blocks.reuse_equal_chunks(&previous.blocks);
-        self.install_table_ids(u64::MAX,Some(previous),&[])?;
+        self.install_table_ids(u64::MAX, Some(previous), &[])?;
         self.install_unchanged_hard_line_ids(previous)?;
-        self.inline_images.reuse_equal_chunks(&previous.inline_images);
-        self.inline_references.reuse_equal_chunks(&previous.inline_references);
+        self.inline_images
+            .reuse_equal_chunks(&previous.inline_images);
+        self.inline_references
+            .reuse_equal_chunks(&previous.inline_references);
         self.styles.reuse_equal_chunks(&previous.styles);
         Ok(())
     }
@@ -451,10 +515,12 @@ impl FormattedDocument {
         super::super::containers::reconcile(&mut blocks, &previous_blocks, false);
         self.blocks = OrderedRangeStore::new(blocks);
         self.blocks.reuse_equal_chunks(&previous.blocks);
-        let next_id=self.install_table_ids(next_id,Some(previous),source_patches)?;
+        let next_id = self.install_table_ids(next_id, Some(previous), source_patches)?;
         let next_id = self.reconcile_hard_line_ids(previous, edits, next_id)?;
-        self.inline_images.reuse_equal_chunks(&previous.inline_images);
-        self.inline_references.reuse_equal_chunks(&previous.inline_references);
+        self.inline_images
+            .reuse_equal_chunks(&previous.inline_images);
+        self.inline_references
+            .reuse_equal_chunks(&previous.inline_references);
         self.styles.reuse_equal_chunks(&previous.styles);
         Ok(next_id)
     }
@@ -464,8 +530,13 @@ impl FormattedDocument {
     /// hard line; refusing any other shape keeps this temporary contract
     /// explicit until nested/multi-line block transfer is modeled directly.
     pub(crate) fn install_reconciled_format_block_ids(
-        &mut self, _format: Format, previous: &Self, edits: &[TextEdit],
-        position_map: &PositionMap, next_id: u64, source_patches: &[super::super::SourcePatch],
+        &mut self,
+        _format: Format,
+        previous: &Self,
+        edits: &[TextEdit],
+        position_map: &PositionMap,
+        next_id: u64,
+        source_patches: &[super::super::SourcePatch],
     ) -> Result<u64, BlockIdentityError> {
         self.install_reconciled_block_ids(previous, edits, position_map, next_id, source_patches)
     }
@@ -483,7 +554,13 @@ impl FormattedDocument {
         let parsed_blocks = self.blocks.to_vec();
         let parsed_sheet = self.style_sheet.clone();
         let parsed_document = self.document_style.clone();
-        let next_id = self.install_reconciled_block_ids(previous, edits, position_map, next_id, source_patches)?;
+        let next_id = self.install_reconciled_block_ids(
+            previous,
+            edits,
+            position_map,
+            next_id,
+            source_patches,
+        )?;
         let mut blocks = self.blocks.to_vec();
         for (block, parsed) in blocks.iter_mut().zip(parsed_blocks) {
             if block.direct_formatting != parsed.direct_formatting {
@@ -498,8 +575,7 @@ impl FormattedDocument {
         }
         self.blocks = OrderedRangeStore::new(blocks);
         self.style_sheet = parsed_sheet;
-        Arc::make_mut(&mut self.style_sheet)
-            .retain_configuration_deletions(&previous.style_sheet);
+        Arc::make_mut(&mut self.style_sheet).retain_configuration_deletions(&previous.style_sheet);
         self.document_style = parsed_document;
         self.document_style.direct_canvas = previous.document_style.direct_canvas.clone();
         self.document_style.direct_default_character =
@@ -583,9 +659,11 @@ impl FormattedDocument {
             self.hard_lines.reuse_equal_chunks(&previous.hard_lines);
             let next_id = self.install_table_ids(next_id, Some(previous), &[])?;
             self.rebuild_table_presentation_lines();
-            self.inline_images.reuse_equal_chunks(&previous.inline_images);
-        self.inline_references.reuse_equal_chunks(&previous.inline_references);
-        self.styles.reuse_equal_chunks(&previous.styles);
+            self.inline_images
+                .reuse_equal_chunks(&previous.inline_images);
+            self.inline_references
+                .reuse_equal_chunks(&previous.inline_references);
+            self.styles.reuse_equal_chunks(&previous.styles);
             return Ok(next_id);
         }
         if previous_blocks.len() != previous.hard_lines.len()
@@ -628,12 +706,13 @@ impl FormattedDocument {
         self.rebuild_hard_lines_from_blocks(Some(previous))?;
         let next_id = self.install_table_ids(next_id, Some(previous), &[])?;
         self.rebuild_table_presentation_lines();
-        self.inline_images.reuse_equal_chunks(&previous.inline_images);
-        self.inline_references.reuse_equal_chunks(&previous.inline_references);
+        self.inline_images
+            .reuse_equal_chunks(&previous.inline_images);
+        self.inline_references
+            .reuse_equal_chunks(&previous.inline_references);
         self.styles.reuse_equal_chunks(&previous.styles);
         Ok(next_id)
     }
-
 }
 const FINGERPRINT_SEED: u64 = 0xcbf2_9ce4_8422_2325;
 
@@ -670,21 +749,38 @@ pub(super) fn stable_tree_fingerprint(tree: &FormattedTextTree, range: Range<usi
 /// computed from, so projections of any revision may share the cache.
 #[derive(Clone, Debug, Default)]
 pub(super) struct BlockFingerprintCache(
-    Arc<std::sync::Mutex<std::collections::VecDeque<(FormattedTextSnapshotIdentity, u64, Range<usize>, u64)>>>,
+    Arc<
+        std::sync::Mutex<
+            std::collections::VecDeque<(FormattedTextSnapshotIdentity, u64, Range<usize>, u64)>,
+        >,
+    >,
 );
 
 impl BlockFingerprintCache {
     const CAPACITY: usize = 8;
 
-    pub(super) fn get(&self, text: &FormattedTextSnapshotIdentity, id: u64, range: &Range<usize>) -> Option<u64> {
+    pub(super) fn get(
+        &self,
+        text: &FormattedTextSnapshotIdentity,
+        id: u64,
+        range: &Range<usize>,
+    ) -> Option<u64> {
         let entries = self.0.lock().ok()?;
         entries
             .iter()
-            .find(|(cached, cached_id, cached_range, _)| cached == text && *cached_id == id && cached_range == range)
+            .find(|(cached, cached_id, cached_range, _)| {
+                cached == text && *cached_id == id && cached_range == range
+            })
             .map(|entry| entry.3)
     }
 
-    pub(super) fn insert(&self, text: FormattedTextSnapshotIdentity, id: u64, range: Range<usize>, fingerprint: u64) {
+    pub(super) fn insert(
+        &self,
+        text: FormattedTextSnapshotIdentity,
+        id: u64,
+        range: Range<usize>,
+        fingerprint: u64,
+    ) {
         let Ok(mut entries) = self.0.lock() else {
             return;
         };
@@ -750,7 +846,10 @@ pub(super) fn seed_hard_lines_from_current_blocks(
         .collect())
 }
 
-pub(super) fn validate_block_partition(text: &str, blocks: &[Block]) -> Result<(), BlockIdentityError> {
+pub(super) fn validate_block_partition(
+    text: &str,
+    blocks: &[Block],
+) -> Result<(), BlockIdentityError> {
     if blocks.is_empty() {
         return Err(BlockIdentityError::InvalidProjection);
     }

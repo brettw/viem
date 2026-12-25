@@ -324,7 +324,8 @@ pub struct HardLineSnapshot {
     pub(super) text_tree: FormattedTextTree,
     pub(super) hard_lines: OrderedRangeStore<HardLine>,
     pub(super) inline_images: IntervalRangeStore<InlineImage>,
-    pub(in crate::document) comment_context_cache: super::super::comment_context::SharedCommentContextCache,
+    pub(in crate::document) comment_context_cache:
+        super::super::comment_context::SharedCommentContextCache,
 }
 
 impl fmt::Debug for HardLineSnapshot {
@@ -427,21 +428,37 @@ impl HardLineSnapshot {
     /// grapheme followed by a distinct hard-break item. An unmarked literal
     /// CRLF inside line content retains normal UAX #29 behavior.
     pub fn is_grapheme_boundary(&self, offset: usize) -> bool {
-        logical_is_grapheme_boundary(&self.text_tree, &self.hard_lines, &self.inline_images, offset).unwrap_or(false)
+        logical_is_grapheme_boundary(
+            &self.text_tree,
+            &self.hard_lines,
+            &self.inline_images,
+            offset,
+        )
+        .unwrap_or(false)
     }
 
     /// Return the next logical grapheme/item boundary after `offset`.
     pub fn next_grapheme_boundary(&self, offset: usize) -> Option<usize> {
-        logical_next_grapheme_boundary(&self.text_tree, &self.hard_lines, &self.inline_images, offset)
-            .ok()
-            .flatten()
+        logical_next_grapheme_boundary(
+            &self.text_tree,
+            &self.hard_lines,
+            &self.inline_images,
+            offset,
+        )
+        .ok()
+        .flatten()
     }
 
     /// Return the preceding logical grapheme/item boundary before `offset`.
     pub fn previous_grapheme_boundary(&self, offset: usize) -> Option<usize> {
-        logical_previous_grapheme_boundary(&self.text_tree, &self.hard_lines, &self.inline_images, offset)
-            .ok()
-            .flatten()
+        logical_previous_grapheme_boundary(
+            &self.text_tree,
+            &self.hard_lines,
+            &self.inline_images,
+            offset,
+        )
+        .ok()
+        .flatten()
     }
 
     /// Return the logical item beginning at a legal non-EOF boundary.
@@ -511,7 +528,9 @@ impl HardLineSnapshot {
         let line = self.line(line.min(self.line_count().checked_sub(1)?))?;
         let mut offset = line.content_range.start;
         for _ in 0..column {
-            if offset == line.content_range.end { break; }
+            if offset == line.content_range.end {
+                break;
+            }
             offset = self.next_grapheme_boundary(offset)?;
         }
         Some(offset)
@@ -671,7 +690,8 @@ impl HardLineSnapshot {
     pub(super) fn lines_with_stats(
         &self,
         indices: Range<usize>,
-    ) -> Result<(Vec<HardLineInfo>, super::super::range_index::QueryStats), HardLineQueryError> {
+    ) -> Result<(Vec<HardLineInfo>, super::super::range_index::QueryStats), HardLineQueryError>
+    {
         let (lines, stats) = self.hard_lines.get_range_with_stats(&indices).ok_or(
             HardLineQueryError::InvalidLineRange {
                 start: indices.start,
@@ -704,21 +724,36 @@ impl LogicalGraphemeSnapshot for HardLineSnapshot {
     }
 
     fn is_logical_grapheme_boundary(&self, offset: usize) -> Result<bool, FormattedTextError> {
-        logical_is_grapheme_boundary(&self.text_tree, &self.hard_lines, &self.inline_images, offset)
+        logical_is_grapheme_boundary(
+            &self.text_tree,
+            &self.hard_lines,
+            &self.inline_images,
+            offset,
+        )
     }
 
     fn next_logical_grapheme_boundary(
         &self,
         offset: usize,
     ) -> Result<Option<usize>, FormattedTextError> {
-        logical_next_grapheme_boundary(&self.text_tree, &self.hard_lines, &self.inline_images, offset)
+        logical_next_grapheme_boundary(
+            &self.text_tree,
+            &self.hard_lines,
+            &self.inline_images,
+            offset,
+        )
     }
 
     fn previous_logical_grapheme_boundary(
         &self,
         offset: usize,
     ) -> Result<Option<usize>, FormattedTextError> {
-        logical_previous_grapheme_boundary(&self.text_tree, &self.hard_lines, &self.inline_images, offset)
+        logical_previous_grapheme_boundary(
+            &self.text_tree,
+            &self.hard_lines,
+            &self.inline_images,
+            offset,
+        )
     }
 }
 
@@ -781,8 +816,13 @@ pub(super) fn logical_is_grapheme_boundary(
     }
     // Only semantic image objects split adjacent combining/prepend text;
     // an authored U+FFFC in a literal document retains Unicode segmentation.
-    if inline_images.query_touching(&(offset..offset)).iter().any(|image|
-        image.range.start==offset || image.range.end==offset) { return Ok(true); }
+    if inline_images
+        .query_touching(&(offset..offset))
+        .iter()
+        .any(|image| image.range.start == offset || image.range.end == offset)
+    {
+        return Ok(true);
+    }
     if is_semantic_item_boundary(hard_lines, offset) {
         return Ok(true);
     }
@@ -799,9 +839,13 @@ pub(super) fn logical_next_grapheme_boundary(
         return Err(FormattedTextError::NotCharBoundary(offset));
     }
     let mut unicode = text.next_grapheme_boundary(offset)?;
-    if let Some(end)=unicode {
+    if let Some(end) = unicode {
         for image in inline_images.query_touching(&(offset..end)).iter() {
-            for boundary in [image.range.start,image.range.end] { if offset<boundary && boundary<=end {unicode=Some(unicode.unwrap().min(boundary));} }
+            for boundary in [image.range.start, image.range.end] {
+                if offset < boundary && boundary <= end {
+                    unicode = Some(unicode.unwrap().min(boundary));
+                }
+            }
         }
     }
     let semantic = next_semantic_item_boundary(hard_lines, offset);
@@ -823,9 +867,13 @@ pub(super) fn logical_previous_grapheme_boundary(
         return Err(FormattedTextError::NotCharBoundary(offset));
     }
     let mut unicode = text.previous_grapheme_boundary(offset)?;
-    if let Some(start)=unicode {
+    if let Some(start) = unicode {
         for image in inline_images.query_touching(&(start..offset)).iter() {
-            for boundary in [image.range.start,image.range.end] { if start<=boundary && boundary<offset {unicode=Some(unicode.unwrap().max(boundary));} }
+            for boundary in [image.range.start, image.range.end] {
+                if start <= boundary && boundary < offset {
+                    unicode = Some(unicode.unwrap().max(boundary));
+                }
+            }
         }
     }
     let semantic = previous_semantic_item_boundary(hard_lines, offset);

@@ -11,7 +11,9 @@ pub enum Format {
 }
 
 impl Format {
-    pub const fn is_code(self) -> bool { matches!(self, Self::Code) }
+    pub const fn is_code(self) -> bool {
+        matches!(self, Self::Code)
+    }
 
     /// The projection this format is shown through. Text and Code share the
     /// Literal projection and differ only in their style layer.
@@ -23,7 +25,9 @@ impl Format {
     }
 
     /// Formats with identity semantics after decoding and physical line endings.
-    pub const fn is_literal(self) -> bool { matches!(self, Self::PlainText | Self::Code) }
+    pub const fn is_literal(self) -> bool {
+        matches!(self, Self::PlainText | Self::Code)
+    }
 
     /// Markdown presented as formatted text.
     pub const fn is_markdown(self) -> bool {
@@ -70,13 +74,32 @@ pub struct ViewPresentation {
 }
 
 impl ViewPresentation {
-    pub const fn diff() -> Self { Self { diff: true, preview: false } }
-    pub const fn preview() -> Self { Self { diff: false, preview: true } }
-    pub const fn literal() -> Self { Self { diff: false, preview: false } }
+    pub const fn diff() -> Self {
+        Self {
+            diff: true,
+            preview: false,
+        }
+    }
+    pub const fn preview() -> Self {
+        Self {
+            diff: false,
+            preview: true,
+        }
+    }
+    pub const fn literal() -> Self {
+        Self {
+            diff: false,
+            preview: false,
+        }
+    }
 
     /// The projection a Markdown or other buffer shows to this view.
     pub const fn wanted_kind(self, markdown: bool) -> ProjectionKind {
-        if markdown && self.preview && !self.diff { ProjectionKind::Preview } else { ProjectionKind::Literal }
+        if markdown && self.preview && !self.diff {
+            ProjectionKind::Preview
+        } else {
+            ProjectionKind::Literal
+        }
     }
 }
 
@@ -125,22 +148,39 @@ pub enum CodeBlockKind {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum CodeClipboardRepresentation { Source, FencedYaml }
+pub enum CodeClipboardRepresentation {
+    Source,
+    FencedYaml,
+}
 
 impl CodeBlockKind {
-    pub fn language_editable(self) -> bool { self == Self::Ordinary }
-    pub fn treatment_removable(self, empty: bool) -> bool { self == Self::Ordinary || empty }
+    pub fn language_editable(self) -> bool {
+        self == Self::Ordinary
+    }
+    pub fn treatment_removable(self, empty: bool) -> bool {
+        self == Self::Ordinary || empty
+    }
     /// Number of final blank rows consumed when Enter leaves this owner.
     pub fn exit_blank_lines(self) -> usize {
-        match self { Self::Ordinary => 2, Self::FrontMatter => 1 }
+        match self {
+            Self::Ordinary => 2,
+            Self::FrontMatter => 1,
+        }
     }
-    pub fn supplies_language_default(self) -> bool { self == Self::Ordinary }
+    pub fn supplies_language_default(self) -> bool {
+        self == Self::Ordinary
+    }
     pub fn clipboard_representation(self) -> CodeClipboardRepresentation {
-        match self { Self::Ordinary => CodeClipboardRepresentation::Source,
-            Self::FrontMatter => CodeClipboardRepresentation::FencedYaml }
+        match self {
+            Self::Ordinary => CodeClipboardRepresentation::Source,
+            Self::FrontMatter => CodeClipboardRepresentation::FencedYaml,
+        }
     }
     pub fn fixed_label(self) -> Option<&'static str> {
-        match self { Self::Ordinary => None, Self::FrontMatter => Some("front matter") }
+        match self {
+            Self::Ordinary => None,
+            Self::FrontMatter => Some("front matter"),
+        }
     }
 }
 
@@ -200,8 +240,15 @@ pub(in crate::document) struct InlinePair {
 
 impl Block {
     pub(crate) fn heading_level(&self) -> Option<u8> {
-        if let BlockKind::Heading(level) = self.kind { return Some(level); }
-        self.style.0.strip_prefix("Heading")?.parse().ok().filter(|n| (1..=6).contains(n))
+        if let BlockKind::Heading(level) = self.kind {
+            return Some(level);
+        }
+        self.style
+            .0
+            .strip_prefix("Heading")?
+            .parse()
+            .ok()
+            .filter(|n| (1..=6).contains(n))
     }
 
     /// Enter splits a nonempty Markdown heading before its first character.
@@ -213,32 +260,90 @@ impl Block {
         self.heading_level()
     }
 
-    pub fn is_front_matter(&self) -> bool { self.code_kind == CodeBlockKind::FrontMatter }
-
-    pub(crate) fn language_label(&self) -> String {
-        self.code_kind.fixed_label().map(str::to_owned).unwrap_or_else(||
-            self.code_language.as_deref().map(super::super::syntax::languages::display_name)
-                .unwrap_or_else(|| "None".into()))
+    pub fn is_front_matter(&self) -> bool {
+        self.code_kind == CodeBlockKind::FrontMatter
     }
 
-    pub fn new(id: u64, range: Range<usize>, kind: BlockKind, style: StyleId,
-        direct_formatting: Option<Arc<BlockDirectFormatting>>) -> Self {
+    pub(crate) fn language_label(&self) -> String {
+        self.code_kind
+            .fixed_label()
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                self.code_language
+                    .as_deref()
+                    .map(super::super::syntax::languages::display_name)
+                    .unwrap_or_else(|| "None".into())
+            })
+    }
+
+    pub fn new(
+        id: u64,
+        range: Range<usize>,
+        kind: BlockKind,
+        style: StyleId,
+        direct_formatting: Option<Arc<BlockDirectFormatting>>,
+    ) -> Self {
         if kind == BlockKind::Paragraph && style.0 == "Paragraph" && direct_formatting.is_none() {
             return Self::paragraph(id, range);
         }
         let list_editing = match kind {
-            BlockKind::ListItem { item_start, .. } => ListEditing { item_start, indent: true, unindent: true },
+            BlockKind::ListItem { item_start, .. } => ListEditing {
+                item_start,
+                indent: true,
+                unindent: true,
+            },
             _ => ListEditing::default(),
         };
-        Self { id, range, attributes: Arc::new(BlockAttributes { syntax: None, task_checkbox: None, checkbox_insertable: false, kind, style, direct_formatting, list_editing, quote_depth: 0, containers: Arc::from([]), list_loose: false, thematic_break: false, markdown_html: false, code_kind: CodeBlockKind::Ordinary, code_language: None, code_language_label: false }) }
+        Self {
+            id,
+            range,
+            attributes: Arc::new(BlockAttributes {
+                syntax: None,
+                task_checkbox: None,
+                checkbox_insertable: false,
+                kind,
+                style,
+                direct_formatting,
+                list_editing,
+                quote_depth: 0,
+                containers: Arc::from([]),
+                list_loose: false,
+                thematic_break: false,
+                markdown_html: false,
+                code_kind: CodeBlockKind::Ordinary,
+                code_language: None,
+                code_language_label: false,
+            }),
+        }
     }
 
     pub fn paragraph(id: u64, range: Range<usize>) -> Self {
         static DEFAULT: OnceLock<Arc<BlockAttributes>> = OnceLock::new();
-        Self { id, range, attributes: DEFAULT.get_or_init(|| Arc::new(BlockAttributes {
-            syntax: None, task_checkbox: None, checkbox_insertable: false, kind: BlockKind::Paragraph, style: "Paragraph".into(), direct_formatting: None, quote_depth: 0, containers: Arc::from([]), list_loose: false, thematic_break: false, markdown_html: false, code_kind: CodeBlockKind::Ordinary, code_language: None, code_language_label: false,
-            list_editing: ListEditing::default(),
-        })).clone() }
+        Self {
+            id,
+            range,
+            attributes: DEFAULT
+                .get_or_init(|| {
+                    Arc::new(BlockAttributes {
+                        syntax: None,
+                        task_checkbox: None,
+                        checkbox_insertable: false,
+                        kind: BlockKind::Paragraph,
+                        style: "Paragraph".into(),
+                        direct_formatting: None,
+                        quote_depth: 0,
+                        containers: Arc::from([]),
+                        list_loose: false,
+                        thematic_break: false,
+                        markdown_html: false,
+                        code_kind: CodeBlockKind::Ordinary,
+                        code_language: None,
+                        code_language_label: false,
+                        list_editing: ListEditing::default(),
+                    })
+                })
+                .clone(),
+        }
     }
 }
 
@@ -258,7 +363,10 @@ impl BlockDirectFormatting {
         {
             None
         } else {
-            Some(Arc::new(Self { direct_paragraph, direct_default_character }))
+            Some(Arc::new(Self {
+                direct_paragraph,
+                direct_default_character,
+            }))
         }
     }
 }
@@ -266,11 +374,15 @@ impl BlockDirectFormatting {
 impl std::ops::Deref for Block {
     type Target = BlockAttributes;
 
-    fn deref(&self) -> &Self::Target { &self.attributes }
+    fn deref(&self) -> &Self::Target {
+        &self.attributes
+    }
 }
 
 impl std::ops::DerefMut for Block {
-    fn deref_mut(&mut self) -> &mut Self::Target { Arc::make_mut(&mut self.attributes) }
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        Arc::make_mut(&mut self.attributes)
+    }
 }
 
 impl std::ops::Deref for BlockAttributes {
@@ -278,13 +390,18 @@ impl std::ops::Deref for BlockAttributes {
 
     fn deref(&self) -> &Self::Target {
         static EMPTY: OnceLock<BlockDirectFormatting> = OnceLock::new();
-        self.direct_formatting.as_deref().unwrap_or_else(|| EMPTY.get_or_init(Default::default))
+        self.direct_formatting
+            .as_deref()
+            .unwrap_or_else(|| EMPTY.get_or_init(Default::default))
     }
 }
 
 impl std::ops::DerefMut for BlockAttributes {
     fn deref_mut(&mut self) -> &mut Self::Target {
-        Arc::make_mut(self.direct_formatting.get_or_insert_with(|| Arc::new(BlockDirectFormatting::default())))
+        Arc::make_mut(
+            self.direct_formatting
+                .get_or_insert_with(|| Arc::new(BlockDirectFormatting::default())),
+        )
     }
 }
 
@@ -304,24 +421,50 @@ impl BlockAttributes {
     /// Spelling changes can move hidden delimiters without changing any
     /// paragraph property. Storage reuse must still compare both.
     pub(in crate::document) fn same_presentation(&self, other: &Self) -> bool {
-        self.kind == other.kind && self.containers.len() == other.containers.len()
-            && self.containers.iter().zip(other.containers.iter()).all(|(a, b)| {
-                a.starts_here == b.starts_here && a.ends_here == b.ends_here
-                    && a.container.kind == b.container.kind && a.container.style == b.container.style
-                    && a.container.direct_formatting == b.container.direct_formatting
-                    && a.container.alert == b.container.alert
-            }) && self.task_checkbox == other.task_checkbox && self.checkbox_insertable == other.checkbox_insertable && self.list_loose == other.list_loose && self.quote_depth == other.quote_depth && self.thematic_break == other.thematic_break && self.markdown_html == other.markdown_html && self.code_kind == other.code_kind && self.code_language == other.code_language && self.code_language_label == other.code_language_label && self.style == other.style && self.list_editing == other.list_editing && **self == **other
+        self.kind == other.kind
+            && self.containers.len() == other.containers.len()
+            && self
+                .containers
+                .iter()
+                .zip(other.containers.iter())
+                .all(|(a, b)| {
+                    a.starts_here == b.starts_here
+                        && a.ends_here == b.ends_here
+                        && a.container.kind == b.container.kind
+                        && a.container.style == b.container.style
+                        && a.container.direct_formatting == b.container.direct_formatting
+                        && a.container.alert == b.container.alert
+                })
+            && self.task_checkbox == other.task_checkbox
+            && self.checkbox_insertable == other.checkbox_insertable
+            && self.list_loose == other.list_loose
+            && self.quote_depth == other.quote_depth
+            && self.thematic_break == other.thematic_break
+            && self.markdown_html == other.markdown_html
+            && self.code_kind == other.code_kind
+            && self.code_language == other.code_language
+            && self.code_language_label == other.code_language_label
+            && self.style == other.style
+            && self.list_editing == other.list_editing
+            && **self == **other
     }
 }
 
 impl RangedItem for Block {
     fn navigation_summary(&self) -> super::super::range_index::NavigationSummary {
         // Zero is a non-list boundary; list levels use one through 256.
-        let key = self.list_navigation_level().map_or(0, |level| u16::from(level) + 1);
+        let key = self
+            .list_navigation_level()
+            .map_or(0, |level| u16::from(level) + 1);
         let owned_paragraph = key != 0 && !matches!(self.kind, BlockKind::ListItem { .. });
         super::super::range_index::NavigationSummary {
-            minimum: key, maximum: key,
-            minimum_start: if self.list_editing.item_start { key } else { u16::MAX },
+            minimum: key,
+            maximum: key,
+            minimum_start: if self.list_editing.item_start {
+                key
+            } else {
+                u16::MAX
+            },
             flags: u16::from(!self.list_editing.indent && !owned_paragraph)
                 | (u16::from(!self.list_editing.unindent && !owned_paragraph) << 1)
                 | if self.style.is_code_block() && self.code_kind.supplies_language_default() { 4 } else { 0 }
@@ -341,29 +484,48 @@ impl RangedItem for Block {
 
     fn visit_shared_memory(&self, visitor: &mut super::super::history_memory::MemoryVisitor<'_>) {
         // Immutable payloads alone own their strings; one entry charges both.
-        let owned = self.style.0.capacity() + self.code_language.as_ref().map_or(0, String::capacity) + 16;
+        let owned =
+            self.style.0.capacity() + self.code_language.as_ref().map_or(0, String::capacity) + 16;
         visitor.arc_owning_once(&self.attributes, owned, |visitor| {
             if let Some(syntax) = &self.syntax {
-                visitor.arc_owning(syntax, syntax.pairs.capacity() * std::mem::size_of::<InlinePair>(), |_| {});
+                visitor.arc_owning(
+                    syntax,
+                    syntax.pairs.capacity() * std::mem::size_of::<InlinePair>(),
+                    |_| {},
+                );
             }
             if !self.containers.is_empty() {
                 visitor.arc(&self.containers, |visitor| {
                     for member in self.containers.iter() {
-                        visitor.arc_owning(&member.container, member.container.style.0.capacity() + 16, |visitor| {
-                            if let Some(properties) = &member.container.direct_formatting {
-                                visitor.arc_owning(properties, properties.direct_default_character.owned_heap_bytes(), |_| {});
-                            }
-                        });
+                        visitor.arc_owning(
+                            &member.container,
+                            member.container.style.0.capacity() + 16,
+                            |visitor| {
+                                if let Some(properties) = &member.container.direct_formatting {
+                                    visitor.arc_owning(
+                                        properties,
+                                        properties.direct_default_character.owned_heap_bytes(),
+                                        |_| {},
+                                    );
+                                }
+                            },
+                        );
                     }
                 });
             }
             if let Some(properties) = &self.direct_formatting {
-                visitor.arc_owning(properties, properties.direct_default_character.owned_heap_bytes(), |_| {});
+                visitor.arc_owning(
+                    properties,
+                    properties.direct_default_character.owned_heap_bytes(),
+                    |_| {},
+                );
             }
         });
     }
 
-    fn range(&self) -> &Range<usize> { &self.range }
+    fn range(&self) -> &Range<usize> {
+        &self.range
+    }
 
     fn with_range(&self, range: Range<usize>) -> Self {
         let mut shifted = self.clone();
@@ -408,11 +570,29 @@ pub struct InlineImage {
     pub(in crate::document) html: bool,
 }
 impl RangedItem for InlineImage {
-    fn range(&self) -> &Range<usize> { &self.range }
-    fn owned_heap_bytes(&self) -> usize { self.text.capacity() + self.destination.capacity() + self.title.capacity() }
-    fn with_range(&self, range: Range<usize>) -> Self { Self { range, ..self.clone() } }
-    fn with_transform(&self, range: Range<usize>, auxiliary_shift: i128, _: Option<u64>) -> Option<Self> {
-        Some(Self { range, source: shift_range_i128(&self.source, auxiliary_shift)?, ..self.clone() })
+    fn range(&self) -> &Range<usize> {
+        &self.range
+    }
+    fn owned_heap_bytes(&self) -> usize {
+        self.text.capacity() + self.destination.capacity() + self.title.capacity()
+    }
+    fn with_range(&self, range: Range<usize>) -> Self {
+        Self {
+            range,
+            ..self.clone()
+        }
+    }
+    fn with_transform(
+        &self,
+        range: Range<usize>,
+        auxiliary_shift: i128,
+        _: Option<u64>,
+    ) -> Option<Self> {
+        Some(Self {
+            range,
+            source: shift_range_i128(&self.source, auxiliary_shift)?,
+            ..self.clone()
+        })
     }
 }
 
@@ -428,17 +608,37 @@ pub struct InlineReference {
     pub title: String,
 }
 impl RangedItem for InlineReference {
-    fn range(&self) -> &Range<usize> { &self.range }
-    fn owned_heap_bytes(&self) -> usize { self.name.capacity() + self.destination.capacity() + self.title.capacity() }
-    fn with_range(&self, range: Range<usize>) -> Self { Self { range, ..self.clone() } }
-    fn with_transform(&self, range: Range<usize>, auxiliary_shift: i128, _: Option<u64>) -> Option<Self> {
-        Some(Self { range, source: shift_range_i128(&self.source, auxiliary_shift)?,
-            label_source: shift_range_i128(&self.label_source, auxiliary_shift)?, ..self.clone() })
+    fn range(&self) -> &Range<usize> {
+        &self.range
+    }
+    fn owned_heap_bytes(&self) -> usize {
+        self.name.capacity() + self.destination.capacity() + self.title.capacity()
+    }
+    fn with_range(&self, range: Range<usize>) -> Self {
+        Self {
+            range,
+            ..self.clone()
+        }
+    }
+    fn with_transform(
+        &self,
+        range: Range<usize>,
+        auxiliary_shift: i128,
+        _: Option<u64>,
+    ) -> Option<Self> {
+        Some(Self {
+            range,
+            source: shift_range_i128(&self.source, auxiliary_shift)?,
+            label_source: shift_range_i128(&self.label_source, auxiliary_shift)?,
+            ..self.clone()
+        })
     }
 }
 
 impl RangedItem for StyleSpan {
-    fn owned_heap_bytes(&self) -> usize { self.application.owned_heap_bytes() }
+    fn owned_heap_bytes(&self) -> usize {
+        self.application.owned_heap_bytes()
+    }
 
     fn range(&self) -> &Range<usize> {
         &self.range
