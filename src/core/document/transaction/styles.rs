@@ -31,7 +31,8 @@ impl Document {
             if let PersistedStyleIntent::AssignCharacterStyle { range, style } = &intent {
                 if style.is_comment() {
                     self.validate_style_text_range(*range)?;
-                    return self.prepare_comment_choice(range.start().offset()..range.end().offset());
+                    return self
+                        .prepare_comment_choice(range.start().offset()..range.end().offset());
                 }
                 if style.0 == "Code" || style.0.is_empty() {
                     self.validate_style_text_range(*range)?;
@@ -41,11 +42,7 @@ impl Document {
                     );
                 }
             }
-            if let PersistedStyleIntent::AssignBlockStyle {
-                range,
-                style,
-            } = &intent
-            {
+            if let PersistedStyleIntent::AssignBlockStyle { range, style } = &intent {
                 self.validate_style_text_range(*range)?;
                 return self.prepare_markdown_paragraph_style(
                     range.start().offset()..range.end().offset(),
@@ -58,14 +55,16 @@ impl Document {
             | PersistedStyleIntent::AssignCharacterStyle { range, .. } => range,
         };
         self.validate_style_text_range(range)?;
-        Err(ModelTransactionError::Style(StyleTransactionError::Unsupported {
-            format: self.format(),
-            reason: if self.format() == Format::PlainText {
-                UnsupportedEditReason::PlainTextHasNoRichStyleStorage
-            } else {
-                UnsupportedEditReason::FormatHasNoNamedStyleStorage
+        Err(ModelTransactionError::Style(
+            StyleTransactionError::Unsupported {
+                format: self.format(),
+                reason: if self.format() == Format::PlainText {
+                    UnsupportedEditReason::PlainTextHasNoRichStyleStorage
+                } else {
+                    UnsupportedEditReason::FormatHasNoNamedStyleStorage
+                },
             },
-        }))
+        ))
     }
 
     pub(in crate::document) fn validate_style_text_range(
@@ -122,7 +121,8 @@ impl Document {
                     StyleDefinitionEdit::DeleteBlock(_) | StyleDefinitionEdit::DeleteCharacter(_)
                 );
                 if deleting {
-                    style_sheet.rebase_definition_references_for_delete(edit, style_sheet_revision)?;
+                    style_sheet
+                        .rebase_definition_references_for_delete(edit, style_sheet_revision)?;
                     configured_projection.reassign_deleted_style(edit.style_id(), edit.is_block());
                     if document_style.style == *edit.style_id() {
                         document_style.style = style_sheet.base_paragraph.clone();
@@ -307,7 +307,6 @@ impl Document {
         mut range: Range<usize>,
         style: StyleId,
     ) -> Result<PreparedModelTransaction, ModelTransactionError> {
-
         self.validate_range(&range)?;
         if !self.format().is_markdown() || !style.supports_markdown_paragraph_assignment() {
             return Err(DocumentError::UnsupportedFormatting.into());
@@ -317,21 +316,34 @@ impl Document {
         if let Some(kind) = super::super::AlertKind::from_style(&style) {
             return self.prepare_markdown_alert(range, Some(kind));
         }
-        if style.is_block_quote() && structural_style::selected_blocks(self, &range).iter()
-            .any(|block| block.containers.first().is_some_and(|member| member.container.alert.is_some())) {
+        if style.is_block_quote()
+            && structural_style::selected_blocks(self, &range)
+                .iter()
+                .any(|block| {
+                    block
+                        .containers
+                        .first()
+                        .is_some_and(|member| member.container.alert.is_some())
+                })
+        {
             return self.prepare_markdown_alert(range, None);
         }
         // A heading, code block, or list reset no longer owns a GFM task
         // marker. Remove that hidden syntax in the same transaction before
         // changing its leaf treatment. Wrapping the item in a quote retains it.
         if !style.is_block_quote() {
-            let patches = structural_style::selected_blocks(self, &range).iter()
+            let patches = structural_style::selected_blocks(self, &range)
+                .iter()
                 .filter(|block| block.task_checkbox.is_some())
                 .map(|block| self.remove_checkbox_source_patches(block))
-                .collect::<Result<Vec<_>, _>>()?.into_iter().flatten().collect::<Vec<_>>();
+                .collect::<Result<Vec<_>, _>>()?
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>();
             if !patches.is_empty() {
-                return self.prepare_markdown_supporting_patches(patches, |document|
-                    document.prepare_markdown_paragraph_style_raw(range.clone(), style.clone()));
+                return self.prepare_markdown_supporting_patches(patches, |document| {
+                    document.prepare_markdown_paragraph_style_raw(range.clone(), style.clone())
+                });
             }
         }
         if style.is_code_block() {
@@ -339,19 +351,32 @@ impl Document {
         }
         if self.format() == Format::Markdown {
             let selected = structural_style::selected_blocks(self, &range);
-            if !selected.is_empty() && selected.iter().all(|block| block.style == style
-                && (style != self.projection().style_sheet().base_paragraph
-                    || block.quote_depth == 0 && matches!(block.kind, super::super::BlockKind::Paragraph)
-                        && !block.thematic_break)) {
+            if !selected.is_empty()
+                && selected.iter().all(|block| {
+                    block.style == style
+                        && (style != self.projection().style_sheet().base_paragraph
+                            || block.quote_depth == 0
+                                && matches!(block.kind, super::super::BlockKind::Paragraph)
+                                && !block.thematic_break)
+                })
+            {
                 return Ok(self.no_op_prepared());
             }
-            let identity = selected.iter().filter(|block| matches!(block.kind, super::super::BlockKind::Heading(_)))
-                .map(|block| TextEdit::new(block.range.clone(), self.text()[block.range.clone()].to_owned()))
+            let identity = selected
+                .iter()
+                .filter(|block| matches!(block.kind, super::super::BlockKind::Heading(_)))
+                .map(|block| {
+                    TextEdit::new(
+                        block.range.clone(),
+                        self.text()[block.range.clone()].to_owned(),
+                    )
+                })
                 .collect::<Vec<_>>();
             let support = self.markdown_structural_support(&identity, None)?;
             if !support.is_empty() {
-                return self.prepare_markdown_supporting_patches(support, |scratch|
-                    scratch.prepare_markdown_paragraph_style_raw(range.clone(), style.clone()));
+                return self.prepare_markdown_supporting_patches(support, |scratch| {
+                    scratch.prepare_markdown_paragraph_style_raw(range.clone(), style.clone())
+                });
             }
         }
         if self.format() == Format::Markdown {
@@ -431,7 +456,9 @@ impl Document {
             Vec::new()
         };
         if self.format() == Format::Markdown && level > 0 {
-            patches.extend(markdown_block_styles::protect_structured_body(self, &range, true)?);
+            patches.extend(markdown_block_styles::protect_structured_body(
+                self, &range, true,
+            )?);
         }
         let mut styled_source_lines = BTreeSet::new();
         for index in first..self.projection().hard_line_count() {
@@ -443,7 +470,9 @@ impl Document {
                 break;
             }
             let (source_line, decoded) = self.decoded_source_hard_line(&line, index)?;
-            if !styled_source_lines.insert(source_line.start) { continue; }
+            if !styled_source_lines.insert(source_line.start) {
+                continue;
+            }
             let mut container_prefix = super::super::markdown_quotes::prefix(&decoded.text);
             let in_list = self
                 .projection()
@@ -454,22 +483,43 @@ impl Document {
                 container_prefix = super::super::markdown_quotes::container_prefix(&decoded.text);
             }
             let body = &decoded.text[container_prefix..];
-            let (old_prefix, _) = super::super::projection::markdown_block_prefix(body, 0, body.len());
+            let (old_prefix, _) =
+                super::super::projection::markdown_block_prefix(body, 0, body.len());
             let old_prefix =
                 super::super::markdown_blocks::marker_prefix_length(body).unwrap_or(old_prefix);
             // The parsed heading owner also admits a tab delimiter and a bare
             // opening marker. Keep those valid empty headings editable without
             // interpreting a literal prose prefix as structural syntax.
-            let old_prefix = if self.projection().blocks_for_region(&line).iter()
-                .any(|block| block.style.0.starts_with("Heading")) {
+            let old_prefix = if self
+                .projection()
+                .blocks_for_region(&line)
+                .iter()
+                .any(|block| block.style.0.starts_with("Heading"))
+            {
                 let indent = body.bytes().take_while(|byte| *byte == b' ').count();
-                let hashes = body[indent..].bytes().take_while(|byte| *byte == b'#').count();
+                let hashes = body[indent..]
+                    .bytes()
+                    .take_while(|byte| *byte == b'#')
+                    .count();
                 let end = indent + hashes;
-                if indent <= 3 && (1..=6).contains(&hashes)
-                    && body.as_bytes().get(end).is_none_or(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n')) {
-                    end + usize::from(body.as_bytes().get(end).is_some_and(|byte| matches!(byte, b' ' | b'\t')))
-                } else { old_prefix }
-            } else { old_prefix };
+                if indent <= 3
+                    && (1..=6).contains(&hashes)
+                    && body
+                        .as_bytes()
+                        .get(end)
+                        .is_none_or(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
+                {
+                    end + usize::from(
+                        body.as_bytes()
+                            .get(end)
+                            .is_some_and(|byte| matches!(byte, b' ' | b'\t')),
+                    )
+                } else {
+                    old_prefix
+                }
+            } else {
+                old_prefix
+            };
             if level == 0 && self.format() == Format::Markdown {
                 let tail = body.trim_end_matches(['\r', '\n', ' ', '\t']);
                 let hashes = tail.bytes().rev().take_while(|byte| *byte == b'#').count();
@@ -479,13 +529,22 @@ impl Document {
                         // An empty heading can share the space between its
                         // opening and closing hashes. The prefix patch owns
                         // that space; removing it twice would overlap patches.
-                        let closing_start = before.trim_end_matches([' ', '\t']).len().max(old_prefix);
-                        let start = decoded.source_boundary(container_prefix + closing_start)
+                        let closing_start =
+                            before.trim_end_matches([' ', '\t']).len().max(old_prefix);
+                        let start = decoded
+                            .source_boundary(container_prefix + closing_start)
                             .ok_or(DocumentError::AmbiguousProjection)?;
-                        let end = decoded.source_boundary(container_prefix + body.trim_end_matches(['\r', '\n']).len())
+                        let end = decoded
+                            .source_boundary(
+                                container_prefix + body.trim_end_matches(['\r', '\n']).len(),
+                            )
                             .ok_or(DocumentError::AmbiguousProjection)?;
-                        if !self.projection().provenance_contained_in_source(&(start..end)).iter()
-                            .any(|span| !span.formatted.is_empty()) {
+                        if !self
+                            .projection()
+                            .provenance_contained_in_source(&(start..end))
+                            .iter()
+                            .any(|span| !span.formatted.is_empty())
+                        {
                             patches.push(SourcePatch::primary(start..end, Vec::new()));
                         }
                     }
@@ -500,10 +559,15 @@ impl Document {
                     .encode_fragment(&decoded.text[..container_prefix])?
                     .len();
             let removed_bytes = self.encoding().encode_fragment(&body[..old_prefix])?.len();
-            let inserted_prefix = if in_list && container_prefix > 0
-                && !decoded.text[..container_prefix].ends_with([' ', '\t']) && !prefix.is_empty() {
+            let inserted_prefix = if in_list
+                && container_prefix > 0
+                && !decoded.text[..container_prefix].ends_with([' ', '\t'])
+                && !prefix.is_empty()
+            {
                 format!(" {prefix}")
-            } else { prefix.clone() };
+            } else {
+                prefix.clone()
+            };
             patches.push(SourcePatch::primary(
                 source_start..source_start + removed_bytes,
                 self.state().encoding.encode_fragment(&inserted_prefix)?,
@@ -524,9 +588,13 @@ impl Document {
         style: Option<super::super::ListStyle>,
     ) -> Result<PreparedModelTransaction, ModelTransactionError> {
         self.validate_range(&range)?;
-        if let Some(prepared) = self.prepare_task_list_style(&range, style)? { return Ok(prepared); }
-        if style.is_none() && self.format().is_markdown()
-            && structural_style::selected_blocks(self, &range).iter()
+        if let Some(prepared) = self.prepare_task_list_style(&range, style)? {
+            return Ok(prepared);
+        }
+        if style.is_none()
+            && self.format().is_markdown()
+            && structural_style::selected_blocks(self, &range)
+                .iter()
                 .all(|block| !matches!(block.kind, super::super::BlockKind::ListItem { .. }))
         {
             return Ok(self.no_op_prepared());
@@ -549,24 +617,36 @@ impl Document {
         // Raw assignments are also used by contextual Paragraph resets and
         // code-style normalization, so marker removal belongs at this boundary.
         if style.is_none() && self.format().is_markdown() {
-            let patches = structural_style::selected_blocks(self, &range).iter()
+            let patches = structural_style::selected_blocks(self, &range)
+                .iter()
                 .filter(|block| block.task_checkbox.is_some())
                 .map(|block| self.remove_checkbox_source_patches(block))
-                .collect::<Result<Vec<_>, _>>()?.into_iter().flatten().collect::<Vec<_>>();
+                .collect::<Result<Vec<_>, _>>()?
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>();
             if !patches.is_empty() {
-                return self.prepare_markdown_supporting_patches(patches, |document|
-                    document.prepare_list_style_raw(range.clone(), style));
+                return self.prepare_markdown_supporting_patches(patches, |document| {
+                    document.prepare_list_style_raw(range.clone(), style)
+                });
             }
         }
         if self.format() == Format::Markdown && style.is_some() {
-            let identity = structural_style::selected_blocks(self, &range).into_iter()
+            let identity = structural_style::selected_blocks(self, &range)
+                .into_iter()
                 .filter(|block| matches!(block.kind, super::super::BlockKind::Heading(_)))
-                .map(|block| TextEdit::new(block.range.clone(), self.text()[block.range.clone()].to_owned()))
+                .map(|block| {
+                    TextEdit::new(
+                        block.range.clone(),
+                        self.text()[block.range.clone()].to_owned(),
+                    )
+                })
                 .collect::<Vec<_>>();
             let support = self.markdown_structural_support(&identity, None)?;
             if !support.is_empty() {
-                return self.prepare_markdown_supporting_patches(support, |scratch|
-                    scratch.prepare_list_style_raw(range.clone(), style));
+                return self.prepare_markdown_supporting_patches(support, |scratch| {
+                    scratch.prepare_list_style_raw(range.clone(), style)
+                });
             }
         }
         if style.is_none() {
@@ -575,10 +655,7 @@ impl Document {
             }
         }
 
-        if !matches!(
-            self.format(),
-            Format::PlainText | Format::Markdown
-        ) {
+        if !matches!(self.format(), Format::PlainText | Format::Markdown) {
             return Err(DocumentError::UnsupportedFormatting.into());
         }
         let first = self
@@ -598,18 +675,31 @@ impl Document {
         };
         if self.format() == Format::Markdown && style.is_some() {
             for block in structural_style::selected_blocks(self, &range) {
-                if !matches!(block.kind, super::super::BlockKind::Paragraph) { continue; }
+                if !matches!(block.kind, super::super::BlockKind::Paragraph) {
+                    continue;
+                }
                 let following = block.range.end + 1;
-                if let Some(table) = self.projection().table_at(following)
-                    .filter(|table| table.range.start == following) {
-                    let body = self.projection().source_range(block.range.clone())
+                if let Some(table) = self
+                    .projection()
+                    .table_at(following)
+                    .filter(|table| table.range.start == following)
+                {
+                    let body = self
+                        .projection()
+                        .source_range(block.range.clone())
                         .ok_or(DocumentError::AmbiguousProjection)?;
-                    let row = self.state().source_hard_lines.line_at_offset(body.end)
+                    let row = self
+                        .state()
+                        .source_hard_lines
+                        .line_at_offset(body.end)
                         .and_then(|index| self.state().source_hard_lines.get(index))
                         .ok_or(DocumentError::AmbiguousProjection)?;
                     if row.end == table.source_range.start {
-                        patches.push(SourcePatch::primary(row.end..row.end,
-                            self.encoding().encode_fragment(self.file_format().spelling())?));
+                        patches.push(SourcePatch::primary(
+                            row.end..row.end,
+                            self.encoding()
+                                .encode_fragment(self.file_format().spelling())?,
+                        ));
                     }
                 }
             }
@@ -617,7 +707,9 @@ impl Document {
         let mut ordinal = 1usize;
         let mut wrapped_code = BTreeSet::new();
         if self.format() == Format::Markdown && style.is_some() {
-            patches.extend(markdown_block_styles::protect_structured_body(self, &range, false)?);
+            patches.extend(markdown_block_styles::protect_structured_body(
+                self, &range, false,
+            )?);
         }
         for index in first..self.projection().hard_line_count() {
             let line = self
@@ -629,20 +721,32 @@ impl Document {
             }
             if self.format() == Format::Markdown {
                 if let Some(style) = style {
-                    if let Some(block) = self.projection().blocks_for_region(&line).into_iter()
-                        .find(|block| block.range.start <= line.start && line.end <= block.range.end
-                            && block.style.is_code_block()
-                            && !matches!(block.kind, super::super::BlockKind::ListItem { .. }))
+                    if let Some(block) = self
+                        .projection()
+                        .blocks_for_region(&line)
+                        .into_iter()
+                        .find(|block| {
+                            block.range.start <= line.start
+                                && line.end <= block.range.end
+                                && block.style.is_code_block()
+                                && !matches!(block.kind, super::super::BlockKind::ListItem { .. })
+                        })
                     {
                         if wrapped_code.insert(block.id) {
                             let prefix = match style {
                                 super::super::ListStyle::Bullet => "- ".to_owned(),
                                 super::super::ListStyle::Numbered => format!("{ordinal}. "),
-                                super::super::ListStyle::Task => return Err(DocumentError::UnsupportedFormatting.into()),
+                                super::super::ListStyle::Task => {
+                                    return Err(DocumentError::UnsupportedFormatting.into())
+                                }
                             };
-                            for (range, text) in super::super::markdown_code::list_wrapper_patches(self, &block, &prefix)? {
-                                patches.push(SourcePatch::primary(range,
-                                    self.encoding().encode_fragment(&text)?));
+                            for (range, text) in super::super::markdown_code::list_wrapper_patches(
+                                self, &block, &prefix,
+                            )? {
+                                patches.push(SourcePatch::primary(
+                                    range,
+                                    self.encoding().encode_fragment(&text)?,
+                                ));
                             }
                             ordinal += 1;
                         }
@@ -656,8 +760,11 @@ impl Document {
                 .slice(line.clone())
                 .map_err(DocumentError::FormattedTextStorage)?;
             let visible_body = visible.as_str();
-            let (visible_prefix, visible_kind) =
-                super::super::projection::markdown_block_prefix(visible_body, 0, visible_body.len());
+            let (visible_prefix, visible_kind) = super::super::projection::markdown_block_prefix(
+                visible_body,
+                0,
+                visible_body.len(),
+            );
             let indent = visible_body
                 .bytes()
                 .take_while(|byte| *byte == b' ')
@@ -673,8 +780,7 @@ impl Document {
                 });
             let remove_visible = if self.format() == Format::Markdown {
                 0
-            } else if matches!(visible_kind, super::super::BlockKind::ListItem { .. })
-            {
+            } else if matches!(visible_kind, super::super::BlockKind::ListItem { .. }) {
                 visible_prefix
             } else if style.is_some() {
                 indent
@@ -684,8 +790,12 @@ impl Document {
             let prefix = match style {
                 Some(_) if self.format() == Format::Markdown => String::new(),
                 Some(super::super::ListStyle::Bullet) => format!("{}- ", " ".repeat(indent)),
-                Some(super::super::ListStyle::Numbered) => format!("{}{ordinal}. ", " ".repeat(indent)),
-                Some(super::super::ListStyle::Task) => return Err(DocumentError::UnsupportedFormatting.into()),
+                Some(super::super::ListStyle::Numbered) => {
+                    format!("{}{ordinal}. ", " ".repeat(indent))
+                }
+                Some(super::super::ListStyle::Task) => {
+                    return Err(DocumentError::UnsupportedFormatting.into())
+                }
                 None => {
                     if remove_visible > 0 && self.format() != Format::Markdown {
                         " ".repeat(indent)
@@ -708,11 +818,11 @@ impl Document {
             let (source_prefix, source_kind) =
                 super::super::projection::markdown_block_prefix(source_body, 0, source_body.len());
             let complete_marker = super::super::markdown_blocks::marker_prefix_length(source_body);
-            let visible_indentation = self.format() == Format::Markdown && !already_list && indent > 0;
+            let visible_indentation =
+                self.format() == Format::Markdown && !already_list && indent > 0;
             let remove_source = if let Some(prefix) = complete_marker {
                 prefix
-            } else if matches!(source_kind, super::super::BlockKind::ListItem { .. })
-            {
+            } else if matches!(source_kind, super::super::BlockKind::ListItem { .. }) {
                 source_prefix
             } else if style.is_some() && !visible_indentation {
                 source_body.bytes().take_while(|byte| *byte == b' ').count()
@@ -722,11 +832,19 @@ impl Document {
             // Five or more columns after a marker leave all but one of them
             // as visible text. A paragraph would trim that leading whitespace
             // or read it as indentation, so removal spells it as references.
-            let visible_leading = if self.format() == Format::Markdown && style.is_none()
+            let visible_leading = if self.format() == Format::Markdown
+                && style.is_none()
                 && complete_marker.is_some()
-                && !self.projection().blocks_for_region(&line).iter().any(|block| block.style.is_code_block())
+                && !self
+                    .projection()
+                    .blocks_for_region(&line)
+                    .iter()
+                    .any(|block| block.style.is_code_block())
             {
-                source_body[remove_source..].bytes().take_while(|byte| matches!(byte, b' ' | b'\t')).count()
+                source_body[remove_source..]
+                    .bytes()
+                    .take_while(|byte| matches!(byte, b' ' | b'\t'))
+                    .count()
             } else {
                 0
             };
@@ -736,7 +854,9 @@ impl Document {
                 .encode_fragment(&source_body[..remove_source + visible_leading])?
                 .len();
             let source_prefix = if self.format() == Format::Markdown {
-                let indent = if visible_indentation { 0 } else {
+                let indent = if visible_indentation {
+                    0
+                } else {
                     source_body.bytes().take_while(|byte| *byte == b' ').count()
                 };
                 match style {
@@ -744,22 +864,41 @@ impl Document {
                     Some(super::super::ListStyle::Numbered) => {
                         format!("{}{}. ", " ".repeat(indent), ordinal - 1)
                     }
-                    Some(super::super::ListStyle::Task) => return Err(DocumentError::UnsupportedFormatting.into()),
-                    None if index == first && line.is_empty() && complete_marker.is_some()
-                        && source_body[remove_source..].bytes()
+                    Some(super::super::ListStyle::Task) => {
+                        return Err(DocumentError::UnsupportedFormatting.into())
+                    }
+                    None if index == first
+                        && line.is_empty()
+                        && complete_marker.is_some()
+                        && source_body[remove_source..]
+                            .bytes()
                             .all(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
-                        && self.projection().blocks_for_region(&line).iter()
-                        .any(|block| block.containers.iter().any(|member|
-                            matches!(member.container.kind, super::super::ContainerKind::List { .. })
-                                && !member.starts_here)) => {
+                        && self
+                            .projection()
+                            .blocks_for_region(&line)
+                            .iter()
+                            .any(|block| {
+                                block.containers.iter().any(|member| {
+                                    matches!(
+                                        member.container.kind,
+                                        super::super::ContainerKind::List { .. }
+                                    ) && !member.starts_here
+                                })
+                            }) =>
+                    {
                         // Bare blank rows after an item still belong to that
                         // list. Give the exited paragraph an explicit body so
                         // it immediately loses its list owner and indentation,
                         // including when another list item follows it.
                         format!("{}<span></span>", " ".repeat(indent))
                     }
-                    None => " ".repeat(indent) + &source_body[remove_source..remove_source + visible_leading]
-                        .bytes().map(|byte| if byte == b' ' { "&#32;" } else { "&#9;" }).collect::<String>(),
+                    None => {
+                        " ".repeat(indent)
+                            + &source_body[remove_source..remove_source + visible_leading]
+                                .bytes()
+                                .map(|byte| if byte == b' ' { "&#32;" } else { "&#9;" })
+                                .collect::<String>()
+                    }
                 }
             } else {
                 prefix.clone()
@@ -797,11 +936,13 @@ impl Document {
     }
 
     pub(super) fn prepare_structural_list_enter(
-        &self, at: usize,
+        &self,
+        at: usize,
     ) -> Result<PreparedModelTransaction, ModelTransactionError> {
         if self.format() == Format::Markdown {
             if self.projection().table_cell_at(at).is_none()
-                && super::super::edit_boundary::paragraph_at(self, at)?.is_some_and(|block| block.markdown_html)
+                && super::super::edit_boundary::paragraph_at(self, at)?
+                    .is_some_and(|block| block.markdown_html)
             {
                 return self.prepare_passive_html_break(at);
             }
@@ -828,44 +969,76 @@ impl Document {
         enabled: bool,
     ) -> Result<PreparedModelTransaction, ModelTransactionError> {
         self.validate_range(&range)?;
-        if self.format() == Format::Markdown && !range.is_empty()
-            && self.projection().table_cell_at(range.start).is_some_and(|(_,_,cell)| range.end <= cell.range.end)
-            && (matches!(style, SemanticInlineStyle::Strong | SemanticInlineStyle::Emphasis)
-                || self.raw_table_prose(&range)) {
+        if self.format() == Format::Markdown
+            && !range.is_empty()
+            && self
+                .projection()
+                .table_cell_at(range.start)
+                .is_some_and(|(_, _, cell)| range.end <= cell.range.end)
+            && (matches!(
+                style,
+                SemanticInlineStyle::Strong | SemanticInlineStyle::Emphasis
+            ) || self.raw_table_prose(&range))
+        {
             return self.prepare_table_semantic_style(range, style, enabled);
         }
 
         let code = style == SemanticInlineStyle::Code && enabled;
-        if self.format() == Format::Markdown && !range.is_empty()
-            && (code || matches!(style, SemanticInlineStyle::Strong | SemanticInlineStyle::Emphasis))
+        if self.format() == Format::Markdown
+            && !range.is_empty()
+            && (code
+                || matches!(
+                    style,
+                    SemanticInlineStyle::Strong | SemanticInlineStyle::Emphasis
+                ))
         {
             // Emphasis cannot cross a link label's boundary, so a selection
             // that only partly covers a link is styled on each side of it.
             // Code cannot contain a link at all, so it is split at every
             // link boundary it covers.
-            let links = self.projection().style_spans_for_region(&range).into_iter()
+            let links = self
+                .projection()
+                .style_spans_for_region(&range)
+                .into_iter()
                 .filter(|span| span.application == StyleApplication::Automatic("Link".into()))
                 .collect::<Vec<_>>();
-            let mut splits = links.iter()
+            let mut splits = links
+                .iter()
                 .flat_map(|span| [span.range.start, span.range.end])
                 .filter(|at| range.start < *at && *at < range.end)
                 .collect::<Vec<_>>();
-            splits.retain(|at| code || links.iter().any(|span|
-                span.range.start == *at && range.end < span.range.end
-                    || span.range.end == *at && span.range.start < range.start));
-            let bodies = if code { vec![range.clone()] } else {
-                self.projection().blocks_for_region(&range).into_iter()
+            splits.retain(|at| {
+                code || links.iter().any(|span| {
+                    span.range.start == *at && range.end < span.range.end
+                        || span.range.end == *at && span.range.start < range.start
+                })
+            });
+            let bodies = if code {
+                vec![range.clone()]
+            } else {
+                self.projection()
+                    .blocks_for_region(&range)
+                    .into_iter()
                     .map(|block| range.start.max(block.range.start)..range.end.min(block.range.end))
                     .filter(|fragment| !fragment.is_empty())
                     .collect()
             };
-            let fragments = bodies.into_iter()
+            let fragments = bodies
+                .into_iter()
                 .flat_map(|fragment| {
                     let mut bounds = vec![fragment.start];
-                    bounds.extend(splits.iter().copied().filter(|at| fragment.start < *at && *at < fragment.end));
+                    bounds.extend(
+                        splits
+                            .iter()
+                            .copied()
+                            .filter(|at| fragment.start < *at && *at < fragment.end),
+                    );
                     bounds.push(fragment.end);
                     bounds.sort_unstable();
-                    bounds.windows(2).map(|pair| pair[0]..pair[1]).collect::<Vec<_>>()
+                    bounds
+                        .windows(2)
+                        .map(|pair| pair[0]..pair[1])
+                        .collect::<Vec<_>>()
                 })
                 .collect::<Vec<_>>();
             if fragments.len() > 1 || fragments.first().is_some_and(|fragment| fragment != &range) {
@@ -881,14 +1054,18 @@ impl Document {
                 // Paragraph separators have no character treatment. Each
                 // selected body is verified separately, then published as one
                 // source transaction with the same logical selection.
-                let unchanged = self.projection().text_tree().slice(range.clone())
+                let unchanged = self
+                    .projection()
+                    .text_tree()
+                    .slice(range.clone())
                     .map_err(DocumentError::FormattedTextStorage)?;
                 return self.prepare_text_edits_with_patch_policy(
-                    vec![TextEdit::new(range, unchanged)], Some(composition.source_patches()), true,
+                    vec![TextEdit::new(range, unchanged)],
+                    Some(composition.source_patches()),
+                    true,
                 );
             }
         }
-
 
         let Some(mut source_patches) =
             self.semantic_style_source_patches(&range, style, enabled)?
@@ -897,12 +1074,13 @@ impl Document {
         };
         let mut uncovered_wrap = false;
         if enabled
-            && matches!(style, SemanticInlineStyle::Strong | SemanticInlineStyle::Emphasis)
-        {
-            let coverage = semantic_style_coverage(
-                &self.projection().style_spans_for_region(&range),
+            && matches!(
                 style,
-            );
+                SemanticInlineStyle::Strong | SemanticInlineStyle::Emphasis
+            )
+        {
+            let coverage =
+                semantic_style_coverage(&self.projection().style_spans_for_region(&range), style);
             uncovered_wrap = !coverage.iter().any(|span| ranges_overlap(span, &range));
             if !uncovered_wrap {
                 // Author only the uncovered runs. The typing adapter can move
@@ -923,7 +1101,12 @@ impl Document {
 
         let prepared = self.prepare_semantic_style_patches(&range, style, enabled, source_patches);
         if uncovered_wrap
-            && matches!(prepared, Err(ModelTransactionError::Document(DocumentError::VerificationFailed)))
+            && matches!(
+                prepared,
+                Err(ModelTransactionError::Document(
+                    DocumentError::VerificationFailed
+                ))
+            )
         {
             for patches in self.repaired_semantic_style_wraps(&range, style)? {
                 match self.prepare_semantic_style_patches(&range, style, enabled, patches) {
@@ -933,8 +1116,14 @@ impl Document {
             }
             return prepared;
         }
-        if enabled || style != SemanticInlineStyle::Code
-            || !matches!(prepared, Err(ModelTransactionError::Document(DocumentError::VerificationFailed)))
+        if enabled
+            || style != SemanticInlineStyle::Code
+            || !matches!(
+                prepared,
+                Err(ModelTransactionError::Document(
+                    DocumentError::VerificationFailed
+                ))
+            )
         {
             return prepared;
         }
@@ -943,10 +1132,14 @@ impl Document {
         // it showed: escape them, preferring literal spelling where the local
         // simplifier proves an escape unnecessary. That proof sees no
         // definitions outside its paragraph, so brackets may keep their escapes.
-        for spelling in [CodeRemovalSpelling::Simplified, CodeRemovalSpelling::SimplifiedBrackets,
-            CodeRemovalSpelling::Escaped]
-        {
-            let Some(patches) = self.escaped_code_removal_patches(&range, spelling)? else { break; };
+        for spelling in [
+            CodeRemovalSpelling::Simplified,
+            CodeRemovalSpelling::SimplifiedBrackets,
+            CodeRemovalSpelling::Escaped,
+        ] {
+            let Some(patches) = self.escaped_code_removal_patches(&range, spelling)? else {
+                break;
+            };
             match self.prepare_semantic_style_patches(&range, style, enabled, patches) {
                 Err(ModelTransactionError::Document(DocumentError::VerificationFailed)) => {}
                 result => return result,
@@ -965,7 +1158,10 @@ impl Document {
         range: &Range<usize>,
         style: SemanticInlineStyle,
     ) -> Result<Vec<Vec<SourcePatch>>, ModelTransactionError> {
-        let selected = self.projection().text_tree().slice(range.clone())
+        let selected = self
+            .projection()
+            .text_tree()
+            .slice(range.clone())
             .map_err(DocumentError::FormattedTextStorage)?;
         // Other mismatches belong to the caller's own repairs, such as
         // spelling a bare link explicitly.
@@ -973,31 +1169,55 @@ impl Document {
         if !punctuation(selected.chars().next()) && !punctuation(selected.chars().last()) {
             return Ok(Vec::new());
         }
-        let Some(source) = self.projection().source_range(range.clone()) else { return Ok(Vec::new()) };
-        let bytes = self.state().source.bytes_in(source.clone()).ok_or(DocumentError::AmbiguousProjection)?;
+        let Some(source) = self.projection().source_range(range.clone()) else {
+            return Ok(Vec::new());
+        };
+        let bytes = self
+            .state()
+            .source
+            .bytes_in(source.clone())
+            .ok_or(DocumentError::AmbiguousProjection)?;
         let authored = self.encoding().decode_region(&bytes, source.start)?.text;
         let encode = |text: &str| self.encoding().encode_fragment(text);
         let delimiter = |edge: Option<char>| matches!(edge, Some('*' | '_'));
         let (first, last) = (authored.chars().next(), authored.chars().last());
         let escape_first = authored == selected && delimiter(first);
-        let escape_last = (authored == selected && delimiter(last) && authored.chars().nth(1).is_some())
-            .then(|| encode(&last.unwrap().to_string()).map(|last| source.end - last.len()))
-            .transpose()?;
-        let wrap = |opening: &str, closing: &str, escaped: bool| -> Result<Vec<SourcePatch>, DocumentError> {
+        let escape_last =
+            (authored == selected && delimiter(last) && authored.chars().nth(1).is_some())
+                .then(|| encode(&last.unwrap().to_string()).map(|last| source.end - last.len()))
+                .transpose()?;
+        let wrap = |opening: &str,
+                    closing: &str,
+                    escaped: bool|
+         -> Result<Vec<SourcePatch>, DocumentError> {
             let first = if escaped && escape_first { "\\" } else { "" };
-            let mut patches = vec![SourcePatch::primary(source.start..source.start, encode(&format!("{opening}{first}"))?)];
+            let mut patches = vec![SourcePatch::primary(
+                source.start..source.start,
+                encode(&format!("{opening}{first}"))?,
+            )];
             if let Some(at) = escape_last.filter(|_| escaped) {
                 patches.push(SourcePatch::primary(at..at, encode("\\")?));
             }
-            patches.push(SourcePatch::primary(source.end..source.end, encode(closing)?));
+            patches.push(SourcePatch::primary(
+                source.end..source.end,
+                encode(closing)?,
+            ));
             Ok(patches)
         };
         let marker = preferred_markdown_style_marker(style);
-        let (opening, closing) = if style == SemanticInlineStyle::Strong { ("<strong>", "</strong>") } else { ("<em>", "</em>") };
+        let (opening, closing) = if style == SemanticInlineStyle::Strong {
+            ("<strong>", "</strong>")
+        } else {
+            ("<em>", "</em>")
+        };
         if !escape_first && escape_last.is_none() {
             return Ok(vec![wrap(opening, closing, false)?]);
         }
-        Ok(vec![wrap(marker, marker, true)?, wrap(opening, closing, false)?, wrap(opening, closing, true)?])
+        Ok(vec![
+            wrap(marker, marker, true)?,
+            wrap(opening, closing, false)?,
+            wrap(opening, closing, true)?,
+        ])
     }
 
     /// Replace a code span with its shown text as escaped prose. A span whose
@@ -1008,27 +1228,51 @@ impl Document {
         range: &Range<usize>,
         spelling: CodeRemovalSpelling,
     ) -> Result<Option<Vec<SourcePatch>>, ModelTransactionError> {
-        let source_range = self.projection().source_range(range.clone())
+        let source_range = self
+            .projection()
+            .source_range(range.clone())
             .ok_or(DocumentError::AmbiguousProjection)?;
-        let Some((opening, closing)) = super::super::markdown_code::delimiter_ranges(self, &source_range)? else {
+        let Some((opening, closing)) =
+            super::super::markdown_code::delimiter_ranges(self, &source_range)?
+        else {
             return Ok(None);
         };
-        let bytes = self.state().source.bytes_in(opening.start..closing.end)
+        let bytes = self
+            .state()
+            .source
+            .bytes_in(opening.start..closing.end)
             .ok_or(DocumentError::AmbiguousProjection)?;
-        if self.encoding().decode_region(&bytes, opening.start)?.text.contains(['\n', '\r']) {
+        if self
+            .encoding()
+            .decode_region(&bytes, opening.start)?
+            .text
+            .contains(['\n', '\r'])
+        {
             return Ok(None);
         }
-        let shown = self.projection().text_tree().slice(range.clone())
+        let shown = self
+            .projection()
+            .text_tree()
+            .slice(range.clone())
             .map_err(DocumentError::FormattedTextStorage)?;
         let escaped = self.escape_markdown_source_text(opening.start, &shown)?;
-        let mut patches = vec![SourcePatch::primary(opening.start..closing.end,
-            self.encoding().encode_fragment(&escaped)?)];
+        let mut patches = vec![SourcePatch::primary(
+            opening.start..closing.end,
+            self.encoding().encode_fragment(&escaped)?,
+        )];
         if spelling == CodeRemovalSpelling::Escaped {
             return Ok(Some(patches));
         }
-        let brackets = if spelling == CodeRemovalSpelling::SimplifiedBrackets { BracketEscapes::Keep }
-            else { BracketEscapes::Simplify };
-        self.simplify_markdown_edit_spelling(&[TextEdit::new(range.clone(), shown.to_string())], &mut patches, brackets)?;
+        let brackets = if spelling == CodeRemovalSpelling::SimplifiedBrackets {
+            BracketEscapes::Keep
+        } else {
+            BracketEscapes::Simplify
+        };
+        self.simplify_markdown_edit_spelling(
+            &[TextEdit::new(range.clone(), shown.to_string())],
+            &mut patches,
+            brackets,
+        )?;
         Ok(Some(patches))
     }
 
@@ -1121,25 +1365,42 @@ impl Document {
         style: SemanticInlineStyle,
         enabled: bool,
     ) -> Result<(), ModelTransactionError> {
-
         self.validate_range(&range)?;
-        if self.format() == Format::Markdown && !range.is_empty()
-            && self.projection().table_cell_at(range.start).is_some_and(|(_,_,cell)| range.end <= cell.range.end)
-            && matches!(style, SemanticInlineStyle::Strong | SemanticInlineStyle::Emphasis) {
+        if self.format() == Format::Markdown
+            && !range.is_empty()
+            && self
+                .projection()
+                .table_cell_at(range.start)
+                .is_some_and(|(_, _, cell)| range.end <= cell.range.end)
+            && matches!(
+                style,
+                SemanticInlineStyle::Strong | SemanticInlineStyle::Emphasis
+            )
+        {
             for fragment in self.table_style_fragments(&range)? {
                 let spans = self.projection().style_spans_for_region(&fragment);
-                let containing = spans.iter().find(|span|
+                let containing = spans.iter().find(|span| {
                     application_has_semantic_style(&span.application, style)
-                        && span.range.start <= fragment.start && fragment.end <= span.range.end);
-                if enabled == containing.is_some() { continue; }
+                        && span.range.start <= fragment.start
+                        && fragment.end <= span.range.end
+                });
+                if enabled == containing.is_some() {
+                    continue;
+                }
                 if !enabled {
-                    let source = self.projection().source_range(containing.unwrap().range.clone())
+                    let source = self
+                        .projection()
+                        .source_range(containing.unwrap().range.clone())
                         .ok_or(DocumentError::AmbiguousProjection)?;
                     self.markdown_style_removal_patches(&source, style)?;
                 } else {
-                    self.projection().source_range(fragment.clone()).ok_or(DocumentError::AmbiguousProjection)?;
-                    if spans.iter().any(|span| span.application == StyleApplication::Semantic(SemanticInlineStyle::Code)
-                        && (span.range.start < fragment.start || fragment.end < span.range.end)) {
+                    self.projection()
+                        .source_range(fragment.clone())
+                        .ok_or(DocumentError::AmbiguousProjection)?;
+                    if spans.iter().any(|span| {
+                        span.application == StyleApplication::Semantic(SemanticInlineStyle::Code)
+                            && (span.range.start < fragment.start || fragment.end < span.range.end)
+                    }) {
                         return Err(DocumentError::UnsupportedFormatting.into());
                     }
                 }
@@ -1168,10 +1429,21 @@ impl Document {
         }
 
         let spans = self.projection().style_spans_for_region(range);
-        let html_body = self.projection().blocks_for_region(range).iter()
-            .any(|block| block.markdown_html && block.range.start <= range.start && range.end <= block.range.end);
-        if !enabled && html_body
-            && matches!(style, SemanticInlineStyle::Strong | SemanticInlineStyle::Emphasis)
+        let html_body = self
+            .projection()
+            .blocks_for_region(range)
+            .iter()
+            .any(|block| {
+                block.markdown_html
+                    && block.range.start <= range.start
+                    && range.end <= block.range.end
+            });
+        if !enabled
+            && html_body
+            && matches!(
+                style,
+                SemanticInlineStyle::Strong | SemanticInlineStyle::Emphasis
+            )
             && subtract_style_coverage(range, &semantic_style_coverage(&spans, style)).is_empty()
         {
             let mut patches = Vec::new();
@@ -1202,15 +1474,15 @@ impl Document {
             }
         }
         if enabled
-            && spans
-                .iter()
-                .any(|span| span.range.start < range.end && range.start < span.range.end
+            && spans.iter().any(|span| {
+                span.range.start < range.end && range.start < span.range.end
                 && (!matches!(style, SemanticInlineStyle::Strong | SemanticInlineStyle::Emphasis)
                     || span.application == StyleApplication::Semantic(SemanticInlineStyle::Code))
                 // Code may style a link's text from inside its label.
                 && !(style == SemanticInlineStyle::Code
                     && span.application == StyleApplication::Automatic("Link".into())
-                    && span.range.start <= range.start && range.end <= span.range.end))
+                    && span.range.start <= range.start && range.end <= span.range.end)
+            })
         {
             return Err(DocumentError::OverlappingFormatting.into());
         }
@@ -1220,17 +1492,25 @@ impl Document {
             .source_range(range.clone())
             .ok_or(DocumentError::AmbiguousProjection)?;
         let source_patches = if enabled {
-            let selected = self.projection().text_tree().slice(range.clone())
+            let selected = self
+                .projection()
+                .text_tree()
+                .slice(range.clone())
                 .map_err(DocumentError::FormattedTextStorage)?;
             if self.raw_table_prose(range)
-                || matches!(style, SemanticInlineStyle::Strong | SemanticInlineStyle::Emphasis)
-                    && (selected.trim() != selected || html_body)
+                || matches!(
+                    style,
+                    SemanticInlineStyle::Strong | SemanticInlineStyle::Emphasis
+                ) && (selected.trim() != selected || html_body)
             {
                 // HTML scopes must be nested inside existing tags. Wrapping
                 // each contiguous contributing source run keeps hidden owner
                 // boundaries intact, including a selection crossing </ins>.
-                let runs = if html_body { self.markdown_html_style_source_runs(range)? }
-                    else { vec![source_range] };
+                let runs = if html_body {
+                    self.markdown_html_style_source_runs(range)?
+                } else {
+                    vec![source_range]
+                };
                 let (opening, closing) = match style {
                     SemanticInlineStyle::Strong => ("<strong>", "</strong>"),
                     SemanticInlineStyle::Emphasis => ("<em>", "</em>"),
@@ -1238,23 +1518,53 @@ impl Document {
                 };
                 let mut patches = Vec::with_capacity(runs.len() * 2);
                 for run in runs {
-                    patches.push(SourcePatch::primary(run.start..run.start, self.encoding().encode_fragment(opening)?));
-                    patches.push(SourcePatch::primary(run.end..run.end, self.encoding().encode_fragment(closing)?));
+                    patches.push(SourcePatch::primary(
+                        run.start..run.start,
+                        self.encoding().encode_fragment(opening)?,
+                    ));
+                    patches.push(SourcePatch::primary(
+                        run.end..run.end,
+                        self.encoding().encode_fragment(closing)?,
+                    ));
                 }
                 return Ok(Some(patches));
             }
             if style == SemanticInlineStyle::Code {
                 // Code text is literal: escapes and references in selected
                 // prose become the characters they show.
-                let bytes = self.state().source.bytes_in(source_range.clone())
+                let bytes = self
+                    .state()
+                    .source
+                    .bytes_in(source_range.clone())
                     .ok_or(DocumentError::AmbiguousProjection)?;
-                let authored = self.encoding().decode_region(&bytes, source_range.start)?.text;
+                let authored = self
+                    .encoding()
+                    .decode_region(&bytes, source_range.start)?
+                    .text;
                 if authored != selected && !authored.contains(['\n', '\r']) {
-                    let ticks = "`".repeat(selected.split(|ch| ch != '`').map(str::len).max().unwrap_or(0) + 1);
-                    let pad = if selected.starts_with('`') || selected.ends_with('`')
-                        || selected.starts_with(' ') && selected.ends_with(' ') && !selected.trim().is_empty() { " " } else { "" };
-                    return Ok(Some(vec![SourcePatch::primary(source_range,
-                        self.encoding().encode_fragment(&format!("{ticks}{pad}{selected}{pad}{ticks}"))?)]));
+                    let ticks = "`".repeat(
+                        selected
+                            .split(|ch| ch != '`')
+                            .map(str::len)
+                            .max()
+                            .unwrap_or(0)
+                            + 1,
+                    );
+                    let pad = if selected.starts_with('`')
+                        || selected.ends_with('`')
+                        || selected.starts_with(' ')
+                            && selected.ends_with(' ')
+                            && !selected.trim().is_empty()
+                    {
+                        " "
+                    } else {
+                        ""
+                    };
+                    return Ok(Some(vec![SourcePatch::primary(
+                        source_range,
+                        self.encoding()
+                            .encode_fragment(&format!("{ticks}{pad}{selected}{pad}{ticks}"))?,
+                    )]));
                 }
             }
             let marker_bytes = self
@@ -1271,18 +1581,32 @@ impl Document {
         Ok(Some(source_patches))
     }
 
-    fn markdown_html_style_source_runs(&self, range: &Range<usize>) -> Result<Vec<Range<usize>>, DocumentError> {
+    fn markdown_html_style_source_runs(
+        &self,
+        range: &Range<usize>,
+    ) -> Result<Vec<Range<usize>>, DocumentError> {
         let mut runs: Vec<Range<usize>> = Vec::new();
         for span in self.projection().provenance_for_region(range) {
             let visible = span.formatted.start.max(range.start)..span.formatted.end.min(range.end);
-            if visible.is_empty() { continue; }
-            let source = self.projection().source_range(visible)
+            if visible.is_empty() {
+                continue;
+            }
+            let source = self
+                .projection()
+                .source_range(visible)
                 .ok_or(DocumentError::AmbiguousProjection)?;
-            if let Some(previous) = runs.last_mut().filter(|previous| previous.end == source.start) {
+            if let Some(previous) = runs
+                .last_mut()
+                .filter(|previous| previous.end == source.start)
+            {
                 previous.end = source.end;
-            } else if runs.last() != Some(&source) { runs.push(source); }
+            } else if runs.last() != Some(&source) {
+                runs.push(source);
+            }
         }
-        if runs.is_empty() { return Err(DocumentError::AmbiguousProjection); }
+        if runs.is_empty() {
+            return Err(DocumentError::AmbiguousProjection);
+        }
         Ok(runs)
     }
 
@@ -1298,7 +1622,9 @@ impl Document {
         style: SemanticInlineStyle,
     ) -> Result<Vec<SourcePatch>, ModelTransactionError> {
         if style == SemanticInlineStyle::Code {
-            if let Some((opening, closing)) = super::super::markdown_code::delimiter_ranges(self, source_range)? {
+            if let Some((opening, closing)) =
+                super::super::markdown_code::delimiter_ranges(self, source_range)?
+            {
                 return Ok(vec![
                     SourcePatch::primary(opening, Vec::new()),
                     SourcePatch::primary(closing, Vec::new()),
@@ -1361,16 +1687,23 @@ impl Document {
                 for name in ["strong", "b", "em", "i", "ins", "sup", "sub", "del", "s"] {
                     let opening_bytes = self.encoding().encode_fragment(&format!("<{name}>"))?;
                     let closing_bytes = self.encoding().encode_fragment(&format!("</{name}>"))?;
-                    let Some(start) = inner.start.checked_sub(opening_bytes.len()) else { continue; };
+                    let Some(start) = inner.start.checked_sub(opening_bytes.len()) else {
+                        continue;
+                    };
                     let opening = start..inner.start;
                     let closing = inner.end..inner.end + closing_bytes.len();
-                    if self.state().source.bytes_in(opening.clone()).as_ref() == Some(&opening_bytes)
-                        && self.state().source.bytes_in(closing.clone()).as_ref() == Some(&closing_bytes) {
+                    if self.state().source.bytes_in(opening.clone()).as_ref()
+                        == Some(&opening_bytes)
+                        && self.state().source.bytes_in(closing.clone()).as_ref()
+                            == Some(&closing_bytes)
+                    {
                         enclosing = Some((name, opening, closing));
                         break;
                     }
                 }
-                let Some((name, opening, closing)) = enclosing else { break; };
+                let Some((name, opening, closing)) = enclosing else {
+                    break;
+                };
                 let target = match style {
                     SemanticInlineStyle::Strong => matches!(name, "strong" | "b"),
                     SemanticInlineStyle::Emphasis => matches!(name, "em" | "i"),
@@ -1392,7 +1725,6 @@ impl Document {
             _ => Err(DocumentError::AmbiguousProjection.into()),
         }
     }
-
 }
 
 fn invalid_style_property_target(
@@ -1793,12 +2125,17 @@ fn preferred_markdown_style_marker(style: SemanticInlineStyle) -> &'static str {
     markdown_style_markers(style)[0]
 }
 
-pub(super) fn application_has_semantic_style(application: &StyleApplication, style: SemanticInlineStyle) -> bool {
+pub(super) fn application_has_semantic_style(
+    application: &StyleApplication,
+    style: SemanticInlineStyle,
+) -> bool {
     match application {
         StyleApplication::Semantic(candidate) => *candidate == style,
         StyleApplication::Direct(properties) => match style {
             SemanticInlineStyle::Strong => properties.bold == Some(true),
-            SemanticInlineStyle::Emphasis => properties.slant == Some(super::super::FontSlant::Italic),
+            SemanticInlineStyle::Emphasis => {
+                properties.slant == Some(super::super::FontSlant::Italic)
+            }
             SemanticInlineStyle::Code => false,
         },
         _ => false,
@@ -1814,7 +2151,10 @@ fn semantic_style_coverage(spans: &[StyleSpan], style: SemanticInlineStyle) -> V
     ranges.sort_by_key(|range| (range.start, range.end));
     let mut coverage: Vec<Range<usize>> = Vec::new();
     for range in ranges {
-        if let Some(previous) = coverage.last_mut().filter(|previous| range.start <= previous.end) {
+        if let Some(previous) = coverage
+            .last_mut()
+            .filter(|previous| range.start <= previous.end)
+        {
             previous.end = previous.end.max(range.end);
         } else {
             coverage.push(range);
@@ -1882,19 +2222,32 @@ fn semantic_style_edit_was_exactly_projected(
         let mut retained: Vec<StyleSpan> = Vec::new();
         for span in spans {
             let mut span = span.clone();
-            if span.application == StyleApplication::Semantic(style) { continue; }
+            if span.application == StyleApplication::Semantic(style) {
+                continue;
+            }
             if let StyleApplication::Direct(properties) = &mut span.application {
                 match style {
-                    SemanticInlineStyle::Strong if properties.bold == Some(true) => properties.bold = None,
-                    SemanticInlineStyle::Emphasis if properties.slant == Some(super::super::FontSlant::Italic) => properties.slant = None,
+                    SemanticInlineStyle::Strong if properties.bold == Some(true) => {
+                        properties.bold = None
+                    }
+                    SemanticInlineStyle::Emphasis
+                        if properties.slant == Some(super::super::FontSlant::Italic) =>
+                    {
+                        properties.slant = None
+                    }
                     _ => {}
                 }
-                if **properties == CharacterProperties::default() { continue; }
+                if **properties == CharacterProperties::default() {
+                    continue;
+                }
             }
-            if let Some(previous) = retained.iter_mut().find(|previous|
-                previous.application == span.application && previous.range.end == span.range.start) {
+            if let Some(previous) = retained.iter_mut().find(|previous| {
+                previous.application == span.application && previous.range.end == span.range.start
+            }) {
                 previous.range.end = span.range.end;
-            } else { retained.push(span); }
+            } else {
+                retained.push(span);
+            }
         }
         retained
     };
@@ -1922,8 +2275,12 @@ fn semantic_style_edit_was_exactly_projected(
         if !enabled {
             // Text that is no longer code may be a URL, which Markdown links.
             let link = StyleApplication::Automatic("Link".into());
-            unmatched.retain(|span| span.application != link || expected.contains(span)
-                || span.range.start < range.start || range.end < span.range.end);
+            unmatched.retain(|span| {
+                span.application != link
+                    || expected.contains(span)
+                    || span.range.start < range.start
+                    || range.end < span.range.end
+            });
         }
     }
     if expected.len() != unmatched.len() {

@@ -20,7 +20,9 @@ pub(super) fn rebase_source_boundary(
     Ok(mapped)
 }
 
-pub(super) fn validate_source_patches(patches: &mut [SourcePatch]) -> Result<(), ModelTransactionError> {
+pub(super) fn validate_source_patches(
+    patches: &mut [SourcePatch],
+) -> Result<(), ModelTransactionError> {
     patches.sort_by_key(|patch| (patch.range.start, patch.range.end));
     for pair in patches.windows(2) {
         if pair[0].range.end > pair[1].range.start
@@ -199,8 +201,12 @@ struct GraphemeMapGap {
 /// The exact bounded formatted change of a prepared transaction, when its
 /// projection was rebuilt only for a region; `None` when anything outside
 /// the hull may also have changed.
-pub(in crate::document) fn local_layout_change(summary: &ModelChangeSummary, layout_invalidation: Option<&Range<usize>>,
-    old_line_count: usize, new_line_count: usize) -> Option<super::super::LocalFormattedChange> {
+pub(in crate::document) fn local_layout_change(
+    summary: &ModelChangeSummary,
+    layout_invalidation: Option<&Range<usize>>,
+    old_line_count: usize,
+    new_line_count: usize,
+) -> Option<super::super::LocalFormattedChange> {
     let splices = summary.formatted_splices();
     layout_invalidation
         .cloned()

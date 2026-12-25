@@ -8,7 +8,9 @@ fn history_semantic_kind(kind: ModelChangeKind) -> Option<HistorySemanticChangeK
         ModelChangeKind::FileFormat => Some(HistorySemanticChangeKind::FileFormat),
         ModelChangeKind::HardLineTransfer => Some(HistorySemanticChangeKind::HardLineTransfer),
         ModelChangeKind::SourceMetadata => Some(HistorySemanticChangeKind::SourceMetadata),
-        ModelChangeKind::HistoryNavigation | ModelChangeKind::Presentation | ModelChangeKind::NoOp => None,
+        ModelChangeKind::HistoryNavigation
+        | ModelChangeKind::Presentation
+        | ModelChangeKind::NoOp => None,
     }
 }
 
@@ -39,7 +41,10 @@ pub(in crate::document) enum PreparedPublication {
     State(DocumentState),
     /// Move to a history node; `state` is the live lineage's projection
     /// there, cached or followed from the current one.
-    History { target: HistoryNodeId, state: std::sync::Arc<DocumentState> },
+    History {
+        target: HistoryNodeId,
+        state: std::sync::Arc<DocumentState>,
+    },
     /// Replace the live lineage at the current history node, for example to
     /// show Preview instead of Literal. No history node or source change.
     Lineage(std::sync::Arc<DocumentState>),
@@ -50,10 +55,16 @@ impl Document {
     /// but do not inherit UI history groups, position captures or file writes.
     pub(in crate::document) fn scratch_document(&self) -> Self {
         super::super::work_statistics::record(|stats| stats.scratch_documents += 1);
-        let live = if self.live().configuration_state.is_some() { std::sync::Arc::new(self.state().clone()) } else { self.live().state.clone() };
+        let live = if self.live().configuration_state.is_some() {
+            std::sync::Arc::new(self.state().clone())
+        } else {
+            self.live().state.clone()
+        };
         Document {
             id: self.id,
-            history: super::super::history::History::transient(super::super::lineage::HistoryState::recording(&live)),
+            history: super::super::history::History::transient(
+                super::super::lineage::HistoryState::recording(&live),
+            ),
             lineages: super::super::lineage::Lineages::single({
                 let mut lineage = super::super::lineage::LiveLineage::new(live);
                 lineage.code_base = self.live().code_base.clone();
@@ -88,8 +99,13 @@ impl Document {
         }
     }
 
-    pub(crate) fn prepared_candidate_document(&self, prepared: &PreparedModelTransaction) -> Result<Document, DocumentError> {
-        if prepared.document != self.id() || prepared.before_revision != self.revision() { return Err(DocumentError::VerificationFailed); }
+    pub(crate) fn prepared_candidate_document(
+        &self,
+        prepared: &PreparedModelTransaction,
+    ) -> Result<Document, DocumentError> {
+        if prepared.document != self.id() || prepared.before_revision != self.revision() {
+            return Err(DocumentError::VerificationFailed);
+        }
         let mut scratch = self.scratch_document();
         match &prepared.publication {
             PreparedPublication::State(state) => {
@@ -124,7 +140,9 @@ impl Document {
         let state = match &prepared.publication {
             PreparedPublication::NoOp => self.state(),
             PreparedPublication::State(state) => state,
-            PreparedPublication::History { state, .. } | PreparedPublication::Lineage(state) => state.as_ref(),
+            PreparedPublication::History { state, .. } | PreparedPublication::Lineage(state) => {
+                state.as_ref()
+            }
         };
         let length = state.projection.text_tree().byte_len();
         if offset > length {
@@ -152,22 +170,46 @@ impl Document {
     /// paragraph. Mark the exact spans in their new syntax. Retained
     /// authored spans and their attributes are never disposable.
     pub(in crate::document) fn record_structural_placeholders(
-        &self, prepared: &mut PreparedModelTransaction,
+        &self,
+        prepared: &mut PreparedModelTransaction,
     ) -> Result<(), DocumentError> {
-        let PreparedPublication::State(state) = &mut prepared.publication else { return Ok(()) };
-        if !self.format().is_markdown() { return Ok(()); }
-        let marker = self.encoding().encode_fragment(super::super::markdown_quotes::PLACEHOLDER)?;
+        let PreparedPublication::State(state) = &mut prepared.publication else {
+            return Ok(());
+        };
+        if !self.format().is_markdown() {
+            return Ok(());
+        }
+        let marker = self
+            .encoding()
+            .encode_fragment(super::super::markdown_quotes::PLACEHOLDER)?;
         let mut delta = 0isize;
         for patch in &prepared.summary.source_patches {
-            let start = patch.range.start.checked_add_signed(delta).ok_or(DocumentError::VerificationFailed)?;
+            let start = patch
+                .range
+                .start
+                .checked_add_signed(delta)
+                .ok_or(DocumentError::VerificationFailed)?;
             delta += patch.replacement.len() as isize - patch.range.len() as isize;
-            for (offset, _) in patch.replacement.windows(marker.len()).enumerate().filter(|(_, bytes)| *bytes == marker) {
+            for (offset, _) in patch
+                .replacement
+                .windows(marker.len())
+                .enumerate()
+                .filter(|(_, bytes)| *bytes == marker)
+            {
                 // A composed patch can copy existing syntax. In that case
                 // its ownership is ambiguous, so keep it verbatim.
-                if patch.range.len() >= marker.len() && self.source_bytes_in(patch.range())?
-                    .windows(marker.len()).any(|bytes| bytes == marker) { break; }
+                if patch.range.len() >= marker.len()
+                    && self
+                        .source_bytes_in(patch.range())?
+                        .windows(marker.len())
+                        .any(|bytes| bytes == marker)
+                {
+                    break;
+                }
                 let position = start + offset;
-                state.source.record_placeholder(position..position + marker.len());
+                state
+                    .source
+                    .record_placeholder(position..position + marker.len());
             }
         }
         Ok(())
@@ -197,35 +239,66 @@ impl Document {
             || matches!(&request, ModelRequest::SetParagraphStyle { range, .. } if range.is_empty());
         let prepared = match request {
             ModelRequest::ApplyFragmentEdits { edits, .. } => self.prepare_fragment_edits(edits),
-            ModelRequest::SetInlineProperty { range, property, enabled, .. } => self.prepare_preserving_autolinks(&range,
-                |document| document.prepare_inline_property(range.clone(), property, enabled)),
-            ModelRequest::SetStrikethrough { range, enabled, .. } => self.prepare_preserving_autolinks(&range,
-                |document| document.prepare_strikethrough(range.clone(), enabled)),
+            ModelRequest::SetInlineProperty {
+                range,
+                property,
+                enabled,
+                ..
+            } => self.prepare_preserving_autolinks(&range, |document| {
+                document.prepare_inline_property(range.clone(), property, enabled)
+            }),
+            ModelRequest::SetStrikethrough { range, enabled, .. } => self
+                .prepare_preserving_autolinks(&range, |document| {
+                    document.prepare_strikethrough(range.clone(), enabled)
+                }),
             ModelRequest::ReplacePhysicalSource {
                 range, replacement, ..
             } => self.prepare_physical_source(range, replacement),
-            ModelRequest::InsertAtSource { at, payload, .. } => self.prepare_insertion_at_source(at, payload, None, &[]).map(|(prepared, _, _)| prepared),
-            ModelRequest::ApplyPhysicalSourcePatches { patches, .. } => self.prepare_physical_source_patches(patches),
-            ModelRequest::MovePhysicalSource { patches, source, destination, .. } =>
-                self.prepare_physical_source_relocation(patches, vec![(source, destination)]),
-            ModelRequest::ReorderPhysicalSource { patches, relocations, .. } =>
-                self.prepare_physical_source_relocation(patches, relocations),
-            ModelRequest::DeleteAddressedLines { range, source, physical_start, physical_end, .. } =>
-                self.prepare_addressed_line_deletion(range, source, physical_start, physical_end),
-            ModelRequest::TransformPhysicalSource { range, transform, .. } =>
-                self.prepare_physical_source_transform(range, transform),
+            ModelRequest::InsertAtSource { at, payload, .. } => self
+                .prepare_insertion_at_source(at, payload, None, &[])
+                .map(|(prepared, _, _)| prepared),
+            ModelRequest::ApplyPhysicalSourcePatches { patches, .. } => {
+                self.prepare_physical_source_patches(patches)
+            }
+            ModelRequest::MovePhysicalSource {
+                patches,
+                source,
+                destination,
+                ..
+            } => self.prepare_physical_source_relocation(patches, vec![(source, destination)]),
+            ModelRequest::ReorderPhysicalSource {
+                patches,
+                relocations,
+                ..
+            } => self.prepare_physical_source_relocation(patches, relocations),
+            ModelRequest::DeleteAddressedLines {
+                range,
+                source,
+                physical_start,
+                physical_end,
+                ..
+            } => self.prepare_addressed_line_deletion(range, source, physical_start, physical_end),
+            ModelRequest::TransformPhysicalSource {
+                range, transform, ..
+            } => self.prepare_physical_source_transform(range, transform),
             ModelRequest::ApplyTextEdits { edits, .. } => self.prepare_text_edits(edits),
-            ModelRequest::DeleteLines { range, last_visual_row, .. } =>
-                self.prepare_line_deletion(range, last_visual_row),
+            ModelRequest::DeleteLines {
+                range,
+                last_visual_row,
+                ..
+            } => self.prepare_line_deletion(range, last_visual_row),
             ModelRequest::ClearDocumentContent { .. } => self.prepare_clear_document_content(),
             ModelRequest::SetSemanticStyle {
                 range,
                 style,
                 enabled,
                 ..
-            } => self.prepare_preserving_autolinks(&range,
-                |document| document.prepare_semantic_style(range.clone(), style, enabled)),
-            ModelRequest::ToggleCheckbox { at, block_id, .. } => self.prepare_toggle_checkbox(at, block_id),
+            } => self.prepare_preserving_autolinks(&range, |document| {
+                document.prepare_semantic_style(range.clone(), style, enabled)
+            }),
+            ModelRequest::ToggleCheckbox { at, block_id, .. } => {
+                self.prepare_toggle_checkbox(at, block_id)
+            }
             ModelRequest::IndentList {
                 range, unindent, ..
             } => self.prepare_list_indent(range, unindent),
@@ -236,13 +309,15 @@ impl Document {
                 self.prepare_list_style(range, style)
             }
             ModelRequest::SetBlockQuote { range, enabled, .. } => {
-                if !self.format().is_markdown() || self.projection().range_intersects_table(&range) {
+                if !self.format().is_markdown() || self.projection().range_intersects_table(&range)
+                {
                     return Err(DocumentError::UnsupportedFormatting.into());
                 }
                 self.prepare_markdown_quote_style(range, enabled)
             }
             ModelRequest::SetAlert { range, kind, .. } => {
-                if !self.format().is_markdown() || self.projection().range_intersects_table(&range) {
+                if !self.format().is_markdown() || self.projection().range_intersects_table(&range)
+                {
                     return Err(DocumentError::UnsupportedFormatting.into());
                 }
                 self.prepare_markdown_alert(range, kind)
@@ -262,10 +337,9 @@ impl Document {
                 let range =
                     TextRange::new(self.text_point(range.start)?, self.text_point(range.end)?)?;
                 let intent = match namespace {
-                    super::super::StyleNamespace::Block => PersistedStyleIntent::AssignBlockStyle {
-                        range,
-                        style,
-                    },
+                    super::super::StyleNamespace::Block => {
+                        PersistedStyleIntent::AssignBlockStyle { range, style }
+                    }
                     super::super::StyleNamespace::Character => {
                         return self.prepare_character_style_choice(
                             range.start().offset()..range.end().offset(),
@@ -278,7 +352,11 @@ impl Document {
             ModelRequest::JoinEmptyListItem { at, .. } => self.prepare_empty_list_item_join(at),
             ModelRequest::ContinueList { at, .. } => self.prepare_structural_list_enter(at),
             ModelRequest::ExitCodeBlock { at, .. } => self.prepare_code_block_exit(at),
-            ModelRequest::ExitTable { at, remove_empty_row, .. } => self.prepare_table_exit(at, remove_empty_row),
+            ModelRequest::ExitTable {
+                at,
+                remove_empty_row,
+                ..
+            } => self.prepare_table_exit(at, remove_empty_row),
             ModelRequest::InsertListParagraph { at, affinity, .. } => {
                 self.prepare_list_paragraph(at, affinity)
             }
@@ -313,8 +391,12 @@ impl Document {
         }?;
         let mut prepared = if let Some(range) = numbering {
             self.prepare_markdown_numbering(prepared, range)?
-        } else { prepared };
-        if structural_paragraph { self.record_structural_placeholders(&mut prepared)?; }
+        } else {
+            prepared
+        };
+        if structural_paragraph {
+            self.record_structural_placeholders(&mut prepared)?;
+        }
         self.attach_prepared_source_map(&mut prepared)?;
         Ok(prepared)
     }
@@ -388,7 +470,10 @@ impl Document {
             || prepared.expected_next_projected_block_id != self.next_projected_block_id
             || prepared.expected_history != self.history.status().current
             || prepared.expected_edit_group_generation != self.edit_group_generation
-            || !matches!(prepared.publication, PreparedPublication::State(_) | PreparedPublication::Lineage(_))
+            || !matches!(
+                prepared.publication,
+                PreparedPublication::State(_) | PreparedPublication::Lineage(_)
+            )
         {
             return Err(ModelTransactionError::StaleDocumentState);
         }
@@ -396,23 +481,40 @@ impl Document {
         Ok(prepared)
     }
 
-    pub(crate) fn attach_prepared_source_map(&self, prepared: &mut PreparedModelTransaction)
-        -> Result<(), ModelTransactionError> {
-        if prepared.text_position_map.source_position_map().is_some() { return Ok(()); }
+    pub(crate) fn attach_prepared_source_map(
+        &self,
+        prepared: &mut PreparedModelTransaction,
+    ) -> Result<(), ModelTransactionError> {
+        if prepared.text_position_map.source_position_map().is_some() {
+            return Ok(());
+        }
         let source_len = self.source_byte_len();
         let mut target_len = source_len;
         let mut splices = Vec::new();
         for patch in prepared.summary.source_patches() {
-            if patch.part() != SourcePartId::PRIMARY { continue; }
+            if patch.part() != SourcePartId::PRIMARY {
+                continue;
+            }
             let range = patch.range();
-            target_len = target_len.checked_sub(range.len())
+            target_len = target_len
+                .checked_sub(range.len())
                 .and_then(|len| len.checked_add(patch.replacement().len()))
                 .ok_or(PositionError::ArithmeticOverflow)?;
             splices.push(Splice::new(range, patch.replacement().len())?);
         }
-        let map = PositionMap::for_source_part(self.id(), SourcePartId::PRIMARY,
-            prepared.before_revision, prepared.after_revision, source_len, target_len, splices)?;
-        prepared.text_position_map = prepared.text_position_map.clone().with_source_position_map(map);
+        let map = PositionMap::for_source_part(
+            self.id(),
+            SourcePartId::PRIMARY,
+            prepared.before_revision,
+            prepared.after_revision,
+            source_len,
+            target_len,
+            splices,
+        )?;
+        prepared.text_position_map = prepared
+            .text_position_map
+            .clone()
+            .with_source_position_map(map);
         Ok(())
     }
 
@@ -451,7 +553,10 @@ impl Document {
                     if state.source.identity() != self.state().source.identity()
                         || state.encoding != self.encoding()
                         || state.file_format != self.file_format()
-                        || state.has_bom != self.has_bom() => self.require_modifiable()?,
+                        || state.has_bom != self.has_bom() =>
+                {
+                    self.require_modifiable()?
+                }
                 _ => {}
             }
         }
@@ -486,7 +591,9 @@ impl Document {
             PreparedPublication::NoOp | PreparedPublication::History { .. } => None,
         };
         match &prepared.publication {
-            PreparedPublication::State(_) | PreparedPublication::Lineage(_) | PreparedPublication::History { .. }
+            PreparedPublication::State(_)
+            | PreparedPublication::Lineage(_)
+            | PreparedPublication::History { .. }
                 if prepared.next_projected_block_id_after
                     < prepared.expected_next_projected_block_id =>
             {
@@ -506,12 +613,17 @@ impl Document {
         let followers = match &prepared.publication {
             PreparedPublication::State(candidate) => {
                 let source = super::super::lineage::SourceState::of(candidate);
-                self.prepare_followers(super::super::lineage::FollowTarget::Source(&source),
-                    candidate.revision.0 + 1, prepared.next_projected_block_id_after)?
+                self.prepare_followers(
+                    super::super::lineage::FollowTarget::Source(&source),
+                    candidate.revision.0 + 1,
+                    prepared.next_projected_block_id_after,
+                )?
             }
             PreparedPublication::History { target, state } => self.prepare_followers(
                 super::super::lineage::FollowTarget::Node(*target),
-                self.next_revision.max(state.revision.0 + 1), prepared.next_projected_block_id_after)?,
+                self.next_revision.max(state.revision.0 + 1),
+                prepared.next_projected_block_id_after,
+            )?,
             PreparedPublication::NoOp | PreparedPublication::Lineage(_) => Vec::new(),
         };
         // A compatibility command may issue several independently prepared
@@ -532,7 +644,9 @@ impl Document {
                 .expect("a state publication has a source-changing semantic kind"),
                 self.default_history_restoration(&prepared.summary, &prepared.text_position_map)?,
             )),
-            PreparedPublication::NoOp | PreparedPublication::History { .. } | PreparedPublication::Lineage(_) => None,
+            PreparedPublication::NoOp
+            | PreparedPublication::History { .. }
+            | PreparedPublication::Lineage(_) => None,
         };
 
         let history_navigation = match prepared.publication {
@@ -543,10 +657,16 @@ impl Document {
                     history_record.expect("a state publication prepared history metadata");
                 let candidate = std::sync::Arc::new(candidate);
                 let record = super::super::lineage::HistoryState::recording_all(
-                    std::iter::once(&candidate).chain(followers.iter().map(|follower| &follower.state)));
+                    std::iter::once(&candidate)
+                        .chain(followers.iter().map(|follower| &follower.state)),
+                );
                 let maps = followers.iter().fold(
-                    super::super::lineage::LineageMaps::single(candidate.kind, prepared.text_position_map.clone()),
-                    |maps, follower| maps.with(follower.state.kind, follower.map.clone()));
+                    super::super::lineage::LineageMaps::single(
+                        candidate.kind,
+                        prepared.text_position_map.clone(),
+                    ),
+                    |maps, follower| maps.with(follower.state.kind, follower.map.clone()),
+                );
                 self.history.commit_with_maps(
                     record,
                     self.edit_group_depth > 0,
@@ -564,11 +684,14 @@ impl Document {
             PreparedPublication::History { target, state } => {
                 self.edit_group_depth = 0;
                 self.history.end_group();
-                let navigation = self.history
+                let navigation = self
+                    .history
                     .select_node(target)
                     .expect("history target was validated before publication");
                 self.install_live_state(state);
-                if let Some(next) = incremented_revision { self.next_revision = next; }
+                if let Some(next) = incremented_revision {
+                    self.next_revision = next;
+                }
                 self.next_projected_block_id = prepared.next_projected_block_id_after;
                 self.publish_followers(followers, true);
                 Some(navigation)
@@ -578,8 +701,13 @@ impl Document {
                 // other lineages and the projections they cached are dropped.
                 let kind = state.kind;
                 self.install_live_state(state);
-                for other in [super::super::ProjectionKind::Literal, super::super::ProjectionKind::Preview] {
-                    if other != kind { self.release_lineage(other); }
+                for other in [
+                    super::super::ProjectionKind::Literal,
+                    super::super::ProjectionKind::Preview,
+                ] {
+                    if other != kind {
+                        self.release_lineage(other);
+                    }
                 }
                 self.next_revision = incremented_revision.expect("a lineage swap takes a revision");
                 self.next_projected_block_id = prepared.next_projected_block_id_after;
@@ -590,8 +718,12 @@ impl Document {
         self.live_mut().position_map_capture = next_position_capture;
         self.advance_code_presentation(&prepared.text_position_map);
         if prepared.after_revision != prepared.before_revision {
-            let local = local_layout_change(&prepared.summary, prepared.layout_invalidation.as_ref(),
-                old_line_count, self.projection().presentation_line_count());
+            let local = local_layout_change(
+                &prepared.summary,
+                prepared.layout_invalidation.as_ref(),
+                old_line_count,
+                self.projection().presentation_line_count(),
+            );
             self.record_layout_change(super::super::LayoutChangeRecord {
                 before: prepared.before_revision,
                 after: prepared.after_revision,
@@ -781,13 +913,31 @@ impl Document {
         mut publication: PreparedPublication,
     ) -> PreparedModelTransaction {
         if let PreparedPublication::State(state) = &mut publication {
-            state.transient_list_separator = self.state().transient_list_separator.as_ref()
-                .filter(|range| !summary.source_patches.iter().any(|patch|
-                    patch.range.start < range.end && range.start < patch.range.end))
-                .and_then(|range| Some(
-                    rebase_source_boundary(range.start, &summary.source_patches, Association::AfterInsertion).ok()?
-                    ..rebase_source_boundary(range.end, &summary.source_patches, Association::BeforeInsertion).ok()?
-                ));
+            state.transient_list_separator =
+                self.state()
+                    .transient_list_separator
+                    .as_ref()
+                    .filter(|range| {
+                        !summary.source_patches.iter().any(|patch| {
+                            patch.range.start < range.end && range.start < patch.range.end
+                        })
+                    })
+                    .and_then(|range| {
+                        Some(
+                            rebase_source_boundary(
+                                range.start,
+                                &summary.source_patches,
+                                Association::AfterInsertion,
+                            )
+                            .ok()?
+                                ..rebase_source_boundary(
+                                    range.end,
+                                    &summary.source_patches,
+                                    Association::BeforeInsertion,
+                                )
+                                .ok()?,
+                        )
+                    });
         }
         PreparedModelTransaction {
             document: self.id,
@@ -866,7 +1016,6 @@ impl Document {
             PreparedPublication::NoOp,
         )
     }
-
 }
 pub(super) fn compat_document_error(error: ModelTransactionError) -> DocumentError {
     match error {

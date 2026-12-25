@@ -27,7 +27,8 @@ pub(super) fn protect_markdown_line_start(line: &str, output: &mut String) {
     if body.starts_with(['-', '+', '=']) {
         output.push('\\');
         output.push_str(body);
-    } else if (1..=9).contains(&digits) && matches!(body.as_bytes().get(digits), Some(b'.' | b')')) {
+    } else if (1..=9).contains(&digits) && matches!(body.as_bytes().get(digits), Some(b'.' | b')'))
+    {
         output.push_str(&body[..digits]);
         output.push('\\');
         output.push_str(&body[digits..]);
@@ -51,24 +52,37 @@ impl Document {
         let text = self.projection().text_tree();
         let trailing_cell = range.end == text.byte_len()
             && last_visual_row.is_some_and(|at| at < range.end)
-            && self.projection().table_cell_at(range.end).is_some_and(|(_, _, cell)| cell.range.is_empty());
+            && self
+                .projection()
+                .table_cell_at(range.end)
+                .is_some_and(|(_, _, cell)| cell.range.is_empty());
         if !trailing_cell && range == (0..text.byte_len()) {
             return self.prepare_clear_document_content();
         }
-        let content_end = range.end - usize::from(!range.is_empty()
-            && (range.end < text.byte_len() || trailing_cell)
-            && text.byte_chunk_at(range.end - 1).first() == Some(&b'\n'));
-        if let Some(prepared) = self.prepare_table_line_deletion(&range, content_end)? { return Ok(prepared); }
+        let content_end = range.end
+            - usize::from(
+                !range.is_empty()
+                    && (range.end < text.byte_len() || trailing_cell)
+                    && text.byte_chunk_at(range.end - 1).first() == Some(&b'\n'),
+            );
+        if let Some(prepared) = self.prepare_table_line_deletion(&range, content_end)? {
+            return Ok(prepared);
+        }
         if self.format() == Format::Markdown {
             let markers = self.deleted_alert_marker_patches(&range)?;
             if !markers.is_empty() {
-                return self.prepare_markdown_supporting_patches(markers, |scratch|
-                    scratch.prepare_line_deletion(selected.clone(), last_visual_row));
+                return self.prepare_markdown_supporting_patches(markers, |scratch| {
+                    scratch.prepare_line_deletion(selected.clone(), last_visual_row)
+                });
             }
-            let support = self.markdown_structural_support(&[TextEdit::new(range.clone(), "")], Some(&selected))?;
+            let support = self.markdown_structural_support(
+                &[TextEdit::new(range.clone(), "")],
+                Some(&selected),
+            )?;
             if !support.is_empty() {
-                return self.prepare_markdown_supporting_patches(support, |scratch|
-                    scratch.prepare_line_deletion(selected.clone(), last_visual_row));
+                return self.prepare_markdown_supporting_patches(support, |scratch| {
+                    scratch.prepare_line_deletion(selected.clone(), last_visual_row)
+                });
             }
         }
         if self.format() == Format::Markdown {
@@ -76,20 +90,37 @@ impl Document {
             // Removing the preceding internal break yields the same visible
             // text, while the code adapter keeps its own enclosing syntax.
             let lines = self.hard_line_snapshot();
-            if let Some(code) = self.projection().blocks_for_region(&selected).into_iter().find(|block|
-                block.style.is_code_block() && block.range.start < selected.start
-                    && selected.start <= block.range.end && selected.end == block.range.end + 1)
+            if let Some(code) = self
+                .projection()
+                .blocks_for_region(&selected)
+                .into_iter()
+                .find(|block| {
+                    block.style.is_code_block()
+                        && block.range.start < selected.start
+                        && selected.start <= block.range.end
+                        && selected.end == block.range.end + 1
+                })
             {
                 if super::super::markdown_code::fenced_source(self, &code)?.is_none() {
-                    let line = lines.line_at_offset(selected.start).map_err(|_| DocumentError::AmbiguousProjection)?;
+                    let line = lines
+                        .line_at_offset(selected.start)
+                        .map_err(|_| DocumentError::AmbiguousProjection)?;
                     if line.content_range().start == selected.start {
-                        let previous = lines.line(line.index() - 1).ok_or(DocumentError::AmbiguousProjection)?;
-                        let separator = previous.separator_range().ok_or(DocumentError::AmbiguousProjection)?;
-                        let prepared = self.prepare_text_edits(vec![TextEdit::new(separator.start..code.range.end, "")])?;
+                        let previous = lines
+                            .line(line.index() - 1)
+                            .ok_or(DocumentError::AmbiguousProjection)?;
+                        let separator = previous
+                            .separator_range()
+                            .ok_or(DocumentError::AmbiguousProjection)?;
+                        let prepared = self.prepare_text_edits(vec![TextEdit::new(
+                            separator.start..code.range.end,
+                            "",
+                        )])?;
                         // Keep the original selection's position map and history;
                         // only borrow the verified, body-local source patches.
                         return self.prepare_text_edits_with_patches(
-                            vec![TextEdit::new(range, "")], Some(prepared.summary().source_patches().to_vec()),
+                            vec![TextEdit::new(range, "")],
+                            Some(prepared.summary().source_patches().to_vec()),
                         );
                     }
                 }
@@ -115,21 +146,31 @@ impl Document {
 
     /// Literal text edits with their exact source patches, for a follower
     /// lineage catching up with an edit made through another projection.
-    pub(in crate::document) fn prepare_text_edits_for_follow(&self, edits: Vec<TextEdit>, patches: Vec<SourcePatch>)
-        -> Result<PreparedModelTransaction, ModelTransactionError> {
+    pub(in crate::document) fn prepare_text_edits_for_follow(
+        &self,
+        edits: Vec<TextEdit>,
+        patches: Vec<SourcePatch>,
+    ) -> Result<PreparedModelTransaction, ModelTransactionError> {
         self.prepare_text_edits_with_patches(edits, Some(patches))
     }
 
-    fn validate_formatted_replacement_characters(&self, range: &Range<usize>, text: &str) -> Result<(), DocumentError> {
-        let unrepresentable = if self.file_format() == FileFormat::Mac
-            && text.contains('\r')
-        {
+    fn validate_formatted_replacement_characters(
+        &self,
+        range: &Range<usize>,
+        text: &str,
+    ) -> Result<(), DocumentError> {
+        let unrepresentable = if self.file_format() == FileFormat::Mac && text.contains('\r') {
             // The shared line-ending stage consumes every literal source CR
             // before these projections run. Literal formats and the current
             // Markdown adapter have no escape that can recreate a literal CR.
             Some('\r')
-        } else if self.format() == Format::Markdown && text.contains('\0')
-            && self.projection().blocks_for_region(range).iter().any(|block| block.markdown_html)
+        } else if self.format() == Format::Markdown
+            && text.contains('\0')
+            && self
+                .projection()
+                .blocks_for_region(range)
+                .iter()
+                .any(|block| block.markdown_html)
         {
             // HTML shows NUL, and every reference spelling of it, as U+FFFD.
             Some('\0')
@@ -162,14 +203,28 @@ impl Document {
         // Spelling cleanup proves an unescaped bracket literal only within
         // the edited paragraphs. When a definition elsewhere resolves it, the
         // complete verification fails and the bracket escapes stay instead.
-        let retry = (!authored_syntax && self.format() == Format::Markdown
-            && edits.iter().any(|edit| edit.replacement.contains(['[', ']'])))
-            .then(|| (edits.clone(), explicit_source_patches.clone()));
+        let retry = (!authored_syntax
+            && self.format() == Format::Markdown
+            && edits
+                .iter()
+                .any(|edit| edit.replacement.contains(['[', ']'])))
+        .then(|| (edits.clone(), explicit_source_patches.clone()));
         let prepared = self.prepare_text_edits_with_spelling(
-            edits, explicit_source_patches, authored_syntax, BracketEscapes::Simplify);
+            edits,
+            explicit_source_patches,
+            authored_syntax,
+            BracketEscapes::Simplify,
+        );
         match (prepared, retry) {
-            (Err(ModelTransactionError::Document(DocumentError::VerificationFailed)), Some((edits, patches))) =>
-                self.prepare_text_edits_with_spelling(edits, patches, authored_syntax, BracketEscapes::Keep),
+            (
+                Err(ModelTransactionError::Document(DocumentError::VerificationFailed)),
+                Some((edits, patches)),
+            ) => self.prepare_text_edits_with_spelling(
+                edits,
+                patches,
+                authored_syntax,
+                BracketEscapes::Keep,
+            ),
             (prepared, _) => prepared,
         }
     }
@@ -182,9 +237,19 @@ impl Document {
         brackets: BracketEscapes,
     ) -> Result<PreparedModelTransaction, ModelTransactionError> {
         if authored_syntax && edits.is_empty() {
-            if let Some(patch) = explicit_source_patches.as_ref().and_then(|patches| patches.first()) {
-                let at = self.projection().map_source_boundary(self.revision(), patch.range.start, BoundaryAffinity::Downstream)
-                    .map_err(|_| DocumentError::AmbiguousProjection)?.formatted_offset;
+            if let Some(patch) = explicit_source_patches
+                .as_ref()
+                .and_then(|patches| patches.first())
+            {
+                let at = self
+                    .projection()
+                    .map_source_boundary(
+                        self.revision(),
+                        patch.range.start,
+                        BoundaryAffinity::Downstream,
+                    )
+                    .map_err(|_| DocumentError::AmbiguousProjection)?
+                    .formatted_offset;
                 // A real source/style change with unchanged visible text still
                 // needs a local verification window, not a full-buffer copy.
                 edits.push(TextEdit::new(at..at, ""));
@@ -221,7 +286,8 @@ impl Document {
                 .slice(edit.range.clone())
                 .map_err(DocumentError::FormattedTextStorage)?;
             let changes_text = current != edit.replacement;
-            if changes_text || authored_syntax
+            if changes_text
+                || authored_syntax
                 || self
                     .projection()
                     .has_decoding_diagnostic_overlapping(&edit.range)
@@ -273,7 +339,9 @@ impl Document {
         }
         if !authored_syntax && !translate_source && self.format() == Format::Markdown {
             markdown_block_styles::preserve_edited_paragraph_boundaries(
-                self, &edits, &mut source_patches,
+                self,
+                &edits,
+                &mut source_patches,
             )?;
             markdown_split::remove_empty_emphasis(self, &edits, &mut source_patches)?;
             markdown_block_styles::preserve_retained_literals(self, &edits, &mut source_patches)?;
@@ -281,7 +349,9 @@ impl Document {
             self.repair_markdown_authored_spaces(&edits, &mut source_patches)?;
             self.repair_markdown_reference_spaces(&edits, &mut source_patches)?;
             markdown_list_structure::preserve_empty_item_boundaries(
-                self, &edits, &mut source_patches,
+                self,
+                &edits,
+                &mut source_patches,
             )?;
         }
         markdown_list_structure::retire_supporting_separator(self, &edits, &mut source_patches)?;
@@ -312,19 +382,26 @@ impl Document {
         let after_revision = Revision(self.next_revision);
         let built = if added_bom {
             // A new BOM shifts every content offset; verify it completely.
-            self.build_verified_candidate(source, self.file_format(), self.state().file_format_origin,
-                after_revision, CandidateVerification {
-                    expected_text: target_text.slice(0..target_text.byte_len())
+            self.build_verified_candidate(
+                source,
+                self.file_format(),
+                self.state().file_format_origin,
+                after_revision,
+                CandidateVerification {
+                    expected_text: target_text
+                        .slice(0..target_text.byte_len())
                         .map_err(DocumentError::FormattedTextStorage)?,
                     expected_hard_breaks: None,
                     mismatch_error: DocumentError::VerificationFailed,
-                }).map(|state| TextEditCandidate {
-                    work: ProjectionWorkStatistics::full(&state),
-                    state,
-                    reprojected_region: None,
-                    block_ids_already_reconciled: false,
-                    next_projected_block_id: self.next_projected_block_id,
-                })
+                },
+            )
+            .map(|state| TextEditCandidate {
+                work: ProjectionWorkStatistics::full(&state),
+                state,
+                reprojected_region: None,
+                block_ids_already_reconciled: false,
+                next_projected_block_id: self.next_projected_block_id,
+            })
         } else {
             self.build_verified_text_edit_candidate(
                 source,
@@ -572,23 +649,50 @@ impl Document {
         text: &str,
     ) -> Result<String, DocumentError> {
         let mut escaped = escape_markdown_prose_in_encoding(
-            self.autolink_prefix(source_at)?.as_deref(), text, self.encoding());
-        if self.format()==Format::Markdown {
+            self.autolink_prefix(source_at)?.as_deref(),
+            text,
+            self.encoding(),
+        );
+        if self.format() == Format::Markdown {
             let tables = self.projection().tables();
-            let cell = tables.partition_point(|table| table.source_range.start <= source_at)
-                .checked_sub(1).and_then(|index| tables.get(index))
+            let cell = tables
+                .partition_point(|table| table.source_range.start <= source_at)
+                .checked_sub(1)
+                .and_then(|index| tables.get(index))
                 .filter(|table| source_at <= table.source_range.end)
-                .and_then(|table| table.rows.partition_point(|row| row.source_range.start <= source_at)
-                    .checked_sub(1).and_then(|index| table.rows.get(index)))
-                .and_then(|row| row.cells.get(row.cells.partition_point(|cell| cell.source_range.end < source_at)))
-                .filter(|cell| cell.source_range.start <= source_at && source_at <= cell.source_range.end);
-            if let Some(cell)=cell {
-                escaped=escaped.replace('|',"\\|").replace('\n',"<br>");
-                if source_at==cell.source_range.start || source_at==cell.source_range.end {
-                    let leading=escaped.len()-escaped.trim_start_matches([' ','\t']).len();
-                    let trailing=escaped.trim_end_matches([' ','\t']).len().max(leading);
-                    let protect=|value:&str|value.chars().map(|ch|if ch==' ' {"&#32;"}else{"&#9;"}).collect::<String>();
-                    escaped=format!("{}{}{}",protect(&escaped[..leading]),&escaped[leading..trailing],protect(&escaped[trailing..]));
+                .and_then(|table| {
+                    table
+                        .rows
+                        .partition_point(|row| row.source_range.start <= source_at)
+                        .checked_sub(1)
+                        .and_then(|index| table.rows.get(index))
+                })
+                .and_then(|row| {
+                    row.cells.get(
+                        row.cells
+                            .partition_point(|cell| cell.source_range.end < source_at),
+                    )
+                })
+                .filter(|cell| {
+                    cell.source_range.start <= source_at && source_at <= cell.source_range.end
+                });
+            if let Some(cell) = cell {
+                escaped = escaped.replace('|', "\\|").replace('\n', "<br>");
+                if source_at == cell.source_range.start || source_at == cell.source_range.end {
+                    let leading = escaped.len() - escaped.trim_start_matches([' ', '\t']).len();
+                    let trailing = escaped.trim_end_matches([' ', '\t']).len().max(leading);
+                    let protect = |value: &str| {
+                        value
+                            .chars()
+                            .map(|ch| if ch == ' ' { "&#32;" } else { "&#9;" })
+                            .collect::<String>()
+                    };
+                    escaped = format!(
+                        "{}{}{}",
+                        protect(&escaped[..leading]),
+                        &escaped[leading..trailing],
+                        protect(&escaped[trailing..])
+                    );
                 }
                 return Ok(escaped);
             }
@@ -615,10 +719,14 @@ impl Document {
             String::new()
         };
         let mut body_start = super::super::markdown_quotes::prefix(&prefix);
-        while let Some(marker) = super::super::markdown_blocks::marker_prefix_length(&prefix[body_start..]) {
+        while let Some(marker) =
+            super::super::markdown_blocks::marker_prefix_length(&prefix[body_start..])
+        {
             body_start += marker;
             body_start += super::super::markdown_quotes::prefix(&prefix[body_start..]);
-            if let Some(task) = super::super::markdown_blocks::task_prefix_length(&prefix[body_start..]) {
+            if let Some(task) =
+                super::super::markdown_blocks::task_prefix_length(&prefix[body_start..])
+            {
                 body_start += task;
                 break;
             }
@@ -720,22 +828,39 @@ impl Document {
     /// physical line, which decides whether an insertion there continues or
     /// begins an extended autolink. `None` means an unbroken run longer than
     /// the bounded scan.
-    pub(in crate::document) fn autolink_prefix(&self, source_at: usize) -> Result<Option<String>, DocumentError> {
+    pub(in crate::document) fn autolink_prefix(
+        &self,
+        source_at: usize,
+    ) -> Result<Option<String>, DocumentError> {
         const MAX_AUTOLINK_PREFIX_BYTES: usize = 2048;
         let lines = &self.state().source_hard_lines;
-        let Some(physical) = lines.line_at_offset(source_at).and_then(|line| lines.get(line)) else {
+        let Some(physical) = lines
+            .line_at_offset(source_at)
+            .and_then(|line| lines.get(line))
+        else {
             return Ok(None);
         };
-        let mut start = source_at.saturating_sub(MAX_AUTOLINK_PREFIX_BYTES).max(physical.start);
-        if matches!(self.encoding(), super::super::Encoding::Utf16Le | super::super::Encoding::Utf16Be) {
+        let mut start = source_at
+            .saturating_sub(MAX_AUTOLINK_PREFIX_BYTES)
+            .max(physical.start);
+        if matches!(
+            self.encoding(),
+            super::super::Encoding::Utf16Le | super::super::Encoding::Utf16Be
+        ) {
             start += (source_at - start) % 2;
         }
-        let bytes = self.state().source.bytes_in(start..source_at).ok_or(DocumentError::AmbiguousProjection)?;
+        let bytes = self
+            .state()
+            .source
+            .bytes_in(start..source_at)
+            .ok_or(DocumentError::AmbiguousProjection)?;
         let prefix = self.encoding().decode_region(&bytes, start)?.text;
-        Ok(match prefix.rfind(|c: char| c.is_whitespace() || c == '<') {
-            Some(at) => Some(prefix[at..].to_owned()),
-            None => (start == physical.start).then_some(prefix),
-        })
+        Ok(
+            match prefix.rfind(|c: char| c.is_whitespace() || c == '<') {
+                Some(at) => Some(prefix[at..].to_owned()),
+                None => (start == physical.start).then_some(prefix),
+            },
+        )
     }
 
     pub(in crate::document) fn prepare_formatted_payload_edits(
@@ -795,17 +920,27 @@ impl Document {
         if edits.len() == 1 && !edits[0].payload.break_offsets().is_empty() {
             let edit = &edits[0];
             if let Some(prepared) = self.prepare_structural_replacement(
-                edit.range.clone(), edit.payload.text(), |scratch, at| {
+                edit.range.clone(),
+                edit.payload.text(),
+                |scratch, at| {
                     // A replaced paragraph boundary owns its following hidden
                     // prefixes even when the new payload supplies other breaks.
                     // Delete through the structural adapter before inserting in
                     // the surviving first paragraph's context.
-                    let payload = FormattedTextPayload::new(&scratch.hard_line_snapshot(),
-                        edit.payload.text(), edit.payload.break_offsets().to_vec())
-                        .map_err(|_| DocumentError::FormattedPayloadCannotReproject)?;
-                    scratch.prepare_formatted_payload_edits(vec![FormattedPayloadEdit::new(at..at, payload)])
+                    let payload = FormattedTextPayload::new(
+                        &scratch.hard_line_snapshot(),
+                        edit.payload.text(),
+                        edit.payload.break_offsets().to_vec(),
+                    )
+                    .map_err(|_| DocumentError::FormattedPayloadCannotReproject)?;
+                    scratch.prepare_formatted_payload_edits(vec![FormattedPayloadEdit::new(
+                        at..at,
+                        payload,
+                    )])
                 },
-            )? { return Ok(prepared); }
+            )? {
+                return Ok(prepared);
+            }
         }
         if edits.iter().all(|edit| {
             edit.payload.break_offsets().iter().copied().eq(edit
@@ -884,10 +1019,13 @@ impl Document {
         }
 
         let text_edits = logical_edits;
-        let persistent_edits = text_edits.iter()
+        let persistent_edits = text_edits
+            .iter()
             .map(|edit| (edit.range.clone(), edit.replacement.as_str()))
             .collect::<Vec<_>>();
-        let (target_text, text_work) = self.projection().text_tree()
+        let (target_text, text_work) = self
+            .projection()
+            .text_tree()
             .splice_prevalidated_batch_with_stats(&persistent_edits)
             .map_err(DocumentError::FormattedTextStorage)?;
 
@@ -905,35 +1043,46 @@ impl Document {
                 .map(|edit| &edit.range),
             &mut source_patches,
         )?;
-        self.simplify_markdown_edit_spelling(&text_edits, &mut source_patches, BracketEscapes::Simplify)?;
+        self.simplify_markdown_edit_spelling(
+            &text_edits,
+            &mut source_patches,
+            BracketEscapes::Simplify,
+        )?;
         let repaired_utf16 =
             self.repair_incomplete_utf16_insertions(&text_edits, &mut source_patches)?;
         validate_source_patches(&mut source_patches)?;
         self.prevent_accidental_front_matter(&mut source_patches)?;
         let source = apply_source_patches(&self.state().source, &source_patches)?;
         let after_revision = Revision(self.next_revision);
-        let built = self.build_verified_text_edit_candidate(
-            source,
-            after_revision,
-            &target_text,
-            text_work,
-            &text_edits,
-            &source_patches,
-            false,
-            Some(&edits),
-        ).map_err(|error| match error {
-            ModelTransactionError::Document(DocumentError::VerificationFailed) =>
-                ModelTransactionError::Document(DocumentError::FormattedPayloadCannotReproject),
-            error => error,
-        })?;
+        let built = self
+            .build_verified_text_edit_candidate(
+                source,
+                after_revision,
+                &target_text,
+                text_work,
+                &text_edits,
+                &source_patches,
+                false,
+                Some(&edits),
+            )
+            .map_err(|error| match error {
+                ModelTransactionError::Document(DocumentError::VerificationFailed) => {
+                    ModelTransactionError::Document(DocumentError::FormattedPayloadCannotReproject)
+                }
+                error => error,
+            })?;
         // Text equality alone cannot distinguish literal LF from logical
         // hard-line boundaries. Verify the payload's break intention within
         // the proven parser window, including all retained breaks there.
         // A candidate without a contiguous window still needs the complete
         // check, including a batch of separately verified literal regions.
         {
-            let (old_region, new_region) = built.reprojected_region.clone().unwrap_or_else(||
-                (0..self.projection().text_tree().byte_len(), 0..target_text.byte_len()));
+            let (old_region, new_region) = built.reprojected_region.clone().unwrap_or_else(|| {
+                (
+                    0..self.projection().text_tree().byte_len(),
+                    0..target_text.byte_len(),
+                )
+            });
             let expected_hard_breaks = apply_payload_break_edits(
                 &self.projection().hard_breaks_for_region(&old_region),
                 &edits,
@@ -970,17 +1119,19 @@ impl Document {
         )?;
         let next_projected_block_id = if built.block_ids_already_reconciled {
             built.next_projected_block_id
-        } else { candidate
-            .projection
-            .install_reconciled_format_block_ids(
-                self.format(),
-                self.projection(),
-                &text_edits,
-                &text_position_map,
-                self.next_projected_block_id,
-                &source_patches,
-            )
-            .map_err(super::super::block_identity_document_error)? };
+        } else {
+            candidate
+                .projection
+                .install_reconciled_format_block_ids(
+                    self.format(),
+                    self.projection(),
+                    &text_edits,
+                    &text_position_map,
+                    self.next_projected_block_id,
+                    &source_patches,
+                )
+                .map_err(super::super::block_identity_document_error)?
+        };
         let mut prepared = self.prepared(
             after_revision,
             ModelChangeSummary {
@@ -1108,10 +1259,16 @@ impl Document {
     /// Decoding treats an encoded U+FEFF at the start of the source as a BOM.
     /// When an edit leaves visible U+FEFF content first in a document without
     /// a BOM, also write a BOM so that character reopens as displayed.
-    pub(super) fn protect_leading_feff(&self, patches: &mut Vec<SourcePatch>) -> Result<bool, ModelTransactionError> {
+    pub(super) fn protect_leading_feff(
+        &self,
+        patches: &mut Vec<SourcePatch>,
+    ) -> Result<bool, ModelTransactionError> {
         let bom = self.encoding().bom_bytes();
-        if bom.is_empty() || self.state().has_bom
-            || !patches.iter().any(|patch| patch.part == SourcePartId::PRIMARY && patch.range.start < bom.len())
+        if bom.is_empty()
+            || self.state().has_bom
+            || !patches
+                .iter()
+                .any(|patch| patch.part == SourcePartId::PRIMARY && patch.range.start < bom.len())
         {
             return Ok(false);
         }
@@ -1119,11 +1276,16 @@ impl Document {
         if validate_source_patches(&mut ordered).is_err() {
             return Ok(false);
         }
-        let Ok(source) = apply_source_patches(&self.state().source, &ordered) else { return Ok(false) };
+        let Ok(source) = apply_source_patches(&self.state().source, &ordered) else {
+            return Ok(false);
+        };
         if source.bytes_in(0..bom.len().min(source.len())).as_deref() != Some(bom) {
             return Ok(false);
         }
-        match patches.iter_mut().find(|patch| patch.part == SourcePartId::PRIMARY && patch.range.start == 0) {
+        match patches
+            .iter_mut()
+            .find(|patch| patch.part == SourcePartId::PRIMARY && patch.range.start == 0)
+        {
             Some(first) => {
                 let mut replacement = bom.to_vec();
                 replacement.extend_from_slice(&first.replacement);
@@ -1220,7 +1382,6 @@ impl Document {
         }
         self.prepare_text_edits_with_patch_policy(edits, Some(patches), authored_syntax)
     }
-
 }
 pub(super) fn apply_payload_break_edits(
     current_breaks: &[usize],
@@ -1296,7 +1457,8 @@ pub(super) fn apply_payload_break_edits(
         );
         break_index += 1;
     }
-    let trailing = old_region.end
+    let trailing = old_region
+        .end
         .checked_sub(old_cursor)
         .ok_or(PositionError::ArithmeticOverflow)?;
     let computed_length = new_cursor
@@ -1318,7 +1480,6 @@ pub(super) fn structured_payload_syntax(
     file_format: FileFormat,
     encoding: super::super::Encoding,
 ) -> String {
-
     let escape_markdown = format == Format::Markdown && (!in_code || payload.text().contains('`'));
     let mut syntax = String::with_capacity(payload.text().len());
     let mut start = 0usize;

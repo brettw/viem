@@ -221,58 +221,128 @@ impl Document {
         // Single-line payloads have already tried the text-edit fast paths.
         // Reaching this payload fallback means those regional proofs were
         // insufficient (for example an empty list body beside literal HTML).
-        if payload_edits.is_some_and(|payloads|
-            payloads.iter().any(|edit| edit.payload.text().contains('\r'))
-                || payloads.iter().all(|edit| !edit.payload.text().contains('\n')
-                    && edit.payload.break_offsets().is_empty())) {
-            let _ = Attempt::<()>::Declined("payload requires complete verification").record(Strategy::Regional);
-            return self.build_complete_candidate_attempt(source, revision, target_text, payload_edits);
+        if payload_edits.is_some_and(|payloads| {
+            payloads
+                .iter()
+                .any(|edit| edit.payload.text().contains('\r'))
+                || payloads.iter().all(|edit| {
+                    !edit.payload.text().contains('\n') && edit.payload.break_offsets().is_empty()
+                })
+        }) {
+            let _ = Attempt::<()>::Declined("payload requires complete verification")
+                .record(Strategy::Regional);
+            return self.build_complete_candidate_attempt(
+                source,
+                revision,
+                target_text,
+                payload_edits,
+            );
         }
-        attempt!(Strategy::DisjointLiteral, Attempt::optional(Strategy::DisjointLiteral,
-            self.build_disjoint_literal_edit_candidate(&source, revision, target_text, text_splice_work,
-                edits, source_patches)));
-        attempt!(Strategy::TableRow, Attempt::optional(Strategy::TableRow,
-            self.build_table_row_candidate(&source, revision, target_text, text_splice_work, edits,
-                source_patches)));
-        attempt!(Strategy::StructuredLocal, Attempt::optional(Strategy::StructuredLocal,
-            self.build_markdown_structured_local_candidate(&source, revision, target_text,
-                text_splice_work, edits, source_patches)));
+        attempt!(
+            Strategy::DisjointLiteral,
+            Attempt::optional(
+                Strategy::DisjointLiteral,
+                self.build_disjoint_literal_edit_candidate(
+                    &source,
+                    revision,
+                    target_text,
+                    text_splice_work,
+                    edits,
+                    source_patches
+                )
+            )
+        );
+        attempt!(
+            Strategy::TableRow,
+            Attempt::optional(
+                Strategy::TableRow,
+                self.build_table_row_candidate(
+                    &source,
+                    revision,
+                    target_text,
+                    text_splice_work,
+                    edits,
+                    source_patches
+                )
+            )
+        );
+        attempt!(
+            Strategy::StructuredLocal,
+            Attempt::optional(
+                Strategy::StructuredLocal,
+                self.build_markdown_structured_local_candidate(
+                    &source,
+                    revision,
+                    target_text,
+                    text_splice_work,
+                    edits,
+                    source_patches
+                )
+            )
+        );
         // A regional result that cannot be proven exact, or that the splice
         // cannot place, declines to the strategies below.
-        let changes_transient_separator = self.state().transient_list_separator.as_ref().is_some_and(|range|
-                source_patches.iter().any(|patch| patch.range == *range));
+        let changes_transient_separator = self
+            .state()
+            .transient_list_separator
+            .as_ref()
+            .is_some_and(|range| source_patches.iter().any(|patch| patch.range == *range));
         let region = if changes_transient_separator {
             Attempt::Declined("edit changes a transient list separator")
         } else {
-            Attempt::optional(Strategy::LineLocal,
-                self.line_local_projection_region_with_context(edits, source_patches, authored_syntax))
+            Attempt::optional(
+                Strategy::LineLocal,
+                self.line_local_projection_region_with_context(
+                    edits,
+                    source_patches,
+                    authored_syntax,
+                ),
+            )
         };
         match region {
             Attempt::Verified(region) => {
-                let built = self.build_line_local_candidate(region, &source, revision, target_text,
-                    text_splice_work, edits, source_patches, authored_syntax);
-                attempt!(Strategy::LineLocal, match built {
-                    Ok(Some(candidate)) => Attempt::Verified(candidate),
-                    Ok(None) => Attempt::Declined("regional source rows could not be verified"),
-                    Err(error) => Attempt::Rejected(error),
-                });
+                let built = self.build_line_local_candidate(
+                    region,
+                    &source,
+                    revision,
+                    target_text,
+                    text_splice_work,
+                    edits,
+                    source_patches,
+                    authored_syntax,
+                );
+                attempt!(
+                    Strategy::LineLocal,
+                    match built {
+                        Ok(Some(candidate)) => Attempt::Verified(candidate),
+                        Ok(None) => Attempt::Declined("regional source rows could not be verified"),
+                        Err(error) => Attempt::Rejected(error),
+                    }
+                );
             }
             Attempt::Rejected(error) => return Err(error),
-            declined => { let _ = declined.record(Strategy::LineLocal); }
+            declined => {
+                let _ = declined.record(Strategy::LineLocal);
+            }
         }
 
         // A list split can change loose spacing throughout its bounded
         // owner, while all unrelated paragraphs retain their shared trees.
         // A list proof that cannot cover the edit does not fall back to the
         // independent-paragraph strategy; an unproven list owner does.
-        let list = match self.prepare_list_paragraph_reprojection(source_patches, target_text, edits) {
-            Ok(Some(markdown_paragraph_projection::ListParagraphReprojection::Candidate(prepared, old, new))) =>
-                Attempt::Verified((prepared, old, new)),
-            Ok(Some(markdown_paragraph_projection::ListParagraphReprojection::TextMismatch)) =>
-                Attempt::Rejected(DocumentError::VerificationFailed.into()),
-            Ok(None) => Attempt::optional(Strategy::ListParagraph, Ok(None)),
-            Err(_) => Attempt::Declined("list owner reprojection failed"),
-        };
+        let list =
+            match self.prepare_list_paragraph_reprojection(source_patches, target_text, edits) {
+                Ok(Some(markdown_paragraph_projection::ListParagraphReprojection::Candidate(
+                    prepared,
+                    old,
+                    new,
+                ))) => Attempt::Verified((prepared, old, new)),
+                Ok(Some(
+                    markdown_paragraph_projection::ListParagraphReprojection::TextMismatch,
+                )) => Attempt::Rejected(DocumentError::VerificationFailed.into()),
+                Ok(None) => Attempt::optional(Strategy::ListParagraph, Ok(None)),
+                Err(_) => Attempt::Declined("list owner reprojection failed"),
+            };
         let regional = match list {
             Attempt::Verified(parts) => Some((Strategy::ListParagraph, parts)),
             Attempt::Rejected(error) => {
@@ -281,18 +351,33 @@ impl Document {
             }
             declined => {
                 let _ = declined.record(Strategy::ListParagraph);
-                match Attempt::optional_or_declined(Strategy::IndependentParagraph,
-                    self.prepare_independent_paragraph_reprojection(source_patches, Some((edits, target_text))),
-                    "paragraph reprojection failed")
-                {
+                match Attempt::optional_or_declined(
+                    Strategy::IndependentParagraph,
+                    self.prepare_independent_paragraph_reprojection(
+                        source_patches,
+                        Some((edits, target_text)),
+                    ),
+                    "paragraph reprojection failed",
+                ) {
                     Attempt::Verified(parts) => Some((Strategy::IndependentParagraph, parts)),
-                    declined => { let _ = declined.record(Strategy::IndependentParagraph); None }
+                    declined => {
+                        let _ = declined.record(Strategy::IndependentParagraph);
+                        None
+                    }
                 }
             }
         };
         if let Some((strategy, (prepared, old_region, new_region))) = regional {
-            attempt!(strategy, self.verify_regional_reprojection(prepared, old_region, new_region,
-                edits, target_text)?);
+            attempt!(
+                strategy,
+                self.verify_regional_reprojection(
+                    prepared,
+                    old_region,
+                    new_region,
+                    edits,
+                    target_text
+                )?
+            );
         }
         self.build_complete_candidate_attempt(source, revision, target_text, payload_edits)
     }
@@ -305,11 +390,13 @@ impl Document {
         target_text: &FormattedTextTree,
         payload_edits: Option<&[FormattedPayloadEdit]>,
     ) -> Result<TextEditCandidate, ModelTransactionError> {
-        let result = self.build_complete_text_edit_candidate(source, revision, target_text, payload_edits);
+        let result =
+            self.build_complete_text_edit_candidate(source, revision, target_text, payload_edits);
         let _ = match &result {
             Ok(_) => Attempt::Verified(()),
             Err(error) => Attempt::Rejected(error.clone()),
-        }.record(Strategy::Complete);
+        }
+        .record(Strategy::Complete);
         result
     }
 
@@ -331,13 +418,23 @@ impl Document {
         let PreparedPublication::State(state) = prepared.publication else {
             return Ok(Attempt::Declined("regional preparation published no state"));
         };
-        if !edits.iter().all(|edit| old_region.start <= edit.range.start && edit.range.end <= old_region.end) {
-            return Ok(Attempt::Declined("edits extend beyond the reprojected region"));
+        if !edits
+            .iter()
+            .all(|edit| old_region.start <= edit.range.start && edit.range.end <= old_region.end)
+        {
+            return Ok(Attempt::Declined(
+                "edits extend beyond the reprojected region",
+            ));
         }
         if state.projection.text_tree().byte_len() != target_text.byte_len()
-            || state.projection.text_tree().slice(new_region.clone())
+            || state
+                .projection
+                .text_tree()
+                .slice(new_region.clone())
                 .map_err(DocumentError::FormattedTextStorage)?
-                != target_text.slice(new_region.clone()).map_err(DocumentError::FormattedTextStorage)?
+                != target_text
+                    .slice(new_region.clone())
+                    .map_err(DocumentError::FormattedTextStorage)?
         {
             return Ok(Attempt::Rejected(DocumentError::VerificationFailed.into()));
         }
@@ -369,8 +466,15 @@ impl Document {
             let complete = (|| -> Result<DocumentState, ModelTransactionError> {
                 let decoded = self.state().encoding.decode(&source.bytes())?;
                 let evidence = detect(&decoded.text).1;
-                Ok(build_state_from_decoded(source.clone(), decoded, self.state().structure_format(),
-                    self.state().file_format, self.state().file_format_origin, evidence, revision)?)
+                Ok(build_state_from_decoded(
+                    source.clone(),
+                    decoded,
+                    self.state().structure_format(),
+                    self.state().file_format,
+                    self.state().file_format_origin,
+                    evidence,
+                    revision,
+                )?)
             })();
             let complete = match complete {
                 Ok(complete) => complete,
@@ -378,18 +482,25 @@ impl Document {
             };
             // Callers verify payload break intent after candidate selection;
             // only the two projections of the same source are compared here.
-            candidate.state.projection.semantic_difference(&complete.projection).or_else(|| {
-                let (regional, complete) = (&candidate.state.source_hard_lines, &complete.source_hard_lines);
-                (!regional.same_lines(complete)).then(|| {
-                    let line = (0..regional.len().max(complete.len()))
-                        .find(|&line| regional.get(line) != complete.get(line));
-                    format!(
-                        "physical source line {line:?} differs: regional {:?}, complete {:?}",
-                        line.and_then(|line| regional.get(line)),
-                        line.and_then(|line| complete.get(line)),
-                    )
+            candidate
+                .state
+                .projection
+                .semantic_difference(&complete.projection)
+                .or_else(|| {
+                    let (regional, complete) = (
+                        &candidate.state.source_hard_lines,
+                        &complete.source_hard_lines,
+                    );
+                    (!regional.same_lines(complete)).then(|| {
+                        let line = (0..regional.len().max(complete.len()))
+                            .find(|&line| regional.get(line) != complete.get(line));
+                        format!(
+                            "physical source line {line:?} differs: regional {:?}, complete {:?}",
+                            line.and_then(|line| regional.get(line)),
+                            line.and_then(|line| complete.get(line)),
+                        )
+                    })
                 })
-            })
         });
         if let Some(detail) = detail {
             candidate::report_shadow_mismatch(strategy, detail);
@@ -436,10 +547,10 @@ impl Document {
                 .endings
                 .last()
                 .is_some_and(|ending| ending.source.end == new_source.end);
-        let source_rows_change = (self.format().is_markdown() || authored_syntax
-            || region.retained_separator.is_some())
-            && normalized.endings.len() + usize::from(!unowned_terminal_row)
-                != region.source_lines.len();
+        let source_rows_change =
+            (self.format().is_markdown() || authored_syntax || region.retained_separator.is_some())
+                && normalized.endings.len() + usize::from(!unowned_terminal_row)
+                    != region.source_lines.len();
         if self.format() != Format::Markdown
             && !self.format().is_literal()
             && !source_rows_change
@@ -448,11 +559,25 @@ impl Document {
         {
             return Err(DocumentError::VerificationFailed.into());
         }
-        let retained_separator = region.retained_separator.as_ref().map(|separator| -> Result<_, ModelTransactionError> {
-            Ok((separator.clone(),
-                rebase_source_boundary(separator.start, source_patches, Association::AfterInsertion)?
-                    ..rebase_source_boundary(separator.end, source_patches, Association::AfterInsertion)?))
-        }).transpose()?;
+        let retained_separator = region
+            .retained_separator
+            .as_ref()
+            .map(|separator| -> Result<_, ModelTransactionError> {
+                Ok((
+                    separator.clone(),
+                    rebase_source_boundary(
+                        separator.start,
+                        source_patches,
+                        Association::AfterInsertion,
+                    )?
+                        ..rebase_source_boundary(
+                            separator.end,
+                            source_patches,
+                            Association::AfterInsertion,
+                        )?,
+                ))
+            })
+            .transpose()?;
         let mut parser_input = normalized.clone();
         if let Some((_, separator)) = &retained_separator {
             let end = parser_input.normalized_at(separator.start);
@@ -460,7 +585,10 @@ impl Document {
         }
         if self.can_inherit_markdown_list_context(edits, source_patches) {
             parser_input = self.markdown_list_region_body_input(
-                &parser_input, &region.old_formatted, region.old_source.start, source_patches,
+                &parser_input,
+                &region.old_formatted,
+                region.old_source.start,
+                source_patches,
             )?;
         }
         let mut regional_projection = {
@@ -494,8 +622,7 @@ impl Document {
                 let delta: i128 = edits
                     .iter()
                     .filter(|edit| {
-                        edit.range.end < at
-                            || (edit.range.end == at && !edit.range.is_empty())
+                        edit.range.end < at || (edit.range.end == at && !edit.range.is_empty())
                     })
                     .map(|edit| edit.replacement.len() as i128 - edit.range.len() as i128)
                     .sum();
@@ -513,8 +640,10 @@ impl Document {
                     }..map(end);
                     // Only the list ancestry is inherited. The new body has
                     // its own delimiters, including a newly filled empty row.
-                    if let Some(parsed) = regional_projection.blocks_for_region(&block.range)
-                        .into_iter().find(|parsed| parsed.range == block.range)
+                    if let Some(parsed) = regional_projection
+                        .blocks_for_region(&block.range)
+                        .into_iter()
+                        .find(|parsed| parsed.range == block.range)
                     {
                         block.syntax = parsed.syntax.clone();
                     }
@@ -532,11 +661,14 @@ impl Document {
         }
         let projected_formatted_bytes = regional_projection.text().len();
         let projected_hard_lines = regional_projection.hard_line_count();
-        let new_formatted_end = target_text.byte_len()
+        let new_formatted_end = target_text
+            .byte_len()
             .checked_sub(self.projection().text_tree().byte_len() - region.old_formatted.end)
             .ok_or(DocumentError::VerificationFailed)?;
-        let reprojected_region = Some((region.old_formatted.clone(),
-            region.old_formatted.start..new_formatted_end));
+        let reprojected_region = Some((
+            region.old_formatted.clone(),
+            region.old_formatted.start..new_formatted_end,
+        ));
         let mut next_projected_block_id = self.next_projected_block_id;
         let (projection, splice_work) = splice_line_local_projection(
             if self.format().is_code() {
@@ -594,12 +726,7 @@ impl Document {
                     Association::BeforeInsertion
                 };
                 ranges.push(
-                    start
-                        ..rebase_source_boundary(
-                            trailing.end,
-                            source_patches,
-                            association,
-                        )?,
+                    start..rebase_source_boundary(trailing.end, source_patches, association)?,
                 );
             }
             ranges
@@ -622,11 +749,8 @@ impl Document {
                 .source_hard_lines
                 .get(region.source_lines.end - 1)
                 .unwrap();
-            let end = rebase_source_boundary(
-                trailing.end,
-                source_patches,
-                Association::AfterInsertion,
-            )?;
+            let end =
+                rebase_source_boundary(trailing.end, source_patches, Association::AfterInsertion)?;
             ranges.push(start..end);
             ranges
         };
@@ -674,10 +798,16 @@ impl Document {
         target_text: &FormattedTextTree,
         payload_edits: Option<&[FormattedPayloadEdit]>,
     ) -> Result<TextEditCandidate, ModelTransactionError> {
-        let expected_hard_breaks = payload_edits.map(|payloads| apply_payload_break_edits(
-            &self.projection().hard_break_offsets(), payloads,
-            &(0..self.projection().text_tree().byte_len()), &(0..target_text.byte_len()),
-        )).transpose()?;
+        let expected_hard_breaks = payload_edits
+            .map(|payloads| {
+                apply_payload_break_edits(
+                    &self.projection().hard_break_offsets(),
+                    payloads,
+                    &(0..self.projection().text_tree().byte_len()),
+                    &(0..target_text.byte_len()),
+                )
+            })
+            .transpose()?;
         let state = self.build_verified_candidate(
             source,
             self.state().file_format,
@@ -740,16 +870,31 @@ impl Document {
             return Ok(None);
         }
         let (edit, patch) = (&edits[0], &patches[0]);
-        let markdown_table = self.projection().table_cell_at(edit.range.start).is_some_and(|(table,_,cell)| {
-            table.html.is_none() && edit.range.end <= cell.range.end
-                && !edit.replacement.chars().any(|ch| !ch.is_alphanumeric())
-                && self.table_source_text(cell.source_range.clone()).is_ok_and(|text| text.chars().all(|ch| ch.is_alphanumeric() || matches!(ch, ' ' | '\t')))
-        });
+        let markdown_table = self
+            .projection()
+            .table_cell_at(edit.range.start)
+            .is_some_and(|(table, _, cell)| {
+                table.html.is_none()
+                    && edit.range.end <= cell.range.end
+                    && !edit.replacement.chars().any(|ch| !ch.is_alphanumeric())
+                    && self
+                        .table_source_text(cell.source_range.clone())
+                        .is_ok_and(|text| {
+                            text.chars()
+                                .all(|ch| ch.is_alphanumeric() || matches!(ch, ' ' | '\t'))
+                        })
+            });
         if markdown_table && self.format() == Format::Markdown {
             let (_, _, cell) = self.projection().table_cell_at(edit.range.start).unwrap();
-            let mut text = self.projection().text_tree().slice(cell.range.clone())
+            let mut text = self
+                .projection()
+                .text_tree()
+                .slice(cell.range.clone())
                 .map_err(DocumentError::FormattedTextStorage)?;
-            text.replace_range(edit.range.start - cell.range.start..edit.range.end - cell.range.start, &edit.replacement);
+            text.replace_range(
+                edit.range.start - cell.range.start..edit.range.end - cell.range.start,
+                &edit.replacement,
+            );
             if text.is_empty() || text.starts_with([' ', '\t']) || text.ends_with([' ', '\t']) {
                 // Reparse edge padding. When a cell becomes empty its caret
                 // belongs before that padding, even if the old text began later.
@@ -760,23 +905,52 @@ impl Document {
         let inline_sample = edit.range.start.saturating_sub(1)
             ..(edit.range.end + 1).min(self.projection().text_tree().byte_len());
         let markdown_inline_code = markdown_code
-            && self.projection().style_spans_for_region(&inline_sample).iter().any(|span| {
-                span.application == StyleApplication::Semantic(SemanticInlineStyle::Code)
-                    && span.range.start <= edit.range.start && edit.range.end <= span.range.end
-                    && self.projection().source_range(span.range.clone()).is_some_and(|source| {
-                        super::super::markdown_code::delimiter_ranges(self, &source).is_ok_and(|delimiters| {
-                            delimiters.is_some_and(|(opening, closing)| {
-                                let Ok(ending) = self.encoding().encode_fragment(self.file_format().spelling()) else { return false; };
-                                // A trimmed multiline scope can restart on a
-                                // body row without its backticks. Ordinary
-                                // inline scopes retain their parsing path.
-                                opening.len() >= ending.len() && closing.len() >= ending.len()
-                                    && self.state().source.bytes_in(opening.end - ending.len()..opening.end).as_deref() == Some(ending.as_slice())
-                                    && self.state().source.bytes_in(closing.start..closing.start + ending.len()).as_deref() == Some(ending.as_slice())
+            && self
+                .projection()
+                .style_spans_for_region(&inline_sample)
+                .iter()
+                .any(|span| {
+                    span.application == StyleApplication::Semantic(SemanticInlineStyle::Code)
+                        && span.range.start <= edit.range.start
+                        && edit.range.end <= span.range.end
+                        && self
+                            .projection()
+                            .source_range(span.range.clone())
+                            .is_some_and(|source| {
+                                super::super::markdown_code::delimiter_ranges(self, &source)
+                                    .is_ok_and(|delimiters| {
+                                        delimiters.is_some_and(|(opening, closing)| {
+                                            let Ok(ending) = self
+                                                .encoding()
+                                                .encode_fragment(self.file_format().spelling())
+                                            else {
+                                                return false;
+                                            };
+                                            // A trimmed multiline scope can restart on a
+                                            // body row without its backticks. Ordinary
+                                            // inline scopes retain their parsing path.
+                                            opening.len() >= ending.len()
+                                                && closing.len() >= ending.len()
+                                                && self
+                                                    .state()
+                                                    .source
+                                                    .bytes_in(
+                                                        opening.end - ending.len()..opening.end,
+                                                    )
+                                                    .as_deref()
+                                                    == Some(ending.as_slice())
+                                                && self
+                                                    .state()
+                                                    .source
+                                                    .bytes_in(
+                                                        closing.start..closing.start + ending.len(),
+                                                    )
+                                                    .as_deref()
+                                                    == Some(ending.as_slice())
+                                        })
+                                    })
                             })
-                        })
-                    })
-            });
+                });
         let markdown_list = markdown_code
             && self
                 .projection()
@@ -796,10 +970,13 @@ impl Document {
                 .blocks_for_region(&edit.range)
                 .iter()
                 .any(|block| block.style.is_code_block())
-                && !markdown_list && !markdown_table && !markdown_inline_code
+                && !markdown_list
+                && !markdown_table
+                && !markdown_inline_code
                 || edit.replacement.contains(['`', '~'])
-                || markdown_list && (edit.replacement.contains(['*', '_', '#', '\\'])
-                    || !self.can_inherit_markdown_list_context(edits, patches)))
+                || markdown_list
+                    && (edit.replacement.contains(['*', '_', '#', '\\'])
+                        || !self.can_inherit_markdown_list_context(edits, patches)))
         {
             return Ok(None);
         }
@@ -848,16 +1025,29 @@ impl Document {
         if markdown_code {
             let text = self.projection().text_tree();
             let folded_break = |at: usize| {
-                text.slice(at..at + 1).is_ok_and(|character| character == " ")
-                    && self.projection().source_range(at..at + 1).is_some_and(|source| {
-                        self.state().source.bytes_in(source.clone())
-                            .and_then(|bytes| self.encoding().decode_region(&bytes, source.start).ok())
-                            .is_some_and(|decoded| decoded.text.contains(['\n', '\r']))
-                    })
+                text.slice(at..at + 1)
+                    .is_ok_and(|character| character == " ")
+                    && self
+                        .projection()
+                        .source_range(at..at + 1)
+                        .is_some_and(|source| {
+                            self.state()
+                                .source
+                                .bytes_in(source.clone())
+                                .and_then(|bytes| {
+                                    self.encoding().decode_region(&bytes, source.start).ok()
+                                })
+                                .is_some_and(|decoded| decoded.text.contains(['\n', '\r']))
+                        })
             };
-            let blank = |at: usize| text.slice(at..at + 1).is_ok_and(|character| matches!(character.as_str(), " " | "\t"));
+            let blank = |at: usize| {
+                text.slice(at..at + 1)
+                    .is_ok_and(|character| matches!(character.as_str(), " " | "\t"))
+            };
             let ends_blank = edit.replacement.ends_with([' ', '\t'])
-                || edit.replacement.is_empty() && edit.range.start > 0 && blank(edit.range.start - 1);
+                || edit.replacement.is_empty()
+                    && edit.range.start > 0
+                    && blank(edit.range.start - 1);
             let starts_blank = edit.replacement.starts_with([' ', '\t'])
                 || edit.replacement.is_empty() && blank(edit.range.end);
             if ends_blank && folded_break(edit.range.end)
@@ -884,8 +1074,10 @@ impl Document {
         // Deleting the first contributor can turn an interior hidden gap
         // into leading syntax. Moving spans alone cannot discover that new
         // paragraph body offset, even if the original had no delimiters.
-        if edit.range.start == block.range.start && !edit.range.is_empty()
-            && edit.replacement.is_empty() && edit.range.end < block.range.end
+        if edit.range.start == block.range.start
+            && !edit.range.is_empty()
+            && edit.replacement.is_empty()
+            && edit.range.end < block.range.end
             && self.projection().source_boundary_downstream(edit.range.end) != Some(patch.range.end)
         {
             return Ok(None);
@@ -903,7 +1095,8 @@ impl Document {
             let mut syntax = (**syntax).clone();
             let pair = &mut syntax.pairs[0];
             let body = self.markdown_body_start(&block)?;
-            if patch.range.start < body + pair.opening.end || patch.range.end > body + pair.closing.start
+            if patch.range.start < body + pair.opening.end
+                || patch.range.end > body + pair.closing.start
                 || edit.range.start < block.range.start + pair.text.start
                 || edit.range.end > block.range.start + pair.text.end
                 || edit.range.len() == pair.text.len() && edit.replacement.is_empty()
@@ -951,9 +1144,16 @@ impl Document {
                 && (span.source.start == patch.range.start || span.source.end == patch.range.start)
         });
 
-        let verified_empty_code = markdown_code && !markdown_list && block.range.is_empty()
-            && super::super::markdown_code::fenced_source(self, &block)?.is_some_and(|fence| fence.body == patch.range);
-        if edit.range.is_empty() && !insertion_has_character_sample && !verified_empty_code && !markdown_table {
+        let verified_empty_code = markdown_code
+            && !markdown_list
+            && block.range.is_empty()
+            && super::super::markdown_code::fenced_source(self, &block)?
+                .is_some_and(|fence| fence.body == patch.range);
+        if edit.range.is_empty()
+            && !insertion_has_character_sample
+            && !verified_empty_code
+            && !markdown_table
+        {
             // Empty formatting elements expose a valid typing anchor but no
             // character sample. Parse their active source context explicitly.
             return Ok(None);
@@ -1006,41 +1206,81 @@ impl Document {
             // Inherited character context cannot show an extended autolink
             // appearing, growing or ending. Its recognition depends on the
             // whole whitespace-delimited word around the edit.
-            let old_text = self.projection().text_tree().slice(old_line.clone())
+            let old_text = self
+                .projection()
+                .text_tree()
+                .slice(old_line.clone())
                 .map_err(DocumentError::FormattedTextStorage)?;
             let start = edit.range.start - old_line.start;
             let word = |text: &str, end: usize| -> bool {
-                let start = text[..start].trim_end_matches(|c: char| !c.is_whitespace()).len();
-                let end = text[end..].find(char::is_whitespace).map_or(text.len(), |at| end + at);
-                !super::super::markdown_syntax::autolink_literal_ranges(Some(""), &text[start..end]).is_empty()
+                let start = text[..start]
+                    .trim_end_matches(|c: char| !c.is_whitespace())
+                    .len();
+                let end = text[end..]
+                    .find(char::is_whitespace)
+                    .map_or(text.len(), |at| end + at);
+                !super::super::markdown_syntax::autolink_literal_ranges(Some(""), &text[start..end])
+                    .is_empty()
             };
-            if word(&old_text, start + edit.range.len()) || word(&new_text, start + edit.replacement.len()) {
+            if word(&old_text, start + edit.range.len())
+                || word(&new_text, start + edit.replacement.len())
+            {
                 return Ok(None);
             }
         }
         if markdown_code && !markdown_list && !markdown_table {
             if let Some(fence) = super::super::markdown_code::fenced_source(self, &block)? {
-                let opening = self.state().source.bytes_in(fence.opening.clone())
+                let opening = self
+                    .state()
+                    .source
+                    .bytes_in(fence.opening.clone())
                     .ok_or(DocumentError::VerificationFailed)?;
-                let opening = self.encoding().decode_region(&opening, fence.opening.start)?.text;
+                let opening = self
+                    .encoding()
+                    .decode_region(&opening, fence.opening.start)?
+                    .text;
                 let quote = super::super::markdown_quotes::prefix(&opening);
-                let indent = if matches!(block.kind, super::super::BlockKind::ListItem { .. }) { 0 } else {
-                    opening[quote..].bytes().take_while(|byte| *byte == b' ').count()
+                let indent = if matches!(block.kind, super::super::BlockKind::ListItem { .. }) {
+                    0
+                } else {
+                    opening[quote..]
+                        .bytes()
+                        .take_while(|byte| *byte == b' ')
+                        .count()
                 };
-                let line_start = rebase_source_boundary(physical.start, patches, Association::BeforeInsertion)?;
-                let line_end = rebase_source_boundary(physical.end, patches, Association::AfterInsertion)?;
-                let bytes = source.bytes_in(line_start..line_end).ok_or(DocumentError::VerificationFailed)?;
+                let line_start =
+                    rebase_source_boundary(physical.start, patches, Association::BeforeInsertion)?;
+                let line_end =
+                    rebase_source_boundary(physical.end, patches, Association::AfterInsertion)?;
+                let bytes = source
+                    .bytes_in(line_start..line_end)
+                    .ok_or(DocumentError::VerificationFailed)?;
                 let decoded = self.encoding().decode_region(&bytes, line_start)?;
                 let normalized = normalize(&decoded, self.file_format());
                 let raw = normalized.text.trim_end_matches('\n');
-                let quote = if block.quote_depth > 0 { super::super::markdown_quotes::prefix(raw) } else { 0 };
+                let quote = if block.quote_depth > 0 {
+                    super::super::markdown_quotes::prefix(raw)
+                } else {
+                    0
+                };
                 let raw = &raw[quote..];
                 let container = if matches!(block.kind, super::super::BlockKind::ListItem { .. }) {
-                    fence.body_prefix[super::super::markdown_quotes::prefix(&fence.body_prefix)..].len()
-                } else { 0 };
-                let skip = raw.bytes().take(container).take_while(|byte| *byte == b' ').count();
+                    fence.body_prefix[super::super::markdown_quotes::prefix(&fence.body_prefix)..]
+                        .len()
+                } else {
+                    0
+                };
+                let skip = raw
+                    .bytes()
+                    .take(container)
+                    .take_while(|byte| *byte == b' ')
+                    .count();
                 let raw = &raw[skip..];
-                let trim = raw.bytes().take(indent).take_while(|byte| *byte == b' ').count();
+                let trim = raw
+                    .bytes()
+                    .take(indent)
+                    .take_while(|byte| *byte == b' ')
+                    .count();
                 if super::super::markdown_syntax::fence_close(raw, fence.delimiter, fence.width)
                     || raw[trim..] != new_text
                 {
@@ -1071,8 +1311,12 @@ impl Document {
                     return Ok(None);
                 }
                 // One contributor per replacement scalar, like the parser's.
-                let spans = normalized.units()
-                    .map(|unit| super::super::ProvenanceSpan { formatted: unit.normalized, source: unit.source })
+                let spans = normalized
+                    .units()
+                    .map(|unit| super::super::ProvenanceSpan {
+                        formatted: unit.normalized,
+                        source: unit.source,
+                    })
                     .collect::<Vec<_>>();
                 (spans, patch.replacement.len())
             };
@@ -1145,7 +1389,9 @@ impl Document {
             .filter(|span| span.range.contains(&sampled_at))
             .map(|span| span.application.clone())
             .collect::<Vec<_>>();
-        if verified_empty_code && !insertion_styles.contains(&StyleApplication::Semantic(SemanticInlineStyle::Code)) {
+        if verified_empty_code
+            && !insertion_styles.contains(&StyleApplication::Semantic(SemanticInlineStyle::Code))
+        {
             insertion_styles.push(StyleApplication::Semantic(SemanticInlineStyle::Code));
         }
 
@@ -1231,8 +1477,10 @@ impl Document {
         regional.install_hard_line_partition(hard_line_ranges);
         let projected_bytes = regional.text().len();
         let previous_projection = self.projection();
-        let reprojected_region = Some((old_line.clone(),
-            old_line.start..old_line.end - edit.range.len() + edit.replacement.len()));
+        let reprojected_region = Some((
+            old_line.clone(),
+            old_line.start..old_line.end - edit.range.len() + edit.replacement.len(),
+        ));
         let mut next_projected_block_id = self.next_projected_block_id;
         let (projection, range_work) = match splice_line_local_projection(
             previous_projection,
@@ -1298,39 +1546,74 @@ impl Document {
     }
 
     fn markdown_edits_fill_empty_list_item(&self, edits: &[TextEdit]) -> bool {
-        self.format() == Format::Markdown && edits.iter().any(|edit| {
-            // A structural break in an empty first body can split its item
-            // while moving retained continuation ownership to the new marker.
-            // The former paragraph-local classifier cannot prove that change.
-            edit.replacement.contains('\n') && edit.range.is_empty()
-                && self.projection().blocks_for_region(&edit.range).iter().any(|block| {
-                    block.range == edit.range
-                        && matches!(block.kind, super::super::BlockKind::ListItem { item_start: true, .. })
-                })
-                || edit.range.is_empty() && !edit.replacement.trim().is_empty()
-                    && self.projection().blocks_for_region(&edit.range).iter().any(|block| {
-                        if block.range != edit.range
-                            || !matches!(block.kind, super::super::BlockKind::ListItem { item_start: true, .. }) {
-                            return false;
-                        }
-                        // Filling an empty item beside a blank separator can
-                        // change looseness in either direction, including in
-                        // ancestor lists as continuation ownership changes.
-                        // Retaining any old looseness is unsound here.
-                        let at = block.range.start;
-                        let length = self.projection().text_tree().byte_len();
-                        [at.checked_sub(1).map(|before| (before, before)),
-                            (at < length).then_some((at + 1, at))]
-                            .into_iter().flatten().any(|(neighbor, boundary)| {
-                                self.projection().blocks_for_region(&(neighbor..neighbor)).iter()
-                                    .any(|neighbor| neighbor.list_level().is_some())
-                                    && self.markdown_source_separator_count(boundary..boundary + 1)
-                                        .map_or(true, |count| count > 1)
+        self.format() == Format::Markdown
+            && edits.iter().any(|edit| {
+                // A structural break in an empty first body can split its item
+                // while moving retained continuation ownership to the new marker.
+                // The former paragraph-local classifier cannot prove that change.
+                edit.replacement.contains('\n')
+                    && edit.range.is_empty()
+                    && self
+                        .projection()
+                        .blocks_for_region(&edit.range)
+                        .iter()
+                        .any(|block| {
+                            block.range == edit.range
+                                && matches!(
+                                    block.kind,
+                                    super::super::BlockKind::ListItem {
+                                        item_start: true,
+                                        ..
+                                    }
+                                )
+                        })
+                    || edit.range.is_empty()
+                        && !edit.replacement.trim().is_empty()
+                        && self
+                            .projection()
+                            .blocks_for_region(&edit.range)
+                            .iter()
+                            .any(|block| {
+                                if block.range != edit.range
+                                    || !matches!(
+                                        block.kind,
+                                        super::super::BlockKind::ListItem {
+                                            item_start: true,
+                                            ..
+                                        }
+                                    )
+                                {
+                                    return false;
+                                }
+                                // Filling an empty item beside a blank separator can
+                                // change looseness in either direction, including in
+                                // ancestor lists as continuation ownership changes.
+                                // Retaining any old looseness is unsound here.
+                                let at = block.range.start;
+                                let length = self.projection().text_tree().byte_len();
+                                [
+                                    at.checked_sub(1).map(|before| (before, before)),
+                                    (at < length).then_some((at + 1, at)),
+                                ]
+                                .into_iter()
+                                .flatten()
+                                .any(|(neighbor, boundary)| {
+                                    self.projection()
+                                        .blocks_for_region(&(neighbor..neighbor))
+                                        .iter()
+                                        .any(|neighbor| neighbor.list_level().is_some())
+                                        && self
+                                            .markdown_source_separator_count(boundary..boundary + 1)
+                                            .map_or(true, |count| count > 1)
+                                })
                             })
-                    })
-                || markdown_list_structure::empty_insertion_patches(self, &edit.range, &edit.replacement)
-                .is_ok_and(|patches| patches.is_some())
-                || edit.range.is_empty() && !edit.replacement.is_empty()
+                    || markdown_list_structure::empty_insertion_patches(
+                        self,
+                        &edit.range,
+                        &edit.replacement,
+                    )
+                    .is_ok_and(|patches| patches.is_some())
+                    || edit.range.is_empty() && !edit.replacement.is_empty()
                     && self.projection().blocks_for_region(&edit.range).iter().any(|block| {
                         block.range == edit.range
                             && matches!(block.kind, super::super::BlockKind::ListItem { .. })
@@ -1345,7 +1628,7 @@ impl Document {
                         block.range.start == edit.range.start + 1
                             && !matches!(block.kind, super::super::BlockKind::ListItem { .. })
                     })
-        })
+            })
     }
 
     fn can_inherit_markdown_list_context(
@@ -1353,14 +1636,20 @@ impl Document {
         edits: &[TextEdit],
         patches: &[SourcePatch],
     ) -> bool {
-        if self.format() != Format::Markdown || edits.is_empty()
-            || self.markdown_edits_fill_empty_list_item(edits) {
+        if self.format() != Format::Markdown
+            || edits.is_empty()
+            || self.markdown_edits_fill_empty_list_item(edits)
+        {
             return false;
         }
         let mut source_bodies = Vec::new();
         for (index, edit) in edits.iter().enumerate() {
-            if markdown_list_structure::empty_insertion_patches(self, &edit.range, &edit.replacement)
-                .is_ok_and(|patches| patches.is_some())
+            if markdown_list_structure::empty_insertion_patches(
+                self,
+                &edit.range,
+                &edit.replacement,
+            )
+            .is_ok_and(|patches| patches.is_some())
             {
                 return false;
             }
@@ -1390,55 +1679,62 @@ impl Document {
         // stack may begin before this local parse region, so retain its already
         // validated level, ordinal, and paragraph membership.
         patches.iter().all(|patch| {
-            source_bodies
-                .iter()
-                .any(|body| {
-                    if body.start > patch.range.start || patch.range.end > body.end {
+            source_bodies.iter().any(|body| {
+                if body.start > patch.range.start || patch.range.end > body.end {
+                    return false;
+                }
+                // An authored prefix can create another list/quote/heading
+                // inside the retained item. Its old container partition is
+                // no longer proof of the candidate's structure, even though
+                // the patch lies entirely inside the old visible body.
+                let Ok(replacement) = self
+                    .encoding()
+                    .decode_region(&patch.replacement, patch.range.start)
+                else {
+                    return false;
+                };
+                if replacement.text.contains(['\r', '\n']) {
+                    return false;
+                }
+                if patch.range.start == body.start {
+                    if replacement.text.starts_with([' ', '\t']) {
+                        // Raw clipboard source is not necessarily escaped
+                        // like typed prose. Leading whitespace may become
+                        // list padding, so require the parsed candidate.
                         return false;
                     }
-                    // An authored prefix can create another list/quote/heading
-                    // inside the retained item. Its old container partition is
-                    // no longer proof of the candidate's structure, even though
-                    // the patch lies entirely inside the old visible body.
-                    let Ok(replacement) = self.encoding().decode_region(&patch.replacement, patch.range.start) else {
-                        return false;
-                    };
-                    if replacement.text.contains(['\r', '\n']) {
+                    let prefix = replacement.text.trim_start_matches([' ', '\t']);
+                    let begins_item = super::super::markdown_blocks::marker_prefix_geometry(prefix)
+                        .is_some_and(|(content, _)| {
+                            content < prefix.len()
+                                || prefix.ends_with([' ', '\t'])
+                                || patch.range.end == body.end
+                        });
+                    let rule = prefix.len() >= 3
+                        && ['-', '*', '_']
+                            .iter()
+                            .any(|marker| prefix.chars().all(|ch| ch == *marker));
+                    let task = prefix.as_bytes();
+                    let begins_task = task.first() == Some(&b'[')
+                        && task
+                            .get(1)
+                            .is_some_and(|byte| matches!(byte, b' ' | b'\t' | b'x' | b'X'))
+                        && task.get(2) == Some(&b']')
+                        && task.get(3).is_some_and(|byte| byte.is_ascii_whitespace());
+                    if begins_item
+                        || begins_task
+                        || rule
+                        || prefix.starts_with('>')
+                        || prefix.trim_start_matches('#').starts_with([' ', '\t'])
+                            && prefix.starts_with('#')
+                        || prefix.starts_with("```")
+                        || prefix.starts_with("~~~")
+                    {
                         return false;
                     }
-                    if patch.range.start == body.start {
-                        if replacement.text.starts_with([' ', '\t']) {
-                            // Raw clipboard source is not necessarily escaped
-                            // like typed prose. Leading whitespace may become
-                            // list padding, so require the parsed candidate.
-                            return false;
-                        }
-                        let prefix = replacement.text.trim_start_matches([' ', '\t']);
-                        let begins_item = super::super::markdown_blocks::marker_prefix_geometry(prefix)
-                            .is_some_and(|(content, _)| {
-                                content < prefix.len()
-                                    || prefix.ends_with([' ', '\t'])
-                                    || patch.range.end == body.end
-                            });
-                        let rule = prefix.len() >= 3
-                            && ['-', '*', '_'].iter().any(|marker| prefix.chars().all(|ch| ch == *marker));
-                        let task = prefix.as_bytes();
-                        let begins_task = task.first() == Some(&b'[')
-                            && task.get(1).is_some_and(|byte| matches!(byte, b' ' | b'\t' | b'x' | b'X'))
-                            && task.get(2) == Some(&b']')
-                            && task.get(3).is_some_and(|byte| byte.is_ascii_whitespace());
-                        if begins_item || begins_task || rule
-                            || prefix.starts_with('>')
-                            || prefix.trim_start_matches('#').starts_with([' ', '\t'])
-                                && prefix.starts_with('#')
-                            || prefix.starts_with("```")
-                            || prefix.starts_with("~~~")
-                        {
-                            return false;
-                        }
-                    }
-                    true
-                })
+                }
+                true
+            })
         })
     }
 
@@ -1457,24 +1753,39 @@ impl Document {
             return Ok(input.clone());
         };
         let Ok(capture_start) = self.projection().map_source_boundary(
-            self.revision(), old_source_start, BoundaryAffinity::Downstream,
-        ) else { return Ok(input.clone()); };
+            self.revision(),
+            old_source_start,
+            BoundaryAffinity::Downstream,
+        ) else {
+            return Ok(input.clone());
+        };
         let blocks = self.projection().blocks_for_region(
             &(capture_start.formatted_offset.min(old_formatted.start)..old_formatted.end),
         );
         let mut omitted_items = std::collections::BTreeMap::new();
         for block in &blocks {
-            let Some(item) = block.containers.iter().rev()
+            let Some(item) = block
+                .containers
+                .iter()
+                .rev()
                 .find(|member| member.container.kind == super::super::ContainerKind::ListItem)
-            else { continue; };
+            else {
+                continue;
+            };
             let omitted = omitted_items.entry(item.container.id).or_insert(true);
             if item.starts_here {
-                let at = self.projection().source_insertion_point(block.range.start, true)
+                let at = self
+                    .projection()
+                    .source_insertion_point(block.range.start, true)
                     .ok_or(DocumentError::AmbiguousProjection)?;
-                let row = self.state().source_hard_lines.line_at_offset(at)
+                let row = self
+                    .state()
+                    .source_hard_lines
+                    .line_at_offset(at)
                     .and_then(|index| self.state().source_hard_lines.get(index))
                     .ok_or(DocumentError::AmbiguousProjection)?;
-                let row_start = rebase_source_boundary(row.start, patches, Association::BeforeInsertion)?;
+                let row_start =
+                    rebase_source_boundary(row.start, patches, Association::BeforeInsertion)?;
                 if row_start >= first_source {
                     *omitted = false;
                 }
@@ -1486,41 +1797,79 @@ impl Document {
         // parser-only removal when the first character is inserted; otherwise
         // a tab or four spaces at this restart falsely gives it Code style.
         for block in &blocks {
-            if !block.range.is_empty() || block.range.start < old_formatted.start
-                || block.range.end > old_formatted.end || block.style.is_code_block()
+            if !block.range.is_empty()
+                || block.range.start < old_formatted.start
+                || block.range.end > old_formatted.end
+                || block.style.is_code_block()
                 || !matches!(block.kind, super::super::BlockKind::ListItem { .. })
-                || !block.containers.iter().rev()
+                || !block
+                    .containers
+                    .iter()
+                    .rev()
                     .find(|member| member.container.kind == super::super::ContainerKind::ListItem)
                     .is_some_and(|member| omitted_items.get(&member.container.id) == Some(&true))
-            { continue; }
-            let at = self.projection().source_insertion_point(block.range.start, true)
+            {
+                continue;
+            }
+            let at = self
+                .projection()
+                .source_insertion_point(block.range.start, true)
                 .ok_or(DocumentError::AmbiguousProjection)?;
-            let row = self.state().source_hard_lines.line_at_offset(at)
+            let row = self
+                .state()
+                .source_hard_lines
+                .line_at_offset(at)
                 .and_then(|index| self.state().source_hard_lines.get(index))
                 .ok_or(DocumentError::AmbiguousProjection)?;
             prefixes.insert(row.start, at);
         }
         for span in self.projection().provenance_for_region(old_formatted) {
-            let owner = blocks.partition_point(|block| block.range.start <= span.formatted.start)
-                .checked_sub(1).and_then(|index| blocks.get(index));
-            if span.formatted.is_empty() || span.source.is_empty()
+            let owner = blocks
+                .partition_point(|block| block.range.start <= span.formatted.start)
+                .checked_sub(1)
+                .and_then(|index| blocks.get(index));
+            if span.formatted.is_empty()
+                || span.source.is_empty()
                 || !owner.is_some_and(|block| {
-                    span.formatted.end <= block.range.end && !block.style.is_code_block()
+                    span.formatted.end <= block.range.end
+                        && !block.style.is_code_block()
                         && matches!(block.kind, super::super::BlockKind::ListItem { .. })
-                        && block.containers.iter().rev()
-                            .find(|member| member.container.kind == super::super::ContainerKind::ListItem)
-                            .is_some_and(|member| omitted_items.get(&member.container.id) == Some(&true))
+                        && block
+                            .containers
+                            .iter()
+                            .rev()
+                            .find(|member| {
+                                member.container.kind == super::super::ContainerKind::ListItem
+                            })
+                            .is_some_and(|member| {
+                                omitted_items.get(&member.container.id) == Some(&true)
+                            })
                 })
             {
                 continue;
             }
-            let Some(index) = self.state().source_hard_lines.line_at_offset(span.source.start) else { continue; };
-            let row = self.state().source_hard_lines.get(index).ok_or(DocumentError::VerificationFailed)?;
+            let Some(index) = self
+                .state()
+                .source_hard_lines
+                .line_at_offset(span.source.start)
+            else {
+                continue;
+            };
+            let row = self
+                .state()
+                .source_hard_lines
+                .get(index)
+                .ok_or(DocumentError::VerificationFailed)?;
             if span.source.end > row.end || prefixes.contains_key(&row.start) {
                 continue;
             }
-            if self.projection().text_tree().slice(span.formatted.clone())
-                .map_err(DocumentError::FormattedTextStorage)?.chars().all(|ch| ch == '\n')
+            if self
+                .projection()
+                .text_tree()
+                .slice(span.formatted.clone())
+                .map_err(DocumentError::FormattedTextStorage)?
+                .chars()
+                .all(|ch| ch == '\n')
             {
                 continue;
             }
@@ -1531,16 +1880,34 @@ impl Document {
         // this regional restart. Remove the common ancestor indentation only
         // from parser input; its source bytes and restored list owners remain.
         let lines = super::super::paragraph_flow::source_lines(input);
-        if let Some(first) = lines.iter().find(|line| !input.text[(*line).clone()].trim().is_empty()) {
+        if let Some(first) = lines
+            .iter()
+            .find(|line| !input.text[(*line).clone()].trim().is_empty())
+        {
             let row = &input.text[first.clone()];
             let indentation = row.bytes().take_while(|byte| *byte == b' ').count();
-            if indentation > 0 && super::super::markdown_blocks::marker_prefix_length(&row[indentation..]).is_some() {
-                let common = lines.iter().filter(|line| !input.text[(*line).clone()].trim().is_empty())
-                    .map(|line| input.text[line.clone()].bytes().take_while(|byte| *byte == b' ').count())
-                    .min().unwrap_or(0);
+            if indentation > 0
+                && super::super::markdown_blocks::marker_prefix_length(&row[indentation..])
+                    .is_some()
+            {
+                let common = lines
+                    .iter()
+                    .filter(|line| !input.text[(*line).clone()].trim().is_empty())
+                    .map(|line| {
+                        input.text[line.clone()]
+                            .bytes()
+                            .take_while(|byte| *byte == b' ')
+                            .count()
+                    })
+                    .min()
+                    .unwrap_or(0);
                 if common > 0 {
-                    removed.extend(lines.iter().filter(|line| !input.text[(*line).clone()].trim().is_empty())
-                        .map(|line| line.start..line.start + common));
+                    removed.extend(
+                        lines
+                            .iter()
+                            .filter(|line| !input.text[(*line).clone()].trim().is_empty())
+                            .map(|line| line.start..line.start + common),
+                    );
                 }
             }
         }
@@ -1549,11 +1916,16 @@ impl Document {
             let visible = rebase_source_boundary(visible, patches, Association::BeforeInsertion)?;
             let first = input.unit_partition_point(|unit| unit.source.start < start);
             let end = input.unit_partition_point(|unit| unit.source.end <= visible);
-            if first >= end { continue; }
+            if first >= end {
+                continue;
+            }
             let first = input.unit(first).unwrap().normalized.start;
             let prefix = &input.text[first..input.unit(end - 1).unwrap().normalized.end];
             let quote = super::super::markdown_quotes::prefix(prefix);
-            let white = prefix[quote..].bytes().take_while(|byte| matches!(byte, b' ' | b'\t')).count();
+            let white = prefix[quote..]
+                .bytes()
+                .take_while(|byte| matches!(byte, b' ' | b'\t'))
+                .count();
             if white > 0 {
                 let at = first + quote;
                 removed.push(at..at + white);
@@ -1564,7 +1936,9 @@ impl Document {
         for range in removed {
             if let Some(last) = merged.last_mut().filter(|last| range.start <= last.end) {
                 last.end = last.end.max(range.end);
-            } else { merged.push(range); }
+            } else {
+                merged.push(range);
+            }
         }
         let removed = merged;
         let mut result = super::super::line_endings::NormalizedText::new(input.encoding);
@@ -1572,16 +1946,29 @@ impl Document {
         let mut ending = 0;
         let mut hidden = 0;
         for unit in input.units() {
-            while hidden < removed.len() && removed[hidden].end <= unit.normalized.start { hidden += 1; }
-            if removed.get(hidden).is_some_and(|range| range.contains(&unit.normalized.start)) { continue; }
+            while hidden < removed.len() && removed[hidden].end <= unit.normalized.start {
+                hidden += 1;
+            }
+            if removed
+                .get(hidden)
+                .is_some_and(|range| range.contains(&unit.normalized.start))
+            {
+                continue;
+            }
             let start = result.text.len();
             result.text.push_str(&input.text[unit.normalized.clone()]);
             let mut next = unit.clone();
             next.normalized = start..result.text.len();
-            while ending < input.endings.len() && input.endings[ending].normalized.start < unit.normalized.start {
+            while ending < input.endings.len()
+                && input.endings[ending].normalized.start < unit.normalized.start
+            {
                 ending += 1;
             }
-            if let Some(original) = input.endings.get(ending).filter(|ending| ending.normalized == unit.normalized) {
+            if let Some(original) = input
+                .endings
+                .get(ending)
+                .filter(|ending| ending.normalized == unit.normalized)
+            {
                 let mut original = original.clone();
                 original.normalized = next.normalized.clone();
                 result.endings.push(original);
@@ -1609,7 +1996,9 @@ impl Document {
                     self.projection()
                         .text_tree()
                         .slice(range)
-                        .is_ok_and(|text| super::super::markdown_syntax::needs_reference_context(&text))
+                        .is_ok_and(|text| {
+                            super::super::markdown_syntax::needs_reference_context(&text)
+                        })
                 })
         })
     }
@@ -1625,40 +2014,75 @@ impl Document {
         // A reference image hides its brackets in WYSIWYG, but its
         // destination still depends on definitions outside this paragraph.
         // Regional reparsing must retain that global grammar dependency.
-        if self.projection().blocks_for_region(range).iter().any(|block|
-            self.projection().inline_images_for_region(&block.range).iter().any(|image| !image.inline && !image.html)) {
+        if self
+            .projection()
+            .blocks_for_region(range)
+            .iter()
+            .any(|block| {
+                self.projection()
+                    .inline_images_for_region(&block.range)
+                    .iter()
+                    .any(|image| !image.inline && !image.html)
+            })
+        {
             return true;
         }
-        let reference = |span: &StyleSpan| span.application == StyleApplication::Automatic("Markdown reference".into());
+        let reference = |span: &StyleSpan| {
+            span.application == StyleApplication::Automatic("Markdown reference".into())
+        };
         // Reference definitions may span several physical rows. A
         // continuation row has no bracket of its own, but carries the
         // same global dependency; boundary insertions touch it too.
         self.projection()
-            .style_spans_for_region(&(range.start.saturating_sub(1)
-                ..range.end.saturating_add(1).min(self.projection().text_tree().byte_len())))
-            .iter().any(reference)
-            || self.projection().blocks_for_region(range).iter().any(|block|
-                self.projection().style_spans_for_region(&block.range).iter().any(reference))
+            .style_spans_for_region(
+                &(range.start.saturating_sub(1)
+                    ..range
+                        .end
+                        .saturating_add(1)
+                        .min(self.projection().text_tree().byte_len())),
+            )
+            .iter()
+            .any(reference)
+            || self
+                .projection()
+                .blocks_for_region(range)
+                .iter()
+                .any(|block| {
+                    self.projection()
+                        .style_spans_for_region(&block.range)
+                        .iter()
+                        .any(reference)
+                })
     }
 
     /// Whether a heading block takes its level from an underline row rather
     /// than ATX markers on its own row.
     fn markdown_setext_heading(&self, block: &super::super::Block) -> Result<bool, DocumentError> {
-        let content = self.projection().source_range(block.range.clone())
+        let content = self
+            .projection()
+            .source_range(block.range.clone())
             .ok_or(DocumentError::AmbiguousProjection)?;
         let lines = &self.state().source_hard_lines;
-        let line = lines.line_at_offset(content.end.saturating_sub(1).max(content.start))
+        let line = lines
+            .line_at_offset(content.end.saturating_sub(1).max(content.start))
             .ok_or(DocumentError::AmbiguousProjection)?;
-        let Some(next) = lines.get(line + 1) else { return Ok(false) };
+        let Some(next) = lines.get(line + 1) else {
+            return Ok(false);
+        };
         if next.len() > 4096 {
             return Ok(false);
         }
-        let bytes = self.state().source.bytes_in(next.clone()).ok_or(DocumentError::AmbiguousProjection)?;
+        let bytes = self
+            .state()
+            .source
+            .bytes_in(next.clone())
+            .ok_or(DocumentError::AmbiguousProjection)?;
         let row = self.encoding().decode_region(&bytes, next.start)?.text;
         let underline = super::super::markdown_quotes::prefix(&row);
         let underline = row[underline..].trim();
-        Ok(!underline.is_empty() && (underline.bytes().all(|byte| byte == b'=')
-            || underline.bytes().all(|byte| byte == b'-')))
+        Ok(!underline.is_empty()
+            && (underline.bytes().all(|byte| byte == b'=')
+                || underline.bytes().all(|byte| byte == b'-')))
     }
 
     pub(super) fn line_local_projection_region(
@@ -1671,18 +2095,41 @@ impl Document {
 
     /// Whether a patch adds or removes a quote marker in its row's container
     /// prefix: only whitespace and quote markers precede it there.
-    fn patches_change_row_quote_prefix(&self, patches: &[SourcePatch]) -> Result<bool, DocumentError> {
+    fn patches_change_row_quote_prefix(
+        &self,
+        patches: &[SourcePatch],
+    ) -> Result<bool, DocumentError> {
         const PREFIX_LIMIT: usize = 64;
         for patch in patches {
-            let Some(row) = self.state().source_hard_lines.line_at_offset(patch.range.start)
-                .and_then(|line| self.state().source_hard_lines.get(line)) else { continue; };
-            if patch.range.start - row.start > PREFIX_LIMIT { continue; }
-            let before = self.state().source.bytes_in(row.start..patch.range.start)
-                .ok_or(DocumentError::AmbiguousProjection)?;
-            if !self.encoding().decode_region(&before, row.start)?.text.chars().all(|c| matches!(c, ' ' | '\t' | '>')) {
+            let Some(row) = self
+                .state()
+                .source_hard_lines
+                .line_at_offset(patch.range.start)
+                .and_then(|line| self.state().source_hard_lines.get(line))
+            else {
+                continue;
+            };
+            if patch.range.start - row.start > PREFIX_LIMIT {
                 continue;
             }
-            let old = self.state().source.bytes_in(patch.range.start..patch.range.end.min(patch.range.start + PREFIX_LIMIT))
+            let before = self
+                .state()
+                .source
+                .bytes_in(row.start..patch.range.start)
+                .ok_or(DocumentError::AmbiguousProjection)?;
+            if !self
+                .encoding()
+                .decode_region(&before, row.start)?
+                .text
+                .chars()
+                .all(|c| matches!(c, ' ' | '\t' | '>'))
+            {
+                continue;
+            }
+            let old = self
+                .state()
+                .source
+                .bytes_in(patch.range.start..patch.range.end.min(patch.range.start + PREFIX_LIMIT))
                 .ok_or(DocumentError::AmbiguousProjection)?;
             let new = &patch.replacement[..patch.replacement.len().min(PREFIX_LIMIT)];
             for bytes in [&old[..], new] {
@@ -1711,40 +2158,80 @@ impl Document {
         if self.markdown_edit_needs_reference_context(edits) {
             return candidate::decline(Strategy::LineLocal, "edit needs reference definitions");
         }
-        if edits.iter().any(|edit| self.projection().table_at(edit.range.start).is_some() || self.projection().table_at(edit.range.end).is_some()) { return candidate::decline(Strategy::LineLocal, "edit touches a table"); }
+        if edits.iter().any(|edit| {
+            self.projection().table_at(edit.range.start).is_some()
+                || self.projection().table_at(edit.range.end).is_some()
+        }) {
+            return candidate::decline(Strategy::LineLocal, "edit touches a table");
+        }
         let fills_empty_item = self.markdown_edits_fill_empty_list_item(edits);
-        if self.format() == Format::Markdown && edits.iter().any(|edit| {
-            // Unclosed HTML can own text beyond the regional list context.
-            self.projection().blocks_for_region(&edit.range).iter().any(|block| {
-                block.range.is_empty() && block.kind == super::super::BlockKind::Paragraph
-                    && self.projection().blocks_for_region(&(
-                        block.range.start.saturating_sub(1)
-                            ..block.range.end.saturating_add(1).min(self.projection().text_tree().byte_len())
-                    )).iter().any(|neighbor| neighbor.markdown_html)
+        if self.format() == Format::Markdown
+            && edits.iter().any(|edit| {
+                // Unclosed HTML can own text beyond the regional list context.
+                self.projection()
+                    .blocks_for_region(&edit.range)
+                    .iter()
+                    .any(|block| {
+                        block.range.is_empty()
+                            && block.kind == super::super::BlockKind::Paragraph
+                            && self
+                                .projection()
+                                .blocks_for_region(
+                                    &(block.range.start.saturating_sub(1)
+                                        ..block
+                                            .range
+                                            .end
+                                            .saturating_add(1)
+                                            .min(self.projection().text_tree().byte_len())),
+                                )
+                                .iter()
+                                .any(|neighbor| neighbor.markdown_html)
+                    })
             })
-        }) { return candidate::decline(Strategy::LineLocal, "empty paragraph beside unclosed HTML"); }
+        {
+            return candidate::decline(Strategy::LineLocal, "empty paragraph beside unclosed HTML");
+        }
         // An explicit prose separator proves independence from the following
         // paragraph. Capture its small source contributor, never that body's
         // potentially unbounded physical line.
         let mut retained_separator = if self.format() == Format::Markdown {
-            edits.first().and_then(|edit| {
-                let line = self.projection().hard_line_at_offset(edit.range.start)?;
-                let row = self.projection().hard_line_range(line)?;
-                if !edits.iter().all(|edit| row.start <= edit.range.start
-                    && edit.range.end <= row.end && !edit.replacement.contains(['\n', '\r'])) {
-                    return None;
-                }
-                let blocks = self.projection().blocks_for_region(&row);
-                if !blocks.iter().any(|block| block.range == row
-                    && block.kind == super::super::BlockKind::Paragraph && block.quote_depth == 0
-                    && !block.markdown_html) {
-                    return None;
-                }
-                self.projection().provenance_for_region(&(row.end..row.end + 1))
-                    .into_iter().find(|span| span.formatted == (row.end..row.end + 1)
-                        && !span.source.is_empty()).map(|span| span.source)
-            }).filter(|boundary| markdown_block_styles::explicit_paragraph_separator(
-                self, boundary, source_patches).unwrap_or(false))
+            edits
+                .first()
+                .and_then(|edit| {
+                    let line = self.projection().hard_line_at_offset(edit.range.start)?;
+                    let row = self.projection().hard_line_range(line)?;
+                    if !edits.iter().all(|edit| {
+                        row.start <= edit.range.start
+                            && edit.range.end <= row.end
+                            && !edit.replacement.contains(['\n', '\r'])
+                    }) {
+                        return None;
+                    }
+                    let blocks = self.projection().blocks_for_region(&row);
+                    if !blocks.iter().any(|block| {
+                        block.range == row
+                            && block.kind == super::super::BlockKind::Paragraph
+                            && block.quote_depth == 0
+                            && !block.markdown_html
+                    }) {
+                        return None;
+                    }
+                    self.projection()
+                        .provenance_for_region(&(row.end..row.end + 1))
+                        .into_iter()
+                        .find(|span| {
+                            span.formatted == (row.end..row.end + 1) && !span.source.is_empty()
+                        })
+                        .map(|span| span.source)
+                })
+                .filter(|boundary| {
+                    markdown_block_styles::explicit_paragraph_separator(
+                        self,
+                        boundary,
+                        source_patches,
+                    )
+                    .unwrap_or(false)
+                })
         } else {
             None
         };
@@ -1758,11 +2245,16 @@ impl Document {
                 for bytes in [&old, &patch.replacement] {
                     let decoded = self.encoding().decode_region(bytes, patch.range.start)?;
                     if !normalize(&decoded, self.file_format()).endings.is_empty() {
-                        if !fills_empty_item && !retained_separator.as_ref().is_some_and(|separator| {
-                            separator.start < patch.range.start
-                                && patch.range.end <= separator.end
-                        }) {
-                            return candidate::decline(Strategy::LineLocal, "patch changes line endings outside a retained separator");
+                        if !fills_empty_item
+                            && !retained_separator.as_ref().is_some_and(|separator| {
+                                separator.start < patch.range.start
+                                    && patch.range.end <= separator.end
+                            })
+                        {
+                            return candidate::decline(
+                                Strategy::LineLocal,
+                                "patch changes line endings outside a retained separator",
+                            );
                         }
                     }
                 }
@@ -1847,29 +2339,48 @@ impl Document {
             // edit replaces the heading's whole text, the regional parse loses
             // the contributor that ties its row to that underline and would
             // publish a paragraph.
-            if blocks.iter().any(|block| matches!(block.kind, super::super::BlockKind::Heading(_))
-                && !block.range.is_empty()
-                && edits.iter().any(|edit| edit.range.start <= block.range.start && block.range.end <= edit.range.end)
-                && self.markdown_setext_heading(block).unwrap_or(true))
-            {
-                return candidate::decline(Strategy::LineLocal, "edit replaces a setext heading's whole text");
+            if blocks.iter().any(|block| {
+                matches!(block.kind, super::super::BlockKind::Heading(_))
+                    && !block.range.is_empty()
+                    && edits.iter().any(|edit| {
+                        edit.range.start <= block.range.start && block.range.end <= edit.range.end
+                    })
+                    && self.markdown_setext_heading(block).unwrap_or(true)
+            }) {
+                return candidate::decline(
+                    Strategy::LineLocal,
+                    "edit replaces a setext heading's whole text",
+                );
             }
             // Authored rows added at an empty paragraph (an alert marker
             // above its empty body) leave no visible row for the regional row
             // map to pair with the neighbor captured below that paragraph.
-            if authored_syntax && blocks.iter().any(|block| block.range.is_empty())
-                && source_patches.iter().any(|patch| patch.replacement.contains(&b'\n') || patch.replacement.contains(&b'\r'))
+            if authored_syntax
+                && blocks.iter().any(|block| block.range.is_empty())
+                && source_patches.iter().any(|patch| {
+                    patch.replacement.contains(&b'\n') || patch.replacement.contains(&b'\r')
+                })
             {
-                return candidate::decline(Strategy::LineLocal, "authored rows at an empty paragraph");
+                return candidate::decline(
+                    Strategy::LineLocal,
+                    "authored rows at an empty paragraph",
+                );
             }
             // New block syntax before blank rows can take ownership of them
             // (an item owns following blank lines), which the edited row's
             // parse cannot see.
-            if authored_syntax && last_line + 1 < self.projection().hard_line_count()
-                && self.projection().blocks_for_region(&self.projection().hard_line_range(last_line + 1).unwrap())
-                    .iter().any(|block| block.range.is_empty())
+            if authored_syntax
+                && last_line + 1 < self.projection().hard_line_count()
+                && self
+                    .projection()
+                    .blocks_for_region(&self.projection().hard_line_range(last_line + 1).unwrap())
+                    .iter()
+                    .any(|block| block.range.is_empty())
             {
-                return candidate::decline(Strategy::LineLocal, "authored syntax precedes empty paragraphs");
+                return candidate::decline(
+                    Strategy::LineLocal,
+                    "authored syntax precedes empty paragraphs",
+                );
             }
             if fills_empty_item && last_line + 1 < self.projection().hard_line_count() {
                 // Filling an empty marker can change the ownership of the
@@ -1877,15 +2388,26 @@ impl Document {
                 // affected neighbor are part of the same list grammar proof.
                 let next = self.projection().hard_line_range(last_line + 1).unwrap();
                 let neighbors = self.projection().blocks_for_region(&next);
-                if neighbors.iter().any(|block| block.markdown_html) { return candidate::decline(Strategy::LineLocal, "HTML follows a filled empty list item"); }
+                if neighbors.iter().any(|block| block.markdown_html) {
+                    return candidate::decline(
+                        Strategy::LineLocal,
+                        "HTML follows a filled empty list item",
+                    );
+                }
                 // Filled, the item can also own the blank rows after it. The
                 // block beyond them decides where it ends, which a parse that
                 // stops at those rows cannot see.
                 if neighbors.iter().any(|block| block.range.is_empty()) {
-                    return candidate::decline(Strategy::LineLocal, "blank rows follow a filled empty list item");
+                    return candidate::decline(
+                        Strategy::LineLocal,
+                        "blank rows follow a filled empty list item",
+                    );
                 }
                 if let Some(last) = neighbors.last() {
-                    last_line = self.projection().hard_line_at_offset(last.range.end).unwrap();
+                    last_line = self
+                        .projection()
+                        .hard_line_at_offset(last.range.end)
+                        .unwrap();
                     retained_separator = None;
                 }
             }
@@ -1895,18 +2417,26 @@ impl Document {
             if last_line + 1 < self.projection().hard_line_count() {
                 let next = self.projection().hard_line_range(last_line + 1).unwrap();
                 let neighbors = self.projection().blocks_for_region(&next);
-                if retained_separator.is_none() && blocks.iter().any(|block| {
-                    block.range.is_empty() && block.kind == super::super::BlockKind::Paragraph
-                })
+                if retained_separator.is_none()
+                    && blocks.iter().any(|block| {
+                        block.range.is_empty() && block.kind == super::super::BlockKind::Paragraph
+                    })
                 {
                     if neighbors.iter().any(|block| {
                         block.markdown_html
-                            || super::super::edit_boundary::is_code_paragraph(self, block).unwrap_or(true)
+                            || super::super::edit_boundary::is_code_paragraph(self, block)
+                                .unwrap_or(true)
                     }) {
-                        return candidate::decline(Strategy::LineLocal, "code or HTML follows the edited prose");
+                        return candidate::decline(
+                            Strategy::LineLocal,
+                            "code or HTML follows the edited prose",
+                        );
                     }
                     if let Some(last) = neighbors.last() {
-                        last_line = self.projection().hard_line_at_offset(last.range.end).unwrap();
+                        last_line = self
+                            .projection()
+                            .hard_line_at_offset(last.range.end)
+                            .unwrap();
                     }
                 }
             }
@@ -1915,12 +2445,21 @@ impl Document {
             // That ownership change reaches beyond the edited rows. List
             // markers are covered by the list-context checks below.
             if self.patches_change_row_quote_prefix(source_patches)?
-                && [first_line.checked_sub(1), Some(last_line + 1)].into_iter().flatten()
+                && [first_line.checked_sub(1), Some(last_line + 1)]
+                    .into_iter()
+                    .flatten()
                     .filter_map(|line| self.projection().hard_line_range(line))
-                    .any(|row| self.projection().blocks_for_region(&row).iter()
-                        .any(|block| !block.containers.is_empty()))
+                    .any(|row| {
+                        self.projection()
+                            .blocks_for_region(&row)
+                            .iter()
+                            .any(|block| !block.containers.is_empty())
+                    })
             {
-                return candidate::decline(Strategy::LineLocal, "quote syntax beside another container");
+                return candidate::decline(
+                    Strategy::LineLocal,
+                    "quote syntax beside another container",
+                );
             }
             if !self.can_inherit_markdown_list_context(edits, source_patches) {
                 let in_list = |line| {
@@ -1930,36 +2469,63 @@ impl Document {
                             self.projection()
                                 .blocks_for_region(&range)
                                 .iter()
-                                .any(|block| matches!(block.kind, super::super::BlockKind::ListItem { .. })
-                                    || block.containers.iter().any(|member|
-                                        matches!(member.container.kind, super::super::ContainerKind::List { .. })))
+                                .any(|block| {
+                                    matches!(block.kind, super::super::BlockKind::ListItem { .. })
+                                        || block.containers.iter().any(|member| {
+                                            matches!(
+                                                member.container.kind,
+                                                super::super::ContainerKind::List { .. }
+                                            )
+                                        })
+                                })
                         })
                 };
                 let empty_beside_list = blocks.iter().any(|block| block.range.is_empty())
                     && (first_line.checked_sub(1).is_some_and(in_list)
-                        || (last_line + 1 < self.projection().hard_line_count() && in_list(last_line + 1)));
+                        || (last_line + 1 < self.projection().hard_line_count()
+                            && in_list(last_line + 1)));
                 if authored_syntax || (first_line..=last_line).any(in_list) || empty_beside_list {
                     // List grammar reaches adjacent items even when an editable
                     // empty paragraph lies between them. Creation also changes
                     // a neighboring list's first item and tight/loose spacing.
                     // Only literal body edits can inherit those dependencies.
                     let indexed = self.projection().list_indentation_blocks();
-                    let first = indexed.index_touching_point(self.projection().hard_line_range(first_line).unwrap().start)
+                    let first = indexed
+                        .index_touching_point(
+                            self.projection().hard_line_range(first_line).unwrap().start,
+                        )
                         .ok_or(DocumentError::VerificationFailed)?;
-                    let last = indexed.index_touching_point(self.projection().hard_line_range(last_line).unwrap().end)
+                    let last = indexed
+                        .index_touching_point(
+                            self.projection().hard_line_range(last_line).unwrap().end,
+                        )
                         .ok_or(DocumentError::VerificationFailed)?;
-                    let first = indexed.find_navigation(0..first, true, |summary| summary.flags & 16 != 0)
+                    let first = indexed
+                        .find_navigation(0..first, true, |summary| summary.flags & 16 != 0)
                         .map_or(0, |index| index + 1);
-                    let end = indexed.find_navigation(last + 1..indexed.len(), false, |summary| summary.flags & 16 != 0)
+                    let end = indexed
+                        .find_navigation(last + 1..indexed.len(), false, |summary| {
+                            summary.flags & 16 != 0
+                        })
                         .unwrap_or(indexed.len());
                     // A complete list is a grammar dependency in its own right:
                     // its item count is independent of the small paragraph-band
                     // limit. The first unrelated owner still ends this region.
-                    list_grammar_region = indexed.find_navigation(first..end, false, |summary| summary.maximum > 0).is_some();
+                    list_grammar_region = indexed
+                        .find_navigation(first..end, false, |summary| summary.maximum > 0)
+                        .is_some();
                     if list_grammar_region {
-                        let list_first = self.projection().hard_line_at_offset(indexed.get(first).unwrap().range.start).unwrap();
-                        let list_last = self.projection().hard_line_at_offset(indexed.get(end - 1).unwrap().range.end).unwrap();
-                        if list_last != last_line { retained_separator = None; }
+                        let list_first = self
+                            .projection()
+                            .hard_line_at_offset(indexed.get(first).unwrap().range.start)
+                            .unwrap();
+                        let list_last = self
+                            .projection()
+                            .hard_line_at_offset(indexed.get(end - 1).unwrap().range.end)
+                            .unwrap();
+                        if list_last != last_line {
+                            retained_separator = None;
+                        }
                         first_line = list_first;
                         last_line = list_last;
                     }
@@ -1967,23 +2533,42 @@ impl Document {
             }
             if list_grammar_region && first_line > 0 {
                 let start = self.projection().hard_line_range(first_line).unwrap().start;
-                let boundary = self.projection().source_range(start - 1..start)
+                let boundary = self
+                    .projection()
+                    .source_range(start - 1..start)
                     .ok_or(DocumentError::AmbiguousProjection)?;
                 if !markdown_block_styles::explicit_paragraph_separator(self, &boundary, &[])?
-                    || !markdown_block_styles::explicit_paragraph_separator(self, &boundary, source_patches)?
+                    || !markdown_block_styles::explicit_paragraph_separator(
+                        self,
+                        &boundary,
+                        source_patches,
+                    )?
                 {
                     // A nonempty marker may interrupt prose where an empty
                     // marker cannot. Capture that preceding owner so a parse
                     // cannot silently borrow a missing outer separator.
                     let previous = self.projection().blocks_for_region(&(start - 1..start - 1));
-                    let Some(previous) = previous.iter().find(|block| block.range.end < start) else {
-                        return candidate::decline(Strategy::LineLocal, "list grammar region has no preceding owner");
+                    let Some(previous) = previous.iter().find(|block| block.range.end < start)
+                    else {
+                        return candidate::decline(
+                            Strategy::LineLocal,
+                            "list grammar region has no preceding owner",
+                        );
                     };
-                    if previous.range.len() > 32768 || !previous.containers.is_empty()
-                        || previous.markdown_html || previous.quote_depth != 0 {
-                        return candidate::decline(Strategy::LineLocal, "list grammar region follows a structural owner");
+                    if previous.range.len() > 32768
+                        || !previous.containers.is_empty()
+                        || previous.markdown_html
+                        || previous.quote_depth != 0
+                    {
+                        return candidate::decline(
+                            Strategy::LineLocal,
+                            "list grammar region follows a structural owner",
+                        );
                     }
-                    first_line = self.projection().hard_line_at_offset(previous.range.start).unwrap();
+                    first_line = self
+                        .projection()
+                        .hard_line_at_offset(previous.range.start)
+                        .unwrap();
                 }
             }
         }
@@ -2005,13 +2590,17 @@ impl Document {
             .hard_line_range(last_line)
             .ok_or(DocumentError::VerificationFailed)?;
         let mut old_formatted = first_formatted.start..last_formatted.end;
-        if list_grammar_region && self.markdown_edit_needs_reference_context(&[
-            TextEdit::new(old_formatted.clone(), ""),
-        ]) {
+        if list_grammar_region
+            && self
+                .markdown_edit_needs_reference_context(&[TextEdit::new(old_formatted.clone(), "")])
+        {
             // Neighboring items brought into the parse carry dependencies too.
             // A reference image can resolve through a definition outside this
             // list even when the edited item itself contains no reference.
-            return candidate::decline(Strategy::LineLocal, "list region needs reference definitions");
+            return candidate::decline(
+                Strategy::LineLocal,
+                "list region needs reference definitions",
+            );
         }
         if self.format().is_literal() && old_formatted.len() > 2 * LITERAL_EDIT_CONTEXT_BYTES {
             let first_edit = edits
@@ -2039,8 +2628,7 @@ impl Document {
         // Equal row counts do not establish a Markdown mapping: paragraph
         // separators can hide source rows while inline <br> creates others.
         let mut source_lines = if !self.format().is_markdown()
-            && self.state().source_hard_lines.len()
-            == self.projection().hard_line_count()
+            && self.state().source_hard_lines.len() == self.projection().hard_line_count()
         {
             hard_lines.clone()
         } else if self.format().is_markdown() {
@@ -2050,9 +2638,13 @@ impl Document {
                 _ => {
                     // An empty paragraph contributes no provenance span; its
                     // editable boundary still identifies the physical row.
-                    let Ok(range) = super::super::rich_text::text_source_range(self, &old_formatted)
+                    let Ok(range) =
+                        super::super::rich_text::text_source_range(self, &old_formatted)
                     else {
-                        return candidate::decline(Strategy::LineLocal, "empty paragraph source row not found");
+                        return candidate::decline(
+                            Strategy::LineLocal,
+                            "empty paragraph source row not found",
+                        );
                     };
                     (range.start, range.end.max(range.start + 1))
                 }
@@ -2069,7 +2661,10 @@ impl Document {
             };
             // An alert's hidden marker line opens its first paragraph's quote.
             // Parse it with that paragraph so the regional quote keeps its kind.
-            let first = self.projection().blocks_for_region(&(old_formatted.start..old_formatted.start)).iter()
+            let first = self
+                .projection()
+                .blocks_for_region(&(old_formatted.start..old_formatted.start))
+                .iter()
                 .filter(|block| block.range.start == old_formatted.start)
                 .find_map(|block| self.alert_opening_line(block))
                 .map_or(first, |opening| opening.min(first));
@@ -2091,7 +2686,10 @@ impl Document {
             .ok_or(DocumentError::VerificationFailed)?
             .start;
         let old_source_end = if let Some(separator) = &retained_separator {
-            source_lines.end = self.state().source_hard_lines.line_at_offset(separator.end)
+            source_lines.end = self
+                .state()
+                .source_hard_lines
+                .line_at_offset(separator.end)
                 .ok_or(DocumentError::VerificationFailed)?;
             separator.end
         } else if last_line + 1 == self.projection().hard_line_count() {
@@ -2109,7 +2707,10 @@ impl Document {
         // A trailing row without provenance, such as an empty list item's
         // marker, still lies in the regional source; replace its record too.
         if retained_separator.is_none() && old_source_end > old_source_start {
-            let last = self.state().source_hard_lines.line_at_offset(old_source_end - 1)
+            let last = self
+                .state()
+                .source_hard_lines
+                .line_at_offset(old_source_end - 1)
                 .ok_or(DocumentError::VerificationFailed)?;
             source_lines.end = source_lines.end.max(last + 1);
         }
@@ -2128,7 +2729,10 @@ impl Document {
                 || patch.range.start < old_source.start
                 || patch.range.end > old_source.end
         }) {
-            return candidate::decline(Strategy::LineLocal, "patch extends beyond the regional source");
+            return candidate::decline(
+                Strategy::LineLocal,
+                "patch extends beyond the regional source",
+            );
         }
         if authored_syntax && !list_grammar_region && old_source.len() > 32768 {
             return Err(DocumentError::UnsupportedFormatting.into());

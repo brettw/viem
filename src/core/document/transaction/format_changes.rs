@@ -4,8 +4,13 @@ impl Document {
     /// Swap the structure between Literal and Preview. Text and Code are
     /// styling of the same Literal structure, so choosing between them is
     /// never a transaction.
-    pub(super) fn prepare_view_format_change(&self, target: Format) -> Result<PreparedModelTransaction, ModelTransactionError> {
-        if target.projection_kind() == self.state().kind { return Ok(self.no_op_prepared()); }
+    pub(super) fn prepare_view_format_change(
+        &self,
+        target: Format,
+    ) -> Result<PreparedModelTransaction, ModelTransactionError> {
+        if target.projection_kind() == self.state().kind {
+            return Ok(self.no_op_prepared());
+        }
         let target = target.projection_kind().structure_format();
         let revision = Revision(self.next_revision);
         let (mut candidate, edits) = match self.take_prefetched_view_format(target) {
@@ -14,10 +19,14 @@ impl Document {
                 let candidate = build_state_from_decoded(
                     self.state().source.clone(),
                     self.encoding().decode(&self.source_bytes())?,
-                    target, self.file_format(), self.state().file_format_origin,
-                    self.state().line_ending_evidence, revision,
+                    target,
+                    self.file_format(),
+                    self.state().file_format_origin,
+                    self.state().line_ending_evidence,
+                    revision,
                 )?;
-                let edits = source_backed_reprojection_edits(self.projection(), &candidate.projection);
+                let edits =
+                    source_backed_reprojection_edits(self.projection(), &candidate.projection);
                 (candidate, edits)
             }
         };
@@ -60,8 +69,12 @@ impl Document {
 
     /// The exact map from the focused projection to another projection of
     /// the same source, given the text edits between them.
-    fn projection_switch_map(&self, target: &FormattedDocument, revision: Revision, edits: &[TextEdit])
-        -> Result<PositionMap, ModelTransactionError> {
+    fn projection_switch_map(
+        &self,
+        target: &FormattedDocument,
+        revision: Revision,
+        edits: &[TextEdit],
+    ) -> Result<PositionMap, ModelTransactionError> {
         let source_markdown = self.state().kind == super::super::ProjectionKind::Preview;
         let map_splices = if edits.is_empty() {
             Vec::new()
@@ -82,17 +95,24 @@ impl Document {
         let mut boundaries: Vec<(usize, usize)> = Vec::new();
         for point in semantic.empty_paragraph_source_points() {
             let (formatted, source) = point?;
-            let mapped = literal.map_source_boundary(literal.revision(), source, BoundaryAffinity::Downstream)
-                .map_err(|_| DocumentError::AmbiguousProjection)?.formatted_offset;
+            let mapped = literal
+                .map_source_boundary(literal.revision(), source, BoundaryAffinity::Downstream)
+                .map_err(|_| DocumentError::AmbiguousProjection)?
+                .formatted_offset;
             match boundaries.last() {
-                Some(&(previous_formatted, previous_literal)) if formatted <= previous_formatted
-                    || mapped < previous_literal => return Err(DocumentError::AmbiguousProjection.into()),
+                Some(&(previous_formatted, previous_literal))
+                    if formatted <= previous_formatted || mapped < previous_literal =>
+                {
+                    return Err(DocumentError::AmbiguousProjection.into())
+                }
                 Some(&(_, previous_literal)) if mapped == previous_literal => continue,
                 _ => boundaries.push((formatted, mapped)),
             }
         }
         if reverse {
-            boundaries.iter_mut().for_each(|pair| *pair = (pair.1, pair.0));
+            boundaries
+                .iter_mut()
+                .for_each(|pair| *pair = (pair.1, pair.0));
         }
         Ok(PositionMap::for_projection_switch(
             self.id,
@@ -108,31 +128,47 @@ impl Document {
     /// The exact map from the focused lineage to the live lineage of `to`,
     /// both projections of the current source. A view changing presentation
     /// carries its positions through it.
-    pub(crate) fn lineage_translation(&self, to: super::super::ProjectionKind) -> Result<PositionMap, ModelTransactionError> {
+    pub(crate) fn lineage_translation(
+        &self,
+        to: super::super::ProjectionKind,
+    ) -> Result<PositionMap, ModelTransactionError> {
         let target = self.with_kind_focus(to, |document| document.projection().clone());
         let edits = source_backed_reprojection_edits(self.projection(), &target);
         self.projection_switch_map(&target, target.revision(), &edits)
     }
 
     /// [`Self::lineage_translation`] from the live lineage of `from`.
-    pub(crate) fn lineage_translation_from(&self, from: super::super::ProjectionKind, to: super::super::ProjectionKind)
-        -> Result<PositionMap, ModelTransactionError> {
+    pub(crate) fn lineage_translation_from(
+        &self,
+        from: super::super::ProjectionKind,
+        to: super::super::ProjectionKind,
+    ) -> Result<PositionMap, ModelTransactionError> {
         self.with_kind_focus(from, |document| document.lineage_translation(to))
     }
 
     /// [`Self::add_lineage`] built from the live lineage of `from`.
-    pub(crate) fn add_lineage_from(&mut self, from: super::super::ProjectionKind, kind: super::super::ProjectionKind)
-        -> Result<Option<PositionMap>, ModelTransactionError> {
+    pub(crate) fn add_lineage_from(
+        &mut self,
+        from: super::super::ProjectionKind,
+        kind: super::super::ProjectionKind,
+    ) -> Result<Option<PositionMap>, ModelTransactionError> {
         self.with_kind_focus_mut(from, |document| document.add_lineage(kind))
     }
 
     /// Build the lineage of `kind` beside the live ones, at the current
     /// history node, and return the map from the focused projection to it.
     /// No history node, revision of another lineage, or source changes.
-    pub(crate) fn add_lineage(&mut self, kind: super::super::ProjectionKind) -> Result<Option<PositionMap>, ModelTransactionError> {
-        if self.lineages.has(kind) { return Ok(None); }
+    pub(crate) fn add_lineage(
+        &mut self,
+        kind: super::super::ProjectionKind,
+    ) -> Result<Option<PositionMap>, ModelTransactionError> {
+        if self.lineages.has(kind) {
+            return Ok(None);
+        }
         let prepared = self.prepare_view_format_change(kind.structure_format())?;
-        let PreparedPublication::Lineage(state) = prepared.publication else { return Ok(None) };
+        let PreparedPublication::Lineage(state) = prepared.publication else {
+            return Ok(None);
+        };
         self.next_revision = state.revision.0 + 1;
         self.next_projected_block_id = prepared.next_projected_block_id_after;
         self.install_live_state(state);
@@ -140,21 +176,35 @@ impl Document {
         Ok(Some(prepared.text_position_map))
     }
 
-    pub(super) fn prepare_bom_policy(&self, policy: super::super::BomPolicy) -> Result<PreparedModelTransaction, ModelTransactionError> {
+    pub(super) fn prepare_bom_policy(
+        &self,
+        policy: super::super::BomPolicy,
+    ) -> Result<PreparedModelTransaction, ModelTransactionError> {
         let should_have = match policy {
             super::super::BomPolicy::Preserve => return Ok(self.no_op_prepared()),
             super::super::BomPolicy::Always => true,
             super::super::BomPolicy::Never => false,
         };
-        if should_have == self.state().has_bom { return Ok(self.no_op_prepared()); }
+        if should_have == self.state().has_bom {
+            return Ok(self.no_op_prepared());
+        }
         let bom = self.state().encoding.bom_bytes();
-        if should_have && bom.is_empty() { return Err(DocumentError::UnsupportedBom(self.state().encoding).into()); }
+        if should_have && bom.is_empty() {
+            return Err(DocumentError::UnsupportedBom(self.state().encoding).into());
+        }
         let source = if should_have {
             self.state().source.replace(0, 0, bom.to_vec()).unwrap()
         } else {
-            self.state().source.replace(0, bom.len(), Vec::new()).unwrap()
+            self.state()
+                .source
+                .replace(0, bom.len(), Vec::new())
+                .unwrap()
         };
-        self.prepare_source_metadata_candidate(source, self.state().file_format, self.text().to_owned())
+        self.prepare_source_metadata_candidate(
+            source,
+            self.state().file_format,
+            self.text().to_owned(),
+        )
     }
 
     pub(super) fn prepare_encoding(
@@ -266,7 +316,6 @@ impl Document {
         &self,
         target: FileFormat,
     ) -> Result<PreparedModelTransaction, ModelTransactionError> {
-
         if target == self.state().file_format {
             return Ok(self.no_op_prepared());
         }
@@ -327,7 +376,6 @@ impl Document {
             PreparedPublication::State(candidate),
         ))
     }
-
 }
 fn formatted_text_difference(before: &str, after: &str) -> Vec<TextEdit> {
     if before == after {

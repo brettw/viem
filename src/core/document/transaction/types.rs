@@ -14,14 +14,8 @@ pub enum HistoryNavigationRequest {
 /// typed and non-destructive instead of silently creating a sidecar.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PersistedStyleIntent {
-    AssignBlockStyle {
-        range: TextRange,
-        style: StyleId,
-    },
-    AssignCharacterStyle {
-        range: TextRange,
-        style: StyleId,
-    },
+    AssignBlockStyle { range: TextRange, style: StyleId },
+    AssignCharacterStyle { range: TextRange, style: StyleId },
 }
 
 /// Typed model-level style operation bound to one exact document revision.
@@ -89,7 +83,13 @@ impl StyleModelRequest {
 /// rather than silently rebasing it to the current state.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ModelRequest {
-    SetInlineProperty { document: DocumentId, revision: Revision, range: Range<usize>, property: StyleProperty, enabled: bool },
+    SetInlineProperty {
+        document: DocumentId,
+        revision: Revision,
+        range: Range<usize>,
+        property: StyleProperty,
+        enabled: bool,
+    },
     SetStrikethrough {
         document: DocumentId,
         revision: Revision,
@@ -194,7 +194,12 @@ pub enum ModelRequest {
         range: Range<usize>,
         kind: Option<super::super::AlertKind>,
     },
-    ToggleCheckbox { document: DocumentId, revision: Revision, at: usize, block_id: u64 },
+    ToggleCheckbox {
+        document: DocumentId,
+        revision: Revision,
+        at: usize,
+        block_id: u64,
+    },
     IndentList {
         document: DocumentId,
         revision: Revision,
@@ -321,8 +326,16 @@ pub enum ModelRequest {
 impl ModelRequest {
     pub fn document(&self) -> DocumentId {
         match self {
-            Self::SetStrikethrough { document, .. } | Self::SetInlineProperty { document, .. } => *document,
-            Self::ReplacePhysicalSource { document, .. } | Self::ApplyPhysicalSourcePatches { document, .. } | Self::MovePhysicalSource { document, .. } | Self::ReorderPhysicalSource { document, .. } | Self::DeleteAddressedLines { document, .. } | Self::TransformPhysicalSource { document, .. } | Self::InsertAtSource { document, .. } => *document,
+            Self::SetStrikethrough { document, .. } | Self::SetInlineProperty { document, .. } => {
+                *document
+            }
+            Self::ReplacePhysicalSource { document, .. }
+            | Self::ApplyPhysicalSourcePatches { document, .. }
+            | Self::MovePhysicalSource { document, .. }
+            | Self::ReorderPhysicalSource { document, .. }
+            | Self::DeleteAddressedLines { document, .. }
+            | Self::TransformPhysicalSource { document, .. }
+            | Self::InsertAtSource { document, .. } => *document,
             Self::ApplyFragmentEdits { document, .. }
             | Self::ApplyTextEdits { document, .. }
             | Self::DeleteLines { document, .. }
@@ -355,8 +368,16 @@ impl ModelRequest {
 
     pub fn revision(&self) -> Revision {
         match self {
-            Self::SetStrikethrough { revision, .. } | Self::SetInlineProperty { revision, .. } => *revision,
-            Self::ReplacePhysicalSource { revision, .. } | Self::ApplyPhysicalSourcePatches { revision, .. } | Self::MovePhysicalSource { revision, .. } | Self::ReorderPhysicalSource { revision, .. } | Self::DeleteAddressedLines { revision, .. } | Self::TransformPhysicalSource { revision, .. } | Self::InsertAtSource { revision, .. } => *revision,
+            Self::SetStrikethrough { revision, .. } | Self::SetInlineProperty { revision, .. } => {
+                *revision
+            }
+            Self::ReplacePhysicalSource { revision, .. }
+            | Self::ApplyPhysicalSourcePatches { revision, .. }
+            | Self::MovePhysicalSource { revision, .. }
+            | Self::ReorderPhysicalSource { revision, .. }
+            | Self::DeleteAddressedLines { revision, .. }
+            | Self::TransformPhysicalSource { revision, .. }
+            | Self::InsertAtSource { revision, .. } => *revision,
             Self::ApplyFragmentEdits { revision, .. }
             | Self::ApplyTextEdits { revision, .. }
             | Self::DeleteLines { revision, .. }
@@ -729,9 +750,14 @@ impl ModelChangeSummary {
     /// insertion that absorbed hidden blank-line whitespace begins at that
     /// line instead.
     pub(crate) fn authored_source_start(&self, source: &Range<usize>, replacement: &[u8]) -> usize {
-        self.source_patches.iter()
-            .find(|patch| source.is_empty() && patch.replacement == replacement
-                && patch.range.start <= source.start && source.start <= patch.range.end)
+        self.source_patches
+            .iter()
+            .find(|patch| {
+                source.is_empty()
+                    && patch.replacement == replacement
+                    && patch.range.start <= source.start
+                    && source.start <= patch.range.end
+            })
             .map_or(source.start, |patch| patch.range.start)
     }
 

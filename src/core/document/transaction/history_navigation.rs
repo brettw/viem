@@ -4,10 +4,18 @@ impl Document {
     /// Visible extent of source-only formatting changed by history. Use the
     /// persistent source diff and indexed provenance, not a whole-paragraph
     /// guess for an inline style change. This query is presentation-only.
-    pub(crate) fn history_formatting_change_range(&self, from: HistoryNodeId) -> Option<Range<usize>> {
+    pub(crate) fn history_formatting_change_range(
+        &self,
+        from: HistoryNodeId,
+    ) -> Option<Range<usize>> {
         let previous = self.history.state_at_node(from)?;
-        let changed = previous.source.source.changed_extents(&self.state().source).into_iter()
-            .map(|(_, new)| new).reduce(|a, b| a.start.min(b.start)..a.end.max(b.end))?;
+        let changed = previous
+            .source
+            .source
+            .changed_extents(&self.state().source)
+            .into_iter()
+            .map(|(_, new)| new)
+            .reduce(|a, b| a.start.min(b.start)..a.end.max(b.end))?;
         let projection = self.projection();
         let start = projection.nearest_text_boundary_for_source(changed.start, true)?;
         let end = projection.nearest_text_boundary_for_source(changed.end, false)?;
@@ -15,8 +23,11 @@ impl Document {
         if range.is_empty() {
             // A changed block prefix has no body bytes of its own, but its
             // treatment affects the containing paragraph or code container.
-            if let Some(block) = projection.blocks_for_region(&range).into_iter()
-                .find(|block| block.range.start == range.start) {
+            if let Some(block) = projection
+                .blocks_for_region(&range)
+                .into_iter()
+                .find(|block| block.range.start == range.start)
+            {
                 return Some(block.range);
             }
         }
@@ -30,11 +41,9 @@ impl Document {
         self.require_modifiable()?;
         let current = self.history.status().current;
         let target = match request {
-            HistoryNavigationRequest::Undo => self
-                .history
-                .status()
-                .parent
-                .ok_or(HistoryError::Boundary(super::super::HistoryBoundary::Oldest))?,
+            HistoryNavigationRequest::Undo => self.history.status().parent.ok_or(
+                HistoryError::Boundary(super::super::HistoryBoundary::Oldest),
+            )?,
             HistoryNavigationRequest::Redo => {
                 self.history
                     .status()
@@ -110,9 +119,9 @@ impl Document {
         if resolved.followed {
             return Ok(prepared);
         }
-        prepared.layout_invalidation =
-            self.history.layout_invalidation_between(current.node, target.node);
+        prepared.layout_invalidation = self
+            .history
+            .layout_invalidation_between(current.node, target.node);
         Ok(prepared)
     }
-
 }
