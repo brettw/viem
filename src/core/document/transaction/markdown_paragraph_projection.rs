@@ -649,12 +649,7 @@ impl Document {
             self.projection(), &projection, splices)?;
         let formatted_splices = edits.iter().map(|edit| Splice::new(edit.range.clone(), edit.replacement.len()))
             .collect::<Result<Vec<_>, _>>()?;
-        let state = DocumentState {
-            transient_list_separator: None, revision, source, projection, source_hard_lines,
-            encoding: self.encoding(), kind: self.state().kind, file_format: self.file_format(),
-            file_format_origin: self.file_format_origin(), line_ending_evidence: self.line_ending_evidence(),
-            has_bom: self.state().has_bom,
-        };
+        let state = self.state().successor(revision, source, projection, source_hard_lines);
         Ok((self.prepared(revision, ModelChangeSummary {
             kind: ModelChangeKind::TextEdits, source_patches: patches.to_vec(), formatted_splices,
             projection_work: ProjectionWorkStatistics::regional(parsed_bytes,

@@ -276,19 +276,7 @@ impl Document {
             range_work,
             source_work,
         );
-        let state = DocumentState {
-            transient_list_separator: None,
-            revision,
-            source,
-            projection,
-            source_hard_lines,
-            encoding: self.state().encoding,
-            kind: self.state().kind,
-            file_format: self.file_format(),
-            file_format_origin: self.file_format_origin(),
-            line_ending_evidence: self.line_ending_evidence(),
-            has_bom: self.state().has_bom,
-        };
+        let state = self.state().successor(revision, source, projection, source_hard_lines);
         Ok(Some(self.prepared(
             revision,
             ModelChangeSummary {
@@ -554,19 +542,7 @@ impl Document {
             )
             .ok_or(DocumentError::VerificationFailed)?;
         Ok(Some(TextEditCandidate {
-            state: DocumentState {
-                transient_list_separator: None,
-                revision,
-                source: source.clone(),
-                projection,
-                source_hard_lines,
-                encoding: self.encoding(),
-                kind: self.state().kind,
-                file_format: self.file_format(),
-                file_format_origin: self.file_format_origin(),
-                line_ending_evidence: self.line_ending_evidence(),
-                has_bom: self.state().has_bom,
-            },
+            state: self.state().successor(revision, source.clone(), projection, source_hard_lines),
             work: ProjectionWorkStatistics::regional(
                 stub.len(),
                 projected_bytes,

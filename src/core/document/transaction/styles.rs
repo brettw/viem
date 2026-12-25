@@ -302,6 +302,41 @@ impl Document {
         Ok((source_line, decoded))
     }
 
+    /// Patches that remove the hidden GFM task markers of the blocks that
+    /// `range` selects.
+    fn task_marker_removal_patches(
+        &self,
+        range: &Range<usize>,
+    ) -> Result<Vec<SourcePatch>, ModelTransactionError> {
+        Ok(structural_style::selected_blocks(self, range)
+            .iter()
+            .filter(|block| block.task_checkbox.is_some())
+            .map(|block| self.remove_checkbox_source_patches(block))
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .flatten()
+            .collect())
+    }
+
+    /// Supporting patches that keep the text of the headings among `blocks`
+    /// unchanged when their treatment changes.
+    fn heading_identity_support(
+        &self,
+        blocks: &[super::super::Block],
+    ) -> Result<Vec<SourcePatch>, ModelTransactionError> {
+        let identity = blocks
+            .iter()
+            .filter(|block| matches!(block.kind, super::super::BlockKind::Heading(_)))
+            .map(|block| {
+                TextEdit::new(
+                    block.range.clone(),
+                    self.text()[block.range.clone()].to_owned(),
+                )
+            })
+            .collect::<Vec<_>>();
+        self.markdown_structural_support(&identity, None)
+    }
+
     pub(super) fn prepare_markdown_paragraph_style_raw(
         &self,
         mut range: Range<usize>,
@@ -332,14 +367,7 @@ impl Document {
         // marker. Remove that hidden syntax in the same transaction before
         // changing its leaf treatment. Wrapping the item in a quote retains it.
         if !style.is_block_quote() {
-            let patches = structural_style::selected_blocks(self, &range)
-                .iter()
-                .filter(|block| block.task_checkbox.is_some())
-                .map(|block| self.remove_checkbox_source_patches(block))
-                .collect::<Result<Vec<_>, _>>()?
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>();
+            let patches = self.task_marker_removal_patches(&range)?;
             if !patches.is_empty() {
                 return self.prepare_markdown_supporting_patches(patches, |document| {
                     document.prepare_markdown_paragraph_style_raw(range.clone(), style.clone())
@@ -362,17 +390,7 @@ impl Document {
             {
                 return Ok(self.no_op_prepared());
             }
-            let identity = selected
-                .iter()
-                .filter(|block| matches!(block.kind, super::super::BlockKind::Heading(_)))
-                .map(|block| {
-                    TextEdit::new(
-                        block.range.clone(),
-                        self.text()[block.range.clone()].to_owned(),
-                    )
-                })
-                .collect::<Vec<_>>();
-            let support = self.markdown_structural_support(&identity, None)?;
+            let support = self.heading_identity_support(&selected)?;
             if !support.is_empty() {
                 return self.prepare_markdown_supporting_patches(support, |scratch| {
                     scratch.prepare_markdown_paragraph_style_raw(range.clone(), style.clone())
@@ -617,14 +635,7 @@ impl Document {
         // Raw assignments are also used by contextual Paragraph resets and
         // code-style normalization, so marker removal belongs at this boundary.
         if style.is_none() && self.format().is_markdown() {
-            let patches = structural_style::selected_blocks(self, &range)
-                .iter()
-                .filter(|block| block.task_checkbox.is_some())
-                .map(|block| self.remove_checkbox_source_patches(block))
-                .collect::<Result<Vec<_>, _>>()?
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>();
+            let patches = self.task_marker_removal_patches(&range)?;
             if !patches.is_empty() {
                 return self.prepare_markdown_supporting_patches(patches, |document| {
                     document.prepare_list_style_raw(range.clone(), style)
@@ -632,17 +643,8 @@ impl Document {
             }
         }
         if self.format() == Format::Markdown && style.is_some() {
-            let identity = structural_style::selected_blocks(self, &range)
-                .into_iter()
-                .filter(|block| matches!(block.kind, super::super::BlockKind::Heading(_)))
-                .map(|block| {
-                    TextEdit::new(
-                        block.range.clone(),
-                        self.text()[block.range.clone()].to_owned(),
-                    )
-                })
-                .collect::<Vec<_>>();
-            let support = self.markdown_structural_support(&identity, None)?;
+            let support =
+                self.heading_identity_support(&structural_style::selected_blocks(self, &range))?;
             if !support.is_empty() {
                 return self.prepare_markdown_supporting_patches(support, |scratch| {
                     scratch.prepare_list_style_raw(range.clone(), style)
@@ -2002,8 +2004,6 @@ fn effective_block_definition_changes(
         };
         let after_id = if after_sheet.block_style(id).is_some() {
             id
-        } else if before.role == super::super::BlockRole::Document {
-            &after_sheet.base_paragraph
         } else {
             &after_sheet.base_paragraph
         };

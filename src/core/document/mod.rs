@@ -662,6 +662,31 @@ impl DocumentState {
     fn structure_format(&self) -> Format {
         self.kind.structure_format()
     }
+
+    /// A state with new content that keeps this state's encoding, projection
+    /// kind and line-ending metadata. The transient list separator is not
+    /// carried forward.
+    fn successor(
+        &self,
+        revision: Revision,
+        source: SourceSnapshot,
+        projection: FormattedDocument,
+        source_hard_lines: SourceHardLineIndex,
+    ) -> Self {
+        Self {
+            transient_list_separator: None,
+            revision,
+            source,
+            projection,
+            source_hard_lines,
+            encoding: self.encoding,
+            kind: self.kind,
+            file_format: self.file_format,
+            file_format_origin: self.file_format_origin,
+            line_ending_evidence: self.line_ending_evidence,
+            has_bom: self.has_bom,
+        }
+    }
 }
 
 fn visit_document_state_memory(

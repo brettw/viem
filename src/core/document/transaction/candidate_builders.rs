@@ -764,19 +764,7 @@ impl Document {
         }
 
         return Ok(Some(TextEditCandidate {
-            state: DocumentState {
-                transient_list_separator: None,
-                revision,
-                source: source.clone(),
-                projection,
-                source_hard_lines,
-                encoding: self.state().encoding,
-                kind: self.state().kind,
-                file_format: self.state().file_format,
-                file_format_origin: self.state().file_format_origin,
-                line_ending_evidence: self.state().line_ending_evidence,
-                has_bom: self.state().has_bom,
-            },
+            state: self.state().successor(revision, source.clone(), projection, source_hard_lines),
             work: ProjectionWorkStatistics::regional(
                 regional_bytes.len(),
                 projected_formatted_bytes,
@@ -1513,19 +1501,7 @@ impl Document {
                 &[physical.start..physical_end],
             )
             .ok_or(DocumentError::VerificationFailed)?;
-        let state = DocumentState {
-            transient_list_separator: None,
-            revision,
-            source: source.clone(),
-            projection,
-            source_hard_lines,
-            encoding: self.state().encoding,
-            kind: self.state().kind,
-            file_format: self.state().file_format,
-            file_format_origin: self.state().file_format_origin,
-            line_ending_evidence: self.state().line_ending_evidence,
-            has_bom: self.state().has_bom,
-        };
+        let state = self.state().successor(revision, source.clone(), projection, source_hard_lines);
         let mut work = ProjectionWorkStatistics::regional(
             decoded_bytes,
             projected_bytes,
