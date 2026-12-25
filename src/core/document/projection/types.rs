@@ -540,6 +540,21 @@ pub(crate) enum BlockIdentityError {
     InvalidProjection,
 }
 
+/// Why a regional projection was not spliced into the retained one: its
+/// region does not line up with the retained projection, so a broader
+/// strategy must try, or an identity invariant failed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SpliceError {
+    Declined(&'static str),
+    Identity(BlockIdentityError),
+}
+
+impl From<BlockIdentityError> for SpliceError {
+    fn from(error: BlockIdentityError) -> Self {
+        Self::Identity(error)
+    }
+}
+
 /// Origin of one line in a source-backed hard-line transfer candidate.
 /// Existing lines retain identity; copied lines receive a fresh identity but
 /// inherit sparse direct declarations from the source line.

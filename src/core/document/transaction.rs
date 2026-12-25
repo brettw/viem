@@ -73,7 +73,7 @@ use super::formatted_text::{FormattedTextSpliceStats, LogicalGraphemeSnapshot};
 use super::line_endings::{detect, normalize, normalize_literal};
 use super::projection::{
     escape_markdown_insert, escape_markdown_insert_in_encoding, escape_markdown_prose_in_encoding,
-    project, project_band, splice_line_local_projection,
+    project, project_band, splice_line_local_projection, SpliceError,
 };
 use super::source_line_index::SourceHardLineSpliceStats;
 use super::transfer::{self, HardLineTransfer};

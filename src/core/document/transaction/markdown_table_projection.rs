@@ -195,7 +195,7 @@ impl Document {
         let mut next_id = self.next_projected_block_id;
         let projected_bytes = regional.text_tree().byte_len();
         let projected_lines = regional.hard_line_count();
-        let (projection, range_work) = or_decline!(splice_line_local_projection(
+        let (projection, range_work) = match splice_line_local_projection(
             self.projection(),
             regional,
             revision,
@@ -211,7 +211,11 @@ impl Document {
             patches,
             None,
             &mut next_id,
-        ), "table splice failed");
+        ) {
+            Ok(value) => value,
+            Err(SpliceError::Declined(reason)) => return Ok(Regional::Declined(reason)),
+            Err(SpliceError::Identity(_)) => return Ok(Regional::Declined("table splice failed")),
+        };
         if nested {
             // Every cell must reconcile to one owner path. An owner that also
             // holds paragraphs outside the table keeps its identity rather than
@@ -517,8 +521,11 @@ impl Document {
             &mut next_id,
         );
         let (mut projection, mut range_work) = match splice {
-            Err(super::super::BlockIdentityError::InvalidProjection) if html => return Ok(Regional::Declined("HTML row splice failed")),
-            result => result.map_err(super::super::block_identity_document_error)?,
+            Err(SpliceError::Declined(reason)) if html => return Ok(Regional::Declined(reason)),
+            Err(SpliceError::Identity(super::super::BlockIdentityError::InvalidProjection)) if html => {
+                return Ok(Regional::Declined("HTML row splice failed"))
+            }
+            result => result.map_err(super::super::splice_document_error)?,
         };
         range_work.add_range_statistics(
             projection

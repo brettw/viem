@@ -643,7 +643,7 @@ impl Document {
             retained_separator,
             &mut next_projected_block_id,
         )
-        .map_err(super::super::block_identity_document_error)?;
+        .map_err(super::super::splice_document_error)?;
         if !self.format().is_literal()
             && projection.hard_line_count() != self.projection().hard_line_count()
         {
@@ -1126,7 +1126,10 @@ impl Document {
             &mut next_projected_block_id,
         ) {
             Ok(value) => value,
-            Err(_) => return Ok(Regional::Declined("structured splice failed")),
+            Err(SpliceError::Declined(reason)) => return Ok(Regional::Declined(reason)),
+            Err(SpliceError::Identity(_)) => {
+                return Ok(Regional::Declined("structured splice failed"))
+            }
         };
 
         let physical_end =

@@ -632,7 +632,7 @@ impl Document {
         let (projection, range_work) = splice_line_local_projection(self.projection(), regional, revision,
             first_hard..last_hard + 1, block_range.clone(), old_source, new_source,
             target_text, source.len(), false, true, &edits, patches, None, &mut next_id)
-            .map_err(super::super::block_identity_document_error)?;
+            .map_err(super::super::splice_document_error)?;
         let (source_hard_lines, source_work) = self.state().source_hard_lines
             .replace_ranges_with_stats(first_line..if end == self.source_byte_len() {
                 self.state().source_hard_lines.len()
