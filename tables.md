@@ -721,8 +721,8 @@ Markdown regions use the normal Markdown commands and spellings.
 
 ### Source edits
 
-Use the existing [table transactions](src/core/document/markdown_table_edit.rs)
-and [passive HTML editing](src/core/document/markdown_html_edit.rs). Check
+Use the existing [table transactions](src/core/document/transaction/markdown_table_edit.rs)
+and [passive HTML editing](src/core/document/transaction/markdown_html_edit.rs). Check
 capabilities consistently for commands, toolbar, mouse, IME, accessibility,
 paste and replay. A protected grid cannot be bypassed by selecting from
 outside it.

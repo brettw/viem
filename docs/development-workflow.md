@@ -45,7 +45,7 @@ commands around it.
 
 Processes started by Cargo compare every regionally verified candidate with
 complete reprojection and panic on a difference (`.cargo/config.toml`,
-`src/core/document/candidate.rs`). Set `VIEM_SHADOW_PROJECTION=log` to report
+`src/core/document/transaction/candidate.rs`). Set `VIEM_SHADOW_PROJECTION=log` to report
 mismatches without stopping, or `off` to disable it; documents larger than
 `VIEM_SHADOW_PROJECTION_LIMIT` bytes (1 MiB by default) are not checked. A
 shadow panic is a bug in the named strategy's proof: fix the proof or make the
