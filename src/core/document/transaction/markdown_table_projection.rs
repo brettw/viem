@@ -6,23 +6,23 @@ impl Document {
     pub(super) fn prepare_table_local_reprojection(
         &self,
         patches: &[SourcePatch],
-    ) -> Result<Option<PreparedModelTransaction>, ModelTransactionError> {
+    ) -> Result<Regional<PreparedModelTransaction>, ModelTransactionError> {
         if !self.format().is_markdown() {
-            return Ok(None);
+            return Ok(Regional::Declined("not Markdown"));
         }
         let Some(first) = patches.first() else {
-            return Ok(None);
+            return Ok(Regional::Declined("no patches"));
         };
         let Some(table) = self.projection().tables().iter().find(|table| {
             table.source_range.start <= first.range.start
                 && patches.last().unwrap().range.end <= table.source_range.end
         }) else {
-            return Ok(None);
+            return Ok(Regional::Declined("patches are not inside one table"));
         };
         if table.html.is_some() {
             // HTML cells can contain independent Markdown regions. A row or
             // delimiter-based proof cannot establish their parse boundaries.
-            return Ok(None);
+            return Ok(Regional::Declined("HTML table"));
         }
         // A physical ending belongs to the table, but the caret after it
         // belongs to the following row. Parsing inserted text as a table
@@ -31,7 +31,7 @@ impl Document {
         if first.range.start == table.source_range.end
             && table.source_rows.last().is_some_and(|row| row.source_body.end < table.source_range.end)
         {
-            return Ok(None);
+            return Ok(Regional::Declined("edit follows the table's final ending"));
         }
         // A table nested in a list or quote is parsed without its owners. Its
         // cells inherit their owner context from the old table, after proving
@@ -48,7 +48,7 @@ impl Document {
             if patches.iter().any(|patch| patch.range.start < boundary.end
                 && boundary.start < patch.range.end)
             {
-                return Ok(None);
+                return Ok(Regional::Declined("patches touch the table's final ending"));
             }
         }
         // Prefix/container grammar and destruction of the header need broader
@@ -117,7 +117,7 @@ impl Document {
                 || !inherit_table_owner_context(&mut old_local, &old_blocks)
                 || !inherit_table_owner_context(&mut regional, &old_blocks)
             {
-                return Ok(None);
+                return Ok(Regional::Declined("nested table owner context cannot be inherited"));
             }
             let inherited = old_local.blocks_for_region(&(0..old_local.text_tree().byte_len()));
             let attributes = |block: &Block| {
@@ -132,7 +132,7 @@ impl Document {
                         || attributes(new) != attributes(old)
                 })
             {
-                return Ok(None);
+                return Ok(Regional::Declined("inherited owner context differs from the old table"));
             }
             // Owner continuation depends only on each row's prefix. A row
             // keeps its owners when it reuses the spelling of a retained
@@ -150,7 +150,7 @@ impl Document {
                 let retained = if index == 0 { spelling == old_prefixes[0] }
                     else { old_prefixes[1..].contains(&spelling) };
                 if !retained {
-                    return Ok(None);
+                    return Ok(Regional::Declined("a row's owner prefix changed"));
                 }
             }
         }
@@ -165,7 +165,7 @@ impl Document {
                     .slice(table.range.clone())
                     .map_err(DocumentError::FormattedTextStorage)?
         {
-            return Ok(None);
+            return Ok(Regional::Declined("table parse differs from the document or is not one table"));
         }
         // Match source contributors inside the table so unchanged cells retain
         // their anchors even when rows or columns move to different ordinals.
@@ -237,7 +237,7 @@ impl Document {
                 || path.iter().zip(&shared).any(|(id, shared)| shared.is_some_and(|shared| shared != *id))
                 || cells.iter().any(|block| owners(block) != path)
             {
-                return Ok(None);
+                return Ok(Regional::Declined("cells do not reconcile to one owner path"));
             }
         }
         let first_source = self
@@ -277,7 +277,7 @@ impl Document {
             source_work,
         );
         let state = self.state().successor(revision, source, projection, source_hard_lines);
-        Ok(Some(self.prepared(
+        Ok(Regional::Verified(self.prepared(
             revision,
             ModelChangeSummary {
                 kind: ModelChangeKind::TextEdits,
@@ -304,12 +304,12 @@ impl Document {
         text_work: FormattedTextSpliceStats,
         edits: &[TextEdit],
         patches: &[SourcePatch],
-    ) -> Result<Option<TextEditCandidate>, ModelTransactionError> {
+    ) -> Result<Regional<TextEditCandidate>, ModelTransactionError> {
         let Some(first) = edits.first() else {
-            return Ok(None);
+            return Ok(Regional::Declined("no edits"));
         };
         let Some((table, _, cell)) = self.projection().table_cell_at(first.range.start) else {
-            return Ok(None);
+            return Ok(Regional::Declined("edit is not in a table cell"));
         };
         let index = table
             .rows
@@ -318,12 +318,12 @@ impl Document {
         let row = &table.rows[index];
         if self.projection().blocks_for_region(&row.range).iter()
             .any(|block| !block.containers.is_empty()) {
-            return Ok(None);
+            return Ok(Regional::Declined("table row has owners"));
         }
         let html = table.html.is_some();
         let source_row = &table.source_rows[index + usize::from(!html && index != 0)];
         let physical_start = if html {
-            let Some(first) = patches.first() else { return Ok(None) };
+            let Some(first) = patches.first() else { return Ok(Regional::Declined("no patches")) };
             first.range.start
         } else {
             source_row.source_range.start
@@ -350,7 +350,7 @@ impl Document {
                 || patches.iter().any(|patch| patch.range.start < cell.source_range.start
                     || patch.range.end > cell.source_range.end)
             {
-                return Ok(None);
+                return Ok(Regional::Declined("HTML row is not isolated or the edit leaves its cell"));
             }
             let body = cell.source_range.start
                 ..rebase_source_boundary(cell.source_range.end, patches, Association::AfterInsertion)?;
@@ -373,15 +373,15 @@ impl Document {
                     || content != (cell.source_range.start + pad..cell.source_range.end - pad)
                     || patches.iter().any(|p| p.range.start < content.start || p.range.end > content.end)
                 {
-                    return Ok(None);
+                    return Ok(Regional::Declined("HTML Markdown cell is not a simple paragraph"));
                 }
             } else if before.contains(['<', '\r', '\n']) || after.contains(['<', '\r', '\n']) {
-                return Ok(None);
+                return Ok(Regional::Declined("HTML cell text has markup or line breaks"));
             }
             source_row.source_range.clone()
         } else {
             if source_row.source_body.start != source_row.source_range.start {
-                return Ok(None);
+                return Ok(Regional::Declined("row has an indentation prefix"));
             }
             source_row.source_body.clone()
         };
@@ -393,7 +393,7 @@ impl Document {
                     || patch.range.end > source_row.source_body.end
             })
         {
-            return Ok(None);
+            return Ok(Regional::Declined("edits extend beyond the row"));
         }
         let new_start = rebase_source_boundary(
             old_range.start,
@@ -412,7 +412,7 @@ impl Document {
         if decoded.text.contains(['\r', '\n'])
             && (!cell.html.as_ref().is_some_and(|h| h.markdown) || decoded.text.contains('['))
         {
-            return Ok(None);
+            return Ok(Regional::Declined("row text gains line breaks"));
         }
         let columns = table.columns.len();
         let ending = self.file_format().spelling();
@@ -439,10 +439,10 @@ impl Document {
             .first()
             .filter(|table| table.columns.len() == columns)
         else {
-            return Ok(None);
+            return Ok(Regional::Declined("stub does not parse as a table with the same columns"));
         };
         if parsed_table.rows.len() != stub_index + 1 || parsed_table.html.is_some() != html {
-            return Ok(None);
+            return Ok(Regional::Declined("stub parses a different row structure"));
         }
         let source_delta = new_start as i128 - prefix_bytes.len() as i128;
         let physical_end = rebase_source_boundary(
@@ -453,7 +453,7 @@ impl Document {
         let Some((regional, mut parsed_row, mut parsed_source_row)) =
             projected.extract_table_row(stub_index, source_delta, new_start..new_end)
         else {
-            return Ok(None);
+            return Ok(Regional::Declined("stub row cannot be extracted"));
         };
         let delta: isize = edits
             .iter()
@@ -469,7 +469,7 @@ impl Document {
                 .slice(row.range.start..new_row_end)
                 .map_err(DocumentError::FormattedTextStorage)?
         {
-            return Ok(None);
+            return Ok(Regional::Declined("row text differs from the target"));
         }
         use super::super::range_index::RangedItem;
         parsed_row = parsed_row
@@ -483,9 +483,9 @@ impl Document {
             // inherit a group. Only the cell contents and ranges changed.
             parsed_row.html = row.html.clone();
             for (new, old) in parsed_row.cells.iter_mut().zip(&row.cells) {
-                let (Some(new), Some(old)) = (&mut new.html, &old.html) else { return Ok(None) };
+                let (Some(new), Some(old)) = (&mut new.html, &old.html) else { return Ok(Regional::Declined("parsed HTML cell has no HTML metadata")) };
                 if new.direction != old.direction || new.header != old.header {
-                    return Ok(None);
+                    return Ok(Regional::Declined("HTML cell direction or header changed"));
                 }
                 new.row = index;
                 new.row_header = old.row_header;
@@ -525,7 +525,7 @@ impl Document {
             &mut next_id,
         );
         let (mut projection, mut range_work) = match splice {
-            Err(super::super::BlockIdentityError::InvalidProjection) if html => return Ok(None),
+            Err(super::super::BlockIdentityError::InvalidProjection) if html => return Ok(Regional::Declined("HTML row splice failed")),
             result => result.map_err(super::super::block_identity_document_error)?,
         };
         range_work.add_range_statistics(
@@ -541,7 +541,7 @@ impl Document {
                 &[line.start..physical_end],
             )
             .ok_or(DocumentError::VerificationFailed)?;
-        Ok(Some(TextEditCandidate {
+        Ok(Regional::Verified(TextEditCandidate {
             state: self.state().successor(revision, source.clone(), projection, source_hard_lines),
             work: ProjectionWorkStatistics::regional(
                 stub.len(),

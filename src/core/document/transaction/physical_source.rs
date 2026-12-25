@@ -244,7 +244,7 @@ impl Document {
                     &patches,
                     true,
                 )?
-                .is_none()
+                .is_declined()
         {
             return Ok(None);
         }
@@ -509,7 +509,6 @@ impl Document {
         let added_bom = self.protect_leading_feff(&mut patches)?;
         if !added_bom {
             if let Attempt::Verified(prepared) = Attempt::optional_or_declined(
-                Strategy::TableLocal,
                 self.prepare_table_local_reprojection(&patches),
                 "table reprojection failed",
             )
@@ -519,7 +518,6 @@ impl Document {
                 return Ok(prepared);
             }
             if let Attempt::Verified((prepared, _, _)) = Attempt::optional_or_declined(
-                Strategy::IndependentParagraph,
                 self.prepare_independent_paragraph_reprojection(&patches, None),
                 "paragraph reprojection failed",
             )

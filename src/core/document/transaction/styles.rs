@@ -1330,6 +1330,7 @@ impl Document {
         )?;
         let verification_range = if built.work.scope == ProjectionWorkScope::RegionalHardLines {
             self.line_local_projection_region(&edits, &source_patches)?
+                .verified()
                 .map(|region| region.old_formatted)
         } else {
             None

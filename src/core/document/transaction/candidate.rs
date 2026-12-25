@@ -11,8 +11,8 @@
 //!   result contradicts the requested intention, or an invariant failed. No
 //!   broader strategy can make the edit valid, so preparation stops.
 //!
-//! Strategies record the specific reason for a decline with [`decline`]. The
-//! opt-in [`trace_candidate_strategies`] collects outcomes so locality tests and
+//! A strategy returns [`Regional`]: a verified value or a decline that carries
+//! the specific reason as a value, while errors stay errors. The opt-in [`trace_candidate_strategies`] collects outcomes so locality tests and
 //! the consistency checker can explain why an edit fell back to complete
 //! reprojection, and which strategy produced a result.
 //!
@@ -98,7 +98,6 @@ const TRACE_LIMIT: usize = 4096;
 
 thread_local! {
     static TRACE: RefCell<Option<Vec<CandidateEvent>>> = const { RefCell::new(None) };
-    static PENDING_DECLINE: Cell<Option<(CandidateStrategy, &'static str)>> = const { Cell::new(None) };
     static SHADOW: RefCell<Option<Vec<ShadowMismatch>>> = const { RefCell::new(None) };
     static SUSPENDED: Cell<bool> = const { Cell::new(false) };
 }
@@ -167,21 +166,38 @@ fn record(strategy: CandidateStrategy, outcome: CandidateOutcome) {
     });
 }
 
-/// Note why `strategy` cannot prove the current edit and return `Ok(None)`,
-/// the "not applicable" result of an optional strategy.
-pub(super) fn decline<T, E>(strategy: CandidateStrategy, reason: &'static str) -> Result<Option<T>, E> {
-    if tracing() {
-        PENDING_DECLINE.with(|pending| pending.set(Some((strategy, reason))));
-    }
-    Ok(None)
+/// What a bounded strategy concluded short of an error: a verified value, or
+/// a decline with a short static description of the failed gate.
+#[must_use]
+pub(super) enum Regional<T> {
+    Verified(T),
+    Declined(&'static str),
 }
 
-fn take_decline_reason(strategy: CandidateStrategy, fallback: &'static str) -> &'static str {
-    PENDING_DECLINE.with(|pending| match pending.take() {
-        Some((noted, reason)) if noted == strategy => reason,
-        _ => fallback,
-    })
+impl<T> Regional<T> {
+    pub(super) fn is_declined(&self) -> bool {
+        matches!(self, Self::Declined(_))
+    }
+
+    pub(super) fn verified(self) -> Option<T> {
+        match self {
+            Self::Verified(value) => Some(value),
+            Self::Declined(_) => None,
+        }
+    }
 }
+
+/// Unwrap a verified [`Regional`] value, or return its decline from the
+/// enclosing strategy.
+macro_rules! proven {
+    ($regional:expr) => {
+        match $regional {
+            Regional::Verified(value) => value,
+            Regional::Declined(reason) => return Ok(Regional::Declined(reason)),
+        }
+    };
+}
+pub(super) use proven;
 
 /// The explicit result of one strategy attempt.
 pub(super) enum Attempt<T> {
@@ -191,15 +207,11 @@ pub(super) enum Attempt<T> {
 }
 
 impl<T> Attempt<T> {
-    /// Classify a strategy that reports "not applicable" as `None` and whose
-    /// errors are final. A decline carries the reason noted by [`decline`].
-    pub(super) fn optional(
-        strategy: CandidateStrategy,
-        result: Result<Option<T>, ModelTransactionError>,
-    ) -> Self {
+    /// Classify a strategy whose errors are final.
+    pub(super) fn regional(result: Result<Regional<T>, ModelTransactionError>) -> Self {
         match result {
-            Ok(Some(value)) => Self::Verified(value),
-            Ok(None) => Self::Declined(take_decline_reason(strategy, "not applicable")),
+            Ok(Regional::Verified(value)) => Self::Verified(value),
+            Ok(Regional::Declined(reason)) => Self::Declined(reason),
             Err(error) => Self::Rejected(error),
         }
     }
@@ -207,14 +219,13 @@ impl<T> Attempt<T> {
     /// Classify a strategy whose errors only mean that it could not prove
     /// the edit.
     pub(super) fn optional_or_declined(
-        strategy: CandidateStrategy,
-        result: Result<Option<T>, ModelTransactionError>,
+        result: Result<Regional<T>, ModelTransactionError>,
         error_reason: &'static str,
     ) -> Self {
         match result {
-            Ok(Some(value)) => Self::Verified(value),
-            Ok(None) => Self::Declined(take_decline_reason(strategy, "not applicable")),
-            Err(_) => Self::Declined(take_decline_reason(strategy, error_reason)),
+            Ok(Regional::Verified(value)) => Self::Verified(value),
+            Ok(Regional::Declined(reason)) => Self::Declined(reason),
+            Err(_) => Self::Declined(error_reason),
         }
     }
 
@@ -310,19 +321,19 @@ pub(super) fn report_shadow_mismatch(strategy: CandidateStrategy, detail: String
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::document::DocumentError;
 
     #[test]
-    fn traces_nest_and_attach_noted_decline_reasons() {
+    fn traces_nest_and_record_decline_reasons() {
         let ((), outer) = trace_candidate_strategies(|| {
-            let _ = decline::<(), ()>(CandidateStrategy::LineLocal, "neighbor list");
-            let _ = Attempt::<()>::optional(CandidateStrategy::LineLocal, Ok(None))
+            let _ = Attempt::<()>::regional(Ok(Regional::Declined("neighbor list")))
                 .record(CandidateStrategy::LineLocal);
             let ((), inner) = trace_candidate_strategies(|| {
-                let _ = Attempt::optional(CandidateStrategy::Complete, Ok(Some(())))
+                let _ = Attempt::regional(Ok(Regional::Verified(())))
                     .record(CandidateStrategy::Complete);
             });
             assert_eq!(inner.len(), 1);
-            let _ = Attempt::<()>::optional(CandidateStrategy::TableRow, Ok(None))
+            let _ = Attempt::<()>::regional(Err(DocumentError::VerificationFailed.into()))
                 .record(CandidateStrategy::TableRow);
         });
         assert_eq!(
@@ -333,23 +344,34 @@ mod tests {
                     outcome: CandidateOutcome::Declined("neighbor list"),
                 },
                 CandidateEvent { strategy: CandidateStrategy::Complete, outcome: CandidateOutcome::Verified },
-                CandidateEvent {
-                    strategy: CandidateStrategy::TableRow,
-                    outcome: CandidateOutcome::Declined("not applicable"),
-                },
+                CandidateEvent { strategy: CandidateStrategy::TableRow, outcome: CandidateOutcome::Rejected },
             ]
         );
     }
 
     #[test]
-    fn decline_reasons_do_not_leak_to_other_strategies_or_untraced_work() {
-        let _ = decline::<(), ()>(CandidateStrategy::LineLocal, "untraced");
+    fn declined_strategies_return_their_reason_and_untraced_work_records_nothing() {
+        fn strategy(proven: bool) -> Result<Regional<u8>, ModelTransactionError> {
+            let value = proven!(if proven { Regional::Verified(1) } else { Regional::Declined("gate") });
+            Ok(Regional::Verified(value + 1))
+        }
+        assert!(matches!(strategy(true), Ok(Regional::Verified(2))));
+        assert!(matches!(strategy(false), Ok(Regional::Declined("gate"))));
+        let _ = Attempt::regional(strategy(false)).record(CandidateStrategy::LineLocal);
         let ((), events) = trace_candidate_strategies(|| {
-            let _ = decline::<(), ()>(CandidateStrategy::LineLocal, "line reason");
-            let _ = Attempt::<()>::optional(CandidateStrategy::IndependentParagraph, Ok(None))
-                .record(CandidateStrategy::IndependentParagraph);
+            let _ = Attempt::optional_or_declined(
+                Err::<Regional<()>, _>(DocumentError::VerificationFailed.into()),
+                "failed",
+            )
+            .record(CandidateStrategy::IndependentParagraph);
         });
-        assert_eq!(events[0].outcome, CandidateOutcome::Declined("not applicable"));
+        assert_eq!(
+            events,
+            vec![CandidateEvent {
+                strategy: CandidateStrategy::IndependentParagraph,
+                outcome: CandidateOutcome::Declined("failed"),
+            }]
+        );
     }
 
     #[test]
