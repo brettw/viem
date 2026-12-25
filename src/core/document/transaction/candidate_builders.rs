@@ -619,63 +619,7 @@ impl Document {
             )
         };
         if self.can_inherit_markdown_list_context(edits, source_patches) {
-            let old_blocks = self.projection().blocks_for_region(&region.old_formatted);
-            let map = |at: usize| {
-                let delta: i128 = edits
-                    .iter()
-                    .filter(|edit| edit.range.end <= at)
-                    .map(|edit| edit.replacement.len() as i128 - edit.range.len() as i128)
-                    .sum();
-                (at as i128 - region.old_formatted.start as i128 + delta) as usize
-            };
-            // Source syntax can consume an authored character (for
-            // example list-marker whitespace). Validate the local text
-            // extent before installing a partition over that projection.
-            if map(region.old_formatted.end) != regional_projection.text_tree().byte_len() {
-                return Err(DocumentError::VerificationFailed.into());
-            }
-            // Text inserted exactly at a block's start is typed at the
-            // beginning of that block's line, so the start stays before it.
-            let map_start = |at: usize| {
-                let delta: i128 = edits
-                    .iter()
-                    .filter(|edit| {
-                        edit.range.end < at || (edit.range.end == at && !edit.range.is_empty())
-                    })
-                    .map(|edit| edit.replacement.len() as i128 - edit.range.len() as i128)
-                    .sum();
-                (at as i128 - region.old_formatted.start as i128 + delta) as usize
-            };
-            let blocks = old_blocks
-                .into_iter()
-                .map(|mut block| {
-                    let start = block.range.start.max(region.old_formatted.start);
-                    let end = block.range.end.min(region.old_formatted.end);
-                    block.range = if start == region.old_formatted.start {
-                        0
-                    } else {
-                        map_start(start)
-                    }..map(end);
-                    // Only the list ancestry is inherited. The new body has
-                    // its own delimiters, including a newly filled empty row.
-                    if let Some(parsed) = regional_projection
-                        .blocks_for_region(&block.range)
-                        .into_iter()
-                        .find(|parsed| parsed.range == block.range)
-                    {
-                        block.syntax = parsed.syntax.clone();
-                    }
-                    block
-                })
-                .collect();
-            // Literal body edits retain the validated enclosing list stack.
-            // A local restart may not see its ancestor markers; inherit
-            // paragraph membership as well as the list's style and ordinal.
-            // An inherited partition that no longer covers the new text is
-            // not proven, so the caller falls back to a complete reparse.
-            regional_projection
-                .try_install_paragraph_partition(blocks)
-                .map_err(|_| DocumentError::VerificationFailed)?;
+            self.inherit_list_partition(&mut regional_projection, &region, edits)?;
         }
         let projected_formatted_bytes = regional_projection.text().len();
         let projected_hard_lines = regional_projection.hard_line_count();
@@ -719,59 +663,13 @@ impl Document {
         // Rows come from the new regional source's own delimiters: an edit
         // that keeps the row count can still move breaks (a reflow or a
         // moved line), so rebasing the old row boundaries is not enough.
-        let source_hard_lines = if source_rows_change || !self.format().is_literal() {
-            let mut start = self
-                .state()
-                .source_hard_lines
-                .get(region.source_lines.start)
-                .ok_or(DocumentError::VerificationFailed)?
-                .start;
-            let mut ranges = Vec::with_capacity(normalized.endings.len() + 1);
-            for ending in &normalized.endings {
-                ranges.push(start..ending.source.end);
-                start = ending.source.end;
-            }
-            if !unowned_terminal_row {
-                let line = region.source_lines.end - 1;
-                let trailing = self
-                    .state()
-                    .source_hard_lines
-                    .get(line)
-                    .ok_or(DocumentError::VerificationFailed)?;
-                let association = if line + 1 == self.state().source_hard_lines.len() {
-                    Association::AfterInsertion
-                } else {
-                    Association::BeforeInsertion
-                };
-                ranges.push(
-                    start..rebase_source_boundary(trailing.end, source_patches, association)?,
-                );
-            }
-            ranges
-        } else {
-            // A chunk can begin inside the first line. Preserve its
-            // unchanged source prefix while rebuilding only local breaks.
-            let mut start = self
-                .state()
-                .source_hard_lines
-                .get(region.source_lines.start)
-                .ok_or(DocumentError::VerificationFailed)?
-                .start;
-            let mut ranges = Vec::with_capacity(normalized.endings.len() + 1);
-            for ending in &normalized.endings {
-                ranges.push(start..ending.source.end);
-                start = ending.source.end;
-            }
-            let trailing = self
-                .state()
-                .source_hard_lines
-                .get(region.source_lines.end - 1)
-                .unwrap();
-            let end =
-                rebase_source_boundary(trailing.end, source_patches, Association::AfterInsertion)?;
-            ranges.push(start..end);
-            ranges
-        };
+        let source_hard_lines = self.regional_source_rows(
+            &region.source_lines,
+            &normalized,
+            unowned_terminal_row,
+            source_rows_change,
+            source_patches,
+        )?;
         let (source_hard_lines, source_line_work) = self
             .state()
             .source_hard_lines
@@ -795,6 +693,140 @@ impl Document {
             next_projected_block_id,
             reprojected_region,
         }));
+    }
+
+
+    /// Installs the old blocks' list ancestry over a regional projection of
+    /// literal list-body edits, keeping each parsed block's own delimiters.
+    fn inherit_list_partition(
+        &self,
+        regional_projection: &mut FormattedDocument,
+        region: &LineLocalProjectionRegion,
+        edits: &[TextEdit],
+    ) -> Result<(), ModelTransactionError> {
+        let old_blocks = self.projection().blocks_for_region(&region.old_formatted);
+        let map = |at: usize| {
+            let delta: i128 = edits
+                .iter()
+                .filter(|edit| edit.range.end <= at)
+                .map(|edit| edit.replacement.len() as i128 - edit.range.len() as i128)
+                .sum();
+            (at as i128 - region.old_formatted.start as i128 + delta) as usize
+        };
+        // Source syntax can consume an authored character (for
+        // example list-marker whitespace). Validate the local text
+        // extent before installing a partition over that projection.
+        if map(region.old_formatted.end) != regional_projection.text_tree().byte_len() {
+            return Err(DocumentError::VerificationFailed.into());
+        }
+        // Text inserted exactly at a block's start is typed at the
+        // beginning of that block's line, so the start stays before it.
+        let map_start = |at: usize| {
+            let delta: i128 = edits
+                .iter()
+                .filter(|edit| {
+                    edit.range.end < at || (edit.range.end == at && !edit.range.is_empty())
+                })
+                .map(|edit| edit.replacement.len() as i128 - edit.range.len() as i128)
+                .sum();
+            (at as i128 - region.old_formatted.start as i128 + delta) as usize
+        };
+        let blocks = old_blocks
+            .into_iter()
+            .map(|mut block| {
+                let start = block.range.start.max(region.old_formatted.start);
+                let end = block.range.end.min(region.old_formatted.end);
+                block.range = if start == region.old_formatted.start {
+                    0
+                } else {
+                    map_start(start)
+                }..map(end);
+                // Only the list ancestry is inherited. The new body has
+                // its own delimiters, including a newly filled empty row.
+                if let Some(parsed) = regional_projection
+                    .blocks_for_region(&block.range)
+                    .into_iter()
+                    .find(|parsed| parsed.range == block.range)
+                {
+                    block.syntax = parsed.syntax.clone();
+                }
+                block
+            })
+            .collect();
+        // Literal body edits retain the validated enclosing list stack.
+        // A local restart may not see its ancestor markers; inherit
+        // paragraph membership as well as the list's style and ordinal.
+        // An inherited partition that no longer covers the new text is
+        // not proven, so the caller falls back to a complete reparse.
+        regional_projection
+            .try_install_paragraph_partition(blocks)
+            .map_err(|_| DocumentError::VerificationFailed)?;
+        Ok(())
+    }
+
+    /// The physical source rows of the regional source, from its own
+    /// delimiters.
+    fn regional_source_rows(
+        &self,
+        source_lines: &Range<usize>,
+        normalized: &super::super::line_endings::NormalizedText,
+        unowned_terminal_row: bool,
+        source_rows_change: bool,
+        source_patches: &[SourcePatch],
+    ) -> Result<Vec<Range<usize>>, ModelTransactionError> {
+        Ok(if source_rows_change || !self.format().is_literal() {
+            let mut start = self
+                .state()
+                .source_hard_lines
+                .get(source_lines.start)
+                .ok_or(DocumentError::VerificationFailed)?
+                .start;
+            let mut ranges = Vec::with_capacity(normalized.endings.len() + 1);
+            for ending in &normalized.endings {
+                ranges.push(start..ending.source.end);
+                start = ending.source.end;
+            }
+            if !unowned_terminal_row {
+                let line = source_lines.end - 1;
+                let trailing = self
+                    .state()
+                    .source_hard_lines
+                    .get(line)
+                    .ok_or(DocumentError::VerificationFailed)?;
+                let association = if line + 1 == self.state().source_hard_lines.len() {
+                    Association::AfterInsertion
+                } else {
+                    Association::BeforeInsertion
+                };
+                ranges.push(
+                    start..rebase_source_boundary(trailing.end, source_patches, association)?,
+                );
+            }
+            ranges
+        } else {
+            // A chunk can begin inside the first line. Preserve its
+            // unchanged source prefix while rebuilding only local breaks.
+            let mut start = self
+                .state()
+                .source_hard_lines
+                .get(source_lines.start)
+                .ok_or(DocumentError::VerificationFailed)?
+                .start;
+            let mut ranges = Vec::with_capacity(normalized.endings.len() + 1);
+            for ending in &normalized.endings {
+                ranges.push(start..ending.source.end);
+                start = ending.source.end;
+            }
+            let trailing = self
+                .state()
+                .source_hard_lines
+                .get(source_lines.end - 1)
+                .unwrap();
+            let end =
+                rebase_source_boundary(trailing.end, source_patches, Association::AfterInsertion)?;
+            ranges.push(start..end);
+            ranges
+        })
     }
 
     fn build_complete_text_edit_candidate(

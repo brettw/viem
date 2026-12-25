@@ -1,5 +1,14 @@
 use super::*;
 
+/// Verified source patches for formatted payload edits and the candidate
+/// built from them.
+struct PayloadSource {
+    source_patches: Vec<SourcePatch>,
+    repaired_utf16: bool,
+    after_revision: Revision,
+    built: TextEditCandidate,
+}
+
 fn escape_interior_line_starts(text: &str) -> String {
     let mut output = String::with_capacity(text.len() + 8);
     for (index, line) in text.split('\n').enumerate() {
@@ -865,212 +874,29 @@ impl Document {
 
     pub(in crate::document) fn prepare_formatted_payload_edits(
         &self,
-        mut edits: Vec<FormattedPayloadEdit>,
+        edits: Vec<FormattedPayloadEdit>,
     ) -> Result<PreparedModelTransaction, ModelTransactionError> {
-        if edits.is_empty() {
+        let Some((edits, only_text_changing_payloads)) = self.retained_payload_edits(edits)? else {
             return Ok(self.no_op_prepared());
-        }
-        for edit in &edits {
-            self.validate_range(&edit.range)?;
-            self.validate_formatted_replacement_characters(&edit.range, edit.payload.text())?;
-        }
-        edits.sort_by_key(|edit| (edit.range.start, edit.range.end));
-        for pair in edits.windows(2) {
-            let first = &pair[0].range;
-            let second = &pair[1].range;
-            if first.end > second.start
-                || (first.is_empty() && second.is_empty() && first.start == second.start)
-            {
-                return Err(DocumentError::OverlappingEdits.into());
-            }
-        }
-
-        let snapshot = self.hard_line_snapshot();
-        let mut only_text_changing_payloads = true;
-        edits.retain(|edit| {
-            let captured = snapshot
-                .capture(edit.range.clone())
-                .expect("document range validation also validates payload capture boundaries");
-            let changes_text = captured.text() != edit.payload.text();
-            let keep = changes_text
-                || captured.break_offsets() != edit.payload.break_offsets()
-                || self
-                    .decoding_diagnostics()
-                    .iter()
-                    .any(|diagnostic| ranges_overlap(&edit.range, &diagnostic.formatted_range));
-            if keep && !changes_text {
-                only_text_changing_payloads = false;
-            }
-            keep
-        });
-        if edits.is_empty() {
-            return Ok(self.no_op_prepared());
-        }
-
+        };
         let logical_edits = edits
             .iter()
             .map(FormattedPayloadEdit::text_edit)
             .collect::<Vec<_>>();
-        let support = self.markdown_structural_support(&logical_edits, None)?;
-        if !support.is_empty() {
-            return self.prepare_markdown_supporting_patches(support, |doc| {
-                doc.prepare_formatted_payload_edits(edits.clone())
-            });
-        }
-        if edits.len() == 1 && !edits[0].payload.break_offsets().is_empty() {
-            let edit = &edits[0];
-            if let Some(prepared) = self.prepare_structural_replacement(
-                edit.range.clone(),
-                edit.payload.text(),
-                |scratch, at| {
-                    // A replaced paragraph boundary owns its following hidden
-                    // prefixes even when the new payload supplies other breaks.
-                    // Delete through the structural adapter before inserting in
-                    // the surviving first paragraph's context.
-                    let payload = FormattedTextPayload::new(
-                        &scratch.hard_line_snapshot(),
-                        edit.payload.text(),
-                        edit.payload.break_offsets().to_vec(),
-                    )
-                    .map_err(|_| DocumentError::FormattedPayloadCannotReproject)?;
-                    scratch.prepare_formatted_payload_edits(vec![FormattedPayloadEdit::new(
-                        at..at,
-                        payload,
-                    )])
-                },
-            )? {
-                return Ok(prepared);
-            }
-        }
-        if edits.iter().all(|edit| {
-            edit.payload.break_offsets().iter().copied().eq(edit
-                .payload
-                .text()
-                .match_indices('\n')
-                .map(|(at, _)| at))
-        }) {
-            if let Some(prepared) = self.prepare_markdown_html_text_edits(&logical_edits)? {
-                return Ok(prepared);
-            }
-        }
-        let indented = self.indented_code_requiring_fences(&logical_edits)?;
-        if !indented.is_empty() {
-            return self.prepare_with_fenced_indented_code(&indented, |scratch| {
-                let mut rebound = edits.clone();
-                for edit in &mut rebound {
-                    edit.payload = super::super::FormattedTextPayload::new(
-                        &scratch.hard_line_snapshot(),
-                        edit.payload.text(),
-                        edit.payload.break_offsets().to_vec(),
-                    )
-                    .expect("rebinding preserves validated payload boundaries");
-                }
-                scratch.prepare_formatted_payload_edits(rebound)
-            });
-        }
-
-        // Literal payloads with ordinary logical newlines have the same
-        // graph as a text splice. Keep typing, IME and paste on the persistent
-        // regional path; rich-payload verification must not flatten/reproject
-        // an entire buffer for every inserted character or newline.
-        if self.format().is_literal()
-            && only_text_changing_payloads
-            && edits.iter().all(|edit| {
-                !edit.payload.text().contains('\r')
-                    && edit.payload.break_offsets().iter().copied().eq(edit
-                        .payload
-                        .text()
-                        .match_indices('\n')
-                        .map(|(at, _)| at))
-            })
+        if let Some(prepared) =
+            self.prepare_routed_payload_edits(&edits, &logical_edits, only_text_changing_payloads)?
         {
-            let patches = self.translate_source_edits(
-                logical_edits
-                    .iter()
-                    .zip(&edits)
-                    .map(|(text, payload)| (text, Some(payload))),
-            )?;
-            return self.prepare_text_edits_with_patches(logical_edits, Some(patches));
-        }
-
-        let without_breaks = edits.iter().all(|edit| {
-            !edit.payload.text().contains('\n') && edit.payload.break_offsets().is_empty()
-        });
-        if self.format().is_markdown() && without_breaks {
-            if let Some(prepared) = self.prepare_structural_text_batch(&logical_edits)? {
-                return Ok(prepared);
-            }
-            let patches = self.translate_source_edits(
-                logical_edits
-                    .iter()
-                    .zip(&edits)
-                    .map(|(text, payload)| (text, Some(payload))),
-            )?;
-
-            // Markdown reaches its bounded regional candidates through the same
-            // text-edit preparation. An edit that route cannot verify, such as
-            // a delimiter typed into a fenced list item, keeps the complete
-            // reparse below as its reference behavior.
-            if let Ok(prepared) =
-                self.prepare_text_edits_with_patches(logical_edits.clone(), Some(patches))
-            {
-                return Ok(prepared);
-            }
+            return Ok(prepared);
         }
 
         let text_edits = logical_edits;
-        let persistent_edits = text_edits
-            .iter()
-            .map(|edit| (edit.range.clone(), edit.replacement.as_str()))
-            .collect::<Vec<_>>();
-        let (target_text, text_work) = self
-            .projection()
-            .text_tree()
-            .splice_prevalidated_batch_with_stats(&persistent_edits)
-            .map_err(DocumentError::FormattedTextStorage)?;
-
-        let mut source_patches = self.translate_source_edits(
-            text_edits
-                .iter()
-                .zip(&edits)
-                .map(|(text, payload)| (text, Some(payload))),
-        )?;
-        self.preserve_markdown_edit_boundaries(
-            &text_edits,
-            edits
-                .iter()
-                .filter(|edit| !edit.payload.break_offsets().is_empty())
-                .map(|edit| &edit.range),
-            &mut source_patches,
-        )?;
-        self.simplify_markdown_edit_spelling(
-            &text_edits,
-            &mut source_patches,
-            BracketEscapes::Simplify,
-        )?;
-        let repaired_utf16 =
-            self.repair_incomplete_utf16_insertions(&text_edits, &mut source_patches)?;
-        validate_source_patches(&mut source_patches)?;
-        self.prevent_accidental_front_matter(&mut source_patches)?;
-        let source = apply_source_patches(&self.state().source, &source_patches)?;
-        let after_revision = Revision(self.next_revision);
-        let built = self
-            .build_verified_text_edit_candidate(
-                source,
-                after_revision,
-                &target_text,
-                text_work,
-                &text_edits,
-                &source_patches,
-                false,
-                Some(&edits),
-            )
-            .map_err(|error| match error {
-                ModelTransactionError::Document(DocumentError::VerificationFailed) => {
-                    ModelTransactionError::Document(DocumentError::FormattedPayloadCannotReproject)
-                }
-                error => error,
-            })?;
+        let (target_text, text_work) = self.payload_target_text(&text_edits)?;
+        let PayloadSource {
+            source_patches,
+            repaired_utf16,
+            after_revision,
+            built,
+        } = self.build_payload_candidate(&edits, &text_edits, &target_text, text_work)?;
         // Text equality alone cannot distinguish literal LF from logical
         // hard-line boundaries. Verify the payload's break intention within
         // the proven parser window, including all retained breaks there.
@@ -1156,6 +982,253 @@ impl Document {
             self.record_structural_placeholders(&mut prepared)?;
         }
         Ok(prepared)
+    }
+
+    /// The validated edits, sorted, without those that change nothing, and
+    /// whether every retained payload changes text. None means a no-op.
+    fn retained_payload_edits(
+        &self,
+        mut edits: Vec<FormattedPayloadEdit>,
+    ) -> Result<Option<(Vec<FormattedPayloadEdit>, bool)>, ModelTransactionError> {
+        if edits.is_empty() {
+            return Ok(None);
+        }
+        for edit in &edits {
+            self.validate_range(&edit.range)?;
+            self.validate_formatted_replacement_characters(&edit.range, edit.payload.text())?;
+        }
+        edits.sort_by_key(|edit| (edit.range.start, edit.range.end));
+        for pair in edits.windows(2) {
+            let first = &pair[0].range;
+            let second = &pair[1].range;
+            if first.end > second.start
+                || (first.is_empty() && second.is_empty() && first.start == second.start)
+            {
+                return Err(DocumentError::OverlappingEdits.into());
+            }
+        }
+
+        let snapshot = self.hard_line_snapshot();
+        let mut only_text_changing_payloads = true;
+        edits.retain(|edit| {
+            let captured = snapshot
+                .capture(edit.range.clone())
+                .expect("document range validation also validates payload capture boundaries");
+            let changes_text = captured.text() != edit.payload.text();
+            let keep = changes_text
+                || captured.break_offsets() != edit.payload.break_offsets()
+                || self
+                    .decoding_diagnostics()
+                    .iter()
+                    .any(|diagnostic| ranges_overlap(&edit.range, &diagnostic.formatted_range));
+            if keep && !changes_text {
+                only_text_changing_payloads = false;
+            }
+            keep
+        });
+        if edits.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some((edits, only_text_changing_payloads)))
+    }
+
+    /// Prepares the edits through a structural, HTML, indented-code, literal
+    /// or Markdown text route when one applies.
+    fn prepare_routed_payload_edits(
+        &self,
+        edits: &[FormattedPayloadEdit],
+        logical_edits: &[TextEdit],
+        only_text_changing_payloads: bool,
+    ) -> Result<Option<PreparedModelTransaction>, ModelTransactionError> {
+        let support = self.markdown_structural_support(logical_edits, None)?;
+        if !support.is_empty() {
+            return self
+                .prepare_markdown_supporting_patches(support, |doc| {
+                    doc.prepare_formatted_payload_edits(edits.to_vec())
+                })
+                .map(Some);
+        }
+        if edits.len() == 1 && !edits[0].payload.break_offsets().is_empty() {
+            let edit = &edits[0];
+            if let Some(prepared) = self.prepare_structural_replacement(
+                edit.range.clone(),
+                edit.payload.text(),
+                |scratch, at| {
+                    // A replaced paragraph boundary owns its following hidden
+                    // prefixes even when the new payload supplies other breaks.
+                    // Delete through the structural adapter before inserting in
+                    // the surviving first paragraph's context.
+                    let payload = FormattedTextPayload::new(
+                        &scratch.hard_line_snapshot(),
+                        edit.payload.text(),
+                        edit.payload.break_offsets().to_vec(),
+                    )
+                    .map_err(|_| DocumentError::FormattedPayloadCannotReproject)?;
+                    scratch.prepare_formatted_payload_edits(vec![FormattedPayloadEdit::new(
+                        at..at,
+                        payload,
+                    )])
+                },
+            )? {
+                return Ok(Some(prepared));
+            }
+        }
+        if edits.iter().all(|edit| {
+            edit.payload.break_offsets().iter().copied().eq(edit
+                .payload
+                .text()
+                .match_indices('\n')
+                .map(|(at, _)| at))
+        }) {
+            if let Some(prepared) = self.prepare_markdown_html_text_edits(logical_edits)? {
+                return Ok(Some(prepared));
+            }
+        }
+        let indented = self.indented_code_requiring_fences(logical_edits)?;
+        if !indented.is_empty() {
+            return self
+                .prepare_with_fenced_indented_code(&indented, |scratch| {
+                    let mut rebound = edits.to_vec();
+                    for edit in &mut rebound {
+                        edit.payload = super::super::FormattedTextPayload::new(
+                            &scratch.hard_line_snapshot(),
+                            edit.payload.text(),
+                            edit.payload.break_offsets().to_vec(),
+                        )
+                        .expect("rebinding preserves validated payload boundaries");
+                    }
+                    scratch.prepare_formatted_payload_edits(rebound)
+                })
+                .map(Some);
+        }
+
+        // Literal payloads with ordinary logical newlines have the same
+        // graph as a text splice. Keep typing, IME and paste on the persistent
+        // regional path; rich-payload verification must not flatten/reproject
+        // an entire buffer for every inserted character or newline.
+        if self.format().is_literal()
+            && only_text_changing_payloads
+            && edits.iter().all(|edit| {
+                !edit.payload.text().contains('\r')
+                    && edit.payload.break_offsets().iter().copied().eq(edit
+                        .payload
+                        .text()
+                        .match_indices('\n')
+                        .map(|(at, _)| at))
+            })
+        {
+            let patches = self.translate_source_edits(
+                logical_edits
+                    .iter()
+                    .zip(edits)
+                    .map(|(text, payload)| (text, Some(payload))),
+            )?;
+            return self
+                .prepare_text_edits_with_patches(logical_edits.to_vec(), Some(patches))
+                .map(Some);
+        }
+
+        let without_breaks = edits.iter().all(|edit| {
+            !edit.payload.text().contains('\n') && edit.payload.break_offsets().is_empty()
+        });
+        if self.format().is_markdown() && without_breaks {
+            if let Some(prepared) = self.prepare_structural_text_batch(logical_edits)? {
+                return Ok(Some(prepared));
+            }
+            let patches = self.translate_source_edits(
+                logical_edits
+                    .iter()
+                    .zip(edits)
+                    .map(|(text, payload)| (text, Some(payload))),
+            )?;
+
+            // Markdown reaches its bounded regional candidates through the same
+            // text-edit preparation. An edit that route cannot verify, such as
+            // a delimiter typed into a fenced list item, keeps the complete
+            // reparse below as its reference behavior.
+            if let Ok(prepared) =
+                self.prepare_text_edits_with_patches(logical_edits.to_vec(), Some(patches))
+            {
+                return Ok(Some(prepared));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The formatted text after the edits, with its splice statistics.
+    fn payload_target_text(
+        &self,
+        text_edits: &[TextEdit],
+    ) -> Result<(FormattedTextTree, FormattedTextSpliceStats), ModelTransactionError> {
+        let persistent_edits = text_edits
+            .iter()
+            .map(|edit| (edit.range.clone(), edit.replacement.as_str()))
+            .collect::<Vec<_>>();
+        Ok(self
+            .projection()
+            .text_tree()
+            .splice_prevalidated_batch_with_stats(&persistent_edits)
+            .map_err(DocumentError::FormattedTextStorage)?)
+    }
+
+    /// Translates the edits to verified source patches and builds the
+    /// complete candidate that the payload's break intention is checked
+    /// against.
+    fn build_payload_candidate(
+        &self,
+        edits: &[FormattedPayloadEdit],
+        text_edits: &[TextEdit],
+        target_text: &FormattedTextTree,
+        text_work: FormattedTextSpliceStats,
+    ) -> Result<PayloadSource, ModelTransactionError> {
+        let mut source_patches = self.translate_source_edits(
+            text_edits
+                .iter()
+                .zip(edits)
+                .map(|(text, payload)| (text, Some(payload))),
+        )?;
+        self.preserve_markdown_edit_boundaries(
+            text_edits,
+            edits
+                .iter()
+                .filter(|edit| !edit.payload.break_offsets().is_empty())
+                .map(|edit| &edit.range),
+            &mut source_patches,
+        )?;
+        self.simplify_markdown_edit_spelling(
+            text_edits,
+            &mut source_patches,
+            BracketEscapes::Simplify,
+        )?;
+        let repaired_utf16 =
+            self.repair_incomplete_utf16_insertions(text_edits, &mut source_patches)?;
+        validate_source_patches(&mut source_patches)?;
+        self.prevent_accidental_front_matter(&mut source_patches)?;
+        let source = apply_source_patches(&self.state().source, &source_patches)?;
+        let after_revision = Revision(self.next_revision);
+        let built = self
+            .build_verified_text_edit_candidate(
+                source,
+                after_revision,
+                target_text,
+                text_work,
+                text_edits,
+                &source_patches,
+                false,
+                Some(edits),
+            )
+            .map_err(|error| match error {
+                ModelTransactionError::Document(DocumentError::VerificationFailed) => {
+                    ModelTransactionError::Document(DocumentError::FormattedPayloadCannotReproject)
+                }
+                error => error,
+            })?;
+        Ok(PayloadSource {
+            source_patches,
+            repaired_utf16,
+            after_revision,
+            built,
+        })
     }
 
     pub(super) fn prepare_hard_line_transfer(
