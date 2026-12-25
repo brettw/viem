@@ -7,7 +7,7 @@ use super::*;
 /// edit changes that boundary topology.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct ProjectionSpliceStatistics {
-    pub(super) range_indexes: RangeSpliceStats,
+    range_indexes: RangeSpliceStats,
 }
 
 impl ProjectionSpliceStatistics {
@@ -41,14 +41,14 @@ impl ProjectionSpliceStatistics {
 /// replaces. Rows before and including the first edited row keep their
 /// index, rows after the edited rows move by `delta`, and the rows between
 /// are new.
-pub(super) struct RegionalRowMap {
-    pub(super) first_edited: usize,
-    pub(super) last_edited: usize,
-    pub(super) delta: isize,
+struct RegionalRowMap {
+    first_edited: usize,
+    last_edited: usize,
+    delta: isize,
 }
 
 impl RegionalRowMap {
-    pub(super) fn new(
+    fn new(
         previous: &FormattedDocument,
         old_hard_lines: &Range<usize>,
         regional: &FormattedDocument,
@@ -77,7 +77,7 @@ impl RegionalRowMap {
     }
 
     /// The old region row for a regional row, or `None` for an added row.
-    pub(super) fn old_line(&self, line: usize) -> Option<usize> {
+    fn old_line(&self, line: usize) -> Option<usize> {
         if self.delta == 0 || line <= self.first_edited {
             Some(line)
         } else if (line as isize) > self.last_edited as isize + self.delta {
@@ -92,7 +92,7 @@ impl RegionalRowMap {
 /// looks plain. Whether the quote opens with a marker depends only on source
 /// before its first body point; while no patch changes that source, the
 /// clipped owner keeps its alert attributes.
-pub(super) fn retain_clipped_alert(previous: &FormattedDocument, old_blocks: &[Block], patches: &[super::super::SourcePatch],
+fn retain_clipped_alert(previous: &FormattedDocument, old_blocks: &[Block], patches: &[super::super::SourcePatch],
     regional_blocks: &mut [Block]) {
     let Some(first) = old_blocks.first() else { return; };
     let Some(member) = first.containers.first().filter(|member| member.container.alert.is_some()) else { return; };
@@ -927,7 +927,7 @@ pub(crate) fn splice_line_local_projection(
     ))
 }
 
-pub(super) fn contained_interval_indices<T>(
+fn contained_interval_indices<T>(
     store: &IntervalRangeStore<T>,
     region: &Range<usize>,
 ) -> Result<Range<usize>, BlockIdentityError>
@@ -968,7 +968,7 @@ where
 /// lazily shifted suffix. A line-local parser deliberately sees complete hard
 /// lines, but changing one scalar must not consequently replace every
 /// per-scalar provenance record in a long line.
-pub(super) fn shared_transformed_edges<T>(
+fn shared_transformed_edges<T>(
     old: &[T],
     new: &[T],
     prefix_matches: impl Fn(&T, &T) -> bool,
@@ -990,7 +990,7 @@ pub(super) fn shared_transformed_edges<T>(
     (prefix, suffix)
 }
 
-pub(super) fn transformed_provenance_eq(
+fn transformed_provenance_eq(
     old: &ProvenanceRun,
     new: &ProvenanceRun,
     old_formatted_end: usize,
@@ -1005,7 +1005,7 @@ pub(super) fn transformed_provenance_eq(
             .is_some_and(|shifted| shifted == *new)
 }
 
-pub(super) fn validate_source_neighbors<T>(
+fn validate_source_neighbors<T>(
     store: &IntervalRangeStore<T>,
     replaced: &Range<usize>,
     old_source: &Range<usize>,
@@ -1033,7 +1033,7 @@ where
     Ok(())
 }
 
-pub(super) fn shift_region_range(
+fn shift_region_range(
     range: &Range<usize>,
     destination_start: usize,
 ) -> Result<Range<usize>, BlockIdentityError> {

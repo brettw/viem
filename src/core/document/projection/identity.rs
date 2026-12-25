@@ -185,7 +185,7 @@ impl FormattedDocument {
         Ok(())
     }
 
-    pub(super) fn assign_initial_hard_line_ids(
+    fn assign_initial_hard_line_ids(
         &mut self,
         mut next_id: u64,
     ) -> Result<u64, BlockIdentityError> {
@@ -212,7 +212,7 @@ impl FormattedDocument {
         Ok(next_id)
     }
 
-    pub(super) fn install_unchanged_hard_line_ids(
+    fn install_unchanged_hard_line_ids(
         &mut self,
         previous: &Self,
     ) -> Result<(), BlockIdentityError> {
@@ -233,7 +233,7 @@ impl FormattedDocument {
         Ok(())
     }
 
-    pub(super) fn reconcile_hard_line_ids(
+    fn reconcile_hard_line_ids(
         &mut self,
         previous: &Self,
         edits: &[TextEdit],
@@ -635,9 +635,9 @@ impl FormattedDocument {
     }
 
 }
-pub(super) const FINGERPRINT_SEED: u64 = 0xcbf2_9ce4_8422_2325;
+const FINGERPRINT_SEED: u64 = 0xcbf2_9ce4_8422_2325;
 
-pub(super) fn fingerprint_bytes(hash: u64, bytes: &[u8]) -> u64 {
+fn fingerprint_bytes(hash: u64, bytes: &[u8]) -> u64 {
     // FNV-1a is sufficient here: the stable block ID and byte length are also
     // checked, and this fingerprint is a stale-anchor guard rather than a
     // persistence or security digest.
@@ -670,11 +670,11 @@ pub(super) fn stable_tree_fingerprint(tree: &FormattedTextTree, range: Range<usi
 /// computed from, so projections of any revision may share the cache.
 #[derive(Clone, Debug, Default)]
 pub(super) struct BlockFingerprintCache(
-    pub(super) Arc<std::sync::Mutex<std::collections::VecDeque<(FormattedTextSnapshotIdentity, u64, Range<usize>, u64)>>>,
+    Arc<std::sync::Mutex<std::collections::VecDeque<(FormattedTextSnapshotIdentity, u64, Range<usize>, u64)>>>,
 );
 
 impl BlockFingerprintCache {
-    pub(super) const CAPACITY: usize = 8;
+    const CAPACITY: usize = 8;
 
     pub(super) fn get(&self, text: &FormattedTextSnapshotIdentity, id: u64, range: &Range<usize>) -> Option<u64> {
         let entries = self.0.lock().ok()?;
@@ -696,7 +696,7 @@ impl BlockFingerprintCache {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum BlockWitnessSide {
+enum BlockWitnessSide {
     Containing,
     PrecedingBreak,
     FollowingBreak,
@@ -836,7 +836,7 @@ pub(super) fn build_edit_mappings(
 /// old paragraph. Named styles remain projector-owned because a child may have
 /// distinct source-derived semantics (for example, Markdown Heading followed
 /// by Paragraph).
-pub(super) fn inherit_split_direct_assignments(
+fn inherit_split_direct_assignments(
     new_text: &str,
     new_blocks: &mut [Block],
     old: &Block,
@@ -920,7 +920,7 @@ pub(super) fn map_old_boundary_before(
     }
 }
 
-pub(super) fn block_identity_witness(
+fn block_identity_witness(
     text: &str,
     block: &Block,
     edits: &[EditMapping],
@@ -967,7 +967,7 @@ pub(super) fn first_surviving_byte(extent: &Range<usize>, edits: &[EditMapping])
     Some(cursor)
 }
 
-pub(super) fn deleted_empty_join_boundary(text: &str, block: &Block, edits: &[EditMapping]) -> Option<usize> {
+fn deleted_empty_join_boundary(text: &str, block: &Block, edits: &[EditMapping]) -> Option<usize> {
     if !block.range.is_empty()
         || block.range.end >= text.len()
         || text.as_bytes()[block.range.end] != b'\n'
@@ -1002,7 +1002,7 @@ pub(super) fn map_surviving_byte(
         .ok_or(BlockIdentityError::InvalidProjection)
 }
 
-pub(super) fn witness_side(text: &str, block: &Block, offset: usize) -> BlockWitnessSide {
+fn witness_side(text: &str, block: &Block, offset: usize) -> BlockWitnessSide {
     if offset == block.range.end && offset < text.len() && text.as_bytes()[offset] == b'\n' {
         BlockWitnessSide::PrecedingBreak
     } else if offset
@@ -1016,7 +1016,7 @@ pub(super) fn witness_side(text: &str, block: &Block, offset: usize) -> BlockWit
     }
 }
 
-pub(super) fn block_index_for_witness(
+fn block_index_for_witness(
     text: &str,
     blocks: &[Block],
     mapped_offset: usize,

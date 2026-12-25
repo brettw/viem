@@ -40,12 +40,12 @@ impl HardLine {
 /// projection. All ranges are formatted UTF-8 byte ranges in `revision`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HardLineInfo {
-    pub(super) document: DocumentId,
-    pub(super) revision: Revision,
-    pub(super) index: usize,
-    pub(super) id: u64,
-    pub(super) content_range: Range<usize>,
-    pub(super) separator_range: Option<Range<usize>>,
+    document: DocumentId,
+    revision: Revision,
+    index: usize,
+    id: u64,
+    content_range: Range<usize>,
+    separator_range: Option<Range<usize>>,
 }
 
 impl HardLineInfo {
@@ -216,10 +216,10 @@ impl std::error::Error for FormattedPayloadError {}
 /// document's line-ending component.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FormattedTextPayload {
-    pub(super) document: DocumentId,
-    pub(super) revision: Revision,
-    pub(super) text: Arc<str>,
-    pub(super) break_offsets: Arc<[usize]>,
+    document: DocumentId,
+    revision: Revision,
+    text: Arc<str>,
+    break_offsets: Arc<[usize]>,
 }
 
 impl FormattedTextPayload {
@@ -256,7 +256,7 @@ impl FormattedTextPayload {
     }
 }
 
-pub(super) fn validate_payload_break_offsets(
+fn validate_payload_break_offsets(
     text: &str,
     break_offsets: &[usize],
 ) -> Result<(), FormattedPayloadError> {
@@ -284,7 +284,7 @@ pub(super) fn validate_payload_break_offsets(
     Ok(())
 }
 
-pub(super) fn validate_payload_capture_range(
+fn validate_payload_capture_range(
     snapshot: &HardLineSnapshot,
     range: &Range<usize>,
 ) -> Result<(), FormattedPayloadError> {
@@ -656,7 +656,7 @@ impl HardLineSnapshot {
         Ok(first.content_range.start..last.linewise_range().end)
     }
 
-    pub(super) fn info(&self, index: usize, line: HardLine) -> HardLineInfo {
+    fn info(&self, index: usize, line: HardLine) -> HardLineInfo {
         HardLineInfo {
             document: self.document,
             revision: self.revision,
@@ -722,7 +722,7 @@ impl LogicalGraphemeSnapshot for HardLineSnapshot {
     }
 }
 
-pub(super) fn nearby_hard_line_indices(
+fn nearby_hard_line_indices(
     hard_lines: &OrderedRangeStore<HardLine>,
     offset: usize,
 ) -> Option<Range<usize>> {
@@ -732,7 +732,7 @@ pub(super) fn nearby_hard_line_indices(
     Some(start..end)
 }
 
-pub(super) fn is_semantic_item_boundary(hard_lines: &OrderedRangeStore<HardLine>, offset: usize) -> bool {
+fn is_semantic_item_boundary(hard_lines: &OrderedRangeStore<HardLine>, offset: usize) -> bool {
     let Some(indices) = nearby_hard_line_indices(hard_lines, offset) else {
         return false;
     };
@@ -744,7 +744,7 @@ pub(super) fn is_semantic_item_boundary(hard_lines: &OrderedRangeStore<HardLine>
         })
 }
 
-pub(super) fn next_semantic_item_boundary(
+fn next_semantic_item_boundary(
     hard_lines: &OrderedRangeStore<HardLine>,
     offset: usize,
 ) -> Option<usize> {
@@ -757,7 +757,7 @@ pub(super) fn next_semantic_item_boundary(
         .min()
 }
 
-pub(super) fn previous_semantic_item_boundary(
+fn previous_semantic_item_boundary(
     hard_lines: &OrderedRangeStore<HardLine>,
     offset: usize,
 ) -> Option<usize> {

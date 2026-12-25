@@ -81,16 +81,16 @@ pub(super) fn project_markdown(
 /// An alert whose hidden marker has been consumed but whose body is not yet
 /// known: its quote end, the empty body's source point, the block count at
 /// the marker, and the marker line's normalized ending.
-pub(super) struct PendingAlertBody {
-    pub(super) quote_end: usize,
-    pub(super) body: usize,
-    pub(super) blocks: usize,
-    pub(super) ending: Option<usize>,
+struct PendingAlertBody {
+    quote_end: usize,
+    body: usize,
+    blocks: usize,
+    ending: Option<usize>,
 }
 
 /// Match an ordinary empty prose row, as a regional parse of a blank quote
 /// row projects it.
-pub(super) fn push_empty_alert_body(builder: &mut MarkdownBuilder<'_>, source: usize) {
+fn push_empty_alert_body(builder: &mut MarkdownBuilder<'_>, source: usize) {
     let at = builder.output.len();
     builder.push_provenance(ProvenanceSpan { formatted: at..at, source: source..source });
     let mut block = Block::new(0, at..at, BlockKind::Paragraph, "Paragraph".into(), None);
@@ -99,7 +99,7 @@ pub(super) fn push_empty_alert_body(builder: &mut MarkdownBuilder<'_>, source: u
     builder.blocks.push(block);
 }
 
-pub(super) fn markdown_presented_kind(mut kind: BlockKind) -> BlockKind {
+fn markdown_presented_kind(mut kind: BlockKind) -> BlockKind {
     if let BlockKind::ListItem {
         marker_is_decoration,
         ..
@@ -749,13 +749,13 @@ pub(super) struct MarkdownBuilder<'a> {
     pub(super) html_stack: Vec<(String, usize, StyleApplication, Option<usize>)>,
     pub(super) html_raw_text: Option<String>,
     /// GFM recognizes no extended autolink inside a link's text.
-    pub(super) link_label_depth: usize,
-    pub(super) inline_syntax: std::collections::BTreeMap<usize, super::super::markdown_syntax::Inline>,
+    link_label_depth: usize,
+    inline_syntax: std::collections::BTreeMap<usize, super::super::markdown_syntax::Inline>,
     pub(super) block_context: MarkdownBlockContext<'a>,
     pub(super) source_syntax: &'a super::super::markdown_syntax::Blocks,
     pub(super) source_text: &'a str,
     pub(super) input: &'a NormalizedText,
-    pub(super) emission: super::super::line_endings::Units<'a>,
+    emission: super::super::line_endings::Units<'a>,
     pub(super) output: String,
     pub(super) inline_hard_breaks: Vec<usize>,
     pub(super) inline_rules: Vec<usize>,
@@ -768,13 +768,13 @@ pub(super) struct MarkdownBuilder<'a> {
     pub(super) inline_images: Vec<InlineImage>,
     pub(super) inline_references: Vec<InlineReference>,
     pub(super) provenance: provenance_runs::RunBuilder,
-    pub(super) decoding_diagnostics: Vec<DecodingDiagnostic>,
-    pub(super) encoding: super::super::Encoding,
+    decoding_diagnostics: Vec<DecodingDiagnostic>,
+    encoding: super::super::Encoding,
     pub(super) revision: Revision,
 }
 
 impl<'a> MarkdownBuilder<'a> {
-    pub(super) fn new(
+    fn new(
         input: &'a NormalizedText,
         revision: Revision,
         source_syntax: &'a super::super::markdown_syntax::Blocks,
@@ -878,7 +878,7 @@ impl<'a> MarkdownBuilder<'a> {
         });
     }
 
-    pub(super) fn parse_inline_depth(&mut self, start: usize, end: usize, depth: usize) {
+    fn parse_inline_depth(&mut self, start: usize, end: usize, depth: usize) {
         if depth >= 64 {
             self.emit_range_with_escapes(start, end);
             return;
@@ -1113,7 +1113,7 @@ impl<'a> MarkdownBuilder<'a> {
         }
     }
 
-    pub(super) fn emit_range_with_escapes(&mut self, start: usize, end: usize) {
+    fn emit_range_with_escapes(&mut self, start: usize, end: usize) {
         let mut at = start;
         while at < end {
             if self.source_text[at..].starts_with('\\') {
@@ -1139,7 +1139,7 @@ impl<'a> MarkdownBuilder<'a> {
         }
     }
 
-    pub(super) fn emit_escaped(&mut self, slash: usize, escaped: usize) {
+    fn emit_escaped(&mut self, slash: usize, escaped: usize) {
         let Some(slash_source_start) = self.unit_at(slash).map(|unit| unit.source.start) else {
             return;
         };
@@ -1157,7 +1157,7 @@ impl<'a> MarkdownBuilder<'a> {
         });
     }
 
-    pub(super) fn emit_unit_at(&mut self, at: usize) -> Option<usize> {
+    fn emit_unit_at(&mut self, at: usize) -> Option<usize> {
         let LogicalUnit { normalized, source, decoding_diagnostic } = self.emission.next_at(at)?;
         let next = normalized.end;
         let output_start = self.output.len();
@@ -1179,7 +1179,7 @@ impl<'a> MarkdownBuilder<'a> {
         Some(next)
     }
 
-    pub(super) fn push_semantic_style(&mut self, output_start: usize, style: SemanticInlineStyle) {
+    fn push_semantic_style(&mut self, output_start: usize, style: SemanticInlineStyle) {
         if output_start != self.output.len() {
             self.styles.push(StyleSpan {
                 range: output_start..self.output.len(),
@@ -1199,7 +1199,7 @@ impl<'a> MarkdownBuilder<'a> {
         self.input.unit_starting_at(normalized)
     }
 
-    pub(super) fn next_boundary(&self, normalized: usize) -> Option<usize> {
+    fn next_boundary(&self, normalized: usize) -> Option<usize> {
         self.unit_at(normalized).map(|unit| unit.normalized.end)
     }
 
@@ -1227,7 +1227,7 @@ pub(in crate::document) fn markdown_inline_break_length(text: &str) -> Option<us
 }
 
 /// Markdown references require the semicolon (unlike HTML text recovery).
-pub(super) fn markdown_inline_character_reference(text: &str) -> Option<(usize, String)> {
+fn markdown_inline_character_reference(text: &str) -> Option<(usize, String)> {
     super::super::html::markdown_reference(text).map(|(value, length)| (length, value))
 }
 

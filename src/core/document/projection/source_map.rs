@@ -509,7 +509,7 @@ impl FormattedDocument {
         ))
     }
 
-    pub(super) fn resolve_leaf_boundary(&self, identity: ProjectedLeafBoundary) -> Option<usize> {
+    fn resolve_leaf_boundary(&self, identity: ProjectedLeafBoundary) -> Option<usize> {
         self.text.resolve_stable_boundary(
             identity.leaf(),
             identity.leaf_revision(),
@@ -565,7 +565,7 @@ impl FormattedDocument {
     /// A block's content fingerprint. Capturing an anchor fingerprints its
     /// block, so a large block (an enormous line) is hashed once per text
     /// snapshot rather than for every cursor, mark and viewport anchor.
-    pub(super) fn block_fingerprint(&self, id: u64, range: Range<usize>) -> Option<u64> {
+    fn block_fingerprint(&self, id: u64, range: Range<usize>) -> Option<u64> {
         const CACHED_BLOCK_BYTES: usize = 4096;
         if range.end > self.text.byte_len() || range.start > range.end {
             return None;
@@ -582,7 +582,7 @@ impl FormattedDocument {
         Some(fingerprint)
     }
 
-    pub(super) fn anchor_context_fingerprints(&self, offset: usize) -> (Option<u64>, Option<u64>) {
+    fn anchor_context_fingerprints(&self, offset: usize) -> (Option<u64>, Option<u64>) {
         let preceding = self
             .previous_logical_grapheme_boundary(offset)
             .ok()
@@ -760,7 +760,7 @@ impl FormattedDocument {
         Err(SourceToTextError::UnmappedBoundary { source_offset })
     }
 
-    pub(super) fn checked_source_mapping(
+    fn checked_source_mapping(
         &self,
         source_offset: usize,
         formatted_offset: usize,
@@ -919,7 +919,7 @@ impl FormattedDocument {
     /// scalars are one byte and UTF-16 code units two, so boundaries map
     /// through the text tree's UTF-16 aggregates in logarithmic time instead
     /// of re-encoding the span for every query. UTF-8 maps bytes directly.
-    pub(super) fn literal_units(&self, span: &ProvenanceSpan) -> Option<(usize, usize)> {
+    fn literal_units(&self, span: &ProvenanceSpan) -> Option<(usize, usize)> {
         let width = match self.literal_encoding? {
             super::super::Encoding::Utf8 => return None,
             super::super::Encoding::Latin1 => 1,
@@ -930,7 +930,7 @@ impl FormattedDocument {
         ((last - first).checked_mul(width)? == span.source.len()).then_some((first, width))
     }
 
-    pub(super) fn literal_source_in_span(&self, span: &ProvenanceSpan, at: usize) -> Option<usize> {
+    fn literal_source_in_span(&self, span: &ProvenanceSpan, at: usize) -> Option<usize> {
         if at == span.formatted.start { return Some(span.source.start); }
         if at == span.formatted.end { return Some(span.source.end); }
         if self.literal_encoding? == super::super::Encoding::Utf8 {
@@ -944,7 +944,7 @@ impl FormattedDocument {
         Some(span.source.start + (units - first) * width)
     }
 
-    pub(super) fn literal_text_in_span(&self, span: &ProvenanceSpan, source: usize) -> Option<usize> {
+    fn literal_text_in_span(&self, span: &ProvenanceSpan, source: usize) -> Option<usize> {
         if source == span.source.start { return Some(span.formatted.start); }
         if source == span.source.end { return Some(span.formatted.end); }
         if self.literal_encoding? == super::super::Encoding::Utf8 {
@@ -961,7 +961,7 @@ impl FormattedDocument {
         self.text.byte_offset_for_utf16(first + offset / width).ok()
     }
 
-    pub(super) fn literal_span_for_source(&self, source: usize) -> Option<ProvenanceSpan> {
+    fn literal_span_for_source(&self, source: usize) -> Option<ProvenanceSpan> {
         self.literal_encoding?;
         // Literal contributors are stored whole, so boundary items are points.
         let index = self.provenance.boundary_partition_start(source);
@@ -972,7 +972,7 @@ impl FormattedDocument {
             .find(|span| span.source.start <= source && source <= span.source.end)
     }
 
-    pub(super) fn literal_source_unit(&self, span: &ProvenanceSpan, source: usize) -> ProvenanceSpan {
+    fn literal_source_unit(&self, span: &ProvenanceSpan, source: usize) -> ProvenanceSpan {
         let Some(encoding) = self.literal_encoding else { return span.clone(); };
         let Ok(text) = self.text.slice(span.formatted.clone()) else { return span.clone(); };
         if encoding.encoded_text_len(&text) != span.source.len() { return span.clone(); }
@@ -1424,7 +1424,7 @@ impl FormattedDocument {
         self.source_boundary(at, Side::Downstream)
     }
 
-    pub(super) fn source_boundary(&self, at: usize, side: Side) -> Option<usize> {
+    fn source_boundary(&self, at: usize, side: Side) -> Option<usize> {
         if at > self.text.byte_len() || !self.text.is_char_boundary(at).ok()? {
             return None;
         }

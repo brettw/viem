@@ -4,7 +4,7 @@ use super::*;
 /// merged into the layout sheet under their display names.
 /// Whether an edit hull maps the old text length to the new one, sharing
 /// its start and the unchanged suffix; without a hull the lengths match.
-pub(super) fn splice_hull_fits(hull: Option<&(Range<usize>, Range<usize>)>, old_len: usize, new_len: usize) -> bool {
+fn splice_hull_fits(hull: Option<&(Range<usize>, Range<usize>)>, old_len: usize, new_len: usize) -> bool {
     match hull {
         Some((old_hull, new_hull)) => old_hull.start == new_hull.start
             && old_hull.end <= old_len
@@ -15,7 +15,7 @@ pub(super) fn splice_hull_fits(hull: Option<&(Range<usize>, Range<usize>)>, old_
 }
 
 /// Drop the spans that end inside an edit hull and shift the rest.
-pub(super) fn splice_out_hull(
+fn splice_out_hull(
     spans: &IntervalRangeStore<StyleSpan>,
     (old_hull, new_hull): &(Range<usize>, Range<usize>),
     stats: &mut RangeSpliceStats,
@@ -26,7 +26,7 @@ pub(super) fn splice_out_hull(
 }
 
 /// Trim the spans overlapping `region` to its outside and add `added`.
-pub(super) fn replace_region_spans(
+fn replace_region_spans(
     spans: &IntervalRangeStore<StyleSpan>,
     region: &Range<usize>,
     added: Vec<StyleSpan>,
@@ -51,7 +51,7 @@ pub(super) fn replace_region_spans(
     spans.splice(indices, replacement, 0, 0, stats)
 }
 
-pub(super) fn markdown_code_style_names(sheet: &StyleSheet) -> std::collections::BTreeMap<&str, &StyleId> {
+fn markdown_code_style_names(sheet: &StyleSheet) -> std::collections::BTreeMap<&str, &StyleId> {
     sheet.character_styles()
         .filter(|style| style.id.0.starts_with("__code/"))
         .filter_map(|style| sheet.character_style_metadata(&style.id)
@@ -59,7 +59,7 @@ pub(super) fn markdown_code_style_names(sheet: &StyleSheet) -> std::collections:
 }
 
 /// Character-style display names of a Code sheet, for run-name resolution.
-pub(super) fn code_style_names(sheet: &StyleSheet) -> std::collections::BTreeMap<&str, &StyleId> {
+fn code_style_names(sheet: &StyleSheet) -> std::collections::BTreeMap<&str, &StyleId> {
     sheet
         .character_styles()
         .filter_map(|style| {
@@ -167,7 +167,7 @@ impl FormattedDocument {
         self.markdown_code_presentation = Some(Arc::new(MarkdownCodePresentation { sheet, spans }));
     }
 
-    pub(super) fn markdown_code_store(&self, sheet: &StyleSheet, runs: &[super::super::syntax::SyntaxRun]) -> IntervalRangeStore<StyleSpan> {
+    fn markdown_code_store(&self, sheet: &StyleSheet, runs: &[super::super::syntax::SyntaxRun]) -> IntervalRangeStore<StyleSpan> {
         let names = markdown_code_style_names(sheet);
         IntervalRangeStore::new(runs.iter().filter_map(|run| self.automatic_span(&names, run)).collect())
     }
@@ -270,7 +270,7 @@ impl FormattedDocument {
 
     /// The automatic span one syntax run contributes to this projection's
     /// text, or none when it is empty or begins past the text.
-    pub(super) fn automatic_span(
+    fn automatic_span(
         &self,
         names: &std::collections::BTreeMap<&str, &StyleId>,
         run: &super::super::syntax::SyntaxRun,
