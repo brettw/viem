@@ -93,7 +93,7 @@ pub(super) fn source_backed_reprojection_edits_with_patches(
     reprojection_edits_matching_sources(before, after, rebase)
 }
 
-pub(super) fn reprojection_edits_matching_sources(
+fn reprojection_edits_matching_sources(
     before: &FormattedDocument,
     after: &FormattedDocument,
     rebase: impl Fn(Range<usize>) -> Option<(usize, usize)>,
@@ -182,15 +182,15 @@ pub(super) fn byte_difference(before: &[u8], after: &[u8]) -> Vec<SourcePatch> {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct GraphemeMapCut {
-    pub(super) old: usize,
-    pub(super) new: usize,
+struct GraphemeMapCut {
+    old: usize,
+    new: usize,
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct GraphemeMapGap {
-    pub(super) first_stable: Option<GraphemeMapCut>,
-    pub(super) last_stable: Option<GraphemeMapCut>,
+struct GraphemeMapGap {
+    first_stable: Option<GraphemeMapCut>,
+    last_stable: Option<GraphemeMapCut>,
 }
 
 /// Snapshot-backed grapheme closure for formatted edits. The supplied
@@ -338,7 +338,7 @@ where
     Ok(splices)
 }
 
-pub(super) fn stable_snapshot_gap_cuts<B, A>(
+fn stable_snapshot_gap_cuts<B, A>(
     old: Range<usize>,
     new: Range<usize>,
     old_text: &B,

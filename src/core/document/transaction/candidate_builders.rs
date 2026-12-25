@@ -6,17 +6,17 @@ pub(super) struct CandidateVerification<'a> {
     pub(super) mismatch_error: DocumentError,
 }
 
-pub(super) const MAX_LINE_LOCAL_PROJECTION_HARD_LINES: usize = 64;
+const MAX_LINE_LOCAL_PROJECTION_HARD_LINES: usize = 64;
 // Literal edits only need bounded encoding/line-ending context around the
 // changed text. Hard lines themselves are not a safe allocation bound.
-pub(super) const LITERAL_EDIT_CONTEXT_BYTES: usize = 4096;
+const LITERAL_EDIT_CONTEXT_BYTES: usize = 4096;
 
 pub(super) struct LineLocalProjectionRegion {
-    pub(super) hard_lines: Range<usize>,
-    pub(super) source_lines: Range<usize>,
+    hard_lines: Range<usize>,
+    source_lines: Range<usize>,
     pub(super) old_formatted: Range<usize>,
-    pub(super) old_source: Range<usize>,
-    pub(super) retained_separator: Option<Range<usize>>,
+    old_source: Range<usize>,
+    retained_separator: Option<Range<usize>>,
 }
 
 pub(super) struct TextEditCandidate {
@@ -89,7 +89,7 @@ impl Document {
     /// can create graphemes across their boundaries without an invalid interim
     /// caret. Separated groups are verified in reverse source order, then the
     /// outer transaction supplies the one history entry and original batch map.
-    pub(super) fn build_disjoint_literal_edit_candidate(
+    fn build_disjoint_literal_edit_candidate(
         &self,
         source: &super::super::source::SourceSnapshot,
         revision: Revision,
@@ -298,7 +298,7 @@ impl Document {
     }
 
     /// Complete reprojection, recorded as the final strategy.
-    pub(super) fn build_complete_candidate_attempt(
+    fn build_complete_candidate_attempt(
         &self,
         source: super::super::source::SourceSnapshot,
         revision: Revision,
@@ -320,7 +320,7 @@ impl Document {
     /// rejection to try another formulation of a speculative edit (for
     /// example rich paste), so it must not fall back to complete reprojection.
     /// An unsound proof here is a strategy bug, not a reason to decline.
-    pub(super) fn verify_regional_reprojection(
+    fn verify_regional_reprojection(
         &self,
         prepared: PreparedModelTransaction,
         old_region: Range<usize>,
@@ -352,7 +352,7 @@ impl Document {
 
     /// Compare a verified regional candidate with complete reprojection when
     /// shadow verification is enabled. This never changes the result.
-    pub(super) fn shadow_check_text_candidate(
+    fn shadow_check_text_candidate(
         &self,
         strategy: Strategy,
         candidate: &TextEditCandidate,
@@ -399,7 +399,7 @@ impl Document {
     /// Build the line-local candidate for a proven region. `Ok(None)` means
     /// the regional rows could not be verified.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn build_line_local_candidate(
+    fn build_line_local_candidate(
         &self,
         region: LineLocalProjectionRegion,
         source: &super::super::source::SourceSnapshot,
@@ -667,7 +667,7 @@ impl Document {
         }));
     }
 
-    pub(super) fn build_complete_text_edit_candidate(
+    fn build_complete_text_edit_candidate(
         &self,
         source: super::super::source::SourceSnapshot,
         revision: Revision,
@@ -701,7 +701,7 @@ impl Document {
 
     /// Verify a Markdown code/list edit in its affected paragraph while
     /// preserving the existing semantic style.
-    pub(super) fn build_markdown_structured_local_candidate(
+    fn build_markdown_structured_local_candidate(
         &self,
         source: &super::super::source::SourceSnapshot,
         revision: Revision,
@@ -1297,7 +1297,7 @@ impl Document {
         }))
     }
 
-    pub(super) fn markdown_edits_fill_empty_list_item(&self, edits: &[TextEdit]) -> bool {
+    fn markdown_edits_fill_empty_list_item(&self, edits: &[TextEdit]) -> bool {
         self.format() == Format::Markdown && edits.iter().any(|edit| {
             // A structural break in an empty first body can split its item
             // while moving retained continuation ownership to the new marker.
@@ -1348,7 +1348,7 @@ impl Document {
         })
     }
 
-    pub(super) fn can_inherit_markdown_list_context(
+    fn can_inherit_markdown_list_context(
         &self,
         edits: &[TextEdit],
         patches: &[SourcePatch],
@@ -1446,7 +1446,7 @@ impl Document {
     /// the old prose body's hidden indentation, keeping source coordinates and
     /// all visible contributors. Otherwise a continuation is parsed as code
     /// before its validated list ownership is restored.
-    pub(super) fn markdown_list_region_body_input(
+    fn markdown_list_region_body_input(
         &self,
         input: &super::super::line_endings::NormalizedText,
         old_formatted: &Range<usize>,
@@ -1643,7 +1643,7 @@ impl Document {
 
     /// Whether a heading block takes its level from an underline row rather
     /// than ATX markers on its own row.
-    pub(super) fn markdown_setext_heading(&self, block: &super::super::Block) -> Result<bool, DocumentError> {
+    fn markdown_setext_heading(&self, block: &super::super::Block) -> Result<bool, DocumentError> {
         let content = self.projection().source_range(block.range.clone())
             .ok_or(DocumentError::AmbiguousProjection)?;
         let lines = &self.state().source_hard_lines;
@@ -1671,7 +1671,7 @@ impl Document {
 
     /// Whether a patch adds or removes a quote marker in its row's container
     /// prefix: only whitespace and quote markers precede it there.
-    pub(super) fn patches_change_row_quote_prefix(&self, patches: &[SourcePatch]) -> Result<bool, DocumentError> {
+    fn patches_change_row_quote_prefix(&self, patches: &[SourcePatch]) -> Result<bool, DocumentError> {
         const PREFIX_LIMIT: usize = 64;
         for patch in patches {
             let Some(row) = self.state().source_hard_lines.line_at_offset(patch.range.start)
@@ -2149,14 +2149,14 @@ impl Document {
 /// projection through this signature.
 #[derive(Debug, PartialEq)]
 pub(super) struct MarkdownRegionSignature {
-    pub(super) blocks: Vec<(
+    blocks: Vec<(
         Range<usize>,
         std::sync::Arc<super::super::projection::BlockAttributes>,
     )>,
-    pub(super) styles: Vec<(Range<usize>, super::super::StyleApplication)>,
+    styles: Vec<(Range<usize>, super::super::StyleApplication)>,
 }
 
-pub(super) fn markdown_regional_attributes(
+fn markdown_regional_attributes(
     block: &super::super::Block,
 ) -> std::sync::Arc<super::super::projection::BlockAttributes> {
     if block.containers.is_empty() {

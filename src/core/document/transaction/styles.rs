@@ -5,7 +5,7 @@ use super::*;
 /// source prefix in `escape_markdown_source_text`.
 /// How a removed code span's shown text is spelled as prose.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum CodeRemovalSpelling {
+enum CodeRemovalSpelling {
     /// Escapes the local simplifier cannot prove unnecessary.
     Simplified,
     /// As `Simplified`, with every bracket escaped: a definition outside the
@@ -268,7 +268,7 @@ impl Document {
     /// insertion point rather than by index; every other format keeps them in
     /// step. Paragraph-style and list-style rewriting both need this and must
     /// agree on which source line they are about to edit.
-    pub(super) fn decoded_source_hard_line(
+    fn decoded_source_hard_line(
         &self,
         line: &Range<usize>,
         index: usize,
@@ -960,7 +960,7 @@ impl Document {
     /// different runs. Escape those delimiter characters, or use passive HTML
     /// as for a selection with surrounding whitespace, escaping them there
     /// too only if they would still pair with each other.
-    pub(super) fn repaired_semantic_style_wraps(
+    fn repaired_semantic_style_wraps(
         &self,
         range: &Range<usize>,
         style: SemanticInlineStyle,
@@ -1003,7 +1003,7 @@ impl Document {
     /// Replace a code span with its shown text as escaped prose. A span whose
     /// source crosses a line ending shows that ending as a space; rewriting it
     /// on one line would change more source than the treatment owns.
-    pub(super) fn escaped_code_removal_patches(
+    fn escaped_code_removal_patches(
         &self,
         range: &Range<usize>,
         spelling: CodeRemovalSpelling,
@@ -1032,7 +1032,7 @@ impl Document {
         Ok(Some(patches))
     }
 
-    pub(super) fn prepare_semantic_style_patches(
+    fn prepare_semantic_style_patches(
         &self,
         range: &Range<usize>,
         style: SemanticInlineStyle,
@@ -1152,7 +1152,7 @@ impl Document {
 
     /// Return the minimal source patches for an authorized Markdown semantic
     /// style edit. `None` is an already-satisfied or empty no-op.
-    pub(super) fn semantic_style_source_patches(
+    fn semantic_style_source_patches(
         &self,
         range: &Range<usize>,
         style: SemanticInlineStyle,
@@ -1271,7 +1271,7 @@ impl Document {
         Ok(Some(source_patches))
     }
 
-    pub(super) fn markdown_html_style_source_runs(&self, range: &Range<usize>) -> Result<Vec<Range<usize>>, DocumentError> {
+    fn markdown_html_style_source_runs(&self, range: &Range<usize>) -> Result<Vec<Range<usize>>, DocumentError> {
         let mut runs: Vec<Range<usize>> = Vec::new();
         for span in self.projection().provenance_for_region(range) {
             let visible = span.formatted.start.max(range.start)..span.formatted.end.min(range.end);
@@ -1395,14 +1395,14 @@ impl Document {
 
 }
 
-pub(super) fn invalid_style_property_target(
+fn invalid_style_property_target(
     property: StyleProperty,
     target: StylePropertyTarget,
 ) -> ModelTransactionError {
     ModelTransactionError::Style(StyleTransactionError::InvalidPropertyTarget { property, target })
 }
 
-pub(super) fn merge_character_properties(
+fn merge_character_properties(
     target: &mut CharacterProperties,
     declarations: &CharacterProperties,
 ) {
@@ -1413,7 +1413,7 @@ pub(super) fn merge_character_properties(
     target.bold = bold;
 }
 
-pub(super) fn clear_character_properties(
+fn clear_character_properties(
     target: &mut CharacterProperties,
     properties: &BTreeSet<StyleProperty>,
     expected: StylePropertyTarget,
@@ -1426,7 +1426,7 @@ pub(super) fn clear_character_properties(
     Ok(())
 }
 
-pub(super) fn clear_block_properties(
+fn clear_block_properties(
     target: &mut BlockProperties,
     properties: &BTreeSet<StyleProperty>,
     expected: StylePropertyTarget,
@@ -1444,7 +1444,7 @@ pub(super) fn clear_block_properties(
     Ok(())
 }
 
-pub(super) fn validate_projection_style_configuration(
+fn validate_projection_style_configuration(
     projection: &FormattedDocument,
     style_sheet: &StyleSheet,
     document_style: &DocumentStyleAssignment,
@@ -1473,7 +1473,7 @@ pub(super) fn validate_projection_style_configuration(
 /// Only extreme point sizes can overflow or underflow an allowed percentage.
 /// Inspect declarations/identities first; ordinary edits do not resolve every
 /// character interval merely because the sheet contains a relative size.
-pub(super) fn validate_percentage_font_contexts(
+fn validate_percentage_font_contexts(
     projection: &FormattedDocument,
     sheet: &StyleSheet,
     document_style: &DocumentStyleAssignment,
@@ -1558,7 +1558,7 @@ pub(super) fn validate_percentage_font_contexts(
     Ok(())
 }
 
-pub(super) fn configuration_style_change_summary(
+fn configuration_style_change_summary(
     projection: &FormattedDocument,
     before_sheet: &StyleSheet,
     after_sheet: &StyleSheet,
@@ -1640,13 +1640,13 @@ pub(super) fn configuration_style_change_summary(
     })
 }
 
-pub(super) fn collect_block_dependents(sheet: &StyleSheet, style: &StyleId, output: &mut BTreeSet<StyleId>) {
+fn collect_block_dependents(sheet: &StyleSheet, style: &StyleId, output: &mut BTreeSet<StyleId>) {
     if let Some(dependents) = sheet.dependency_index().block_dependents(style) {
         output.extend(dependents.iter().cloned());
     }
 }
 
-pub(super) fn collect_character_dependents(
+fn collect_character_dependents(
     sheet: &StyleSheet,
     style: &StyleId,
     output: &mut BTreeSet<StyleId>,
@@ -1656,7 +1656,7 @@ pub(super) fn collect_character_dependents(
     }
 }
 
-pub(super) fn effective_block_definition_changes(
+fn effective_block_definition_changes(
     before_sheet: &StyleSheet,
     after_sheet: &StyleSheet,
     before_assignment: &DocumentStyleAssignment,
@@ -1737,7 +1737,7 @@ pub(super) fn effective_block_definition_changes(
     Ok(changed)
 }
 
-pub(super) fn effective_character_definition_changes(
+fn effective_character_definition_changes(
     before_sheet: &StyleSheet,
     after_sheet: &StyleSheet,
     before_assignment: &DocumentStyleAssignment,
@@ -1789,7 +1789,7 @@ pub(super) fn markdown_style_markers(style: SemanticInlineStyle) -> &'static [&'
     }
 }
 
-pub(super) fn preferred_markdown_style_marker(style: SemanticInlineStyle) -> &'static str {
+fn preferred_markdown_style_marker(style: SemanticInlineStyle) -> &'static str {
     markdown_style_markers(style)[0]
 }
 
@@ -1805,7 +1805,7 @@ pub(super) fn application_has_semantic_style(application: &StyleApplication, sty
     }
 }
 
-pub(super) fn semantic_style_coverage(spans: &[StyleSpan], style: SemanticInlineStyle) -> Vec<Range<usize>> {
+fn semantic_style_coverage(spans: &[StyleSpan], style: SemanticInlineStyle) -> Vec<Range<usize>> {
     let mut ranges = spans
         .iter()
         .filter(|span| application_has_semantic_style(&span.application, style))
@@ -1823,7 +1823,7 @@ pub(super) fn semantic_style_coverage(spans: &[StyleSpan], style: SemanticInline
     coverage
 }
 
-pub(super) fn subtract_style_coverage(range: &Range<usize>, coverage: &[Range<usize>]) -> Vec<Range<usize>> {
+fn subtract_style_coverage(range: &Range<usize>, coverage: &[Range<usize>]) -> Vec<Range<usize>> {
     let mut uncovered = Vec::new();
     let mut at = range.start;
     for covered in coverage {
@@ -1844,7 +1844,7 @@ pub(super) fn subtract_style_coverage(range: &Range<usize>, coverage: &[Range<us
     uncovered
 }
 
-pub(super) fn semantic_style_edit_was_exactly_projected(
+fn semantic_style_edit_was_exactly_projected(
     before: &[StyleSpan],
     after: &[StyleSpan],
     range: &Range<usize>,

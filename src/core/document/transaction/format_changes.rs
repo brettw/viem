@@ -60,7 +60,7 @@ impl Document {
 
     /// The exact map from the focused projection to another projection of
     /// the same source, given the text edits between them.
-    pub(super) fn projection_switch_map(&self, target: &FormattedDocument, revision: Revision, edits: &[TextEdit])
+    fn projection_switch_map(&self, target: &FormattedDocument, revision: Revision, edits: &[TextEdit])
         -> Result<PositionMap, ModelTransactionError> {
         let source_markdown = self.state().kind == super::super::ProjectionKind::Preview;
         let map_splices = if edits.is_empty() {
@@ -329,7 +329,7 @@ impl Document {
     }
 
 }
-pub(super) fn formatted_text_difference(before: &str, after: &str) -> Vec<TextEdit> {
+fn formatted_text_difference(before: &str, after: &str) -> Vec<TextEdit> {
     if before == after {
         Vec::new()
     } else {

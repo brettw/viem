@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn escape_interior_line_starts(text: &str) -> String {
+fn escape_interior_line_starts(text: &str) -> String {
     let mut output = String::with_capacity(text.len() + 8);
     for (index, line) in text.split('\n').enumerate() {
         if index > 0 {
@@ -120,7 +120,7 @@ impl Document {
         self.prepare_text_edits_with_patches(edits, Some(patches))
     }
 
-    pub(super) fn validate_formatted_replacement_characters(&self, range: &Range<usize>, text: &str) -> Result<(), DocumentError> {
+    fn validate_formatted_replacement_characters(&self, range: &Range<usize>, text: &str) -> Result<(), DocumentError> {
         let unrepresentable = if self.file_format() == FileFormat::Mac
             && text.contains('\r')
         {
@@ -174,7 +174,7 @@ impl Document {
         }
     }
 
-    pub(super) fn prepare_text_edits_with_spelling(
+    fn prepare_text_edits_with_spelling(
         &self,
         mut edits: Vec<TextEdit>,
         explicit_source_patches: Option<Vec<SourcePatch>>,

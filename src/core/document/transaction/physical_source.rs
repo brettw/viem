@@ -59,7 +59,7 @@ impl Document {
     /// An artifact's byte-order mark is metadata that only the BOM policy
     /// changes. A source edit beginning inside it would split it or move it
     /// into the text as a visible U+FEFF.
-    pub(super) fn reject_byte_order_mark_edit(&self, range: &Range<usize>) -> Result<(), DocumentError> {
+    fn reject_byte_order_mark_edit(&self, range: &Range<usize>) -> Result<(), DocumentError> {
         let bom = if self.state().has_bom { self.encoding().bom_bytes().len() } else { 0 };
         if range.start < bom {
             return Err(DocumentError::InvalidRange { start: range.start, end: range.end, length: self.source_byte_len() });
@@ -90,7 +90,7 @@ impl Document {
     /// cannot affect another owner when both paragraph separators stay intact.
     /// Prove that one bounded body parses independently before deriving the
     /// visible edit; the declared source patches remain the mutation authority.
-    pub(super) fn prepare_regional_wysiwyg_prose_patches(
+    fn prepare_regional_wysiwyg_prose_patches(
         &self,
         mut patches: Vec<SourcePatch>,
     ) -> Result<Option<PreparedModelTransaction>, ModelTransactionError> {
@@ -352,7 +352,7 @@ impl Document {
 
     /// Compare a bounded source-intent reprojection with complete reprojection
     /// when shadow verification is enabled. This never changes the result.
-    pub(super) fn shadow_check_source_candidate(
+    fn shadow_check_source_candidate(
         &self,
         strategy: Strategy,
         prepared: &PreparedModelTransaction,
@@ -397,7 +397,7 @@ impl Document {
         self.prepare_reprojected_source_candidate(patches, candidate, ModelChangeKind::TextEdits)
     }
 
-    pub(super) fn prepare_reprojected_source_candidate(
+    fn prepare_reprojected_source_candidate(
         &self,
         patches: Vec<SourcePatch>,
         mut candidate: DocumentState,

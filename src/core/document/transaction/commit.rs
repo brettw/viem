@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn history_semantic_kind(kind: ModelChangeKind) -> Option<HistorySemanticChangeKind> {
+fn history_semantic_kind(kind: ModelChangeKind) -> Option<HistorySemanticChangeKind> {
     match kind {
         ModelChangeKind::TextEdits => Some(HistorySemanticChangeKind::Text),
         ModelChangeKind::SemanticStyle => Some(HistorySemanticChangeKind::Style),
@@ -12,7 +12,7 @@ pub(super) fn history_semantic_kind(kind: ModelChangeKind) -> Option<HistorySema
     }
 }
 
-pub(super) fn history_transaction_summary(
+fn history_transaction_summary(
     before_revision: Revision,
     after_revision: Revision,
     summary: &ModelChangeSummary,
@@ -755,7 +755,7 @@ impl Document {
         ))
     }
 
-    pub(super) fn validate_request_target(&self, request: &ModelRequest) -> Result<(), ModelTransactionError> {
+    fn validate_request_target(&self, request: &ModelRequest) -> Result<(), ModelTransactionError> {
         if request.document() != self.id {
             return Err(ModelTransactionError::WrongDocument {
                 expected: self.id,
@@ -813,7 +813,7 @@ impl Document {
     /// The serial command coordinator replaces this deterministic fallback
     /// with the invoking command's authentic cursor and mark snapshots before
     /// the turn is published.
-    pub(super) fn default_history_restoration(
+    fn default_history_restoration(
         &self,
         summary: &ModelChangeSummary,
         map: &PositionMap,
