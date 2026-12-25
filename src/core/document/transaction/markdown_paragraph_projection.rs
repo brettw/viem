@@ -36,7 +36,7 @@ impl Document {
         patches: &[SourcePatch],
         expected: Option<(&[TextEdit], &FormattedTextTree)>,
     ) -> Result<Regional<(PreparedModelTransaction, Range<usize>, Range<usize>)>, ModelTransactionError> {
-        if let Ok(Regional::Verified(prepared)) = self.prepare_paragraph_reprojection(patches, false, expected) {
+        if let Regional::Verified(prepared) = self.prepare_paragraph_reprojection(patches, false, expected)? {
             return Ok(Regional::Verified(prepared));
         }
         self.prepare_paragraph_reprojection(patches, true, expected)
@@ -210,13 +210,13 @@ impl Document {
         // ones when an edit joins them across their separator.
         let first = &patches[0];
         let last = &patches[patches.len() - 1];
-        let point = self.visible_point_for_source(first.range.start, true)?;
-        let end_point = self.visible_point_for_source(last.range.end, false)?.max(point);
+        let point = or_decline!(self.visible_point_for_source(first.range.start, true), "edit start has no visible point");
+        let end_point = or_decline!(self.visible_point_for_source(last.range.end, false), "edit end has no visible point").max(point);
         let run = self.projection().blocks_for_region(&(point..end_point)).into_iter()
             .filter(|block| block.range.start <= end_point && point <= block.range.end)
             .collect::<Vec<_>>();
         let (run, guards) = if guarded {
-            let Some(band) = self.guarded_markdown_paragraphs(run)? else { return Ok(Regional::Declined("no guarded paragraph band")); };
+            let Some(band) = or_decline!(self.guarded_markdown_paragraphs(run), "guarded band lookup failed") else { return Ok(Regional::Declined("no guarded paragraph band")); };
             band
         } else { (run, Vec::new()) };
         let (Some(first_block), Some(last_block)) = (run.first(), run.last()) else { return Ok(Regional::Declined("no edited paragraphs")); };
@@ -245,8 +245,8 @@ impl Document {
                         member.container.kind != super::super::ContainerKind::CodeBlock))
                 || neighbor.containers.iter().any(|member|
                     member.container.kind == super::super::ContainerKind::Quote)
-        }) || markdown_html_edit::edit_changes_literal_html_grammar(
-                self, &[TextEdit::new(block_range.clone(), "")])?)
+        }) || or_decline!(markdown_html_edit::edit_changes_literal_html_grammar(
+                self, &[TextEdit::new(block_range.clone(), "")]), "literal HTML check failed"))
         { return Ok(Regional::Declined("a neighbor can absorb or own the edited paragraphs")); }
         // Both outer separators must be explicit paragraph boundaries before
         // and after the edit. Endings inserted into a single ending (after a
@@ -257,40 +257,36 @@ impl Document {
             .into_iter().flatten()
         {
             let Some(source) = self.projection().source_range(boundary..boundary + 1) else { return Ok(Regional::Declined("separator source not found")); };
-            if !markdown_block_styles::explicit_paragraph_separator(self, &source, &[])?
-                || !markdown_block_styles::explicit_paragraph_separator(self, &source, patches)?
+            if !or_decline!(markdown_block_styles::explicit_paragraph_separator(self, &source, &[]), "separator check failed")
+                || !or_decline!(markdown_block_styles::explicit_paragraph_separator(self, &source, patches), "separator check failed")
             {
                 return Ok(Regional::Declined("an outer separator is not explicit before and after the edit"));
             }
         }
-        let content = self.projection().source_range(block_range.clone())
-            .ok_or(DocumentError::AmbiguousProjection)?;
+        let content = or_decline!(self.projection().source_range(block_range.clone()), "paragraph source not found");
         let first_line = if block_range.start == 0 { 0 } else {
-            self.state().source_hard_lines.line_at_offset(content.start)
-                .ok_or(DocumentError::AmbiguousProjection)?
+            or_decline!(self.state().source_hard_lines.line_at_offset(content.start), "first source row not found")
         };
-        let last_line = self.state().source_hard_lines.line_at_offset(content.end.saturating_sub(1))
-            .ok_or(DocumentError::AmbiguousProjection)?;
-        let trailing = self.state().source_hard_lines.get(last_line).ok_or(DocumentError::AmbiguousProjection)?;
+        let last_line = or_decline!(self.state().source_hard_lines.line_at_offset(content.end.saturating_sub(1)), "last source row not found");
+        let trailing = or_decline!(self.state().source_hard_lines.get(last_line), "last source row not found");
         let start = if block_range.start == 0 { self.projection().source_content_start() } else {
-            self.state().source_hard_lines.get(first_line).ok_or(DocumentError::AmbiguousProjection)?.start
+            or_decline!(self.state().source_hard_lines.get(first_line), "first source row not found").start
         };
         let end = if block_range.end == self.projection().text_tree().byte_len() {
             self.source_byte_len()
         } else {
-            self.projection().source_range(block_range.end..block_range.end + 1)
-                .ok_or(DocumentError::AmbiguousProjection)?.start
+            or_decline!(self.projection().source_range(block_range.end..block_range.end + 1), "following separator source not found").start
         };
         let old_source = start..end;
         if old_source.len() > 32768 || patches.iter().any(|patch|
             patch.part != SourcePartId::PRIMARY || patch.range.start < start || patch.range.end > end)
         { return Ok(Regional::Declined("owner source exceeds the regional limit or the patches")); }
-        let source = apply_source_patches(&self.state().source, patches)?;
-        let new_source = start..rebase_source_boundary(end, patches, Association::AfterInsertion)?;
+        let source = or_decline!(apply_source_patches(&self.state().source, patches), "source patches do not apply");
+        let new_source = start..or_decline!(rebase_source_boundary(end, patches, Association::AfterInsertion), "paragraph end does not rebase");
         if new_source.len() > 65536 { return Ok(Regional::Declined("new owner source exceeds the regional limit")); }
         let revision = Revision(self.next_revision);
         let parse = |source: &super::super::source::SourceSnapshot, range: Range<usize>|
-            -> Result<(FormattedDocument, Vec<Range<usize>>, usize), ModelTransactionError> {
+            -> Result<Regional<(FormattedDocument, Vec<Range<usize>>, usize)>, ModelTransactionError> {
             let bytes = source.bytes_in(range.clone()).ok_or(DocumentError::VerificationFailed)?;
             let decoded = self.encoding().decode_region(&bytes, range.start)?;
             let normalized = normalize(&decoded, self.file_format());
@@ -303,7 +299,7 @@ impl Document {
             // bodies still need the broader boundary proof.
             if !guarded && normalized.endings.last()
                 .is_some_and(|ending| range.end == source.len() && ending.source.end == range.end) {
-                return Err(DocumentError::UnsupportedFormatting.into());
+                return Ok(Regional::Declined("an unguarded band ends with the final line ending"));
             }
             // A newly blank edge row joins the retained separator outside
             // this band. Its endings must be paired with that separator, not
@@ -317,12 +313,12 @@ impl Document {
                     normalized.text[ending.normalized.end..].bytes()
                         .all(|byte| matches!(byte, b' ' | b'\t'))))
             {
-                return Err(DocumentError::UnsupportedFormatting.into());
+                return Ok(Regional::Declined("a blank edge row joins a retained separator"));
             }
             if !guarded && normalized.text.contains('<')
                 || super::super::markdown_syntax::source_needs_reference_context(&normalized.text)
             {
-                return Err(DocumentError::UnsupportedFormatting.into());
+                return Ok(Regional::Declined("band source has HTML or needs reference definitions"));
             }
             let mut rows = Vec::new();
             let mut cursor = self.state().source_hard_lines.get(first_line)
@@ -337,10 +333,10 @@ impl Document {
             rows.push(cursor..trailing_end.max(range.end));
             let projection = super::super::projection::project_band(&normalized, self.format(), revision, range.start, range.end,
                 range.start == self.projection().source_content_start());
-            Ok((projection, rows, bytes.len()))
+            Ok(Regional::Verified((projection, rows, bytes.len())))
         };
-        let (old_local, _, old_bytes) = parse(&self.state().source, old_source.clone())?;
-        let (regional, source_rows, new_bytes) = parse(&source, new_source.clone())?;
+        let (old_local, _, old_bytes) = proven!(or_decline!(parse(&self.state().source, old_source.clone()), "old band does not parse"));
+        let (regional, source_rows, new_bytes) = proven!(or_decline!(parse(&source, new_source.clone()), "new band does not parse"));
         // The splice's half-open contributor range deliberately retains an
         // endpoint caret. If a structural owner becomes wholly empty, that
         // old caret can conflict with the new owner's insertion boundary.
@@ -356,8 +352,7 @@ impl Document {
         }).collect::<Vec<_>>();
         // Standalone parsing must reproduce the owner's complete original
         // semantics. New list/code/HTML owners require their broader grammar.
-        if old_local.text() != self.projection().text_tree().slice(block_range.clone())
-                .map_err(DocumentError::FormattedTextStorage)?
+        if old_local.text() != or_decline!(self.projection().text_tree().slice(block_range.clone()), "old band text not found")
             || old_local.style_span_records() != local_styles
             || old_local.block_records().len() != run.len()
             || old_local.block_records().iter().zip(&run).any(|(local, block)|
@@ -379,17 +374,17 @@ impl Document {
                     let Some(start) = regional.text_tree().byte_len().checked_sub(guard.len()) else { return Ok(Regional::Declined("a guard paragraph changed")); };
                     start..regional.text_tree().byte_len()
                 };
-                if old_local.text_tree().slice(old.clone()).map_err(DocumentError::FormattedTextStorage)?
-                    != regional.text_tree().slice(new.clone()).map_err(DocumentError::FormattedTextStorage)?
+                if or_decline!(old_local.text_tree().slice(old.clone()), "guard text not found")
+                    != or_decline!(regional.text_tree().slice(new.clone()), "guard text not found")
                     || markdown_region_signature(&old_local, &old)
                         != markdown_region_signature(&regional, &new) {
                     return Ok(Regional::Declined("a guard paragraph changed"));
                 }
             }
         }
-        self.publish_regional_paragraph(old_local, regional, source_rows, patches, expected, block_range,
-            revision, old_source, new_source, source, first_line, last_line, end, old_bytes + new_bytes)
-            .map(Regional::Verified)
+        Ok(Regional::Verified(or_decline!(self.publish_regional_paragraph(old_local, regional, source_rows, patches,
+            expected, block_range, revision, old_source, new_source, source, first_line, last_line, end,
+            old_bytes + new_bytes), "regional paragraph cannot be published")))
     }
 
 

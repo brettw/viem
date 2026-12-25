@@ -504,23 +504,19 @@ impl Document {
         validate_source_patches(&mut patches)?;
         // A source intention has no expected formatted text: the bounded
         // reprojection is the result, and complete reprojection is the
-        // fallback. Errors from a bounded attempt only decline it. A new BOM
+        // fallback. A bounded attempt declines every failure. A new BOM
         // shifts every content offset, so it uses complete reprojection.
         let added_bom = self.protect_leading_feff(&mut patches)?;
         if !added_bom {
-            if let Attempt::Verified(prepared) = Attempt::optional_or_declined(
-                self.prepare_table_local_reprojection(&patches),
-                "table reprojection failed",
-            )
+            if let Attempt::Verified(prepared) =
+                Attempt::regional(self.prepare_table_local_reprojection(&patches))
             .record(Strategy::TableLocal)
             {
                 self.shadow_check_source_candidate(Strategy::TableLocal, &prepared, &patches);
                 return Ok(prepared);
             }
-            if let Attempt::Verified((prepared, _, _)) = Attempt::optional_or_declined(
-                self.prepare_independent_paragraph_reprojection(&patches, None),
-                "paragraph reprojection failed",
-            )
+            if let Attempt::Verified((prepared, _, _)) =
+                Attempt::regional(self.prepare_independent_paragraph_reprojection(&patches, None))
             .record(Strategy::IndependentParagraph)
             {
                 self.shadow_check_source_candidate(

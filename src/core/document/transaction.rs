@@ -63,7 +63,7 @@ pub use candidate::{
     trace_candidate_strategies, verify_regional_candidates, CandidateEvent, CandidateOutcome,
     CandidateStrategy, ShadowMismatch,
 };
-use candidate::{proven, Attempt, CandidateStrategy as Strategy, Regional};
+use candidate::{or_decline, proven, Attempt, CandidateStrategy as Strategy, Declinable, Regional};
 pub use fragments::{FragmentEdit, ReplacementFragment};
 pub(crate) use replacement::RecordedReplacement;
 pub(super) use replacement::PatchComposition;

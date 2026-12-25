@@ -54,9 +54,12 @@ impl Document {
         // Prefix/container grammar and destruction of the header need broader
         // context. Ordinary cells and row/column operations remain self-contained.
         let old_source = table.source_range.clone();
-        let source = apply_source_patches(&self.state().source, patches)?;
+        let source = or_decline!(apply_source_patches(&self.state().source, patches), "source patches do not apply");
         let new_source = old_source.start
-            ..rebase_source_boundary(old_source.end, patches, Association::AfterInsertion)?;
+            ..or_decline!(
+                rebase_source_boundary(old_source.end, patches, Association::AfterInsertion),
+                "table end does not rebase"
+            );
         let revision = Revision(self.next_revision);
         let parse = |bytes: Vec<u8>,
                      range: Range<usize>|
@@ -101,17 +104,15 @@ impl Document {
             }
             Ok((projection, rows, parsed_source))
         };
-        let old_bytes = self
+        let old_bytes = or_decline!(self
             .state()
             .source
-            .bytes_in(old_source.clone())
-            .ok_or(DocumentError::VerificationFailed)?;
-        let new_bytes = source
-            .bytes_in(new_source.clone())
-            .ok_or(DocumentError::VerificationFailed)?;
-        let (mut old_local, _, old_parsed_source) = parse(old_bytes.clone(), old_source.clone())?;
+            .bytes_in(old_source.clone()), "old table source not found");
+        let new_bytes = or_decline!(source
+            .bytes_in(new_source.clone()), "new table source not found");
+        let (mut old_local, _, old_parsed_source) = or_decline!(parse(old_bytes.clone(), old_source.clone()), "old table does not parse");
         let (mut regional, source_ranges, new_parsed_source) =
-            parse(new_bytes.clone(), new_source.clone())?;
+            or_decline!(parse(new_bytes.clone(), new_source.clone()), "new table does not parse");
         if nested {
             if old_local.tables().len() != 1 || regional.tables().len() != 1
                 || !inherit_table_owner_context(&mut old_local, &old_blocks)
@@ -140,13 +141,12 @@ impl Document {
             let prefix = |source: &super::super::source::SourceSnapshot, row: &super::super::MarkdownTableSourceRow| {
                 source.bytes_in(row.source_range.start..row.source_body.start)
             };
-            let old_prefixes = table.source_rows.iter()
+            let old_prefixes = or_decline!(table.source_rows.iter()
                 .map(|row| prefix(&self.state().source, row))
-                .collect::<Option<Vec<_>>>()
-                .ok_or(DocumentError::VerificationFailed)?;
+                .collect::<Option<Vec<_>>>(), "old owner prefixes not found");
             let rows = &regional.tables()[0].source_rows;
             for (index, row) in rows.iter().enumerate() {
-                let spelling = prefix(&source, row).ok_or(DocumentError::VerificationFailed)?;
+                let spelling = or_decline!(prefix(&source, row), "new owner prefix not found");
                 let retained = if index == 0 { spelling == old_prefixes[0] }
                     else { old_prefixes[1..].contains(&spelling) };
                 if !retained {
@@ -159,11 +159,10 @@ impl Document {
             || old_local.tables()[0].range != (0..old_local.text_tree().byte_len())
             || regional.tables()[0].range != (0..regional.text_tree().byte_len())
             || old_local.text()
-                != self
-                    .projection()
-                    .text_tree()
-                    .slice(table.range.clone())
-                    .map_err(DocumentError::FormattedTextStorage)?
+                != or_decline!(
+                    self.projection().text_tree().slice(table.range.clone()),
+                    "old table text not found"
+                )
         {
             return Ok(Regional::Declined("table parse differs from the document or is not one table"));
         }
@@ -183,23 +182,20 @@ impl Document {
             .iter()
             .map(|edit| (edit.range.clone(), edit.replacement.as_str()))
             .collect::<Vec<_>>();
-        let (target_text, text_work) = self
+        let (target_text, text_work) = or_decline!(self
             .projection()
             .text_tree()
-            .splice_prevalidated_batch_with_stats(&persistent)
-            .map_err(DocumentError::FormattedTextStorage)?;
-        let first_line = self
+            .splice_prevalidated_batch_with_stats(&persistent), "table text splice failed");
+        let first_line = or_decline!(self
             .projection()
-            .hard_line_at_offset(table.range.start)
-            .ok_or(DocumentError::VerificationFailed)?;
-        let last_line = self
+            .hard_line_at_offset(table.range.start), "table start line not found");
+        let last_line = or_decline!(self
             .projection()
-            .hard_line_at_offset(table.range.end)
-            .ok_or(DocumentError::VerificationFailed)?;
+            .hard_line_at_offset(table.range.end), "table end line not found");
         let mut next_id = self.next_projected_block_id;
         let projected_bytes = regional.text_tree().byte_len();
         let projected_lines = regional.hard_line_count();
-        let (projection, range_work) = splice_line_local_projection(
+        let (projection, range_work) = or_decline!(splice_line_local_projection(
             self.projection(),
             regional,
             revision,
@@ -215,8 +211,7 @@ impl Document {
             patches,
             None,
             &mut next_id,
-        )
-        .map_err(super::super::block_identity_document_error)?;
+        ), "table splice failed");
         if nested {
             // Every cell must reconcile to one owner path. An owner that also
             // holds paragraphs outside the table keeps its identity rather than
@@ -240,34 +235,31 @@ impl Document {
                 return Ok(Regional::Declined("cells do not reconcile to one owner path"));
             }
         }
-        let first_source = self
+        let first_source = or_decline!(self
             .state()
             .source_hard_lines
-            .line_at_offset(old_source.start)
-            .ok_or(DocumentError::VerificationFailed)?;
-        let last_source = self
+            .line_at_offset(old_source.start), "table first source row not found");
+        let last_source = or_decline!(self
             .state()
             .source_hard_lines
-            .line_at_offset(old_source.end.saturating_sub(1))
-            .ok_or(DocumentError::VerificationFailed)?;
-        let (source_hard_lines, source_work) = self
+            .line_at_offset(old_source.end.saturating_sub(1)), "table last source row not found");
+        let (source_hard_lines, source_work) = or_decline!(self
             .state()
             .source_hard_lines
-            .replace_ranges_with_stats(first_source..last_source + 1, &source_ranges)
-            .ok_or(DocumentError::VerificationFailed)?;
-        let splices = grapheme_closed_snapshot_map_splices(self.projection(), &projection, &edits)?;
-        let map = PositionMap::for_text_snapshots(
+            .replace_ranges_with_stats(first_source..last_source + 1, &source_ranges), "table source rows cannot be replaced");
+        let splices = or_decline!(grapheme_closed_snapshot_map_splices(self.projection(), &projection, &edits), "table position splices failed");
+        let map = or_decline!(PositionMap::for_text_snapshots(
             self.id,
             self.revision(),
             revision,
             self.projection(),
             &projection,
             splices,
-        )?;
-        let formatted_splices = edits
+        ), "table position map failed");
+        let formatted_splices = or_decline!(edits
             .iter()
             .map(|edit| Splice::new(edit.range.clone(), edit.replacement.len()))
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<Vec<_>, _>>(), "table formatted splices failed");
         let work = ProjectionWorkStatistics::regional(
             old_bytes.len() + new_bytes.len(),
             projected_bytes,

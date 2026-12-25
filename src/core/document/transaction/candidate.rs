@@ -199,6 +199,35 @@ macro_rules! proven {
 }
 pub(super) use proven;
 
+/// A failed lookup or computation that a strategy treats as a decline.
+pub(super) trait Declinable<T> {
+    fn succeeded(self) -> Option<T>;
+}
+
+impl<T, E> Declinable<T> for Result<T, E> {
+    fn succeeded(self) -> Option<T> {
+        self.ok()
+    }
+}
+
+impl<T> Declinable<T> for Option<T> {
+    fn succeeded(self) -> Option<T> {
+        self
+    }
+}
+
+/// Unwrap a successful result or present value, or decline the enclosing
+/// strategy with `reason`.
+macro_rules! or_decline {
+    ($result:expr, $reason:expr) => {
+        match Declinable::succeeded($result) {
+            Some(value) => value,
+            None => return Ok(Regional::Declined($reason)),
+        }
+    };
+}
+pub(super) use or_decline;
+
 /// The explicit result of one strategy attempt.
 pub(super) enum Attempt<T> {
     Verified(T),
@@ -213,19 +242,6 @@ impl<T> Attempt<T> {
             Ok(Regional::Verified(value)) => Self::Verified(value),
             Ok(Regional::Declined(reason)) => Self::Declined(reason),
             Err(error) => Self::Rejected(error),
-        }
-    }
-
-    /// Classify a strategy whose errors only mean that it could not prove
-    /// the edit.
-    pub(super) fn optional_or_declined(
-        result: Result<Regional<T>, ModelTransactionError>,
-        error_reason: &'static str,
-    ) -> Self {
-        match result {
-            Ok(Regional::Verified(value)) => Self::Verified(value),
-            Ok(Regional::Declined(reason)) => Self::Declined(reason),
-            Err(_) => Self::Declined(error_reason),
         }
     }
 
@@ -358,12 +374,14 @@ mod tests {
         assert!(matches!(strategy(true), Ok(Regional::Verified(2))));
         assert!(matches!(strategy(false), Ok(Regional::Declined("gate"))));
         let _ = Attempt::regional(strategy(false)).record(CandidateStrategy::LineLocal);
+        fn failing(fail: bool) -> Result<Regional<u8>, ModelTransactionError> {
+            let value = or_decline!(if fail { Err(()) } else { Ok(1) }, "failed");
+            let value = or_decline!((value > 0).then_some(value), "missing");
+            Ok(Regional::Verified(value))
+        }
+        assert!(matches!(failing(false), Ok(Regional::Verified(1))));
         let ((), events) = trace_candidate_strategies(|| {
-            let _ = Attempt::optional_or_declined(
-                Err::<Regional<()>, _>(DocumentError::VerificationFailed.into()),
-                "failed",
-            )
-            .record(CandidateStrategy::IndependentParagraph);
+            let _ = Attempt::regional(failing(true)).record(CandidateStrategy::IndependentParagraph);
         });
         assert_eq!(
             events,

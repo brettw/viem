@@ -364,13 +364,10 @@ impl Document {
             }
             declined => {
                 let _ = declined.record(Strategy::ListParagraph);
-                match Attempt::optional_or_declined(
-                    self.prepare_independent_paragraph_reprojection(
-                        source_patches,
-                        Some((edits, target_text)),
-                    ),
-                    "paragraph reprojection failed",
-                ) {
+                match Attempt::regional(self.prepare_independent_paragraph_reprojection(
+                    source_patches,
+                    Some((edits, target_text)),
+                )) {
                     Attempt::Verified(parts) => Some((Strategy::IndependentParagraph, parts)),
                     declined => {
                         let _ = declined.record(Strategy::IndependentParagraph);
