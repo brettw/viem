@@ -1,5 +1,14 @@
 use super::*;
 
+/// One edit and its source patch, confined to one formatted line region.
+struct LocalLineEdit<'a> {
+    edit: &'a TextEdit,
+    patch: &'a SourcePatch,
+    patches: &'a [SourcePatch],
+    /// The formatted region the regional projection replaces.
+    old_line: Range<usize>,
+}
+
 pub(super) struct CandidateVerification<'a> {
     pub(super) expected_text: String,
     pub(super) expected_hard_breaks: Option<&'a [usize]>,
@@ -828,130 +837,22 @@ impl Document {
         edits: &[TextEdit],
         patches: &[SourcePatch],
     ) -> Result<Option<TextEditCandidate>, ModelTransactionError> {
-        if self.markdown_edits_fill_empty_list_item(edits) {
-            return Ok(None);
-        }
-        if markdown_html_edit::edit_changes_literal_html_grammar(self, edits)? {
-            return Ok(None);
-        }
-        if self.markdown_edit_needs_reference_context(edits) {
-            return Ok(None);
-        }
-        if self.format() == Format::Markdown
-            && edits.iter().any(|edit| {
-                edit.replacement.is_empty()
-                    && self
-                        .projection()
-                        .blocks_for_region(&edit.range)
-                        .iter()
-                        .any(|block| {
-                            matches!(block.kind, super::super::BlockKind::ListItem { .. })
-                                && !block.range.is_empty()
-                                && edit.range.start <= block.range.start
-                                && block.range.end <= edit.range.end
-                        })
-            })
-        {
-            return Ok(None);
-        }
-        if !self.format().is_markdown() || edits.len() != 1 || patches.len() != 1 {
+        if !self.markdown_structured_local_shape(edits, patches)? {
             return Ok(None);
         }
         let (edit, patch) = (&edits[0], &patches[0]);
-        let markdown_table = self
-            .projection()
-            .table_cell_at(edit.range.start)
-            .is_some_and(|(table, _, cell)| {
-                table.html.is_none()
-                    && edit.range.end <= cell.range.end
-                    && !edit.replacement.chars().any(|ch| !ch.is_alphanumeric())
-                    && self
-                        .table_source_text(cell.source_range.clone())
-                        .is_ok_and(|text| {
-                            text.chars()
-                                .all(|ch| ch.is_alphanumeric() || matches!(ch, ' ' | '\t'))
-                        })
-            });
-        if markdown_table && self.format() == Format::Markdown {
-            let (_, _, cell) = self.projection().table_cell_at(edit.range.start).unwrap();
-            let mut text = self
-                .projection()
-                .text_tree()
-                .slice(cell.range.clone())
-                .map_err(DocumentError::FormattedTextStorage)?;
-            text.replace_range(
-                edit.range.start - cell.range.start..edit.range.end - cell.range.start,
-                &edit.replacement,
-            );
-            if text.is_empty() || text.starts_with([' ', '\t']) || text.ends_with([' ', '\t']) {
-                // Reparse edge padding. When a cell becomes empty its caret
-                // belongs before that padding, even if the old text began later.
-                return Ok(None);
-            }
+        let markdown_table = self.edit_in_plain_table_cell(edit);
+        if markdown_table
+            && self.format() == Format::Markdown
+            && self.table_cell_edit_reaches_padding(edit)?
+        {
+            // Reparse edge padding. When a cell becomes empty its caret
+            // belongs before that padding, even if the old text began later.
+            return Ok(None);
         }
         let markdown_code = self.format() == Format::Markdown;
-        let inline_sample = edit.range.start.saturating_sub(1)
-            ..(edit.range.end + 1).min(self.projection().text_tree().byte_len());
-        let markdown_inline_code = markdown_code
-            && self
-                .projection()
-                .style_spans_for_region(&inline_sample)
-                .iter()
-                .any(|span| {
-                    span.application == StyleApplication::Semantic(SemanticInlineStyle::Code)
-                        && span.range.start <= edit.range.start
-                        && edit.range.end <= span.range.end
-                        && self
-                            .projection()
-                            .source_range(span.range.clone())
-                            .is_some_and(|source| {
-                                super::super::markdown_code::delimiter_ranges(self, &source)
-                                    .is_ok_and(|delimiters| {
-                                        delimiters.is_some_and(|(opening, closing)| {
-                                            let Ok(ending) = self
-                                                .encoding()
-                                                .encode_fragment(self.file_format().spelling())
-                                            else {
-                                                return false;
-                                            };
-                                            // A trimmed multiline scope can restart on a
-                                            // body row without its backticks. Ordinary
-                                            // inline scopes retain their parsing path.
-                                            opening.len() >= ending.len()
-                                                && closing.len() >= ending.len()
-                                                && self
-                                                    .state()
-                                                    .source
-                                                    .bytes_in(
-                                                        opening.end - ending.len()..opening.end,
-                                                    )
-                                                    .as_deref()
-                                                    == Some(ending.as_slice())
-                                                && self
-                                                    .state()
-                                                    .source
-                                                    .bytes_in(
-                                                        closing.start..closing.start + ending.len(),
-                                                    )
-                                                    .as_deref()
-                                                    == Some(ending.as_slice())
-                                        })
-                                    })
-                            })
-                });
-        let markdown_list = markdown_code
-            && self
-                .projection()
-                .blocks_for_region(&edit.range)
-                .iter()
-                .any(|block| {
-                    !block.style.is_code_block()
-                        && matches!(block.kind, super::super::BlockKind::ListItem { .. })
-                        && self
-                            .projection()
-                            .list_marker_range_for_block(block)
-                            .map_or(true, |marker| edit.range.start >= marker.end)
-                });
+        let markdown_inline_code = markdown_code && self.edit_in_restartable_inline_code(edit);
+        let markdown_list = markdown_code && self.edit_in_list_item_body(edit);
         if markdown_code
             && (!self
                 .projection()
@@ -973,27 +874,8 @@ impl Document {
         // prove that the removed bytes preserve parser state. Require one
         // uninterrupted visible source run covering exactly the replaced
         // formatted extent before inheriting any old character context.
-        if edit.range.is_empty() {
-            if !patch.range.is_empty() {
-                return Ok(None);
-            }
-        } else {
-            let mut text_at = edit.range.start;
-            let mut source_at = patch.range.start;
-            for span in self.projection().provenance_for_region(&edit.range) {
-                if span.formatted.start != text_at
-                    || span.formatted.end > edit.range.end
-                    || span.source.start != source_at
-                    || span.source.is_empty()
-                {
-                    return Ok(None);
-                }
-                text_at = span.formatted.end;
-                source_at = span.source.end;
-            }
-            if text_at != edit.range.end || source_at != patch.range.end {
-                return Ok(None);
-            }
+        if !self.edit_covers_one_source_run(edit, patch) {
+            return Ok(None);
         }
         // Context inheritance is valid only for ordinary escaped text. List
         // and paragraph intents may produce identical text while changing the
@@ -1010,52 +892,11 @@ impl Document {
         }
         // Markdown strips whitespace beside a folded source line ending, so
         // whitespace that meets one is not ordinary inherited text.
-        if markdown_code {
-            let text = self.projection().text_tree();
-            let folded_break = |at: usize| {
-                text.slice(at..at + 1)
-                    .is_ok_and(|character| character == " ")
-                    && self
-                        .projection()
-                        .source_range(at..at + 1)
-                        .is_some_and(|source| {
-                            self.state()
-                                .source
-                                .bytes_in(source.clone())
-                                .and_then(|bytes| {
-                                    self.encoding().decode_region(&bytes, source.start).ok()
-                                })
-                                .is_some_and(|decoded| decoded.text.contains(['\n', '\r']))
-                        })
-            };
-            let blank = |at: usize| {
-                text.slice(at..at + 1)
-                    .is_ok_and(|character| matches!(character.as_str(), " " | "\t"))
-            };
-            let ends_blank = edit.replacement.ends_with([' ', '\t'])
-                || edit.replacement.is_empty()
-                    && edit.range.start > 0
-                    && blank(edit.range.start - 1);
-            let starts_blank = edit.replacement.starts_with([' ', '\t'])
-                || edit.replacement.is_empty() && blank(edit.range.end);
-            if ends_blank && folded_break(edit.range.end)
-                || starts_blank && edit.range.start > 0 && folded_break(edit.range.start - 1)
-            {
-                return Ok(None);
-            }
+        if markdown_code && self.edit_meets_folded_break(edit) {
+            return Ok(None);
         }
 
-        let Some(line) = self.projection().hard_line_at_offset(edit.range.start) else {
-            return Ok(None);
-        };
-        let Some(edited_line) = self.projection().hard_line_range(line) else {
-            return Ok(None);
-        };
-        let mut blocks = self.projection().blocks_for_region(&edited_line);
-        blocks.retain(|block| {
-            block.range.start <= edited_line.start && edited_line.end <= block.range.end
-        });
-        let Some(mut block) = blocks.pop() else {
+        let Some((line, edited_line, mut block)) = self.edited_line_block(edit.range.start) else {
             return Ok(None);
         };
 
@@ -1073,29 +914,16 @@ impl Document {
 
         // This strategy moves contributors without parsing. An edit inside
         // recorded delimiters must also refresh their relative coordinates.
-        if let Some(syntax) = &block.syntax {
-            // A trimmed multiline code span cannot be reparsed from the
-            // edited physical row. Its literal body absorbs the edit, while
-            // the closing delimiter moves in source coordinates.
-            if !markdown_inline_code || syntax.pairs.len() != 1 || edited_line != block.range {
-                return Ok(None);
-            }
-            let mut syntax = (**syntax).clone();
-            let pair = &mut syntax.pairs[0];
-            let body = self.markdown_body_start(&block)?;
-            if patch.range.start < body + pair.opening.end
-                || patch.range.end > body + pair.closing.start
-                || edit.range.start < block.range.start + pair.text.start
-                || edit.range.end > block.range.start + pair.text.end
-                || edit.range.len() == pair.text.len() && edit.replacement.is_empty()
-            {
-                return Ok(None);
-            }
-            pair.text.end = pair.text.end - edit.range.len() + edit.replacement.len();
-            pair.max_end = pair.text.end;
-            pair.closing = pair.closing.start - patch.range.len() + patch.replacement.len()
-                ..pair.closing.end - patch.range.len() + patch.replacement.len();
-            block.syntax = Some(std::sync::Arc::new(syntax));
+        if block.syntax.is_some()
+            && !self.move_inline_code_syntax(
+                &mut block,
+                edit,
+                patch,
+                &edited_line,
+                markdown_inline_code,
+            )?
+        {
+            return Ok(None);
         }
         let old_line = if markdown_code && !markdown_list && !markdown_table {
             edited_line.clone()
@@ -1190,91 +1018,15 @@ impl Document {
         let new_text = target_text
             .slice(old_line.start..new_line_end)
             .map_err(DocumentError::FormattedTextStorage)?;
-        if markdown_list {
-            // Inherited character context cannot show an extended autolink
-            // appearing, growing or ending. Its recognition depends on the
-            // whole whitespace-delimited word around the edit.
-            let old_text = self
-                .projection()
-                .text_tree()
-                .slice(old_line.clone())
-                .map_err(DocumentError::FormattedTextStorage)?;
-            let start = edit.range.start - old_line.start;
-            let word = |text: &str, end: usize| -> bool {
-                let start = text[..start]
-                    .trim_end_matches(|c: char| !c.is_whitespace())
-                    .len();
-                let end = text[end..]
-                    .find(char::is_whitespace)
-                    .map_or(text.len(), |at| end + at);
-                !super::super::markdown_syntax::autolink_literal_ranges(Some(""), &text[start..end])
-                    .is_empty()
-            };
-            if word(&old_text, start + edit.range.len())
-                || word(&new_text, start + edit.replacement.len())
-            {
-                return Ok(None);
-            }
+        if markdown_list && self.extended_autolink_changes(&old_line, edit, &new_text)? {
+            return Ok(None);
         }
-        if markdown_code && !markdown_list && !markdown_table {
-            if let Some(fence) = super::super::markdown_code::fenced_source(self, &block)? {
-                let opening = self
-                    .state()
-                    .source
-                    .bytes_in(fence.opening.clone())
-                    .ok_or(DocumentError::VerificationFailed)?;
-                let opening = self
-                    .encoding()
-                    .decode_region(&opening, fence.opening.start)?
-                    .text;
-                let quote = super::super::markdown_quotes::prefix(&opening);
-                let indent = if matches!(block.kind, super::super::BlockKind::ListItem { .. }) {
-                    0
-                } else {
-                    opening[quote..]
-                        .bytes()
-                        .take_while(|byte| *byte == b' ')
-                        .count()
-                };
-                let line_start =
-                    rebase_source_boundary(physical.start, patches, Association::BeforeInsertion)?;
-                let line_end =
-                    rebase_source_boundary(physical.end, patches, Association::AfterInsertion)?;
-                let bytes = source
-                    .bytes_in(line_start..line_end)
-                    .ok_or(DocumentError::VerificationFailed)?;
-                let decoded = self.encoding().decode_region(&bytes, line_start)?;
-                let normalized = normalize(&decoded, self.file_format());
-                let raw = normalized.text.trim_end_matches('\n');
-                let quote = if block.quote_depth > 0 {
-                    super::super::markdown_quotes::prefix(raw)
-                } else {
-                    0
-                };
-                let raw = &raw[quote..];
-                let container = if matches!(block.kind, super::super::BlockKind::ListItem { .. }) {
-                    fence.body_prefix[super::super::markdown_quotes::prefix(&fence.body_prefix)..]
-                        .len()
-                } else {
-                    0
-                };
-                let skip = raw
-                    .bytes()
-                    .take(container)
-                    .take_while(|byte| *byte == b' ')
-                    .count();
-                let raw = &raw[skip..];
-                let trim = raw
-                    .bytes()
-                    .take(indent)
-                    .take_while(|byte| *byte == b' ')
-                    .count();
-                if super::super::markdown_syntax::fence_close(raw, fence.delimiter, fence.width)
-                    || raw[trim..] != new_text
-                {
-                    return Ok(None);
-                }
-            }
+        if markdown_code
+            && !markdown_list
+            && !markdown_table
+            && self.fenced_row_differs(&block, &physical, source, patches, &new_text)?
+        {
+            return Ok(None);
         }
         let old_styles = self.projection().style_spans_for_region(&old_line);
         if old_styles
@@ -1285,73 +1037,543 @@ impl Document {
         }
 
         block.range = 0..new_text.len();
-        let mut provenance;
-        let decoded_bytes;
+        let line_edit = LocalLineEdit {
+            edit,
+            patch,
+            patches,
+            old_line: old_line.clone(),
+        };
+        let Some((provenance, decoded_bytes)) = self.relocated_line_provenance(
+            &line_edit,
+            old_provenance,
+            new_text.is_empty(),
+            new_source.start,
+            old_patch_bytes.len(),
+        )?
+        else {
+            return Ok(None);
+        };
 
+        let merged =
+            self.line_edit_styles(&line_edit, &edited_line, old_styles, verified_empty_code);
+        let mut regional = FormattedDocument::from_parts(
+            revision,
+            new_text,
+            vec![block],
+            merged,
+            provenance,
+            Vec::new(),
+            self.projection().style_sheet().clone(),
+            new_source.start,
+            new_source.end,
+        );
+        let hard_line_ranges =
+            self.shifted_hard_line_ranges(first_line..=last_line, line, edit, &old_line)?;
+        regional.install_hard_line_partition(hard_line_ranges);
+        let projected_bytes = regional.text().len();
+        let previous_projection = self.projection();
+        let reprojected_region = Some((
+            old_line.clone(),
+            old_line.start..old_line.end - edit.range.len() + edit.replacement.len(),
+        ));
+        let mut next_projected_block_id = self.next_projected_block_id;
+        let (projection, range_work) = match splice_line_local_projection(
+            previous_projection,
+            regional,
+            revision,
+            first_line..last_line + 1,
+            old_line,
+            old_source,
+            new_source,
+            target_text.clone(),
+            source.len(),
+            false,
+            false,
+            edits,
+            patches,
+            None,
+            &mut next_projected_block_id,
+        ) {
+            Ok(value) => value,
+            Err(_) => return Ok(None),
+        };
+
+        let physical_end =
+            rebase_source_boundary(physical.end, patches, Association::AfterInsertion)?;
+        let (source_hard_lines, source_line_work) = self
+            .state()
+            .source_hard_lines
+            .replace_ranges_with_stats(
+                physical_line..physical_line + 1,
+                &[physical.start..physical_end],
+            )
+            .ok_or(DocumentError::VerificationFailed)?;
+        let state = self.state().successor(revision, source.clone(), projection, source_hard_lines);
+        let mut work = ProjectionWorkStatistics::regional(
+            decoded_bytes,
+            projected_bytes,
+            last_line - first_line + 1,
+            text_work,
+            range_work,
+            source_line_work,
+        );
+        work.source_decode_passes = 2;
+        work.source_hard_line_records_rebuilt = 1;
+        Ok(Some(TextEditCandidate {
+            state,
+            work,
+            block_ids_already_reconciled: true,
+            next_projected_block_id,
+            reprojected_region,
+        }))
+    }
+
+    /// Whether the edits have a shape this strategy can consider: one Markdown
+    /// edit and patch that neither fills an empty list item, changes literal
+    /// HTML grammar, needs reference context nor deletes a whole list item.
+    fn markdown_structured_local_shape(
+        &self,
+        edits: &[TextEdit],
+        patches: &[SourcePatch],
+    ) -> Result<bool, ModelTransactionError> {
+        if self.markdown_edits_fill_empty_list_item(edits) {
+            return Ok(false);
+        }
+        if markdown_html_edit::edit_changes_literal_html_grammar(self, edits)? {
+            return Ok(false);
+        }
+        if self.markdown_edit_needs_reference_context(edits) {
+            return Ok(false);
+        }
+        if self.format() == Format::Markdown
+            && edits.iter().any(|edit| {
+                edit.replacement.is_empty()
+                    && self
+                        .projection()
+                        .blocks_for_region(&edit.range)
+                        .iter()
+                        .any(|block| {
+                            matches!(block.kind, super::super::BlockKind::ListItem { .. })
+                                && !block.range.is_empty()
+                                && edit.range.start <= block.range.start
+                                && block.range.end <= edit.range.end
+                        })
+            })
         {
-            let (parsed_provenance, parsed_bytes) = {
-                let decoded = self
-                    .state()
-                    .encoding
-                    .decode_region(&patch.replacement, patch.range.start)?;
-                let normalized = normalize(&decoded, self.state().file_format);
-                if normalized.text != edit.replacement {
-                    return Ok(None);
+            return Ok(false);
+        }
+        Ok(self.format().is_markdown() && edits.len() == 1 && patches.len() == 1)
+    }
+
+    /// Whether the edit stays inside one cell of a pipe table and both the
+    /// cell and the replacement are plain alphanumeric text.
+    fn edit_in_plain_table_cell(&self, edit: &TextEdit) -> bool {
+        self.projection()
+            .table_cell_at(edit.range.start)
+            .is_some_and(|(table, _, cell)| {
+                table.html.is_none()
+                    && edit.range.end <= cell.range.end
+                    && !edit.replacement.chars().any(|ch| !ch.is_alphanumeric())
+                    && self
+                        .table_source_text(cell.source_range.clone())
+                        .is_ok_and(|text| {
+                            text.chars()
+                                .all(|ch| ch.is_alphanumeric() || matches!(ch, ' ' | '\t'))
+                        })
+            })
+    }
+
+    /// Whether editing a plain table cell leaves it empty or with blank edges,
+    /// which only a reparse places correctly.
+    fn table_cell_edit_reaches_padding(&self, edit: &TextEdit) -> Result<bool, ModelTransactionError> {
+        let (_, _, cell) = self.projection().table_cell_at(edit.range.start).unwrap();
+        let mut text = self
+            .projection()
+            .text_tree()
+            .slice(cell.range.clone())
+            .map_err(DocumentError::FormattedTextStorage)?;
+        text.replace_range(
+            edit.range.start - cell.range.start..edit.range.end - cell.range.start,
+            &edit.replacement,
+        );
+        Ok(text.is_empty() || text.starts_with([' ', '\t']) || text.ends_with([' ', '\t']))
+    }
+
+    /// Whether the edit lies inside a trimmed multiline code span whose
+    /// delimiters end their rows, so the edited row can restart without them.
+    fn edit_in_restartable_inline_code(&self, edit: &TextEdit) -> bool {
+        let inline_sample = edit.range.start.saturating_sub(1)
+            ..(edit.range.end + 1).min(self.projection().text_tree().byte_len());
+        self
+            .projection()
+            .style_spans_for_region(&inline_sample)
+            .iter()
+            .any(|span| {
+                span.application == StyleApplication::Semantic(SemanticInlineStyle::Code)
+                    && span.range.start <= edit.range.start
+                    && edit.range.end <= span.range.end
+                    && self
+                        .projection()
+                        .source_range(span.range.clone())
+                        .is_some_and(|source| {
+                            super::super::markdown_code::delimiter_ranges(self, &source)
+                                .is_ok_and(|delimiters| {
+                                    delimiters.is_some_and(|(opening, closing)| {
+                                        let Ok(ending) = self
+                                            .encoding()
+                                            .encode_fragment(self.file_format().spelling())
+                                        else {
+                                            return false;
+                                        };
+                                        // A trimmed multiline scope can restart on a
+                                        // body row without its backticks. Ordinary
+                                        // inline scopes retain their parsing path.
+                                        opening.len() >= ending.len()
+                                            && closing.len() >= ending.len()
+                                            && self
+                                                .state()
+                                                .source
+                                                .bytes_in(
+                                                    opening.end - ending.len()..opening.end,
+                                                )
+                                                .as_deref()
+                                                == Some(ending.as_slice())
+                                            && self
+                                                .state()
+                                                .source
+                                                .bytes_in(
+                                                    closing.start..closing.start + ending.len(),
+                                                )
+                                                .as_deref()
+                                                == Some(ending.as_slice())
+                                    })
+                                })
+                        })
+            })
+    }
+
+    /// Whether the edit touches a list item's body rather than its marker.
+    fn edit_in_list_item_body(&self, edit: &TextEdit) -> bool {
+        self.projection()
+            .blocks_for_region(&edit.range)
+            .iter()
+            .any(|block| {
+                !block.style.is_code_block()
+                    && matches!(block.kind, super::super::BlockKind::ListItem { .. })
+                    && self
+                        .projection()
+                        .list_marker_range_for_block(block)
+                        .map_or(true, |marker| edit.range.start >= marker.end)
+            })
+    }
+
+    /// Whether one uninterrupted visible source run covers exactly the
+    /// replaced formatted extent (or an insertion replaces no source).
+    fn edit_covers_one_source_run(&self, edit: &TextEdit, patch: &SourcePatch) -> bool {
+        if edit.range.is_empty() {
+            if !patch.range.is_empty() {
+                return false;
+            }
+        } else {
+            let mut text_at = edit.range.start;
+            let mut source_at = patch.range.start;
+            for span in self.projection().provenance_for_region(&edit.range) {
+                if span.formatted.start != text_at
+                    || span.formatted.end > edit.range.end
+                    || span.source.start != source_at
+                    || span.source.is_empty()
+                {
+                    return false;
                 }
-                // One contributor per replacement scalar, like the parser's.
-                let spans = normalized
-                    .units()
-                    .map(|unit| super::super::ProvenanceSpan {
-                        formatted: unit.normalized,
-                        source: unit.source,
+                text_at = span.formatted.end;
+                source_at = span.source.end;
+            }
+            if text_at != edit.range.end || source_at != patch.range.end {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Whether whitespace at either edge of the edit meets a folded source
+    /// line ending, which Markdown strips.
+    fn edit_meets_folded_break(&self, edit: &TextEdit) -> bool {
+        let text = self.projection().text_tree();
+        let folded_break = |at: usize| {
+            text.slice(at..at + 1)
+                .is_ok_and(|character| character == " ")
+                && self
+                    .projection()
+                    .source_range(at..at + 1)
+                    .is_some_and(|source| {
+                        self.state()
+                            .source
+                            .bytes_in(source.clone())
+                            .and_then(|bytes| {
+                                self.encoding().decode_region(&bytes, source.start).ok()
+                            })
+                            .is_some_and(|decoded| decoded.text.contains(['\n', '\r']))
                     })
-                    .collect::<Vec<_>>();
-                (spans, patch.replacement.len())
-            };
-            provenance = Vec::new();
-            for mut span in old_provenance {
-                if span.formatted.end <= edit.range.start {
-                    span.formatted =
-                        span.formatted.start - old_line.start..span.formatted.end - old_line.start;
-                } else if span.formatted.start >= edit.range.end {
-                    span.formatted = span.formatted.start - edit.range.len()
-                        + edit.replacement.len()
-                        - old_line.start
-                        ..span.formatted.end - edit.range.len() + edit.replacement.len()
-                            - old_line.start;
-                    span.source = rebase_source_boundary(
-                        span.source.start,
+        };
+        let blank = |at: usize| {
+            text.slice(at..at + 1)
+                .is_ok_and(|character| matches!(character.as_str(), " " | "\t"))
+        };
+        let ends_blank = edit.replacement.ends_with([' ', '\t'])
+            || edit.replacement.is_empty()
+                && edit.range.start > 0
+                && blank(edit.range.start - 1);
+        let starts_blank = edit.replacement.starts_with([' ', '\t'])
+            || edit.replacement.is_empty() && blank(edit.range.end);
+        ends_blank && folded_break(edit.range.end)
+            || starts_blank && edit.range.start > 0 && folded_break(edit.range.start - 1)
+    }
+
+    /// The hard line containing `at`, its range and the one block that
+    /// contains the whole line.
+    fn edited_line_block(&self, at: usize) -> Option<(usize, Range<usize>, super::super::Block)> {
+        let line = self.projection().hard_line_at_offset(at)?;
+        let edited_line = self.projection().hard_line_range(line)?;
+        let mut blocks = self.projection().blocks_for_region(&edited_line);
+        blocks.retain(|block| {
+            block.range.start <= edited_line.start && edited_line.end <= block.range.end
+        });
+        let block = blocks.pop()?;
+        Some((line, edited_line, block))
+    }
+
+    /// Moves the recorded delimiters of the block's single inline code span
+    /// across an edit inside its literal body. Returns false when the block's
+    /// syntax cannot be moved without parsing.
+    fn move_inline_code_syntax(
+        &self,
+        block: &mut super::super::Block,
+        edit: &TextEdit,
+        patch: &SourcePatch,
+        edited_line: &Range<usize>,
+        markdown_inline_code: bool,
+    ) -> Result<bool, ModelTransactionError> {
+        let Some(syntax) = &block.syntax else {
+            return Ok(true);
+        };
+        // A trimmed multiline code span cannot be reparsed from the
+        // edited physical row. Its literal body absorbs the edit, while
+        // the closing delimiter moves in source coordinates.
+        if !markdown_inline_code || syntax.pairs.len() != 1 || *edited_line != block.range {
+            return Ok(false);
+        }
+        let mut syntax = (**syntax).clone();
+        let pair = &mut syntax.pairs[0];
+        let body = self.markdown_body_start(block)?;
+        if patch.range.start < body + pair.opening.end
+            || patch.range.end > body + pair.closing.start
+            || edit.range.start < block.range.start + pair.text.start
+            || edit.range.end > block.range.start + pair.text.end
+            || edit.range.len() == pair.text.len() && edit.replacement.is_empty()
+        {
+            return Ok(false);
+        }
+        pair.text.end = pair.text.end - edit.range.len() + edit.replacement.len();
+        pair.max_end = pair.text.end;
+        pair.closing = pair.closing.start - patch.range.len() + patch.replacement.len()
+            ..pair.closing.end - patch.range.len() + patch.replacement.len();
+        block.syntax = Some(std::sync::Arc::new(syntax));
+        Ok(true)
+    }
+
+    /// Whether an extended autolink appears, grows or ends in the
+    /// whitespace-delimited word around the edit.
+    fn extended_autolink_changes(
+        &self,
+        old_line: &Range<usize>,
+        edit: &TextEdit,
+        new_text: &str,
+    ) -> Result<bool, ModelTransactionError> {
+        let old_text = self
+            .projection()
+            .text_tree()
+            .slice(old_line.clone())
+            .map_err(DocumentError::FormattedTextStorage)?;
+        let start = edit.range.start - old_line.start;
+        let word = |text: &str, end: usize| -> bool {
+            let start = text[..start]
+                .trim_end_matches(|c: char| !c.is_whitespace())
+                .len();
+            let end = text[end..]
+                .find(char::is_whitespace)
+                .map_or(text.len(), |at| end + at);
+            !super::super::markdown_syntax::autolink_literal_ranges(Some(""), &text[start..end])
+                .is_empty()
+        };
+        Ok(word(&old_text, start + edit.range.len())
+            || word(new_text, start + edit.replacement.len()))
+    }
+
+    /// Whether the edited physical row of a fenced code block would close
+    /// the fence or show different text from `new_text`.
+    fn fenced_row_differs(
+        &self,
+        block: &super::super::Block,
+        physical: &Range<usize>,
+        source: &super::super::source::SourceSnapshot,
+        patches: &[SourcePatch],
+        new_text: &str,
+    ) -> Result<bool, ModelTransactionError> {
+        let Some(fence) = super::super::markdown_code::fenced_source(self, block)? else {
+            return Ok(false);
+        };
+        let opening = self
+            .state()
+            .source
+            .bytes_in(fence.opening.clone())
+            .ok_or(DocumentError::VerificationFailed)?;
+        let opening = self
+            .encoding()
+            .decode_region(&opening, fence.opening.start)?
+            .text;
+        let quote = super::super::markdown_quotes::prefix(&opening);
+        let indent = if matches!(block.kind, super::super::BlockKind::ListItem { .. }) {
+            0
+        } else {
+            opening[quote..]
+                .bytes()
+                .take_while(|byte| *byte == b' ')
+                .count()
+        };
+        let line_start =
+            rebase_source_boundary(physical.start, patches, Association::BeforeInsertion)?;
+        let line_end =
+            rebase_source_boundary(physical.end, patches, Association::AfterInsertion)?;
+        let bytes = source
+            .bytes_in(line_start..line_end)
+            .ok_or(DocumentError::VerificationFailed)?;
+        let decoded = self.encoding().decode_region(&bytes, line_start)?;
+        let normalized = normalize(&decoded, self.file_format());
+        let raw = normalized.text.trim_end_matches('\n');
+        let quote = if block.quote_depth > 0 {
+            super::super::markdown_quotes::prefix(raw)
+        } else {
+            0
+        };
+        let raw = &raw[quote..];
+        let container = if matches!(block.kind, super::super::BlockKind::ListItem { .. }) {
+            fence.body_prefix[super::super::markdown_quotes::prefix(&fence.body_prefix)..]
+                .len()
+        } else {
+            0
+        };
+        let skip = raw
+            .bytes()
+            .take(container)
+            .take_while(|byte| *byte == b' ')
+            .count();
+        let raw = &raw[skip..];
+        let trim = raw
+            .bytes()
+            .take(indent)
+            .take_while(|byte| *byte == b' ')
+            .count();
+        Ok(
+            super::super::markdown_syntax::fence_close(raw, fence.delimiter, fence.width)
+                || raw[trim..] != *new_text,
+        )
+    }
+
+    /// The edited line's provenance relative to its start: unchanged
+    /// contributors before the edit, moved ones after it and one contributor
+    /// per replacement scalar. Also returns the number of bytes decoded.
+    fn relocated_line_provenance(
+        &self,
+        line_edit: &LocalLineEdit<'_>,
+        old_provenance: Vec<super::super::ProvenanceSpan>,
+        new_text_is_empty: bool,
+        new_source_start: usize,
+        old_patch_len: usize,
+    ) -> Result<Option<(Vec<super::super::ProvenanceSpan>, usize)>, ModelTransactionError> {
+        let LocalLineEdit {
+            edit,
+            patch,
+            patches,
+            ref old_line,
+        } = *line_edit;
+        let (parsed_provenance, parsed_bytes) = {
+            let decoded = self
+                .state()
+                .encoding
+                .decode_region(&patch.replacement, patch.range.start)?;
+            let normalized = normalize(&decoded, self.state().file_format);
+            if normalized.text != edit.replacement {
+                return Ok(None);
+            }
+            // One contributor per replacement scalar, like the parser's.
+            let spans = normalized
+                .units()
+                .map(|unit| super::super::ProvenanceSpan {
+                    formatted: unit.normalized,
+                    source: unit.source,
+                })
+                .collect::<Vec<_>>();
+            (spans, patch.replacement.len())
+        };
+        let mut provenance = Vec::new();
+        for mut span in old_provenance {
+            if span.formatted.end <= edit.range.start {
+                span.formatted =
+                    span.formatted.start - old_line.start..span.formatted.end - old_line.start;
+            } else if span.formatted.start >= edit.range.end {
+                span.formatted = span.formatted.start - edit.range.len()
+                    + edit.replacement.len()
+                    - old_line.start
+                    ..span.formatted.end - edit.range.len() + edit.replacement.len()
+                        - old_line.start;
+                span.source = rebase_source_boundary(
+                    span.source.start,
+                    patches,
+                    Association::AfterInsertion,
+                )?
+                    ..rebase_source_boundary(
+                        span.source.end,
                         patches,
                         Association::AfterInsertion,
-                    )?
-                        ..rebase_source_boundary(
-                            span.source.end,
-                            patches,
-                            Association::AfterInsertion,
-                        )?;
-                } else {
-                    continue;
-                }
-                provenance.push(span);
+                    )?;
+            } else {
+                continue;
             }
-            for mut span in parsed_provenance {
-                span.formatted = span.formatted.start + edit.range.start - old_line.start
-                    ..span.formatted.end + edit.range.start - old_line.start;
-                provenance.push(span);
-            }
-            if new_text.is_empty() && provenance.is_empty() {
-                // A fully deleted code-body line still has a real insertion
-                // point inside its owner. Keep the same empty caret seed that
-                // a fresh parse of the resulting fence supplies.
-                provenance.push(super::super::ProvenanceSpan {
-                    formatted: 0..0,
-                    source: new_source.start..new_source.start,
-                });
-            }
-            provenance.sort_by_key(|span| span.formatted.start);
-            decoded_bytes = parsed_bytes + old_patch_bytes.len();
+            provenance.push(span);
         }
+        for mut span in parsed_provenance {
+            span.formatted = span.formatted.start + edit.range.start - old_line.start
+                ..span.formatted.end + edit.range.start - old_line.start;
+            provenance.push(span);
+        }
+        if new_text_is_empty && provenance.is_empty() {
+            // A fully deleted code-body line still has a real insertion
+            // point inside its owner. Keep the same empty caret seed that
+            // a fresh parse of the resulting fence supplies.
+            provenance.push(super::super::ProvenanceSpan {
+                formatted: 0..0,
+                source: new_source_start..new_source_start,
+            });
+        }
+        provenance.sort_by_key(|span| span.formatted.start);
+        Ok(Some((provenance, parsed_bytes + old_patch_len)))
+    }
 
+    /// The edited line's style spans relative to its start, with inserted
+    /// text taking the character context sampled at the edit.
+    fn line_edit_styles(
+        &self,
+        line_edit: &LocalLineEdit<'_>,
+        edited_line: &Range<usize>,
+        old_styles: Vec<StyleSpan>,
+        verified_empty_code: bool,
+    ) -> Vec<StyleSpan> {
+        let LocalLineEdit {
+            edit,
+            patch,
+            ref old_line,
+            ..
+        } = *line_edit;
         let sampled_at = if edit.range.is_empty() && edit.range.start == edited_line.start {
             // A hard row's start has only its body-side character context.
             // The preceding source ending is not a Code character sample.
@@ -1430,95 +1652,37 @@ impl Document {
                 merged.push(span);
             }
         }
-        let mut regional = FormattedDocument::from_parts(
-            revision,
-            new_text,
-            vec![block],
-            merged,
-            provenance,
-            Vec::new(),
-            self.projection().style_sheet().clone(),
-            new_source.start,
-            new_source.end,
-        );
-        let hard_line_ranges = {
-            (first_line..=last_line)
-                .map(|index| {
-                    let range = self
-                        .projection()
-                        .hard_line_range(index)
-                        .ok_or(DocumentError::VerificationFailed)?;
-                    let start = if index > line {
-                        range.start - edit.range.len() + edit.replacement.len()
-                    } else {
-                        range.start
-                    };
-                    let end = if index >= line {
-                        range.end - edit.range.len() + edit.replacement.len()
-                    } else {
-                        range.end
-                    };
-                    Ok(start - old_line.start..end - old_line.start)
-                })
-                .collect::<Result<Vec<_>, DocumentError>>()?
-        };
-        regional.install_hard_line_partition(hard_line_ranges);
-        let projected_bytes = regional.text().len();
-        let previous_projection = self.projection();
-        let reprojected_region = Some((
-            old_line.clone(),
-            old_line.start..old_line.end - edit.range.len() + edit.replacement.len(),
-        ));
-        let mut next_projected_block_id = self.next_projected_block_id;
-        let (projection, range_work) = match splice_line_local_projection(
-            previous_projection,
-            regional,
-            revision,
-            first_line..last_line + 1,
-            old_line,
-            old_source,
-            new_source,
-            target_text.clone(),
-            source.len(),
-            false,
-            false,
-            edits,
-            patches,
-            None,
-            &mut next_projected_block_id,
-        ) {
-            Ok(value) => value,
-            Err(_) => return Ok(None),
-        };
+        merged
+    }
 
-        let physical_end =
-            rebase_source_boundary(physical.end, patches, Association::AfterInsertion)?;
-        let (source_hard_lines, source_line_work) = self
-            .state()
-            .source_hard_lines
-            .replace_ranges_with_stats(
-                physical_line..physical_line + 1,
-                &[physical.start..physical_end],
-            )
-            .ok_or(DocumentError::VerificationFailed)?;
-        let state = self.state().successor(revision, source.clone(), projection, source_hard_lines);
-        let mut work = ProjectionWorkStatistics::regional(
-            decoded_bytes,
-            projected_bytes,
-            last_line - first_line + 1,
-            text_work,
-            range_work,
-            source_line_work,
-        );
-        work.source_decode_passes = 2;
-        work.source_hard_line_records_rebuilt = 1;
-        Ok(Some(TextEditCandidate {
-            state,
-            work,
-            block_ids_already_reconciled: true,
-            next_projected_block_id,
-            reprojected_region,
-        }))
+    /// The formatted ranges of hard lines `lines`, relative to the start of
+    /// `old_line`, after the edit on hard line `line`.
+    fn shifted_hard_line_ranges(
+        &self,
+        lines: std::ops::RangeInclusive<usize>,
+        line: usize,
+        edit: &TextEdit,
+        old_line: &Range<usize>,
+    ) -> Result<Vec<Range<usize>>, DocumentError> {
+        lines
+            .map(|index| {
+                let range = self
+                    .projection()
+                    .hard_line_range(index)
+                    .ok_or(DocumentError::VerificationFailed)?;
+                let start = if index > line {
+                    range.start - edit.range.len() + edit.replacement.len()
+                } else {
+                    range.start
+                };
+                let end = if index >= line {
+                    range.end - edit.range.len() + edit.replacement.len()
+                } else {
+                    range.end
+                };
+                Ok(start - old_line.start..end - old_line.start)
+            })
+            .collect()
     }
 
     fn markdown_edits_fill_empty_list_item(&self, edits: &[TextEdit]) -> bool {
