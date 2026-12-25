@@ -676,35 +676,7 @@ impl Document {
             Vec::new()
         };
         if self.format() == Format::Markdown && style.is_some() {
-            for block in structural_style::selected_blocks(self, &range) {
-                if !matches!(block.kind, super::super::BlockKind::Paragraph) {
-                    continue;
-                }
-                let following = block.range.end + 1;
-                if let Some(table) = self
-                    .projection()
-                    .table_at(following)
-                    .filter(|table| table.range.start == following)
-                {
-                    let body = self
-                        .projection()
-                        .source_range(block.range.clone())
-                        .ok_or(DocumentError::AmbiguousProjection)?;
-                    let row = self
-                        .state()
-                        .source_hard_lines
-                        .line_at_offset(body.end)
-                        .and_then(|index| self.state().source_hard_lines.get(index))
-                        .ok_or(DocumentError::AmbiguousProjection)?;
-                    if row.end == table.source_range.start {
-                        patches.push(SourcePatch::primary(
-                            row.end..row.end,
-                            self.encoding()
-                                .encode_fragment(self.file_format().spelling())?,
-                        ));
-                    }
-                }
-            }
+            patches.extend(self.table_separator_patches(&range)?);
         }
         let mut ordinal = 1usize;
         let mut wrapped_code = BTreeSet::new();
@@ -723,35 +695,13 @@ impl Document {
             }
             if self.format() == Format::Markdown {
                 if let Some(style) = style {
-                    if let Some(block) = self
-                        .projection()
-                        .blocks_for_region(&line)
-                        .into_iter()
-                        .find(|block| {
-                            block.range.start <= line.start
-                                && line.end <= block.range.end
-                                && block.style.is_code_block()
-                                && !matches!(block.kind, super::super::BlockKind::ListItem { .. })
-                        })
-                    {
-                        if wrapped_code.insert(block.id) {
-                            let prefix = match style {
-                                super::super::ListStyle::Bullet => "- ".to_owned(),
-                                super::super::ListStyle::Numbered => format!("{ordinal}. "),
-                                super::super::ListStyle::Task => {
-                                    return Err(DocumentError::UnsupportedFormatting.into())
-                                }
-                            };
-                            for (range, text) in super::super::markdown_code::list_wrapper_patches(
-                                self, &block, &prefix,
-                            )? {
-                                patches.push(SourcePatch::primary(
-                                    range,
-                                    self.encoding().encode_fragment(&text)?,
-                                ));
-                            }
-                            ordinal += 1;
-                        }
+                    if self.wrap_code_line_in_list(
+                        &line,
+                        style,
+                        &mut ordinal,
+                        &mut wrapped_code,
+                        &mut patches,
+                    )? {
                         continue;
                     }
                 }
@@ -922,19 +872,91 @@ impl Document {
                 prefix,
             ));
         }
-        patches.sort_by_key(|patch| (patch.range.start, patch.range.end));
-        let mut combined: Vec<SourcePatch> = Vec::new();
-        for patch in patches {
-            if let Some(previous) = combined.last_mut().filter(|previous| {
-                previous.range.is_empty() && previous.range.start == patch.range.start
-            }) {
-                previous.range.end = patch.range.end;
-                previous.replacement.extend(patch.replacement);
-            } else {
-                combined.push(patch);
+        self.prepare_text_edits_with_patches(edits, Some(merge_adjacent_insertions(patches)))
+    }
+
+
+    /// Line endings that separate selected paragraphs from a pipe table
+    /// starting on the next row, so a new list item does not absorb it.
+    fn table_separator_patches(
+        &self,
+        range: &Range<usize>,
+    ) -> Result<Vec<SourcePatch>, ModelTransactionError> {
+        let mut patches = Vec::new();
+        for block in structural_style::selected_blocks(self, range) {
+            if !matches!(block.kind, super::super::BlockKind::Paragraph) {
+                continue;
+            }
+            let following = block.range.end + 1;
+            if let Some(table) = self
+                .projection()
+                .table_at(following)
+                .filter(|table| table.range.start == following)
+            {
+                let body = self
+                    .projection()
+                    .source_range(block.range.clone())
+                    .ok_or(DocumentError::AmbiguousProjection)?;
+                let row = self
+                    .state()
+                    .source_hard_lines
+                    .line_at_offset(body.end)
+                    .and_then(|index| self.state().source_hard_lines.get(index))
+                    .ok_or(DocumentError::AmbiguousProjection)?;
+                if row.end == table.source_range.start {
+                    patches.push(SourcePatch::primary(
+                        row.end..row.end,
+                        self.encoding()
+                            .encode_fragment(self.file_format().spelling())?,
+                    ));
+                }
             }
         }
-        self.prepare_text_edits_with_patches(edits, Some(combined))
+        Ok(patches)
+    }
+
+    /// Wraps the code block that owns `line` in a list item, once per block.
+    /// Returns whether the line belongs to such a code block.
+    fn wrap_code_line_in_list(
+        &self,
+        line: &Range<usize>,
+        style: super::super::ListStyle,
+        ordinal: &mut usize,
+        wrapped_code: &mut BTreeSet<u64>,
+        patches: &mut Vec<SourcePatch>,
+    ) -> Result<bool, ModelTransactionError> {
+        let Some(block) = self
+            .projection()
+            .blocks_for_region(line)
+            .into_iter()
+            .find(|block| {
+                block.range.start <= line.start
+                    && line.end <= block.range.end
+                    && block.style.is_code_block()
+                    && !matches!(block.kind, super::super::BlockKind::ListItem { .. })
+            })
+        else {
+            return Ok(false);
+        };
+        if wrapped_code.insert(block.id) {
+            let prefix = match style {
+                super::super::ListStyle::Bullet => "- ".to_owned(),
+                super::super::ListStyle::Numbered => format!("{}. ", *ordinal),
+                super::super::ListStyle::Task => {
+                    return Err(DocumentError::UnsupportedFormatting.into())
+                }
+            };
+            for (range, text) in super::super::markdown_code::list_wrapper_patches(
+                self, &block, &prefix,
+            )? {
+                patches.push(SourcePatch::primary(
+                    range,
+                    self.encoding().encode_fragment(&text)?,
+                ));
+            }
+            *ordinal += 1;
+        }
+        Ok(true)
     }
 
     pub(super) fn prepare_structural_list_enter(
@@ -2295,4 +2317,22 @@ fn semantic_style_edit_was_exactly_projected(
             })
             .is_some()
     })
+}
+
+/// Joins each insertion with the patch that starts where it does, after
+/// sorting the patches by range.
+fn merge_adjacent_insertions(mut patches: Vec<SourcePatch>) -> Vec<SourcePatch> {
+    patches.sort_by_key(|patch| (patch.range.start, patch.range.end));
+    let mut combined: Vec<SourcePatch> = Vec::new();
+    for patch in patches {
+        if let Some(previous) = combined.last_mut().filter(|previous| {
+            previous.range.is_empty() && previous.range.start == patch.range.start
+        }) {
+            previous.range.end = patch.range.end;
+            previous.replacement.extend(patch.replacement);
+        } else {
+            combined.push(patch);
+        }
+    }
+    combined
 }
