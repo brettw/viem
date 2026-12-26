@@ -51,7 +51,7 @@ pub(super) fn call(rt: &mut Runtime, host: &mut dyn ScriptHost, name: &str, args
             let default = super::opt_number(args, 2, 1)?;
             Ok(Value::Number(default))
         }),
-        "input" | "inputdialog" | "inputsecret" => arity(name, args, 1, 3).and_then(|()| Ok(args.get(1).cloned().unwrap_or_else(|| Value::str("")))),
+        "input" | "inputdialog" | "inputsecret" => arity(name, args, 1, 3).map(|()| args.get(1).cloned().unwrap_or_else(|| Value::str(""))),
         "inputlist" => arity(name, args, 1, 1).map(|()| Value::Number(0)),
         "inputsave" | "inputrestore" => arity(name, args, 0, 0).map(|()| Value::Number(0)),
         "getchar" | "getcharmod" => arity(name, args, 0, 2).map(|()| Value::Number(0)),

@@ -91,7 +91,7 @@ fn targets(
     let last = *selected.last().unwrap();
     if blocks[first..=last]
         .iter()
-        .any(|block| navigation_level(block).map_or(true, |level| level < base))
+        .any(|block| navigation_level(block).is_none_or(|level| level < base))
     {
         return Err(DocumentError::UnsupportedFormatting);
     }
@@ -100,7 +100,7 @@ fn targets(
         .collect::<Vec<_>>();
     let end = (last + 1..blocks.len())
         .find(|index| {
-            navigation_level(&blocks[*index]).map_or(true, |level| {
+            navigation_level(&blocks[*index]).is_none_or(|level| {
                 level < base || level == base && item_start(&blocks[*index])
             })
         })
@@ -108,7 +108,7 @@ fn targets(
     let previous = (0..first)
         .rev()
         .find(|index| {
-            navigation_level(&blocks[*index]).map_or(true, |level| {
+            navigation_level(&blocks[*index]).is_none_or(|level| {
                 level < base || level == base && item_start(&blocks[*index])
             })
         })
@@ -118,7 +118,7 @@ fn targets(
         });
     let parent = (0..first)
         .rev()
-        .find(|index| navigation_level(&blocks[*index]).map_or(true, |level| level < base))
+        .find(|index| navigation_level(&blocks[*index]).is_none_or(|level| level < base))
         .filter(|index| level(&blocks[*index]) == base.checked_sub(1))
         .and_then(|index| {
             // The nearest parent leaf may be a continuation or an editable

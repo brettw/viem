@@ -116,7 +116,7 @@ fn has_closer(source: &SourceSnapshot, start: usize, encoding: Encoding, format:
 fn is_line_start(source: &SourceSnapshot, at: usize, content_start: usize,
     encoding: Encoding, format: FileFormat) -> bool {
     let width = unit_width(encoding);
-    if at < content_start + width || at > source.len() || (at - content_start) % width != 0 { return false; }
+    if at < content_start + width || at > source.len() || !(at - content_start).is_multiple_of(width) { return false; }
     EncodedUnits::new(source, at - width, at, encoding).next()
         .is_some_and(|(_, unit)| is_ending(unit, format))
 }

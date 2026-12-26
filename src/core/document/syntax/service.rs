@@ -748,7 +748,7 @@ impl SyntaxService {
     /// should impose another grace period on subsequent frames.
     pub fn prepare_wait(&mut self, input: SyntaxInputSnapshot, mut viewport: Vec<Range<usize>>,
         state: &mut SyntaxWaitState, deadline: Instant) -> Option<SyntaxWait> {
-        if self.configuration.language.is_none() { return None; }
+        self.configuration.language.as_ref()?;
         for range in &mut viewport {
             *range = Self::request_range(&input, range.clone())?;
         }

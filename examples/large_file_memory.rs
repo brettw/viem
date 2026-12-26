@@ -234,7 +234,7 @@ fn main() {
         _ => panic!("unknown encoding"),
     };
     let utf16 = matches!(encoding, Encoding::Utf16Le | Encoding::Utf16Be);
-    assert!(!utf16 || size % 2 == 0);
+    assert!(!utf16 || size.is_multiple_of(2));
 
     let started = Instant::now();
     println!(

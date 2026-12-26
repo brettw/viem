@@ -1457,7 +1457,7 @@ fn plausibility(op: &[Act], before_text: &str, before_bytes: &[u8], cursor: usiz
     match op {
         [Act::Text { text }] if text == "x" => {
             let mut expected = before_text.to_string();
-            expected.insert_str(cursor, "x");
+            expected.insert(cursor, 'x');
             if after_text != expected {
                 if !changed {
                     return Some(("insert_noop".into(), "typing x changed nothing".into()));

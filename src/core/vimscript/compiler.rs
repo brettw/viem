@@ -412,7 +412,7 @@ fn statements(lines: Vec<super::state::SourceLine>) -> Vec<super::state::SourceL
             heredoc = source
                 .split(u8::is_ascii_whitespace)
                 .filter(|s| !s.is_empty())
-                .last()
+                .next_back()
                 .map(|s| s.to_vec());
             result.push(line);
             continue;

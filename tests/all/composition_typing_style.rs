@@ -152,7 +152,7 @@ fn compositions_adjacent_to_images_preserve_atomic_geometry_and_history() {
                 }
                 core.handle_with_layout(view, CoreEvent::Composition(if commit { CompositionEvent::Commit } else { CompositionEvent::Cancel })).unwrap();
                 let mut expected = original;
-                if commit { expected.insert_str(at, "é"); }
+                if commit { expected.insert(at, 'é'); }
                 assert_eq!(core.document().text(), expected);
                 assert_eq!(core.document().projection().inline_images_for_region(&(0..core.document().text().len()))[0].range.len(), 3);
                 if commit {
@@ -188,7 +188,7 @@ fn press_and_hold_replacement_keeps_inline_context_and_exact_history() {
             failures.push(format!("{source:?} replacing composition: {error:?}")); continue;
         }
         let mut expected = original;
-        expected.insert_str(at, "é");
+        expected.insert(at, 'é');
         assert_eq!(core.document().text(), expected);
         let after = core.document().source_bytes();
         let fresh = Document::from_bytes(after.clone(), Encoding::Utf8, Format::Markdown).unwrap();

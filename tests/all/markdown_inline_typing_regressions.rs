@@ -172,7 +172,7 @@ fn model_insertions_use_the_same_verified_inline_repairs() {
                 Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                     .unwrap();
             let mut expected = original.text().to_owned();
-            expected.insert_str(at, "x");
+            expected.insert(at, 'x');
             document
                 .insert(at, "x")
                 .unwrap_or_else(|error| panic!("model {source:?} at {at}: {error:?}"));

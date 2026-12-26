@@ -148,7 +148,7 @@ mod tests {
                 .collect(),
             (0..160)
                 .map(|at| {
-                    if at < 12 || at > 120 {
+                    if !(12..=120).contains(&at) {
                         0
                     } else if at < 90 {
                         1

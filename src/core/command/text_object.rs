@@ -1320,8 +1320,8 @@ mod tests {
             ("x <one> y", PairKind::Angles, ("one", "<one>")),
         ] {
             let kind = TextObjectKind::Pair(kind);
-            let open = text.find(|ch| matches!(ch, '(' | '[' | '{' | '<')).unwrap();
-            let close = text.find(|ch| matches!(ch, ')' | ']' | '}' | '>')).unwrap();
+            let open = text.find(['(', '[', '{', '<']).unwrap();
+            let close = text.find([')', ']', '}', '>']).unwrap();
             for cursor in [0, open, text.find("one").unwrap(), close] {
                 assert_eq!(
                     selected(text, resolve_text_object(text, cursor, inner(kind), 1)),

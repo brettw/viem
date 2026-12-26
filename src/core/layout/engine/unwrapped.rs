@@ -1064,7 +1064,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                 whitespace_tabstop: view.whitespace.tabstop,
                 whitespace_leading: overflow_slice
                     .and_then(|s| s.checkpoint.as_ref())
-                    .map_or(true, |c| c.whitespace_leading),
+                    .is_none_or(|c| c.whitespace_leading),
                 whitespace_advance: overflow_slice
                     .and_then(|s| s.checkpoint.as_ref())
                     .map_or(0.0, |c| c.cumulative_advance)

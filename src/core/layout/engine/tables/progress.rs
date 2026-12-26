@@ -104,7 +104,7 @@ impl CellProgress {
             })
     }
     fn remember(&mut self) {
-        if self.fragments % self.stride != 0 {
+        if !self.fragments.is_multiple_of(self.stride) {
             return;
         }
         if self

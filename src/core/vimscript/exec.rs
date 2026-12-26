@@ -1111,7 +1111,7 @@ impl Runtime {
                     let boundary = frame.boundary;
                     let function = frame.is_function();
                     if let Some(host) = host.as_deref_mut() {self.run_defers(host);}
-                    self.frames.pop().map(|frame| self.release_frame(&frame));
+                    if let Some(frame) = self.frames.pop() { self.release_frame(&frame) }
                     if boundary {
                         // The caller's expression continues with -1.
                         self.nested_result = Some(Ok(Value::Number(-1)));
@@ -1135,7 +1135,7 @@ impl Runtime {
                     self.truncate_conds(index, 0);
                     let boundary = self.frames[index].boundary;
                     if let Some(host) = host.as_deref_mut() {self.run_defers(host);}
-                    self.frames.pop().map(|frame| self.release_frame(&frame));
+                    if let Some(frame) = self.frames.pop() { self.release_frame(&frame) }
                     if boundary {
                         self.nested_result = Some(Err(Fail::Exception(exception)));
                         return Ok(());

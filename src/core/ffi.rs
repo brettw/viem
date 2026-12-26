@@ -2412,7 +2412,7 @@ unsafe fn read_options(
     if pointer.is_null() {
         return Err(ViemStatus::NullPointer);
     }
-    if (pointer as usize) % align_of::<ViemDocumentOptions>() != 0 {
+    if !(pointer as usize).is_multiple_of(align_of::<ViemDocumentOptions>()) {
         return Err(ViemStatus::InvalidArgument);
     }
     // SAFETY: The caller contract guarantees a readable, aligned value and
@@ -2547,7 +2547,7 @@ impl CTextMeasurementProvider {
         if provider.is_null() {
             return Err(ViemStatus::NullPointer);
         }
-        if (provider as usize) % align_of::<ViemTextMeasurementProvider>() != 0 {
+        if !(provider as usize).is_multiple_of(align_of::<ViemTextMeasurementProvider>()) {
             return Err(ViemStatus::InvalidArgument);
         }
         // SAFETY: The API contract requires a readable aligned provider table. Null
@@ -2931,7 +2931,7 @@ unsafe fn provider_slice<'a, T>(
             "{field} pointer is null for a nonempty array"
         )));
     }
-    if (pointer as usize) % align_of::<T>() != 0 {
+    if !(pointer as usize).is_multiple_of(align_of::<T>()) {
         return Err(measurement_failure(format!(
             "{field} pointer is misaligned"
         )));
@@ -5263,7 +5263,7 @@ pub unsafe extern "C" fn viem_code_create_style(
         let edit = crate::document::StyleDefinitionEdit::InsertCharacter {
             style: crate::document::CharacterStyle {
                 id: StyleId(id),
-                based_on: (!parent.is_empty()).then(|| StyleId(parent)),
+                based_on: (!parent.is_empty()).then_some(StyleId(parent)),
                 properties: Default::default(),
             },
             metadata: crate::document::StyleDefinitionMetadata::generated(name),
@@ -7055,7 +7055,7 @@ fn typed_pointer_region<T>(pointer: *const T, count: u64) -> Result<(usize, usiz
     if pointer.is_null() {
         return Err(ViemStatus::NullPointer);
     }
-    if (pointer as usize) % align_of::<T>() != 0 {
+    if !(pointer as usize).is_multiple_of(align_of::<T>()) {
         return Err(ViemStatus::InvalidArgument);
     }
     let bytes = count
@@ -7167,7 +7167,7 @@ unsafe fn clear_outcome(output: *mut ViemCoreOutcome) -> Result<(), ViemStatus> 
     if output.is_null() {
         return Err(ViemStatus::NullPointer);
     }
-    if (output as usize) % align_of::<ViemCoreOutcome>() != 0 {
+    if !(output as usize).is_multiple_of(align_of::<ViemCoreOutcome>()) {
         return Err(ViemStatus::InvalidArgument);
     }
     // SAFETY: Null and alignment were checked; the public function contract
@@ -7190,8 +7190,8 @@ unsafe fn read_core_request<T: Copy, O>(
     if request.is_null() || out_outcome.is_null() {
         return Err(ViemStatus::NullPointer);
     }
-    if (request as usize) % align_of::<T>() != 0
-        || (out_outcome as usize) % align_of::<O>() != 0
+    if !(request as usize).is_multiple_of(align_of::<T>())
+        || !(out_outcome as usize).is_multiple_of(align_of::<O>())
         || pointer_ranges_overlap(
             request.cast(),
             size_of::<T>(),
@@ -7697,9 +7697,9 @@ pub unsafe extern "C" fn viem_core_create(
         if source.is_null() && source_length != 0 {
             return Err(ViemStatus::NullPointer);
         }
-        if (out_core as usize) % align_of::<ViemCoreHandle>() != 0
-            || (out_revision as usize) % align_of::<u64>() != 0
-            || (options as usize) % align_of::<ViemDocumentOptions>() != 0
+        if !(out_core as usize).is_multiple_of(align_of::<ViemCoreHandle>())
+            || !(out_revision as usize).is_multiple_of(align_of::<u64>())
+            || !(options as usize).is_multiple_of(align_of::<ViemDocumentOptions>())
             || pointer_ranges_overlap(
                 out_core.cast(),
                 size_of::<ViemCoreHandle>(),
@@ -7796,7 +7796,7 @@ pub unsafe extern "C" fn viem_core_revision(
         if out_revision.is_null() {
             return Err(ViemStatus::NullPointer);
         }
-        if (out_revision as usize) % align_of::<u64>() != 0 {
+        if !(out_revision as usize).is_multiple_of(align_of::<u64>()) {
             return Err(ViemStatus::InvalidArgument);
         }
         unsafe { out_revision.write(0) };
@@ -8256,8 +8256,8 @@ pub unsafe extern "C" fn viem_core_view_add(
         if out_view.is_null() || out_outcome.is_null() {
             return Err(ViemStatus::NullPointer);
         }
-        if (out_view as usize) % align_of::<ViemViewId>() != 0
-            || (out_outcome as usize) % align_of::<ViemCoreOutcome>() != 0
+        if !(out_view as usize).is_multiple_of(align_of::<ViemViewId>())
+            || !(out_outcome as usize).is_multiple_of(align_of::<ViemCoreOutcome>())
             || pointer_ranges_overlap(
                 out_view.cast(),
                 size_of::<ViemViewId>(),
@@ -8265,7 +8265,7 @@ pub unsafe extern "C" fn viem_core_view_add(
                 size_of::<ViemCoreOutcome>(),
             )
             || (!options.is_null()
-                && ((options as usize) % align_of::<ViemViewOptions>() != 0
+                && (!(options as usize).is_multiple_of(align_of::<ViemViewOptions>())
                     || pointer_ranges_overlap(
                         out_view.cast(),
                         size_of::<ViemViewId>(),
@@ -8279,7 +8279,7 @@ pub unsafe extern "C" fn viem_core_view_add(
                         size_of::<ViemViewOptions>(),
                     )))
             || (!provider.is_null()
-                && ((provider as usize) % align_of::<ViemTextMeasurementProvider>() != 0
+                && (!(provider as usize).is_multiple_of(align_of::<ViemTextMeasurementProvider>())
                     || pointer_ranges_overlap(
                         out_view.cast(),
                         size_of::<ViemViewId>(),
@@ -8519,7 +8519,7 @@ pub unsafe extern "C" fn viem_core_view_viewport_state(
         if out_state.is_null() {
             return Err(ViemStatus::NullPointer);
         }
-        if (out_state as usize) % align_of::<ViemViewportState>() != 0 {
+        if !(out_state as usize).is_multiple_of(align_of::<ViemViewportState>()) {
             return Err(ViemStatus::InvalidArgument);
         }
         unsafe { out_state.write(ViemViewportState::default()) };
@@ -10215,7 +10215,7 @@ pub unsafe extern "C" fn viem_core_adjacent_zoom_scale(
     out_scale: *mut f32,
 ) -> ViemStatus {
     ffi_boundary(|| {
-        if out_scale.is_null() || (out_scale as usize) % std::mem::align_of::<f32>() != 0 {
+        if out_scale.is_null() || !(out_scale as usize).is_multiple_of(std::mem::align_of::<f32>()) {
             return Err(ViemStatus::InvalidArgument);
         }
         unsafe { out_scale.write(0.0) };
@@ -10924,7 +10924,7 @@ unsafe fn copy_core_snapshot_bytes(
         if output.is_null() && capacity != 0 {
             return Err(ViemStatus::NullPointer);
         }
-        if (out_required as usize) % align_of::<u64>() != 0
+        if !(out_required as usize).is_multiple_of(align_of::<u64>())
             || pointer_ranges_overlap(output, capacity, out_required.cast(), size_of::<u64>())
         {
             return Err(ViemStatus::InvalidArgument);
@@ -14071,7 +14071,7 @@ pub unsafe extern "C" fn viem_core_view_default_line_height(
     out_height: *mut f32,
 ) -> ViemStatus {
     ffi_boundary(|| {
-        if out_height.is_null() || (out_height as usize) % align_of::<f32>() != 0 {
+        if out_height.is_null() || !(out_height as usize).is_multiple_of(align_of::<f32>()) {
             return Err(ViemStatus::InvalidArgument);
         }
         let height = with_core(handle, |core| {
@@ -14217,7 +14217,7 @@ pub unsafe extern "C" fn viem_core_view_line_location(
 ) -> ViemStatus {
     ffi_boundary(|| {
         if out_location.is_null()
-            || (out_location as usize) % std::mem::align_of::<ViemViewLineLocation>() != 0
+            || !(out_location as usize).is_multiple_of(std::mem::align_of::<ViemViewLineLocation>())
         {
             return Err(ViemStatus::InvalidArgument);
         }

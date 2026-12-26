@@ -137,12 +137,11 @@ fn method_boundary(lines: &HardLineSnapshot, origin: usize, forward: bool, end: 
                 // Started outside every block and just entered one.
                 first_brace = Some(cursor);
                 result = Some(cursor);
-            } else if let Some(matched) = enclosing(lines, cursor, forward, '{', '}', rules) {
+            } else {
+                let matched = enclosing(lines, cursor, forward, '{', '}', rules)?;
                 // The end of another method: continue from its other brace.
                 cursor = matched;
                 result = Some(matched);
-            } else {
-                return None;
             }
             break;
         }

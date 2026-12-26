@@ -23,7 +23,7 @@ impl CommandLineBuffer {
             && range == (self.cursor..self.cursor)
             && self
                 .selection_anchor
-                .map_or(true, |anchor| anchor == self.cursor)
+                .is_none_or(|anchor| anchor == self.cursor)
             && completion.candidates[completion.selected].ends_with('/')
     }
 

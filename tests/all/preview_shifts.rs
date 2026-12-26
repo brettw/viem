@@ -176,7 +176,7 @@ fn preview_unindent_lifts_top_level_lists_and_quotes_like_the_button() {
         let at = core.document().text().find(target).unwrap();
         place(&mut core, view, at);
         place(&mut native, native_view, at);
-        assert_eq!(core.document().list_indent_capabilities(at..at).1, true, "{source:?}");
+        assert!(core.document().list_indent_capabilities(at..at).1, "{source:?}");
         let selection = native.list_selection_identity(native_view).unwrap();
         native.handle(native_view, CoreEvent::IndentList { expected: selection, unindent: true }).unwrap();
         keys(&mut core, view, "<<", true);
@@ -234,7 +234,7 @@ fn preview_unindent_never_lifts_code_blocks_out_of_their_owners() {
             let (mut core, view) = open(source);
             let at = core.document().text().rfind(if source == "plain" { "plain" } else { "code" }).unwrap();
             place(&mut core, view, at);
-            assert_eq!(core.document().list_indent_capabilities(at..at).1, false, "{source:?}");
+            assert!(!core.document().list_indent_capabilities(at..at).1, "{source:?}");
             let history = core.document().history_status();
             keys(&mut core, view, command, true);
             assert_eq!(core.document().source_bytes(), source.as_bytes(), "{command}: {source:?}");

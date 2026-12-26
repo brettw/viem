@@ -7490,7 +7490,7 @@ impl CommandInterpreter {
         if register_rows.len() > available {
             let remaining = &register_rows[available..];
             let at = document.projection().text_tree().byte_len();
-            insertion_boundaries.extend(std::iter::repeat(at).take(remaining.len()));
+            insertion_boundaries.extend(std::iter::repeat_n(at, remaining.len()));
             plans.push(appended_block_rows_plan(at, remaining));
         }
 
@@ -11267,7 +11267,7 @@ impl CommandInterpreter {
                     .visual_block_insert
                     .as_mut()
                     .expect("deferred block insert checked above");
-                if let Some((start, _)) = session.payload.grapheme_indices(true).last() {
+                if let Some((start, _)) = session.payload.grapheme_indices(true).next_back() {
                     session.truncate_payload(start);
                 }
                 Ok(CommandOutput::complete())
@@ -11984,7 +11984,7 @@ impl CommandInterpreter {
         if let Some(session) = self.insert_session.as_mut() {
             session.record_inserted_intent(&value, intent, None);
             if journalable {
-                let continues_frontier = session.replace_journal.last().map_or(true, |entry| {
+                let continues_frontier = session.replace_journal.last().is_none_or(|entry| {
                     entry.start.checked_add(entry.inserted.len()) == Some(start)
                 });
                 let has_legal_boundaries = journal_entries.iter().all(|entry| {
@@ -15159,7 +15159,7 @@ impl CommandInterpreter {
         let replay_too_large = events
             .len()
             .checked_mul(iterations)
-            .map_or(true, |total| total > MACRO_REPLAY_EVENT_LIMIT);
+            .is_none_or(|total| total > MACRO_REPLAY_EVENT_LIMIT);
         if replay_too_large {
             return Ok(CommandOutput::count_error(
                 CountError::ReplayEventBudgetExceeded {
@@ -15645,7 +15645,7 @@ fn native_block_row_with_padding(rows: &[String], row: &str) -> String {
     use unicode_width::UnicodeWidthStr;
     let width = rows.iter().map(|row| row.width()).max().unwrap_or(0);
     let mut result = row.to_owned();
-    result.extend(std::iter::repeat(' ').take(width.saturating_sub(row.width())));
+    result.extend(std::iter::repeat_n(' ', width.saturating_sub(row.width())));
     result
 }
 

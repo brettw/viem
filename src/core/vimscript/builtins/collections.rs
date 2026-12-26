@@ -370,8 +370,8 @@ pub(super) fn call(rt: &mut Runtime, host: &mut dyn ScriptHost, name: &str, args
             Value::Number(number) => Ok(Value::Number(number.to_string().len() as i64)),
             _ => Err(Fail::Error(VimError::new(701, "Invalid type for len()"))),
         }),
-        "empty" => arity(name, args, 1, 1).and_then(|()| Ok(Value::Number((matches!(args[0], Value::Object(_)) || args[0].is_empty_value()) as i64))),
-        "copy" => arity(name, args, 1, 1).and_then(|()| Ok(args[0].copy(false))),
+        "empty" => arity(name, args, 1, 1).map(|()| Value::Number((matches!(args[0], Value::Object(_)) || args[0].is_empty_value()) as i64)),
+        "copy" => arity(name, args, 1, 1).map(|()| args[0].copy(false)),
         "deepcopy" => arity(name, args, 1, 2).and_then(|()| {
             let noref = args.get(1).map(|value| value.to_bool()).transpose()?.unwrap_or(false);
             Ok(args[0].deep_copy(noref)?)
@@ -429,11 +429,11 @@ pub(super) fn call(rt: &mut Runtime, host: &mut dyn ScriptHost, name: &str, args
                 };
             Ok(Value::Number(locked as i64))
         }),
-        "id" => arity(name, args, 1, 1).and_then(|()| Ok(Value::String(match &args[0] {
+        "id" => arity(name, args, 1, 1).map(|()| Value::String(match &args[0] {
             Value::List(list) => format!("0x{:x}", list.id()),
             Value::Dict(dict) => format!("0x{:x}", dict.id()),
             _ => String::new(),
-        }.into()))),
+        }.into())),
         "garbagecollect" => arity(name, args, 0, 1).map(|()| Value::Number(0)),
         "type" => arity(name, args, 1, 1).map(|()| Value::Number(args[0].type_number())),
         "typename" => arity(name, args, 1, 1).and_then(|()| typename(rt, &args[0]).map(|name| Value::String(name.into()))),
@@ -1005,7 +1005,7 @@ fn sort_uniq(rt: &mut Runtime, host: &mut dyn ScriptHost, name: &str, args: &[Va
                 low
             };
             sorted.insert(position, item);
-            if sorted.len() % 64 == 0 {
+            if sorted.len().is_multiple_of(64) {
                 rt.charge(sorted.len() as u64)?;
             }
         }

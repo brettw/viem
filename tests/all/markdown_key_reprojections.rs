@@ -254,7 +254,7 @@ fn typing_before_an_indented_setext_neighbor_matches_reopening() {
         .unwrap()
         .start;
     let mut expected = document.text().to_owned();
-    expected.insert_str(at, "x");
+    expected.insert(at, 'x');
     check(
         source,
         Format::Markdown,

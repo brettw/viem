@@ -1086,7 +1086,7 @@ impl FormattedDocument {
         let offset = source - span.source.start;
         // An offset inside a code unit, or between a surrogate pair's units,
         // is not a scalar boundary.
-        if offset % width != 0 {
+        if !offset.is_multiple_of(width) {
             return None;
         }
         self.text.byte_offset_for_utf16(first + offset / width).ok()
@@ -1519,7 +1519,7 @@ impl FormattedDocument {
             }
             let offset = at;
             let bytes = text.as_bytes();
-            let length = if bytes[at].is_ascii() && bytes.get(at + 1).map_or(true, u8::is_ascii) {
+            let length = if bytes[at].is_ascii() && bytes.get(at + 1).is_none_or(u8::is_ascii) {
                 if bytes[at] == b'\r' && bytes.get(at + 1) == Some(&b'\n') {
                     2
                 } else {

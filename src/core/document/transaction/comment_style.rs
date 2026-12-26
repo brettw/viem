@@ -34,7 +34,7 @@ impl Document {
                     let chunk = text.byte_chunk_at(at);
                     let chunk = &chunk[..chunk.len().min(span.range.end - at)];
                     for &byte in chunk {
-                        if previous == [b'-', b'-'] && byte == b'>' {
+                        if previous == *b"--" && byte == b'>' {
                             return false;
                         }
                         previous = [previous[1], byte];

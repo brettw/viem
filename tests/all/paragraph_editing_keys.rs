@@ -26,7 +26,7 @@ fn input(core: &mut Editor, view: ViewId, event: InputEvent) {
             )
         });
     assert!(
-        outcome.command.as_ref().map_or(true, |command| matches!(
+        outcome.command.as_ref().is_none_or(|command| matches!(
             command.status,
             CommandStatus::Complete | CommandStatus::Pending
         )),

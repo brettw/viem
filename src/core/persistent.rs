@@ -580,7 +580,7 @@ impl<T: Item> Tree<T> {
                 }
             }
         }
-        self.root.as_ref().map_or(true, |root| check(root).is_some())
+        self.root.as_ref().is_none_or(|root| check(root).is_some())
     }
 }
 

@@ -2965,7 +2965,7 @@ impl Document {
         patches: &mut Vec<SourcePatch>,
     ) -> Result<bool, DocumentError> {
         if !matches!(self.encoding(), Encoding::Utf16Le | Encoding::Utf16Be)
-            || self.source_byte_len() % 2 == 0
+            || self.source_byte_len().is_multiple_of(2)
         {
             return Ok(false);
         }

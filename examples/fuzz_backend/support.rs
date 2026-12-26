@@ -121,7 +121,7 @@ impl Recorder {
             json!({"type":"action","session":self.session,"index":self.index,"action":action}),
         )?;
         self.index += 1;
-        if self.index % 100 == 0 {
+        if self.index.is_multiple_of(100) {
             self.event(json!({"type":"memory","session":self.session,"index":self.index,"memory":memory()}))?;
         }
         Ok(())

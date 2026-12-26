@@ -1154,7 +1154,7 @@ mod tests {
         let mut random = 9817342;
         for _ in 0..2000 {
             let at = next_random(&mut random) as usize % (oracle.len() + 1);
-            if at < oracle.len() && next_random(&mut random) % 2 == 0 {
+            if at < oracle.len() && next_random(&mut random).is_multiple_of(2) {
                 let pair = (
                     (next_random(&mut random) % 30 + 1) as f64,
                     (next_random(&mut random) % 300 + 1) as f64,
@@ -1415,11 +1415,10 @@ mod tests {
                     index.splice(start..start + removed, inserted).unwrap();
                     oracle.splice(
                         start..start + removed,
-                        std::iter::repeat(OracleLine {
+                        std::iter::repeat_n(OracleLine {
                             height: ESTIMATE,
                             exact: false,
-                        })
-                        .take(inserted),
+                        }, inserted),
                     );
                 }
                 3 if !oracle.is_empty() => {

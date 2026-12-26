@@ -960,7 +960,7 @@ fn line_edit(document: &Document, change: &crate::document::LocalFormattedChange
     let delta = change.new_line_count as isize - change.old_line_count as isize;
     let old_end = new_end as isize - delta;
     (old_end >= start as isize && change.new_line_count == document.line_count())
-        .then(|| LineEdit { start, old_end: old_end as usize, new_end })
+        .then_some(LineEdit { start, old_end: old_end as usize, new_end })
 }
 
 /// Convert one side's presentation from hard lines to formatted offsets.

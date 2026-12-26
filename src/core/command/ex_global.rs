@@ -182,7 +182,7 @@ impl CommandInterpreter {
         if targets
             .len()
             .checked_mul(event_count)
-            .map_or(true, |total| total > MACRO_REPLAY_EVENT_LIMIT)
+            .is_none_or(|total| total > MACRO_REPLAY_EVENT_LIMIT)
         {
             return CommandOutput::count_error(CountError::ReplayEventBudgetExceeded {
                 count: targets.len(),

@@ -3695,28 +3695,28 @@ pub(super) fn validate_character_properties(
     id: &StyleId,
     properties: &CharacterProperties,
 ) -> Result<(), StyleError> {
-    let font_families_valid = properties.font_families.as_ref().map_or(true, |families| {
+    let font_families_valid = properties.font_families.as_ref().is_none_or(|families| {
         !families.is_empty() && families.iter().all(|family| !family.is_empty())
     });
     let language_valid = properties
         .language
         .as_ref()
-        .map_or(true, |language| !language.is_empty());
+        .is_none_or(|language| !language.is_empty());
     let features_valid = properties
         .open_type_features
         .as_ref()
-        .map_or(true, |features| {
+        .is_none_or(|features| {
             features
                 .keys()
                 .all(|tag| tag.len() == 4 && tag.bytes().all(|byte| (0x20..=0x7e).contains(&byte)))
         });
     let valid = font_families_valid
-        && properties.font_face.as_ref().map_or(true, |name| {
+        && properties.font_face.as_ref().is_none_or(|name| {
             name.len() <= 1024 && !name.chars().any(char::is_control)
         })
         && language_valid
         && features_valid
-        && properties.font_axes.as_ref().map_or(true, |axes| {
+        && properties.font_axes.as_ref().is_none_or(|axes| {
             axes.len() <= 64
                 && axes.iter().all(|(tag, value)| {
                     tag.len() == 4
@@ -3724,15 +3724,15 @@ pub(super) fn validate_character_properties(
                         && value.is_finite()
                 })
         })
-        && properties.size.map_or(true, FontSize::is_valid)
+        && properties.size.is_none_or(FontSize::is_valid)
         && properties
             .weight
-            .map_or(true, |weight| (1..=1000).contains(&weight))
-        && properties.foreground.map_or(true, valid_color)
-        && properties.background.map_or(true, valid_color)
+            .is_none_or(|weight| (1..=1000).contains(&weight))
+        && properties.foreground.is_none_or(valid_color)
+        && properties.background.is_none_or(valid_color)
         && properties
             .letter_spacing
-            .map_or(true, |value| value.is_finite());
+            .is_none_or(|value| value.is_finite());
     if valid {
         Ok(())
     } else {
@@ -3794,8 +3794,8 @@ pub(super) fn validate_block_property_values(
     .into_iter()
     .flatten()
     .all(f32::is_finite)
-        && block.background.map_or(true, valid_color);
-    let spacing_valid = block.line_spacing.map_or(true, |spacing| match spacing {
+        && block.background.is_none_or(valid_color);
+    let spacing_valid = block.line_spacing.is_none_or(|spacing| match spacing {
         LineSpacing::Normal => true,
         LineSpacing::Multiplier(value) => value.is_finite() && value > 0.0,
         LineSpacing::AtLeast(value) | LineSpacing::Exact(value) => {

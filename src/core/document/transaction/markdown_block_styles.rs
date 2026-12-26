@@ -1490,7 +1490,7 @@ fn paragraph_band(
     let paragraphs = owner(range.start)?.start..owner(range.end)?.end;
     let source = projection.source_range(paragraphs.clone())?;
     (source.len() <= 32768 && boundary.end <= source.end)
-        .then(|| (paragraphs.start..range.end, source.end..source.end))
+        .then_some((paragraphs.start..range.end, source.end..source.end))
 }
 
 fn local_candidate_lines(

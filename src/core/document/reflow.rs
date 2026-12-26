@@ -363,7 +363,7 @@ impl Classifier<'_> {
         block_index: usize,
     ) -> Kind {
         let trimmed =
-            rest.trim_end_matches(|character: char| character == ' ' || character == '\t');
+            rest.trim_end_matches([' ', '\t']);
         if trimmed.ends_with(&block.close)
             && is_delimiter_only(&trimmed[..trimmed.len() - block.close.len()], &block.middle)
         {

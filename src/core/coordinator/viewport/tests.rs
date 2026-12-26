@@ -557,7 +557,7 @@ fn typing_in_bottom_margin_reveals_the_row_and_retains_full_viewport_coverage() 
             assert!(snapshot.coverage.vertical_range().unwrap().end >= layout.viewport_top() + 240.);
             assert!(snapshot.rows.iter().any(|row| {
                 let y = row.y - layout.viewport_top();
-                y >= 212. && y < 240.
+                (212. ..240.).contains(&y)
             }), "the reserved margin remains materialized for painting");
             assert!(snapshot.coverage.hard_lines().len() < 128);
             let visible_baseline = row.baseline - layout.viewport_top();

@@ -122,9 +122,9 @@ impl Document {
         patches: Vec<SourcePatch>,
     ) -> Result<PreparedModelTransaction, ModelTransactionError> {
         if !(tail.len() == 1 && self.projection().text_tree().byte_chunk_at(tail.start).first() == Some(&b'\n')) {
-            return Ok(self.prepare_text_edits_with_patch_policy(
+            return self.prepare_text_edits_with_patch_policy(
                 vec![TextEdit::new(tail, "\n")], Some(patches), true,
-            )?);
+            );
         }
         // A single internal break becomes a paragraph boundary. Its flat
         // text stays the same while its hard-line ownership changes. Verify

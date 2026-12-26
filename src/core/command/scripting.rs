@@ -289,7 +289,7 @@ impl CommandInterpreter {
         }
         let append = append || name.is_ascii_uppercase();
         let name = name.to_ascii_lowercase();
-        let empty_list = matches!(value, Value::List(list) if list.len() == 0);
+        let empty_list = matches!(value, Value::List(list) if list.is_empty());
         let result = if empty_list && !append {
             // Vim empties the register rather than storing an empty line.
             self.clear_script_register(name)

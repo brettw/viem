@@ -271,7 +271,7 @@ impl<'a> Loader<'a> {
                     .iter()
                     .map(|value| value.capacity() + 16)
                     .sum::<usize>()
-                    + values.len() * std::mem::size_of::<String>()
+                    + std::mem::size_of_val(values)
             };
             self.program.retained_bytes = self.compiled_bytes
                 + self.program.rules.capacity() * std::mem::size_of::<Rule>()

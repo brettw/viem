@@ -72,7 +72,7 @@ fn word_motions_preserve_unicode_clusters_empty_lines_and_atomic_images() {
         let words = [text.find("a\u{301}b").unwrap(), text.find("café").unwrap(), text.find("漢字").unwrap(),
             text.find(if format == Format::Markdown { "\u{fffc}" } else { "👩" }).unwrap(), text.find("end").unwrap()];
         for pair in words.windows(2) {
-            let previous_end = text[..pair[1]].trim_end().grapheme_indices(true).last().unwrap().0;
+            let previous_end = text[..pair[1]].trim_end().grapheme_indices(true).next_back().unwrap().0;
             for (keys, at, expected) in [("w", pair[0], pair[1]), ("W", pair[0], pair[1]),
                 ("b", pair[1], pair[0]), ("B", pair[1], pair[0]),
                 ("ge", pair[1], previous_end), ("gE", pair[1], previous_end)] {
@@ -113,7 +113,7 @@ fn word_cursors_resolve_clusters_across_leaf_edges() {
         let source = format!("start {word} tail");
         let mut document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::PlainText).unwrap();
         let end = 6 + word.len();
-        let last = 6 + word.grapheme_indices(true).last().unwrap().0;
+        let last = 6 + word.grapheme_indices(true).next_back().unwrap().0;
         for (keys, at, expected) in [("b", last, 6), ("ge", last, 4), ("ge", end + 1, last),
             ("2b", end + 1, 0), ("2ge", end + 1, 4), ("w", 6, end + 1), ("e", 6, last),
             ("2w", 0, end + 1), ("2e", 0, last)] {

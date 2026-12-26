@@ -62,7 +62,7 @@ pub(super) fn project_markdown(
         if empty_task
             || cooked
                 .last_unit()
-                .map_or(true, |unit| unit.source.end <= ending.source.start)
+                .is_none_or(|unit| unit.source.end <= ending.source.start)
         {
             projected.source_insertion_end = ending.source.start;
         }
@@ -1406,7 +1406,7 @@ impl<'a> MarkdownBuilder<'a> {
                 *start = (*start).min(end);
             }
         }
-        let entries: Vec<_> = self.html_stack.drain(..).collect();
+        let entries: Vec<_> = std::mem::take(&mut self.html_stack);
         for (_, start, application, slot) in entries {
             self.finish_html_scope(start, self.output.len(), application, slot);
         }

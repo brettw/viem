@@ -133,7 +133,7 @@ fn markdown_mixed_family_indent_moves_subtree_and_stops_at_fourth_level() {
         Format::Markdown,
     );
     let at = document.text().find("Child").unwrap();
-    assert_eq!(document.list_indent_capabilities(at..at).0, true);
+    assert!(document.list_indent_capabilities(at..at).0);
     apply(&mut document, at..at, false).unwrap();
     assert_eq!(
         levels(&document),

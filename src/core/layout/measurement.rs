@@ -132,8 +132,8 @@ impl ResolvedTextStyle {
             && self
                 .language
                 .as_ref()
-                .map_or(true, |value| !value.is_empty())
-            && self.script.as_ref().map_or(true, |value| !value.is_empty())
+                .is_none_or(|value| !value.is_empty())
+            && self.script.as_ref().is_none_or(|value| !value.is_empty())
             && self.features.iter().enumerate().all(|(index, feature)| {
                 feature.tag.iter().all(|byte| (0x20..=0x7e).contains(byte))
                     && !self.features[..index]

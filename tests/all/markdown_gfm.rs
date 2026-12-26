@@ -101,7 +101,7 @@ fn new_syntax_accepts_edits_reopens_and_undoes_exactly() {
         let original = open(source);
         for at in original.text().char_indices().map(|(at, _)| at).chain(std::iter::once(original.text().len())) {
             let mut doc = open(source);
-            let mut expected = doc.text().to_owned(); expected.insert_str(at, "X");
+            let mut expected = doc.text().to_owned(); expected.insert(at, 'X');
             doc.replace(at..at, "X").unwrap_or_else(|error| panic!("{source:?} at {at}: {error:?}"));
             assert_eq!(doc.text(), expected);
             let reopened = Document::from_bytes(doc.source_bytes(), Encoding::Utf8, Format::Markdown).unwrap();

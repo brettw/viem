@@ -41,7 +41,7 @@ fn three_column_table(rows: usize) -> String {
             "| Left {row:03} | Middle {row:03} | Right {row:03} |\n"
         ));
     }
-    source.push_str("\n");
+    source.push('\n');
     source
 }
 

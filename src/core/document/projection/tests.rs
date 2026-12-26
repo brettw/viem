@@ -1256,7 +1256,7 @@ fn hard_line_snapshot_batches_match_a_random_flat_oracle() {
         seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
         let length = usize::try_from(seed % 9).unwrap();
         let start = text.len();
-        text.extend(std::iter::repeat('x').take(length));
+        text.extend(std::iter::repeat_n('x', length));
         expected.push(start..text.len());
         if line + 1 != LINES {
             text.push('\n');

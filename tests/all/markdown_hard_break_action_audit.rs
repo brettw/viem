@@ -96,7 +96,7 @@ fn hard_breaks_inside_inline_scopes_and_visible_html_preserve_text_and_history()
                     .handle_with_layout(view, CoreEvent::Input(InputEvent::Key(Key::ShiftEnter)));
                 match result {
                     Ok(outcome)
-                        if outcome.command.as_ref().map_or(true, |command| {
+                        if outcome.command.as_ref().is_none_or(|command| {
                             matches!(
                                 command.status,
                                 CommandStatus::Complete | CommandStatus::Pending

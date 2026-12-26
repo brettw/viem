@@ -381,8 +381,8 @@ pub(super) fn marker_plan(
             let Ok(text) = tree.slice(cluster.text_range.clone()) else {
                 continue;
             };
-            let mut source = text.char_indices().peekable();
-            while let Some((local, c)) = source.next() {
+            let source = text.char_indices().peekable();
+            for (local, c) in source {
                 let at = cluster.text_range.start + local;
                 let leading = at < leading_end;
                 let trailing = at >= trailing_start;

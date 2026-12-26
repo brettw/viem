@@ -551,7 +551,7 @@ fn resized_indent(old: &str, target: usize) -> String {
         prefix.push(ch);
         column = next;
     }
-    prefix.extend(std::iter::repeat(' ').take(target - column));
+    prefix.extend(std::iter::repeat_n(' ', target - column));
     prefix
 }
 

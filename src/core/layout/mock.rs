@@ -274,7 +274,7 @@ impl MockTextMeasurementProvider {
     fn fallback_font(text: &str, style: &ResolvedTextStyle) -> String {
         if text.chars().any(is_emoji) {
             "Mock Emoji".to_owned()
-        } else if text.chars().any(|character| !character.is_ascii()) {
+        } else if !text.is_ascii() {
             style
                 .font_families
                 .get(1)

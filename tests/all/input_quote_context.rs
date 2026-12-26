@@ -4,7 +4,7 @@ fn open(text: &str, format: Format) -> Document {
     Document::from_bytes(text.as_bytes().to_vec(), Encoding::Utf8, format).unwrap()
 }
 fn quote(character: char, previous: Option<char>) -> char {
-    let opening = previous.map_or(true, |value| {
+    let opening = previous.is_none_or(|value| {
         value.is_whitespace()
             || matches!(value, '(' | '[' | '{' | '<' | '-' | '–' | '—' | '“' | '‘')
     });

@@ -273,7 +273,7 @@ impl CommandInterpreter {
 }
 
 fn smart_quote(quote: char, previous: Option<char>) -> char {
-    let opening = previous.map_or(true, |value| {
+    let opening = previous.is_none_or(|value| {
         value.is_whitespace()
             || matches!(value, '(' | '[' | '{' | '<' | '-' | '–' | '—' | '“' | '‘')
     });

@@ -139,7 +139,7 @@ pub(super) fn find_delimiter(
         match character {
             '"' => {
                 let toggles = *toggles.get_or_insert_with(|| count_quotes(lines, &range, None).0);
-                if toggles && backslashes_before(lines, at, range.start) % 2 == 0 {
+                if toggles && backslashes_before(lines, at, range.start).is_multiple_of(2) {
                     inquote = !inquote;
                     start_in_quotes = StartInQuotes::No;
                 }

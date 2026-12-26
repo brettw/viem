@@ -1622,7 +1622,7 @@ fn pending_unlink_preserves_utf16_bom_non_ascii_title_and_untouched_encoded_tail
         );
         assert!(String::from_utf16(
             &after[2..]
-                .chunks_exact(2)
+                .as_chunks::<2>().0.iter()
                 .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
                 .collect::<Vec<_>>()
         )

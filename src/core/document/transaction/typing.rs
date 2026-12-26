@@ -1261,7 +1261,7 @@ impl Document {
             edit.boundary_affinity
                 .unwrap_or(BoundaryAffinity::Downstream)
         };
-        let named_matches = named.map_or(true, |style| {
+        let named_matches = named.is_none_or(|style| {
             self.projection()
                 .selected_named_styles(at..at, affinity)
                 .character

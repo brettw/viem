@@ -65,7 +65,7 @@ impl<P: TextMeasurementProvider> Core<P> {
         let bottom = top + view.layout.height();
         let mut rows = snapshot.rows.iter().filter(|row| row.y < bottom && row.y + row.height() > top);
         let Some(first) = rows.next() else { return Ok(None); };
-        let last = rows.last().unwrap_or(first);
+        let last = rows.next_back().unwrap_or(first);
         let line_count = snapshot.coverage.document_hard_line_count();
         let coverage = snapshot.coverage.hard_lines();
         // Observed hard lines per screen is more useful than estimated heights

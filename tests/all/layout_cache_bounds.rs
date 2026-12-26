@@ -255,7 +255,7 @@ fn background_request_capture_excludes_viewport_cache_and_height_state() {
 #[test]
 fn oversized_words_in_large_documents_preserve_regional_work_and_resize_invalidation() {
     let line = "prefix extraordinarilylongunbreakableword suffix";
-    let document = Document::new(std::iter::repeat(line).take(20_000).collect::<Vec<_>>().join("\n"));
+    let document = Document::new(std::iter::repeat_n(line, 20_000).collect::<Vec<_>>().join("\n"));
     let source = document.source_bytes();
     let revision = document.revision();
     let mut view = ViewLayout::new(90.0, 64.0);
@@ -270,7 +270,7 @@ fn oversized_words_in_large_documents_preserve_regional_work_and_resize_invalida
         install_viewport(&document, &mut view, &mut engine, job as u64 + 1, first..first + 2);
         let snapshot = view.snapshot().unwrap();
         assert_eq!(snapshot.rows.len(), 6);
-        for rows in snapshot.rows.chunks_exact(3) {
+        for rows in snapshot.rows.as_chunks::<3>().0 {
             assert_eq!(rows[1].text_range.len(), "extraordinarilylongunbreakableword ".len());
             assert!(rows[1].width > snapshot.usable_width);
         }

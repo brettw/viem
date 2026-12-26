@@ -587,7 +587,7 @@ fn same<T: std::fmt::Debug + PartialEq>(
 }
 
 fn generate(oracle: &Oracle, rng: &mut Rng, index: usize) -> Action {
-    if oracle.document.is_none() || index % 40 == 0 {
+    if oracle.document.is_none() || index.is_multiple_of(40) {
         return fixture(rng);
     }
     let document = oracle.document.as_ref().unwrap();

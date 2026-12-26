@@ -1386,9 +1386,9 @@ impl Document {
             .replace('"', "&quot;")
             .replace('<', "&lt;")
             .replace('>', "&gt;");
-        Ok(self
+        self
             .encoding()
-            .encode_fragment(&format!(r#"<a href="{escaped}">"#))?)
+            .encode_fragment(&format!(r#"<a href="{escaped}">"#))
     }
 
     pub fn can_insert_link(&self, range: Range<usize>) -> bool {

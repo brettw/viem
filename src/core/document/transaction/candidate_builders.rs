@@ -666,7 +666,7 @@ impl Document {
             return Err(DocumentError::InternalInconsistency.into());
         }
 
-        return Ok(Regional::Verified(TextEditCandidate {
+        Ok(Regional::Verified(TextEditCandidate {
             state: self
                 .state()
                 .successor(revision, source.clone(), projection, source_hard_lines),
@@ -681,7 +681,7 @@ impl Document {
             block_ids_already_reconciled: true,
             next_projected_block_id,
             reprojected_region,
-        }));
+        }))
     }
 
     /// Installs the old blocks' list ancestry over a regional projection of
@@ -1308,7 +1308,7 @@ impl Document {
                     && self
                         .projection()
                         .list_marker_range_for_block(block)
-                        .map_or(true, |marker| edit.range.start >= marker.end)
+                        .is_none_or(|marker| edit.range.start >= marker.end)
             })
     }
 

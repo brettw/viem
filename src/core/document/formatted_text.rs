@@ -1073,7 +1073,7 @@ impl BatchSplice<'_> {
             && self
                 .edits
                 .get(self.next)
-                .map_or(true, |(range, _)| range.start >= end)
+                .is_none_or(|(range, _)| range.start >= end)
         {
             return Ok(Some(node.clone()));
         }

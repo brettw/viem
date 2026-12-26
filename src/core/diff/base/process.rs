@@ -121,7 +121,7 @@ pub(super) fn run(
             let mut bytes = Vec::new();
             let result = (&mut pipe).take(limit as u64 + 1).read_to_end(&mut bytes)
                 .map_err(|_| ())
-                .and_then(|_| if bytes.len() > limit { Err(()) } else { Ok(bytes) });
+                .and(if bytes.len() > limit { Err(()) } else { Ok(bytes) });
             let _ = sender.send((is_stdout, result));
         });
     };

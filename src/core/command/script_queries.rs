@@ -142,8 +142,8 @@ impl CommandInterpreter {
                 }
                 "undotree" => self.script_undo_tree(document),
                 "getmarklist" => {
-                    if args.first().is_some() && !buffer()? { return Ok(Value::list(Vec::new())); }
-                    let local = args.first().is_some();
+                    if !args.is_empty() && !buffer()? { return Ok(Value::list(Vec::new())); }
+                    let local = !args.is_empty();
                     let mut items = Vec::new();
                     for (&mark, &offset) in &self.marks {
                         if mark.is_ascii_uppercase() == local || mark == '`' { continue; }

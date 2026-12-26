@@ -268,7 +268,7 @@ fn prefer_mac_interpretation(decoded: &str) -> bool {
             _ => offset += 1,
         }
     }
-    first_bare_cr.is_some_and(|cr| first_lf.map_or(true, |lf| cr < lf)) && bare_cr_count > lf_count
+    first_bare_cr.is_some_and(|cr| first_lf.is_none_or(|lf| cr < lf)) && bare_cr_count > lf_count
 }
 
 pub(crate) fn normalize(decoded: &DecodedText, format: FileFormat) -> NormalizedText {

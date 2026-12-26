@@ -144,7 +144,7 @@ pub(super) fn call(rt: &mut Runtime, host: &mut dyn ScriptHost, name: &str, args
                     out.push('\\');
                 }
                 if index == 0 && c == '-' {
-                    out.push_str("\\");
+                    out.push('\\');
                 }
                 out.push(c);
             }
@@ -459,7 +459,7 @@ fn convert_blob_bytes(bytes: &[u8], encoding: &str, to_blob: bool) -> EvalResult
         if ucs2 && source.chars().any(|ch| ch as u32 > 0xffff) { return Err(invalid()); }
         Ok(source.encode_utf16().flat_map(|unit| if little_endian { unit.to_le_bytes() } else { unit.to_be_bytes() }).collect())
     } else {
-        if bytes.len() % 2 != 0 { return Err(invalid()); }
+        if !bytes.len().is_multiple_of(2) { return Err(invalid()); }
         let units: Vec<u16> = bytes.chunks_exact(2).map(|pair| {
             if little_endian { u16::from_le_bytes([pair[0], pair[1]]) } else { u16::from_be_bytes([pair[0], pair[1]]) }
         }).collect();

@@ -3501,7 +3501,7 @@ impl ViewLayout {
         let mut previous = None;
         let mut visual_row_count = 0usize;
         for (hard_line, cached) in &self.regional_cache.lines {
-            if previous.map_or(true, |value| *hard_line != value + 1) {
+            if previous.is_none_or(|value| *hard_line != value + 1) {
                 contiguous_region_count += 1;
             }
             previous = Some(*hard_line);
@@ -5968,7 +5968,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
         };
         if first_hard_line
             .checked_add(line_slices.len())
-            .map_or(true, |end| end > document_hard_line_count)
+            .is_none_or(|end| end > document_hard_line_count)
             || line_slices
                 .iter()
                 .enumerate()
@@ -6406,7 +6406,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
             let whitespace_leading = line_slice
                 .checkpoint
                 .as_ref()
-                .map_or(true, |c| c.whitespace_leading);
+                .is_none_or(|c| c.whitespace_leading);
             let line_default_style = if view.default_style_is_override {
                 &default_style
             } else {
@@ -9228,7 +9228,7 @@ fn logical_grapheme_boundaries(
     let mut boundaries = Vec::with_capacity(text.len() + 1);
     let mut index = 0usize;
     let mut push = |offset: usize, boundaries: &mut Vec<usize>| {
-        if index % CANCELLATION_CLUSTER_BATCH == 0 {
+        if index.is_multiple_of(CANCELLATION_CLUSTER_BATCH) {
             control.checkpoint()?;
         }
         index += 1;

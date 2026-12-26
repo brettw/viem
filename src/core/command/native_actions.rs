@@ -146,7 +146,7 @@ impl CommandInterpreter {
                 }
                 result
             }
-            SelectBlock => self.enter_visual_block(document, context.as_deref_mut().unwrap()),
+            SelectBlock => self.enter_visual_block(document, context.unwrap()),
             Find => {
                 self.enter_search(SearchDirection::Forward, 1);
                 CommandOutput::complete()

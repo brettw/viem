@@ -24,7 +24,7 @@ fn push_blank_run(
     first: usize,
     last: usize,
 ) {
-    let pairs = (last - first + 1) / 2;
+    let pairs = (last - first).div_ceil(2);
     if pairs == 0 {
         replacements.push((start..input.endings[last].normalized.end, "", false));
     }

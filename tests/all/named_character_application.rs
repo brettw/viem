@@ -30,7 +30,7 @@ fn named(document: &Document, at: usize) -> StyleId {
             }
             None
         })
-        .last()
+        .next_back()
         .unwrap_or_else(|| "".into())
 }
 

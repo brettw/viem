@@ -1072,7 +1072,7 @@ mod tests {
             .command
             .unwrap();
         assert_eq!(output.status, CommandStatus::Complete);
-        assert!(output.ex_outcome.unwrap().frontend_requests.len() > 0);
+        assert!(!output.ex_outcome.unwrap().frontend_requests.is_empty());
     }
     #[test]
     fn modes_recursive_nonrecursive_operator_and_literal_operands() {

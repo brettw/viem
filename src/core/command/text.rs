@@ -167,14 +167,14 @@ pub(crate) fn last_non_blank(text: &str, lines: &HardLineSnapshot, offset: usize
     text[start..end]
         .grapheme_indices(true)
         .filter(|(_, grapheme)| !grapheme.chars().all(char::is_whitespace))
-        .last()
+        .next_back()
         .map_or(start, |(relative, _)| start + relative)
 }
 
 fn last_grapheme_start(text: &str, start: usize, end: usize) -> Option<usize> {
     text[start..end]
         .grapheme_indices(true)
-        .last()
+        .next_back()
         .map(|(relative, _)| start + relative)
 }
 
@@ -732,7 +732,7 @@ pub(crate) fn move_sentence(
             position = starts
                 .into_iter()
                 .filter(|start| *start < position)
-                .last()
+                .next_back()
                 .unwrap_or(0);
         }
         if position == previous_position {

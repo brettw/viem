@@ -3078,7 +3078,7 @@ impl<P: TextMeasurementProvider> Core<P> {
                         && row.y < viewport_top + snapshot.viewport_height
                 });
                 let first = rows.next()?;
-                let last = rows.last().unwrap_or(first);
+                let last = rows.next_back().unwrap_or(first);
                 Some((first.hard_line_index, last.hard_line_index + 1))
             });
             let (start, end) = if initial_layout {
@@ -3994,7 +3994,7 @@ impl<P: TextMeasurementProvider> Core<P> {
             let visual_block_endpoints = view.commands.active_visual_block_endpoint_offsets();
             let top = view.layout.viewport_top();
             metrics_changed
-                || view.layout.snapshot().map_or(true, |snapshot| {
+                || view.layout.snapshot().is_none_or(|snapshot| {
                     snapshot.document_id != self.document.id()
                         || snapshot.document_revision != self.document.revision()
                         || snapshot.configuration_generation

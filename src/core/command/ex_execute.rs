@@ -1423,7 +1423,7 @@ pub fn commit_ex(
         ExMutation::None => { validate_source_navigation(document, &plan.outcome)?; None },
         ExMutation::Model(request) => {
             let substitution_cursor = (!plan.navigation_is_candidate && matches!(request, ModelRequest::ApplyFragmentEdits { .. }))
-                .then(|| match plan.outcome.navigation {
+                .then_some(match plan.outcome.navigation {
                     Some(ExNavigation::TextOffset(at)) => Some(at),
                     _ => None,
                 })
