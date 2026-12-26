@@ -16,8 +16,8 @@
 
 mod registers;
 pub use registers::*;
-mod effect_display;
 mod application_config;
+mod effect_display;
 pub use application_config::*;
 mod style_candidates;
 pub use style_candidates::*;
@@ -37,8 +37,8 @@ mod completion;
 pub use completion::*;
 mod tables;
 pub use tables::*;
-mod links;
 mod code_blocks;
+mod links;
 pub use code_blocks::*;
 pub use links::*;
 mod images;
@@ -53,17 +53,17 @@ mod search;
 pub use search::*;
 mod prelayout;
 pub use prelayout::*;
-mod whitespace;
 mod line_numbers;
+mod whitespace;
 pub use line_numbers::*;
 pub use whitespace::*;
 mod html_export;
 pub use html_export::*;
 mod diff;
 pub use diff::*;
-mod startup;
-mod ex_files;
 mod autocmds;
+mod ex_files;
+mod startup;
 pub use autocmds::*;
 pub use ex_files::*;
 pub use startup::*;
@@ -86,16 +86,15 @@ use crate::command::{
     CommandLineKind, CommandOutput, CommandStatus, InputEvent, Key, Mode, RegisterKind,
 };
 use crate::document::{
-    BlockProperties, BlockRole, BoundaryAffinity, CANVAS_STYLE_PROPERTIES,
-    CHARACTER_STYLE_PROPERTIES, PARAGRAPH_STYLE_PROPERTIES, CharacterProperties, Color, Document,
+    BlockProperties, BlockRole, BoundaryAffinity, CharacterProperties, Color, Document,
     DocumentError, DocumentId, DocumentStyleAssignment, Encoding, FileFormat, FileFormatOrigin,
-    FontSize, FontSlant, Format, FormattedTextError, HardLineQueryError,
-    HistorySemanticChangeKind, HistorySemanticSummary, LineSpacing, ModelTransactionError,
-    ParagraphAlignment, Revision,
+    FontSize, FontSlant, Format, FormattedTextError, HardLineQueryError, HistorySemanticChangeKind,
+    HistorySemanticSummary, LineSpacing, ModelTransactionError, ParagraphAlignment, Revision,
     SemanticInlineStyle, SourceArtifactDigest, StyleContribution, StyleContributionOrigin,
     StyleDefinitionFieldEdit, StyleDefinitionOrigin, StyleDependency, StyleError, StyleId,
     StyleNamespace, StyleProperty, StylePropertyValue, StyleSheetRevision, StyleTransactionError,
-    TextRange, WritingDirection,
+    TextRange, WritingDirection, CANVAS_STYLE_PROPERTIES, CHARACTER_STYLE_PROPERTIES,
+    PARAGRAPH_STYLE_PROPERTIES,
 };
 use crate::layout::{
     CaretPoint, ClusterCaretStop, LayoutError, LayoutExecutionContext, LayoutJobError, LayoutPoint,
@@ -196,7 +195,6 @@ pub struct ViemDocumentState {
     pub redo_action_category: u32,
 }
 
-
 impl Default for ViemDocumentState {
     fn default() -> Self {
         Self {
@@ -228,7 +226,6 @@ pub struct ViemFormattedSnapshotIdentity {
     pub document_revision: u64,
 }
 
-
 /// Constant-time aggregate metadata for the current formatted projection.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -239,7 +236,6 @@ pub struct ViemFormattedSnapshotInfo {
     pub hard_line_count: u64,
 }
 
-
 /// One scalar-aligned, half-open UTF-8 range in an exact formatted snapshot.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -248,7 +244,6 @@ pub struct ViemFormattedUtf8Range {
     pub utf8_start: u64,
     pub utf8_end: u64,
 }
-
 
 /// Logical metadata for one grapheme-aligned formatted point.
 ///
@@ -267,7 +262,6 @@ pub struct ViemFormattedPointInfo {
     pub hard_line_end: u64,
     pub grapheme_column: u64,
 }
-
 
 /// Status returned by every fallible ABI operation.
 ///
@@ -340,7 +334,6 @@ pub struct ViemDocumentOptions {
     pub format: u32,
     pub file_format: u32,
 }
-
 
 impl Default for ViemDocumentOptions {
     fn default() -> Self {
@@ -667,7 +660,6 @@ pub struct ViemClipboardWrite {
     pub hard_break_count: u64,
 }
 
-
 /// One displayed option value embedded by an `OPTIONS` frontend request.
 /// For `FILE_FORMATS`, `first_file_format..+file_format_count` indexes the
 /// copied file-format value array in exact display order.
@@ -681,7 +673,6 @@ pub struct ViemExOptionDisplay {
     pub file_format_count: u64,
     pub text: ViemEffectBytesRef,
 }
-
 
 /// One resolved mark captured against the effect batch's exact formatted
 /// revision. `line_text` contains the complete hard-line content without its
@@ -698,7 +689,6 @@ pub struct ViemExMark {
     pub line_text: ViemEffectBytesRef,
 }
 
-
 /// One resolved Vim register captured for an Ex info request. Hard-break
 /// indices reference the shared hard-break array and are UTF-8 byte offsets
 /// inside `text`.
@@ -711,7 +701,6 @@ pub struct ViemExRegister {
     pub first_hard_break: u64,
     pub hard_break_count: u64,
 }
-
 
 /// One jump captured in oldest-to-newest order. Exactly one record has
 /// `CURRENT` when the list is nonempty. Line text excludes the semantic break.
@@ -728,7 +717,6 @@ pub struct ViemExJump {
     pub line_text: ViemEffectBytesRef,
 }
 
-
 /// One exact formatted hard line captured for PRINT_LINES. Text excludes the
 /// semantic hard break; request NUMBER/LIST flags describe its presentation.
 #[repr(C)]
@@ -739,7 +727,6 @@ pub struct ViemExTextLine {
     pub utf8_end: u64,
     pub text: ViemEffectBytesRef,
 }
-
 
 /// One raw Ex host request in command execution order.
 ///
@@ -777,7 +764,6 @@ pub struct ViemExFrontendRequest {
     pub display_text: ViemEffectBytesRef,
 }
 
-
 /// Exact sizes and command identity for an immutable owned effect batch.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -799,7 +785,6 @@ pub struct ViemEffectBatchInfo {
     pub navigation_utf8_offset: u64,
     pub substitution_count: u64,
 }
-
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -851,7 +836,6 @@ pub struct ViemResolvedTextStyle {
     pub font_face: ViemUtf8Slice,
 }
 
-
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct ViemShapeStyleRun {
@@ -859,7 +843,6 @@ pub struct ViemShapeStyleRun {
     pub text_end: u64,
     pub style: ViemResolvedTextStyle,
 }
-
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -904,7 +887,6 @@ pub struct ViemShapedCluster {
     pub render_run: ViemRenderRunHandle,
 }
 
-
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct ViemShapingDiagnostic {
@@ -912,7 +894,6 @@ pub struct ViemShapingDiagnostic {
     pub text_end: u64,
     pub message: ViemUtf8Slice,
 }
-
 
 /// Passive inline image metadata borrowed during one shaping callback.
 #[repr(C)]
@@ -954,7 +935,6 @@ pub struct ViemShapeRequest {
     pub inline_images: *const ViemInlineImage,
     pub inline_image_count: u64,
 }
-
 
 /// One callback-owned shaping response. All pointed-to arrays and UTF-8 bytes
 /// must remain readable when the callback returns and until the next provider
@@ -1001,11 +981,12 @@ impl Default for ViemShapeResponse {
     }
 }
 
-
 /// Retain the resource identifiers in one shaped fragment. The returned opaque
 /// lease has its own lifetime and must remain releasable after view removal.
 pub type ViemRetainRenderRunsCallback = unsafe extern "C" fn(
-    context: *mut c_void, handles: *const ViemRenderRunHandle, count: u64,
+    context: *mut c_void,
+    handles: *const ViemRenderRunHandle,
+    count: u64,
 ) -> *mut c_void;
 /// May be invoked on any thread. The provider marshals native destruction to
 /// its required executor. This callback must never call back into the core.
@@ -1046,7 +1027,6 @@ pub struct ViemTextMeasurementProvider {
     pub release_render_runs: Option<ViemReleaseRenderRunsCallback>,
 }
 
-
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ViemViewOptions {
@@ -1072,8 +1052,10 @@ pub const VIEM_VIEW_DISPLAY_PREVIEW: u32 = 2;
 /// A diff's live side, always literal Code.
 pub const VIEM_VIEW_DISPLAY_DIFF: u32 = 3;
 
-fn display_from_ffi(core: &Core<CTextMeasurementProvider>, value: u32)
-    -> Result<crate::document::ViewPresentation, ViemStatus> {
+fn display_from_ffi(
+    core: &Core<CTextMeasurementProvider>,
+    value: u32,
+) -> Result<crate::document::ViewPresentation, ViemStatus> {
     use crate::document::ViewPresentation;
     match value {
         VIEM_VIEW_DISPLAY_DEFAULT => Ok(core.document().default_presentation()),
@@ -1085,11 +1067,14 @@ fn display_from_ffi(core: &Core<CTextMeasurementProvider>, value: u32)
 }
 
 fn display_to_ffi(presentation: crate::document::ViewPresentation) -> u32 {
-    if presentation.diff { VIEM_VIEW_DISPLAY_DIFF }
-    else if presentation.preview { VIEM_VIEW_DISPLAY_PREVIEW }
-    else { VIEM_VIEW_DISPLAY_SOURCE }
+    if presentation.diff {
+        VIEM_VIEW_DISPLAY_DIFF
+    } else if presentation.preview {
+        VIEM_VIEW_DISPLAY_PREVIEW
+    } else {
+        VIEM_VIEW_DISPLAY_SOURCE
+    }
 }
-
 
 impl Default for ViemViewOptions {
     fn default() -> Self {
@@ -1180,7 +1165,6 @@ pub struct ViemViewportState {
     pub metrics_generation: u64,
 }
 
-
 impl Default for ViemViewportState {
     fn default() -> Self {
         Self {
@@ -1214,7 +1198,6 @@ pub struct ViemLayoutSnapshotIdentity {
     pub measurement_environment_id: u64,
     pub metrics_generation: u64,
 }
-
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -1383,7 +1366,6 @@ pub struct ViemStyleSheetIdentity {
     pub style_sheet_revision: u64,
 }
 
-
 /// Byte range in the UTF-8 arena returned with one style-sheet export.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -1404,7 +1386,6 @@ pub struct ViemStyleSheetInfo {
     pub string_bytes: u64,
 }
 
-
 /// Tagged style value. String and array payloads index the arena and value-item
 /// array copied by the same atomic export.
 #[repr(C)]
@@ -1419,7 +1400,6 @@ pub struct ViemStyleValue {
     pub item_count: u64,
 }
 
-
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ViemStyleValueItem {
@@ -1428,14 +1408,12 @@ pub struct ViemStyleValueItem {
     pub unsigned_value: u32,
 }
 
-
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ViemStyleDependency {
     pub namespace: u32,
     pub style_id: ViemStyleStringRef,
 }
-
 
 /// One definition in namespace/stable-ID order. Property indices refer to the
 /// property array from the same export.
@@ -1456,7 +1434,6 @@ pub struct ViemStyleDefinition {
     pub property_count: u64,
 }
 
-
 /// One applicable schema property for a definition. `declared` is meaningful
 /// only with `DECLARED`; an absent optional effective value uses kind NONE.
 #[repr(C)]
@@ -1473,7 +1450,6 @@ pub struct ViemStyleProperty {
     pub dependency_count: u64,
 }
 
-
 /// Caller-owned item for an array-valued style edit. `text` contains a font
 /// family or four-byte OpenType tag according to `kind`.
 #[repr(C)]
@@ -1483,7 +1459,6 @@ pub struct ViemStyleEditValueItem {
     pub text: ViemUtf8Slice,
     pub unsigned_value: u32,
 }
-
 
 impl Default for ViemStyleEditValueItem {
     fn default() -> Self {
@@ -1507,7 +1482,6 @@ pub struct ViemStyleEditValue {
     pub items: *const ViemStyleEditValueItem,
     pub item_count: u64,
 }
-
 
 impl Default for ViemStyleEditValue {
     fn default() -> Self {
@@ -1535,7 +1509,6 @@ pub struct ViemStyleEdit {
     pub style_id: ViemUtf8Slice,
     pub value: ViemStyleEditValue,
 }
-
 
 impl Default for ViemStyleEdit {
     fn default() -> Self {
@@ -1565,7 +1538,6 @@ pub struct ViemStyleEditGroup {
     pub begin_document_revision: u64,
     pub begin_style_sheet_revision: u64,
 }
-
 
 impl Default for ViemStyleEditGroup {
     fn default() -> Self {
@@ -1621,7 +1593,6 @@ pub struct ViemTextPaint {
     pub baseline_offset: f32,
 }
 
-
 /// Fixed canvas/default-paint state and required override-run count from one
 /// exact immutable layout snapshot.
 #[repr(C)]
@@ -1634,7 +1605,6 @@ pub struct ViemLayoutPaintInfo {
     pub paint_run_count: u64,
 }
 
-
 /// One logical half-open UTF-8 range whose resolved paint differs from the
 /// default paint. Runs are ordered in document order and never overlap.
 #[repr(C)]
@@ -1644,7 +1614,6 @@ pub struct ViemPaintStyleRun {
     pub text_end: u64,
     pub paint: ViemTextPaint,
 }
-
 
 pub const VIEM_LAYOUT_SNAPSHOT_FULL_DOCUMENT: u32 = 1 << 0;
 pub const VIEM_LAYOUT_SNAPSHOT_PREFIX_EXACT: u32 = 1 << 1;
@@ -1674,7 +1643,6 @@ pub struct ViemLayoutSnapshotInfo {
     pub cluster_count: u64,
     pub caret_count: u64,
 }
-
 
 pub const VIEM_VISUAL_ROW_HAS_PARAGRAPH: u32 = 1 << 0;
 pub const VIEM_VISUAL_ROW_WRAPPED_FROM_PREVIOUS: u32 = 1 << 1;
@@ -1708,7 +1676,6 @@ pub struct ViemVisualRow {
     pub caret_count: u64,
 }
 
-
 pub const VIEM_POSITIONED_CLUSTER_HAS_RENDER_RUN: u32 = 1 << 0;
 
 /// One shaped cluster in row visual order. The optional render-run token keeps
@@ -1728,7 +1695,6 @@ pub struct ViemPositionedCluster {
     pub bidi_level: u32,
     pub render_run: ViemRenderRunHandle,
 }
-
 
 /// Noneditable layout furniture, with label-local bytes in a separate export
 /// blob. These offsets never address formatted document text.
@@ -1781,7 +1747,6 @@ pub struct ViemPositionedCaret {
     pub x: f32,
 }
 
-
 /// Revision-bound request for logical endpoint geometry. The result may be a
 /// containing-cluster fallback without changing the logical endpoint.
 #[repr(C)]
@@ -1791,7 +1756,6 @@ pub struct ViemLayoutCaretRequest {
     pub identity: ViemLayoutSnapshotIdentity,
     pub text_offset: u64,
 }
-
 
 /// Pointer-down queries use character cells when the view addresses characters.
 pub const VIEM_LAYOUT_HIT_TEST_POINTER_DOWN: u32 = 1 << 0;
@@ -1806,7 +1770,6 @@ pub struct ViemLayoutHitTestRequest {
     pub y: f32,
 }
 
-
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ViemLayoutCaretPoint {
@@ -1816,7 +1779,6 @@ pub struct ViemLayoutCaretPoint {
     pub layout_revision: u64,
     pub text_offset: u64,
 }
-
 
 pub const VIEM_CARET_GEOMETRY_CLUSTER_FALLBACK: u32 = 1 << 0;
 
@@ -1828,7 +1790,6 @@ pub struct ViemLayoutCaretGeometry {
     pub rect: ViemLayoutRect,
     pub row_index: u64,
 }
-
 
 pub const VIEM_POINTER_CARET_CURRENT: u32 = 1 << 0;
 /// Predicted plain-click caret in an exact snapshot. Never changes editor state.
@@ -1892,7 +1853,6 @@ pub struct ViemViewPresentation {
     pub pending_command: [u8; 32],
 }
 
-
 /// The caret covers one grapheme. Draw the character cell `caret_utf8_start
 /// ..caret_utf8_end`; boundary affinity does not apply.
 pub const VIEM_CARET_SHAPE_CELL: u32 = 1;
@@ -1919,7 +1879,6 @@ pub struct ViemCommandLineIdentity {
     pub state_identity: [u8; 32],
 }
 
-
 /// Fixed summary and required byte length for one command-line export. The
 /// cursor is a UTF-8 byte boundary in the copied bytes; the prompt prefix is
 /// represented by `identity.kind` and is not part of those bytes.
@@ -1930,7 +1889,6 @@ pub struct ViemCommandLineInfo {
     pub utf8_length: u64,
     pub cursor_utf8_offset: u64,
 }
-
 
 pub const VIEM_VISUAL_SELECTION_KIND_NONE: u32 = 0;
 pub const VIEM_VISUAL_SELECTION_KIND_CHARACTER: u32 = 1;
@@ -1952,7 +1910,6 @@ pub struct ViemVisualSelectionIdentity {
     pub state_identity: [u8; 32],
 }
 
-
 /// Required array counts for the exact current Visual selection. Segments are
 /// ordered by logical UTF-8 document order; rectangles are ordered by visual
 /// row and x coordinate.
@@ -1963,7 +1920,6 @@ pub struct ViemVisualSelectionInfo {
     pub segment_count: u64,
     pub rectangle_count: u64,
 }
-
 
 /// One exact logical half-open UTF-8 selection segment. Character- and
 /// Linewise Visual selections have one untagged segment. Blockwise segments
@@ -1980,7 +1936,6 @@ pub struct ViemVisualSelectionSegment {
     pub right_affinity: u32,
 }
 
-
 /// One drawable rectangle for a logical selection segment. `segment_index`
 /// indexes the segment array returned by the same atomic copy.
 #[repr(C)]
@@ -1990,7 +1945,6 @@ pub struct ViemVisualSelectionRectangle {
     pub segment_index: u64,
     pub rect: ViemLayoutRect,
 }
-
 
 pub const VIEM_LOGICAL_SELECTION_KIND_NONE: u32 = 0;
 pub const VIEM_LOGICAL_SELECTION_KIND_CHARACTER: u32 = 1;
@@ -2025,7 +1979,6 @@ pub struct ViemLogicalSelectionIdentity {
     pub state_identity: [u8; 32],
 }
 
-
 /// Check/mixed state and exact source-adapter capabilities for one semantic
 /// style at the current core-owned selection.
 #[repr(C)]
@@ -2037,7 +1990,6 @@ pub struct ViemSemanticStylePresentation {
     pub selection: ViemLogicalSelectionIdentity,
 }
 
-
 /// Revision- and selection-bound request to set or clear one semantic style.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -2046,7 +1998,6 @@ pub struct ViemSetSemanticStyle {
     pub enabled: u32,
     pub expected_selection: ViemLogicalSelectionIdentity,
 }
-
 
 pub const VIEM_PLACE_CURSOR_EXTEND_SELECTION: u32 = 1 << 0;
 /// Select whole words; EXTEND retains the gesture's original word.
@@ -2065,7 +2016,6 @@ pub struct ViemPlaceCursor {
     pub affinity: u32,
 }
 
-
 /// Exact model identity for a native file-format change. Only the concrete
 /// Unix, DOS, and Mac values are accepted; detection is an open-time policy.
 #[repr(C)]
@@ -2075,7 +2025,6 @@ pub struct ViemSetFileFormat {
     pub document_id: u64,
     pub document_revision: u64,
 }
-
 
 /// Revision-bound source-preserving document view selection.
 #[repr(C)]
@@ -2179,7 +2128,6 @@ pub struct ViemMarkSaved {
     pub document_revision: u64,
 }
 
-
 impl Default for ViemMarkSaved {
     fn default() -> Self {
         Self {
@@ -2198,7 +2146,6 @@ pub struct ViemKeyInput {
     pub modifiers: u32,
 }
 
-
 /// Exact formatted-snapshot replacement target for beginning native marked
 /// text. The frontend supplies its current selection, or an empty range at its
 /// insertion caret, in UTF-8 byte offsets for `document_revision`.
@@ -2209,7 +2156,6 @@ pub struct ViemCompositionBegin {
     pub replacement_start: u64,
     pub replacement_end: u64,
 }
-
 
 /// One replacement of the temporary marked-text overlay. Selection offsets
 /// are relative to `marked_text` and are UTF-8 byte offsets.
@@ -2222,7 +2168,6 @@ pub struct ViemCompositionUpdate {
     pub selected_end: u64,
 }
 
-
 /// Final UTF-8 payload to install as one authoritative document transaction
 /// and one undo unit.
 #[repr(C)]
@@ -2232,14 +2177,12 @@ pub struct ViemCompositionCommit {
     pub committed_text: ViemUtf8Slice,
 }
 
-
 /// Revision precondition for explicitly cancelling marked text.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ViemCompositionCancel {
     pub document_revision: u64,
 }
-
 
 pub const VIEM_COMPOSITION_OVERLAY_ACTIVE: u32 = 1 << 0;
 
@@ -2252,7 +2195,6 @@ pub struct ViemCompositionOverlayIdentity {
     pub document_revision: u64,
     pub generation: u64,
 }
-
 
 /// Metadata and exact ranges in the temporary composed UTF-8 projection.
 /// An inactive view returns a zeroed value without `ACTIVE`.
@@ -2270,7 +2212,6 @@ pub struct ViemCompositionOverlayInfo {
     pub selected_end: u64,
 }
 
-
 /// Scalar-aligned range read from one exact composition projection.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -2279,7 +2220,6 @@ pub struct ViemCompositionOverlayUtf8Range {
     pub start: u64,
     pub end: u64,
 }
-
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -2295,7 +2235,6 @@ pub struct ViemCoreOutcome {
     pub measurement_environment_id: u64,
     pub metrics_generation: u64,
 }
-
 
 impl Default for ViemCoreOutcome {
     fn default() -> Self {
@@ -2506,7 +2445,9 @@ fn with_formatted_snapshot<R>(
     document: &Document,
     work: impl FnOnce(&Document) -> Result<R, ViemStatus>,
 ) -> Result<R, ViemStatus> {
-    if expected.document_id != document.id().0 { return Err(ViemStatus::StaleRevision); }
+    if expected.document_id != document.id().0 {
+        return Err(ViemStatus::StaleRevision);
+    }
     let kind = document
         .lineage_at_revision(crate::document::Revision(expected.document_revision))
         .ok_or(ViemStatus::StaleRevision)?;
@@ -2566,9 +2507,11 @@ fn document_status(error: DocumentError) -> ViemStatus {
         DocumentError::LineEndingConversionWouldReinterpretContent
         | DocumentError::UnrepresentableFormattedCharacter { .. } => ViemStatus::PolicyRequired,
         DocumentError::UnfinishedComment => ViemStatus::UnfinishedComment,
-        DocumentError::NotModifiable | DocumentError::UnsupportedFormatting | DocumentError::FixedLineMode | DocumentError::UnsupportedTableEdit(_) | DocumentError::OpaqueDecodingConflict { .. } => {
-            ViemStatus::UnsupportedOperation
-        }
+        DocumentError::NotModifiable
+        | DocumentError::UnsupportedFormatting
+        | DocumentError::FixedLineMode
+        | DocumentError::UnsupportedTableEdit(_)
+        | DocumentError::OpaqueDecodingConflict { .. } => ViemStatus::UnsupportedOperation,
         DocumentError::DocumentIdentityExhausted | DocumentError::BlockIdentityExhausted => {
             ViemStatus::ResourceExhausted
         }
@@ -2576,7 +2519,9 @@ fn document_status(error: DocumentError) -> ViemStatus {
         | DocumentError::OverlappingFormatting
         | DocumentError::InvalidHardLineTransferRange { .. }
         | DocumentError::InvalidHardLineTransferDestination { .. }
-        | DocumentError::HardLineTransferDestinationInsideSource { .. } => ViemStatus::InvalidArgument,
+        | DocumentError::HardLineTransferDestinationInsideSource { .. } => {
+            ViemStatus::InvalidArgument
+        }
         DocumentError::FormattedTextStorage(_) => ViemStatus::InternalError,
         DocumentError::Position(error) => core_status(CoreError::Position(error)),
         DocumentError::History(error) => core_status(CoreError::History(error)),
@@ -2608,8 +2553,7 @@ impl CTextMeasurementProvider {
         // SAFETY: The API contract requires a readable aligned provider table. Null
         // and alignment were checked before making the field-for-field copy.
         let provider = unsafe { provider.read() };
-        if provider.abi_version != VIEM_TEXT_MEASUREMENT_PROVIDER_ABI_VERSION
-        {
+        if provider.abi_version != VIEM_TEXT_MEASUREMENT_PROVIDER_ABI_VERSION {
             return Err(ViemStatus::InvalidProvider);
         }
         let threading = parse_provider_threading(provider.threading)?;
@@ -2627,7 +2571,8 @@ impl CTextMeasurementProvider {
             .ok_or(ViemStatus::InvalidProvider)?;
         let shape_batch_callback = provider.shape_batch.ok_or(ViemStatus::InvalidProvider)?;
         if render_run_policy.is_some()
-            && (provider.retain_render_runs.is_none() || provider.release_render_runs.is_none()) {
+            && (provider.retain_render_runs.is_none() || provider.release_render_runs.is_none())
+        {
             return Err(ViemStatus::InvalidProvider);
         }
         Ok(Self {
@@ -2755,10 +2700,15 @@ impl MarshalledRequest {
             default_style,
             _run_styles: run_styles,
             style_runs,
-            inline_images: request.inline_images.iter().map(|image| ViemInlineImage {
-                text_start: image.text_range.start as u64, text_end: image.text_range.end as u64,
-                destination: ffi_utf8_slice(&image.destination),
-            }).collect(),
+            inline_images: request
+                .inline_images
+                .iter()
+                .map(|image| ViemInlineImage {
+                    text_start: image.text_range.start as u64,
+                    text_end: image.text_range.end as u64,
+                    destination: ffi_utf8_slice(&image.destination),
+                })
+                .collect(),
         }
     }
 
@@ -2852,7 +2802,9 @@ impl TextMeasurementProvider for CTextMeasurementProvider {
             let message = format!("C provider callback returned status {callback_status}");
             return Err(if callback_status == ViemStatus::ProviderFailure as u32 {
                 MeasurementError::Provider(message)
-            } else { MeasurementError::InvalidResponse(message) });
+            } else {
+                MeasurementError::InvalidResponse(message)
+            });
         }
         ffi_responses
             .iter()
@@ -2860,19 +2812,36 @@ impl TextMeasurementProvider for CTextMeasurementProvider {
                 // SAFETY: Successful callbacks guarantee that every returned
                 // pointer/count pair remains readable while core copies it.
                 let mut fragment = unsafe { shaped_fragment_from_ffi(response) }?;
-                let handles: Vec<_> = fragment.clusters.iter().filter_map(|cluster|
-                    cluster.render_run.as_ref().map(render_run_to_ffi)).collect();
+                let handles: Vec<_> = fragment
+                    .clusters
+                    .iter()
+                    .filter_map(|cluster| cluster.render_run.as_ref().map(render_run_to_ffi))
+                    .collect();
                 if !handles.is_empty() {
-                    let retain = self.retain_render_runs_callback.ok_or_else(||
-                        measurement_failure("render resources require a retain callback"))?;
-                    let release = self.release_render_runs_callback.ok_or_else(||
-                        measurement_failure("render resources require a release callback"))?;
+                    let retain = self.retain_render_runs_callback.ok_or_else(|| {
+                        measurement_failure("render resources require a retain callback")
+                    })?;
+                    let release = self.release_render_runs_callback.ok_or_else(|| {
+                        measurement_failure("render resources require a release callback")
+                    })?;
                     // SAFETY: Handles have been copied and validated, and provider
                     // response resources remain pinned until the next shape call.
-                    let context = unsafe { retain(self.context(), handles.as_ptr(), handles.len() as u64) };
-                    if context.is_null() { return Err(measurement_failure("provider could not retain render resources")); }
-                    let lease: Arc<dyn Send + Sync> = Arc::new(CRenderResourceLease { context: context as usize, release });
-                    for handle in fragment.clusters.iter_mut().filter_map(|cluster|cluster.render_run.as_mut()) {
+                    let context =
+                        unsafe { retain(self.context(), handles.as_ptr(), handles.len() as u64) };
+                    if context.is_null() {
+                        return Err(measurement_failure(
+                            "provider could not retain render resources",
+                        ));
+                    }
+                    let lease: Arc<dyn Send + Sync> = Arc::new(CRenderResourceLease {
+                        context: context as usize,
+                        release,
+                    });
+                    for handle in fragment
+                        .clusters
+                        .iter_mut()
+                        .filter_map(|cluster| cluster.render_run.as_mut())
+                    {
                         handle.retain_resource(Arc::clone(&lease));
                     }
                 }
@@ -3102,7 +3071,8 @@ unsafe fn shaped_cluster_from_ffi(
     let render_run = has_render_run
         .then(|| {
             Ok(RenderRunHandle::new(
-                RenderRunOwner(cluster.render_run.owner), cluster.render_run.identifier,
+                RenderRunOwner(cluster.render_run.owner),
+                cluster.render_run.identifier,
                 MetricsGeneration(cluster.render_run.metrics_generation),
                 render_threading_from_response(cluster.render_run.threading)?,
             ))
@@ -3111,7 +3081,11 @@ unsafe fn shaped_cluster_from_ffi(
     let bidi_level = u8::try_from(cluster.bidi_level)
         .map_err(|_| measurement_failure("bidi level exceeds u8"))?;
     let font = unsafe { provider_utf8(cluster.fallback_font, "fallback font")? };
-    let fallback_font = Arc::clone(fonts.entry(font).or_insert_with_key(|name| Arc::from(name.as_str())));
+    let fallback_font = Arc::clone(
+        fonts
+            .entry(font)
+            .or_insert_with_key(|name| Arc::from(name.as_str())),
+    );
     Ok(ShapedCluster {
         text_range: checked_response_offset(cluster.text_start)?
             ..checked_response_offset(cluster.text_end)?,
@@ -3211,9 +3185,16 @@ fn capture_resolved_point(
         .expect("a hard-line range is a valid UTF-8 range");
     OwnedResolvedPoint {
         utf8_offset,
-        hard_line_index: document.projection().source_insertion_point(utf8_offset, true)
+        hard_line_index: document
+            .projection()
+            .source_insertion_point(utf8_offset, true)
             .and_then(|source| document.physical_line_index_at_source(source).ok())
-            .unwrap_or(0).min(document.physical_source_line_number_count().saturating_sub(1)),
+            .unwrap_or(0)
+            .min(
+                document
+                    .physical_source_line_number_count()
+                    .saturating_sub(1),
+            ),
         hard_line_range: range,
         grapheme_column,
         line_text,
@@ -3304,9 +3285,13 @@ fn capture_ex_info_payloads(
                 Some(OwnedExInfoPayload::TextLines(
                     crate::command::ex_execute::addressed_text_lines(document, range)
                         .expect("committed Ex output preserves its exact addressed units")
-                        .into_iter().map(|(index, range, text)| OwnedResolvedTextLine {
-                            hard_line_index: index, utf8_range: range, text,
-                        }).collect(),
+                        .into_iter()
+                        .map(|(index, range, text)| OwnedResolvedTextLine {
+                            hard_line_index: index,
+                            utf8_range: range,
+                            text,
+                        })
+                        .collect(),
                 ))
             }
             ExFrontendRequest::Info(ExInfoRequest::Options(_))
@@ -3330,7 +3315,10 @@ impl OwnedEffectBatch {
     ) -> Option<Self> {
         let mut command = command?;
         if let Some(message) = effect_display::command_diagnostic(&command.status) {
-            let requests = &mut command.ex_outcome.get_or_insert_with(ExOutcome::default).frontend_requests;
+            let requests = &mut command
+                .ex_outcome
+                .get_or_insert_with(ExOutcome::default)
+                .frontend_requests;
             if !requests.iter().any(|request| matches!(request, ExFrontendRequest::Info(ExInfoRequest::Message(existing)) if existing == &message)) {
                 requests.push(ExFrontendRequest::Info(ExInfoRequest::Message(message)));
             }
@@ -3342,9 +3330,27 @@ impl OwnedEffectBatch {
             if matches!(ex.navigation, Some(ExNavigation::PhysicalSourceOffset(_))) {
                 ex.navigation = Some(ExNavigation::TextOffset(commands.cursor()));
             }
-            let options = ex.option_effects.iter().filter(|effect| matches!(effect.name, ExOptionName::KeyModel | ExOptionName::SelectMode | ExOptionName::AutoSelect | ExOptionName::ShiftSelect))
-                .map(|effect| crate::command::ex_execute::ExOptionDisplay { name: effect.name.clone(), value: effect.new_value.clone() }).collect::<Vec<_>>();
-            if !options.is_empty() { ex.frontend_requests.push(ExFrontendRequest::Info(ExInfoRequest::Options(options))); }
+            let options = ex
+                .option_effects
+                .iter()
+                .filter(|effect| {
+                    matches!(
+                        effect.name,
+                        ExOptionName::KeyModel
+                            | ExOptionName::SelectMode
+                            | ExOptionName::AutoSelect
+                            | ExOptionName::ShiftSelect
+                    )
+                })
+                .map(|effect| crate::command::ex_execute::ExOptionDisplay {
+                    name: effect.name.clone(),
+                    value: effect.new_value.clone(),
+                })
+                .collect::<Vec<_>>();
+            if !options.is_empty() {
+                ex.frontend_requests
+                    .push(ExFrontendRequest::Info(ExInfoRequest::Options(options)));
+            }
         }
         let ex_info_payloads = command
             .ex_outcome
@@ -3355,7 +3361,8 @@ impl OwnedEffectBatch {
             export: OnceLock::new(),
             document_id: document.id(),
             document_revision: document.revision(),
-            buffer_revision: document.revision_of(document.kind_for(document.default_presentation())),
+            buffer_revision: document
+                .revision_of(document.kind_for(document.default_presentation())),
             ex_outcome: command.ex_outcome,
             ex_info_payloads,
             clipboard_writes: command.clipboard_writes,
@@ -3429,7 +3436,6 @@ fn ex_option_name_to_ffi(name: &ExOptionName) -> u32 {
         ExOptionName::ShiftSelect => VIEM_EX_OPTION_SHIFTSELECT,
         ExOptionName::KeyModel => VIEM_EX_OPTION_KEYMODEL,
         ExOptionName::SelectMode => VIEM_EX_OPTION_SELECTMODE,
-
     }
 }
 
@@ -3441,7 +3447,10 @@ fn export_ex_option(
     let first_file_format = checked_export_count(file_formats.len())?;
     let mut text = ViemEffectBytesRef::default();
     let (value_kind, scalar_value) = match &option.value {
-        ExOptionValue::String(value) => { text = push_effect_text(strings, value)?; (VIEM_EX_OPTION_VALUE_STRING, 0) }
+        ExOptionValue::String(value) => {
+            text = push_effect_text(strings, value)?;
+            (VIEM_EX_OPTION_VALUE_STRING, 0)
+        }
         ExOptionValue::Boolean(value) => (VIEM_EX_OPTION_VALUE_BOOLEAN, u32::from(*value)),
         ExOptionValue::FileFormat(value) => {
             (VIEM_EX_OPTION_VALUE_FILE_FORMAT, file_format_to_ffi(*value))
@@ -3452,10 +3461,10 @@ fn export_ex_option(
         }
         ExOptionValue::Number(value) => (VIEM_EX_OPTION_VALUE_NUMBER, *value),
         ExOptionValue::Integer(value) => (VIEM_EX_OPTION_VALUE_NUMBER, *value as u32),
-        ExOptionValue::Indentation(_) | ExOptionValue::VisibleWhitespace(_) | ExOptionValue::Reflow(_) => return Err(ViemStatus::InvalidArgument),
-        ExOptionValue::OptionalNumber(value) => {
-            (VIEM_EX_OPTION_VALUE_NUMBER, value.unwrap_or(0))
-        }
+        ExOptionValue::Indentation(_)
+        | ExOptionValue::VisibleWhitespace(_)
+        | ExOptionValue::Reflow(_) => return Err(ViemStatus::InvalidArgument),
+        ExOptionValue::OptionalNumber(value) => (VIEM_EX_OPTION_VALUE_NUMBER, value.unwrap_or(0)),
     };
     Ok(ViemExOptionDisplay {
         name: ex_option_name_to_ffi(&option.name),
@@ -3481,10 +3490,16 @@ fn set_ex_path(
     Ok(())
 }
 
-fn set_ex_range(output: &mut ViemExFrontendRequest, range: Option<&ResolvedExRange>) -> Result<(), ViemStatus> {
+fn set_ex_range(
+    output: &mut ViemExFrontendRequest,
+    range: Option<&ResolvedExRange>,
+) -> Result<(), ViemStatus> {
     if let Some(range) = range {
         output.flags |= VIEM_EX_FRONTEND_HAS_RANGE;
-        if matches!(output.kind, VIEM_EX_FRONTEND_WRITE | VIEM_EX_FRONTEND_WRITE_QUIT) {
+        if matches!(
+            output.kind,
+            VIEM_EX_FRONTEND_WRITE | VIEM_EX_FRONTEND_WRITE_QUIT
+        ) {
             let source = range.source.as_ref().ok_or(ViemStatus::InternalError)?;
             output.hard_line_start = checked_export_count(source.start)?;
             output.hard_line_end = checked_export_count(source.end)?;
@@ -3524,7 +3539,8 @@ fn export_ex_frontend_request(
             output.kind = VIEM_EX_FRONTEND_SCRIPT_CONTINUATION;
             output.window_count = *token;
         }
-        ExFrontendRequest::Application(request) | ExFrontendRequest::StartupApplication(request) => match request {
+        ExFrontendRequest::Application(request)
+        | ExFrontendRequest::StartupApplication(request) => match request {
             crate::command::ex_execute::ApplicationRequest::Theme(name) => {
                 output.kind = VIEM_EX_FRONTEND_THEME;
                 output.text = push_effect_text(strings, name)?;
@@ -3591,22 +3607,51 @@ fn export_ex_frontend_request(
                     count(*rows)?;
                     VIEM_WINDOW_SET_HEIGHT
                 }
-                WindowRequest::FocusLeft { count: n } => { count(Some(*n))?; VIEM_WINDOW_FOCUS_LEFT },
-                WindowRequest::FocusRight { count: n } => { count(Some(*n))?; VIEM_WINDOW_FOCUS_RIGHT },
-                WindowRequest::MoveToLeft => { VIEM_WINDOW_MOVE_TO_LEFT },
-                WindowRequest::MoveToRight => { VIEM_WINDOW_MOVE_TO_RIGHT },
-                WindowRequest::GrowWidth { columns } => { count(Some(*columns))?; VIEM_WINDOW_GROW_WIDTH },
-                WindowRequest::ShrinkWidth { columns } => { count(Some(*columns))?; VIEM_WINDOW_SHRINK_WIDTH },
-                WindowRequest::SetWidth { columns } => { count(*columns)?; VIEM_WINDOW_SET_WIDTH },
-                WindowRequest::EqualizeHeightOnly => { VIEM_WINDOW_EQUALIZE_HEIGHT_ONLY },
-                WindowRequest::EqualizeWidthOnly => { VIEM_WINDOW_EQUALIZE_WIDTH_ONLY },
-                WindowRequest::Resize { index, width, change, size } => {
+                WindowRequest::FocusLeft { count: n } => {
+                    count(Some(*n))?;
+                    VIEM_WINDOW_FOCUS_LEFT
+                }
+                WindowRequest::FocusRight { count: n } => {
+                    count(Some(*n))?;
+                    VIEM_WINDOW_FOCUS_RIGHT
+                }
+                WindowRequest::MoveToLeft => VIEM_WINDOW_MOVE_TO_LEFT,
+                WindowRequest::MoveToRight => VIEM_WINDOW_MOVE_TO_RIGHT,
+                WindowRequest::GrowWidth { columns } => {
+                    count(Some(*columns))?;
+                    VIEM_WINDOW_GROW_WIDTH
+                }
+                WindowRequest::ShrinkWidth { columns } => {
+                    count(Some(*columns))?;
+                    VIEM_WINDOW_SHRINK_WIDTH
+                }
+                WindowRequest::SetWidth { columns } => {
+                    count(*columns)?;
+                    VIEM_WINDOW_SET_WIDTH
+                }
+                WindowRequest::EqualizeHeightOnly => VIEM_WINDOW_EQUALIZE_HEIGHT_ONLY,
+                WindowRequest::EqualizeWidthOnly => VIEM_WINDOW_EQUALIZE_WIDTH_ONLY,
+                WindowRequest::Resize {
+                    index,
+                    width,
+                    change,
+                    size,
+                } => {
                     count(*size)?;
-                    output.argument_count = index.map(checked_export_count).transpose()?.unwrap_or(0);
-                    output.argument_command = if *change > 0 { 1 } else if *change < 0 { 2 } else { 0 };
-                    if *width { output.flags |= VIEM_EX_FRONTEND_VERTICAL; }
+                    output.argument_count =
+                        index.map(checked_export_count).transpose()?.unwrap_or(0);
+                    output.argument_command = if *change > 0 {
+                        1
+                    } else if *change < 0 {
+                        2
+                    } else {
+                        0
+                    };
+                    if *width {
+                        output.flags |= VIEM_EX_FRONTEND_VERTICAL;
+                    }
                     VIEM_WINDOW_RESIZE_INDEXED
-                },
+                }
                 WindowRequest::EqualizeHeights => VIEM_WINDOW_EQUALIZE_HEIGHTS,
             };
         }
@@ -3618,7 +3663,9 @@ fn export_ex_frontend_request(
             ExFileRequest::Read { path, after } => {
                 output.kind = VIEM_EX_FRONTEND_READ;
                 output.hard_line_start = checked_export_count(after.offset)?;
-                if after.source { output.flags |= VIEM_EX_FRONTEND_READ_SOURCE; }
+                if after.source {
+                    output.flags |= VIEM_EX_FRONTEND_READ_SOURCE;
+                }
                 set_ex_path(&mut output, strings, path.as_deref())?;
             }
             ExFileRequest::File { path, truncate } => {
@@ -3626,7 +3673,13 @@ fn export_ex_frontend_request(
                 output.flags |= u32::from(*truncate) * VIEM_EX_FRONTEND_FORCE;
                 set_ex_path(&mut output, strings, path.as_deref())?;
             }
-            ExFileRequest::NavigateArgument { target, force, write_first, path, line } => {
+            ExFileRequest::NavigateArgument {
+                target,
+                force,
+                write_first,
+                path,
+                line,
+            } => {
                 use crate::command::argument_list::ExArgumentTarget;
                 output.kind = VIEM_EX_FRONTEND_ARGUMENT;
                 (output.argument_command, output.argument_count) = match target {
@@ -3659,9 +3712,15 @@ fn export_ex_frontend_request(
                 output.kind = VIEM_EX_FRONTEND_CD;
                 set_ex_path(&mut output, strings, path.as_deref())?;
             }
-            ExFileRequest::Split { path, height, vertical } => {
+            ExFileRequest::Split {
+                path,
+                height,
+                vertical,
+            } => {
                 output.kind = VIEM_EX_FRONTEND_SPLIT;
-                if *vertical { output.flags |= VIEM_EX_FRONTEND_VERTICAL; }
+                if *vertical {
+                    output.flags |= VIEM_EX_FRONTEND_VERTICAL;
+                }
                 set_ex_path(&mut output, strings, path.as_deref())?;
                 if let Some(height) = height {
                     output.flags |= VIEM_EX_FRONTEND_HAS_COUNT;
@@ -3670,7 +3729,9 @@ fn export_ex_frontend_request(
             }
             ExFileRequest::NewPane { height, vertical } => {
                 output.kind = VIEM_EX_FRONTEND_NEW_PANE;
-                if *vertical { output.flags |= VIEM_EX_FRONTEND_VERTICAL; }
+                if *vertical {
+                    output.flags |= VIEM_EX_FRONTEND_VERTICAL;
+                }
                 if let Some(height) = height {
                     output.flags |= VIEM_EX_FRONTEND_HAS_COUNT;
                     output.window_count = checked_export_count(*height)?;
@@ -3931,8 +3992,10 @@ fn export_effect_batch(
             // them and whole-file saves against the buffer's default lineage.
             let revision = match request {
                 ExFrontendRequest::File(
-                    ExFileRequest::Write { .. } | ExFileRequest::SaveAs { .. }
-                    | ExFileRequest::WriteQuit { .. } | ExFileRequest::Xit { .. },
+                    ExFileRequest::Write { .. }
+                    | ExFileRequest::SaveAs { .. }
+                    | ExFileRequest::WriteQuit { .. }
+                    | ExFileRequest::Xit { .. },
                 ) => batch.buffer_revision,
                 _ => batch.document_revision,
             };
@@ -4145,14 +4208,19 @@ impl Drop for CoreLease {
             return;
         };
         let background_wake = core.take_background_dependency_wake();
-        let code_sheet_changed = self.code_sheet_revision != crate::document::code_style::snapshot().revision;
+        let code_sheet_changed =
+            self.code_sheet_revision != crate::document::code_style::snapshot().revision;
         let file_marks = core.file_mark_targets();
         let registers = core.registers().clone();
         let Ok(mut registry) = core_registry().lock() else {
             return;
         };
         for (name, target) in file_marks {
-            if registry.file_marks.get(&name).is_none_or(|old| old.generation <= target.generation) {
+            if registry
+                .file_marks
+                .get(&name)
+                .is_none_or(|old| old.generation <= target.generation)
+            {
                 registry.file_marks.insert(name, target);
             }
         }
@@ -4162,8 +4230,12 @@ impl Drop for CoreLease {
         }
         drop(registry);
         drop(replaced);
-        if let Some(wake) = background_wake { wake.signal(); }
-        if code_sheet_changed { crate::background::registry_changed(); }
+        if let Some(wake) = background_wake {
+            wake.signal();
+        }
+        if code_sheet_changed {
+            crate::background::registry_changed();
+        }
     }
 }
 
@@ -4255,9 +4327,15 @@ fn with_core_mut<R>(
 ) -> Result<R, ViemStatus> {
     let mut core = checkout_core(handle)?;
     let ownership = {
-        let registry = core_registry().lock().map_err(|_| ViemStatus::InternalError)?;
+        let registry = core_registry()
+            .lock()
+            .map_err(|_| ViemStatus::InternalError)?;
         registry.file_marks.iter().fold(0, |mask, (name, target)| {
-            if !target.deleted && target.document == core.core().document().id() { mask | (1 << (*name as u32 - 'A' as u32)) } else { mask }
+            if !target.deleted && target.document == core.core().document().id() {
+                mask | (1 << (*name as u32 - 'A' as u32))
+            } else {
+                mask
+            }
         })
     };
     core.core_mut().set_file_mark_ownership(ownership);
@@ -4320,7 +4398,27 @@ fn execution_context_permits(
 
 fn parse_key(input: ViemKeyInput) -> Result<Key, ViemStatus> {
     if input.modifiers & !15 != 0
-        || (input.kind != VIEM_KEY_FUNCTION && input.kind != VIEM_KEY_KEYPAD && input.modifiers != 0 && !matches!(input.kind, VIEM_KEY_LEFT | VIEM_KEY_RIGHT | VIEM_KEY_WORD_LEFT | VIEM_KEY_WORD_RIGHT | VIEM_KEY_PARAGRAPH_START | VIEM_KEY_PARAGRAPH_END | VIEM_KEY_NEXT_PARAGRAPH | VIEM_KEY_UP | VIEM_KEY_DOWN | VIEM_KEY_HOME | VIEM_KEY_END | VIEM_KEY_DOCUMENT_START | VIEM_KEY_DOCUMENT_END | VIEM_KEY_PAGE_UP | VIEM_KEY_PAGE_DOWN))
+        || (input.kind != VIEM_KEY_FUNCTION
+            && input.kind != VIEM_KEY_KEYPAD
+            && input.modifiers != 0
+            && !matches!(
+                input.kind,
+                VIEM_KEY_LEFT
+                    | VIEM_KEY_RIGHT
+                    | VIEM_KEY_WORD_LEFT
+                    | VIEM_KEY_WORD_RIGHT
+                    | VIEM_KEY_PARAGRAPH_START
+                    | VIEM_KEY_PARAGRAPH_END
+                    | VIEM_KEY_NEXT_PARAGRAPH
+                    | VIEM_KEY_UP
+                    | VIEM_KEY_DOWN
+                    | VIEM_KEY_HOME
+                    | VIEM_KEY_END
+                    | VIEM_KEY_DOCUMENT_START
+                    | VIEM_KEY_DOCUMENT_END
+                    | VIEM_KEY_PAGE_UP
+                    | VIEM_KEY_PAGE_DOWN
+            ))
     {
         return Err(ViemStatus::InvalidArgument);
     }
@@ -4328,15 +4426,28 @@ fn parse_key(input: ViemKeyInput) -> Result<Key, ViemStatus> {
     let special = |key| {
         if input.codepoint == 0 {
             if input.modifiers != 0 {
-                Ok(Key::ModifiedNavigation { key: crate::command::NavigationKey::from_key(key).ok_or(ViemStatus::InvalidKey)?, modifiers: input.modifiers as u8 })
-            } else { Ok(key) }
+                Ok(Key::ModifiedNavigation {
+                    key: crate::command::NavigationKey::from_key(key)
+                        .ok_or(ViemStatus::InvalidKey)?,
+                    modifiers: input.modifiers as u8,
+                })
+            } else {
+                Ok(key)
+            }
         } else {
             Err(ViemStatus::InvalidKey)
         }
     };
     match input.kind {
-        VIEM_KEY_KEYPAD if input.codepoint <= u8::MAX as u32 && crate::command::valid_keypad_code(input.codepoint as u8) =>
-            Ok(Key::Keypad { code: input.codepoint as u8, modifiers: input.modifiers as u8 }),
+        VIEM_KEY_KEYPAD
+            if input.codepoint <= u8::MAX as u32
+                && crate::command::valid_keypad_code(input.codepoint as u8) =>
+        {
+            Ok(Key::Keypad {
+                code: input.codepoint as u8,
+                modifiers: input.modifiers as u8,
+            })
+        }
         VIEM_KEY_CHARACTER => Ok(Key::Char(scalar()?)),
         VIEM_KEY_ESCAPE => special(Key::Escape),
         VIEM_KEY_COPY_SELECTION => special(Key::CopySelection),
@@ -4374,8 +4485,22 @@ fn parse_key(input: ViemKeyInput) -> Result<Key, ViemStatus> {
 }
 
 fn mode_to_ffi(mode: Mode, select: bool, native: bool) -> u32 {
-    if native { return match mode { Mode::VisualCharacter => VIEM_MODE_SELECTION_CHARACTER, Mode::VisualLine => VIEM_MODE_SELECTION_LINE, Mode::VisualBlock => VIEM_MODE_SELECTION_BLOCK, _ => unreachable!() }; }
-    if select { return match mode { Mode::VisualCharacter => VIEM_MODE_SELECT_CHARACTER, Mode::VisualLine => VIEM_MODE_SELECT_LINE, Mode::VisualBlock => VIEM_MODE_SELECT_BLOCK, _ => unreachable!() }; }
+    if native {
+        return match mode {
+            Mode::VisualCharacter => VIEM_MODE_SELECTION_CHARACTER,
+            Mode::VisualLine => VIEM_MODE_SELECTION_LINE,
+            Mode::VisualBlock => VIEM_MODE_SELECTION_BLOCK,
+            _ => unreachable!(),
+        };
+    }
+    if select {
+        return match mode {
+            Mode::VisualCharacter => VIEM_MODE_SELECT_CHARACTER,
+            Mode::VisualLine => VIEM_MODE_SELECT_LINE,
+            Mode::VisualBlock => VIEM_MODE_SELECT_BLOCK,
+            _ => unreachable!(),
+        };
+    }
     match mode {
         Mode::Normal => VIEM_MODE_NORMAL,
         Mode::Insert => VIEM_MODE_INSERT,
@@ -4453,8 +4578,7 @@ fn style_error_status(error: StyleError) -> ViemStatus {
 fn style_transaction_status(error: StyleTransactionError) -> ViemStatus {
     match error {
         StyleTransactionError::Definition(error) => style_error_status(error),
-        StyleTransactionError::Unsupported { .. }
-        => ViemStatus::UnsupportedOperation,
+        StyleTransactionError::Unsupported { .. } => ViemStatus::UnsupportedOperation,
         StyleTransactionError::InvalidPropertyTarget { .. } => ViemStatus::InvalidStyleValue,
     }
 }
@@ -4506,7 +4630,9 @@ fn core_status(error: CoreError) -> ViemStatus {
                 crate::document::PositionError::WrongSnapshot { .. } => ViemStatus::StaleRevision,
                 crate::document::PositionError::WrongDocument { .. }
                 | crate::document::PositionError::WrongDomain { .. }
-                | crate::document::PositionError::WrongSourcePart { .. } => ViemStatus::InvalidArgument,
+                | crate::document::PositionError::WrongSourcePart { .. } => {
+                    ViemStatus::InvalidArgument
+                }
                 crate::document::PositionError::InvalidBoundary { .. }
                 | crate::document::PositionError::InvertedRange { .. } => ViemStatus::InvalidRange,
                 crate::document::PositionError::InvalidUnicodeBoundary { .. } => {
@@ -4527,7 +4653,9 @@ fn core_status(error: CoreError) -> ViemStatus {
             ViemStatus::PolicyRequired
         }
         CoreError::NoVisualSelection => ViemStatus::InvalidRange,
-        CoreError::StaleLogicalSelection | CoreError::StaleScriptContinuation => ViemStatus::StaleRevision,
+        CoreError::StaleLogicalSelection | CoreError::StaleScriptContinuation => {
+            ViemStatus::StaleRevision
+        }
         _ => ViemStatus::CoreFailure,
     }
 }
@@ -4610,7 +4738,11 @@ fn summarize_core_outcome(
         };
     Ok(ViemCoreOutcome {
         command_status,
-        mode: mode_to_ffi(command_state.mode(), command_state.is_select_mode(), command_state.is_native_selection()),
+        mode: mode_to_ffi(
+            command_state.mode(),
+            command_state.is_select_mode(),
+            command_state.is_native_selection(),
+        ),
         flags,
         document_revision: core.document().revision().0,
         view_id: view_id.0,
@@ -5018,13 +5150,27 @@ fn style_sheet_identity(document: &Document) -> ViemStyleSheetIdentity {
 }
 
 fn code_style_identity(sheet: &crate::document::StyleSheet) -> ViemStyleSheetIdentity {
-    ViemStyleSheetIdentity { document_id:0, document_revision:0, style_sheet_revision:sheet.revision.0 }
+    ViemStyleSheetIdentity {
+        document_id: 0,
+        document_revision: 0,
+        style_sheet_revision: sheet.revision.0,
+    }
 }
-fn validate_code_style_identity(expected: ViemStyleSheetIdentity, sheet: &crate::document::StyleSheet) -> Result<(), ViemStatus> {
-    if expected.document_id != 0 || expected.document_revision != 0 || expected.style_sheet_revision != sheet.revision.0 { return Err(ViemStatus::StaleRevision); }
+fn validate_code_style_identity(
+    expected: ViemStyleSheetIdentity,
+    sheet: &crate::document::StyleSheet,
+) -> Result<(), ViemStatus> {
+    if expected.document_id != 0
+        || expected.document_revision != 0
+        || expected.style_sheet_revision != sheet.revision.0
+    {
+        return Err(ViemStatus::StaleRevision);
+    }
     Ok(())
 }
-fn export_code_style_snapshot(sheet: &crate::document::StyleSheet) -> Result<StyleSheetExport, ViemStatus> {
+fn export_code_style_snapshot(
+    sheet: &crate::document::StyleSheet,
+) -> Result<StyleSheetExport, ViemStatus> {
     export_style_sheet_snapshot(sheet, code_style_identity(sheet), Format::Code, 0)
 }
 
@@ -5038,21 +5184,59 @@ pub unsafe extern "C" fn viem_code_style_sheet_info(output: *mut ViemStyleSheetI
 /// # Safety
 /// Same bounded, disjoint output-array contract as viem_core_copy_style_sheet.
 #[no_mangle]
-pub unsafe extern "C" fn viem_code_copy_style_sheet(expected: *const ViemStyleSheetIdentity, definitions: *mut ViemStyleDefinition, definition_capacity:u64, properties:*mut ViemStyleProperty, property_capacity:u64, value_items:*mut ViemStyleValueItem, value_item_capacity:u64, dependencies:*mut ViemStyleDependency, dependency_capacity:u64, string_bytes:*mut u8, string_capacity:u64, out_info:*mut ViemStyleSheetInfo) -> ViemStatus {
-    unsafe { viem_core_copy_style_sheet(0, 0,expected,definitions,definition_capacity,properties,property_capacity,value_items,value_item_capacity,dependencies,dependency_capacity,string_bytes,string_capacity,out_info) }
+pub unsafe extern "C" fn viem_code_copy_style_sheet(
+    expected: *const ViemStyleSheetIdentity,
+    definitions: *mut ViemStyleDefinition,
+    definition_capacity: u64,
+    properties: *mut ViemStyleProperty,
+    property_capacity: u64,
+    value_items: *mut ViemStyleValueItem,
+    value_item_capacity: u64,
+    dependencies: *mut ViemStyleDependency,
+    dependency_capacity: u64,
+    string_bytes: *mut u8,
+    string_capacity: u64,
+    out_info: *mut ViemStyleSheetInfo,
+) -> ViemStatus {
+    unsafe {
+        viem_core_copy_style_sheet(
+            0,
+            0,
+            expected,
+            definitions,
+            definition_capacity,
+            properties,
+            property_capacity,
+            value_items,
+            value_item_capacity,
+            dependencies,
+            dependency_capacity,
+            string_bytes,
+            string_capacity,
+            out_info,
+        )
+    }
 }
 
 /// # Safety
 /// Request and nested slices must be valid and disjoint from the output.
 #[no_mangle]
-pub unsafe extern "C" fn viem_code_edit_style(request:*const ViemStyleEdit, output:*mut ViemStyleSheetInfo) -> ViemStatus {
+pub unsafe extern "C" fn viem_code_edit_style(
+    request: *const ViemStyleEdit,
+    output: *mut ViemStyleSheetInfo,
+) -> ViemStatus {
     ffi_boundary(|| {
         let request = unsafe { parse_style_edit_request(request, output)? };
         let sheet = crate::document::code_style::snapshot();
         validate_code_style_identity(request.identity, &sheet)?;
-        let edit = sheet.prepare_generated_field_edit(request.namespace,&request.style,&request.edit).map_err(style_error_status)?;
-        let sheet = crate::document::code_style::edit(sheet.revision,edit).map_err(|_| ViemStatus::InvalidArgument)?;
-        unsafe { output.write(export_code_style_snapshot(&sheet)?.info); }
+        let edit = sheet
+            .prepare_generated_field_edit(request.namespace, &request.style, &request.edit)
+            .map_err(style_error_status)?;
+        let sheet = crate::document::code_style::edit(sheet.revision, edit)
+            .map_err(|_| ViemStatus::InvalidArgument)?;
+        unsafe {
+            output.write(export_code_style_snapshot(&sheet)?.info);
+        }
         crate::background::registry_changed();
         Ok(())
     })
@@ -5061,21 +5245,34 @@ pub unsafe extern "C" fn viem_code_edit_style(request:*const ViemStyleEdit, outp
 /// # Safety
 /// Request and all nested slices must be readable and disjoint from output.
 #[no_mangle]
-pub unsafe extern "C" fn viem_code_create_style(request:*const ViemCreateStyle, output:*mut ViemStyleSheetInfo) -> ViemStatus {
+pub unsafe extern "C" fn viem_code_create_style(
+    request: *const ViemCreateStyle,
+    output: *mut ViemStyleSheetInfo,
+) -> ViemStatus {
     ffi_boundary(|| {
-        let request = unsafe { read_core_request(request,output)? };
-        if request.namespace != VIEM_STYLE_NAMESPACE_CHARACTER || request.next_style_id.length != 0 { return Err(ViemStatus::InvalidArgument); }
-        let id = unsafe { composition_utf8(request.style_id,output)? };
-        let name = unsafe { composition_utf8(request.display_name,output)? };
-        let parent = unsafe { composition_utf8(request.parent_id,output)? };
+        let request = unsafe { read_core_request(request, output)? };
+        if request.namespace != VIEM_STYLE_NAMESPACE_CHARACTER || request.next_style_id.length != 0
+        {
+            return Err(ViemStatus::InvalidArgument);
+        }
+        let id = unsafe { composition_utf8(request.style_id, output)? };
+        let name = unsafe { composition_utf8(request.display_name, output)? };
+        let parent = unsafe { composition_utf8(request.parent_id, output)? };
         let sheet = crate::document::code_style::snapshot();
-        validate_code_style_identity(request.identity,&sheet)?;
+        validate_code_style_identity(request.identity, &sheet)?;
         let edit = crate::document::StyleDefinitionEdit::InsertCharacter {
-            style: crate::document::CharacterStyle {id:StyleId(id),based_on:(!parent.is_empty()).then(|| StyleId(parent)),properties:Default::default()},
-            metadata:crate::document::StyleDefinitionMetadata::generated(name),
+            style: crate::document::CharacterStyle {
+                id: StyleId(id),
+                based_on: (!parent.is_empty()).then(|| StyleId(parent)),
+                properties: Default::default(),
+            },
+            metadata: crate::document::StyleDefinitionMetadata::generated(name),
         };
-        let sheet = crate::document::code_style::edit(sheet.revision,edit).map_err(|_| ViemStatus::InvalidArgument)?;
-        unsafe { output.write(export_code_style_snapshot(&sheet)?.info); }
+        let sheet = crate::document::code_style::edit(sheet.revision, edit)
+            .map_err(|_| ViemStatus::InvalidArgument)?;
+        unsafe {
+            output.write(export_code_style_snapshot(&sheet)?.info);
+        }
         crate::background::registry_changed();
         Ok(())
     })
@@ -5084,15 +5281,26 @@ pub unsafe extern "C" fn viem_code_create_style(request:*const ViemCreateStyle, 
 /// # Safety
 /// Request and nested slices must be readable and disjoint from output.
 #[no_mangle]
-pub unsafe extern "C" fn viem_code_delete_style(request:*const ViemDeleteStyle, output:*mut ViemStyleSheetInfo) -> ViemStatus {
+pub unsafe extern "C" fn viem_code_delete_style(
+    request: *const ViemDeleteStyle,
+    output: *mut ViemStyleSheetInfo,
+) -> ViemStatus {
     ffi_boundary(|| {
-        let request = unsafe { read_core_request(request,output)? };
-        if request.namespace != VIEM_STYLE_NAMESPACE_CHARACTER { return Err(ViemStatus::InvalidArgument); }
-        let id = unsafe { composition_utf8(request.style_id,output)? };
+        let request = unsafe { read_core_request(request, output)? };
+        if request.namespace != VIEM_STYLE_NAMESPACE_CHARACTER {
+            return Err(ViemStatus::InvalidArgument);
+        }
+        let id = unsafe { composition_utf8(request.style_id, output)? };
         let sheet = crate::document::code_style::snapshot();
-        validate_code_style_identity(request.identity,&sheet)?;
-        let sheet = crate::document::code_style::edit(sheet.revision,crate::document::StyleDefinitionEdit::DeleteCharacter(StyleId(id))).map_err(|_| ViemStatus::InvalidArgument)?;
-        unsafe { output.write(export_code_style_snapshot(&sheet)?.info); }
+        validate_code_style_identity(request.identity, &sheet)?;
+        let sheet = crate::document::code_style::edit(
+            sheet.revision,
+            crate::document::StyleDefinitionEdit::DeleteCharacter(StyleId(id)),
+        )
+        .map_err(|_| ViemStatus::InvalidArgument)?;
+        unsafe {
+            output.write(export_code_style_snapshot(&sheet)?.info);
+        }
         crate::background::registry_changed();
         Ok(())
     })
@@ -5124,7 +5332,9 @@ pub unsafe extern "C" fn viem_code_materialize_style(
         if crate::document::code_style::resolve_name(&sheet, name).is_none() {
             return Err(ViemStatus::ResourceExhausted);
         }
-        unsafe { output.write(export_code_style_snapshot(&sheet)?.info); }
+        unsafe {
+            output.write(export_code_style_snapshot(&sheet)?.info);
+        }
         crate::background::registry_changed();
         Ok(())
     })
@@ -5133,20 +5343,40 @@ pub unsafe extern "C" fn viem_code_materialize_style(
 /// # Safety
 /// The input slice must remain readable during this call. Empty resets defaults.
 #[no_mangle]
-pub unsafe extern "C" fn viem_code_replace_style_json(input:*const u8, length:u64) -> ViemStatus {
-    ffi_boundary(|| { let bytes = unsafe { input_bytes(input,length)? }; crate::document::code_style::replace_json(bytes).map_err(|_| ViemStatus::InvalidArgument)?; crate::background::registry_changed(); Ok(()) })
+pub unsafe extern "C" fn viem_code_replace_style_json(input: *const u8, length: u64) -> ViemStatus {
+    ffi_boundary(|| {
+        let bytes = unsafe { input_bytes(input, length)? };
+        crate::document::code_style::replace_json(bytes)
+            .map_err(|_| ViemStatus::InvalidArgument)?;
+        crate::background::registry_changed();
+        Ok(())
+    })
 }
 
 /// # Safety
 /// Uses the standard disjoint two-pass byte-buffer contract.
 #[no_mangle]
-pub unsafe extern "C" fn viem_code_export_style_json(output:*mut u8, capacity:u64, required:*mut u64) -> ViemStatus {
+pub unsafe extern "C" fn viem_code_export_style_json(
+    output: *mut u8,
+    capacity: u64,
+    required: *mut u64,
+) -> ViemStatus {
     ffi_boundary(|| {
-        validate_disjoint_regions(&[typed_pointer_region(output,capacity)?,typed_pointer_region(required,1)?])?;
-        let bytes = crate::document::code_style::export_json().map_err(|_| ViemStatus::CoreFailure)?;
-        unsafe { required.write(bytes.len() as u64); }
-        if capacity < bytes.len() as u64 { return Err(ViemStatus::BufferTooSmall); }
-        unsafe { copy_output(&bytes,output); }
+        validate_disjoint_regions(&[
+            typed_pointer_region(output, capacity)?,
+            typed_pointer_region(required, 1)?,
+        ])?;
+        let bytes =
+            crate::document::code_style::export_json().map_err(|_| ViemStatus::CoreFailure)?;
+        unsafe {
+            required.write(bytes.len() as u64);
+        }
+        if capacity < bytes.len() as u64 {
+            return Err(ViemStatus::BufferTooSmall);
+        }
+        unsafe {
+            copy_output(&bytes, output);
+        }
         Ok(())
     })
 }
@@ -5173,7 +5403,6 @@ fn style_role_to_ffi(role: BlockRole) -> u32 {
         BlockRole::ListItem => VIEM_STYLE_ROLE_LIST_ITEM,
         BlockRole::Table => VIEM_STYLE_ROLE_TABLE,
         BlockRole::Container => VIEM_STYLE_ROLE_CONTAINER,
-
     }
 }
 
@@ -5250,10 +5479,7 @@ style_property_ids! {
     CharacterLetterSpacing => VIEM_STYLE_PROPERTY_CHARACTER_LETTER_SPACING,
 }
 
-fn push_style_string(
-    strings: &mut Vec<u8>,
-    value: &str,
-) -> Result<ViemStyleStringRef, ViemStatus> {
+fn push_style_string(strings: &mut Vec<u8>, value: &str) -> Result<ViemStyleStringRef, ViemStatus> {
     let offset = checked_export_count(strings.len())?;
     let length = checked_export_count(value.len())?;
     strings
@@ -5392,7 +5618,9 @@ fn declared_character_property(
             .font_families
             .clone()
             .map(StylePropertyValue::FontFamilies),
-        StyleProperty::CharacterFontFace => properties.font_face.clone().map(StylePropertyValue::Text),
+        StyleProperty::CharacterFontFace => {
+            properties.font_face.clone().map(StylePropertyValue::Text)
+        }
         StyleProperty::CharacterFontAxes => properties
             .font_axes
             .clone()
@@ -5407,7 +5635,9 @@ fn declared_character_property(
         StyleProperty::CharacterForeground => properties.foreground.map(StylePropertyValue::Color),
         StyleProperty::CharacterBackground => properties.background.map(StylePropertyValue::Color),
         StyleProperty::CharacterUnderline => properties.underline.map(StylePropertyValue::Boolean),
-        StyleProperty::CharacterSuperscript => properties.superscript.map(StylePropertyValue::Boolean),
+        StyleProperty::CharacterSuperscript => {
+            properties.superscript.map(StylePropertyValue::Boolean)
+        }
         StyleProperty::CharacterSubscript => properties.subscript.map(StylePropertyValue::Boolean),
         StyleProperty::CharacterStrikethrough => {
             properties.strikethrough.map(StylePropertyValue::Boolean)
@@ -5443,12 +5673,24 @@ fn declared_block_property(
         StyleProperty::BlockPaddingLeft => block.padding_left.map(StylePropertyValue::Float),
         StyleProperty::BlockBorderTopWidth => block.border_top_width.map(StylePropertyValue::Float),
         StyleProperty::BlockBorderTopColor => block.border_top_color.map(StylePropertyValue::Color),
-        StyleProperty::BlockBorderRightWidth => block.border_right_width.map(StylePropertyValue::Float),
-        StyleProperty::BlockBorderRightColor => block.border_right_color.map(StylePropertyValue::Color),
-        StyleProperty::BlockBorderBottomWidth => block.border_bottom_width.map(StylePropertyValue::Float),
-        StyleProperty::BlockBorderBottomColor => block.border_bottom_color.map(StylePropertyValue::Color),
-        StyleProperty::BlockBorderLeftWidth => block.border_left_width.map(StylePropertyValue::Float),
-        StyleProperty::BlockBorderLeftColor => block.border_left_color.map(StylePropertyValue::Color),
+        StyleProperty::BlockBorderRightWidth => {
+            block.border_right_width.map(StylePropertyValue::Float)
+        }
+        StyleProperty::BlockBorderRightColor => {
+            block.border_right_color.map(StylePropertyValue::Color)
+        }
+        StyleProperty::BlockBorderBottomWidth => {
+            block.border_bottom_width.map(StylePropertyValue::Float)
+        }
+        StyleProperty::BlockBorderBottomColor => {
+            block.border_bottom_color.map(StylePropertyValue::Color)
+        }
+        StyleProperty::BlockBorderLeftWidth => {
+            block.border_left_width.map(StylePropertyValue::Float)
+        }
+        StyleProperty::BlockBorderLeftColor => {
+            block.border_left_color.map(StylePropertyValue::Color)
+        }
         StyleProperty::BlockBackground => block.background.map(StylePropertyValue::Color),
 
         StyleProperty::CanvasBackground => block.background.map(StylePropertyValue::Color),
@@ -5456,9 +5698,7 @@ fn declared_block_property(
         StyleProperty::CanvasPaddingRight => block.padding_right.map(StylePropertyValue::Float),
         StyleProperty::CanvasPaddingBottom => block.padding_bottom.map(StylePropertyValue::Float),
         StyleProperty::CanvasPaddingLeft => block.padding_left.map(StylePropertyValue::Float),
-        StyleProperty::BlockMarginTop => {
-            block.margin_top.map(StylePropertyValue::Float)
-        }
+        StyleProperty::BlockMarginTop => block.margin_top.map(StylePropertyValue::Float),
         StyleProperty::BlockMarginBottom => block.margin_bottom.map(StylePropertyValue::Float),
         StyleProperty::ParagraphLineSpacing => {
             block.line_spacing.map(StylePropertyValue::LineSpacing)
@@ -5487,7 +5727,9 @@ fn effective_character_property(
     property: StyleProperty,
 ) -> Option<StylePropertyValue> {
     match property {
-        StyleProperty::CharacterFontFace => Some(StylePropertyValue::Text(properties.font_face.clone())),
+        StyleProperty::CharacterFontFace => {
+            Some(StylePropertyValue::Text(properties.font_face.clone()))
+        }
         StyleProperty::CharacterFontAxes => {
             Some(StylePropertyValue::FontAxes(properties.font_axes.clone()))
         }
@@ -5507,8 +5749,12 @@ fn effective_character_property(
         StyleProperty::CharacterUnderline => {
             Some(StylePropertyValue::Boolean(properties.underline))
         }
-        StyleProperty::CharacterSuperscript => Some(StylePropertyValue::Boolean(properties.superscript)),
-        StyleProperty::CharacterSubscript => Some(StylePropertyValue::Boolean(properties.subscript)),
+        StyleProperty::CharacterSuperscript => {
+            Some(StylePropertyValue::Boolean(properties.superscript))
+        }
+        StyleProperty::CharacterSubscript => {
+            Some(StylePropertyValue::Boolean(properties.subscript))
+        }
         StyleProperty::CharacterStrikethrough => {
             Some(StylePropertyValue::Boolean(properties.strikethrough))
         }
@@ -5555,24 +5801,46 @@ fn effective_paragraph_property(
         StyleProperty::BlockMarginLeft => Some(StylePropertyValue::Float(resolved.margin_left)),
         StyleProperty::BlockPaddingTop => Some(StylePropertyValue::Float(resolved.padding_top)),
         StyleProperty::BlockPaddingRight => Some(StylePropertyValue::Float(resolved.padding_right)),
-        StyleProperty::BlockPaddingBottom => Some(StylePropertyValue::Float(resolved.padding_bottom)),
+        StyleProperty::BlockPaddingBottom => {
+            Some(StylePropertyValue::Float(resolved.padding_bottom))
+        }
         StyleProperty::BlockPaddingLeft => Some(StylePropertyValue::Float(resolved.padding_left)),
-        StyleProperty::BlockBorderTopWidth => Some(StylePropertyValue::Float(resolved.border_top_width)),
-        StyleProperty::BlockBorderTopColor => Some(StylePropertyValue::Color(resolved.border_top_color.unwrap_or(resolved.character.foreground))),
-        StyleProperty::BlockBorderRightWidth => Some(StylePropertyValue::Float(resolved.border_right_width)),
-        StyleProperty::BlockBorderRightColor => Some(StylePropertyValue::Color(resolved.border_right_color.unwrap_or(resolved.character.foreground))),
-        StyleProperty::BlockBorderBottomWidth => Some(StylePropertyValue::Float(resolved.border_bottom_width)),
-        StyleProperty::BlockBorderBottomColor => Some(StylePropertyValue::Color(resolved.border_bottom_color.unwrap_or(resolved.character.foreground))),
-        StyleProperty::BlockBorderLeftWidth => Some(StylePropertyValue::Float(resolved.border_left_width)),
-        StyleProperty::BlockBorderLeftColor => Some(StylePropertyValue::Color(resolved.border_left_color.unwrap_or(resolved.character.foreground))),
+        StyleProperty::BlockBorderTopWidth => {
+            Some(StylePropertyValue::Float(resolved.border_top_width))
+        }
+        StyleProperty::BlockBorderTopColor => Some(StylePropertyValue::Color(
+            resolved
+                .border_top_color
+                .unwrap_or(resolved.character.foreground),
+        )),
+        StyleProperty::BlockBorderRightWidth => {
+            Some(StylePropertyValue::Float(resolved.border_right_width))
+        }
+        StyleProperty::BlockBorderRightColor => Some(StylePropertyValue::Color(
+            resolved
+                .border_right_color
+                .unwrap_or(resolved.character.foreground),
+        )),
+        StyleProperty::BlockBorderBottomWidth => {
+            Some(StylePropertyValue::Float(resolved.border_bottom_width))
+        }
+        StyleProperty::BlockBorderBottomColor => Some(StylePropertyValue::Color(
+            resolved
+                .border_bottom_color
+                .unwrap_or(resolved.character.foreground),
+        )),
+        StyleProperty::BlockBorderLeftWidth => {
+            Some(StylePropertyValue::Float(resolved.border_left_width))
+        }
+        StyleProperty::BlockBorderLeftColor => Some(StylePropertyValue::Color(
+            resolved
+                .border_left_color
+                .unwrap_or(resolved.character.foreground),
+        )),
         StyleProperty::BlockBackground => resolved.background.map(StylePropertyValue::Color),
 
-        StyleProperty::BlockMarginTop => {
-            Some(StylePropertyValue::Float(resolved.margin_top))
-        }
-        StyleProperty::BlockMarginBottom => {
-            Some(StylePropertyValue::Float(resolved.margin_bottom))
-        }
+        StyleProperty::BlockMarginTop => Some(StylePropertyValue::Float(resolved.margin_top)),
+        StyleProperty::BlockMarginBottom => Some(StylePropertyValue::Float(resolved.margin_bottom)),
         StyleProperty::ParagraphLineSpacing => {
             Some(StylePropertyValue::LineSpacing(resolved.line_spacing))
         }
@@ -5708,26 +5976,49 @@ fn generated_style_capabilities(
     capabilities
 }
 
-fn style_sheet_export_for(handle: ViemCoreHandle, expected: Option<ViemStyleSheetIdentity>, gutter: u32) -> Result<StyleSheetExport, ViemStatus> {
+fn style_sheet_export_for(
+    handle: ViemCoreHandle,
+    expected: Option<ViemStyleSheetIdentity>,
+    gutter: u32,
+) -> Result<StyleSheetExport, ViemStatus> {
     if handle == 0 {
         let sheet = crate::document::code_style::snapshot();
-        if let Some(identity) = expected { validate_code_style_identity(identity, &sheet)?; }
+        if let Some(identity) = expected {
+            validate_code_style_identity(identity, &sheet)?;
+        }
         export_style_sheet_snapshot(&sheet, code_style_identity(&sheet), Format::Code, gutter)
     } else {
         with_core(handle, |core| {
             let doc = core.document();
-            if let Some(identity) = expected { validate_style_sheet_identity(identity, doc)?; }
-            export_style_sheet_snapshot(doc.projection().style_sheet(), style_sheet_identity(doc), doc.format(), gutter)
+            if let Some(identity) = expected {
+                validate_style_sheet_identity(identity, doc)?;
+            }
+            export_style_sheet_snapshot(
+                doc.projection().style_sheet(),
+                style_sheet_identity(doc),
+                doc.format(),
+                gutter,
+            )
         })
     }
 }
 
 #[cfg(test)]
 fn export_style_sheet(document: &Document) -> Result<StyleSheetExport, ViemStatus> {
-    export_style_sheet_snapshot(document.projection().style_sheet(), style_sheet_identity(document), document.format(), 0)
+    export_style_sheet_snapshot(
+        document.projection().style_sheet(),
+        style_sheet_identity(document),
+        document.format(),
+        0,
+    )
 }
 
-fn export_style_sheet_snapshot(sheet: &crate::document::StyleSheet, identity: ViemStyleSheetIdentity, format: Format, gutter: u32) -> Result<StyleSheetExport, ViemStatus> {
+fn export_style_sheet_snapshot(
+    sheet: &crate::document::StyleSheet,
+    identity: ViemStyleSheetIdentity,
+    format: Format,
+    gutter: u32,
+) -> Result<StyleSheetExport, ViemStatus> {
     let underlay = match gutter {
         0 | VIEM_LINE_NUMBER_PLAIN => None,
         VIEM_LINE_NUMBER_DIFF_ADDED => Some(StyleId::diff_added_line()),
@@ -5742,11 +6033,20 @@ fn export_style_sheet_snapshot(sheet: &crate::document::StyleSheet, identity: Vi
     let mut dependencies = Vec::new();
     let mut strings = Vec::new();
     definitions
-        .try_reserve(if gutter_only { 2 } else { sheet.block_style_count() + sheet.character_style_count() })
+        .try_reserve(if gutter_only {
+            2
+        } else {
+            sheet.block_style_count() + sheet.character_style_count()
+        })
         .map_err(|_| ViemStatus::ResourceExhausted)?;
 
-    for style in sheet.block_styles().filter(|style| style.role != BlockRole::Document) {
-        if gutter_only && sheet.builtin_line_number_kind(style).is_none() { continue; }
+    for style in sheet
+        .block_styles()
+        .filter(|style| style.role != BlockRole::Document)
+    {
+        if gutter_only && sheet.builtin_line_number_kind(style).is_none() {
+            continue;
+        }
         let metadata = sheet
             .block_style_metadata(&style.id)
             .ok_or(ViemStatus::CoreFailure)?;
@@ -5757,7 +6057,13 @@ fn export_style_sheet_snapshot(sheet: &crate::document::StyleSheet, identity: Vi
                 CHARACTER_STYLE_PROPERTIES.as_slice(),
             ]
             .concat(),
-            BlockRole::Paragraph | BlockRole::Quote | BlockRole::CodeBlock | BlockRole::List | BlockRole::ListItem | BlockRole::Table | BlockRole::Container => [
+            BlockRole::Paragraph
+            | BlockRole::Quote
+            | BlockRole::CodeBlock
+            | BlockRole::List
+            | BlockRole::ListItem
+            | BlockRole::Table
+            | BlockRole::Container => [
                 PARAGRAPH_STYLE_PROPERTIES.as_slice(),
                 CHARACTER_STYLE_PROPERTIES.as_slice(),
             ]
@@ -5788,7 +6094,13 @@ fn export_style_sheet_snapshot(sheet: &crate::document::StyleSheet, identity: Vi
                     )?;
                 }
             }
-            BlockRole::Paragraph | BlockRole::Quote | BlockRole::CodeBlock | BlockRole::List | BlockRole::ListItem | BlockRole::Table | BlockRole::Container => {
+            BlockRole::Paragraph
+            | BlockRole::Quote
+            | BlockRole::CodeBlock
+            | BlockRole::List
+            | BlockRole::ListItem
+            | BlockRole::Table
+            | BlockRole::Container => {
                 let resolved = sheet
                     .resolve_assigned_paragraph_style_in_container_with_contributions(
                         &assignment,
@@ -5836,31 +6148,41 @@ fn export_style_sheet_snapshot(sheet: &crate::document::StyleSheet, identity: Vi
         } else {
             ViemStyleStringRef::default()
         };
-        if style.id.is_internal_in(StyleNamespace::Block) { flags |= VIEM_STYLE_DEFINITION_INTERNAL; }
+        if style.id.is_internal_in(StyleNamespace::Block) {
+            flags |= VIEM_STYLE_DEFINITION_INTERNAL;
+        }
         if let Some(current) = sheet.builtin_line_number_kind(style) {
             flags |= VIEM_STYLE_DEFINITION_LINE_NUMBER;
-            if current { flags |= VIEM_STYLE_DEFINITION_CURRENT_LINE_NUMBER; }
+            if current {
+                flags |= VIEM_STYLE_DEFINITION_CURRENT_LINE_NUMBER;
+            }
         }
         if is_base_paragraph {
             flags |= VIEM_STYLE_DEFINITION_BASE_PARAGRAPH;
         }
         definitions.push(ViemStyleDefinition {
-            parent_variant: sheet.parent_variant(StyleNamespace::Block, &style.id).map_or(0, |v| v.abi_value()),
+            parent_variant: sheet
+                .parent_variant(StyleNamespace::Block, &style.id)
+                .map_or(0, |v| v.abi_value()),
             flags,
             namespace: VIEM_STYLE_NAMESPACE_BLOCK,
             role: style_role_to_ffi(style.role),
             origin: style_origin_to_ffi(metadata.origin),
-            capabilities: if style.id.is_internal_in(StyleNamespace::Block) { VIEM_STYLE_CAPABILITY_EDIT_DECLARATIONS } else { (generated_style_capabilities(
-                metadata.origin,
-                is_base_paragraph,
-                Some(style.role),
-            ) & if format.is_code() { !VIEM_STYLE_CAPABILITY_EDIT_NEXT_STYLE } else { u32::MAX }) | if format.is_markdown()
-                && style.id.supports_markdown_paragraph_assignment()
-            {
-                VIEM_STYLE_CAPABILITY_ASSIGN
+            capabilities: if style.id.is_internal_in(StyleNamespace::Block) {
+                VIEM_STYLE_CAPABILITY_EDIT_DECLARATIONS
             } else {
-                0
-            } },
+                (generated_style_capabilities(metadata.origin, is_base_paragraph, Some(style.role))
+                    & if format.is_code() {
+                        !VIEM_STYLE_CAPABILITY_EDIT_NEXT_STYLE
+                    } else {
+                        u32::MAX
+                    })
+                    | if format.is_markdown() && style.id.supports_markdown_paragraph_assignment() {
+                        VIEM_STYLE_CAPABILITY_ASSIGN
+                    } else {
+                        0
+                    }
+            },
             stable_id: push_style_string(&mut strings, &style.id.0)?,
             display_name: push_style_string(&mut strings, &metadata.display_name)?,
             parent_id,
@@ -5870,7 +6192,10 @@ fn export_style_sheet_snapshot(sheet: &crate::document::StyleSheet, identity: Vi
         });
     }
 
-    for style in sheet.character_styles().take(if gutter_only { 0 } else { usize::MAX }) {
+    for style in sheet
+        .character_styles()
+        .take(if gutter_only { 0 } else { usize::MAX })
+    {
         let metadata = sheet
             .character_style_metadata(&style.id)
             .ok_or(ViemStatus::CoreFailure)?;
@@ -5914,7 +6239,9 @@ fn export_style_sheet_snapshot(sheet: &crate::document::StyleSheet, identity: Vi
             ViemStyleStringRef::default()
         };
         definitions.push(ViemStyleDefinition {
-            parent_variant: sheet.parent_variant(StyleNamespace::Character, &style.id).map_or(0, |v| v.abi_value()),
+            parent_variant: sheet
+                .parent_variant(StyleNamespace::Character, &style.id)
+                .map_or(0, |v| v.abi_value()),
             flags,
             namespace: VIEM_STYLE_NAMESPACE_CHARACTER,
             role: VIEM_STYLE_ROLE_NONE,
@@ -5922,16 +6249,12 @@ fn export_style_sheet_snapshot(sheet: &crate::document::StyleSheet, identity: Vi
             capabilities: if style.id.is_internal_in(StyleNamespace::Character) {
                 VIEM_STYLE_CAPABILITY_EDIT_DECLARATIONS
             } else {
-                generated_style_capabilities(
-                    metadata.origin,
-                    is_base,
-                    None,
-                    ) | if format.is_markdown() && matches!(style.id.0.as_str(), "Code" | "Comment")
-                {
-                    VIEM_STYLE_CAPABILITY_ASSIGN
-                } else {
-                    0
-                }
+                generated_style_capabilities(metadata.origin, is_base, None)
+                    | if format.is_markdown() && matches!(style.id.0.as_str(), "Code" | "Comment") {
+                        VIEM_STYLE_CAPABILITY_ASSIGN
+                    } else {
+                        0
+                    }
             },
             stable_id: push_style_string(&mut strings, &style.id.0)?,
             display_name: push_style_string(&mut strings, &metadata.display_name)?,
@@ -6105,8 +6428,7 @@ fn validate_command_line_identity(
     expected: ViemCommandLineIdentity,
     actual: ViemCommandLineIdentity,
 ) -> Result<(), ViemStatus> {
-    if !command_line_kind_is_valid(expected.kind)
-    {
+    if !command_line_kind_is_valid(expected.kind) {
         return Err(ViemStatus::InvalidArgument);
     }
     (expected.kind == actual.kind
@@ -6123,9 +6445,9 @@ fn visual_block_status(error: VisualBlockError) -> ViemStatus {
         VisualBlockError::WrongDocument { .. }
         | VisualBlockError::WrongDocumentRevision { .. }
         | VisualBlockError::StaleLayout { .. } => ViemStatus::StaleRevision,
-        VisualBlockError::EndpointNotInLayout(_) | VisualBlockError::EmptyLayout | VisualBlockError::NeedsLayout(_) => {
-            ViemStatus::OutsideLayoutCoverage
-        }
+        VisualBlockError::EndpointNotInLayout(_)
+        | VisualBlockError::EmptyLayout
+        | VisualBlockError::NeedsLayout(_) => ViemStatus::OutsideLayoutCoverage,
         VisualBlockError::NonGraphemeBoundary(_) => ViemStatus::NotGraphemeBoundary,
         VisualBlockError::InvalidX => ViemStatus::InvalidArgument,
         VisualBlockError::TextDoesNotMatchLayout
@@ -6146,7 +6468,11 @@ fn checked_selection_range(
 
 /// Visible tables that a linear selection completely contains. They are
 /// painted as complete cells, as a cell selection is.
-fn wholly_selected_tables(document: &Document, snapshot: &LayoutSnapshot, range: &std::ops::Range<usize>) -> Vec<u64> {
+fn wholly_selected_tables(
+    document: &Document,
+    snapshot: &LayoutSnapshot,
+    range: &std::ops::Range<usize>,
+) -> Vec<u64> {
     let mut checked = Vec::new();
     let mut whole = Vec::new();
     for cell in snapshot.table_cells() {
@@ -6154,8 +6480,14 @@ fn wholly_selected_tables(document: &Document, snapshot: &LayoutSnapshot, range:
             continue;
         }
         checked.push(cell.table_id);
-        if document.projection().table_at(cell.text_range.start).is_some_and(|table| table.id == cell.table_id
-            && range.start <= table.range.start && table.range.end <= range.end)
+        if document
+            .projection()
+            .table_at(cell.text_range.start)
+            .is_some_and(|table| {
+                table.id == cell.table_id
+                    && range.start <= table.range.start
+                    && table.range.end <= range.end
+            })
         {
             whole.push(cell.table_id);
         }
@@ -6250,7 +6582,10 @@ fn export_visual_selection(
     // The base selection is retained for cancellation, but its coordinates do
     // not belong to the temporary marked-text layout. Composition has its own
     // selected range and caret export; do not paint the replaced base range.
-    let composing = core.composition_overlay(view_id).map_err(core_status)?.is_some();
+    let composing = core
+        .composition_overlay(view_id)
+        .map_err(core_status)?
+        .is_some();
     let kind = match state.mode() {
         _ if composing => VIEM_VISUAL_SELECTION_KIND_NONE,
         Mode::VisualCharacter | Mode::VisualLine => {
@@ -6286,7 +6621,11 @@ fn export_visual_selection(
         Mode::VisualBlock => {
             let selection = state.visual_block().ok_or(ViemStatus::CoreFailure)?;
             let resolved = if state.visual_block_to_line_end() {
-                resolve_block_selection_to_line_end(selection, snapshot, &document.hard_line_snapshot())
+                resolve_block_selection_to_line_end(
+                    selection,
+                    snapshot,
+                    &document.hard_line_snapshot(),
+                )
             } else {
                 resolve_block_selection(selection, snapshot, &document.hard_line_snapshot())
             }
@@ -6376,8 +6715,7 @@ fn validate_visual_selection_identity(
     snapshot: &LayoutSnapshot,
     view_id: ViewId,
 ) -> Result<(), ViemStatus> {
-    if !visual_selection_kind_is_valid(expected.kind)
-    {
+    if !visual_selection_kind_is_valid(expected.kind) {
         return Err(ViemStatus::InvalidArgument);
     }
     validate_snapshot_identity(expected.layout, snapshot, view_id)?;
@@ -6514,8 +6852,7 @@ fn validate_logical_selection_identity(
     expected: ViemLogicalSelectionIdentity,
     actual: ViemLogicalSelectionIdentity,
 ) -> Result<(), ViemStatus> {
-    if !logical_selection_kind_is_valid(expected.kind)
-    {
+    if !logical_selection_kind_is_valid(expected.kind) {
         return Err(ViemStatus::InvalidArgument);
     }
     (expected.kind == actual.kind
@@ -6684,7 +7021,11 @@ fn summarize_view_presentation(
         active_count: state.active_count().unwrap_or(0) as u64,
         pending_command,
         flags,
-        mode: mode_to_ffi(state.mode(), state.is_select_mode(), state.is_native_selection()),
+        mode: mode_to_ffi(
+            state.mode(),
+            state.is_select_mode(),
+            state.is_native_selection(),
+        ),
         cursor_affinity: affinity_to_ffi(cursor_affinity),
         visual_anchor_affinity,
         document_id: core.document().id().0,
@@ -6792,11 +7133,7 @@ unsafe fn read_style_edit_group(
 ) -> Result<ViemStyleEditGroup, ViemStatus> {
     typed_pointer_region(pointer, 1)?;
     let group = unsafe { pointer.read() };
-    if group.flags != 0
-        || group.token == 0
-        || group.view_id == 0
-        || group.document_id == 0
-    {
+    if group.flags != 0 || group.token == 0 || group.view_id == 0 || group.document_id == 0 {
         return Err(ViemStatus::InvalidStyleEditGroup);
     }
     Ok(group)
@@ -6808,8 +7145,7 @@ unsafe fn read_command_line_identity(
     typed_pointer_region(pointer, 1)?;
     // SAFETY: The pointer is non-null, aligned, and caller-owned for this call.
     let identity = unsafe { pointer.read() };
-    if !command_line_kind_is_valid(identity.kind)
-    {
+    if !command_line_kind_is_valid(identity.kind) {
         return Err(ViemStatus::InvalidArgument);
     }
     Ok(identity)
@@ -6821,8 +7157,7 @@ unsafe fn read_visual_selection_identity(
     typed_pointer_region(pointer, 1)?;
     // SAFETY: The pointer is non-null, aligned, and caller-owned for this call.
     let identity = unsafe { pointer.read() };
-    if !visual_selection_kind_is_valid(identity.kind)
-    {
+    if !visual_selection_kind_is_valid(identity.kind) {
         return Err(ViemStatus::InvalidArgument);
     }
     Ok(identity)
@@ -6884,12 +7219,7 @@ unsafe fn composition_utf8<O>(
     if value.data.is_null() && length != 0 {
         return Err(ViemStatus::NullPointer);
     }
-    if pointer_ranges_overlap(
-        value.data,
-        length,
-        out_outcome.cast(),
-        size_of::<O>(),
-    ) {
+    if pointer_ranges_overlap(value.data, length, out_outcome.cast(), size_of::<O>()) {
         return Err(ViemStatus::InvalidArgument);
     }
     let bytes = unsafe { input_bytes(value.data, value.length)? };
@@ -7163,8 +7493,7 @@ unsafe fn parse_style_edit_request<O>(
     out_outcome: *mut O,
 ) -> Result<ParsedStyleEdit, ViemStatus> {
     let request = unsafe { read_core_request(request, out_outcome)? };
-    if request.flags != 0
-    {
+    if request.flags != 0 {
         return Err(ViemStatus::InvalidArgument);
     }
     let namespace = parse_style_namespace(request.namespace)?;
@@ -7214,7 +7543,9 @@ unsafe fn parse_style_edit_request<O>(
             }
             match request.operation {
                 VIEM_STYLE_EDIT_SET_PARENT_VARIANT => StyleDefinitionFieldEdit::SetParentVariant(
-                    crate::document::ThemeVariant::parse(&target).ok_or(ViemStatus::InvalidStyleRelationship)?),
+                    crate::document::ThemeVariant::parse(&target)
+                        .ok_or(ViemStatus::InvalidStyleRelationship)?,
+                ),
                 VIEM_STYLE_EDIT_SET_PARENT => {
                     StyleDefinitionFieldEdit::SetParent(Some(StyleId(target)))
                 }
@@ -7277,8 +7608,15 @@ fn dispatch_input_with_effects(
     input: InputEvent,
     clipboard: ClipboardCommandContext,
 ) -> Result<(ViemCoreOutcome, Option<OwnedEffectBatch>), ViemStatus> {
-    dispatch_event_with_effects(core, view,
-        CoreEvent::InputWithClipboard { input, clipboard: clipboard.clone() }, clipboard)
+    dispatch_event_with_effects(
+        core,
+        view,
+        CoreEvent::InputWithClipboard {
+            input,
+            clipboard: clipboard.clone(),
+        },
+        clipboard,
+    )
 }
 
 fn dispatch_event_with_effects(
@@ -7314,7 +7652,11 @@ fn publish_input_turn(
 ) -> Result<(ViemCoreOutcome, ViemEffectBatchHandle), ViemStatus> {
     let (outcome, effects) = with_core_mut(handle, |core| {
         if matches!(&input, InputEvent::Key(Key::NativeAction(_)))
-            && core.composition_overlay(ViewId(view)).map_err(core_status)?.is_some() {
+            && core
+                .composition_overlay(ViewId(view))
+                .map_err(core_status)?
+                .is_some()
+        {
             return Err(ViemStatus::InvalidArgument);
         }
         dispatch_input_with_effects(core, view, input, clipboard)
@@ -7458,7 +7800,10 @@ pub unsafe extern "C" fn viem_core_revision(
             return Err(ViemStatus::InvalidArgument);
         }
         unsafe { out_revision.write(0) };
-        let revision = with_core(handle, |core| { core.focus_buffer(); Ok(core.document().revision().0) })?;
+        let revision = with_core(handle, |core| {
+            core.focus_buffer();
+            Ok(core.document().revision().0)
+        })?;
         unsafe { out_revision.write(revision) };
         Ok(())
     })
@@ -7480,7 +7825,9 @@ pub unsafe extern "C" fn viem_core_document_state(
         let state = with_core(handle, |core| {
             core.focus_buffer();
             let mut state = summarize_document_state(core.document());
-            if core.is_markdown_source() { state.flags |= VIEM_DOCUMENT_STATE_MARKDOWN_SOURCE; }
+            if core.is_markdown_source() {
+                state.flags |= VIEM_DOCUMENT_STATE_MARKDOWN_SOURCE;
+            }
             Ok(state)
         })?;
         unsafe { out_state.write(state) };
@@ -7507,7 +7854,9 @@ pub unsafe extern "C" fn viem_core_view_document_state(
         let state = with_core(handle, |core| {
             let format = core.view_format(ViewId(view)).map_err(core_status)?;
             let mut state = summarize_document_state_as(core.view_document(ViewId(view)), format);
-            if core.is_markdown_source() { state.flags |= VIEM_DOCUMENT_STATE_MARKDOWN_SOURCE; }
+            if core.is_markdown_source() {
+                state.flags |= VIEM_DOCUMENT_STATE_MARKDOWN_SOURCE;
+            }
             Ok(state)
         })?;
         unsafe { out_state.write(state) };
@@ -7531,7 +7880,9 @@ pub unsafe extern "C" fn viem_core_view_display(
         typed_pointer_region(out_display, 1)?;
         unsafe { out_display.write(VIEM_VIEW_DISPLAY_DEFAULT) };
         let presentation = with_core(handle, |core| {
-            core.view_presentation(ViewId(view)).map(display_to_ffi).map_err(core_status)
+            core.view_presentation(ViewId(view))
+                .map(display_to_ffi)
+                .map_err(core_status)
         })?;
         unsafe { out_display.write(presentation) };
         Ok(())
@@ -7560,7 +7911,9 @@ pub unsafe extern "C" fn viem_core_view_set_display(
             if presentation.preview && !core.document().is_markdown_buffer() {
                 return Err(ViemStatus::UnsupportedOperation);
             }
-            let result = core.set_view_presentation(ViewId(view), presentation).map_err(core_status)?;
+            let result = core
+                .set_view_presentation(ViewId(view), presentation)
+                .map_err(core_status)?;
             summarize_core_outcome(core, ViewId(view), Some(&result))
         })?;
         unsafe { out_outcome.write(outcome) };
@@ -7623,11 +7976,13 @@ pub unsafe extern "C" fn viem_core_copy_formatted_utf8_range(
         let start = usize::try_from(request.utf8_start).map_err(|_| ViemStatus::LengthOverflow)?;
         let end = usize::try_from(request.utf8_end).map_err(|_| ViemStatus::LengthOverflow)?;
         let bytes = with_core(handle, |core| {
-            with_formatted_snapshot(request.identity, core.document(), |document| document
-                .hard_line_snapshot()
-                .slice_utf8(start..end)
-                .map(String::into_bytes)
-                .map_err(formatted_text_status))
+            with_formatted_snapshot(request.identity, core.document(), |document| {
+                document
+                    .hard_line_snapshot()
+                    .slice_utf8(start..end)
+                    .map(String::into_bytes)
+                    .map_err(formatted_text_status)
+            })
         })?;
         let required = checked_export_count(bytes.len())?;
         unsafe { out_required.write(required) };
@@ -7691,24 +8046,24 @@ unsafe fn map_formatted_offsets(
         unsafe { buffers.out_required.write(0) };
         let outputs = with_core(handle, |core| {
             with_formatted_snapshot(identity, core.document(), |document| {
-            let snapshot = document.hard_line_snapshot();
-            inputs
-                .iter()
-                .map(|offset| {
-                    let offset =
-                        usize::try_from(*offset).map_err(|_| ViemStatus::LengthOverflow)?;
-                    let mapped = match mapping {
-                        FormattedOffsetMapping::Utf8ToUtf16 => {
-                            snapshot.utf16_offset_for_utf8(offset)
+                let snapshot = document.hard_line_snapshot();
+                inputs
+                    .iter()
+                    .map(|offset| {
+                        let offset =
+                            usize::try_from(*offset).map_err(|_| ViemStatus::LengthOverflow)?;
+                        let mapped = match mapping {
+                            FormattedOffsetMapping::Utf8ToUtf16 => {
+                                snapshot.utf16_offset_for_utf8(offset)
+                            }
+                            FormattedOffsetMapping::Utf16ToUtf8 => {
+                                snapshot.utf8_offset_for_utf16(offset)
+                            }
                         }
-                        FormattedOffsetMapping::Utf16ToUtf8 => {
-                            snapshot.utf8_offset_for_utf16(offset)
-                        }
-                    }
-                    .map_err(formatted_text_status)?;
-                    checked_export_count(mapped)
-                })
-                .collect::<Result<Vec<_>, _>>()
+                        .map_err(formatted_text_status)?;
+                        checked_export_count(mapped)
+                    })
+                    .collect::<Result<Vec<_>, _>>()
             })
         })?;
         let required = checked_export_count(outputs.len())?;
@@ -7827,30 +8182,30 @@ pub unsafe extern "C" fn viem_core_formatted_point_info(
         let utf8_offset = usize::try_from(utf8_offset).map_err(|_| ViemStatus::LengthOverflow)?;
         let info = with_core(handle, |core| {
             with_formatted_snapshot(identity, core.document(), |document| {
-            let snapshot = document.hard_line_snapshot();
-            let line = snapshot
-                .line_at_offset(utf8_offset)
-                .map_err(hard_line_query_status)?;
-            if !snapshot.is_grapheme_boundary(utf8_offset) {
-                return Err(ViemStatus::NotGraphemeBoundary);
-            }
-            let line_range = line.content_range();
-            let grapheme_column = snapshot
-                .grapheme_count(line_range.start..utf8_offset)
-                .ok_or(ViemStatus::CoreFailure)?;
-            Ok(ViemFormattedPointInfo {
-                identity: formatted_snapshot_identity(document),
-                utf8_offset: checked_export_count(utf8_offset)?,
-                utf16_offset: checked_export_count(
-                    snapshot
-                        .utf16_offset_for_utf8(utf8_offset)
-                        .map_err(formatted_text_status)?,
-                )?,
-                hard_line_index: checked_export_count(line.index())?,
-                hard_line_start: checked_export_count(line_range.start)?,
-                hard_line_end: checked_export_count(line_range.end)?,
-                grapheme_column: checked_export_count(grapheme_column)?,
-            })
+                let snapshot = document.hard_line_snapshot();
+                let line = snapshot
+                    .line_at_offset(utf8_offset)
+                    .map_err(hard_line_query_status)?;
+                if !snapshot.is_grapheme_boundary(utf8_offset) {
+                    return Err(ViemStatus::NotGraphemeBoundary);
+                }
+                let line_range = line.content_range();
+                let grapheme_column = snapshot
+                    .grapheme_count(line_range.start..utf8_offset)
+                    .ok_or(ViemStatus::CoreFailure)?;
+                Ok(ViemFormattedPointInfo {
+                    identity: formatted_snapshot_identity(document),
+                    utf8_offset: checked_export_count(utf8_offset)?,
+                    utf16_offset: checked_export_count(
+                        snapshot
+                            .utf16_offset_for_utf8(utf8_offset)
+                            .map_err(formatted_text_status)?,
+                    )?,
+                    hard_line_index: checked_export_count(line.index())?,
+                    hard_line_start: checked_export_count(line_range.start)?,
+                    hard_line_end: checked_export_count(line_range.end)?,
+                    grapheme_column: checked_export_count(grapheme_column)?,
+                })
             })
         })?;
         unsafe { out_info.write(info) };
@@ -7954,8 +8309,14 @@ pub unsafe extern "C" fn viem_core_view_add(
             || options.height < 0.0
             || options.disable_code_wrap > 1
             || (options.scale != 0.0 && !crate::layout::valid_zoom_scale(options.scale))
-            || [options.padding_top, options.padding_left, options.padding_bottom, options.padding_right]
-                .iter().any(|value| !value.is_finite() || *value < 0.0)
+            || [
+                options.padding_top,
+                options.padding_left,
+                options.padding_bottom,
+                options.padding_right,
+            ]
+            .iter()
+            .any(|value| !value.is_finite() || *value < 0.0)
         {
             return Err(ViemStatus::InvalidArgument);
         }
@@ -7969,23 +8330,21 @@ pub unsafe extern "C" fn viem_core_view_add(
         let (view, outcome) = with_core_mut(handle, move |core| {
             let mut layout = crate::layout::ViewLayout::new(options.width, options.height);
             layout.set_insets(crate::layout::EdgeInsets {
-                top: options.padding_top, left: options.padding_left,
-                bottom: options.padding_bottom, right: options.padding_right,
+                top: options.padding_top,
+                left: options.padding_left,
+                bottom: options.padding_bottom,
+                right: options.padding_right,
             });
             let presentation = display_from_ffi(core, options.display)?;
             if options.scale != 0.0 {
                 layout.set_scale(options.scale).map_err(layout_status)?;
             }
-            if options.disable_code_wrap != 0 && core.document().format_for(presentation).is_code() {
+            if options.disable_code_wrap != 0 && core.document().format_for(presentation).is_code()
+            {
                 layout.set_wrap(false);
             }
             let view = core
-                .try_add_view_with_presentation(
-                    provider,
-                    layout,
-                    execution_context,
-                    presentation,
-                )
+                .try_add_view_with_presentation(provider, layout, execution_context, presentation)
                 .map_err(core_status)?;
             if let Some(error) = core
                 .layout(view)
@@ -8056,7 +8415,9 @@ pub unsafe extern "C" fn viem_core_style_sheet_identity(
         unsafe { out_identity.write(ViemStyleSheetIdentity::default()) };
         let identity = if handle == 0 {
             code_style_identity(&crate::document::code_style::snapshot())
-        } else { with_core(handle, |core| Ok(style_sheet_identity(core.document())))? };
+        } else {
+            with_core(handle, |core| Ok(style_sheet_identity(core.document())))?
+        };
         unsafe { out_identity.write(identity) };
         Ok(())
     })
@@ -8312,40 +8673,77 @@ pub unsafe extern "C" fn viem_core_view_copy_layout_decorations(
                 values.reserve(count);
                 bytes.reserve(length);
                 for (row_index, item) in snapshot.decorations_in_paint_order() {
-                        values.push(ViemLayoutDecoration {
-                            paragraph_id: match item.owner { Some(crate::layout::DecorationOwner::Paragraph(id)) => id, _ => 0 },
-                            flags: (if item.render_run.is_some() {
-                                VIEM_POSITIONED_CLUSTER_HAS_RENDER_RUN
-                            } else {
-                                0
-                            }) | match item.kind {
-                                crate::layout::DecorationKind::BlockQuoteBorder | crate::layout::DecorationKind::ThematicBreak => VIEM_LAYOUT_DECORATION_BLOCK_QUOTE_BORDER,
-                                crate::layout::DecorationKind::Checkbox { checked } => VIEM_LAYOUT_DECORATION_CHECKBOX | if checked { VIEM_LAYOUT_DECORATION_CHECKED } else { 0 },
-                                crate::layout::DecorationKind::BlockBackground => VIEM_LAYOUT_DECORATION_BLOCK_BACKGROUND,
-                                crate::layout::DecorationKind::BlockBorder => VIEM_LAYOUT_DECORATION_BLOCK_BORDER,
-                                crate::layout::DecorationKind::CodeLanguage { picker_disabled } => VIEM_LAYOUT_DECORATION_CODE_LANGUAGE
-                                    | if picker_disabled { VIEM_LAYOUT_DECORATION_LANGUAGE_PICKER_DISABLED } else { 0 },
-                                crate::layout::DecorationKind::AlertIcon { kind } => VIEM_LAYOUT_DECORATION_ALERT_ICON
-                                    | kind.ordinal() << VIEM_LAYOUT_DECORATION_ALERT_KIND_SHIFT,
-                                crate::layout::DecorationKind::AlertTitle { kind } => VIEM_LAYOUT_DECORATION_ALERT_TITLE
-                                    | kind.ordinal() << VIEM_LAYOUT_DECORATION_ALERT_KIND_SHIFT,
-                                crate::layout::DecorationKind::CollapsedContext { rule } => VIEM_LAYOUT_DECORATION_COLLAPSED_CONTEXT
-                                    | if rule { VIEM_LAYOUT_DECORATION_BLOCK_BORDER } else { VIEM_LAYOUT_DECORATION_BLOCK_BACKGROUND },
-                                _ => 0,
-                            },
-                            row_index: checked_export_count(row_index)?,
-                            label_byte_start: checked_export_count(bytes.len())?,
-                            label_byte_length: checked_export_count(item.text.len())?,
-                            x: item.x,
-                            advance: item.advance,
-                            font_size: item.font_size,
-                            baseline: item.baseline,
-                            typographic_bounds: layout_rect_to_ffi(item.typographic_bounds),
-                            ink_bounds: layout_rect_to_ffi(item.ink_bounds),
-                            render_run: item.render_run.as_ref().map(render_run_to_ffi).unwrap_or_default(),
-                            paint: text_paint_to_ffi(&item.paint),
-                        });
-                        bytes.extend_from_slice(item.text.as_bytes());
+                    values.push(ViemLayoutDecoration {
+                        paragraph_id: match item.owner {
+                            Some(crate::layout::DecorationOwner::Paragraph(id)) => id,
+                            _ => 0,
+                        },
+                        flags: (if item.render_run.is_some() {
+                            VIEM_POSITIONED_CLUSTER_HAS_RENDER_RUN
+                        } else {
+                            0
+                        }) | match item.kind {
+                            crate::layout::DecorationKind::BlockQuoteBorder
+                            | crate::layout::DecorationKind::ThematicBreak => {
+                                VIEM_LAYOUT_DECORATION_BLOCK_QUOTE_BORDER
+                            }
+                            crate::layout::DecorationKind::Checkbox { checked } => {
+                                VIEM_LAYOUT_DECORATION_CHECKBOX
+                                    | if checked {
+                                        VIEM_LAYOUT_DECORATION_CHECKED
+                                    } else {
+                                        0
+                                    }
+                            }
+                            crate::layout::DecorationKind::BlockBackground => {
+                                VIEM_LAYOUT_DECORATION_BLOCK_BACKGROUND
+                            }
+                            crate::layout::DecorationKind::BlockBorder => {
+                                VIEM_LAYOUT_DECORATION_BLOCK_BORDER
+                            }
+                            crate::layout::DecorationKind::CodeLanguage { picker_disabled } => {
+                                VIEM_LAYOUT_DECORATION_CODE_LANGUAGE
+                                    | if picker_disabled {
+                                        VIEM_LAYOUT_DECORATION_LANGUAGE_PICKER_DISABLED
+                                    } else {
+                                        0
+                                    }
+                            }
+                            crate::layout::DecorationKind::AlertIcon { kind } => {
+                                VIEM_LAYOUT_DECORATION_ALERT_ICON
+                                    | kind.ordinal() << VIEM_LAYOUT_DECORATION_ALERT_KIND_SHIFT
+                            }
+                            crate::layout::DecorationKind::AlertTitle { kind } => {
+                                VIEM_LAYOUT_DECORATION_ALERT_TITLE
+                                    | kind.ordinal() << VIEM_LAYOUT_DECORATION_ALERT_KIND_SHIFT
+                            }
+                            crate::layout::DecorationKind::CollapsedContext { rule } => {
+                                VIEM_LAYOUT_DECORATION_COLLAPSED_CONTEXT
+                                    | if rule {
+                                        VIEM_LAYOUT_DECORATION_BLOCK_BORDER
+                                    } else {
+                                        VIEM_LAYOUT_DECORATION_BLOCK_BACKGROUND
+                                    }
+                            }
+                            _ => 0,
+                        },
+                        row_index: checked_export_count(row_index)?,
+                        label_byte_start: checked_export_count(bytes.len())?,
+                        label_byte_length: checked_export_count(item.text.len())?,
+                        x: item.x,
+                        advance: item.advance,
+                        font_size: item.font_size,
+                        baseline: item.baseline,
+                        typographic_bounds: layout_rect_to_ffi(item.typographic_bounds),
+                        ink_bounds: layout_rect_to_ffi(item.ink_bounds),
+                        render_run: item
+                            .render_run
+                            .as_ref()
+                            .map(render_run_to_ffi)
+                            .unwrap_or_default(),
+                        paint: text_paint_to_ffi(&item.paint),
+                    });
+                    bytes.extend_from_slice(item.text.as_bytes());
                 }
             }
             Ok((info, values, bytes))
@@ -8496,8 +8894,7 @@ pub unsafe extern "C" fn viem_core_view_layout_hit_test(
             return Err(ViemStatus::InvalidArgument);
         }
         let request = unsafe { request.read() };
-        if request.flags & !VIEM_LAYOUT_HIT_TEST_POINTER_DOWN != 0
-        {
+        if request.flags & !VIEM_LAYOUT_HIT_TEST_POINTER_DOWN != 0 {
             return Err(ViemStatus::InvalidArgument);
         }
         unsafe { out_point.write(ViemLayoutCaretPoint::default()) };
@@ -8505,11 +8902,21 @@ pub unsafe extern "C" fn viem_core_view_layout_hit_test(
             let view_id = ViewId(view);
             let snapshot = current_ffi_layout_snapshot(core, view_id)?;
             validate_snapshot_identity(request.identity, snapshot, view_id)?;
-            let point = LayoutPoint { x: request.x, y: request.y };
+            let point = LayoutPoint {
+                x: request.x,
+                y: request.y,
+            };
             let characters = request.flags & VIEM_LAYOUT_HIT_TEST_POINTER_DOWN != 0
-                && core.command_state(view_id).ok_or(ViemStatus::InvalidView)?.pointer_uses_character_cells();
-            if characters { snapshot.hit_test_character(point) } else { snapshot.hit_test(point) }
-                .map_err(layout_query_status)
+                && core
+                    .command_state(view_id)
+                    .ok_or(ViemStatus::InvalidView)?
+                    .pointer_uses_character_cells();
+            if characters {
+                snapshot.hit_test_character(point)
+            } else {
+                snapshot.hit_test(point)
+            }
+            .map_err(layout_query_status)
         })?;
         unsafe { out_point.write(caret_point_to_ffi(point)?) };
         Ok(())
@@ -8523,11 +8930,16 @@ pub unsafe extern "C" fn viem_core_view_layout_hit_test(
 /// `request` and `out_caret` must be aligned, readable/writable, disjoint values.
 #[no_mangle]
 pub unsafe extern "C" fn viem_core_view_pointer_caret(
-    handle: ViemCoreHandle, view: ViemViewId,
-    request: *const ViemLayoutHitTestRequest, out_caret: *mut ViemPointerCaret,
+    handle: ViemCoreHandle,
+    view: ViemViewId,
+    request: *const ViemLayoutHitTestRequest,
+    out_caret: *mut ViemPointerCaret,
 ) -> ViemStatus {
     ffi_boundary(|| {
-        if regions_overlap(typed_pointer_region(request, 1)?, typed_pointer_region(out_caret, 1)?) {
+        if regions_overlap(
+            typed_pointer_region(request, 1)?,
+            typed_pointer_region(out_caret, 1)?,
+        ) {
             return Err(ViemStatus::InvalidArgument);
         }
         let request = unsafe { request.read() };
@@ -8540,27 +8952,59 @@ pub unsafe extern "C" fn viem_core_view_pointer_caret(
             let snapshot = current_ffi_layout_snapshot(core, view)?;
             validate_snapshot_identity(request.identity, snapshot, view)?;
             let commands = core.command_state(view).ok_or(ViemStatus::InvalidView)?;
-            let point = LayoutPoint { x: request.x, y: request.y };
-            let hit = if commands.pointer_uses_character_cells() { snapshot.hit_test_character(point) }
-                else { snapshot.hit_test(point) }.map_err(layout_query_status)?;
-            let (mode, target) = commands.pointer_caret_target(core.document(), hit.text_offset, hit.affinity);
+            let point = LayoutPoint {
+                x: request.x,
+                y: request.y,
+            };
+            let hit = if commands.pointer_uses_character_cells() {
+                snapshot.hit_test_character(point)
+            } else {
+                snapshot.hit_test(point)
+            }
+            .map_err(layout_query_status)?;
+            let (mode, target) =
+                commands.pointer_caret_target(core.document(), hit.text_offset, hit.affinity);
             let range = target.range();
             let current = commands.caret_target(core.document());
             // Opposite affinities at an ordinary insertion boundary can resolve
             // to identical geometry. Keep the distinction at wraps and bidi joins.
-            let same_boundary = !target.is_cell() && !current.is_cell() && target.offset() == current.offset()
-                && snapshot.logical_endpoint_geometry(target.offset(), target.affinity()).ok()
-                    .zip(snapshot.logical_endpoint_geometry(current.offset(), current.affinity()).ok())
-                    .is_some_and(|(left, right)| left.rect == right.rect && left.row_index == right.row_index);
+            let same_boundary = !target.is_cell()
+                && !current.is_cell()
+                && target.offset() == current.offset()
+                && snapshot
+                    .logical_endpoint_geometry(target.offset(), target.affinity())
+                    .ok()
+                    .zip(
+                        snapshot
+                            .logical_endpoint_geometry(current.offset(), current.affinity())
+                            .ok(),
+                    )
+                    .is_some_and(|(left, right)| {
+                        left.rect == right.rect && left.row_index == right.row_index
+                    });
             Ok(ViemPointerCaret {
-                flags: if target == current || same_boundary { VIEM_POINTER_CARET_CURRENT } else { 0 },
+                flags: if target == current || same_boundary {
+                    VIEM_POINTER_CARET_CURRENT
+                } else {
+                    0
+                },
                 mode: mode_to_ffi(mode, false, false),
-                caret_shape: if target.is_cell() { VIEM_CARET_SHAPE_CELL } else { VIEM_CARET_SHAPE_BOUNDARY },
+                caret_shape: if target.is_cell() {
+                    VIEM_CARET_SHAPE_CELL
+                } else {
+                    VIEM_CARET_SHAPE_BOUNDARY
+                },
                 affinity: affinity_to_ffi(target.affinity()),
-                font_en_width: crate::layout::DocumentLayoutStyles::semantic_character_at(core.document().projection(),
-                    range.start, target.affinity() == BoundaryAffinity::Upstream)
-                    .map_err(|_| ViemStatus::InvalidArgument)?.size / 2.0,
-                text_start: checked_export_count(range.start)?, text_end: checked_export_count(range.end)?,
+                font_en_width: crate::layout::DocumentLayoutStyles::semantic_character_at(
+                    core.document().projection(),
+                    range.start,
+                    target.affinity() == BoundaryAffinity::Upstream,
+                )
+                .map_err(|_| ViemStatus::InvalidArgument)?
+                .size
+                    / 2.0,
+                text_start: checked_export_count(range.start)?,
+                text_end: checked_export_count(range.end)?,
             })
         })?;
         unsafe { out_caret.write(caret) };
@@ -8782,12 +9226,11 @@ pub unsafe extern "C" fn viem_core_view_set_semantic_style(
     ffi_boundary(|| {
         let request = unsafe { read_core_request(request, out_outcome)? };
         if !matches!(
-                request.expected_selection.kind,
-                VIEM_LOGICAL_SELECTION_KIND_NONE
-                    | VIEM_LOGICAL_SELECTION_KIND_CHARACTER
-                    | VIEM_LOGICAL_SELECTION_KIND_LINE
-            )
-        {
+            request.expected_selection.kind,
+            VIEM_LOGICAL_SELECTION_KIND_NONE
+                | VIEM_LOGICAL_SELECTION_KIND_CHARACTER
+                | VIEM_LOGICAL_SELECTION_KIND_LINE
+        ) {
             return Err(ViemStatus::InvalidArgument);
         }
         let style = semantic_style_from_ffi(request.style)?;
@@ -9003,8 +9446,11 @@ pub unsafe extern "C" fn viem_effect_batch_info(
         typed_pointer_region(out_info, 1)?;
         unsafe { out_info.write(ViemEffectBatchInfo::default()) };
         let batch = owned_effect_batch(handle)?;
-        let export = batch.export.get_or_init(|| export_effect_batch(handle, &batch))
-            .as_ref().map_err(|error| *error)?;
+        let export = batch
+            .export
+            .get_or_init(|| export_effect_batch(handle, &batch))
+            .as_ref()
+            .map_err(|error| *error)?;
         unsafe { out_info.write(export.info) };
         Ok(())
     })
@@ -9034,27 +9480,33 @@ pub struct ViemEffectBatchView {
 
 #[no_mangle]
 pub unsafe extern "C" fn viem_effect_batch_read(
-    handle: ViemEffectBatchHandle, out_batch: *mut ViemEffectBatchView,
+    handle: ViemEffectBatchHandle,
+    out_batch: *mut ViemEffectBatchView,
 ) -> ViemStatus {
     ffi_boundary(|| {
         typed_pointer_region(out_batch, 1)?;
         unsafe { out_batch.write(ViemEffectBatchView::default()) };
         let batch = owned_effect_batch(handle)?;
-        let export = batch.export.get_or_init(|| export_effect_batch(handle, &batch))
-            .as_ref().map_err(|error| *error)?;
-        unsafe { out_batch.write(ViemEffectBatchView {
-            info: export.info,
-            clipboard_writes: export.clipboard_writes.as_ptr(),
-            ex_requests: export.ex_requests.as_ptr(),
-            ex_options: export.ex_options.as_ptr(),
-            ex_marks: export.ex_marks.as_ptr(),
-            ex_registers: export.ex_registers.as_ptr(),
-            ex_jumps: export.ex_jumps.as_ptr(),
-            ex_text_lines: export.ex_text_lines.as_ptr(),
-            file_formats: export.file_formats.as_ptr(),
-            hard_breaks: export.hard_breaks.as_ptr(),
-            strings: export.strings.as_ptr(),
-        }) };
+        let export = batch
+            .export
+            .get_or_init(|| export_effect_batch(handle, &batch))
+            .as_ref()
+            .map_err(|error| *error)?;
+        unsafe {
+            out_batch.write(ViemEffectBatchView {
+                info: export.info,
+                clipboard_writes: export.clipboard_writes.as_ptr(),
+                ex_requests: export.ex_requests.as_ptr(),
+                ex_options: export.ex_options.as_ptr(),
+                ex_marks: export.ex_marks.as_ptr(),
+                ex_registers: export.ex_registers.as_ptr(),
+                ex_jumps: export.ex_jumps.as_ptr(),
+                ex_text_lines: export.ex_text_lines.as_ptr(),
+                file_formats: export.file_formats.as_ptr(),
+                hard_breaks: export.hard_breaks.as_ptr(),
+                strings: export.strings.as_ptr(),
+            })
+        };
         Ok(())
     })
 }
@@ -9109,9 +9561,15 @@ pub unsafe extern "C" fn viem_core_view_place_cursor(
 ) -> ViemStatus {
     ffi_boundary(|| {
         let request = unsafe { read_core_request(request, out_outcome)? };
-        if request.flags & !(VIEM_PLACE_CURSOR_EXTEND_SELECTION | VIEM_PLACE_CURSOR_WORD_SELECTION | VIEM_PLACE_CURSOR_BEGIN_POINTER_GESTURE) != 0
+        if request.flags
+            & !(VIEM_PLACE_CURSOR_EXTEND_SELECTION
+                | VIEM_PLACE_CURSOR_WORD_SELECTION
+                | VIEM_PLACE_CURSOR_BEGIN_POINTER_GESTURE)
+            != 0
             || request.flags & VIEM_PLACE_CURSOR_BEGIN_POINTER_GESTURE != 0
-                && request.flags & (VIEM_PLACE_CURSOR_EXTEND_SELECTION | VIEM_PLACE_CURSOR_WORD_SELECTION) != 0
+                && request.flags
+                    & (VIEM_PLACE_CURSOR_EXTEND_SELECTION | VIEM_PLACE_CURSOR_WORD_SELECTION)
+                    != 0
         {
             return Err(ViemStatus::InvalidArgument);
         }
@@ -9125,14 +9583,22 @@ pub unsafe extern "C" fn viem_core_view_place_cursor(
                 view,
                 if request.flags & VIEM_PLACE_CURSOR_WORD_SELECTION != 0 {
                     CoreEvent::SelectPointerWord {
-                        document_revision: Revision(request.document_revision), text_offset, affinity,
+                        document_revision: Revision(request.document_revision),
+                        text_offset,
+                        affinity,
                         extend_selection: request.flags & VIEM_PLACE_CURSOR_EXTEND_SELECTION != 0,
                     }
                 } else if request.flags & VIEM_PLACE_CURSOR_BEGIN_POINTER_GESTURE != 0 {
-                    CoreEvent::BeginPointerGesture { document_revision: Revision(request.document_revision), text_offset, affinity }
+                    CoreEvent::BeginPointerGesture {
+                        document_revision: Revision(request.document_revision),
+                        text_offset,
+                        affinity,
+                    }
                 } else {
                     CoreEvent::PlaceCursor {
-                        document_revision: Revision(request.document_revision), text_offset, affinity,
+                        document_revision: Revision(request.document_revision),
+                        text_offset,
+                        affinity,
                         extend_selection: request.flags & VIEM_PLACE_CURSOR_EXTEND_SELECTION != 0,
                     }
                 },
@@ -9176,16 +9642,57 @@ pub unsafe extern "C" fn viem_core_view_select_all(
 /// # Safety
 /// Output regions must be aligned, writable, and disjoint.
 #[no_mangle]
-pub unsafe extern "C" fn viem_core_copy_selection_option(handle: ViemCoreHandle, option_kind: u32, output: *mut u8, capacity: u64, out_required: *mut u64) -> ViemStatus {
+pub unsafe extern "C" fn viem_core_copy_selection_option(
+    handle: ViemCoreHandle,
+    option_kind: u32,
+    output: *mut u8,
+    capacity: u64,
+    out_required: *mut u64,
+) -> ViemStatus {
     ffi_boundary(|| {
-        let keymodel = match option_kind { VIEM_EX_OPTION_KEYMODEL => true, VIEM_EX_OPTION_SELECTMODE | VIEM_EX_OPTION_AUTOSELECT | VIEM_EX_OPTION_SHIFTSELECT => false, _ => return Err(ViemStatus::InvalidArgument) };
+        let keymodel = match option_kind {
+            VIEM_EX_OPTION_KEYMODEL => true,
+            VIEM_EX_OPTION_SELECTMODE | VIEM_EX_OPTION_AUTOSELECT | VIEM_EX_OPTION_SHIFTSELECT => {
+                false
+            }
+            _ => return Err(ViemStatus::InvalidArgument),
+        };
         typed_pointer_region(out_required, 1)?;
         let capacity = checked_length(capacity)?;
-        if capacity != 0 { validate_disjoint_regions(&[typed_pointer_region(out_required, 1)?, typed_pointer_region(output, capacity as u64)?])?; }
-        let value = with_core(handle, |core| Ok(if option_kind == VIEM_EX_OPTION_AUTOSELECT { if core.selection_options().autoselect { "1" } else { "0" }.to_owned() } else if option_kind == VIEM_EX_OPTION_SHIFTSELECT { if core.selection_options().shiftselect { "1" } else { "0" }.to_owned() } else if keymodel { core.selection_options().keymodel.clone() } else { core.selection_options().selectmode.clone() }))?;
+        if capacity != 0 {
+            validate_disjoint_regions(&[
+                typed_pointer_region(out_required, 1)?,
+                typed_pointer_region(output, capacity as u64)?,
+            ])?;
+        }
+        let value = with_core(handle, |core| {
+            Ok(if option_kind == VIEM_EX_OPTION_AUTOSELECT {
+                if core.selection_options().autoselect {
+                    "1"
+                } else {
+                    "0"
+                }
+                .to_owned()
+            } else if option_kind == VIEM_EX_OPTION_SHIFTSELECT {
+                if core.selection_options().shiftselect {
+                    "1"
+                } else {
+                    "0"
+                }
+                .to_owned()
+            } else if keymodel {
+                core.selection_options().keymodel.clone()
+            } else {
+                core.selection_options().selectmode.clone()
+            })
+        })?;
         unsafe { out_required.write(value.len() as u64) };
-        if capacity < value.len() { return Err(ViemStatus::BufferTooSmall); }
-        if !value.is_empty() { unsafe { copy_output(value.as_bytes(), output) }; }
+        if capacity < value.len() {
+            return Err(ViemStatus::BufferTooSmall);
+        }
+        if !value.is_empty() {
+            unsafe { copy_output(value.as_bytes(), output) };
+        }
         Ok(())
     })
 }
@@ -9193,17 +9700,43 @@ pub unsafe extern "C" fn viem_core_copy_selection_option(handle: ViemCoreHandle,
 /// # Safety
 /// `value` must be readable for `length` bytes.
 #[no_mangle]
-pub unsafe extern "C" fn viem_core_set_selection_option(handle: ViemCoreHandle, option_kind: u32, value: *const u8, length: u64) -> ViemStatus {
+pub unsafe extern "C" fn viem_core_set_selection_option(
+    handle: ViemCoreHandle,
+    option_kind: u32,
+    value: *const u8,
+    length: u64,
+) -> ViemStatus {
     ffi_boundary(|| {
-        let keymodel = match option_kind { VIEM_EX_OPTION_KEYMODEL => true, VIEM_EX_OPTION_SELECTMODE | VIEM_EX_OPTION_AUTOSELECT | VIEM_EX_OPTION_SHIFTSELECT => false, _ => return Err(ViemStatus::InvalidArgument) };
-        let value = str::from_utf8(unsafe { input_bytes(value, length)? }).map_err(|_| ViemStatus::InvalidUtf8)?;
+        let keymodel = match option_kind {
+            VIEM_EX_OPTION_KEYMODEL => true,
+            VIEM_EX_OPTION_SELECTMODE | VIEM_EX_OPTION_AUTOSELECT | VIEM_EX_OPTION_SHIFTSELECT => {
+                false
+            }
+            _ => return Err(ViemStatus::InvalidArgument),
+        };
+        let value = str::from_utf8(unsafe { input_bytes(value, length)? })
+            .map_err(|_| ViemStatus::InvalidUtf8)?;
         with_core_mut(handle, |core| {
-            if matches!(option_kind, VIEM_EX_OPTION_AUTOSELECT | VIEM_EX_OPTION_SHIFTSELECT) {
-                let enabled = match value { "1" => true, "0" => false, _ => return Err(ViemStatus::InvalidArgument) };
-                if option_kind == VIEM_EX_OPTION_AUTOSELECT { core.set_autoselect(enabled); }
-                else { core.set_shiftselect(enabled); }
+            if matches!(
+                option_kind,
+                VIEM_EX_OPTION_AUTOSELECT | VIEM_EX_OPTION_SHIFTSELECT
+            ) {
+                let enabled = match value {
+                    "1" => true,
+                    "0" => false,
+                    _ => return Err(ViemStatus::InvalidArgument),
+                };
+                if option_kind == VIEM_EX_OPTION_AUTOSELECT {
+                    core.set_autoselect(enabled);
+                } else {
+                    core.set_shiftselect(enabled);
+                }
                 Ok(())
-            } else if core.set_selection_option(keymodel, value) { Ok(()) } else { Err(ViemStatus::InvalidArgument) }
+            } else if core.set_selection_option(keymodel, value) {
+                Ok(())
+            } else {
+                Err(ViemStatus::InvalidArgument)
+            }
         })
     })
 }
@@ -9212,13 +9745,30 @@ pub unsafe extern "C" fn viem_core_set_selection_option(handle: ViemCoreHandle, 
 /// # Safety
 /// `out_outcome` must be aligned and writable.
 #[no_mangle]
-pub unsafe extern "C" fn viem_core_view_set_selection_origin(handle: ViemCoreHandle, view: ViemViewId, origin: u32, return_mode: u32, out_outcome: *mut ViemCoreOutcome) -> ViemStatus {
+pub unsafe extern "C" fn viem_core_view_set_selection_origin(
+    handle: ViemCoreHandle,
+    view: ViemViewId,
+    origin: u32,
+    return_mode: u32,
+    out_outcome: *mut ViemCoreOutcome,
+) -> ViemStatus {
     ffi_boundary(|| {
-        let origin = match origin { 1 => crate::command::SelectionOrigin::Mouse, 2 => crate::command::SelectionOrigin::Key, 3 => crate::command::SelectionOrigin::Command, _ => return Err(ViemStatus::InvalidArgument) };
+        let origin = match origin {
+            1 => crate::command::SelectionOrigin::Mouse,
+            2 => crate::command::SelectionOrigin::Key,
+            3 => crate::command::SelectionOrigin::Command,
+            _ => return Err(ViemStatus::InvalidArgument),
+        };
         unsafe { clear_outcome(out_outcome)? };
         let outcome = with_core_mut(handle, |core| {
-            let return_mode = match return_mode { VIEM_MODE_INSERT => Mode::Insert, VIEM_MODE_REPLACE => Mode::Replace, VIEM_MODE_NORMAL => Mode::Normal, _ => return Err(ViemStatus::InvalidArgument) };
-            core.set_selection_origin(ViewId(view), origin, return_mode).map_err(core_status)?;
+            let return_mode = match return_mode {
+                VIEM_MODE_INSERT => Mode::Insert,
+                VIEM_MODE_REPLACE => Mode::Replace,
+                VIEM_MODE_NORMAL => Mode::Normal,
+                _ => return Err(ViemStatus::InvalidArgument),
+            };
+            core.set_selection_origin(ViewId(view), origin, return_mode)
+                .map_err(core_status)?;
             let mut outcome = summarize_core_outcome(core, ViewId(view), None)?;
             outcome.flags |= VIEM_OUTCOME_MODE_CHANGED;
             Ok(outcome)
@@ -9816,7 +10366,10 @@ pub unsafe extern "C" fn viem_core_view_list_indent_capabilities(
             let (indent, unindent) = core.document().list_indent_capabilities(current.range());
             Ok(u32::from(indent) * VIEM_LIST_CAN_INDENT
                 | u32::from(unindent) * VIEM_LIST_CAN_UNINDENT
-                | u32::from(core.can_insert_list_paragraph(ViewId(view)).map_err(core_status)?) * VIEM_LIST_CAN_INSERT_PARAGRAPH)
+                | u32::from(
+                    core.can_insert_list_paragraph(ViewId(view))
+                        .map_err(core_status)?,
+                ) * VIEM_LIST_CAN_INSERT_PARAGRAPH)
         })?;
         unsafe { out_flags.write(flags) };
         Ok(())
@@ -9837,8 +10390,13 @@ pub unsafe extern "C" fn viem_core_view_insert_list_paragraph(
         let request = unsafe { read_core_request(expected, out_outcome)? };
         unsafe { clear_outcome(out_outcome)? };
         let outcome = with_core_mut(handle, |core| {
-            let expected = core.list_selection_identity(ViewId(view)).map_err(core_status)?;
-            validate_logical_selection_identity(request, logical_selection_identity_to_ffi(&expected)?)?;
+            let expected = core
+                .list_selection_identity(ViewId(view))
+                .map_err(core_status)?;
+            validate_logical_selection_identity(
+                request,
+                logical_selection_identity_to_ffi(&expected)?,
+            )?;
             dispatch_event(core, view, CoreEvent::InsertListParagraph { expected })
         })?;
         unsafe { out_outcome.write(outcome) };
@@ -10009,21 +10567,47 @@ pub unsafe extern "C" fn viem_core_view_assign_style(
 /// Selection and outcome pointers must be valid and disjoint.
 #[no_mangle]
 pub unsafe extern "C" fn viem_core_view_set_inline_property(
-    handle: ViemCoreHandle, view: ViemViewId,
+    handle: ViemCoreHandle,
+    view: ViemViewId,
     expected_selection: *const ViemLogicalSelectionIdentity,
-    property: u32, enabled: u8, out_outcome: *mut ViemCoreOutcome,
+    property: u32,
+    enabled: u8,
+    out_outcome: *mut ViemCoreOutcome,
 ) -> ViemStatus {
     ffi_boundary(|| {
         let selection = unsafe { read_core_request(expected_selection, out_outcome)? };
         let property = parse_style_property(property)?;
-        if enabled > 1 || !matches!(property, StyleProperty::CharacterUnderline | StyleProperty::CharacterSuperscript | StyleProperty::CharacterSubscript) { return Err(ViemStatus::InvalidArgument); }
+        if enabled > 1
+            || !matches!(
+                property,
+                StyleProperty::CharacterUnderline
+                    | StyleProperty::CharacterSuperscript
+                    | StyleProperty::CharacterSubscript
+            )
+        {
+            return Err(ViemStatus::InvalidArgument);
+        }
         unsafe { clear_outcome(out_outcome)? };
         let outcome = with_core_mut(handle, |core| {
-            let expected = core.list_selection_identity(ViewId(view)).map_err(core_status)?;
-            validate_logical_selection_identity(selection, logical_selection_identity_to_ffi(&expected)?)?;
-            dispatch_event(core, view, CoreEvent::SetInlineProperty { expected, property, enabled: enabled != 0 })
+            let expected = core
+                .list_selection_identity(ViewId(view))
+                .map_err(core_status)?;
+            validate_logical_selection_identity(
+                selection,
+                logical_selection_identity_to_ffi(&expected)?,
+            )?;
+            dispatch_event(
+                core,
+                view,
+                CoreEvent::SetInlineProperty {
+                    expected,
+                    property,
+                    enabled: enabled != 0,
+                },
+            )
         })?;
-        unsafe { out_outcome.write(outcome) }; Ok(())
+        unsafe { out_outcome.write(outcome) };
+        Ok(())
     })
 }
 
@@ -10032,14 +10616,29 @@ pub unsafe extern "C" fn viem_core_view_set_inline_property(
 /// out_state points to aligned writable u32 storage.
 #[no_mangle]
 pub unsafe extern "C" fn viem_core_view_inline_property_state(
-    handle: ViemCoreHandle, view: ViemViewId, property: u32, out_state: *mut u32,
+    handle: ViemCoreHandle,
+    view: ViemViewId,
+    property: u32,
+    out_state: *mut u32,
 ) -> ViemStatus {
     ffi_boundary(|| {
         typed_pointer_region(out_state, 1)?;
         let property = parse_style_property(property)?;
-        if !matches!(property, StyleProperty::CharacterUnderline | StyleProperty::CharacterSuperscript | StyleProperty::CharacterSubscript) { return Err(ViemStatus::InvalidArgument); }
-        let state = with_core(handle, |core| core.selection_inline_property_state(ViewId(view), property).map(semantic_style_state_to_ffi).map_err(core_status))?;
-        unsafe { out_state.write(state) }; Ok(())
+        if !matches!(
+            property,
+            StyleProperty::CharacterUnderline
+                | StyleProperty::CharacterSuperscript
+                | StyleProperty::CharacterSubscript
+        ) {
+            return Err(ViemStatus::InvalidArgument);
+        }
+        let state = with_core(handle, |core| {
+            core.selection_inline_property_state(ViewId(view), property)
+                .map(semantic_style_state_to_ffi)
+                .map_err(core_status)
+        })?;
+        unsafe { out_state.write(state) };
+        Ok(())
     })
 }
 
@@ -10061,12 +10660,21 @@ pub unsafe extern "C" fn viem_core_view_set_strikethrough(
         }
         unsafe { clear_outcome(out_outcome)? };
         let outcome = with_core_mut(handle, |core| {
-            let expected = core.list_selection_identity(ViewId(view)).map_err(core_status)?;
+            let expected = core
+                .list_selection_identity(ViewId(view))
+                .map_err(core_status)?;
             validate_logical_selection_identity(
                 expected_selection,
                 logical_selection_identity_to_ffi(&expected)?,
             )?;
-            dispatch_event(core, view, CoreEvent::SetStrikethrough { expected, enabled: enabled != 0 })
+            dispatch_event(
+                core,
+                view,
+                CoreEvent::SetStrikethrough {
+                    expected,
+                    enabled: enabled != 0,
+                },
+            )
         })?;
         unsafe { out_outcome.write(outcome) };
         Ok(())
@@ -10288,7 +10896,9 @@ fn core_snapshot_bytes(
     with_core(handle, |core| {
         // Source is buffer-wide and identified by the buffer's revision;
         // formatted text answers for the last view addressed.
-        if source { core.focus_buffer(); }
+        if source {
+            core.focus_buffer();
+        }
         validate_revision(core.document(), expected_revision)?;
         Ok(if source {
             core.document().source_bytes()
@@ -10391,34 +11001,33 @@ pub unsafe extern "C" fn viem_core_copy_formatted_utf8(
 
 #[cfg(test)]
 mod tests {
-    mod script_tests;
-    mod view_restoration_tests;
-    mod prelayout_tests;
-    mod html_export_tests;
-    mod diff_tests;
-    mod syntax_wait_tests;
     mod background_work_tests;
     mod clipboard_import_tests;
-    mod theme_tests;
+    mod diff_tests;
+    mod html_export_tests;
+    mod prelayout_tests;
+    mod script_tests;
     mod style_assignment_tests;
+    mod syntax_wait_tests;
+    mod theme_tests;
+    mod view_restoration_tests;
     use super::{
-        checkout_core, viem_core_copy_formatted_utf8_range,
-        viem_core_copy_style_sheet, viem_core_destroy, viem_core_formatted_point_info,
-        viem_core_formatted_snapshot_info, viem_core_map_formatted_utf16_to_utf8,
-        viem_core_map_formatted_utf8_to_utf16, viem_core_style_sheet_info,
-        viem_core_view_copy_layout_paint, viem_core_view_layout_paint_info,
-        export_style_sheet, ffi_boundary, register_core,
-        summarize_document_state, CTextMeasurementProvider, ViemClusterCaretStop,
-        ViemCoreOutcome, ViemFormattedPointInfo, ViemFormattedSnapshotInfo,
-        ViemFormattedUtf8Range, ViemLayoutPaintInfo, ViemPaintStyleRun,
-        ViemRenderRunHandle, ViemShapeRequest, ViemShapeResponse, ViemShapedBounds,
-        ViemShapedCluster, ViemStatus, ViemStyleDefinition, ViemStyleDependency,
-        ViemStyleEdit, ViemStyleProperty, ViemStyleSheetInfo, ViemStyleStringRef,
-        ViemStyleValueItem, ViemTextMetrics, ViemUtf8Slice, MarshalledRequest,
+        checkout_core, export_style_sheet, ffi_boundary, register_core, summarize_document_state,
+        viem_core_copy_formatted_utf8_range, viem_core_copy_style_sheet, viem_core_destroy,
+        viem_core_formatted_point_info, viem_core_formatted_snapshot_info,
+        viem_core_map_formatted_utf16_to_utf8, viem_core_map_formatted_utf8_to_utf16,
+        viem_core_style_sheet_info, viem_core_view_copy_layout_paint,
+        viem_core_view_layout_paint_info, CTextMeasurementProvider, MarshalledRequest,
+        ViemClusterCaretStop, ViemCoreOutcome, ViemFormattedPointInfo, ViemFormattedSnapshotInfo,
+        ViemFormattedUtf8Range, ViemLayoutPaintInfo, ViemPaintStyleRun, ViemRenderRunHandle,
+        ViemShapeRequest, ViemShapeResponse, ViemShapedBounds, ViemShapedCluster, ViemStatus,
+        ViemStyleDefinition, ViemStyleDependency, ViemStyleEdit, ViemStyleProperty,
+        ViemStyleSheetInfo, ViemStyleStringRef, ViemStyleValueItem, ViemTextMetrics, ViemUtf8Slice,
         VIEM_BOUNDARY_AFFINITY_DOWNSTREAM, VIEM_BOUNDARY_AFFINITY_UPSTREAM,
         VIEM_HISTORY_ACTION_CATEGORY_MIXED, VIEM_SHAPE_PURPOSE_METRICS_AND_RENDER_DATA,
         VIEM_TEXT_DIRECTION_RIGHT_TO_LEFT, VIEM_TEXT_PAINT_HAS_BACKGROUND,
-        VIEM_TEXT_PAINT_STRIKETHROUGH, VIEM_TEXT_PAINT_UNDERLINE, };
+        VIEM_TEXT_PAINT_STRIKETHROUGH, VIEM_TEXT_PAINT_UNDERLINE,
+    };
     use crate::command::{InputEvent, Key};
     use crate::document::{
         BlockProperties, CharacterProperties, Color, ConfigurationStyleIntent, Document, Encoding,
@@ -10480,16 +11089,26 @@ mod tests {
         fn fixture_range(start: usize, end: usize) -> ResolvedExRange {
             use crate::command::ex_execute::{ExLineDomain, ResolvedExLine};
             let line = |index| ResolvedExLine {
-                domain: ExLineDomain::PhysicalSource, index,
-                content: index..index + 1, text: index..index + 1,
-                source: Some(index..index + 1), source_content: Some(index..index + 1),
+                domain: ExLineDomain::PhysicalSource,
+                index,
+                content: index..index + 1,
+                text: index..index + 1,
+                source: Some(index..index + 1),
+                source_content: Some(index..index + 1),
                 position: crate::command::layout_motion::VisualPosition {
-                    text_offset: index, affinity: crate::document::BoundaryAffinity::Downstream,
+                    text_offset: index,
+                    affinity: crate::document::BoundaryAffinity::Downstream,
                 },
             };
-            ResolvedExRange { document: DocumentId(0xdecaf), revision: Revision(42),
-                start: line(start), end: line(end), text: start..end + 1,
-                source: Some(start..end), lines: Vec::new() }
+            ResolvedExRange {
+                document: DocumentId(0xdecaf),
+                revision: Revision(42),
+                start: line(start),
+                end: line(end),
+                text: start..end + 1,
+                source: Some(start..end),
+                lines: Vec::new(),
+            }
         }
         let file_range = fixture_range(2, 4);
         let mut ex = ExOutcome::default();
@@ -10669,22 +11288,64 @@ mod tests {
         );
 
         let mut borrowed = super::ViemEffectBatchView::default();
-        assert_eq!(unsafe { super::viem_effect_batch_read(handle, &mut borrowed) }, ViemStatus::Ok);
+        assert_eq!(
+            unsafe { super::viem_effect_batch_read(handle, &mut borrowed) },
+            ViemStatus::Ok
+        );
         assert_eq!(borrowed.info, info);
         let mut second = super::ViemEffectBatchView::default();
-        assert_eq!(unsafe { super::viem_effect_batch_read(handle, &mut second) }, ViemStatus::Ok);
-        assert_eq!(borrowed.strings, second.strings, "immutable storage survives repeated reads");
-        assert_eq!(unsafe { super::viem_effect_batch_read(handle, std::ptr::null_mut()) }, ViemStatus::NullPointer);
-        let writes = unsafe { std::slice::from_raw_parts(borrowed.clipboard_writes, info.clipboard_write_count as usize) }.to_vec();
-        let requests = unsafe { std::slice::from_raw_parts(borrowed.ex_requests, info.ex_request_count as usize) }.to_vec();
-        let options = unsafe { std::slice::from_raw_parts(borrowed.ex_options, info.ex_option_count as usize) }.to_vec();
-        let marks = unsafe { std::slice::from_raw_parts(borrowed.ex_marks, info.ex_mark_count as usize) }.to_vec();
-        let registers = unsafe { std::slice::from_raw_parts(borrowed.ex_registers, info.ex_register_count as usize) }.to_vec();
-        let jumps = unsafe { std::slice::from_raw_parts(borrowed.ex_jumps, info.ex_jump_count as usize) }.to_vec();
-        let text_lines = unsafe { std::slice::from_raw_parts(borrowed.ex_text_lines, info.ex_text_line_count as usize) }.to_vec();
-        let file_formats = unsafe { std::slice::from_raw_parts(borrowed.file_formats, info.file_format_count as usize) }.to_vec();
-        let hard_breaks = unsafe { std::slice::from_raw_parts(borrowed.hard_breaks, info.hard_break_count as usize) }.to_vec();
-        let strings = unsafe { std::slice::from_raw_parts(borrowed.strings, info.string_bytes as usize) }.to_vec();
+        assert_eq!(
+            unsafe { super::viem_effect_batch_read(handle, &mut second) },
+            ViemStatus::Ok
+        );
+        assert_eq!(
+            borrowed.strings, second.strings,
+            "immutable storage survives repeated reads"
+        );
+        assert_eq!(
+            unsafe { super::viem_effect_batch_read(handle, std::ptr::null_mut()) },
+            ViemStatus::NullPointer
+        );
+        let writes = unsafe {
+            std::slice::from_raw_parts(
+                borrowed.clipboard_writes,
+                info.clipboard_write_count as usize,
+            )
+        }
+        .to_vec();
+        let requests = unsafe {
+            std::slice::from_raw_parts(borrowed.ex_requests, info.ex_request_count as usize)
+        }
+        .to_vec();
+        let options = unsafe {
+            std::slice::from_raw_parts(borrowed.ex_options, info.ex_option_count as usize)
+        }
+        .to_vec();
+        let marks =
+            unsafe { std::slice::from_raw_parts(borrowed.ex_marks, info.ex_mark_count as usize) }
+                .to_vec();
+        let registers = unsafe {
+            std::slice::from_raw_parts(borrowed.ex_registers, info.ex_register_count as usize)
+        }
+        .to_vec();
+        let jumps =
+            unsafe { std::slice::from_raw_parts(borrowed.ex_jumps, info.ex_jump_count as usize) }
+                .to_vec();
+        let text_lines = unsafe {
+            std::slice::from_raw_parts(borrowed.ex_text_lines, info.ex_text_line_count as usize)
+        }
+        .to_vec();
+        let file_formats = unsafe {
+            std::slice::from_raw_parts(borrowed.file_formats, info.file_format_count as usize)
+        }
+        .to_vec();
+        let hard_breaks = unsafe {
+            std::slice::from_raw_parts(borrowed.hard_breaks, info.hard_break_count as usize)
+        }
+        .to_vec();
+        let strings =
+            unsafe { std::slice::from_raw_parts(borrowed.strings, info.string_bytes as usize) }
+                .to_vec();
         assert_eq!(writes[0].target, super::VIEM_CLIPBOARD_TARGET_CLIPBOARD);
         assert_eq!(writes[0].flags, 0);
         assert_eq!(writes[0].register_kind, super::VIEM_REGISTER_KIND_NONE);
@@ -11166,50 +11827,99 @@ mod tests {
         unsafe extern "C" fn collect(context: *mut c_void, message: *const u8, length: u64) {
             let diagnostics = unsafe { &mut *context.cast::<Diagnostics>() };
             let bytes = unsafe { std::slice::from_raw_parts(message, length as usize) };
-            diagnostics.messages.push(String::from_utf8_lossy(bytes).into_owned());
+            diagnostics
+                .messages
+                .push(String::from_utf8_lossy(bytes).into_owned());
             let mut state = ViemDocumentState::default();
-            diagnostics.read_statuses.push(unsafe {
-                viem_core_document_state(diagnostics.handle, &mut state)
-            });
+            diagnostics
+                .read_statuses
+                .push(unsafe { viem_core_document_state(diagnostics.handle, &mut state) });
         }
         let source = "> Quote\n\n```\ncode\n```";
-        let document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
+        let document =
+            Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
+                .unwrap();
         let handle = register_core(Core::new(document)).unwrap();
-        let mut diagnostics = Diagnostics { handle, messages: Vec::new(), read_statuses: Vec::new() };
+        let mut diagnostics = Diagnostics {
+            handle,
+            messages: Vec::new(),
+            read_statuses: Vec::new(),
+        };
         let settings = br#"{"version":1,"block_styles":[
           {"id":"Paragraph","name":"Base Paragraph","role":"Paragraph","based_on":null,
            "next_paragraph_style":null,"block":{},"character":{"size":23}},
           {"id":"Block quote","name":"Block quote","role":"Paragraph","based_on":"Paragraph",
            "next_paragraph_style":"Block quote","block":{},"character":{}}
         ]}"#;
-        assert_eq!(unsafe {
-            viem_core_initialize_style_defaults(handle, 0, settings.as_ptr(), settings.len() as u64,
-                Some(collect), (&mut diagnostics as *mut Diagnostics).cast())
-        }, ViemStatus::Ok);
-        assert!(diagnostics.messages.iter().any(|message| message.contains("Block quote")));
-        assert!(diagnostics.read_statuses.iter().all(|status| *status == ViemStatus::Ok));
+        assert_eq!(
+            unsafe {
+                viem_core_initialize_style_defaults(
+                    handle,
+                    0,
+                    settings.as_ptr(),
+                    settings.len() as u64,
+                    Some(collect),
+                    (&mut diagnostics as *mut Diagnostics).cast(),
+                )
+            },
+            ViemStatus::Ok
+        );
+        assert!(diagnostics
+            .messages
+            .iter()
+            .any(|message| message.contains("Block quote")));
+        assert!(diagnostics
+            .read_statuses
+            .iter()
+            .all(|status| *status == ViemStatus::Ok));
         let configured = {
             let lease = checkout_core(handle).unwrap();
             let document = lease.core().document();
             let sheet = document.projection().style_sheet();
-            assert_eq!(sheet.block_style(&"Paragraph".into()).unwrap().character.size,
-                Some(crate::document::FontSize::Points(23.)));
-            assert_eq!(sheet.block_style(&"Block quote".into()).unwrap().role,
-                crate::document::BlockRole::Quote);
+            assert_eq!(
+                sheet
+                    .block_style(&"Paragraph".into())
+                    .unwrap()
+                    .character
+                    .size,
+                Some(crate::document::FontSize::Points(23.))
+            );
+            assert_eq!(
+                sheet.block_style(&"Block quote".into()).unwrap().role,
+                crate::document::BlockRole::Quote
+            );
             assert_eq!(document.source_bytes(), source.as_bytes());
             document.export_style_defaults().unwrap()
         };
         diagnostics.messages.clear();
         let invalid = br#"{"version":99}"#;
-        assert_eq!(unsafe {
-            viem_core_initialize_style_defaults(handle, 0, invalid.as_ptr(), invalid.len() as u64,
-                Some(collect), (&mut diagnostics as *mut Diagnostics).cast())
-        }, ViemStatus::InvalidArgument);
-        assert!(diagnostics.messages.iter().any(|message| message.contains("99")));
-        assert!(diagnostics.read_statuses.iter().all(|status| *status == ViemStatus::Ok));
+        assert_eq!(
+            unsafe {
+                viem_core_initialize_style_defaults(
+                    handle,
+                    0,
+                    invalid.as_ptr(),
+                    invalid.len() as u64,
+                    Some(collect),
+                    (&mut diagnostics as *mut Diagnostics).cast(),
+                )
+            },
+            ViemStatus::InvalidArgument
+        );
+        assert!(diagnostics
+            .messages
+            .iter()
+            .any(|message| message.contains("99")));
+        assert!(diagnostics
+            .read_statuses
+            .iter()
+            .all(|status| *status == ViemStatus::Ok));
         {
             let lease = checkout_core(handle).unwrap();
-            assert_eq!(lease.core().document().export_style_defaults().unwrap(), configured);
+            assert_eq!(
+                lease.core().document().export_style_defaults().unwrap(),
+                configured
+            );
         }
         assert_eq!(viem_core_destroy(handle), ViemStatus::Ok);
     }
@@ -11218,15 +11928,24 @@ mod tests {
     fn style_sheet_export_exposes_builtin_default_deltas_after_loading_configuration() {
         use super::*;
         use crate::document::Revision;
-        for (format, source) in [
-            (Format::Markdown, "# Heading"),
-        ] {
-            let mut document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, format).unwrap();
-            document.initialize_style_defaults(br#"{"version":1}"#).unwrap();
+        for (format, source) in [(Format::Markdown, "# Heading")] {
+            let mut document =
+                Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, format).unwrap();
+            document
+                .initialize_style_defaults(br#"{"version":1}"#)
+                .unwrap();
             let export = export_style_sheet(&document).unwrap();
-            let heading = export.definitions.iter().find(|definition|
-                style_arena_text(&export.strings, definition.stable_id) == "Heading1").unwrap();
-            assert_eq!(style_arena_text(&export.strings, heading.parent_id), "Paragraph");
+            let heading = export
+                .definitions
+                .iter()
+                .find(|definition| {
+                    style_arena_text(&export.strings, definition.stable_id) == "Heading1"
+                })
+                .unwrap();
+            assert_eq!(
+                style_arena_text(&export.strings, heading.parent_id),
+                "Paragraph"
+            );
             let properties = &export.properties[heading.first_property as usize
                 ..(heading.first_property + heading.property_count) as usize];
             for (key, expected) in [
@@ -11234,17 +11953,37 @@ mod tests {
                 (VIEM_STYLE_PROPERTY_BLOCK_MARGIN_TOP, 10.),
                 (VIEM_STYLE_PROPERTY_BLOCK_MARGIN_BOTTOM, 5.),
             ] {
-                let property = properties.iter().find(|property| property.property == key).unwrap();
-                assert_ne!(property.flags & VIEM_STYLE_PROPERTY_DECLARED, 0, "{format:?} property {key}");
+                let property = properties
+                    .iter()
+                    .find(|property| property.property == key)
+                    .unwrap();
+                assert_ne!(
+                    property.flags & VIEM_STYLE_PROPERTY_DECLARED,
+                    0,
+                    "{format:?} property {key}"
+                );
                 assert_eq!(property.declared.number, expected, "{format:?}");
                 assert_eq!(property.effective.number, expected, "{format:?}");
-                assert_eq!(style_arena_text(&export.strings, property.contributor_style_id), "Heading1");
+                assert_eq!(
+                    style_arena_text(&export.strings, property.contributor_style_id),
+                    "Heading1"
+                );
             }
-            let weight = properties.iter().find(|property| property.property == VIEM_STYLE_PROPERTY_CHARACTER_WEIGHT).unwrap();
+            let weight = properties
+                .iter()
+                .find(|property| property.property == VIEM_STYLE_PROPERTY_CHARACTER_WEIGHT)
+                .unwrap();
             assert_ne!(weight.flags & VIEM_STYLE_PROPERTY_DECLARED, 0, "{format:?}");
             assert_eq!(weight.declared.enum_value, 700, "{format:?}");
-            let family = properties.iter().find(|property| property.property == VIEM_STYLE_PROPERTY_CHARACTER_FONT_FAMILIES).unwrap();
-            assert_eq!(family.flags & VIEM_STYLE_PROPERTY_DECLARED, 0, "parent values stay inherited in {format:?}");
+            let family = properties
+                .iter()
+                .find(|property| property.property == VIEM_STYLE_PROPERTY_CHARACTER_FONT_FAMILIES)
+                .unwrap();
+            assert_eq!(
+                family.flags & VIEM_STYLE_PROPERTY_DECLARED,
+                0,
+                "parent values stay inherited in {format:?}"
+            );
             assert_eq!(document.source_bytes(), source.as_bytes());
             assert_eq!(document.revision(), Revision(0));
         }
@@ -11255,8 +11994,11 @@ mod tests {
         // Supply a rich configuration explicitly; Plain Text generates only its base styles.
         let mut document = Document::new("plain");
         let sheet = crate::document::StyleSheet::default();
-        let configuration = sheet.default_configuration_json(
-            &crate::document::DocumentStyleAssignment::new(sheet.base_paragraph.clone())).unwrap();
+        let configuration = sheet
+            .default_configuration_json(&crate::document::DocumentStyleAssignment::new(
+                sheet.base_paragraph.clone(),
+            ))
+            .unwrap();
         document.initialize_style_defaults(&configuration).unwrap();
         let handle = register_core(Core::new(document)).unwrap();
         let mut info = ViemStyleSheetInfo::default();
@@ -11272,7 +12014,8 @@ mod tests {
         assert_eq!(
             unsafe {
                 viem_core_copy_style_sheet(
-                    handle, 0,
+                    handle,
+                    0,
                     &info.identity,
                     ptr::null_mut(),
                     0,
@@ -11291,18 +12034,17 @@ mod tests {
         );
         assert_eq!(count_info, info);
 
-        let mut definitions =
-            vec![ViemStyleDefinition::default(); info.definition_count as usize];
+        let mut definitions = vec![ViemStyleDefinition::default(); info.definition_count as usize];
         let mut properties = vec![ViemStyleProperty::default(); info.property_count as usize];
         let mut value_items = vec![ViemStyleValueItem::default(); info.value_item_count as usize];
-        let mut dependencies =
-            vec![ViemStyleDependency::default(); info.dependency_count as usize];
+        let mut dependencies = vec![ViemStyleDependency::default(); info.dependency_count as usize];
         let mut strings = vec![0_u8; info.string_bytes as usize];
         let mut copied = ViemStyleSheetInfo::default();
         assert_eq!(
             unsafe {
                 viem_core_copy_style_sheet(
-                    handle, 0,
+                    handle,
+                    0,
                     &info.identity,
                     definitions.as_mut_ptr(),
                     definitions.len() as u64,
@@ -11376,7 +12118,10 @@ mod tests {
         assert_eq!(families.declared.kind, super::VIEM_STYLE_VALUE_STRING_LIST);
         let family = value_items[families.declared.first_item as usize];
         assert_eq!(family.kind, super::VIEM_STYLE_VALUE_ITEM_STRING);
-        assert_eq!(style_arena_text(&strings, family.string), crate::document::DEFAULT_FONT_FAMILY);
+        assert_eq!(
+            style_arena_text(&strings, family.string),
+            crate::document::DEFAULT_FONT_FAMILY
+        );
 
         let heading = definitions
             .iter()
@@ -11428,7 +12173,8 @@ mod tests {
         assert_eq!(
             unsafe {
                 viem_core_copy_style_sheet(
-                    handle, 0,
+                    handle,
+                    0,
                     &info.identity,
                     definitions.as_mut_ptr(),
                     definitions.len() as u64,
@@ -11458,7 +12204,8 @@ mod tests {
         assert_eq!(
             unsafe {
                 viem_core_copy_style_sheet(
-                    handle, 0,
+                    handle,
+                    0,
                     &stale,
                     ptr::null_mut(),
                     0,
@@ -11517,17 +12264,20 @@ mod tests {
         paragraph.block.line_spacing = Some(LineSpacing::Exact(19.0));
         paragraph.block.alignment = Some(ParagraphAlignment::Center);
         configure(&mut document, StyleDefinitionEdit::UpdateBlock(paragraph));
-        configure(&mut document, StyleDefinitionEdit::InsertCharacter {
-            style: crate::document::CharacterStyle {
-                id: "Smaller text".into(),
-                based_on: None,
-                properties: CharacterProperties {
-                    size: Some(super::FontSize::Percentage(90)),
-                    ..CharacterProperties::default()
+        configure(
+            &mut document,
+            StyleDefinitionEdit::InsertCharacter {
+                style: crate::document::CharacterStyle {
+                    id: "Smaller text".into(),
+                    based_on: None,
+                    properties: CharacterProperties {
+                        size: Some(super::FontSize::Percentage(90)),
+                        ..CharacterProperties::default()
+                    },
                 },
+                metadata: crate::document::StyleDefinitionMetadata::generated("Smaller text"),
             },
-            metadata: crate::document::StyleDefinitionMetadata::generated("Smaller text"),
-        });
+        );
 
         let export = export_style_sheet(&document).unwrap();
         let kinds = export
@@ -11694,25 +12444,40 @@ mod tests {
     }
 
     unsafe extern "C" fn paint_test_retain_render_runs(
-        _context: *mut c_void, _handles: *const ViemRenderRunHandle, _count: u64,
-    ) -> *mut c_void { std::ptr::NonNull::<u8>::dangling().as_ptr().cast() }
+        _context: *mut c_void,
+        _handles: *const ViemRenderRunHandle,
+        _count: u64,
+    ) -> *mut c_void {
+        std::ptr::NonNull::<u8>::dangling().as_ptr().cast()
+    }
     unsafe extern "C" fn paint_test_release_render_runs(_lease: *mut c_void) {}
 
     #[test]
     fn shaping_response_requires_a_boolean_native_monospace_trait() {
         let mut response = ViemShapeResponse::default();
-        assert!(!unsafe { super::shaped_fragment_from_ffi(&response) }.unwrap().default_font_is_monospaced);
+        assert!(
+            !unsafe { super::shaped_fragment_from_ffi(&response) }
+                .unwrap()
+                .default_font_is_monospaced
+        );
         response.default_font_is_monospaced = 1;
-        assert!(unsafe { super::shaped_fragment_from_ffi(&response) }.unwrap().default_font_is_monospaced);
+        assert!(
+            unsafe { super::shaped_fragment_from_ffi(&response) }
+                .unwrap()
+                .default_font_is_monospaced
+        );
         response.default_font_is_monospaced = 2;
-        assert!(matches!(unsafe { super::shaped_fragment_from_ffi(&response) }, Err(crate::layout::MeasurementError::InvalidResponse(_))));
+        assert!(matches!(
+            unsafe { super::shaped_fragment_from_ffi(&response) },
+            Err(crate::layout::MeasurementError::InvalidResponse(_))
+        ));
     }
 
     #[test]
     fn render_resource_lease_releases_once_after_final_snapshot_handle() {
+        use crate::layout::RenderRunHandle;
         use std::sync::atomic::{AtomicUsize, Ordering};
         use std::sync::Arc;
-        use crate::layout::RenderRunHandle;
         unsafe extern "C" fn release(context: *mut c_void) {
             // SAFETY: This test transferred one boxed Arc to the lease.
             let count = unsafe { Box::from_raw(context.cast::<Arc<AtomicUsize>>()) };
@@ -11720,14 +12485,22 @@ mod tests {
         }
         let count = Arc::new(AtomicUsize::new(0));
         let context = Box::into_raw(Box::new(Arc::clone(&count))) as usize;
-        let lease: Arc<dyn Send + Sync> = Arc::new(super::CRenderResourceLease { context, release });
-        let mut handle = RenderRunHandle::new(RenderRunOwner(1), 2, MetricsGeneration(3), RenderRunThreading::AnyThread);
+        let lease: Arc<dyn Send + Sync> =
+            Arc::new(super::CRenderResourceLease { context, release });
+        let mut handle = RenderRunHandle::new(
+            RenderRunOwner(1),
+            2,
+            MetricsGeneration(3),
+            RenderRunThreading::AnyThread,
+        );
         handle.retain_resource(Arc::clone(&lease));
         let retained_snapshot = handle.clone();
         drop(lease);
         drop(handle);
         assert_eq!(count.load(Ordering::SeqCst), 0);
-        std::thread::spawn(move || drop(retained_snapshot)).join().unwrap();
+        std::thread::spawn(move || drop(retained_snapshot))
+            .join()
+            .unwrap();
         assert_eq!(count.load(Ordering::SeqCst), 1);
     }
 
@@ -11792,7 +12565,8 @@ mod tests {
             Encoding::Utf8,
             Format::Markdown,
             FileFormat::Unix,
-        ).unwrap();
+        )
+        .unwrap();
         let mut storage = PaintTestProviderStorage::default();
         let mut core = Core::new(document);
         let view = core.add_view(paint_test_provider(&mut storage, 911, 912), 400.0, 200.0);
@@ -11802,12 +12576,19 @@ mod tests {
             (b"Heading1".as_slice(), VIEM_STYLE_NAMESPACE_BLOCK, 200),
             (b"Code".as_slice(), VIEM_STYLE_NAMESPACE_CHARACTER, 90),
         ] {
-            let mut request = style_float_request(current_style_identity(handle), id,
-                VIEM_STYLE_PROPERTY_CHARACTER_SIZE, 0.0);
+            let mut request = style_float_request(
+                current_style_identity(handle),
+                id,
+                VIEM_STYLE_PROPERTY_CHARACTER_SIZE,
+                0.0,
+            );
             request.namespace = namespace;
             request.value.kind = VIEM_STYLE_VALUE_PERCENTAGE;
             request.value.enum_value = percent;
-            assert_eq!(unsafe { viem_core_view_edit_style(handle, view.0, &request, &mut outcome) }, ViemStatus::Ok);
+            assert_eq!(
+                unsafe { viem_core_view_edit_style(handle, view.0, &request, &mut outcome) },
+                ViemStatus::Ok
+            );
             assert_ne!(outcome.flags & VIEM_OUTCOME_LAYOUT_CHANGED, 0);
         }
 
@@ -11815,11 +12596,18 @@ mod tests {
             let lease = checkout_core(handle).unwrap();
             let export = export_style_sheet(lease.core().document()).unwrap();
             for (id, percent, points) in [("Heading1", 200, base * 2.0), ("Code", 90, base * 0.9)] {
-                let definition = export.definitions.iter().find(|definition|
-                    style_arena_text(&export.strings, definition.stable_id) == id).unwrap();
+                let definition = export
+                    .definitions
+                    .iter()
+                    .find(|definition| {
+                        style_arena_text(&export.strings, definition.stable_id) == id
+                    })
+                    .unwrap();
                 let property = export.properties[definition.first_property as usize
                     ..(definition.first_property + definition.property_count) as usize]
-                    .iter().find(|property| property.property == VIEM_STYLE_PROPERTY_CHARACTER_SIZE).unwrap();
+                    .iter()
+                    .find(|property| property.property == VIEM_STYLE_PROPERTY_CHARACTER_SIZE)
+                    .unwrap();
                 assert_eq!(property.declared.kind, VIEM_STYLE_VALUE_PERCENTAGE);
                 assert_eq!(property.declared.enum_value, percent);
                 assert_eq!(property.declared.number, 0.0);
@@ -11827,42 +12615,74 @@ mod tests {
                 assert!((property.effective.number - points).abs() < 0.0001);
                 let dependencies = &export.dependencies[property.first_dependency as usize
                     ..(property.first_dependency + property.dependency_count) as usize];
-                assert!(dependencies.iter().any(|dependency|
-                    dependency.namespace == VIEM_STYLE_NAMESPACE_BLOCK
-                        && style_arena_text(&export.strings, dependency.style_id) == "Paragraph"));
+                assert!(dependencies.iter().any(|dependency| dependency.namespace
+                    == VIEM_STYLE_NAMESPACE_BLOCK
+                    && style_arena_text(&export.strings, dependency.style_id) == "Paragraph"));
             }
         };
         assert_export(14.0);
-        let base = style_float_request(current_style_identity(handle), b"Paragraph",
-            VIEM_STYLE_PROPERTY_CHARACTER_SIZE, 12.0);
-        assert_eq!(unsafe { viem_core_view_edit_style(handle, view.0, &base, &mut outcome) }, ViemStatus::Ok);
+        let base = style_float_request(
+            current_style_identity(handle),
+            b"Paragraph",
+            VIEM_STYLE_PROPERTY_CHARACTER_SIZE,
+            12.0,
+        );
+        assert_eq!(
+            unsafe { viem_core_view_edit_style(handle, view.0, &base, &mut outcome) },
+            ViemStatus::Ok
+        );
         assert_ne!(outcome.flags & VIEM_OUTCOME_LAYOUT_CHANGED, 0);
         assert_export(12.0);
-        assert_eq!(unsafe { viem_core_view_undo(handle, view.0, &mut outcome) }, ViemStatus::Ok);
+        assert_eq!(
+            unsafe { viem_core_view_undo(handle, view.0, &mut outcome) },
+            ViemStatus::Ok
+        );
         assert_export(14.0);
-        assert_eq!(unsafe { viem_core_view_redo(handle, view.0, &mut outcome) }, ViemStatus::Ok);
+        assert_eq!(
+            unsafe { viem_core_view_redo(handle, view.0, &mut outcome) },
+            ViemStatus::Ok
+        );
         assert_export(12.0);
 
         let identity = current_style_identity(handle);
-        let mut invalid = style_float_request(identity, b"Heading1",
-            VIEM_STYLE_PROPERTY_CHARACTER_SIZE, 0.0);
+        let mut invalid = style_float_request(
+            identity,
+            b"Heading1",
+            VIEM_STYLE_PROPERTY_CHARACTER_SIZE,
+            0.0,
+        );
         invalid.value.kind = VIEM_STYLE_VALUE_PERCENTAGE;
         for percent in [0, 9, 1001, u32::MAX] {
             invalid.value.enum_value = percent;
-            assert_eq!(unsafe { viem_core_view_edit_style(handle, view.0, &invalid, &mut outcome) }, ViemStatus::InvalidStyleValue);
+            assert_eq!(
+                unsafe { viem_core_view_edit_style(handle, view.0, &invalid, &mut outcome) },
+                ViemStatus::InvalidStyleValue
+            );
             assert_eq!(current_style_identity(handle), identity);
         }
         invalid.value.enum_value = 90;
         invalid.value.number = 90.5;
-        assert_eq!(unsafe { viem_core_view_edit_style(handle, view.0, &invalid, &mut outcome) }, ViemStatus::InvalidStyleValue);
+        assert_eq!(
+            unsafe { viem_core_view_edit_style(handle, view.0, &invalid, &mut outcome) },
+            ViemStatus::InvalidStyleValue
+        );
         assert_eq!(current_style_identity(handle), identity);
         invalid.value.number = 0.0;
         invalid.property = VIEM_STYLE_PROPERTY_CHARACTER_LETTER_SPACING;
-        assert_eq!(unsafe { viem_core_view_edit_style(handle, view.0, &invalid, &mut outcome) }, ViemStatus::InvalidStyleValue);
+        assert_eq!(
+            unsafe { viem_core_view_edit_style(handle, view.0, &invalid, &mut outcome) },
+            ViemStatus::InvalidStyleValue
+        );
         assert_eq!(current_style_identity(handle), identity);
         invalid.property = VIEM_STYLE_PROPERTY_CHARACTER_SIZE;
-        invalid.style_id = ViemUtf8Slice { data: b"Paragraph".as_ptr(), length: 9 };
-        assert_eq!(unsafe { viem_core_view_edit_style(handle, view.0, &invalid, &mut outcome) }, ViemStatus::InvalidStyleValue);
+        invalid.style_id = ViemUtf8Slice {
+            data: b"Paragraph".as_ptr(),
+            length: 9,
+        };
+        assert_eq!(
+            unsafe { viem_core_view_edit_style(handle, view.0, &invalid, &mut outcome) },
+            ViemStatus::InvalidStyleValue
+        );
         assert_eq!(current_style_identity(handle), identity);
         assert_eq!(viem_core_destroy(handle), ViemStatus::Ok);
     }
@@ -11887,20 +12707,33 @@ mod tests {
             assert_eq!(
                 unsafe {
                     super::viem_core_view_go_to_line(
-                        handle, view.0, requested_document, requested_revision, 2, &mut outcome,
+                        handle,
+                        view.0,
+                        requested_document,
+                        requested_revision,
+                        2,
+                        &mut outcome,
                     )
                 },
                 expected
             );
             assert_eq!(outcome, ViemCoreOutcome::default());
             let lease = checkout_core(handle).unwrap();
-            assert_eq!(lease.core().command_state(view).unwrap().mode(), crate::command::Mode::Insert);
+            assert_eq!(
+                lease.core().command_state(view).unwrap().mode(),
+                crate::command::Mode::Insert
+            );
             assert_eq!(lease.core().document().text(), "Xfirst\n  second\nthird");
         }
         assert_eq!(
             unsafe {
                 super::viem_core_view_go_to_line(
-                    handle, view.0, document, revision, 2, ptr::null_mut(),
+                    handle,
+                    view.0,
+                    document,
+                    revision,
+                    2,
+                    ptr::null_mut(),
                 )
             },
             ViemStatus::NullPointer
@@ -11908,7 +12741,12 @@ mod tests {
         assert_eq!(
             unsafe {
                 super::viem_core_view_go_to_line(
-                    handle, view.0, document, revision, u64::MAX, &mut outcome,
+                    handle,
+                    view.0,
+                    document,
+                    revision,
+                    u64::MAX,
+                    &mut outcome,
                 )
             },
             ViemStatus::Ok
@@ -11916,7 +12754,10 @@ mod tests {
         assert_eq!(outcome.flags & super::VIEM_OUTCOME_DOCUMENT_CHANGED, 0);
         {
             let lease = checkout_core(handle).unwrap();
-            assert_eq!(lease.core().command_state(view).unwrap().mode(), crate::command::Mode::Normal);
+            assert_eq!(
+                lease.core().command_state(view).unwrap().mode(),
+                crate::command::Mode::Normal
+            );
             assert_eq!(lease.core().command_state(view).unwrap().cursor(), 16);
             assert_eq!(lease.core().document().revision().0, revision);
             assert_eq!(lease.core().document().text(), "Xfirst\n  second\nthird");
@@ -13225,19 +14066,26 @@ pub unsafe extern "C" fn viem_core_view_line_mode(
 /// out_height must identify one aligned writable f32.
 #[no_mangle]
 pub unsafe extern "C" fn viem_core_view_default_line_height(
-    handle: ViemCoreHandle, view: ViemViewId, out_height: *mut f32,
+    handle: ViemCoreHandle,
+    view: ViemViewId,
+    out_height: *mut f32,
 ) -> ViemStatus {
     ffi_boundary(|| {
         if out_height.is_null() || (out_height as usize) % align_of::<f32>() != 0 {
             return Err(ViemStatus::InvalidArgument);
         }
         let height = with_core(handle, |core| {
-            let scale = core.viewport_state(ViewId(view)).map_err(core_status)?.scale();
+            let scale = core
+                .viewport_state(ViewId(view))
+                .map_err(core_status)?
+                .scale();
             core.with_default_style_sheet(|sheet| sheet.default_line_height())
                 .map(|height| height * scale)
                 .map_err(|_| ViemStatus::CoreFailure)
         })?;
-        unsafe { out_height.write(height); }
+        unsafe {
+            out_height.write(height);
+        }
         Ok(())
     })
 }
@@ -13246,11 +14094,20 @@ pub unsafe extern "C" fn viem_core_view_default_line_height(
 /// # Safety
 /// out_width identifies one aligned writable f32. Errors leave it unchanged.
 #[no_mangle]
-pub unsafe extern "C" fn viem_core_view_default_column_width(handle: ViemCoreHandle, view: ViemViewId, out_width: *mut f32) -> ViemStatus {
+pub unsafe extern "C" fn viem_core_view_default_column_width(
+    handle: ViemCoreHandle,
+    view: ViemViewId,
+    out_width: *mut f32,
+) -> ViemStatus {
     ffi_boundary(|| {
         typed_pointer_region(out_width, 1)?;
-        let width = with_core_mut(handle, |core| core.default_column_width(ViewId(view)).map_err(core_status))?;
-        unsafe { out_width.write(width); } Ok(())
+        let width = with_core_mut(handle, |core| {
+            core.default_column_width(ViewId(view)).map_err(core_status)
+        })?;
+        unsafe {
+            out_width.write(width);
+        }
+        Ok(())
     })
 }
 
@@ -13304,10 +14161,14 @@ pub extern "C" fn viem_core_view_set_smart_quotes(
 /// Application typing policy; only Markdown WYSIWYG interprets it.
 #[no_mangle]
 pub extern "C" fn viem_core_view_set_markdown_autodetect(
-    handle: ViemCoreHandle, view: ViemViewId, enabled: u32,
+    handle: ViemCoreHandle,
+    view: ViemViewId,
+    enabled: u32,
 ) -> ViemStatus {
     ffi_boundary(|| {
-        if enabled > 1 { return Err(ViemStatus::InvalidArgument); }
+        if enabled > 1 {
+            return Err(ViemStatus::InvalidArgument);
+        }
         with_core_mut(handle, |core| {
             dispatch_event(core, view, CoreEvent::SetMarkdownAutodetect(enabled != 0)).map(|_| ())
         })
@@ -13318,10 +14179,14 @@ pub extern "C" fn viem_core_view_set_markdown_autodetect(
 /// the line start. A mapped Home is unaffected. No source or undo change.
 #[no_mangle]
 pub extern "C" fn viem_core_view_set_smart_home(
-    handle: ViemCoreHandle, view: ViemViewId, enabled: u32,
+    handle: ViemCoreHandle,
+    view: ViemViewId,
+    enabled: u32,
 ) -> ViemStatus {
     ffi_boundary(|| {
-        if enabled > 1 { return Err(ViemStatus::InvalidArgument); }
+        if enabled > 1 {
+            return Err(ViemStatus::InvalidArgument);
+        }
         with_core_mut(handle, |core| {
             dispatch_event(core, view, CoreEvent::SetSmartHome(enabled != 0)).map(|_| ())
         })
@@ -13357,7 +14222,8 @@ pub unsafe extern "C" fn viem_core_view_line_location(
             return Err(ViemStatus::InvalidArgument);
         }
         let location = with_core_mut(handle, |core| {
-            core.physical_line_location(ViewId(view)).map_err(core_status)
+            core.physical_line_location(ViewId(view))
+                .map_err(core_status)
         })?;
         let result = ViemViewLineLocation {
             mode: location.mode as u32,
@@ -13464,9 +14330,19 @@ pub unsafe extern "C" fn viem_core_view_selected_styles_export(
             let paragraph = selected.paragraph.map(|id| id.0).unwrap_or_default();
             let character = selected.character.map(|id| id.0).unwrap_or_default();
             let info = ViemSelectedStylesInfo {
-                flags: if selected.paragraph_mixed { VIEM_SELECTED_STYLE_PARAGRAPH_MIXED } else { 0 }
-                    | if selected.character_mixed { VIEM_SELECTED_STYLE_CHARACTER_MIXED } else { 0 }
-                    | if selected.has_table { VIEM_SELECTED_STYLE_HAS_TABLE } else { 0 },
+                flags: if selected.paragraph_mixed {
+                    VIEM_SELECTED_STYLE_PARAGRAPH_MIXED
+                } else {
+                    0
+                } | if selected.character_mixed {
+                    VIEM_SELECTED_STYLE_CHARACTER_MIXED
+                } else {
+                    0
+                } | if selected.has_table {
+                    VIEM_SELECTED_STYLE_HAS_TABLE
+                } else {
+                    0
+                },
                 document_id: core.document().id().0,
                 document_revision: expected_revision,
                 style_sheet_revision: core.document().projection().style_sheet().revision.0,
@@ -13499,13 +14375,28 @@ pub type ViemStyleDefaultsDiagnosticCallback =
 /// # Safety
 /// Output and required-length records must be writable and disjoint.
 #[no_mangle]
-pub unsafe extern "C" fn viem_theme_default_json(preset: u32, output: *mut u8, capacity: u64, required: *mut u64) -> ViemStatus {
+pub unsafe extern "C" fn viem_theme_default_json(
+    preset: u32,
+    output: *mut u8,
+    capacity: u64,
+    required: *mut u64,
+) -> ViemStatus {
     ffi_boundary(|| {
-        validate_disjoint_regions(&[typed_pointer_region(output, capacity)?, typed_pointer_region(required, 1)?])?;
-        let bytes = crate::document::theme::default_json(preset).map_err(|_| ViemStatus::InvalidArgument)?;
-        unsafe { required.write(bytes.len() as u64); }
-        if capacity < bytes.len() as u64 { return Err(ViemStatus::BufferTooSmall); }
-        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), output, bytes.len()); }
+        validate_disjoint_regions(&[
+            typed_pointer_region(output, capacity)?,
+            typed_pointer_region(required, 1)?,
+        ])?;
+        let bytes = crate::document::theme::default_json(preset)
+            .map_err(|_| ViemStatus::InvalidArgument)?;
+        unsafe {
+            required.write(bytes.len() as u64);
+        }
+        if capacity < bytes.len() as u64 {
+            return Err(ViemStatus::BufferTooSmall);
+        }
+        unsafe {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), output, bytes.len());
+        }
         Ok(())
     })
 }
@@ -13515,16 +14406,38 @@ pub unsafe extern "C" fn viem_theme_default_json(preset: u32, output: *mut u8, c
 /// # Safety
 /// Inputs are readable; outputs are writable, and all regions are disjoint.
 #[no_mangle]
-pub unsafe extern "C" fn viem_theme_style_defaults_json(variant: u32, json: *const u8, length: u64,
-    output: *mut u8, capacity: u64, required: *mut u64) -> ViemStatus {
+pub unsafe extern "C" fn viem_theme_style_defaults_json(
+    variant: u32,
+    json: *const u8,
+    length: u64,
+    output: *mut u8,
+    capacity: u64,
+    required: *mut u64,
+) -> ViemStatus {
     ffi_boundary(|| {
-        if length > crate::document::theme::MAX_THEME_BYTES as u64 { return Err(ViemStatus::InvalidArgument); }
-        validate_disjoint_regions(&[typed_pointer_region(json, length)?, typed_pointer_region(output, capacity)?, typed_pointer_region(required, 1)?])?;
-        let variant = crate::document::ThemeVariant::from_abi(variant).ok_or(ViemStatus::InvalidArgument)?;
-        let bytes = crate::document::theme::style_defaults_json(variant, unsafe { input_bytes(json, length)? }).map_err(|_| ViemStatus::InvalidArgument)?;
-        unsafe { required.write(bytes.len() as u64); }
-        if capacity < bytes.len() as u64 { return Err(ViemStatus::BufferTooSmall); }
-        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), output, bytes.len()); }
+        if length > crate::document::theme::MAX_THEME_BYTES as u64 {
+            return Err(ViemStatus::InvalidArgument);
+        }
+        validate_disjoint_regions(&[
+            typed_pointer_region(json, length)?,
+            typed_pointer_region(output, capacity)?,
+            typed_pointer_region(required, 1)?,
+        ])?;
+        let variant =
+            crate::document::ThemeVariant::from_abi(variant).ok_or(ViemStatus::InvalidArgument)?;
+        let bytes = crate::document::theme::style_defaults_json(variant, unsafe {
+            input_bytes(json, length)?
+        })
+        .map_err(|_| ViemStatus::InvalidArgument)?;
+        unsafe {
+            required.write(bytes.len() as u64);
+        }
+        if capacity < bytes.len() as u64 {
+            return Err(ViemStatus::BufferTooSmall);
+        }
+        unsafe {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), output, bytes.len());
+        }
         Ok(())
     })
 }
@@ -13534,8 +14447,11 @@ pub unsafe extern "C" fn viem_theme_style_defaults_json(variant: u32, json: *con
 #[no_mangle]
 pub unsafe extern "C" fn viem_theme_validate_json(json: *const u8, length: u64) -> ViemStatus {
     ffi_boundary(|| {
-        if length > crate::document::theme::MAX_THEME_BYTES as u64 { return Err(ViemStatus::InvalidArgument); }
-        crate::document::theme::validate_json(unsafe { input_bytes(json, length)? }).map_err(|_| ViemStatus::InvalidArgument)
+        if length > crate::document::theme::MAX_THEME_BYTES as u64 {
+            return Err(ViemStatus::InvalidArgument);
+        }
+        crate::document::theme::validate_json(unsafe { input_bytes(json, length)? })
+            .map_err(|_| ViemStatus::InvalidArgument)
     })
 }
 
@@ -13544,8 +14460,11 @@ pub unsafe extern "C" fn viem_theme_validate_json(json: *const u8, length: u64) 
 #[no_mangle]
 pub unsafe extern "C" fn viem_theme_validate_name(name: *const u8, length: u64) -> ViemStatus {
     ffi_boundary(|| {
-        if length > 128 { return Err(ViemStatus::InvalidArgument); }
-        let name = str::from_utf8(unsafe { input_bytes(name, length)? }).map_err(|_| ViemStatus::InvalidUtf8)?;
+        if length > 128 {
+            return Err(ViemStatus::InvalidArgument);
+        }
+        let name = str::from_utf8(unsafe { input_bytes(name, length)? })
+            .map_err(|_| ViemStatus::InvalidUtf8)?;
         crate::document::theme::validate_name(name).map_err(|_| ViemStatus::InvalidArgument)
     })
 }
@@ -13560,21 +14479,48 @@ pub unsafe extern "C" fn viem_theme_validate_name(name: *const u8, length: u64) 
 /// callback and context must be valid for synchronous invocation and must not
 /// unwind through C; diagnostic bytes are borrowed for the callback only.
 #[no_mangle]
-pub unsafe extern "C" fn viem_theme_import_vim(source: *const u8, length: u64, output: *mut u8, capacity: u64,
-    required: *mut u64, diagnostic: ViemStyleDefaultsDiagnosticCallback, context: *mut c_void) -> ViemStatus {
+pub unsafe extern "C" fn viem_theme_import_vim(
+    source: *const u8,
+    length: u64,
+    output: *mut u8,
+    capacity: u64,
+    required: *mut u64,
+    diagnostic: ViemStyleDefaultsDiagnosticCallback,
+    context: *mut c_void,
+) -> ViemStatus {
     ffi_boundary(|| {
-        if length > crate::document::theme::MAX_VIM_COLORSCHEME_BYTES as u64 { return Err(ViemStatus::InvalidArgument); }
-        validate_disjoint_regions(&[typed_pointer_region(source, length)?, typed_pointer_region(output, capacity)?, typed_pointer_region(required, 1)?])?;
-        let report = |message: &str| if let Some(callback) = diagnostic {
-            unsafe { callback(context, message.as_ptr(), message.len() as u64) };
+        if length > crate::document::theme::MAX_VIM_COLORSCHEME_BYTES as u64 {
+            return Err(ViemStatus::InvalidArgument);
+        }
+        validate_disjoint_regions(&[
+            typed_pointer_region(source, length)?,
+            typed_pointer_region(output, capacity)?,
+            typed_pointer_region(required, 1)?,
+        ])?;
+        let report = |message: &str| {
+            if let Some(callback) = diagnostic {
+                unsafe { callback(context, message.as_ptr(), message.len() as u64) };
+            }
         };
-        let imported = match crate::document::theme::import_vim_colorscheme("color scheme", unsafe { input_bytes(source, length)? }) {
-            Ok(imported) => imported,
-            Err(error) => { report(&error); return Err(ViemStatus::InvalidArgument); }
-        };
-        unsafe { required.write(imported.theme.len() as u64); }
-        if capacity < imported.theme.len() as u64 { return Err(ViemStatus::BufferTooSmall); }
-        unsafe { std::ptr::copy_nonoverlapping(imported.theme.as_ptr(), output, imported.theme.len()); }
+        let imported =
+            match crate::document::theme::import_vim_colorscheme("color scheme", unsafe {
+                input_bytes(source, length)?
+            }) {
+                Ok(imported) => imported,
+                Err(error) => {
+                    report(&error);
+                    return Err(ViemStatus::InvalidArgument);
+                }
+            };
+        unsafe {
+            required.write(imported.theme.len() as u64);
+        }
+        if capacity < imported.theme.len() as u64 {
+            return Err(ViemStatus::BufferTooSmall);
+        }
+        unsafe {
+            std::ptr::copy_nonoverlapping(imported.theme.as_ptr(), output, imported.theme.len());
+        }
         for warning in &imported.warnings {
             report(&format!("line {}: {}", warning.line, warning.message));
         }
@@ -13588,19 +14534,43 @@ pub unsafe extern "C" fn viem_theme_import_vim(source: *const u8, length: u64, o
 /// # Safety
 /// Inputs are readable UTF-8; outputs are writable; all regions are disjoint.
 #[no_mangle]
-pub unsafe extern "C" fn viem_theme_unique_name(stem: *const u8, stem_length: u64, existing: *const u8,
-    existing_length: u64, output: *mut u8, capacity: u64, required: *mut u64) -> ViemStatus {
+pub unsafe extern "C" fn viem_theme_unique_name(
+    stem: *const u8,
+    stem_length: u64,
+    existing: *const u8,
+    existing_length: u64,
+    output: *mut u8,
+    capacity: u64,
+    required: *mut u64,
+) -> ViemStatus {
     ffi_boundary(|| {
-        if stem_length > 4096 || existing_length > 16 * 1024 * 1024 { return Err(ViemStatus::InvalidArgument); }
-        validate_disjoint_regions(&[typed_pointer_region(stem, stem_length)?, typed_pointer_region(existing, existing_length)?,
-            typed_pointer_region(output, capacity)?, typed_pointer_region(required, 1)?])?;
-        let stem = str::from_utf8(unsafe { input_bytes(stem, stem_length)? }).map_err(|_| ViemStatus::InvalidUtf8)?;
-        let existing = str::from_utf8(unsafe { input_bytes(existing, existing_length)? }).map_err(|_| ViemStatus::InvalidUtf8)?;
-        let names = existing.split('\n').filter(|name| !name.is_empty()).collect::<Vec<_>>();
+        if stem_length > 4096 || existing_length > 16 * 1024 * 1024 {
+            return Err(ViemStatus::InvalidArgument);
+        }
+        validate_disjoint_regions(&[
+            typed_pointer_region(stem, stem_length)?,
+            typed_pointer_region(existing, existing_length)?,
+            typed_pointer_region(output, capacity)?,
+            typed_pointer_region(required, 1)?,
+        ])?;
+        let stem = str::from_utf8(unsafe { input_bytes(stem, stem_length)? })
+            .map_err(|_| ViemStatus::InvalidUtf8)?;
+        let existing = str::from_utf8(unsafe { input_bytes(existing, existing_length)? })
+            .map_err(|_| ViemStatus::InvalidUtf8)?;
+        let names = existing
+            .split('\n')
+            .filter(|name| !name.is_empty())
+            .collect::<Vec<_>>();
         let name = crate::document::theme::unique_theme_name(stem, &names);
-        unsafe { required.write(name.len() as u64); }
-        if capacity < name.len() as u64 { return Err(ViemStatus::BufferTooSmall); }
-        unsafe { std::ptr::copy_nonoverlapping(name.as_ptr(), output, name.len()); }
+        unsafe {
+            required.write(name.len() as u64);
+        }
+        if capacity < name.len() as u64 {
+            return Err(ViemStatus::BufferTooSmall);
+        }
+        unsafe {
+            std::ptr::copy_nonoverlapping(name.as_ptr(), output, name.len());
+        }
         Ok(())
     })
 }
@@ -13609,7 +14579,14 @@ pub unsafe extern "C" fn viem_theme_unique_name(stem: *const u8, stem_length: u6
 /// # Safety
 /// Input and callback follow `viem_core_initialize_style_defaults`'s contract.
 #[no_mangle]
-pub unsafe extern "C" fn viem_core_replace_style_defaults(handle: ViemCoreHandle, expected_revision: u64, json: *const u8, length: u64, diagnostic: ViemStyleDefaultsDiagnosticCallback, context: *mut c_void) -> ViemStatus {
+pub unsafe extern "C" fn viem_core_replace_style_defaults(
+    handle: ViemCoreHandle,
+    expected_revision: u64,
+    json: *const u8,
+    length: u64,
+    diagnostic: ViemStyleDefaultsDiagnosticCallback,
+    context: *mut c_void,
+) -> ViemStatus {
     ffi_boundary(|| {
         let bytes = unsafe { input_bytes(json, length)? };
         let result = with_core_mut(handle, |core| {
@@ -13622,7 +14599,11 @@ pub unsafe extern "C" fn viem_core_replace_style_defaults(handle: ViemCoreHandle
             Err(error) => (vec![error.to_string()], Err(ViemStatus::InvalidArgument)),
         };
         if let Some(callback) = diagnostic {
-            for message in messages { unsafe { callback(context, message.as_ptr(), message.len() as u64); } }
+            for message in messages {
+                unsafe {
+                    callback(context, message.as_ptr(), message.len() as u64);
+                }
+            }
         }
         status
     })
@@ -13665,11 +14646,16 @@ pub unsafe extern "C" fn viem_core_initialize_style_defaults(
 }
 
 unsafe fn filename_associations(
-    json: *const u8, length: u64,
+    json: *const u8,
+    length: u64,
 ) -> Result<Vec<crate::document::syntax::detection::FilenameAssociation>, ViemStatus> {
-    if length > 128 * 1024 { return Err(ViemStatus::InvalidArgument); }
+    if length > 128 * 1024 {
+        return Err(ViemStatus::InvalidArgument);
+    }
     let bytes = unsafe { input_bytes(json, length)? };
-    if bytes.is_empty() { return Ok(Vec::new()); }
+    if bytes.is_empty() {
+        return Ok(Vec::new());
+    }
     serde_json::from_slice(bytes).map_err(|_| ViemStatus::InvalidArgument)
 }
 
@@ -13678,16 +14664,24 @@ unsafe fn filename_associations(
 /// Query compilation is synchronous and should run on a worker.
 #[no_mangle]
 pub unsafe extern "C" fn viem_prepare_code_syntax_for_filename(
-    filename: *const u8, length: u64, associations: *const u8, associations_length: u64,
+    filename: *const u8,
+    length: u64,
+    associations: *const u8,
+    associations_length: u64,
 ) -> ViemStatus {
     use crate::document::syntax::{detection, treesitter};
     ffi_boundary(|| {
-        if length > 16 * 1024 { return Err(ViemStatus::InvalidArgument); }
+        if length > 16 * 1024 {
+            return Err(ViemStatus::InvalidArgument);
+        }
         let name = str::from_utf8(unsafe { input_bytes(filename, length)? })
             .map_err(|_| ViemStatus::InvalidUtf8)?;
-        if name.contains('\0') { return Err(ViemStatus::InvalidArgument); }
+        if name.contains('\0') {
+            return Err(ViemStatus::InvalidArgument);
+        }
         let table = unsafe { filename_associations(associations, associations_length)? };
-        detection::validate_filename_associations(&table).map_err(|_| ViemStatus::InvalidArgument)?;
+        detection::validate_filename_associations(&table)
+            .map_err(|_| ViemStatus::InvalidArgument)?;
         let _ = treesitter::prepare_for_filename(name, &table);
         Ok(())
     })
@@ -13695,21 +14689,36 @@ pub unsafe extern "C" fn viem_prepare_code_syntax_for_filename(
 
 #[no_mangle]
 pub extern "C" fn viem_core_prepare_initial_code_syntax(handle: ViemCoreHandle) -> ViemStatus {
-    ffi_boundary(|| with_core_mut(handle, |core| {
-        core.prepare_initial_code_syntax();
-        Ok(())
-    }))
+    ffi_boundary(|| {
+        with_core_mut(handle, |core| {
+            core.prepare_initial_code_syntax();
+            Ok(())
+        })
+    })
 }
 
 /// # Safety
 /// filename is a readable UTF-8 slice for this call; detection is bounded.
 #[no_mangle]
-pub unsafe extern "C" fn viem_core_initialize_code_detection(handle:ViemCoreHandle, filename:*const u8, length:u64, allow_auto_code:u8)->ViemStatus {
+pub unsafe extern "C" fn viem_core_initialize_code_detection(
+    handle: ViemCoreHandle,
+    filename: *const u8,
+    length: u64,
+    allow_auto_code: u8,
+) -> ViemStatus {
     ffi_boundary(|| {
-        if allow_auto_code>1 || length>16*1024 {return Err(ViemStatus::InvalidArgument);}
-        let name=str::from_utf8(unsafe{input_bytes(filename,length)?}).map_err(|_|ViemStatus::InvalidUtf8)?;
-        if name.contains('\0') {return Err(ViemStatus::InvalidArgument);}
-        with_core_mut(handle,|core|core.initialize_code_detection(name,allow_auto_code!=0).map_err(|_|ViemStatus::InvalidArgument))
+        if allow_auto_code > 1 || length > 16 * 1024 {
+            return Err(ViemStatus::InvalidArgument);
+        }
+        let name = str::from_utf8(unsafe { input_bytes(filename, length)? })
+            .map_err(|_| ViemStatus::InvalidUtf8)?;
+        if name.contains('\0') {
+            return Err(ViemStatus::InvalidArgument);
+        }
+        with_core_mut(handle, |core| {
+            core.initialize_code_detection(name, allow_auto_code != 0)
+                .map_err(|_| ViemStatus::InvalidArgument)
+        })
     })
 }
 
@@ -13717,40 +14726,76 @@ pub unsafe extern "C" fn viem_core_initialize_code_detection(handle:ViemCoreHand
 /// The directory is a readable UTF-8 slice. This records configuration only;
 /// package loading never takes place on this call's thread.
 #[no_mangle]
-pub unsafe extern "C" fn viem_core_configure_syntax(handle:ViemCoreHandle,directory:*const u8,length:u64)->ViemStatus {
+pub unsafe extern "C" fn viem_core_configure_syntax(
+    handle: ViemCoreHandle,
+    directory: *const u8,
+    length: u64,
+) -> ViemStatus {
     ffi_boundary(|| {
-        if length>16*1024 {return Err(ViemStatus::InvalidArgument);}
-        let path=str::from_utf8(unsafe{input_bytes(directory,length)?}).map_err(|_|ViemStatus::InvalidUtf8)?;
-        if path.contains('\0') {return Err(ViemStatus::InvalidArgument);}
-        with_core_mut(handle,|core|{core.configure_syntax(path);Ok(())})
+        if length > 16 * 1024 {
+            return Err(ViemStatus::InvalidArgument);
+        }
+        let path = str::from_utf8(unsafe { input_bytes(directory, length)? })
+            .map_err(|_| ViemStatus::InvalidUtf8)?;
+        if path.contains('\0') {
+            return Err(ViemStatus::InvalidArgument);
+        }
+        with_core_mut(handle, |core| {
+            core.configure_syntax(path);
+            Ok(())
+        })
     })
 }
 
 /// # Safety
 /// JSON is a readable byte slice for this call. Empty input clears the table.
 #[no_mangle]
-pub unsafe extern "C" fn viem_core_set_code_filename_associations_json(handle:ViemCoreHandle,json:*const u8,length:u64)->ViemStatus {
+pub unsafe extern "C" fn viem_core_set_code_filename_associations_json(
+    handle: ViemCoreHandle,
+    json: *const u8,
+    length: u64,
+) -> ViemStatus {
     ffi_boundary(|| {
         let associations = unsafe { filename_associations(json, length)? };
-        with_core_mut(handle,|core|core.set_code_filename_associations(associations).map_err(|_|ViemStatus::InvalidArgument))
+        with_core_mut(handle, |core| {
+            core.set_code_filename_associations(associations)
+                .map_err(|_| ViemStatus::InvalidArgument)
+        })
     })
 }
 
 /// # Safety
 /// selection is Automatic=0, None=1, or Language=2. Language is bounded UTF-8.
 #[no_mangle]
-pub unsafe extern "C" fn viem_core_set_code_language(handle:ViemCoreHandle,selection:u32,language:*const u8,length:u64)->ViemStatus {
+pub unsafe extern "C" fn viem_core_set_code_language(
+    handle: ViemCoreHandle,
+    selection: u32,
+    language: *const u8,
+    length: u64,
+) -> ViemStatus {
     ffi_boundary(|| {
         use crate::document::syntax::detection::LanguageSelection;
-        if length>128 {return Err(ViemStatus::InvalidArgument);}
-        let value=str::from_utf8(unsafe{input_bytes(language,length)?}).map_err(|_|ViemStatus::InvalidUtf8)?;
-        let selection=match selection {
-            0 if value.is_empty()=>LanguageSelection::Automatic,
-            1 if value.is_empty()=>LanguageSelection::None,
-            2 if !value.is_empty() && value.bytes().all(|b|b.is_ascii_alphanumeric() || b"_+.#-".contains(&b))=>LanguageSelection::Language(value.to_owned()),
-            _=>return Err(ViemStatus::InvalidArgument),
+        if length > 128 {
+            return Err(ViemStatus::InvalidArgument);
+        }
+        let value = str::from_utf8(unsafe { input_bytes(language, length)? })
+            .map_err(|_| ViemStatus::InvalidUtf8)?;
+        let selection = match selection {
+            0 if value.is_empty() => LanguageSelection::Automatic,
+            1 if value.is_empty() => LanguageSelection::None,
+            2 if !value.is_empty()
+                && value
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_+.#-".contains(&b)) =>
+            {
+                LanguageSelection::Language(value.to_owned())
+            }
+            _ => return Err(ViemStatus::InvalidArgument),
         };
-        with_core_mut(handle,|core|{core.set_code_language(selection);Ok(())})
+        with_core_mut(handle, |core| {
+            core.set_code_language(selection);
+            Ok(())
+        })
     })
 }
 
@@ -13759,7 +14804,10 @@ pub unsafe extern "C" fn viem_core_set_code_language(handle:ViemCoreHandle,selec
 /// buffers still inheriting the default adopt it immediately. This never
 /// changes source, dirty state, or undo history.
 #[no_mangle]
-pub extern "C" fn viem_core_set_text_width_default(handle: ViemCoreHandle, width: u32) -> ViemStatus {
+pub extern "C" fn viem_core_set_text_width_default(
+    handle: ViemCoreHandle,
+    width: u32,
+) -> ViemStatus {
     ffi_boundary(|| {
         if width == 0 {
             return Err(ViemStatus::InvalidArgument);
@@ -13774,12 +14822,24 @@ pub extern "C" fn viem_core_set_text_width_default(handle: ViemCoreHandle, width
 /// # Safety
 /// filename is bounded UTF-8; empty input preserves the existing filename.
 #[no_mangle]
-pub unsafe extern "C" fn viem_core_redetect_code_language(handle:ViemCoreHandle,filename:*const u8,length:u64)->ViemStatus {
+pub unsafe extern "C" fn viem_core_redetect_code_language(
+    handle: ViemCoreHandle,
+    filename: *const u8,
+    length: u64,
+) -> ViemStatus {
     ffi_boundary(|| {
-        if length>16*1024 {return Err(ViemStatus::InvalidArgument);}
-        let name=str::from_utf8(unsafe{input_bytes(filename,length)?}).map_err(|_|ViemStatus::InvalidUtf8)?;
-        if name.contains('\0') {return Err(ViemStatus::InvalidArgument);}
-        with_core_mut(handle,|core|{core.redetect_code_language((!name.is_empty()).then_some(name));Ok(())})
+        if length > 16 * 1024 {
+            return Err(ViemStatus::InvalidArgument);
+        }
+        let name = str::from_utf8(unsafe { input_bytes(filename, length)? })
+            .map_err(|_| ViemStatus::InvalidUtf8)?;
+        if name.contains('\0') {
+            return Err(ViemStatus::InvalidArgument);
+        }
+        with_core_mut(handle, |core| {
+            core.redetect_code_language((!name.is_empty()).then_some(name));
+            Ok(())
+        })
     })
 }
 
@@ -13788,13 +14848,26 @@ pub unsafe extern "C" fn viem_core_redetect_code_language(handle:ViemCoreHandle,
 /// yet and replaces the reloaded `previous`, in whose format it was created.
 /// Detection is bounded.
 #[no_mangle]
-pub unsafe extern "C" fn viem_core_initialize_reloaded_code_detection(handle:ViemCoreHandle, filename:*const u8, length:u64, previous:ViemCoreHandle)->ViemStatus {
+pub unsafe extern "C" fn viem_core_initialize_reloaded_code_detection(
+    handle: ViemCoreHandle,
+    filename: *const u8,
+    length: u64,
+    previous: ViemCoreHandle,
+) -> ViemStatus {
     ffi_boundary(|| {
-        if handle==previous || length>16*1024 {return Err(ViemStatus::InvalidArgument);}
-        let name=str::from_utf8(unsafe{input_bytes(filename,length)?}).map_err(|_|ViemStatus::InvalidUtf8)?;
-        if name.contains('\0') {return Err(ViemStatus::InvalidArgument);}
-        let policy=with_core(previous,|core|Ok(core.code_language_policy()))?;
-        with_core_mut(handle,|core|core.initialize_reloaded_code_detection(name,policy).map_err(|_|ViemStatus::InvalidArgument))
+        if handle == previous || length > 16 * 1024 {
+            return Err(ViemStatus::InvalidArgument);
+        }
+        let name = str::from_utf8(unsafe { input_bytes(filename, length)? })
+            .map_err(|_| ViemStatus::InvalidUtf8)?;
+        if name.contains('\0') {
+            return Err(ViemStatus::InvalidArgument);
+        }
+        let policy = with_core(previous, |core| Ok(core.code_language_policy()))?;
+        with_core_mut(handle, |core| {
+            core.initialize_reloaded_code_detection(name, policy)
+                .map_err(|_| ViemStatus::InvalidArgument)
+        })
     })
 }
 
@@ -13816,10 +14889,18 @@ struct RetainedBackgroundWake(ViemBackgroundWakeCallbacks);
 unsafe impl Send for RetainedBackgroundWake {}
 unsafe impl Sync for RetainedBackgroundWake {}
 impl RetainedBackgroundWake {
-    fn signal(&self) { unsafe { (self.0.wake.unwrap())(self.0.context); } }
+    fn signal(&self) {
+        unsafe {
+            (self.0.wake.unwrap())(self.0.context);
+        }
+    }
 }
 impl Drop for RetainedBackgroundWake {
-    fn drop(&mut self) { unsafe { (self.0.release.unwrap())(self.0.context); } }
+    fn drop(&mut self) {
+        unsafe {
+            (self.0.release.unwrap())(self.0.context);
+        }
+    }
 }
 
 #[repr(C)]
@@ -13834,7 +14915,13 @@ pub struct ViemBackgroundWorkStatus {
 }
 impl Default for ViemBackgroundWorkStatus {
     fn default() -> Self {
-        Self { changed: 0, diagnostics_changed: 0, more_ready: 0, reserved: 0, next_deadline_ms: u32::MAX }
+        Self {
+            changed: 0,
+            diagnostics_changed: 0,
+            more_ready: 0,
+            reserved: 0,
+            next_deadline_ms: u32::MAX,
+        }
     }
 }
 
@@ -13845,20 +14932,26 @@ impl Default for ViemBackgroundWorkStatus {
 /// are required, and the context stays usable until the matching release.
 #[no_mangle]
 pub unsafe extern "C" fn viem_core_set_background_wake(
-    handle: ViemCoreHandle, callbacks: *const ViemBackgroundWakeCallbacks,
+    handle: ViemCoreHandle,
+    callbacks: *const ViemBackgroundWakeCallbacks,
 ) -> ViemStatus {
     ffi_boundary(|| {
-        let callbacks = if callbacks.is_null() { None } else {
+        let callbacks = if callbacks.is_null() {
+            None
+        } else {
             typed_pointer_region(callbacks, 1)?;
             let callbacks = unsafe { callbacks.read() };
-            if callbacks.wake.is_none() || callbacks.retain.is_none() || callbacks.release.is_none() {
+            if callbacks.wake.is_none() || callbacks.retain.is_none() || callbacks.release.is_none()
+            {
                 return Err(ViemStatus::InvalidArgument);
             }
             Some(callbacks)
         };
         let wake = with_core_mut(handle, |core| Ok(core.background_work_wake()))?;
         let callback = callbacks.map(|callbacks| {
-            unsafe { (callbacks.retain.unwrap())(callbacks.context); }
+            unsafe {
+                (callbacks.retain.unwrap())(callbacks.context);
+            }
             let receiver = RetainedBackgroundWake(callbacks);
             Arc::new(move || receiver.signal()) as crate::background::WakeCallback
         });
@@ -13879,18 +14972,27 @@ pub unsafe extern "C" fn viem_core_set_background_wake(
 /// status points to a writable status record; this function never waits.
 #[no_mangle]
 pub unsafe extern "C" fn viem_core_service_background_work(
-    handle: ViemCoreHandle, status: *mut ViemBackgroundWorkStatus,
+    handle: ViemCoreHandle,
+    status: *mut ViemBackgroundWorkStatus,
 ) -> ViemStatus {
     ffi_boundary(|| {
         typed_pointer_region(status, 1)?;
         let work = with_core_mut(handle, |core| Ok(core.service_background_work()))?;
-        let next_deadline_ms = work.next_deadline.map_or(u32::MAX, |delay|
-            delay.as_millis().saturating_add(u128::from(delay.subsec_nanos() % 1_000_000 != 0))
-                .min(u128::from(u32::MAX - 1)) as u32);
-        unsafe { status.write(ViemBackgroundWorkStatus {
-            changed: u8::from(work.changed), diagnostics_changed: u8::from(work.diagnostics_changed),
-            more_ready: u8::from(work.more_ready), reserved: 0, next_deadline_ms,
-        }); }
+        let next_deadline_ms = work.next_deadline.map_or(u32::MAX, |delay| {
+            delay
+                .as_millis()
+                .saturating_add(u128::from(delay.subsec_nanos() % 1_000_000 != 0))
+                .min(u128::from(u32::MAX - 1)) as u32
+        });
+        unsafe {
+            status.write(ViemBackgroundWorkStatus {
+                changed: u8::from(work.changed),
+                diagnostics_changed: u8::from(work.diagnostics_changed),
+                more_ready: u8::from(work.more_ready),
+                reserved: 0,
+                next_deadline_ms,
+            });
+        }
         Ok(())
     })
 }
@@ -13904,29 +15006,44 @@ pub unsafe extern "C" fn viem_core_service_background_work(
 /// if changed is set, refresh invalidated layout before exporting presentation.
 #[no_mangle]
 pub unsafe extern "C" fn viem_core_view_wait_for_syntax(
-    handle: ViemCoreHandle, view: ViemViewId, changed: *mut u8,
+    handle: ViemCoreHandle,
+    view: ViemViewId,
+    changed: *mut u8,
 ) -> ViemStatus {
     ffi_boundary(|| {
         use crate::document::syntax::service::SYNTAX_PRESENTATION_WAIT;
         typed_pointer_region(changed, 1)?;
         let deadline = std::time::Instant::now() + SYNTAX_PRESENTATION_WAIT;
-        let (mut published, mut waiting) = with_core_mut(handle, |core|
-            core.prepare_view_syntax_wait(ViewId(view), deadline).map_err(core_status))?;
+        let (mut published, mut waiting) = with_core_mut(handle, |core| {
+            core.prepare_view_syntax_wait(ViewId(view), deadline)
+                .map_err(core_status)
+        })?;
         while let Some(wait) = waiting {
             // No registry/coordinator lease or provider lock crosses this wait.
-            if !wait.wait_until(deadline) { break; }
-            let (changed, next) = with_core_mut(handle, |core|
-                core.prepare_view_syntax_wait(ViewId(view), deadline).map_err(core_status))?;
+            if !wait.wait_until(deadline) {
+                break;
+            }
+            let (changed, next) = with_core_mut(handle, |core| {
+                core.prepare_view_syntax_wait(ViewId(view), deadline)
+                    .map_err(core_status)
+            })?;
             published |= changed;
             if std::time::Instant::now() >= deadline
-                || next.as_ref().is_some_and(|next| !wait.same_target(next)) { break; }
+                || next.as_ref().is_some_and(|next| !wait.same_target(next))
+            {
+                break;
+            }
             waiting = next;
         }
         // Include a completion that raced with the timeout, without waiting
         // again or extending the request's grace period, and one an earlier
         // layout already collected without the owner refreshing other views.
-        published |= with_core_mut(handle, |core| Ok(core.poll_syntax() | core.take_unreported_syntax_analysis()))?;
-        unsafe { changed.write(u8::from(published)); }
+        published |= with_core_mut(handle, |core| {
+            Ok(core.poll_syntax() | core.take_unreported_syntax_analysis())
+        })?;
+        unsafe {
+            changed.write(u8::from(published));
+        }
         Ok(())
     })
 }
@@ -13934,13 +15051,28 @@ pub unsafe extern "C" fn viem_core_view_wait_for_syntax(
 /// # Safety
 /// Standard two-pass UTF-8 output, disjoint from the required-length record.
 #[no_mangle]
-pub unsafe extern "C" fn viem_core_copy_syntax_diagnostics(handle:ViemCoreHandle,output:*mut u8,capacity:u64,required:*mut u64)->ViemStatus {
+pub unsafe extern "C" fn viem_core_copy_syntax_diagnostics(
+    handle: ViemCoreHandle,
+    output: *mut u8,
+    capacity: u64,
+    required: *mut u64,
+) -> ViemStatus {
     ffi_boundary(|| {
-        validate_disjoint_regions(&[typed_pointer_region(output,capacity)?,typed_pointer_region(required,1)?])?;
-        let text=with_core(handle,|core|Ok(core.syntax_diagnostics()))?;
-        unsafe{required.write(text.len() as u64);}
-        if capacity < text.len() as u64 {return Err(ViemStatus::BufferTooSmall);}
-        unsafe{copy_output(text.as_bytes(),output);} Ok(())
+        validate_disjoint_regions(&[
+            typed_pointer_region(output, capacity)?,
+            typed_pointer_region(required, 1)?,
+        ])?;
+        let text = with_core(handle, |core| Ok(core.syntax_diagnostics()))?;
+        unsafe {
+            required.write(text.len() as u64);
+        }
+        if capacity < text.len() as u64 {
+            return Err(ViemStatus::BufferTooSmall);
+        }
+        unsafe {
+            copy_output(text.as_bytes(), output);
+        }
+        Ok(())
     })
 }
 
@@ -13950,22 +15082,37 @@ pub unsafe extern "C" fn viem_core_copy_syntax_diagnostics(handle:ViemCoreHandle
 /// Standard disjoint two-pass UTF-8 output and a valid expected identity.
 #[no_mangle]
 pub unsafe extern "C" fn viem_core_view_copy_layout_diagnostics(
-    handle: ViemCoreHandle, view: ViemViewId, expected: *const ViemLayoutSnapshotIdentity,
-    output: *mut u8, capacity: u64, required: *mut u64,
+    handle: ViemCoreHandle,
+    view: ViemViewId,
+    expected: *const ViemLayoutSnapshotIdentity,
+    output: *mut u8,
+    capacity: u64,
+    required: *mut u64,
 ) -> ViemStatus {
     ffi_boundary(|| {
-        validate_disjoint_regions(&[typed_pointer_region(expected, 1)?,
-            typed_pointer_region(output, capacity)?, typed_pointer_region(required, 1)?])?;
+        validate_disjoint_regions(&[
+            typed_pointer_region(expected, 1)?,
+            typed_pointer_region(output, capacity)?,
+            typed_pointer_region(required, 1)?,
+        ])?;
         let expected = unsafe { read_layout_identity(expected)? };
-        unsafe { required.write(0); }
+        unsafe {
+            required.write(0);
+        }
         let text = with_core(handle, |core| {
             let snapshot = current_ffi_layout_snapshot(core, ViewId(view))?;
             validate_snapshot_identity(expected, snapshot, ViewId(view))?;
             Ok(layout_diagnostic_text(&snapshot.diagnostics))
         })?;
-        unsafe { required.write(text.len() as u64); }
-        if capacity < text.len() as u64 { return Err(ViemStatus::BufferTooSmall); }
-        unsafe { copy_output(text.as_bytes(), output); }
+        unsafe {
+            required.write(text.len() as u64);
+        }
+        if capacity < text.len() as u64 {
+            return Err(ViemStatus::BufferTooSmall);
+        }
+        unsafe {
+            copy_output(text.as_bytes(), output);
+        }
         Ok(())
     })
 }
@@ -13974,10 +15121,16 @@ fn layout_diagnostic_text(diagnostics: &[ShapingDiagnostic]) -> String {
     let mut seen = std::collections::BTreeSet::new();
     let mut text = String::new();
     for diagnostic in diagnostics.iter().take(64) {
-        if !seen.insert(diagnostic.message.as_str()) { continue; }
-        if !text.is_empty() { text.push('\n'); }
+        if !seen.insert(diagnostic.message.as_str()) {
+            continue;
+        }
+        if !text.is_empty() {
+            text.push('\n');
+        }
         text.extend(diagnostic.message.chars().take(512));
-        if seen.len() == 16 || text.len() >= 6144 { break; }
+        if seen.len() == 16 || text.len() >= 6144 {
+            break;
+        }
     }
     text
 }
@@ -13988,17 +15141,31 @@ mod layout_diagnostic_tests {
 
     #[test]
     fn warning_export_bounds_unicode_bytes_distinct_messages_and_examined_records() {
-        let diagnostics: Vec<_> = (0..100).map(|index| ShapingDiagnostic {
-            text_range: 0..0, message: format!("{index}: {}", "🙂".repeat(1024)),
-        }).collect();
+        let diagnostics: Vec<_> = (0..100)
+            .map(|index| ShapingDiagnostic {
+                text_range: 0..0,
+                message: format!("{index}: {}", "🙂".repeat(1024)),
+            })
+            .collect();
         let text = layout_diagnostic_text(&diagnostics);
         assert!(text.len() <= 8192);
         assert!(text.lines().count() <= 16);
         let duplicates = vec![diagnostics[0].clone(); 100];
         assert_eq!(layout_diagnostic_text(&duplicates).lines().count(), 1);
-        let small: Vec<_> = (0..100).map(|index| ShapingDiagnostic { text_range: 0..0, message: index.to_string() }).collect();
+        let small: Vec<_> = (0..100)
+            .map(|index| ShapingDiagnostic {
+                text_range: 0..0,
+                message: index.to_string(),
+            })
+            .collect();
         assert_eq!(layout_diagnostic_text(&small).lines().count(), 16);
-        let mut late = vec![ShapingDiagnostic { text_range: 0..0, message: "same".into() }; 64];
+        let mut late = vec![
+            ShapingDiagnostic {
+                text_range: 0..0,
+                message: "same".into()
+            };
+            64
+        ];
         late.push(diagnostics[0].clone());
         assert_eq!(layout_diagnostic_text(&late), "same");
     }
@@ -14057,7 +15224,9 @@ pub unsafe extern "C" fn viem_core_copy_link_destination(
         ])?;
         let destination = with_core(handle, |core| {
             let document = core.document();
-            if document.id().0 != document_id { return Err(ViemStatus::InvalidArgument); }
+            if document.id().0 != document_id {
+                return Err(ViemStatus::InvalidArgument);
+            }
             validate_revision(document, revision)?;
             let offset = usize::try_from(text_offset).map_err(|_| ViemStatus::LengthOverflow)?;
             let point = document.text_point(offset).map_err(document_status)?;
@@ -14068,8 +15237,12 @@ pub unsafe extern "C" fn viem_core_copy_link_destination(
             required.write(bytes.len() as u64);
             found.write(u8::from(destination.is_some()));
         }
-        if capacity < bytes.len() as u64 { return Err(ViemStatus::BufferTooSmall); }
-        unsafe { copy_output(bytes, output); }
+        if capacity < bytes.len() as u64 {
+            return Err(ViemStatus::BufferTooSmall);
+        }
+        unsafe {
+            copy_output(bytes, output);
+        }
         Ok(())
     })
 }
@@ -14319,13 +15492,28 @@ pub unsafe extern "C" fn viem_core_copy_source_range_bytes(
             }
             validate_revision(doc, revision)?;
             let mut range = checked_length(source_start)?..checked_length(source_end)?;
-            doc.source_point(range.start).map_err(|_| ViemStatus::InvalidArgument)?;
-            doc.source_point(range.end).map_err(|_| ViemStatus::InvalidArgument)?;
-            if range.start > range.end { return Err(ViemStatus::InvalidArgument); }
-            let first = doc.physical_line_ranges(0).map_err(|_| ViemStatus::InvalidArgument)?.0.start;
-            let complete = (range.start == 0 || range.start == first) && range.end == doc.source_byte_len();
-            if complete { range.start = 0; }
-            Ok((doc.source_bytes_in(range).map_err(|_| ViemStatus::InvalidArgument)?, complete))
+            doc.source_point(range.start)
+                .map_err(|_| ViemStatus::InvalidArgument)?;
+            doc.source_point(range.end)
+                .map_err(|_| ViemStatus::InvalidArgument)?;
+            if range.start > range.end {
+                return Err(ViemStatus::InvalidArgument);
+            }
+            let first = doc
+                .physical_line_ranges(0)
+                .map_err(|_| ViemStatus::InvalidArgument)?
+                .0
+                .start;
+            let complete =
+                (range.start == 0 || range.start == first) && range.end == doc.source_byte_len();
+            if complete {
+                range.start = 0;
+            }
+            Ok((
+                doc.source_bytes_in(range)
+                    .map_err(|_| ViemStatus::InvalidArgument)?,
+                complete,
+            ))
         })?;
         unsafe {
             out_required.write(bytes.len() as u64);
@@ -14348,35 +15536,88 @@ unsafe fn read_command_turn_context(
     forbidden_outputs: &[(usize, usize)],
 ) -> Result<ClipboardCommandContext, ViemStatus> {
     let region = typed_pointer_region(pointer, 1)?;
-    if forbidden_outputs.iter().any(|output| regions_overlap(region, *output)) { return Err(ViemStatus::InvalidArgument); }
+    if forbidden_outputs
+        .iter()
+        .any(|output| regions_overlap(region, *output))
+    {
+        return Err(ViemStatus::InvalidArgument);
+    }
     let context = unsafe { pointer.read() };
-    if context.clipboard_count > 2 { return Err(ViemStatus::InvalidArgument); }
+    if context.clipboard_count > 2 {
+        return Err(ViemStatus::InvalidArgument);
+    }
     let entries_region = typed_pointer_region(context.clipboards, context.clipboard_count)?;
-    if forbidden_outputs.iter().any(|output| regions_overlap(entries_region, *output)) { return Err(ViemStatus::InvalidArgument); }
-    let entries = if context.clipboard_count == 0 { Vec::new() } else {
-        unsafe { slice::from_raw_parts(context.clipboards, checked_length(context.clipboard_count)?) }.to_vec()
+    if forbidden_outputs
+        .iter()
+        .any(|output| regions_overlap(entries_region, *output))
+    {
+        return Err(ViemStatus::InvalidArgument);
+    }
+    let entries = if context.clipboard_count == 0 {
+        Vec::new()
+    } else {
+        unsafe {
+            slice::from_raw_parts(context.clipboards, checked_length(context.clipboard_count)?)
+        }
+        .to_vec()
     };
     let mut result = ClipboardCommandContext::new();
     let mut seen = std::collections::BTreeSet::new();
     for entry in entries {
-        if entry.flags & !(VIEM_CLIPBOARD_TURN_HAS_READ | VIEM_CLIPBOARD_TURN_WRITABLE) != 0 { return Err(ViemStatus::InvalidArgument); }
+        if entry.flags & !(VIEM_CLIPBOARD_TURN_HAS_READ | VIEM_CLIPBOARD_TURN_WRITABLE) != 0 {
+            return Err(ViemStatus::InvalidArgument);
+        }
         let target = parse_clipboard_target(entry.target)?;
-        if !seen.insert(target) { return Err(ViemStatus::InvalidArgument); }
-        for region in [typed_pointer_region(entry.plain_text.data, entry.plain_text.length)?,typed_pointer_region(entry.fragment_json.data, entry.fragment_json.length)?] {
-            if forbidden_outputs.iter().any(|output| regions_overlap(region,*output)) { return Err(ViemStatus::InvalidArgument); }
+        if !seen.insert(target) {
+            return Err(ViemStatus::InvalidArgument);
+        }
+        for region in [
+            typed_pointer_region(entry.plain_text.data, entry.plain_text.length)?,
+            typed_pointer_region(entry.fragment_json.data, entry.fragment_json.length)?,
+        ] {
+            if forbidden_outputs
+                .iter()
+                .any(|output| regions_overlap(region, *output))
+            {
+                return Err(ViemStatus::InvalidArgument);
+            }
         }
         if entry.flags & VIEM_CLIPBOARD_TURN_HAS_READ != 0 {
-            let text = str::from_utf8(unsafe { input_bytes(entry.plain_text.data,entry.plain_text.length)? }).map_err(|_| ViemStatus::InvalidUtf8)?.to_owned();
-            let content = if entry.fragment_json.length == 0 { ClipboardContent::from_plain_text(text) } else {
-                let bytes = unsafe { input_bytes(entry.fragment_json.data,entry.fragment_json.length)? };
-                let register = str::from_utf8(bytes).ok()
-                    .and_then(|json| crate::document::ClipboardFragment::from_json(json,&text).ok())
-                    .and_then(|fragment| crate::command::RegisterValue::from_clipboard_fragment(fragment).ok());
-                ClipboardContent::try_new(text,register).map_err(|_| ViemStatus::InvalidArgument)?
+            let text = str::from_utf8(unsafe {
+                input_bytes(entry.plain_text.data, entry.plain_text.length)?
+            })
+            .map_err(|_| ViemStatus::InvalidUtf8)?
+            .to_owned();
+            let content = if entry.fragment_json.length == 0 {
+                ClipboardContent::from_plain_text(text)
+            } else {
+                let bytes =
+                    unsafe { input_bytes(entry.fragment_json.data, entry.fragment_json.length)? };
+                let register = str::from_utf8(bytes)
+                    .ok()
+                    .and_then(|json| {
+                        crate::document::ClipboardFragment::from_json(json, &text).ok()
+                    })
+                    .and_then(|fragment| {
+                        crate::command::RegisterValue::from_clipboard_fragment(fragment).ok()
+                    });
+                ClipboardContent::try_new(text, register)
+                    .map_err(|_| ViemStatus::InvalidArgument)?
             };
-            result = result.with_read(ClipboardSnapshot::new(target,ClipboardGeneration(entry.generation),content));
-        } else if entry.generation != 0 || entry.plain_text.length != 0 || entry.fragment_json.length != 0 { return Err(ViemStatus::InvalidArgument); }
-        if entry.flags & VIEM_CLIPBOARD_TURN_WRITABLE != 0 { result = result.with_write(target); }
+            result = result.with_read(ClipboardSnapshot::new(
+                target,
+                ClipboardGeneration(entry.generation),
+                content,
+            ));
+        } else if entry.generation != 0
+            || entry.plain_text.length != 0
+            || entry.fragment_json.length != 0
+        {
+            return Err(ViemStatus::InvalidArgument);
+        }
+        if entry.flags & VIEM_CLIPBOARD_TURN_WRITABLE != 0 {
+            result = result.with_write(target);
+        }
     }
     Ok(result)
 }
@@ -14393,18 +15634,36 @@ pub unsafe extern "C" fn viem_core_copy_clipboard_json(
     out_required: *mut u64,
 ) -> ViemStatus {
     ffi_boundary(|| {
-        let request_region = typed_pointer_region(request,1)?;
-        let output_region = typed_pointer_region(output,output_capacity)?;
-        let required_region = typed_pointer_region(out_required,1)?;
-        if regions_overlap(request_region,output_region) || regions_overlap(request_region,required_region) || regions_overlap(output_region,required_region) { return Err(ViemStatus::InvalidArgument); }
+        let request_region = typed_pointer_region(request, 1)?;
+        let output_region = typed_pointer_region(output, output_capacity)?;
+        let required_region = typed_pointer_region(out_required, 1)?;
+        if regions_overlap(request_region, output_region)
+            || regions_overlap(request_region, required_region)
+            || regions_overlap(output_region, required_region)
+        {
+            return Err(ViemStatus::InvalidArgument);
+        }
         let request = unsafe { request.read() };
-        unsafe { out_required.write(0); }
-        let fragment = with_core(handle,|core| {
-            with_formatted_snapshot(request.identity, core.document(), |document| document
-                .clipboard_fragment(checked_length(request.utf8_start)?..checked_length(request.utf8_end)?)
-                .map_err(|_| ViemStatus::InvalidArgument))
+        unsafe {
+            out_required.write(0);
+        }
+        let fragment = with_core(handle, |core| {
+            with_formatted_snapshot(request.identity, core.document(), |document| {
+                document
+                    .clipboard_fragment(
+                        checked_length(request.utf8_start)?..checked_length(request.utf8_end)?,
+                    )
+                    .map_err(|_| ViemStatus::InvalidArgument)
+            })
         })?;
-        unsafe { copy_clipboard_json_bytes(fragment.json().as_bytes(),output,output_capacity,out_required) }
+        unsafe {
+            copy_clipboard_json_bytes(
+                fragment.json().as_bytes(),
+                output,
+                output_capacity,
+                out_required,
+            )
+        }
     })
 }
 
@@ -14429,15 +15688,28 @@ pub unsafe extern "C" fn viem_import_clipboard_json(
             || regions_overlap(input_region, required_region)
             || regions_overlap(output_region, required_region)
             || source_length > 64 * 1024 * 1024
-        { return Err(ViemStatus::InvalidArgument); }
-        unsafe { out_required.write(0); }
+        {
+            return Err(ViemStatus::InvalidArgument);
+        }
+        unsafe {
+            out_required.write(0);
+        }
         let bytes = unsafe { input_bytes(source, source_length)? };
         let fragment = match format {
-            VIEM_CLIPBOARD_FORMAT_HTML => crate::document::ClipboardFragment::from_html_utf8(bytes)
-                .map(|value| value.0),
+            VIEM_CLIPBOARD_FORMAT_HTML => {
+                crate::document::ClipboardFragment::from_html_utf8(bytes).map(|value| value.0)
+            }
             _ => return Err(ViemStatus::InvalidArgument),
-        }.map_err(|_| ViemStatus::InvalidArgument)?;
-        unsafe { copy_clipboard_json_bytes(fragment.json().as_bytes(), output, output_capacity, out_required) }
+        }
+        .map_err(|_| ViemStatus::InvalidArgument)?;
+        unsafe {
+            copy_clipboard_json_bytes(
+                fragment.json().as_bytes(),
+                output,
+                output_capacity,
+                out_required,
+            )
+        }
     })
 }
 
@@ -14454,21 +15726,45 @@ pub unsafe extern "C" fn viem_effect_batch_copy_clipboard_json(
     out_required: *mut u64,
 ) -> ViemStatus {
     ffi_boundary(|| {
-        let output_region = typed_pointer_region(output,output_capacity)?;
-        let required_region = typed_pointer_region(out_required,1)?;
-        if regions_overlap(output_region,required_region) { return Err(ViemStatus::InvalidArgument); }
-        unsafe { out_required.write(0); }
+        let output_region = typed_pointer_region(output, output_capacity)?;
+        let required_region = typed_pointer_region(out_required, 1)?;
+        if regions_overlap(output_region, required_region) {
+            return Err(ViemStatus::InvalidArgument);
+        }
+        unsafe {
+            out_required.write(0);
+        }
         let batch = owned_effect_batch(batch)?;
-        let write = batch.clipboard_writes.get(checked_length(clipboard_index)?).ok_or(ViemStatus::InvalidArgument)?;
-        let bytes = write.content().portable_register().and_then(|value| value.clipboard_fragment()).map_or(&[][..], |fragment| fragment.json().as_bytes());
-        unsafe { copy_clipboard_json_bytes(bytes,output,output_capacity,out_required) }
+        let write = batch
+            .clipboard_writes
+            .get(checked_length(clipboard_index)?)
+            .ok_or(ViemStatus::InvalidArgument)?;
+        let bytes = write
+            .content()
+            .portable_register()
+            .and_then(|value| value.clipboard_fragment())
+            .map_or(&[][..], |fragment| fragment.json().as_bytes());
+        unsafe { copy_clipboard_json_bytes(bytes, output, output_capacity, out_required) }
     })
 }
 
-unsafe fn copy_clipboard_json_bytes(bytes: &[u8], output: *mut u8, capacity: u64, required: *mut u64) -> Result<(),ViemStatus> {
-    unsafe { required.write(checked_export_count(bytes.len())?); }
-    if checked_length(capacity)? < bytes.len() { return Err(ViemStatus::BufferTooSmall); }
-    if !bytes.is_empty() { unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(),output,bytes.len()); } }
+unsafe fn copy_clipboard_json_bytes(
+    bytes: &[u8],
+    output: *mut u8,
+    capacity: u64,
+    required: *mut u64,
+) -> Result<(), ViemStatus> {
+    unsafe {
+        required.write(checked_export_count(bytes.len())?);
+    }
+    if checked_length(capacity)? < bytes.len() {
+        return Err(ViemStatus::BufferTooSmall);
+    }
+    if !bytes.is_empty() {
+        unsafe {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), output, bytes.len());
+        }
+    }
     Ok(())
 }
 
@@ -14501,7 +15797,8 @@ pub unsafe extern "C" fn viem_core_view_set_document_mode_with_effects(
             clear_outcome(out_outcome)?;
             out_effects.write(0);
         }
-        let language = str::from_utf8(unsafe { input_bytes(language, length)? }).map_err(|_| ViemStatus::InvalidUtf8)?;
+        let language = str::from_utf8(unsafe { input_bytes(language, length)? })
+            .map_err(|_| ViemStatus::InvalidUtf8)?;
         let mode = match request.mode {
             VIEM_DOCUMENT_MODE_AUTO if language.is_empty() => crate::DocumentMode::Automatic,
             VIEM_DOCUMENT_MODE_PLAIN_TEXT if language.is_empty() => crate::DocumentMode::PlainText,
@@ -14550,13 +15847,30 @@ pub unsafe extern "C" fn viem_core_view_set_document_mode_with_effects(
 /// # Safety
 /// Output storage and the length record must be writable and disjoint.
 #[no_mangle]
-pub unsafe extern "C" fn viem_core_copy_document_mode_json(handle: ViemCoreHandle, output: *mut u8, capacity: u64, required: *mut u64) -> ViemStatus {
+pub unsafe extern "C" fn viem_core_copy_document_mode_json(
+    handle: ViemCoreHandle,
+    output: *mut u8,
+    capacity: u64,
+    required: *mut u64,
+) -> ViemStatus {
     ffi_boundary(|| {
-        validate_disjoint_regions(&[typed_pointer_region(output, capacity)?, typed_pointer_region(required, 1)?])?;
-        let bytes = with_core(handle, |core| { core.focus_buffer(); serde_json::to_vec(&core.document_mode_state()).map_err(|_| ViemStatus::CoreFailure) })?;
-        unsafe { required.write(bytes.len() as u64); }
-        if capacity < bytes.len() as u64 { return Err(ViemStatus::BufferTooSmall); }
-        unsafe { copy_output(&bytes, output); }
+        validate_disjoint_regions(&[
+            typed_pointer_region(output, capacity)?,
+            typed_pointer_region(required, 1)?,
+        ])?;
+        let bytes = with_core(handle, |core| {
+            core.focus_buffer();
+            serde_json::to_vec(&core.document_mode_state()).map_err(|_| ViemStatus::CoreFailure)
+        })?;
+        unsafe {
+            required.write(bytes.len() as u64);
+        }
+        if capacity < bytes.len() as u64 {
+            return Err(ViemStatus::BufferTooSmall);
+        }
+        unsafe {
+            copy_output(&bytes, output);
+        }
         Ok(())
     })
 }
@@ -14566,17 +15880,33 @@ pub unsafe extern "C" fn viem_core_copy_document_mode_json(handle: ViemCoreHandl
 /// # Safety
 /// Output storage and the length record must be writable and disjoint.
 #[no_mangle]
-pub unsafe extern "C" fn viem_core_view_copy_document_mode_json(handle: ViemCoreHandle, view: ViemViewId,
-    output: *mut u8, capacity: u64, required: *mut u64) -> ViemStatus {
+pub unsafe extern "C" fn viem_core_view_copy_document_mode_json(
+    handle: ViemCoreHandle,
+    view: ViemViewId,
+    output: *mut u8,
+    capacity: u64,
+    required: *mut u64,
+) -> ViemStatus {
     ffi_boundary(|| {
-        validate_disjoint_regions(&[typed_pointer_region(output, capacity)?, typed_pointer_region(required, 1)?])?;
+        validate_disjoint_regions(&[
+            typed_pointer_region(output, capacity)?,
+            typed_pointer_region(required, 1)?,
+        ])?;
         let bytes = with_core(handle, |core| {
-            let state = core.view_document_mode_state(ViewId(view)).map_err(core_status)?;
+            let state = core
+                .view_document_mode_state(ViewId(view))
+                .map_err(core_status)?;
             serde_json::to_vec(&state).map_err(|_| ViemStatus::CoreFailure)
         })?;
-        unsafe { required.write(bytes.len() as u64); }
-        if capacity < bytes.len() as u64 { return Err(ViemStatus::BufferTooSmall); }
-        unsafe { copy_output(&bytes, output); }
+        unsafe {
+            required.write(bytes.len() as u64);
+        }
+        if capacity < bytes.len() as u64 {
+            return Err(ViemStatus::BufferTooSmall);
+        }
+        unsafe {
+            copy_output(&bytes, output);
+        }
         Ok(())
     })
 }
@@ -14585,13 +15915,27 @@ pub unsafe extern "C" fn viem_core_view_copy_document_mode_json(handle: ViemCore
 /// # Safety
 /// Output storage and the length record must be writable and disjoint.
 #[no_mangle]
-pub unsafe extern "C" fn viem_copy_code_languages_json(output: *mut u8, capacity: u64, required: *mut u64) -> ViemStatus {
+pub unsafe extern "C" fn viem_copy_code_languages_json(
+    output: *mut u8,
+    capacity: u64,
+    required: *mut u64,
+) -> ViemStatus {
     ffi_boundary(|| {
-        validate_disjoint_regions(&[typed_pointer_region(output, capacity)?, typed_pointer_region(required, 1)?])?;
-        let bytes = serde_json::to_vec(crate::document::syntax::languages::supported_languages()).map_err(|_| ViemStatus::CoreFailure)?;
-        unsafe { required.write(bytes.len() as u64); }
-        if capacity < bytes.len() as u64 { return Err(ViemStatus::BufferTooSmall); }
-        unsafe { copy_output(&bytes, output); }
+        validate_disjoint_regions(&[
+            typed_pointer_region(output, capacity)?,
+            typed_pointer_region(required, 1)?,
+        ])?;
+        let bytes = serde_json::to_vec(crate::document::syntax::languages::supported_languages())
+            .map_err(|_| ViemStatus::CoreFailure)?;
+        unsafe {
+            required.write(bytes.len() as u64);
+        }
+        if capacity < bytes.len() as u64 {
+            return Err(ViemStatus::BufferTooSmall);
+        }
+        unsafe {
+            copy_output(&bytes, output);
+        }
         Ok(())
     })
 }

@@ -4,65 +4,80 @@
 //! UTF-8 is an immutable derived projection and is always regenerated and
 //! verified before a source transaction is committed.
 
-mod markdown_serialization;
 mod encoding_warning;
 mod html_export;
+mod markdown_serialization;
 pub use html_export::{HtmlExport, HtmlExportError};
 mod code_presentation;
-mod configuration;
 mod completion;
-pub use completion::{WordCompletionBatch, WordCompletionDirection, WordCompletionPrefix, WordCompletionSearch, MAX_COMPLETION_WORD_BYTES};
+mod configuration;
+pub use completion::{
+    WordCompletionBatch, WordCompletionDirection, WordCompletionPrefix, WordCompletionSearch,
+    MAX_COMPLETION_WORD_BYTES,
+};
+mod checkpoint;
 pub mod syntax;
 pub mod theme;
-mod checkpoint;
 pub(crate) use checkpoint::DocumentCommandCheckpoint;
 pub use encoding_warning::ConversionWarning;
 mod encoding;
 mod external_change;
-pub use external_change::{ExternalFileReview, ExternalFileReviewState, InvalidExternalFileObservation, MAX_EXTERNAL_FILE_OBSERVATION_BYTES};
+pub use external_change::{
+    ExternalFileReview, ExternalFileReviewState, InvalidExternalFileObservation,
+    MAX_EXTERNAL_FILE_OBSERVATION_BYTES,
+};
 mod edit_boundary;
 mod formatted_text;
 pub(crate) use formatted_text::FormattedTextSnapshotIdentity;
 mod history;
 mod history_memory;
 mod history_source;
-pub(crate) mod lineage;
-mod view_format_prefetch;
-#[cfg(test)]
-mod large_file_tests;
 mod html;
 mod html5_tree;
 mod html_styles;
+#[cfg(test)]
+mod large_file_tests;
+pub(crate) mod lineage;
 mod replacement_context;
+mod view_format_prefetch;
 pub(crate) use replacement_context::ReplacementTypingContext;
-mod lists;
 mod containers;
+mod lists;
 pub(crate) use containers::LineDeletionContainment;
-pub use containers::{AlertKind, ContainerIdentity, ContainerKind, ContainerAttributes, ContainerMembership, ContainerNode, ContainerStructure};
+pub use containers::{
+    AlertKind, ContainerAttributes, ContainerIdentity, ContainerKind, ContainerMembership,
+    ContainerNode, ContainerStructure,
+};
 mod markdown_blocks;
-mod markdown_tables;
 mod markdown_table_headers;
 mod markdown_table_rows;
+mod markdown_tables;
 pub use markdown_table_rows::TableRows;
-pub use markdown_tables::{MarkdownTable, MarkdownTableCell, MarkdownTableRow, MarkdownTableSourceRow, TableAlignment, TableEditIntent};
+pub use markdown_tables::{
+    HtmlTable, HtmlTableBlock, HtmlTableBlockKind, HtmlTableCell, HtmlTableRow,
+    TableVerticalAlignment, TableWidth,
+};
+pub use markdown_tables::{
+    MarkdownTable, MarkdownTableCell, MarkdownTableRow, MarkdownTableSourceRow, TableAlignment,
+    TableEditIntent,
+};
 pub(crate) use markdown_tables::{MAX_HTML_TABLE_BYTES, MAX_HTML_TABLE_SLOTS};
-pub use markdown_tables::{HtmlTable, HtmlTableBlock, HtmlTableBlockKind, HtmlTableCell, HtmlTableRow, TableVerticalAlignment, TableWidth};
-mod markdown_syntax;
-mod markdown_front_matter;
 mod markdown_code;
+mod markdown_front_matter;
 mod markdown_indented_code;
 mod markdown_quotes;
+mod markdown_syntax;
 mod paragraph_flow;
 mod rich_text;
-pub(crate) use transaction::resolved_inline_boolean;
 pub use lists::{ListIdentity, ListItemNode, ListNode, ListStructure};
-mod line_endings;
+pub(crate) use transaction::resolved_inline_boolean;
 mod images;
-pub use images::{ImageSnapshot, ImageEditIntent};
+mod line_endings;
+pub use images::{ImageEditIntent, ImageSnapshot};
 mod links;
 mod references;
+pub use links::{LinkEditIntent, LinkHeading, LinkHeadingList, LinkSnapshot};
 pub use references::{ReferenceContext, ReferenceRequest};
-pub use links::{LinkSnapshot, LinkEditIntent, LinkHeading, LinkHeadingList};
 mod persistence;
 mod pipeline;
 mod position;
@@ -77,33 +92,36 @@ mod source_line_index;
 mod source_lines;
 pub use selected_styles::SelectedNamedStyles;
 pub use source_lines::PhysicalSourceLine;
-mod style;
+mod comment_context;
+mod format_options;
 #[cfg(test)]
 mod percentage_styles_tests;
 mod reflow;
-mod format_options;
-mod comment_context;
-pub use comment_context::{CommentContextStatus, CommentLineContext, NativeCommentKind, NativeCommentSpan, has_comment_context_provider, supports_native_block, supports_native_line};
+mod style;
+pub use comment_context::{
+    has_comment_context_provider, supports_native_block, supports_native_line,
+    CommentContextStatus, CommentLineContext, NativeCommentKind, NativeCommentSpan,
+};
 mod indentation;
+pub(crate) use indentation::{end_column as indentation_end_column, leading_whitespace_len};
 pub use indentation::{IndentationOptions, IndentationOverrides, IndentationSetting};
-pub(crate) use indentation::{leading_whitespace_len, end_column as indentation_end_column};
 mod reorder;
 mod transaction;
 mod transfer;
 
 pub use encoding::{BomPolicy, DecodingDiagnostic, DecodingDiagnosticKind, Encoding};
+pub use format_options::{normalize_format_options, ReflowOptions};
 pub use formatted_text::{
-    FormattedTextDiffStats,
     FormattedBufferId, FormattedLeafId, FormattedLeafInfo, FormattedLeafLocation,
-    FormattedLeafRevision, FormattedTextError, FormattedTextTree, LeafBoundarySide,
-    FORMATTED_TEXT_LEAF_BYTES,
+    FormattedLeafRevision, FormattedTextDiffStats, FormattedTextError, FormattedTextTree,
+    LeafBoundarySide, FORMATTED_TEXT_LEAF_BYTES,
 };
 pub use history::{
     HistoryBoundary, HistoryBranch, HistoryChangeNumber, HistoryError, HistoryLocation,
-    HistoryTimeAmount, HistoryTimelineEntry,
     HistoryNavigation, HistoryNodeDetails, HistoryNodeId, HistoryRestoration,
     HistoryRestorationSnapshot, HistoryRetentionPolicy, HistorySemanticChangeKind,
-    HistorySemanticSummary, HistorySourcePatch, HistoryStatus, HistoryTransactionSummary,
+    HistorySemanticSummary, HistorySourcePatch, HistoryStatus, HistoryTimeAmount,
+    HistoryTimelineEntry, HistoryTransactionSummary,
 };
 pub use line_endings::{
     FileFormat, FileFormatOrigin, LineEndingEvidence, LineEndingOpenPolicy, LineEndingPolicyError,
@@ -130,42 +148,40 @@ pub use position::{
     SourcePoint, SourceRange, Splice, TextAnchor, TextRange, UnresolvableAnchor,
 };
 pub use projection::{
-    Block, BlockDirectFormatting, BlockKind, CodeBlockKind, CodeClipboardRepresentation, Format, FormattedDocument,
-    LiteralStyle, ProjectionKind, ViewPresentation, InlineImage, InlineReference, FormattedPayloadError, FormattedTextPayload,
-    HardLineInfo, HardLineQueryError, HardLineSnapshot, ListStyle, ProjectedSourceBoundary,
-    ProvenanceSpan, SourceBoundaryRelation, SourceToTextError, StyleSpan,
+    Block, BlockDirectFormatting, BlockKind, CodeBlockKind, CodeClipboardRepresentation, Format,
+    FormattedDocument, FormattedPayloadError, FormattedTextPayload, HardLineInfo,
+    HardLineQueryError, HardLineSnapshot, InlineImage, InlineReference, ListStyle, LiteralStyle,
+    ProjectedSourceBoundary, ProjectionKind, ProvenanceSpan, SourceBoundaryRelation,
+    SourceToTextError, StyleSpan, ViewPresentation,
 };
-pub use format_options::{ReflowOptions, normalize_format_options};
 pub(crate) use reflow::{comment_continuation_prefix, CommentJoinContext};
-pub use reflow::{
-    reflow_edits, ReflowError,
-    ReflowRequest, TextWidthSetting,
-    DEFAULT_TEXT_WIDTH,
-};
+pub use reflow::{reflow_edits, ReflowError, ReflowRequest, TextWidthSetting, DEFAULT_TEXT_WIDTH};
 pub use source::SourceArtifactDigest;
 pub use style::code as code_style;
 pub use style::{
     BlockProperties, BlockRole, BlockStyle, CharacterProperties, CharacterStyle, Color,
-    ConfigurationStyleIntent, DocumentStyleAssignment, FontSize, FontSlant, LineSpacing, ParagraphAlignment,
-    ResolvedCharacterStyle, ResolvedDocumentStyle, ResolvedParagraphStyle, ResolvedStyle,
-    SemanticInlineStyle, StyleApplication, StyleContribution, StyleContributionOrigin,
-    StyleDefaultsError, StyleDefinitionEdit, StyleDefinitionFieldEdit, StyleDefinitionMetadata,
-    StyleDefinitionOrigin, StyleDependency, StyleDependencyIndex, StyleError, StyleId,
-    StyleInvalidationEffect, StyleNamespace, StyleProperty, StylePropertyValue, StyleSheet,
-    StyleSheetRevision, ThemeVariant, WritingDirection, DEFAULT_FONT_FAMILY,
+    ConfigurationStyleIntent, DocumentStyleAssignment, FontSize, FontSlant, LineSpacing,
+    ParagraphAlignment, ResolvedCharacterStyle, ResolvedDocumentStyle, ResolvedParagraphStyle,
+    ResolvedStyle, SemanticInlineStyle, StyleApplication, StyleContribution,
+    StyleContributionOrigin, StyleDefaultsError, StyleDefinitionEdit, StyleDefinitionFieldEdit,
+    StyleDefinitionMetadata, StyleDefinitionOrigin, StyleDependency, StyleDependencyIndex,
+    StyleError, StyleId, StyleInvalidationEffect, StyleNamespace, StyleProperty,
+    StylePropertyValue, StyleSheet, StyleSheetRevision, ThemeVariant, WritingDirection,
+    DEFAULT_FONT_FAMILY,
 };
 pub(crate) use style::{
     CANVAS_STYLE_PROPERTIES, CHARACTER_STYLE_PROPERTIES, PARAGRAPH_STYLE_PROPERTIES,
 };
 pub(crate) use transaction::RecordedReplacement;
 pub use transaction::{
-    trace_candidate_strategies, verify_regional_candidates, CandidateEvent, CandidateOutcome,
-    CandidateStrategy, ShadowMismatch,
-    tabular_table_cells, ClipboardFragment, TableClipboardCell, CommittedModelTransaction, FragmentEdit, HistoryNavigationRequest, ModelChangeKind,
+    rot13, tabular_table_cells, trace_candidate_strategies, verify_regional_candidates,
+    CandidateEvent, CandidateOutcome, CandidateStrategy, ClipboardFragment,
+    CommittedModelTransaction, FragmentEdit, HistoryNavigationRequest, ModelChangeKind,
     ModelChangeSummary, ModelRequest, ModelTransactionError, PersistedStyleIntent,
-    PreparedModelTransaction, ProjectionWorkScope, ProjectionWorkStatistics, ReplacementFragment,
-    SourcePatch, PhysicalSourceTransform, rot13, StyleChangeSummary, StyleModelIntent, StyleModelRequest,
-    StylePropertyTarget, StyleTransactionError,
+    PhysicalSourceTransform, PreparedModelTransaction, ProjectionWorkScope,
+    ProjectionWorkStatistics, ReplacementFragment, ShadowMismatch, SourcePatch, StyleChangeSummary,
+    StyleModelIntent, StyleModelRequest, StylePropertyTarget, StyleTransactionError,
+    TableClipboardCell,
 };
 pub use transfer::HardLineTransfer;
 
@@ -704,7 +720,10 @@ fn visit_document_state_memory(
         let measure = |visit: &mut dyn FnMut(&mut history_memory::MemoryVisitor<'_>)| {
             let mut memory = history_memory::RetainedMemory::default();
             let roots = memory.capture(history_memory::Domain::History, |visitor| visit(visitor));
-            let result = (memory.bytes(history_memory::Domain::History), memory.allocation_count());
+            let result = (
+                memory.bytes(history_memory::Domain::History),
+                memory.allocation_count(),
+            );
             memory.release(history_memory::Domain::History, roots);
             result
         };
@@ -828,7 +847,12 @@ impl Document {
     /// Filename selection runs before first display and changes only the
     /// identity projection's format metadata. No second decoding pass.
     pub fn initialize_code_format(&mut self) -> Result<(), StyleDefaultsError> {
-        if self.revision().0 != 0 || self.history_status().node_count != 1 || !self.format().is_literal() { return Err(StyleDefaultsError::NotPristine); }
+        if self.revision().0 != 0
+            || self.history_status().node_count != 1
+            || !self.format().is_literal()
+        {
+            return Err(StyleDefaultsError::NotPristine);
+        }
         self.set_literal_style(LiteralStyle::Code);
         Ok(())
     }
@@ -836,9 +860,13 @@ impl Document {
     /// Choose Text or Code styling for every literal view of this buffer.
     /// No source, revision, history or dirty state changes.
     pub fn set_literal_style(&mut self, style: LiteralStyle) {
-        if self.literal_style == style { return; }
+        if self.literal_style == style {
+            return;
+        }
         self.literal_style = style;
-        if let Some(literal) = self.lineages.get_mut(ProjectionKind::Literal) { literal.code_presentation = None; }
+        if let Some(literal) = self.lineages.get_mut(ProjectionKind::Literal) {
+            literal.code_presentation = None;
+        }
         self.refresh_code_base();
     }
 
@@ -882,8 +910,13 @@ impl Document {
     /// built yet.
     pub fn kind_for(&self, presentation: ViewPresentation) -> ProjectionKind {
         let wanted = presentation.wanted_kind(self.markdown);
-        if self.lineages.has(wanted) { return wanted; }
-        self.lineages.kinds().next().expect("a lineage is always live")
+        if self.lineages.has(wanted) {
+            return wanted;
+        }
+        self.lineages
+            .kinds()
+            .next()
+            .expect("a lineage is always live")
     }
 
     /// The projection kind `presentation` asks for, whether or not it is live.
@@ -892,7 +925,11 @@ impl Document {
     }
 
     /// Run a query against the live lineage of `kind`.
-    pub(crate) fn with_lineage_focus<R>(&self, kind: ProjectionKind, work: impl FnOnce(&Self) -> R) -> R {
+    pub(crate) fn with_lineage_focus<R>(
+        &self,
+        kind: ProjectionKind,
+        work: impl FnOnce(&Self) -> R,
+    ) -> R {
         self.with_kind_focus(kind, work)
     }
 
@@ -914,7 +951,9 @@ impl Document {
     /// The live lineage whose current revision is `revision`. Revisions are
     /// unique across a buffer's lineages, so at most one matches.
     pub fn lineage_at_revision(&self, revision: Revision) -> Option<ProjectionKind> {
-        self.lineages.kinds().find(|kind| self.revision_of(*kind) == revision)
+        self.lineages
+            .kinds()
+            .find(|kind| self.revision_of(*kind) == revision)
     }
 
     /// Whether the buffer is Markdown, so views may show Preview.
@@ -928,30 +967,46 @@ impl Document {
     }
 
     pub(crate) fn focus_kind(&self) -> ProjectionKind {
-        match self.kind_focus.get().filter(|kind| self.lineages.has(*kind)) {
+        match self
+            .kind_focus
+            .get()
+            .filter(|kind| self.lineages.has(*kind))
+        {
             Some(kind) => kind,
             None => self.kind_for(self.focus.get()),
         }
     }
 
     pub(super) fn live(&self) -> &lineage::LiveLineage {
-        self.lineages.get(self.focus_kind()).expect("the focused lineage is live")
+        self.lineages
+            .get(self.focus_kind())
+            .expect("the focused lineage is live")
     }
 
     pub(super) fn live_mut(&mut self) -> &mut lineage::LiveLineage {
         let kind = self.focus_kind();
-        self.lineages.get_mut(kind).expect("the focused lineage is live")
+        self.lineages
+            .get_mut(kind)
+            .expect("the focused lineage is live")
     }
 
     /// Run `work` against the lineage of `kind`, then restore the focus.
-    pub(super) fn with_kind_focus<R>(&self, kind: ProjectionKind, work: impl FnOnce(&Self) -> R) -> R {
+    pub(super) fn with_kind_focus<R>(
+        &self,
+        kind: ProjectionKind,
+        work: impl FnOnce(&Self) -> R,
+    ) -> R {
         let previous = self.kind_focus.replace(Some(kind));
         let result = work(self);
         self.kind_focus.set(previous);
         result
     }
 
-    pub(super) fn with_kind_focus_mut<R>(&mut self, kind: ProjectionKind, work: impl FnOnce(&mut Self) -> R) -> R {
+    pub(super) fn with_kind_focus_mut<R>(
+        &mut self,
+        kind: ProjectionKind,
+        work: impl FnOnce(&mut Self) -> R,
+    ) -> R {
         let previous = self.kind_focus.replace(Some(kind));
         let result = work(self);
         self.kind_focus.set(previous);
@@ -962,16 +1017,31 @@ impl Document {
     /// changed. Persistent clone, so constant work.
     pub(super) fn refresh_code_base(&mut self) {
         let wanted = self.code_views || self.markdown || self.literal_style == LiteralStyle::Code;
-        let Some(state) = self.lineages.get(ProjectionKind::Literal)
-            .map(|lineage| lineage.configuration_state.clone().map(std::sync::Arc::new).unwrap_or_else(|| lineage.state.clone()))
-        else { return };
+        let Some(state) = self.lineages.get(ProjectionKind::Literal).map(|lineage| {
+            lineage
+                .configuration_state
+                .clone()
+                .map(std::sync::Arc::new)
+                .unwrap_or_else(|| lineage.state.clone())
+        }) else {
+            return;
+        };
         if !wanted {
-            self.lineages.get_mut(ProjectionKind::Literal).expect("checked").code_base = None;
+            self.lineages
+                .get_mut(ProjectionKind::Literal)
+                .expect("checked")
+                .code_base = None;
             return;
         }
-        let sheet = self.code_sheet.get_or_insert_with(code_style::snapshot).clone();
+        let sheet = self
+            .code_sheet
+            .get_or_insert_with(code_style::snapshot)
+            .clone();
         let base = state.projection.with_code_sheet(sheet);
-        self.lineages.get_mut(ProjectionKind::Literal).expect("checked").code_base = Some(base);
+        self.lineages
+            .get_mut(ProjectionKind::Literal)
+            .expect("checked")
+            .code_base = Some(base);
     }
 
     /// Whether some view shows this Text buffer as Code (a diff view), so
@@ -1218,9 +1288,16 @@ impl Document {
             &state.projection,
         );
         let saved_source = Some(state.source.clone());
-        let literal_style = if format.is_code() { LiteralStyle::Code } else { LiteralStyle::Text };
+        let literal_style = if format.is_code() {
+            LiteralStyle::Code
+        } else {
+            LiteralStyle::Text
+        };
         let live = std::sync::Arc::new(state);
-        let default_presentation = ViewPresentation { preview: format.is_markdown(), ..Default::default() };
+        let default_presentation = ViewPresentation {
+            preview: format.is_markdown(),
+            ..Default::default()
+        };
         let mut document = Self {
             id: allocate_document_id(&NEXT_DOCUMENT_ID)?,
             history: new_document_history(&live),
@@ -1289,7 +1366,11 @@ impl Document {
     }
 
     pub fn format(&self) -> Format {
-        match self.kind_focus.get().filter(|kind| self.lineages.has(*kind)) {
+        match self
+            .kind_focus
+            .get()
+            .filter(|kind| self.lineages.has(*kind))
+        {
             Some(ProjectionKind::Preview) => Format::Markdown,
             Some(ProjectionKind::Literal) => self.literal_format(self.focus.get()),
             None => self.format_for(self.focus.get()),
@@ -1329,13 +1410,24 @@ impl Document {
 
     pub fn projection(&self) -> &FormattedDocument {
         let format = self.format();
-        let published = self.live().code_presentation.as_ref().filter(|p| p.projection.revision() == self.revision()
-            && (format.is_code() || format == Format::Markdown
-                && p.projection.style_sheet().revision == self.state().projection.style_sheet().revision))
+        let published = self
+            .live()
+            .code_presentation
+            .as_ref()
+            .filter(|p| {
+                p.projection.revision() == self.revision()
+                    && (format.is_code()
+                        || format == Format::Markdown
+                            && p.projection.style_sheet().revision
+                                == self.state().projection.style_sheet().revision)
+            })
             .map(|p| &p.projection);
         match (published, format) {
             (Some(projection), _) => projection,
-            (None, Format::Code) => self.live().code_base.as_ref()
+            (None, Format::Code) => self
+                .live()
+                .code_base
+                .as_ref()
                 .filter(|base| base.revision() == self.revision())
                 .unwrap_or(&self.state().projection),
             (None, _) => &self.state().projection,
@@ -1343,8 +1435,15 @@ impl Document {
     }
 
     /// Publish Code highlighting. Only the Literal structure has a Code layer.
-    pub fn install_code_presentation(&mut self, sheet: std::sync::Arc<StyleSheet>, runs: &[syntax::SyntaxRun]) -> bool {
-        if self.state().kind != ProjectionKind::Literal { self.live_mut().code_presentation = None; return false; }
+    pub fn install_code_presentation(
+        &mut self,
+        sheet: std::sync::Arc<StyleSheet>,
+        runs: &[syntax::SyntaxRun],
+    ) -> bool {
+        if self.state().kind != ProjectionKind::Literal {
+            self.live_mut().code_presentation = None;
+            return false;
+        }
         self.adopt_code_sheet(&sheet);
         let mut projection = self.state().projection.clone();
         projection.install_code_styles(sheet, runs);
@@ -1353,7 +1452,11 @@ impl Document {
     }
 
     fn adopt_code_sheet(&mut self, sheet: &std::sync::Arc<StyleSheet>) {
-        if !self.code_sheet.as_ref().is_some_and(|current| std::sync::Arc::ptr_eq(current, sheet)) {
+        if !self
+            .code_sheet
+            .as_ref()
+            .is_some_and(|current| std::sync::Arc::ptr_eq(current, sheet))
+        {
             self.code_sheet = Some(sheet.clone());
             self.refresh_code_base();
         }
@@ -1370,14 +1473,26 @@ impl Document {
         runs: &syntax::service::RunStore,
         delta: &syntax::service::PublicationDelta,
     ) -> bool {
-        if self.state().kind != ProjectionKind::Literal { self.live_mut().code_presentation = None; return false; }
+        if self.state().kind != ProjectionKind::Literal {
+            self.live_mut().code_presentation = None;
+            return false;
+        }
         self.adopt_code_sheet(&sheet);
-        let local = !delta.unbounded && self.live().code_presentation.as_ref().is_some_and(|previous| {
-            previous.transition.source_revision() == previous.projection.revision()
-                && previous.transition.target_revision() == self.revision()
-        });
+        let local = !delta.unbounded
+            && self
+                .live()
+                .code_presentation
+                .as_ref()
+                .is_some_and(|previous| {
+                    previous.transition.source_revision() == previous.projection.revision()
+                        && previous.transition.target_revision() == self.revision()
+                });
         if local {
-            let previous = self.live().code_presentation.as_ref().expect("checked above");
+            let previous = self
+                .live()
+                .code_presentation
+                .as_ref()
+                .expect("checked above");
             let mut projection = self.state().projection.clone();
             if projection.install_code_styles_incrementally(
                 sheet.clone(),
@@ -1397,15 +1512,22 @@ impl Document {
     fn publish_code_presentation(&mut self, projection: FormattedDocument) {
         self.live_mut().code_presentation = Some(code_presentation::CodePresentation {
             projection,
-            transition: PositionMap::identity(self.id, PositionDomain::FormattedText,
-                self.revision(), self.state().projection.text_tree().byte_len()),
+            transition: PositionMap::identity(
+                self.id,
+                PositionDomain::FormattedText,
+                self.revision(),
+                self.state().projection.text_tree().byte_len(),
+            ),
         });
     }
 
     /// The retained Code presentation, including one published for an
     /// earlier revision whose lineage is still tracked.
     pub(crate) fn code_presentation_projection(&self) -> Option<&FormattedDocument> {
-        self.live().code_presentation.as_ref().map(|presentation| &presentation.projection)
+        self.live()
+            .code_presentation
+            .as_ref()
+            .map(|presentation| &presentation.projection)
     }
 
     pub(crate) fn record_layout_change(&mut self, record: LayoutChangeRecord) {
@@ -1424,7 +1546,8 @@ impl Document {
         before: Revision,
         after: Revision,
     ) -> Option<LocalFormattedChange> {
-        self.live().layout_changes
+        self.live()
+            .layout_changes
             .iter()
             .rev()
             .find(|record| record.after == after)
@@ -1441,7 +1564,11 @@ impl Document {
         if from == current {
             return Some(Vec::new());
         }
-        let start = self.live().layout_changes.iter().position(|record| record.before == from)?;
+        let start = self
+            .live()
+            .layout_changes
+            .iter()
+            .position(|record| record.before == from)?;
         let mut chain = Vec::new();
         let mut at = from;
         for record in self.live().layout_changes.iter().skip(start) {
@@ -1479,12 +1606,14 @@ impl Document {
         let kinds = self.lineages.kinds().collect::<Vec<_>>();
         let mut parents = Vec::with_capacity(kinds.len());
         for kind in &kinds {
-            let identity = self.with_kind_focus(*kind, |document| PositionMap::identity(
-                document.id,
-                PositionDomain::FormattedText,
-                document.revision(),
-                document.projection().text_tree().byte_len(),
-            ));
+            let identity = self.with_kind_focus(*kind, |document| {
+                PositionMap::identity(
+                    document.id,
+                    PositionDomain::FormattedText,
+                    document.revision(),
+                    document.projection().text_tree().byte_len(),
+                )
+            });
             let lineage = self.lineages.get_mut(*kind).expect("listed lineage");
             parents.push(lineage.position_map_capture.replace(identity));
         }
@@ -1492,7 +1621,9 @@ impl Document {
         let focused = self.focus_kind();
         let mut focused_map = None;
         for (kind, parent) in kinds.into_iter().zip(parents) {
-            let Some(lineage) = self.lineages.get_mut(kind) else { continue };
+            let Some(lineage) = self.lineages.get_mut(kind) else {
+                continue;
+            };
             let map = lineage
                 .position_map_capture
                 .take()
@@ -1503,7 +1634,9 @@ impl Document {
                     .expect("a nested capture follows its parent transition exactly")
             });
             lineage.last_capture = Some(map.clone());
-            if kind == focused { focused_map = Some(map); }
+            if kind == focused {
+                focused_map = Some(map);
+            }
         }
         let map = focused_map.expect("the focused lineage was captured");
         (result, map)
@@ -1512,13 +1645,17 @@ impl Document {
     /// The map the last completed capture produced for the lineage of
     /// `kind`, so views of a follower rebase through their own transition.
     pub(crate) fn last_captured_map(&self, kind: ProjectionKind) -> Option<&PositionMap> {
-        self.lineages.get(kind).and_then(|lineage| lineage.last_capture.as_ref())
+        self.lineages
+            .get(kind)
+            .and_then(|lineage| lineage.last_capture.as_ref())
     }
 
     /// The map that moved the lineage of `kind` in the last publication it
     /// followed, for rebasing that lineage's views after a single commit.
     pub(crate) fn last_follow_map(&self, kind: ProjectionKind) -> Option<&PositionMap> {
-        self.lineages.get(kind).and_then(|lineage| lineage.last_follow.as_ref())
+        self.lineages
+            .get(kind)
+            .and_then(|lineage| lineage.last_follow.as_ref())
     }
 
     /// Structured diagnostics for malformed bytes in the current source
@@ -1535,9 +1672,14 @@ impl Document {
     }
 
     pub fn source_bytes_in(&self, range: std::ops::Range<usize>) -> Result<Vec<u8>, DocumentError> {
-        self.state().source.bytes_in(range.clone()).ok_or(DocumentError::InvalidRange {
-            start: range.start, end: range.end, length: self.source_byte_len(),
-        })
+        self.state()
+            .source
+            .bytes_in(range.clone())
+            .ok_or(DocumentError::InvalidRange {
+                start: range.start,
+                end: range.end,
+                length: self.source_byte_len(),
+            })
     }
 
     pub fn source_byte_len(&self) -> usize {
@@ -2202,7 +2344,8 @@ impl Document {
     /// before the open edit unit or preferred redo path is changed, so an
     /// over-count is a non-destructive boundary error.
     pub fn try_undo_count(&mut self, count: usize) -> Result<HistoryNavigation, HistoryError> {
-        self.require_modifiable().map_err(|_| HistoryError::NotModifiable)?;
+        self.require_modifiable()
+            .map_err(|_| HistoryError::NotModifiable)?;
         if count == 0 {
             let current = self.history.status().current;
             return Ok(HistoryNavigation {
@@ -2225,7 +2368,8 @@ impl Document {
     /// unavailable, the document, history cursor, and branch preferences are
     /// left untouched.
     pub fn try_redo_count(&mut self, count: usize) -> Result<HistoryNavigation, HistoryError> {
-        self.require_modifiable().map_err(|_| HistoryError::NotModifiable)?;
+        self.require_modifiable()
+            .map_err(|_| HistoryError::NotModifiable)?;
         if count == 0 {
             let current = self.history.status().current;
             return Ok(HistoryNavigation {
@@ -2249,12 +2393,20 @@ impl Document {
 
     /// Join the next successful source change to the current undo node.
     /// History navigation invalidates the request, as with Vim's :undojoin.
-    pub(crate) fn join_next_change(&mut self) -> bool { self.history.join_next_change() }
-    pub(crate) fn history_group_is_active(&self) -> bool { self.history.group_is_active() }
-    pub(crate) fn history_last_change_number(&self) -> u64 { self.history.last_change_number() }
+    pub(crate) fn join_next_change(&mut self) -> bool {
+        self.history.join_next_change()
+    }
+    pub(crate) fn history_group_is_active(&self) -> bool {
+        self.history.group_is_active()
+    }
+    pub(crate) fn history_last_change_number(&self) -> u64 {
+        self.history.last_change_number()
+    }
 
     /// Lightweight retained-node metadata, without source or transaction copies.
-    pub fn history_timeline_entries(&self) -> Vec<HistoryTimelineEntry> { self.history.timeline_entries() }
+    pub fn history_timeline_entries(&self) -> Vec<HistoryTimelineEntry> {
+        self.history.timeline_entries()
+    }
 
     /// Read-only state of the branching undo tree.
     pub fn history_status(&self) -> HistoryStatus {
@@ -2291,7 +2443,10 @@ impl Document {
         from: HistoryNodeId,
         to: HistoryNodeId,
     ) -> Result<Option<HistoryRestorationSnapshot>, HistoryError> {
-        Ok(self.history.restoration_between(from, to)?.map(|snapshot| self.rebind_restoration(snapshot)))
+        Ok(self
+            .history
+            .restoration_between(from, to)?
+            .map(|snapshot| self.rebind_restoration(snapshot)))
     }
 
     /// A restoration recorded against another projection of the same source
@@ -2299,27 +2454,58 @@ impl Document {
     /// following its source) is resolved here through its anchors' leaf,
     /// block and source identities. Anchors already in this revision pass
     /// through unchanged.
-    fn rebind_restoration(&self, snapshot: HistoryRestorationSnapshot) -> HistoryRestorationSnapshot {
+    fn rebind_restoration(
+        &self,
+        snapshot: HistoryRestorationSnapshot,
+    ) -> HistoryRestorationSnapshot {
         let revision = self.revision();
-        if snapshot.cursor().revision() == revision && snapshot.marks().values().all(|mark| mark.revision() == revision) {
+        if snapshot.cursor().revision() == revision
+            && snapshot
+                .marks()
+                .values()
+                .all(|mark| mark.revision() == revision)
+        {
             return snapshot;
         }
         let rebind = |anchor: TextAnchor| -> Option<TextAnchor> {
-            if anchor.revision() == revision { return Some(anchor); }
-            let point = match self.projection().resolve_text_anchor(self.id, anchor).ok()? {
-                MappingOutcome::Exact(point) | MappingOutcome::Moved(point)
-                | MappingOutcome::CollapsedByDeletion(point) | MappingOutcome::RecoveredFromProvenance(point) => point,
+            if anchor.revision() == revision {
+                return Some(anchor);
+            }
+            let point = match self
+                .projection()
+                .resolve_text_anchor(self.id, anchor)
+                .ok()?
+            {
+                MappingOutcome::Exact(point)
+                | MappingOutcome::Moved(point)
+                | MappingOutcome::CollapsedByDeletion(point)
+                | MappingOutcome::RecoveredFromProvenance(point) => point,
                 MappingOutcome::Ambiguous(points) => *points.first()?,
                 MappingOutcome::Unresolvable(_) => return None,
             };
-            self.text_anchor(point, anchor.association(), anchor.affinity(), anchor.deletion_recovery()).ok()
+            self.text_anchor(
+                point,
+                anchor.association(),
+                anchor.affinity(),
+                anchor.deletion_recovery(),
+            )
+            .ok()
         };
         let cursor = rebind(snapshot.cursor()).unwrap_or_else(|| {
-            let point = self.text_point(0).expect("the document start is a boundary");
-            self.text_anchor(point, snapshot.cursor().association(), BoundaryAffinity::Downstream,
-                snapshot.cursor().deletion_recovery()).expect("the document start has an anchor")
+            let point = self
+                .text_point(0)
+                .expect("the document start is a boundary");
+            self.text_anchor(
+                point,
+                snapshot.cursor().association(),
+                BoundaryAffinity::Downstream,
+                snapshot.cursor().deletion_recovery(),
+            )
+            .expect("the document start has an anchor")
         });
-        let marks = snapshot.marks().iter()
+        let marks = snapshot
+            .marks()
+            .iter()
             .filter_map(|(name, mark)| rebind(*mark).map(|mark| (*name, mark)))
             .collect();
         HistoryRestorationSnapshot::new(cursor, marks)
@@ -2386,7 +2572,8 @@ impl Document {
         &mut self,
         node: HistoryNodeId,
     ) -> Result<HistoryNavigation, HistoryError> {
-        self.require_modifiable().map_err(|_| HistoryError::NotModifiable)?;
+        self.require_modifiable()
+            .map_err(|_| HistoryError::NotModifiable)?;
         if self.history.location_for_node(node).is_none() {
             return Err(HistoryError::NodeNotFound(node));
         }
@@ -2398,7 +2585,8 @@ impl Document {
         &mut self,
         change: HistoryChangeNumber,
     ) -> Result<HistoryNavigation, HistoryError> {
-        self.require_modifiable().map_err(|_| HistoryError::NotModifiable)?;
+        self.require_modifiable()
+            .map_err(|_| HistoryError::NotModifiable)?;
         let target = self
             .history
             .location_for_change(change)
@@ -2429,12 +2617,20 @@ impl Document {
     }
 
     /// Buffer editing policy, independent of save protection and undo history.
-    pub fn is_modifiable(&self) -> bool { self.modifiable }
+    pub fn is_modifiable(&self) -> bool {
+        self.modifiable
+    }
 
-    pub fn set_modifiable(&mut self, value: bool) { self.modifiable = value; }
+    pub fn set_modifiable(&mut self, value: bool) {
+        self.modifiable = value;
+    }
 
     pub(crate) fn require_modifiable(&self) -> Result<(), DocumentError> {
-        if self.modifiable { Ok(()) } else { Err(DocumentError::NotModifiable) }
+        if self.modifiable {
+            Ok(())
+        } else {
+            Err(DocumentError::NotModifiable)
+        }
     }
 
     /// Save protection; editing remains subject to the separate modifiable policy.
@@ -2476,7 +2672,9 @@ impl Document {
     /// undo unit; choosing Text or Code only restyles the literal structure.
     pub fn set_view_format(&mut self, target: Format) -> Result<(), DocumentError> {
         self.execute_compat_request(ModelRequest::SetViewFormat {
-            document: self.id, revision: self.revision(), target,
+            document: self.id,
+            revision: self.revision(),
+            target,
         })?;
         self.adopt_literal_style_of(target);
         self.focus.set(self.default_presentation);
@@ -2510,7 +2708,9 @@ impl Document {
     /// chosen; every view then shows literal Code or Text.
     pub(crate) fn set_markdown_buffer(&mut self, markdown: bool) {
         self.markdown = markdown;
-        if !markdown { self.default_presentation.preview = false; }
+        if !markdown {
+            self.default_presentation.preview = false;
+        }
         self.refresh_code_base();
     }
 
@@ -2533,7 +2733,9 @@ impl Document {
     /// no-op and Latin-1 rejects `Always` because it has no BOM.
     pub fn set_bom_policy(&mut self, policy: BomPolicy) -> Result<(), DocumentError> {
         self.execute_compat_request(ModelRequest::SetBomPolicy {
-            document: self.id, revision: self.revision(), policy,
+            document: self.id,
+            revision: self.revision(),
+            policy,
         })
     }
 
@@ -2738,9 +2940,7 @@ impl Document {
             // item and the resulting source patch contains all of its bytes.
             // A necessary repair before appending after an incomplete UTF-16
             // unit is added explicitly by text transaction preparation.
-            if (source_overlaps || formatted_overlaps)
-                && !(source_contains && formatted_contains)
-            {
+            if (source_overlaps || formatted_overlaps) && !(source_contains && formatted_contains) {
                 return Err(DocumentError::OpaqueDecodingConflict {
                     source_range: opaque.clone(),
                 });
@@ -2764,8 +2964,14 @@ impl Document {
         {
             return Ok(false);
         }
-        for edit in edits.iter().filter(|edit| edit.range.is_empty() && !edit.replacement.is_empty()) {
-            for diagnostic in self.projection().decoding_diagnostics_for_region(&edit.range) {
+        for edit in edits
+            .iter()
+            .filter(|edit| edit.range.is_empty() && !edit.replacement.is_empty())
+        {
+            for diagnostic in self
+                .projection()
+                .decoding_diagnostics_for_region(&edit.range)
+            {
                 if diagnostic.kind != DecodingDiagnosticKind::TruncatedUtf16CodeUnit
                     || diagnostic.formatted_range.end != edit.range.start
                     || diagnostic.source_range.end != self.source_byte_len()
@@ -2775,7 +2981,9 @@ impl Document {
                 let invalid = diagnostic.source_range;
                 // A batch may already delete or replace the diagnostic. Its
                 // removal restores alignment without any supporting repair.
-                if patches.iter().any(|patch| ranges_overlap(&patch.range(), &invalid))
+                if patches
+                    .iter()
+                    .any(|patch| ranges_overlap(&patch.range(), &invalid))
                     || !patches.iter().any(|patch| {
                         patch.range() == (invalid.end..invalid.end)
                             && !patch.replacement().is_empty()
@@ -2808,8 +3016,11 @@ impl Document {
             .composed_position_capture(&resolved.map)
             .expect("captured history transition follows the current revision");
         let followers = self
-            .prepare_followers(lineage::FollowTarget::Node(node),
-                self.next_revision.max(resolved.state.revision.0 + 1), resolved.next_projected_block_id)
+            .prepare_followers(
+                lineage::FollowTarget::Node(node),
+                self.next_revision.max(resolved.state.revision.0 + 1),
+                resolved.next_projected_block_id,
+            )
             .expect("a retained history node can always be reprojected");
         self.edit_group_depth = 0;
         let navigation = select(&mut self.history)?;
@@ -2829,7 +3040,8 @@ impl Document {
         &self,
         transition: &PositionMap,
     ) -> Result<Option<PositionMap>, PositionError> {
-        self.live().position_map_capture
+        self.live()
+            .position_map_capture
             .as_ref()
             .map(|captured| captured.then(transition))
             .transpose()
@@ -2861,7 +3073,13 @@ fn build_state_from_decoded(
         source_line_start = ending.source.end;
     }
     source_hard_lines.push(source_line_start..source_content_end);
-    let projection = project(&normalized, format, revision, source_content_start, source_content_end);
+    let projection = project(
+        &normalized,
+        format,
+        revision,
+        source_content_start,
+        source_content_end,
+    );
     Ok(DocumentState {
         transient_list_separator: None,
         revision,
@@ -2908,36 +3126,66 @@ fn ranges_overlap(first: &Range<usize>, second: &Range<usize>) -> bool {
 mod tests {
     #[test]
     fn command_restorations_must_belong_to_their_undo_unit_revisions() {
-        use super::{Association, BoundaryAffinity, DeletionRecovery, HistoryError, HistoryRestoration, HistoryRestorationSnapshot};
-        let anchor = |document: &super::Document, offset| HistoryRestorationSnapshot::new(document.text_anchor(
-            document.text_point(offset).unwrap(), Association::AfterInsertion, BoundaryAffinity::Downstream,
-            DeletionRecovery::PreferFollowingThenPreceding).unwrap(), Default::default());
+        use super::{
+            Association, BoundaryAffinity, DeletionRecovery, HistoryError, HistoryRestoration,
+            HistoryRestorationSnapshot,
+        };
+        let anchor = |document: &super::Document, offset| {
+            HistoryRestorationSnapshot::new(
+                document
+                    .text_anchor(
+                        document.text_point(offset).unwrap(),
+                        Association::AfterInsertion,
+                        BoundaryAffinity::Downstream,
+                        DeletionRecovery::PreferFollowingThenPreceding,
+                    )
+                    .unwrap(),
+                Default::default(),
+            )
+        };
         let mut document = super::Document::new("one");
         let original = anchor(&document, 0);
         document.insert(3, " two").unwrap();
         let first = anchor(&document, 7);
         let node = document.history_status().current.node;
         // A before-state from the edited revision cannot restore its parent.
-        assert!(matches!(document.attach_history_restoration(node, HistoryRestoration::new(first.clone(), first.clone())),
-            Err(HistoryError::RestorationMismatch { .. })));
-        document.attach_history_restoration(node, HistoryRestoration::new(original.clone(), first.clone())).unwrap();
+        assert!(matches!(
+            document.attach_history_restoration(
+                node,
+                HistoryRestoration::new(first.clone(), first.clone())
+            ),
+            Err(HistoryError::RestorationMismatch { .. })
+        ));
+        document
+            .attach_history_restoration(
+                node,
+                HistoryRestoration::new(original.clone(), first.clone()),
+            )
+            .unwrap();
         // The same mistake in the next unit (typing after an edit that ran
         // before its group opened) is rejected rather than recorded.
         document.insert(7, " three").unwrap();
         let node = document.history_status().current.node;
         let second = anchor(&document, 13);
-        assert!(matches!(document.attach_history_restoration(node, HistoryRestoration::new(original, second.clone())),
-            Err(HistoryError::RestorationMismatch { .. })));
-        document.attach_history_restoration(node, HistoryRestoration::new(first, second)).unwrap();
+        assert!(matches!(
+            document.attach_history_restoration(
+                node,
+                HistoryRestoration::new(original, second.clone())
+            ),
+            Err(HistoryError::RestorationMismatch { .. })
+        ));
+        document
+            .attach_history_restoration(node, HistoryRestoration::new(first, second))
+            .unwrap();
         assert!(document.undo() && document.undo());
         assert_eq!(document.text(), "one");
     }
 
     #[test]
     fn style_defaults_refresh_both_memory_ledgers_without_creating_history() {
-        let mut defaults: serde_json::Value = serde_json::from_slice(
-            &super::Document::new("").export_style_defaults().unwrap(),
-        ).unwrap();
+        let mut defaults: serde_json::Value =
+            serde_json::from_slice(&super::Document::new("").export_style_defaults().unwrap())
+                .unwrap();
         for style in defaults["block_styles"].as_array_mut().unwrap() {
             if style["id"] == "Document" {
                 style["character"]["font_families"] = serde_json::json!(["Georgia"]);
@@ -2949,15 +3197,22 @@ mod tests {
             (super::Format::PlainText, "Text"),
             (super::Format::Code, "Text"),
             (super::Format::Markdown, "Text"),
-
         ] {
             let mut document = super::Document::from_bytes(
-                source.as_bytes().to_vec(), super::Encoding::Utf8, format,
-            ).unwrap();
+                source.as_bytes().to_vec(),
+                super::Encoding::Utf8,
+                format,
+            )
+            .unwrap();
             document.initialize_style_defaults(&defaults).unwrap();
-            document.history.assert_memory_matches_full_recount_without_refresh();
+            document
+                .history
+                .assert_memory_matches_full_recount_without_refresh();
             document.history.assert_current_only_memory_baseline();
-            assert!(document.history_status().additional_history_memory_bytes <= 4096, "{format:?}");
+            assert!(
+                document.history_status().additional_history_memory_bytes <= 4096,
+                "{format:?}"
+            );
         }
     }
 
@@ -3095,7 +3350,9 @@ mod tests {
                 assert_eq!(document.line_end(1), Some(5));
                 assert_eq!(document.source_bytes(), original);
                 assert_eq!(
-                    document.projection().hard_line_at_offset(3)
+                    document
+                        .projection()
+                        .hard_line_at_offset(3)
                         .and_then(|line| document.projection().hard_line_range(line)),
                     Some(2..5)
                 );
@@ -4178,7 +4435,9 @@ mod tests {
         assert_eq!(left.source_byte_len(), right.source_byte_len());
         let length = left.source_byte_len();
         let stride = if length > 10_000 { 97 } else { 1 };
-        let mut points = (0..=length).step_by(stride).collect::<std::collections::BTreeSet<_>>();
+        let mut points = (0..=length)
+            .step_by(stride)
+            .collect::<std::collections::BTreeSet<_>>();
         points.insert(length);
         for projection in [left.projection(), right.projection()] {
             for span in projection.provenance() {
@@ -4189,9 +4448,12 @@ mod tests {
         }
         for source in points {
             for affinity in [BoundaryAffinity::Upstream, BoundaryAffinity::Downstream] {
-                let lookup = |document: &Document| document.projection()
-                    .map_source_boundary(document.revision(), source, affinity)
-                    .map(|point| (point.formatted_offset, point.affinity, point.relation));
+                let lookup = |document: &Document| {
+                    document
+                        .projection()
+                        .map_source_boundary(document.revision(), source, affinity)
+                        .map(|point| (point.formatted_offset, point.affinity, point.relation))
+                };
                 assert_eq!(lookup(left), lookup(right), "source={source}, {affinity:?}");
             }
         }
@@ -4324,7 +4586,10 @@ mod tests {
             document.projection().blocks()[0].kind,
             BlockKind::Heading(1)
         );
-        assert_eq!(document.projection().blocks()[1].kind, BlockKind::Heading(1));
+        assert_eq!(
+            document.projection().blocks()[1].kind,
+            BlockKind::Heading(1)
+        );
         assert_eq!(document.source_bytes(), b"# he\n\n# ad\n\nbody\n\nlast");
     }
 

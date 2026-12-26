@@ -258,42 +258,36 @@ impl Document {
         }
         attempt!(
             Strategy::DisjointLiteral,
-            Attempt::regional(
-                self.build_disjoint_literal_edit_candidate(
-                    &source,
-                    revision,
-                    target_text,
-                    text_splice_work,
-                    edits,
-                    source_patches
-                )
-            )
+            Attempt::regional(self.build_disjoint_literal_edit_candidate(
+                &source,
+                revision,
+                target_text,
+                text_splice_work,
+                edits,
+                source_patches
+            ))
         );
         attempt!(
             Strategy::TableRow,
-            Attempt::regional(
-                self.build_table_row_candidate(
-                    &source,
-                    revision,
-                    target_text,
-                    text_splice_work,
-                    edits,
-                    source_patches
-                )
-            )
+            Attempt::regional(self.build_table_row_candidate(
+                &source,
+                revision,
+                target_text,
+                text_splice_work,
+                edits,
+                source_patches
+            ))
         );
         attempt!(
             Strategy::StructuredLocal,
-            Attempt::regional(
-                self.build_markdown_structured_local_candidate(
-                    &source,
-                    revision,
-                    target_text,
-                    text_splice_work,
-                    edits,
-                    source_patches
-                )
-            )
+            Attempt::regional(self.build_markdown_structured_local_candidate(
+                &source,
+                revision,
+                target_text,
+                text_splice_work,
+                edits,
+                source_patches
+            ))
         );
         // A regional result that cannot be proven exact, or that the splice
         // cannot place, declines to the strategies below.
@@ -305,13 +299,11 @@ impl Document {
         let region = if changes_transient_separator {
             Attempt::Declined("edit changes a transient list separator")
         } else {
-            Attempt::regional(
-                self.line_local_projection_region_with_context(
-                    edits,
-                    source_patches,
-                    authored_syntax,
-                ),
-            )
+            Attempt::regional(self.line_local_projection_region_with_context(
+                edits,
+                source_patches,
+                authored_syntax,
+            ))
         };
         match region {
             Attempt::Verified(region) => {
@@ -339,11 +331,13 @@ impl Document {
         // independent-paragraph strategy; an unproven list owner does.
         let list =
             match self.prepare_list_paragraph_reprojection(source_patches, target_text, edits) {
-                Ok(Regional::Verified(markdown_paragraph_projection::ListParagraphReprojection::Candidate(
-                    prepared,
-                    old,
-                    new,
-                ))) => Attempt::Verified((prepared, old, new)),
+                Ok(Regional::Verified(
+                    markdown_paragraph_projection::ListParagraphReprojection::Candidate(
+                        prepared,
+                        old,
+                        new,
+                    ),
+                )) => Attempt::Verified((prepared, old, new)),
                 Ok(Regional::Verified(
                     markdown_paragraph_projection::ListParagraphReprojection::TextMismatch,
                 )) => Attempt::Rejected(DocumentError::VerificationFailed.into()),
@@ -669,7 +663,9 @@ impl Document {
         }
 
         return Ok(Regional::Verified(TextEditCandidate {
-            state: self.state().successor(revision, source.clone(), projection, source_hard_lines),
+            state: self
+                .state()
+                .successor(revision, source.clone(), projection, source_hard_lines),
             work: ProjectionWorkStatistics::regional(
                 regional_bytes.len(),
                 projected_formatted_bytes,
@@ -683,7 +679,6 @@ impl Document {
             reprojected_region,
         }));
     }
-
 
     /// Installs the old blocks' list ancestry over a regional projection of
     /// literal list-body edits, keeping each parsed block's own delimiters.
@@ -897,7 +892,9 @@ impl Document {
                     && (edit.replacement.contains(['*', '_', '#', '\\'])
                         || !self.can_inherit_markdown_list_context(edits, patches)))
         {
-            return Ok(Regional::Declined("edit is not ordinary text in code, a list item or a table cell"));
+            return Ok(Regional::Declined(
+                "edit is not ordinary text in code, a list item or a table cell",
+            ));
         }
         // Explicit/inverse patches may restore plain text while removing its
         // old formatting wrapper. Escaped replacement syntax alone does not
@@ -915,10 +912,14 @@ impl Document {
             // A prose character reference may be representable even though
             // its decoded text is not. This literal-fragment fast path cannot
             // prove that edit; let ordinary source parsing verify it instead.
-            return Ok(Regional::Declined("replacement is not representable in the encoding"));
+            return Ok(Regional::Declined(
+                "replacement is not representable in the encoding",
+            ));
         };
         if patch.replacement != canonical_bytes {
-            return Ok(Regional::Declined("source patch is not the literal replacement"));
+            return Ok(Regional::Declined(
+                "source patch is not the literal replacement",
+            ));
         }
         // Markdown strips whitespace beside a folded source line ending, so
         // whitespace that meets one is not ordinary inherited text.
@@ -975,7 +976,9 @@ impl Document {
                 .projection()
                 .has_decoding_diagnostic_overlapping(&old_line)
         {
-            return Ok(Regional::Declined("edit leaves its line, adds a break or meets a decoding diagnostic"));
+            return Ok(Regional::Declined(
+                "edit leaves its line, adds a break or meets a decoding diagnostic",
+            ));
         }
         let old_provenance = self
             .projection()
@@ -1002,7 +1005,9 @@ impl Document {
         {
             // Empty formatting elements expose a valid typing anchor but no
             // character sample. Parse their active source context explicitly.
-            return Ok(Regional::Declined("empty insertion has no character sample"));
+            return Ok(Regional::Declined(
+                "empty insertion has no character sample",
+            ));
         }
         let (Some(first), Some(last)) = (old_provenance.first(), old_provenance.last()) else {
             return Ok(Regional::Declined("edited line has no source provenance"));
@@ -1141,7 +1146,9 @@ impl Document {
                 &[physical.start..physical_end],
             )
             .ok_or(DocumentError::InternalInconsistency)?;
-        let state = self.state().successor(revision, source.clone(), projection, source_hard_lines);
+        let state = self
+            .state()
+            .successor(revision, source.clone(), projection, source_hard_lines);
         let mut work = ProjectionWorkStatistics::regional(
             decoded_bytes,
             projected_bytes,
@@ -1218,7 +1225,10 @@ impl Document {
 
     /// Whether editing a plain table cell leaves it empty or with blank edges,
     /// which only a reparse places correctly.
-    fn table_cell_edit_reaches_padding(&self, edit: &TextEdit) -> Result<bool, ModelTransactionError> {
+    fn table_cell_edit_reaches_padding(
+        &self,
+        edit: &TextEdit,
+    ) -> Result<bool, ModelTransactionError> {
         let (_, _, cell) = self.projection().table_cell_at(edit.range.start).unwrap();
         let mut text = self
             .projection()
@@ -1237,8 +1247,7 @@ impl Document {
     fn edit_in_restartable_inline_code(&self, edit: &TextEdit) -> bool {
         let inline_sample = edit.range.start.saturating_sub(1)
             ..(edit.range.end + 1).min(self.projection().text_tree().byte_len());
-        self
-            .projection()
+        self.projection()
             .style_spans_for_region(&inline_sample)
             .iter()
             .any(|span| {
@@ -1249,8 +1258,8 @@ impl Document {
                         .projection()
                         .source_range(span.range.clone())
                         .is_some_and(|source| {
-                            super::super::markdown_code::delimiter_ranges(self, &source)
-                                .is_ok_and(|delimiters| {
+                            super::super::markdown_code::delimiter_ranges(self, &source).is_ok_and(
+                                |delimiters| {
                                     delimiters.is_some_and(|(opening, closing)| {
                                         let Ok(ending) = self
                                             .encoding()
@@ -1266,9 +1275,7 @@ impl Document {
                                             && self
                                                 .state()
                                                 .source
-                                                .bytes_in(
-                                                    opening.end - ending.len()..opening.end,
-                                                )
+                                                .bytes_in(opening.end - ending.len()..opening.end)
                                                 .as_deref()
                                                 == Some(ending.as_slice())
                                             && self
@@ -1280,7 +1287,8 @@ impl Document {
                                                 .as_deref()
                                                 == Some(ending.as_slice())
                                     })
-                                })
+                                },
+                            )
                         })
             })
     }
@@ -1353,9 +1361,7 @@ impl Document {
                 .is_ok_and(|character| matches!(character.as_str(), " " | "\t"))
         };
         let ends_blank = edit.replacement.ends_with([' ', '\t'])
-            || edit.replacement.is_empty()
-                && edit.range.start > 0
-                && blank(edit.range.start - 1);
+            || edit.replacement.is_empty() && edit.range.start > 0 && blank(edit.range.start - 1);
         let starts_blank = edit.replacement.starts_with([' ', '\t'])
             || edit.replacement.is_empty() && blank(edit.range.end);
         ends_blank && folded_break(edit.range.end)
@@ -1475,8 +1481,7 @@ impl Document {
         };
         let line_start =
             rebase_source_boundary(physical.start, patches, Association::BeforeInsertion)?;
-        let line_end =
-            rebase_source_boundary(physical.end, patches, Association::AfterInsertion)?;
+        let line_end = rebase_source_boundary(physical.end, patches, Association::AfterInsertion)?;
         let bytes = source
             .bytes_in(line_start..line_end)
             .ok_or(DocumentError::InternalInconsistency)?;
@@ -1490,8 +1495,7 @@ impl Document {
         };
         let raw = &raw[quote..];
         let container = if matches!(block.kind, super::super::BlockKind::ListItem { .. }) {
-            fence.body_prefix[super::super::markdown_quotes::prefix(&fence.body_prefix)..]
-                .len()
+            fence.body_prefix[super::super::markdown_quotes::prefix(&fence.body_prefix)..].len()
         } else {
             0
         };
@@ -1554,8 +1558,7 @@ impl Document {
                 span.formatted =
                     span.formatted.start - old_line.start..span.formatted.end - old_line.start;
             } else if span.formatted.start >= edit.range.end {
-                span.formatted = span.formatted.start - edit.range.len()
-                    + edit.replacement.len()
+                span.formatted = span.formatted.start - edit.range.len() + edit.replacement.len()
                     - old_line.start
                     ..span.formatted.end - edit.range.len() + edit.replacement.len()
                         - old_line.start;
@@ -2382,7 +2385,9 @@ impl Document {
             // Neighboring items brought into the parse carry dependencies too.
             // A reference image can resolve through a definition outside this
             // list even when the edited item itself contains no reference.
-            return Ok(Regional::Declined("list region needs reference definitions"));
+            return Ok(Regional::Declined(
+                "list region needs reference definitions",
+            ));
         }
         if self.format().is_literal() && old_formatted.len() > 2 * LITERAL_EDIT_CONTEXT_BYTES {
             let first_edit = edits
@@ -2420,7 +2425,9 @@ impl Document {
                 || patch.range.start < old_source.start
                 || patch.range.end > old_source.end
         }) {
-            return Ok(Regional::Declined("patch extends beyond the regional source"));
+            return Ok(Regional::Declined(
+                "patch extends beyond the regional source",
+            ));
         }
         if authored_syntax && !list_grammar_region && old_source.len() > 32768 {
             return Err(DocumentError::UnsupportedFormatting.into());
@@ -2562,7 +2569,9 @@ impl Document {
                                     && patch.range.end <= separator.end
                             })
                         {
-                            return Ok(Regional::Declined("patch changes line endings outside a retained separator"));
+                            return Ok(Regional::Declined(
+                                "patch changes line endings outside a retained separator",
+                            ));
                         }
                     }
                 }
@@ -2646,7 +2655,11 @@ impl Document {
         fills_empty_item: bool,
         region: &mut RegionLines,
     ) -> Result<Regional<()>, ModelTransactionError> {
-        let start = self.projection().hard_line_range(region.first).unwrap().start;
+        let start = self
+            .projection()
+            .hard_line_range(region.first)
+            .unwrap()
+            .start;
         let end = self.projection().hard_line_range(region.last).unwrap().end;
         let blocks = self.projection().blocks_for_region(&(start..end));
         if let (Some(first), Some(last)) = (blocks.first(), blocks.last()) {
@@ -2673,7 +2686,9 @@ impl Document {
                 })
                 && self.markdown_setext_heading(block).unwrap_or(true)
         }) {
-            return Ok(Regional::Declined("edit replaces a setext heading's whole text"));
+            return Ok(Regional::Declined(
+                "edit replaces a setext heading's whole text",
+            ));
         }
         // Authored rows added at an empty paragraph (an alert marker
         // above its empty body) leave no visible row for the regional row
@@ -2697,7 +2712,9 @@ impl Document {
                 .iter()
                 .any(|block| block.range.is_empty())
         {
-            return Ok(Regional::Declined("authored syntax precedes empty paragraphs"));
+            return Ok(Regional::Declined(
+                "authored syntax precedes empty paragraphs",
+            ));
         }
         if fills_empty_item && region.last + 1 < self.projection().hard_line_count() {
             // Filling an empty marker can change the ownership of the
@@ -2712,7 +2729,9 @@ impl Document {
             // block beyond them decides where it ends, which a parse that
             // stops at those rows cannot see.
             if neighbors.iter().any(|block| block.range.is_empty()) {
-                return Ok(Regional::Declined("blank rows follow a filled empty list item"));
+                return Ok(Regional::Declined(
+                    "blank rows follow a filled empty list item",
+                ));
             }
             if let Some(last) = neighbors.last() {
                 region.last = self
@@ -2811,7 +2830,10 @@ impl Document {
                 let indexed = self.projection().list_indentation_blocks();
                 let first = indexed
                     .index_touching_point(
-                        self.projection().hard_line_range(region.first).unwrap().start,
+                        self.projection()
+                            .hard_line_range(region.first)
+                            .unwrap()
+                            .start,
                     )
                     .ok_or(DocumentError::InternalInconsistency)?;
                 let last = indexed
@@ -2851,7 +2873,11 @@ impl Document {
             }
         }
         if region.list_grammar && region.first > 0 {
-            let start = self.projection().hard_line_range(region.first).unwrap().start;
+            let start = self
+                .projection()
+                .hard_line_range(region.first)
+                .unwrap()
+                .start;
             let boundary = self
                 .projection()
                 .source_range(start - 1..start)
@@ -2867,16 +2893,19 @@ impl Document {
                 // marker cannot. Capture that preceding owner so a parse
                 // cannot silently borrow a missing outer separator.
                 let previous = self.projection().blocks_for_region(&(start - 1..start - 1));
-                let Some(previous) = previous.iter().find(|block| block.range.end < start)
-                else {
-                    return Ok(Regional::Declined("list grammar region has no preceding owner"));
+                let Some(previous) = previous.iter().find(|block| block.range.end < start) else {
+                    return Ok(Regional::Declined(
+                        "list grammar region has no preceding owner",
+                    ));
                 };
                 if previous.range.len() > 32768
                     || !previous.containers.is_empty()
                     || previous.markdown_html
                     || previous.quote_depth != 0
                 {
-                    return Ok(Regional::Declined("list grammar region follows a structural owner"));
+                    return Ok(Regional::Declined(
+                        "list grammar region follows a structural owner",
+                    ));
                 }
                 region.first = self
                     .projection()
@@ -2908,8 +2937,7 @@ impl Document {
                 _ => {
                     // An empty paragraph contributes no provenance span; its
                     // editable boundary still identifies the physical row.
-                    let Ok(range) =
-                        super::super::rich_text::text_source_range(self, old_formatted)
+                    let Ok(range) = super::super::rich_text::text_source_range(self, old_formatted)
                     else {
                         return Ok(Regional::Declined("empty paragraph source row not found"));
                     };

@@ -51,8 +51,11 @@ impl Document {
             // A captured following paragraph boundary has no corresponding
             // final boundary in an independently parsed Markdown fragment.
             if snapshot
-                .line_at_offset(snapshot.previous_grapheme_boundary(body.end)
-                    .ok_or(DocumentError::AmbiguousProjection)?)
+                .line_at_offset(
+                    snapshot
+                        .previous_grapheme_boundary(body.end)
+                        .ok_or(DocumentError::AmbiguousProjection)?,
+                )
                 .map_err(|_| DocumentError::AmbiguousProjection)?
                 .separator_range()
                 .is_some_and(|separator| separator.end == body.end)
@@ -245,12 +248,16 @@ fn addressed_candidates_match(
     let expected = match &expected.publication {
         PreparedPublication::State(state) => &state.projection,
         PreparedPublication::NoOp => document.projection(),
-        PreparedPublication::History { .. } | PreparedPublication::Lineage(_) => return Err(DocumentError::VerificationFailed),
+        PreparedPublication::History { .. } | PreparedPublication::Lineage(_) => {
+            return Err(DocumentError::VerificationFailed)
+        }
     };
     let candidate = match &candidate.publication {
         PreparedPublication::State(state) => &state.projection,
         PreparedPublication::NoOp => document.projection(),
-        PreparedPublication::History { .. } | PreparedPublication::Lineage(_) => return Err(DocumentError::VerificationFailed),
+        PreparedPublication::History { .. } | PreparedPublication::Lineage(_) => {
+            return Err(DocumentError::VerificationFailed)
+        }
     };
     if expected.text_tree().byte_len() != candidate.text_tree().byte_len()
         || expected.hard_line_count() != candidate.hard_line_count()

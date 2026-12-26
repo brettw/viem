@@ -875,7 +875,6 @@ impl Document {
         self.prepare_text_edits_with_patches(edits, Some(merge_adjacent_insertions(patches)))
     }
 
-
     /// Line endings that separate selected paragraphs from a pipe table
     /// starting on the next row, so a new list item does not absorb it.
     fn table_separator_patches(
@@ -946,9 +945,9 @@ impl Document {
                     return Err(DocumentError::UnsupportedFormatting.into())
                 }
             };
-            for (range, text) in super::super::markdown_code::list_wrapper_patches(
-                self, &block, &prefix,
-            )? {
+            for (range, text) in
+                super::super::markdown_code::list_wrapper_patches(self, &block, &prefix)?
+            {
                 patches.push(SourcePatch::primary(
                     range,
                     self.encoding().encode_fragment(&text)?,

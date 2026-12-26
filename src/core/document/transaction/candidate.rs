@@ -65,7 +65,6 @@ impl CandidateStrategy {
             Self::Regional => "regional",
         }
     }
-
 }
 
 /// What one strategy concluded about one edit.
@@ -246,11 +245,13 @@ enum ShadowPolicy {
 
 fn process_policy() -> ShadowPolicy {
     static POLICY: OnceLock<ShadowPolicy> = OnceLock::new();
-    *POLICY.get_or_init(|| match std::env::var("VIEM_SHADOW_PROJECTION").as_deref() {
-        Ok("log") => ShadowPolicy::Log,
-        Ok("1" | "panic") => ShadowPolicy::Panic,
-        _ => ShadowPolicy::Off,
-    })
+    *POLICY.get_or_init(
+        || match std::env::var("VIEM_SHADOW_PROJECTION").as_deref() {
+            Ok("log") => ShadowPolicy::Log,
+            Ok("1" | "panic") => ShadowPolicy::Panic,
+            _ => ShadowPolicy::Off,
+        },
+    )
 }
 
 /// Shadow verification is limited to documents of at most this many source
@@ -271,7 +272,8 @@ fn shadow_limit() -> usize {
 pub(crate) fn shadow_enabled(source_len: usize) -> bool {
     !SUSPENDED.with(Cell::get)
         && source_len <= shadow_limit()
-        && (SHADOW.with(|shadow| shadow.borrow().is_some()) || process_policy() != ShadowPolicy::Off)
+        && (SHADOW.with(|shadow| shadow.borrow().is_some())
+            || process_policy() != ShadowPolicy::Off)
 }
 
 /// Run shadow work without recording work statistics or candidate events.
@@ -293,7 +295,12 @@ pub(super) fn report_shadow_mismatch(strategy: CandidateStrategy, detail: String
         shadow
             .borrow_mut()
             .as_mut()
-            .map(|mismatches| mismatches.push(ShadowMismatch { strategy, detail: detail.clone() }))
+            .map(|mismatches| {
+                mismatches.push(ShadowMismatch {
+                    strategy,
+                    detail: detail.clone(),
+                })
+            })
             .is_some()
     });
     if collected {
@@ -337,8 +344,14 @@ mod tests {
                     strategy: CandidateStrategy::LineLocal,
                     outcome: CandidateOutcome::Declined("neighbor list"),
                 },
-                CandidateEvent { strategy: CandidateStrategy::Complete, outcome: CandidateOutcome::Verified },
-                CandidateEvent { strategy: CandidateStrategy::TableRow, outcome: CandidateOutcome::Rejected },
+                CandidateEvent {
+                    strategy: CandidateStrategy::Complete,
+                    outcome: CandidateOutcome::Verified
+                },
+                CandidateEvent {
+                    strategy: CandidateStrategy::TableRow,
+                    outcome: CandidateOutcome::Rejected
+                },
             ]
         );
     }
@@ -346,7 +359,11 @@ mod tests {
     #[test]
     fn declined_strategies_return_their_reason_and_untraced_work_records_nothing() {
         fn strategy(proven: bool) -> Result<Regional<u8>, ModelTransactionError> {
-            let value = proven!(if proven { Regional::Verified(1) } else { Regional::Declined("gate") });
+            let value = proven!(if proven {
+                Regional::Verified(1)
+            } else {
+                Regional::Declined("gate")
+            });
             Ok(Regional::Verified(value + 1))
         }
         assert!(matches!(strategy(true), Ok(Regional::Verified(2))));

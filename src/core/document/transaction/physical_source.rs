@@ -510,14 +510,14 @@ impl Document {
         if !added_bom {
             if let Attempt::Verified(prepared) =
                 Attempt::regional(self.prepare_table_local_reprojection(&patches))
-            .record(Strategy::TableLocal)
+                    .record(Strategy::TableLocal)
             {
                 self.shadow_check_source_candidate(Strategy::TableLocal, &prepared, &patches);
                 return Ok(prepared);
             }
             if let Attempt::Verified((prepared, _, _)) =
                 Attempt::regional(self.prepare_independent_paragraph_reprojection(&patches, None))
-            .record(Strategy::IndependentParagraph)
+                    .record(Strategy::IndependentParagraph)
             {
                 self.shadow_check_source_candidate(
                     Strategy::IndependentParagraph,

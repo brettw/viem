@@ -29,15 +29,23 @@ impl Document {
         // suffix would invent a break before that retained row and miss any
         // newly admitted table cells there.
         if first.range.start == table.source_range.end
-            && table.source_rows.last().is_some_and(|row| row.source_body.end < table.source_range.end)
+            && table
+                .source_rows
+                .last()
+                .is_some_and(|row| row.source_body.end < table.source_range.end)
         {
             return Ok(Regional::Declined("edit follows the table's final ending"));
         }
         // A table nested in a list or quote is parsed without its owners. Its
         // cells inherit their owner context from the old table, after proving
         // that the inheritance reproduces the old table exactly.
-        let old_blocks = self.projection().blocks_for_region(&table.range).into_iter()
-            .filter(|block| table.range.start <= block.range.start && block.range.end <= table.range.end)
+        let old_blocks = self
+            .projection()
+            .blocks_for_region(&table.range)
+            .into_iter()
+            .filter(|block| {
+                table.range.start <= block.range.start && block.range.end <= table.range.end
+            })
             .collect::<Vec<_>>();
         let nested = old_blocks.iter().any(|block| !block.containers.is_empty());
         // The final ending separates this table from the following source row
@@ -45,8 +53,9 @@ impl Document {
         // omits that ending, so it cannot prove an edit which consumes it.
         if let Some(last) = table.source_rows.last() {
             let boundary = last.source_body.end..table.source_range.end;
-            if patches.iter().any(|patch| patch.range.start < boundary.end
-                && boundary.start < patch.range.end)
+            if patches
+                .iter()
+                .any(|patch| patch.range.start < boundary.end && boundary.start < patch.range.end)
             {
                 return Ok(Regional::Declined("patches touch the table's final ending"));
             }
@@ -113,11 +122,14 @@ impl Document {
         let (mut regional, source_ranges, new_parsed_source) =
             parse(new_bytes.clone(), new_source.clone())?;
         if nested {
-            if old_local.tables().len() != 1 || regional.tables().len() != 1
+            if old_local.tables().len() != 1
+                || regional.tables().len() != 1
                 || !inherit_table_owner_context(&mut old_local, &old_blocks)
                 || !inherit_table_owner_context(&mut regional, &old_blocks)
             {
-                return Ok(Regional::Declined("nested table owner context cannot be inherited"));
+                return Ok(Regional::Declined(
+                    "nested table owner context cannot be inherited",
+                ));
             }
             let inherited = old_local.blocks_for_region(&(0..old_local.text_tree().byte_len()));
             let attributes = |block: &Block| {
@@ -132,23 +144,31 @@ impl Document {
                         || attributes(new) != attributes(old)
                 })
             {
-                return Ok(Regional::Declined("inherited owner context differs from the old table"));
+                return Ok(Regional::Declined(
+                    "inherited owner context differs from the old table",
+                ));
             }
             // Owner continuation depends only on each row's prefix. A row
             // keeps its owners when it reuses the spelling of a retained
             // continuation row; the first row's prefix may also open them.
-            let prefix = |source: &super::super::source::SourceSnapshot, row: &super::super::MarkdownTableSourceRow| {
+            let prefix = |source: &super::super::source::SourceSnapshot,
+                          row: &super::super::MarkdownTableSourceRow| {
                 source.bytes_in(row.source_range.start..row.source_body.start)
             };
-            let old_prefixes = table.source_rows.iter()
+            let old_prefixes = table
+                .source_rows
+                .iter()
                 .map(|row| prefix(&self.state().source, row))
                 .collect::<Option<Vec<_>>>()
                 .ok_or(DocumentError::InternalInconsistency)?;
             let rows = &regional.tables()[0].source_rows;
             for (index, row) in rows.iter().enumerate() {
                 let spelling = prefix(&source, row).ok_or(DocumentError::InternalInconsistency)?;
-                let retained = if index == 0 { spelling == old_prefixes[0] }
-                    else { old_prefixes[1..].contains(&spelling) };
+                let retained = if index == 0 {
+                    spelling == old_prefixes[0]
+                } else {
+                    old_prefixes[1..].contains(&spelling)
+                };
                 if !retained {
                     return Ok(Regional::Declined("a row's owner prefix changed"));
                 }
@@ -165,12 +185,15 @@ impl Document {
                     .slice(table.range.clone())
                     .map_err(DocumentError::FormattedTextStorage)?
         {
-            return Ok(Regional::Declined("table parse differs from the document or is not one table"));
+            return Ok(Regional::Declined(
+                "table parse differs from the document or is not one table",
+            ));
         }
         // Match source contributors inside the table so unchanged cells retain
         // their anchors even when rows or columns move to different ordinals.
         let edits = source_backed_reprojection_edits_with_patches(&old_local, &regional, patches);
-        let edits = cell_local_edits(&old_local, &regional, &edits).unwrap_or(edits)
+        let edits = cell_local_edits(&old_local, &regional, &edits)
+            .unwrap_or(edits)
             .into_iter()
             .map(|edit| {
                 TextEdit::new(
@@ -228,21 +251,38 @@ impl Document {
             // splitting from them; one wholly inside it may be renewed, as by
             // complete reprojection, when no cell text survives.
             let (first, last) = (&old_blocks[0], &old_blocks[old_blocks.len() - 1]);
-            let shared = first.containers.iter().zip(last.containers.iter())
-                .map(|(start, end)| (!start.starts_here || !end.ends_here).then_some(start.container.id))
+            let shared = first
+                .containers
+                .iter()
+                .zip(last.containers.iter())
+                .map(|(start, end)| {
+                    (!start.starts_here || !end.ends_here).then_some(start.container.id)
+                })
                 .collect::<Vec<_>>();
             let range = table.range.start..table.range.start + projected_bytes;
-            let cells = projection.blocks_for_region(&range).into_iter()
+            let cells = projection
+                .blocks_for_region(&range)
+                .into_iter()
                 .filter(|block| range.start <= block.range.start && block.range.end <= range.end)
                 .collect::<Vec<_>>();
-            let owners = |block: &Block| block.containers.iter()
-                .map(|member| member.container.id).collect::<Vec<_>>();
+            let owners = |block: &Block| {
+                block
+                    .containers
+                    .iter()
+                    .map(|member| member.container.id)
+                    .collect::<Vec<_>>()
+            };
             let path = cells.first().map(owners).unwrap_or_default();
             if path.len() != shared.len()
-                || path.iter().zip(&shared).any(|(id, shared)| shared.is_some_and(|shared| shared != *id))
+                || path
+                    .iter()
+                    .zip(&shared)
+                    .any(|(id, shared)| shared.is_some_and(|shared| shared != *id))
                 || cells.iter().any(|block| owners(block) != path)
             {
-                return Ok(Regional::Declined("cells do not reconcile to one owner path"));
+                return Ok(Regional::Declined(
+                    "cells do not reconcile to one owner path",
+                ));
             }
         }
         let first_source = self
@@ -281,7 +321,9 @@ impl Document {
             range_work,
             source_work,
         );
-        let state = self.state().successor(revision, source, projection, source_hard_lines);
+        let state = self
+            .state()
+            .successor(revision, source, projection, source_hard_lines);
         Ok(Regional::Verified(self.prepared(
             revision,
             ModelChangeSummary {
@@ -321,45 +363,83 @@ impl Document {
             .partition_point(|row| row.range.start <= first.range.start)
             .saturating_sub(1);
         let row = &table.rows[index];
-        if self.projection().blocks_for_region(&row.range).iter()
-            .any(|block| !block.containers.is_empty()) {
+        if self
+            .projection()
+            .blocks_for_region(&row.range)
+            .iter()
+            .any(|block| !block.containers.is_empty())
+        {
             return Ok(Regional::Declined("table row has owners"));
         }
         let html = table.html.is_some();
         let source_row = &table.source_rows[index + usize::from(!html && index != 0)];
         let physical_start = if html {
-            let Some(first) = patches.first() else { return Ok(Regional::Declined("no patches")) };
+            let Some(first) = patches.first() else {
+                return Ok(Regional::Declined("no patches"));
+            };
             first.range.start
         } else {
             source_row.source_range.start
         };
-        let physical = self.state().source_hard_lines
+        let physical = self
+            .state()
+            .source_hard_lines
             .line_at_offset(physical_start)
             .ok_or(DocumentError::InternalInconsistency)?;
-        let line = self.state().source_hard_lines.get(physical)
+        let line = self
+            .state()
+            .source_hard_lines
+            .get(physical)
             .ok_or(DocumentError::InternalInconsistency)?;
         // An HTML row can occupy part of a physical line. Only reparse
         // it alone if the change is confined to character data and cannot
         // change the surrounding block grammar, slot map or group metadata.
         let old_range = if let Some(meta) = &table.html {
-            let table_end = rebase_source_boundary(table.source_range.end, patches, Association::AfterInsertion)?;
-            if !meta.editable || !meta.isolated_rows
-                || meta.footer_start.is_some() || meta.empty_body_end.is_some()
-                || table_end.checked_sub(table.source_range.start)
+            let table_end = rebase_source_boundary(
+                table.source_range.end,
+                patches,
+                Association::AfterInsertion,
+            )?;
+            if !meta.editable
+                || !meta.isolated_rows
+                || meta.footer_start.is_some()
+                || meta.empty_body_end.is_some()
+                || table_end
+                    .checked_sub(table.source_range.start)
                     .is_none_or(|size| size > super::super::MAX_HTML_TABLE_BYTES - 4)
                 || (index > 0 && table.rows[index - 1].range.end >= row.range.start)
-                || table.rows.get(index + 1).is_some_and(|next| next.range.start <= row.range.end)
-                || row.cells.iter().any(|c| c.missing || c.nested.is_some()
-                    || c.html.as_ref().is_none_or(|h| h.rowspan != 1 || h.colspan != 1))
-                || edits.iter().any(|edit| edit.range.start < cell.range.start || edit.range.end > cell.range.end)
-                || patches.iter().any(|patch| patch.range.start < cell.source_range.start
-                    || patch.range.end > cell.source_range.end)
+                || table
+                    .rows
+                    .get(index + 1)
+                    .is_some_and(|next| next.range.start <= row.range.end)
+                || row.cells.iter().any(|c| {
+                    c.missing
+                        || c.nested.is_some()
+                        || c.html
+                            .as_ref()
+                            .is_none_or(|h| h.rowspan != 1 || h.colspan != 1)
+                })
+                || edits.iter().any(|edit| {
+                    edit.range.start < cell.range.start || edit.range.end > cell.range.end
+                })
+                || patches.iter().any(|patch| {
+                    patch.range.start < cell.source_range.start
+                        || patch.range.end > cell.source_range.end
+                })
             {
-                return Ok(Regional::Declined("HTML row is not isolated or the edit leaves its cell"));
+                return Ok(Regional::Declined(
+                    "HTML row is not isolated or the edit leaves its cell",
+                ));
             }
             let body = cell.source_range.start
-                ..rebase_source_boundary(cell.source_range.end, patches, Association::AfterInsertion)?;
-            let bytes = source.bytes_in(body.clone()).ok_or(DocumentError::InternalInconsistency)?;
+                ..rebase_source_boundary(
+                    cell.source_range.end,
+                    patches,
+                    Association::AfterInsertion,
+                )?;
+            let bytes = source
+                .bytes_in(body.clone())
+                .ok_or(DocumentError::InternalInconsistency)?;
             let before = self.table_source_text(cell.source_range.clone())?;
             let after = self.encoding().decode_region(&bytes, body.start)?.text;
             if cell.html.as_ref().is_some_and(|h| h.markdown) {
@@ -368,20 +448,31 @@ impl Document {
                 // changes neither its block role nor document references.
                 let gap = self.file_format().spelling().repeat(2);
                 let simple = |text: &str| {
-                    text.strip_prefix(&gap).and_then(|s| s.strip_suffix(&gap))
-                        .is_some_and(|s| !s.is_empty() && s.starts_with(char::is_alphabetic)
-                            && s.chars().all(|c| c.is_alphanumeric() || c == ' '))
+                    text.strip_prefix(&gap)
+                        .and_then(|s| s.strip_suffix(&gap))
+                        .is_some_and(|s| {
+                            !s.is_empty()
+                                && s.starts_with(char::is_alphabetic)
+                                && s.chars().all(|c| c.is_alphanumeric() || c == ' ')
+                        })
                 };
                 let (_, content) = self.physical_line_ranges(physical)?;
                 let pad = self.encoding().encoded_text_len(&gap);
-                if !simple(&before) || !simple(&after)
+                if !simple(&before)
+                    || !simple(&after)
                     || content != (cell.source_range.start + pad..cell.source_range.end - pad)
-                    || patches.iter().any(|p| p.range.start < content.start || p.range.end > content.end)
+                    || patches
+                        .iter()
+                        .any(|p| p.range.start < content.start || p.range.end > content.end)
                 {
-                    return Ok(Regional::Declined("HTML Markdown cell is not a simple paragraph"));
+                    return Ok(Regional::Declined(
+                        "HTML Markdown cell is not a simple paragraph",
+                    ));
                 }
             } else if before.contains(['<', '\r', '\n']) || after.contains(['<', '\r', '\n']) {
-                return Ok(Regional::Declined("HTML cell text has markup or line breaks"));
+                return Ok(Regional::Declined(
+                    "HTML cell text has markup or line breaks",
+                ));
             }
             source_row.source_range.clone()
         } else {
@@ -400,16 +491,9 @@ impl Document {
         {
             return Ok(Regional::Declined("edits extend beyond the row"));
         }
-        let new_start = rebase_source_boundary(
-            old_range.start,
-            patches,
-            Association::BeforeInsertion,
-        )?;
-        let new_end = rebase_source_boundary(
-            old_range.end,
-            patches,
-            Association::AfterInsertion,
-        )?;
+        let new_start =
+            rebase_source_boundary(old_range.start, patches, Association::BeforeInsertion)?;
+        let new_end = rebase_source_boundary(old_range.end, patches, Association::AfterInsertion)?;
         let bytes = source
             .bytes_in(new_start..new_end)
             .ok_or(DocumentError::InternalInconsistency)?;
@@ -429,7 +513,11 @@ impl Document {
                 (String::new(), format!("{ending}{delimiter}"), 0)
             } else {
                 let header = format!("|{}", " h |".repeat(columns));
-                (format!("{header}{ending}{delimiter}{ending}"), String::new(), 1)
+                (
+                    format!("{header}{ending}{delimiter}{ending}"),
+                    String::new(),
+                    1,
+                )
             }
         };
         let prefix_bytes = self.encoding().encode_fragment(&prefix)?;
@@ -444,17 +532,15 @@ impl Document {
             .first()
             .filter(|table| table.columns.len() == columns)
         else {
-            return Ok(Regional::Declined("stub does not parse as a table with the same columns"));
+            return Ok(Regional::Declined(
+                "stub does not parse as a table with the same columns",
+            ));
         };
         if parsed_table.rows.len() != stub_index + 1 || parsed_table.html.is_some() != html {
             return Ok(Regional::Declined("stub parses a different row structure"));
         }
         let source_delta = new_start as i128 - prefix_bytes.len() as i128;
-        let physical_end = rebase_source_boundary(
-            line.end,
-            patches,
-            Association::AfterInsertion,
-        )?;
+        let physical_end = rebase_source_boundary(line.end, patches, Association::AfterInsertion)?;
         let Some((regional, mut parsed_row, mut parsed_source_row)) =
             projected.extract_table_row(stub_index, source_delta, new_start..new_end)
         else {
@@ -488,7 +574,9 @@ impl Document {
             // inherit a group. Only the cell contents and ranges changed.
             parsed_row.html = row.html.clone();
             for (new, old) in parsed_row.cells.iter_mut().zip(&row.cells) {
-                let (Some(new), Some(old)) = (&mut new.html, &old.html) else { return Ok(Regional::Declined("parsed HTML cell has no HTML metadata")) };
+                let (Some(new), Some(old)) = (&mut new.html, &old.html) else {
+                    return Ok(Regional::Declined("parsed HTML cell has no HTML metadata"));
+                };
                 if new.direction != old.direction || new.header != old.header {
                     return Ok(Regional::Declined("HTML cell direction or header changed"));
                 }
@@ -541,13 +629,12 @@ impl Document {
         let (source_hard_lines, source_work) = self
             .state()
             .source_hard_lines
-            .replace_ranges_with_stats(
-                physical..physical + 1,
-                &[line.start..physical_end],
-            )
+            .replace_ranges_with_stats(physical..physical + 1, &[line.start..physical_end])
             .ok_or(DocumentError::InternalInconsistency)?;
         Ok(Regional::Verified(TextEditCandidate {
-            state: self.state().successor(revision, source.clone(), projection, source_hard_lines),
+            state: self
+                .state()
+                .successor(revision, source.clone(), projection, source_hard_lines),
             work: ProjectionWorkStatistics::regional(
                 stub.len(),
                 projected_bytes,
@@ -558,8 +645,10 @@ impl Document {
             ),
             block_ids_already_reconciled: true,
             next_projected_block_id: next_id,
-            reprojected_region: Some((row.range.clone(),
-                row.range.start..row.range.start + projected_bytes)),
+            reprojected_region: Some((
+                row.range.clone(),
+                row.range.start..row.range.start + projected_bytes,
+            )),
         }))
     }
 }
@@ -574,11 +663,26 @@ fn inherit_table_owner_context(projection: &mut FormattedDocument, old: &[Block]
     if count == 0 || old_count == 0 || count != old_count && (count < 2 || old_count < 2) {
         return false;
     }
-    let context = |block: &Block| (block.kind.clone(), block.quote_depth, block.list_loose, block.list_editing, block.task_checkbox, block.checkbox_insertable,
-        block.containers.iter().map(|member| (member.container.id, member.starts_here, member.ends_here))
-            .collect::<Vec<_>>());
+    let context = |block: &Block| {
+        (
+            block.kind.clone(),
+            block.quote_depth,
+            block.list_loose,
+            block.list_editing,
+            block.task_checkbox,
+            block.checkbox_insertable,
+            block
+                .containers
+                .iter()
+                .map(|member| (member.container.id, member.starts_here, member.ends_here))
+                .collect::<Vec<_>>(),
+        )
+    };
     let interior = old.get(1..old_count.saturating_sub(1)).unwrap_or_default();
-    if interior.iter().any(|block| context(block) != context(&interior[0])) {
+    if interior
+        .iter()
+        .any(|block| context(block) != context(&interior[0]))
+    {
         return false;
     }
     for (index, block) in blocks.iter_mut().enumerate() {
@@ -610,37 +714,79 @@ fn inherit_table_owner_context(projection: &mut FormattedDocument, old: &[Block]
 /// to adjacent cells matches as one edit spanning them. When the table keeps
 /// its shape, confine each change to its own cell so that every cell keeps its
 /// identity and anchors, as the separators between them do.
-fn cell_local_edits(old: &FormattedDocument, new: &FormattedDocument, edits: &[TextEdit]) -> Option<Vec<TextEdit>> {
-    let cells = |projection: &FormattedDocument| projection.tables().first().map(|table| table.rows.iter()
-        .map(|row| row.cells.iter().map(|cell| cell.range.clone()).collect::<Vec<_>>()).collect::<Vec<_>>());
+fn cell_local_edits(
+    old: &FormattedDocument,
+    new: &FormattedDocument,
+    edits: &[TextEdit],
+) -> Option<Vec<TextEdit>> {
+    let cells = |projection: &FormattedDocument| {
+        projection.tables().first().map(|table| {
+            table
+                .rows
+                .iter()
+                .map(|row| {
+                    row.cells
+                        .iter()
+                        .map(|cell| cell.range.clone())
+                        .collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>()
+        })
+    };
     let (old_rows, new_rows) = (cells(old)?, cells(new)?);
     if old_rows.len() != new_rows.len()
-        || old_rows.iter().zip(&new_rows).any(|(old, new)| old.len() != new.len())
+        || old_rows
+            .iter()
+            .zip(&new_rows)
+            .any(|(old, new)| old.len() != new.len())
     {
         return None;
     }
     let (old_cells, new_cells) = (old_rows.concat(), new_rows.concat());
-    let contained = |edit: &TextEdit, cell: &Range<usize>| cell.start <= edit.range.start && edit.range.end <= cell.end;
-    if edits.iter().all(|edit| old_cells.iter().any(|cell| contained(edit, cell))) {
+    let contained = |edit: &TextEdit, cell: &Range<usize>| {
+        cell.start <= edit.range.start && edit.range.end <= cell.end
+    };
+    if edits
+        .iter()
+        .all(|edit| old_cells.iter().any(|cell| contained(edit, cell)))
+    {
         return None;
     }
     let (old_text, new_text) = (old.text(), new.text());
     let mut result = Vec::new();
     for (old_cell, new_cell) in old_cells.iter().zip(&new_cells) {
-        let crossing = edits.iter().any(|edit| !contained(edit, old_cell)
-            && edit.range.start <= old_cell.end && old_cell.start <= edit.range.end);
+        let crossing = edits.iter().any(|edit| {
+            !contained(edit, old_cell)
+                && edit.range.start <= old_cell.end
+                && old_cell.start <= edit.range.end
+        });
         if !crossing {
-            result.extend(edits.iter().filter(|edit| contained(edit, old_cell)).cloned());
+            result.extend(
+                edits
+                    .iter()
+                    .filter(|edit| contained(edit, old_cell))
+                    .cloned(),
+            );
             continue;
         }
         let (before, after) = (&old_text[old_cell.clone()], &new_text[new_cell.clone()]);
-        let prefix = before.char_indices().zip(after.chars())
-            .find(|((_, a), b)| a != b).map_or(before.len().min(after.len()), |((at, _), _)| at);
-        let suffix = before[prefix..].chars().rev().zip(after[prefix..].chars().rev())
-            .take_while(|(a, b)| a == b).map(|(a, _)| a.len_utf8()).sum::<usize>();
+        let prefix = before
+            .char_indices()
+            .zip(after.chars())
+            .find(|((_, a), b)| a != b)
+            .map_or(before.len().min(after.len()), |((at, _), _)| at);
+        let suffix = before[prefix..]
+            .chars()
+            .rev()
+            .zip(after[prefix..].chars().rev())
+            .take_while(|(a, b)| a == b)
+            .map(|(a, _)| a.len_utf8())
+            .sum::<usize>();
         if prefix + suffix < before.len().max(after.len()) {
-            result.push(TextEdit::new(old_cell.start + prefix..old_cell.end - suffix,
-                &after[prefix..after.len() - suffix]));
+            result.push(TextEdit::new(
+                old_cell.start + prefix..old_cell.end - suffix,
+                &after[prefix..after.len() - suffix],
+            ));
         }
     }
     // The cells changed only as these edits say, and everything between them

@@ -70,14 +70,18 @@ impl RegionalRowMap {
                 .hard_line_at_offset(at)
                 .and_then(|line| line.checked_sub(old_hard_lines.start))
                 .filter(|&line| line < old_hard_lines.len())
-                .ok_or(SpliceError::Declined("an edit lies outside the replaced rows"))
+                .ok_or(SpliceError::Declined(
+                    "an edit lies outside the replaced rows",
+                ))
         };
         let (first_edited, last_edited) = (line_at(first.range.start)?, line_at(last.range.end)?);
         if last_edited
             .checked_add_signed(delta)
             .is_none_or(|end| end < first_edited)
         {
-            return Err(SpliceError::Declined("the edited rows cannot absorb the row change"));
+            return Err(SpliceError::Declined(
+                "the edited rows cannot absorb the row change",
+            ));
         }
         Ok(Self {
             first_edited,
@@ -226,7 +230,9 @@ pub(crate) fn splice_line_local_projection(
             || previous_region_blocks.last().map(|block| block.range.end)
                 != Some(old_formatted.end))
     {
-        return Err(SpliceError::Declined("block boundaries differ from the region"));
+        return Err(SpliceError::Declined(
+            "block boundaries differ from the region",
+        ));
     }
     let mut regional_blocks = regional.blocks.to_vec();
     if !source_paragraphs
@@ -248,15 +254,20 @@ pub(crate) fn splice_line_local_projection(
         .byte_len()
         .checked_sub(old_formatted.len())
         .and_then(|length| length.checked_add(regional.text().len()));
-    if new_formatted_end > target_text.byte_len() || expected_length != Some(target_text.byte_len()) {
-        return Err(SpliceError::Declined("the regional text length differs from the target"));
+    if new_formatted_end > target_text.byte_len() || expected_length != Some(target_text.byte_len())
+    {
+        return Err(SpliceError::Declined(
+            "the regional text length differs from the target",
+        ));
     }
     if target_text
         .slice(old_formatted.start..new_formatted_end)
         .map_err(|_| BlockIdentityError::InvalidProjection)?
         != regional.text()
     {
-        return Err(SpliceError::Declined("the regional text differs from the target"));
+        return Err(SpliceError::Declined(
+            "the regional text differs from the target",
+        ));
     }
 
     if literal_topology {
@@ -450,7 +461,9 @@ pub(crate) fn splice_line_local_projection(
     if !literal_topology
         && Some(regional_lines.len()) != old_lines.len().checked_add_signed(row_map.delta)
     {
-        return Err(SpliceError::Declined("the region's hard-line count changed"));
+        return Err(SpliceError::Declined(
+            "the region's hard-line count changed",
+        ));
     }
     let regional_hard_lines = if literal_topology {
         regional_lines
@@ -749,7 +762,9 @@ pub(crate) fn splice_line_local_projection(
     if let Some((old, new)) = &retained_separator {
         let boundary = runs
             .get(provenance_indices.end)
-            .ok_or(SpliceError::Declined("the retained separator has no provenance"))?;
+            .ok_or(SpliceError::Declined(
+                "the retained separator has no provenance",
+            ))?;
         if source_paragraphs
             || literal_topology
             || boundary.formatted != (old_formatted.end..old_formatted.end + 1)
@@ -759,7 +774,9 @@ pub(crate) fn splice_line_local_projection(
             || new.start < new_source.start
             || new.end > new_source.end
         {
-            return Err(SpliceError::Declined("the retained separator does not match its boundary"));
+            return Err(SpliceError::Declined(
+                "the retained separator does not match its boundary",
+            ));
         }
         provenance_indices.end += 1;
     }
@@ -771,7 +788,9 @@ pub(crate) fn splice_line_local_projection(
             .iter()
             .any(|span| span.source.start < old_source.start || span.source.end > old_source.end)
     {
-        return Err(SpliceError::Declined("region provenance reaches outside its source"));
+        return Err(SpliceError::Declined(
+            "region provenance reaches outside its source",
+        ));
     }
     let mapping_source = if literal_mapping {
         old_provenance
@@ -817,7 +836,9 @@ pub(crate) fn splice_line_local_projection(
             let prefix = previous
                 .clip_literal_span(first.hull(), &(first.formatted.start..old_formatted.start));
             if prefix.formatted.end != old_formatted.start {
-                return Err(SpliceError::Declined("a literal prefix cannot be clipped at the region"));
+                return Err(SpliceError::Declined(
+                    "a literal prefix cannot be clipped at the region",
+                ));
             }
             regional_provenance.insert(0, ProvenanceRun::indivisible(prefix));
         }
@@ -828,7 +849,9 @@ pub(crate) fn splice_line_local_projection(
             let suffix =
                 previous.clip_literal_span(last.hull(), &(old_formatted.end..last.formatted.end));
             if suffix.formatted.start != old_formatted.end {
-                return Err(SpliceError::Declined("a literal suffix cannot be clipped at the region"));
+                return Err(SpliceError::Declined(
+                    "a literal suffix cannot be clipped at the region",
+                ));
             }
             let formatted = shift_range_i128(
                 &suffix.formatted,
@@ -847,7 +870,9 @@ pub(crate) fn splice_line_local_projection(
         }
     }
     if !regional.source_ordered {
-        return Err(SpliceError::Declined("the regional parse is not in source order"));
+        return Err(SpliceError::Declined(
+            "the regional parse is not in source order",
+        ));
     }
     // A distant HTML footer can be displayed after rows that follow it in
     // source. In that case checking just the neighboring runs is insufficient.
@@ -866,7 +891,9 @@ pub(crate) fn splice_line_local_projection(
                 .auxiliary_bounds(provenance_indices.end..runs.len())
                 .is_some_and(|after| after.start < mapping_source.end))
     {
-        return Err(SpliceError::Declined("unordered provenance cannot be proven outside the region"));
+        return Err(SpliceError::Declined(
+            "unordered provenance cannot be proven outside the region",
+        ));
     }
     let formatted_delta = new_formatted_end as i128 - old_formatted.end as i128;
     let source_delta = new_source.end as i128 - old_source.end as i128;
@@ -959,7 +986,9 @@ pub(crate) fn splice_line_local_projection(
         let mut previous = None;
         for start in starts {
             if previous.is_some_and(|previous| previous > start) {
-                return Err(SpliceError::Declined("source starts are not ordered across the region"));
+                return Err(SpliceError::Declined(
+                    "source starts are not ordered across the region",
+                ));
             }
             previous = Some(start);
         }
@@ -1010,7 +1039,9 @@ pub(crate) fn splice_line_local_projection(
         diagnostic.source_range.start < old_source.start
             || diagnostic.source_range.end > old_source.end
     }) {
-        return Err(SpliceError::Declined("a decoding diagnostic reaches outside the region source"));
+        return Err(SpliceError::Declined(
+            "a decoding diagnostic reaches outside the region source",
+        ));
     }
     validate_source_neighbors(
         &previous.decoding_diagnostics,
@@ -1312,7 +1343,9 @@ where
         .iter()
         .any(|item| item.range().start < region.start || item.range().end > region.end)
     {
-        return Err(SpliceError::Declined("a record crosses the region boundary"));
+        return Err(SpliceError::Declined(
+            "a record crosses the region boundary",
+        ));
     }
     let start = store.partition_point_start(region.start);
     let mut end = store.partition_point_start(region.end);
@@ -1332,7 +1365,9 @@ where
         .iter()
         .any(|item| item.range().start < region.start || item.range().end > region.end)
     {
-        return Err(SpliceError::Declined("a record crosses the region boundary"));
+        return Err(SpliceError::Declined(
+            "a record crosses the region boundary",
+        ));
     }
     Ok(indices)
 }
@@ -1397,7 +1432,9 @@ where
             .get(replaced.start - 1)
             .ok_or(BlockIdentityError::InvalidProjection)?;
         if source_range(&preceding).end > old_source.start {
-            return Err(SpliceError::Declined("a neighbor's source overlaps the region"));
+            return Err(SpliceError::Declined(
+                "a neighbor's source overlaps the region",
+            ));
         }
     }
     if replaced.end < store.len() {
@@ -1405,7 +1442,9 @@ where
             .get(replaced.end)
             .ok_or(BlockIdentityError::InvalidProjection)?;
         if source_range(&following).start < old_source.end {
-            return Err(SpliceError::Declined("a neighbor's source overlaps the region"));
+            return Err(SpliceError::Declined(
+                "a neighbor's source overlaps the region",
+            ));
         }
     }
     Ok(())

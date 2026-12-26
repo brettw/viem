@@ -96,7 +96,11 @@ pub(super) fn raw_cell_html(
     encode_html(text, encoding, Some((word_before, word_after)))
 }
 
-fn encode_html(text: &str, encoding: super::super::Encoding, cell_edges: Option<(bool, bool)>) -> String {
+fn encode_html(
+    text: &str,
+    encoding: super::super::Encoding,
+    cell_edges: Option<(bool, bool)>,
+) -> String {
     let mut output = String::new();
     let word = |byte: &u8| !byte.is_ascii_whitespace();
     for (at, ch) in text.char_indices() {
@@ -108,7 +112,10 @@ fn encode_html(text: &str, encoding: super::super::Encoding, cell_edges: Option<
             ' ' if cell_edges.is_some_and(|(left, right)| {
                 text.as_bytes()[..at].last().map_or(left, word)
                     && text.as_bytes().get(at + 1).map_or(right, word)
-            }) => output.push(' '),
+            }) =>
+            {
+                output.push(' ')
+            }
             ' ' => output.push_str("&#32;"),
             '\t' => output.push_str("&#9;"),
             '\n' => output.push_str("<br>"),
@@ -138,33 +145,64 @@ impl Document {
             let nearby = edit.range.start.saturating_sub(2)..edit.range.start;
             for span in projection.style_spans_for_region(&nearby) {
                 if span.application != StyleApplication::Automatic("Comment".into())
-                    || span.range.end >= edit.range.start || !seen.insert(span.range.start)
-                { continue; }
-                let text = projection.text_tree().slice(span.range.clone())
+                    || span.range.end >= edit.range.start
+                    || !seen.insert(span.range.start)
+                {
+                    continue;
+                }
+                let text = projection
+                    .text_tree()
+                    .slice(span.range.clone())
                     .map_err(DocumentError::FormattedTextStorage)?;
-                if !text.starts_with("<!--") || text.ends_with("-->") { continue; }
+                if !text.starts_with("<!--") || text.ends_with("-->") {
+                    continue;
+                }
                 patches.extend(self.literal_comment_support(span.range.clone())?);
             }
         }
         Ok(patches)
     }
 
-    pub(super) fn literal_comment_support(&self, range: Range<usize>) -> Result<Vec<SourcePatch>, DocumentError> {
-        let text = self.projection().text_tree().slice(range.clone())
+    pub(super) fn literal_comment_support(
+        &self,
+        range: Range<usize>,
+    ) -> Result<Vec<SourcePatch>, DocumentError> {
+        let text = self
+            .projection()
+            .text_tree()
+            .slice(range.clone())
             .map_err(DocumentError::FormattedTextStorage)?;
         let mut patches = Vec::new();
         for (offset, ch) in text.char_indices() {
-            if !matches!(ch, '<' | '&' | '*' | '_' | '~' | '`' | '[' | ']' | '\\' | '\n') { continue; }
+            if !matches!(
+                ch,
+                '<' | '&' | '*' | '_' | '~' | '`' | '[' | ']' | '\\' | '\n'
+            ) {
+                continue;
+            }
             let at = range.start + offset;
-            let source = self.projection().source_range(at..at + ch.len_utf8())
+            let source = self
+                .projection()
+                .source_range(at..at + ch.len_utf8())
                 .ok_or(DocumentError::AmbiguousProjection)?;
-            let bytes = self.state().source.bytes_in(source.clone()).ok_or(DocumentError::AmbiguousProjection)?;
+            let bytes = self
+                .state()
+                .source
+                .bytes_in(source.clone())
+                .ok_or(DocumentError::AmbiguousProjection)?;
             let old = self.encoding().decode_region(&bytes, source.start)?.text;
-            if old != ch.to_string() && !(ch == '\n' && old == self.file_format().spelling()) { continue; }
+            if old != ch.to_string() && !(ch == '\n' && old == self.file_format().spelling()) {
+                continue;
+            }
             let (range, syntax) = if ch == '\n' {
                 (source.start..source.start, "\\".to_owned())
-            } else { (source, format!("\\{ch}")) };
-            patches.push(SourcePatch::primary(range, self.encoding().encode_fragment(&syntax)?));
+            } else {
+                (source, format!("\\{ch}"))
+            };
+            patches.push(SourcePatch::primary(
+                range,
+                self.encoding().encode_fragment(&syntax)?,
+            ));
         }
         Ok(patches)
     }
@@ -288,22 +326,29 @@ impl Document {
         // entity spellings. Try the exact contributor edit before protecting
         // punctuation; an entity would itself become visible inside script.
         // Verification still rejects spelling changes that activate HTML.
-        let literal_patches = edits.iter().map(|edit| {
-            let range = if edit.range.is_empty() {
-                let at = super::super::source_edit::insertion_point(
-                    projection, edit.range.start, None,
-                ).ok_or(DocumentError::AmbiguousProjection)?;
-                at..at
-            } else {
-                projection.source_range(edit.range.clone())
-                    .ok_or(DocumentError::AmbiguousProjection)?
-            };
-            Ok(SourcePatch::primary(range,
-                self.encoding().encode_fragment(&edit.replacement)?))
-        }).collect::<Result<Vec<_>, DocumentError>>()?;
-        match self.prepare_text_edits_with_patches(
-            edits.to_vec(), Some(literal_patches),
-        ) {
+        let literal_patches = edits
+            .iter()
+            .map(|edit| {
+                let range = if edit.range.is_empty() {
+                    let at = super::super::source_edit::insertion_point(
+                        projection,
+                        edit.range.start,
+                        None,
+                    )
+                    .ok_or(DocumentError::AmbiguousProjection)?;
+                    at..at
+                } else {
+                    projection
+                        .source_range(edit.range.clone())
+                        .ok_or(DocumentError::AmbiguousProjection)?
+                };
+                Ok(SourcePatch::primary(
+                    range,
+                    self.encoding().encode_fragment(&edit.replacement)?,
+                ))
+            })
+            .collect::<Result<Vec<_>, DocumentError>>()?;
+        match self.prepare_text_edits_with_patches(edits.to_vec(), Some(literal_patches)) {
             Ok(prepared) => return Ok(Some(prepared)),
             Err(error) if spelling_did_not_verify(&error) => {}
             Err(error) => return Err(error),
@@ -368,7 +413,8 @@ impl Document {
                 // HTML once text is inserted before it. If the literal
                 // candidate failed, retire that smallest scope and protect its
                 // retained punctuation together with its literal hard lines.
-                let in_comment = !html && !original.text.contains('\n')
+                let in_comment = !html
+                    && !original.text.contains('\n')
                     && comments
                         .iter()
                         .any(|comment| comment.start <= new_offset && new_offset < comment.end);
@@ -438,25 +484,49 @@ impl Document {
     ) -> Result<Option<PreparedModelTransaction>, ModelTransactionError> {
         // HTML grid cells own their source boundaries, especially the
         // initial insertion between an empty pair of cell tags.
-        if edits.iter().any(|edit| self.projection().table_at(edit.range.start).is_some_and(|t| t.html.is_some())) {
+        if edits.iter().any(|edit| {
+            self.projection()
+                .table_at(edit.range.start)
+                .is_some_and(|t| t.html.is_some())
+        }) {
             return Ok(None);
         }
         // An empty paragraph after a table inside a disclosure can have a
         // source-backed caret outside the block's nonempty contributors.
         // Insert at that precise boundary without converting the grid.
         if let [edit] = edits {
-            if edit.range.is_empty() && !edit.replacement.contains('\n')
-                && edit.range.start.checked_sub(1).and_then(|at| self.projection().table_at(at))
+            if edit.range.is_empty()
+                && !edit.replacement.contains('\n')
+                && edit
+                    .range
+                    .start
+                    .checked_sub(1)
+                    .and_then(|at| self.projection().table_at(at))
                     .is_some_and(|t| t.html.is_some() && t.range.end + 1 == edit.range.start)
-                && self.projection().blocks_for_region(&edit.range).iter()
+                && self
+                    .projection()
+                    .blocks_for_region(&edit.range)
+                    .iter()
                     .any(|b| b.markdown_html && b.range == edit.range)
             {
-                let seed = self.projection().provenance_touching(&edit.range).into_iter()
+                let seed = self
+                    .projection()
+                    .provenance_touching(&edit.range)
+                    .into_iter()
                     .find(|span| span.formatted == edit.range && span.source.is_empty());
                 if let Some(seed) = seed {
                     let syntax = self.html_cell_literal(&edit.replacement);
-                    let patch = SourcePatch::primary(seed.source, self.encoding().encode_fragment(&syntax)?);
-                    return self.prepare_text_edits_with_patch_policy(edits.to_vec(), Some(vec![patch]), true).map(Some);
+                    let patch = SourcePatch::primary(
+                        seed.source,
+                        self.encoding().encode_fragment(&syntax)?,
+                    );
+                    return self
+                        .prepare_text_edits_with_patch_policy(
+                            edits.to_vec(),
+                            Some(vec![patch]),
+                            true,
+                        )
+                        .map(Some);
                 }
             }
         }
@@ -475,8 +545,12 @@ impl Document {
         }
         // Empty rule paragraphs need their format-owned tag replacement;
         // inserting prose immediately after hr would retain an extra rule.
-        if edits.iter().any(|edit| self.projection().blocks_for_region(&edit.range).iter()
-            .any(|block| block.thematic_break && block.range == edit.range)) {
+        if edits.iter().any(|edit| {
+            self.projection()
+                .blocks_for_region(&edit.range)
+                .iter()
+                .any(|block| block.thematic_break && block.range == edit.range)
+        }) {
             return Ok(None);
         }
         // Comments and literal reference syntax retain their exact spelling.
@@ -486,13 +560,20 @@ impl Document {
                 && matches!(&span.application, StyleApplication::Automatic(id) if matches!(id.0.as_str(), "Comment" | "Markdown reference"))
         })) { return Ok(None); }
         let range = edits.first().unwrap().range.start..edits.last().unwrap().range.end;
-        let input = if let Some(input) = self.guarded_markdown_input(range)? { input } else {
+        let input = if let Some(input) = self.guarded_markdown_input(range)? {
+            input
+        } else {
             let decoded = self.encoding().decode(&self.source_bytes())?;
             normalize(&decoded, self.file_format())
         };
         let syntax = super::super::markdown_syntax::Blocks::parse(
-            &input.text, super::super::markdown_syntax::ParseContext::source_region(input.source_at(0), self.projection().source_content_start()),
-        ).to_source(&input);
+            &input.text,
+            super::super::markdown_syntax::ParseContext::source_region(
+                input.source_at(0),
+                self.projection().source_content_start(),
+            ),
+        )
+        .to_source(&input);
         let Some(first) = edits.first() else {
             return Ok(None);
         };
@@ -547,7 +628,10 @@ impl Document {
                 }
                 let mut patches = Vec::new();
                 for (range, members) in groups {
-                    let mut replacement = self.projection().text_tree().slice(range.clone())
+                    let mut replacement = self
+                        .projection()
+                        .text_tree()
+                        .slice(range.clone())
                         .map_err(DocumentError::FormattedTextStorage)?;
                     for edit in members.into_iter().rev() {
                         replacement.replace_range(
@@ -585,8 +669,13 @@ impl Document {
                                     }
                                     at = span.formatted.end;
                                     if span.source.is_empty() {
-                                        if self.projection().text_tree().slice(span.formatted)
-                                            .map_err(DocumentError::FormattedTextStorage)? != "\n" {
+                                        if self
+                                            .projection()
+                                            .text_tree()
+                                            .slice(span.formatted)
+                                            .map_err(DocumentError::FormattedTextStorage)?
+                                            != "\n"
+                                        {
                                             return Err(DocumentError::AmbiguousProjection);
                                         }
                                     } else {
@@ -646,7 +735,9 @@ impl Document {
                             let mut retained = patches.clone();
                             retained[first].replacement =
                                 self.encoding().encode_fragment(syntax)?;
-                            match self.prepare_text_edits_with_patches(edits.to_vec(), Some(retained)) {
+                            match self
+                                .prepare_text_edits_with_patches(edits.to_vec(), Some(retained))
+                            {
                                 Ok(prepared) => return Ok(Some(prepared)),
                                 Err(error) if spelling_did_not_verify(&error) => {}
                                 Err(error) => return Err(error),
@@ -661,12 +752,30 @@ impl Document {
         // and attributes, such as its language.
         if let [edit] = edits {
             let blocks = self.projection().blocks_for_region(&edit.range);
-            let code = blocks.iter().find(|block| block.style.is_code_block() && block.range.end == edit.range.start);
-            let following = blocks.iter().find(|block| block.range.start <= edit.range.end
-                && edit.range.end <= block.range.end && block.range.start > edit.range.start);
+            let code = blocks
+                .iter()
+                .find(|block| block.style.is_code_block() && block.range.end == edit.range.start);
+            let following = blocks.iter().find(|block| {
+                block.range.start <= edit.range.end
+                    && edit.range.end <= block.range.end
+                    && block.range.start > edit.range.start
+            });
             if let (Some(code), Some(following)) = (code, following) {
-                if let Some(patches) = super::super::markdown_code::join_following_into_pre(self, code, following, &edit.range, &edit.replacement)? {
-                    let patches = patches.into_iter().map(|(range, syntax)| Ok(SourcePatch::primary(range, self.encoding().encode_fragment(&syntax)?)))
+                if let Some(patches) = super::super::markdown_code::join_following_into_pre(
+                    self,
+                    code,
+                    following,
+                    &edit.range,
+                    &edit.replacement,
+                )? {
+                    let patches = patches
+                        .into_iter()
+                        .map(|(range, syntax)| {
+                            Ok(SourcePatch::primary(
+                                range,
+                                self.encoding().encode_fragment(&syntax)?,
+                            ))
+                        })
                         .collect::<Result<Vec<_>, DocumentError>>()?;
                     match self.prepare_text_edits_with_patches(edits.to_vec(), Some(patches)) {
                         Ok(prepared) => return Ok(Some(prepared)),
@@ -691,8 +800,13 @@ impl Document {
                 Format::Markdown,
                 self.file_format(),
             )?;
-            if scratch.text() != self.projection().text_tree().slice(start..end)
-                .map_err(DocumentError::FormattedTextStorage)? {
+            if scratch.text()
+                != self
+                    .projection()
+                    .text_tree()
+                    .slice(start..end)
+                    .map_err(DocumentError::FormattedTextStorage)?
+            {
                 return Ok(None);
             }
             let converted =
@@ -807,7 +921,10 @@ impl Document {
         let mut merges: BTreeMap<usize, Merge> = BTreeMap::new();
         let mut patches = Vec::new();
         for edit in edits {
-            let selected = self.projection().text_tree().slice(edit.range.clone())
+            let selected = self
+                .projection()
+                .text_tree()
+                .slice(edit.range.clone())
                 .map_err(DocumentError::FormattedTextStorage)?;
             for (offset, character) in selected.char_indices() {
                 if character != '\n' {

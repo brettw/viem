@@ -60,7 +60,9 @@ struct CellGeometry {
     nested: bool,
 }
 
-fn source_semantics_required() -> bool { true }
+fn source_semantics_required() -> bool {
+    true
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct SourceSegment {
@@ -71,15 +73,23 @@ struct SourceSegment {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct TableClipboardCell {pub text:String,pub fragment:ClipboardFragment}
+pub struct TableClipboardCell {
+    pub text: String,
+    pub fragment: ClipboardFragment,
+}
 
 /// Cells of tab-separated text, as spreadsheets put on the clipboard. Rows end
 /// at line breaks, cells at tabs, and a quoted field may hold either with `""`
 /// for a quote (the spelling `tabular_text` writes). Only text with a tab is
 /// tabular; short rows are padded so the matrix is rectangular.
 pub fn tabular_table_cells(text: &str) -> Option<Vec<Vec<TableClipboardCell>>> {
-    if !text.contains('\t') { return None; }
-    let text = text.strip_suffix("\r\n").or_else(|| text.strip_suffix(['\n', '\r'])).unwrap_or(text);
+    if !text.contains('\t') {
+        return None;
+    }
+    let text = text
+        .strip_suffix("\r\n")
+        .or_else(|| text.strip_suffix(['\n', '\r']))
+        .unwrap_or(text);
     let mut rows = vec![Vec::new()];
     let mut cell = String::new();
     let mut chars = text.chars().peekable();
@@ -89,41 +99,84 @@ pub fn tabular_table_cells(text: &str) -> Option<Vec<Vec<TableClipboardCell>>> {
             '"' if at_start => {
                 while let Some(ch) = chars.next() {
                     if ch == '"' {
-                        if chars.peek() == Some(&'"') { chars.next(); cell.push('"'); } else { break; }
+                        if chars.peek() == Some(&'"') {
+                            chars.next();
+                            cell.push('"');
+                        } else {
+                            break;
+                        }
                     } else {
                         cell.push(ch);
                     }
                 }
                 at_start = false;
             }
-            '\t' => { rows.last_mut()?.push(std::mem::take(&mut cell)); at_start = true; }
+            '\t' => {
+                rows.last_mut()?.push(std::mem::take(&mut cell));
+                at_start = true;
+            }
             '\r' | '\n' => {
-                if ch == '\r' && chars.peek() == Some(&'\n') { chars.next(); }
+                if ch == '\r' && chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
                 rows.last_mut()?.push(std::mem::take(&mut cell));
                 rows.push(Vec::new());
                 at_start = true;
             }
-            _ => { cell.push(ch); at_start = false; }
+            _ => {
+                cell.push(ch);
+                at_start = false;
+            }
         }
     }
     rows.last_mut()?.push(cell);
     let width = rows.iter().map(Vec::len).max()?;
-    Some(rows.into_iter().map(|row| {
-        let mut row = row.into_iter()
-            .map(|text| TableClipboardCell { text: text.replace("\r\n", "\n").replace('\r', "\n"), fragment: ClipboardFragment::plain() })
-            .collect::<Vec<_>>();
-        row.resize_with(width, || TableClipboardCell { text: String::new(), fragment: ClipboardFragment::plain() });
-        row
-    }).collect())
+    Some(
+        rows.into_iter()
+            .map(|row| {
+                let mut row = row
+                    .into_iter()
+                    .map(|text| TableClipboardCell {
+                        text: text.replace("\r\n", "\n").replace('\r', "\n"),
+                        fragment: ClipboardFragment::plain(),
+                    })
+                    .collect::<Vec<_>>();
+                row.resize_with(width, || TableClipboardCell {
+                    text: String::new(),
+                    fragment: ClipboardFragment::plain(),
+                });
+                row
+            })
+            .collect(),
+    )
 }
 
-pub(super) fn tabular_text(cells:&[Vec<String>])->String {
-    cells.iter().map(|row|row.iter().map(|cell|if cell.contains(['\t','\n','"']) {format!("\"{}\"",cell.replace('"',"\"\""))}else{cell.clone()}).collect::<Vec<_>>().join("\t")).collect::<Vec<_>>().join("\n")
+pub(super) fn tabular_text(cells: &[Vec<String>]) -> String {
+    cells
+        .iter()
+        .map(|row| {
+            row.iter()
+                .map(|cell| {
+                    if cell.contains(['\t', '\n', '"']) {
+                        format!("\"{}\"", cell.replace('"', "\"\""))
+                    } else {
+                        cell.clone()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\t")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 impl ClipboardFragment {
     /// A fragment that carries no rich data; its text is inserted literally.
-    pub(crate) fn plain() -> Self { Self(Arc::from("")) }
-    pub(crate) fn is_plain(&self) -> bool { self.0.is_empty() }
+    pub(crate) fn plain() -> Self {
+        Self(Arc::from(""))
+    }
+    pub(crate) fn is_plain(&self) -> bool {
+        self.0.is_empty()
+    }
     pub(crate) fn has_complex_table(&self) -> bool {
         serde_json::from_str::<Export>(self.json()).is_ok_and(|export| {
             export.table_cells.iter().flatten().any(|cell| {
@@ -134,10 +187,27 @@ impl ClipboardFragment {
         })
     }
 
-    pub fn table_cells(&self)->Option<Vec<Vec<TableClipboardCell>>> {
-        let export:Export=serde_json::from_str(self.json()).ok()?;
-        if export.table_cells.is_empty(){return None;}
-        Some(export.table_cells.into_iter().map(|row|row.into_iter().map(|cell|TableClipboardCell{text:cell.plain_text.clone(),fragment:ClipboardFragment(Arc::from(serde_json::to_string(&cell).expect("validated cell")))}).collect()).collect())
+    pub fn table_cells(&self) -> Option<Vec<Vec<TableClipboardCell>>> {
+        let export: Export = serde_json::from_str(self.json()).ok()?;
+        if export.table_cells.is_empty() {
+            return None;
+        }
+        Some(
+            export
+                .table_cells
+                .into_iter()
+                .map(|row| {
+                    row.into_iter()
+                        .map(|cell| TableClipboardCell {
+                            text: cell.plain_text.clone(),
+                            fragment: ClipboardFragment(Arc::from(
+                                serde_json::to_string(&cell).expect("validated cell"),
+                            )),
+                        })
+                        .collect()
+                })
+                .collect(),
+        )
     }
 
     pub fn json(&self) -> &str {
@@ -205,7 +275,8 @@ impl ClipboardFragment {
         let value: Export =
             serde_json::from_str(json).map_err(|_| DocumentError::UnsupportedFormatting)?;
         if value.schema_version != 1
-            || (value.plain_text != plain_text && value.image_plain_text.as_deref() != Some(plain_text))
+            || (value.plain_text != plain_text
+                && value.image_plain_text.as_deref() != Some(plain_text))
             || !matches!(value.register_kind, 1..=3)
             || value.source_plain_text != value.plain_text
                 && !(value.register_kind == 2
@@ -214,22 +285,41 @@ impl ClipboardFragment {
             return Err(DocumentError::UnsupportedFormatting);
         }
         if let Some(fallback) = &value.image_plain_text {
-            let (format,encoding,file_format)=value.pipeline()?;
-            let document=Document::from_bytes_with_file_format(value.source_bytes.clone(),encoding,format,file_format)?;
-            if document.text()!=value.source_plain_text {return Err(DocumentError::UnsupportedFormatting);}
-            let mut expected=document.image_plain_text_for_range(0..document.text().len())?.ok_or(DocumentError::UnsupportedFormatting)?;
-            if value.register_kind==2 && value.plain_text==format!("{}\n",value.source_plain_text) {expected.push('\n');}
-            if &expected!=fallback {return Err(DocumentError::UnsupportedFormatting);}
+            let (format, encoding, file_format) = value.pipeline()?;
+            let document = Document::from_bytes_with_file_format(
+                value.source_bytes.clone(),
+                encoding,
+                format,
+                file_format,
+            )?;
+            if document.text() != value.source_plain_text {
+                return Err(DocumentError::UnsupportedFormatting);
+            }
+            let mut expected = document
+                .image_plain_text_for_range(0..document.text().len())?
+                .ok_or(DocumentError::UnsupportedFormatting)?;
+            if value.register_kind == 2
+                && value.plain_text == format!("{}\n", value.source_plain_text)
+            {
+                expected.push('\n');
+            }
+            if &expected != fallback {
+                return Err(DocumentError::UnsupportedFormatting);
+            }
         }
-        let plain_text=&value.plain_text;
+        let plain_text = &value.plain_text;
         if !value.table_cells.is_empty() {
-            let columns=value.table_cells[0].len();
-            if columns == 0 || columns.saturating_mul(value.table_cells.len()) > MAX_HTML_TABLE_SLOTS
-                || value.table_cells.iter().any(|row|row.len()!=columns) {return Err(DocumentError::UnsupportedFormatting);}
-            let mut matrix=Vec::new();
+            let columns = value.table_cells[0].len();
+            if columns == 0
+                || columns.saturating_mul(value.table_cells.len()) > MAX_HTML_TABLE_SLOTS
+                || value.table_cells.iter().any(|row| row.len() != columns)
+            {
+                return Err(DocumentError::UnsupportedFormatting);
+            }
+            let mut matrix = Vec::new();
             let mut covered = vec![0; columns];
             for (r, row) in value.table_cells.iter().enumerate() {
-                let mut texts=Vec::new();
+                let mut texts = Vec::new();
                 for (c, cell) in row.iter().enumerate() {
                     if let Some(g) = &cell.table_cell {
                         if g.rows == 0
@@ -244,14 +334,19 @@ impl ClipboardFragment {
                     } else if covered[c] > r && !cell.plain_text.is_empty() {
                         return Err(DocumentError::UnsupportedFormatting);
                     }
-                    if !cell.table_cells.is_empty(){return Err(DocumentError::UnsupportedFormatting);}
-                    let json=serde_json::to_string(cell).map_err(|_|DocumentError::UnsupportedFormatting)?;
-                    Self::from_json(&json,&cell.plain_text)?;
+                    if !cell.table_cells.is_empty() {
+                        return Err(DocumentError::UnsupportedFormatting);
+                    }
+                    let json = serde_json::to_string(cell)
+                        .map_err(|_| DocumentError::UnsupportedFormatting)?;
+                    Self::from_json(&json, &cell.plain_text)?;
                     texts.push(cell.plain_text.clone());
                 }
                 matrix.push(texts);
             }
-            if tabular_text(&matrix)!=value.plain_text {return Err(DocumentError::UnsupportedFormatting);}
+            if tabular_text(&matrix) != value.plain_text {
+                return Err(DocumentError::UnsupportedFormatting);
+            }
         }
         let mut last = None;
         for &offset in &value.hard_breaks {
@@ -265,8 +360,12 @@ impl ClipboardFragment {
         if value.register_kind == 3 && !value.hard_breaks.is_empty() {
             return Err(DocumentError::UnsupportedFormatting);
         }
-        for run in value.character_runs.iter().chain(&value.paragraph_runs)
-            .chain(value.inline_character_runs.iter().flatten()) {
+        for run in value
+            .character_runs
+            .iter()
+            .chain(&value.paragraph_runs)
+            .chain(value.inline_character_runs.iter().flatten())
+        {
             let start = run["start"]
                 .as_u64()
                 .and_then(|v| usize::try_from(v).ok())
@@ -284,9 +383,11 @@ impl ClipboardFragment {
             }
         }
         for (start, end, _, _) in &value.inline_links {
-            if start >= end || *end > value.source_plain_text.len()
+            if start >= end
+                || *end > value.source_plain_text.len()
                 || !value.source_plain_text.is_char_boundary(*start)
-                || !value.source_plain_text.is_char_boundary(*end) {
+                || !value.source_plain_text.is_char_boundary(*end)
+            {
                 return Err(DocumentError::UnsupportedFormatting);
             }
         }
@@ -384,7 +485,8 @@ impl ClipboardFragment {
                 .collect()
         };
         transformed.character_runs = remap_runs(original.character_runs)?;
-        transformed.inline_character_runs = original.inline_character_runs.map(remap_runs).transpose()?;
+        transformed.inline_character_runs =
+            original.inline_character_runs.map(remap_runs).transpose()?;
         transformed.paragraph_runs = remap_runs(original.paragraph_runs)?;
         transformed.hard_breaks = original
             .hard_breaks
@@ -430,8 +532,10 @@ impl ClipboardFragment {
     pub(crate) fn as_seen(&self) -> Self {
         let mut value: Export =
             serde_json::from_str(self.json()).expect("authored clipboard fragment");
-        if value.plain_text==format!("{}\n",value.source_plain_text) {
-            if let Some(fallback)=&mut value.image_plain_text {fallback.pop();}
+        if value.plain_text == format!("{}\n", value.source_plain_text) {
+            if let Some(fallback) = &mut value.image_plain_text {
+                fallback.pop();
+            }
         }
         value.plain_text = value.source_plain_text.clone();
         if value.register_kind == 2 {
@@ -453,9 +557,13 @@ impl ClipboardFragment {
     pub(crate) fn with_register(&self, text: &str, kind: u32, breaks: &[usize]) -> Self {
         let mut value: Export =
             serde_json::from_str(self.json()).expect("authored clipboard fragment");
-        if text==format!("{}\n",value.plain_text) {
-            if let Some(fallback)=&mut value.image_plain_text {fallback.push('\n');}
-        } else if text!=value.plain_text {value.image_plain_text=None;}
+        if text == format!("{}\n", value.plain_text) {
+            if let Some(fallback) = &mut value.image_plain_text {
+                fallback.push('\n');
+            }
+        } else if text != value.plain_text {
+            value.image_plain_text = None;
+        }
         value.plain_text = text.to_owned();
         value.register_kind = kind;
         value.hard_breaks = breaks.to_vec();
@@ -541,17 +649,29 @@ impl Document {
             (Vec::new(), Vec::new())
         };
         let source_spans = self.projection().style_spans_for_region(&range);
-        let code_ranges = source_spans.iter().filter(|span|
-            span.application == StyleApplication::Semantic(SemanticInlineStyle::Code))
-            .map(|span| (span.range.start, span.range.end)).collect::<BTreeSet<_>>();
+        let code_ranges = source_spans
+            .iter()
+            .filter(|span| {
+                span.application == StyleApplication::Semantic(SemanticInlineStyle::Code)
+            })
+            .map(|span| (span.range.start, span.range.end))
+            .collect::<BTreeSet<_>>();
         let mut inline_links = Vec::new();
-        for span in source_spans.iter().filter(|span| span.application == StyleApplication::Automatic("Link".into())) {
+        for span in source_spans
+            .iter()
+            .filter(|span| span.application == StyleApplication::Automatic("Link".into()))
+        {
             let start = span.range.start.max(range.start);
             let end = span.range.end.min(range.end);
             if start < end {
                 if let Some(link) = self.link_snapshot_at(self.text_point(start)?)? {
                     let title = self.link_title(&link)?;
-                    inline_links.push((start - range.start, end - range.start, link.destination, title));
+                    inline_links.push((
+                        start - range.start,
+                        end - range.start,
+                        link.destination,
+                        title,
+                    ));
                 }
             }
         }
@@ -628,12 +748,11 @@ impl Document {
         &self,
         rows: &[Vec<Range<usize>>],
     ) -> Result<ClipboardFragment, DocumentError> {
-        let mut export: Export =
-            serde_json::from_str(self.clipboard_fragment(0..0)?.json())
-                .map_err(|_| DocumentError::UnsupportedFormatting)?;
+        let mut export: Export = serde_json::from_str(self.clipboard_fragment(0..0)?.json())
+            .map_err(|_| DocumentError::UnsupportedFormatting)?;
         export.register_kind = 3;
         export.plain_text.clear();
-        export.image_plain_text=None;
+        export.image_plain_text = None;
         export.source_text.clear();
         export.source_bytes.clear();
         export.inline_source_bytes.clear();
@@ -652,11 +771,9 @@ impl Document {
                     self.validate_range(range)?;
                     continue;
                 }
-                let fragment: Export = serde_json::from_str(
-                    self.clipboard_fragment(range.clone())?
-                        .json(),
-                )
-                .map_err(|_| DocumentError::UnsupportedFormatting)?;
+                let fragment: Export =
+                    serde_json::from_str(self.clipboard_fragment(range.clone())?.json())
+                        .map_err(|_| DocumentError::UnsupportedFormatting)?;
                 let start = export.plain_text.len();
                 export.requires_source_semantics |= fragment.requires_source_semantics;
                 export.plain_text.push_str(&fragment.plain_text);
@@ -726,24 +843,40 @@ impl Document {
         // deletes the selection and leaves a zero-length insertion point.
         // As in table_text_patches, that is still an edit inside the cell.
         let whole = range == (0..self.projection().text_tree().byte_len())
-            && !self.projection().table_cell_at(range.start)
+            && !self
+                .projection()
+                .table_cell_at(range.start)
                 .is_some_and(|(_, _, cell)| range.end <= cell.range.end);
         // A copied paragraph boundary has no body of its own. Its raw
         // spelling can include the old quote or list prefix, which need
         // not be the right prefix or source position at the destination.
-        if !whole && self.format().is_markdown() && range.is_empty()
-            && text == "\n" && export.hard_breaks == [0] && !export.requires_source_semantics
+        if !whole
+            && self.format().is_markdown()
+            && range.is_empty()
+            && text == "\n"
+            && export.hard_breaks == [0]
+            && !export.requires_source_semantics
             && self.projection().table_cell_at(range.start).is_none()
-            && self.projection().blocks_for_region(&range).iter().any(|block|
-                !block.style.is_code_block() && !block.markdown_html
-                    && (block.quote_depth > 0 || block.list_level().is_some() || block.heading_level().is_some()))
+            && self
+                .projection()
+                .blocks_for_region(&range)
+                .iter()
+                .any(|block| {
+                    !block.style.is_code_block()
+                        && !block.markdown_html
+                        && (block.quote_depth > 0
+                            || block.list_level().is_some()
+                            || block.heading_level().is_some())
+                })
         {
             let split = if self.can_insert_list_paragraph(range.start) {
                 self.prepare_list_paragraph(range.start, BoundaryAffinity::Downstream)
             } else {
                 self.prepare_paragraph_split(range.start)
             };
-            match split.and_then(|prepared| verify_styles(prepared, &export, range.clone(), false, self)) {
+            match split
+                .and_then(|prepared| verify_styles(prepared, &export, range.clone(), false, self))
+            {
                 Ok(prepared) => return Ok(Some(prepared)),
                 // A copied boundary can itself carry paragraph formatting.
                 // Try its source spellings below under the same verification.
@@ -762,56 +895,109 @@ impl Document {
         let inline = encoding.decode_region(inline, 0)?.text;
         use pulldown_cmark::{Event, Tag, TagEnd};
         let mut passive_scopes = Vec::new();
-        let simple_inline = self.format() == Format::Markdown && !whole && !export.requires_source_semantics
-            && pulldown_cmark::Parser::new_ext(&inline, pulldown_cmark::Options::ENABLE_STRIKETHROUGH)
-                .all(|event| match event {
-                    // These passive tags carry exactly the portable character
-                    // traits in the fragment. Unknown tags or attributes still
-                    // require their original source semantics.
-                    Event::InlineHtml(html) => super::super::html::tokenize(&html).iter().all(|token| {
-                        let super::super::html::TokenKind::Tag(tag) = &token.kind else { return false; };
-                        if !tag.attributes.is_empty() || !matches!(tag.name.as_str(), "ins" | "u" | "sup" | "sub") { return false; }
-                        if tag.end { passive_scopes.pop().as_ref() == Some(&tag.name) }
-                        else { passive_scopes.push(tag.name.clone()); true }
-                    }),
-                    event => matches!(event, Event::Text(_) | Event::Code(_) | Event::SoftBreak | Event::HardBreak
-                    | Event::Start(Tag::Paragraph | Tag::Emphasis | Tag::Strong | Tag::Strikethrough)
-                    | Event::End(TagEnd::Paragraph | TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough)),
-                }) && passive_scopes.is_empty();
+        let simple_inline = self.format() == Format::Markdown
+            && !whole
+            && !export.requires_source_semantics
+            && pulldown_cmark::Parser::new_ext(
+                &inline,
+                pulldown_cmark::Options::ENABLE_STRIKETHROUGH,
+            )
+            .all(|event| match event {
+                // These passive tags carry exactly the portable character
+                // traits in the fragment. Unknown tags or attributes still
+                // require their original source semantics.
+                Event::InlineHtml(html) => {
+                    super::super::html::tokenize(&html).iter().all(|token| {
+                        let super::super::html::TokenKind::Tag(tag) = &token.kind else {
+                            return false;
+                        };
+                        if !tag.attributes.is_empty()
+                            || !matches!(tag.name.as_str(), "ins" | "u" | "sup" | "sub")
+                        {
+                            return false;
+                        }
+                        if tag.end {
+                            passive_scopes.pop().as_ref() == Some(&tag.name)
+                        } else {
+                            passive_scopes.push(tag.name.clone());
+                            true
+                        }
+                    })
+                }
+                event => matches!(
+                    event,
+                    Event::Text(_)
+                        | Event::Code(_)
+                        | Event::SoftBreak
+                        | Event::HardBreak
+                        | Event::Start(
+                            Tag::Paragraph | Tag::Emphasis | Tag::Strong | Tag::Strikethrough
+                        )
+                        | Event::End(
+                            TagEnd::Paragraph
+                                | TagEnd::Emphasis
+                                | TagEnd::Strong
+                                | TagEnd::Strikethrough
+                        )
+                ),
+            })
+            && passive_scopes.is_empty();
         // A text yank crossing the edge of an HTML cell may include closing
         // table tags in its source. Try the receiving cell's own spelling
         // first. Require the same visible breaks, styles and links, and keep
         // structural clipboard data on the dedicated table path.
         let cell_text = export.table_cells.is_empty()
             && !text.contains('\u{fffc}')
-            && self.projection().table_cell_at(range.start).is_some_and(|(grid, _, cell)| {
-                grid.html.is_some() && range.end <= cell.range.end
-            });
+            && self
+                .projection()
+                .table_cell_at(range.start)
+                .is_some_and(|(grid, _, cell)| grid.html.is_some() && range.end <= cell.range.end);
         // A captured line break can include the old row's quote/list
         // prefix. Prefer the destination's spelling if it reproduces all
         // of the fragment's visible properties and link targets.
-        let container_text = !whole && self.format().is_markdown() && !export.requires_source_semantics
-            && !export.hard_breaks.is_empty() && export.table_cells.is_empty()
-            && self.projection().blocks_for_region(&(range.start..range.start)).iter()
+        let container_text = !whole
+            && self.format().is_markdown()
+            && !export.requires_source_semantics
+            && !export.hard_breaks.is_empty()
+            && export.table_cells.is_empty()
+            && self
+                .projection()
+                .blocks_for_region(&(range.start..range.start))
+                .iter()
                 .any(|b| b.list_level().is_some() || b.quote_depth > 0);
         if simple_inline || cell_text || container_text {
-            let payload = FormattedTextPayload::new(&self.hard_line_snapshot(), text, export.hard_breaks.clone())
-                .map_err(|_| DocumentError::FormattedPayloadCannotReproject)?;
-            for affinity in [None, Some(BoundaryAffinity::Upstream), Some(BoundaryAffinity::Downstream)] {
+            let payload = FormattedTextPayload::new(
+                &self.hard_line_snapshot(),
+                text,
+                export.hard_breaks.clone(),
+            )
+            .map_err(|_| DocumentError::FormattedPayloadCannotReproject)?;
+            for affinity in [
+                None,
+                Some(BoundaryAffinity::Upstream),
+                Some(BoundaryAffinity::Downstream),
+            ] {
                 let mut edit = FormattedPayloadEdit::new(range.clone(), payload.clone());
                 edit.boundary_affinity = affinity;
-                match self.prepare_formatted_payload_edits(vec![edit])
-                    .and_then(|prepared| verify_styles(prepared, &export, range.clone(), whole, self)) {
+                match self
+                    .prepare_formatted_payload_edits(vec![edit])
+                    .and_then(|prepared| {
+                        verify_styles(prepared, &export, range.clone(), whole, self)
+                    }) {
                     Ok(prepared) => return Ok(Some(prepared)),
                     Err(error) if paste_formulation_rejected(&error) => {}
                     Err(error) => return Err(error),
                 }
             }
-            if simple_inline && export.source_bytes.is_empty() && !export.source_plain_text.is_empty() {
+            if simple_inline
+                && export.source_bytes.is_empty()
+                && !export.source_plain_text.is_empty()
+            {
                 // Nonrectangular text copied across table cells has no single
                 // source interval. Its portable text/style runs are complete;
                 // paste them into the one destination cell as ordinary text.
-                let prepared = self.prepare_normalized_clipboard_fragment(range.clone(), &export)?;
+                let prepared =
+                    self.prepare_normalized_clipboard_fragment(range.clone(), &export)?;
                 return verify_styles(prepared, &export, range, whole, self).map(Some);
             }
         }
@@ -852,7 +1038,9 @@ impl Document {
             // caret can be at the very end of a code span, where the normal
             // typing point lies inside the closing ticks.
             let at = source_edit.range.start;
-            if let Some(empty) = super::super::markdown_quotes::generated_placeholder_range(self, at)? {
+            if let Some(empty) =
+                super::super::markdown_quotes::generated_placeholder_range(self, at)?
+            {
                 vec![empty]
             } else if let Some(close) = super::super::markdown_code::closing_boundary(self, at)? {
                 vec![close.end..close.end]
@@ -867,7 +1055,9 @@ impl Document {
             .map_or(source_runs[0].start, |plan| plan.insertion);
         let insertion_index = plan.as_ref().map_or(Some(0), |plan| plan.insertion_run());
         let preserved = |range: Range<usize>| -> Result<Vec<u8>, DocumentError> {
-            if range.is_empty() { return Ok(Vec::new()); }
+            if range.is_empty() {
+                return Ok(Vec::new());
+            }
             let text = self
                 .projection()
                 .text_tree()
@@ -890,43 +1080,45 @@ impl Document {
                 .map(Vec::as_slice)
                 .collect()
         };
-        let prepare = |candidate: &[u8]| -> Result<PreparedModelTransaction, ModelTransactionError> {
-            let mut replacement = prefix.clone();
-            replacement.extend(bytes(candidate)?);
-            let mut patches = source_runs
-                .iter()
-                .enumerate()
-                .map(|(index, range)| {
-                    let mut value = if insertion_index == Some(index) {
-                        replacement.clone()
-                    } else {
-                        Vec::new()
-                    };
-                    if index + 1 == source_runs.len() {
-                        value.extend_from_slice(&suffix);
-                    }
-                    SourcePatch::primary(range.clone(), value)
-                })
-                .collect::<Vec<_>>();
-            if insertion_index.is_none() {
-                patches.push(SourcePatch::primary(insertion..insertion, replacement));
-            }
-            if whole {
-                let prepared = self.prepare_artifact_replacement(
-                    patches.remove(0).replacement,
-                    CandidateVerification {
-                        expected_text: text.to_owned(),
-                        expected_hard_breaks: Some(&export.hard_breaks),
-                        mismatch_error: DocumentError::VerificationFailed,
-                    },
-                )?;
-                return verify_styles(prepared, &export, range.clone(), whole, self);
-            }
-            self.prepare_text_edits_with_patches(
-                vec![TextEdit::new(range.clone(), text)],
-                Some(patches),
-            ).and_then(|prepared| verify_styles(prepared, &export, range.clone(), whole, self))
-        };
+        let prepare =
+            |candidate: &[u8]| -> Result<PreparedModelTransaction, ModelTransactionError> {
+                let mut replacement = prefix.clone();
+                replacement.extend(bytes(candidate)?);
+                let mut patches = source_runs
+                    .iter()
+                    .enumerate()
+                    .map(|(index, range)| {
+                        let mut value = if insertion_index == Some(index) {
+                            replacement.clone()
+                        } else {
+                            Vec::new()
+                        };
+                        if index + 1 == source_runs.len() {
+                            value.extend_from_slice(&suffix);
+                        }
+                        SourcePatch::primary(range.clone(), value)
+                    })
+                    .collect::<Vec<_>>();
+                if insertion_index.is_none() {
+                    patches.push(SourcePatch::primary(insertion..insertion, replacement));
+                }
+                if whole {
+                    let prepared = self.prepare_artifact_replacement(
+                        patches.remove(0).replacement,
+                        CandidateVerification {
+                            expected_text: text.to_owned(),
+                            expected_hard_breaks: Some(&export.hard_breaks),
+                            mismatch_error: DocumentError::VerificationFailed,
+                        },
+                    )?;
+                    return verify_styles(prepared, &export, range.clone(), whole, self);
+                }
+                self.prepare_text_edits_with_patches(
+                    vec![TextEdit::new(range.clone(), text)],
+                    Some(patches),
+                )
+                .and_then(|prepared| verify_styles(prepared, &export, range.clone(), whole, self))
+            };
         let leading = text.len() - text.trim_start_matches([' ', '\t']).len();
         let mut error = DocumentError::AmbiguousProjection.into();
         for candidate in candidates {
@@ -960,11 +1152,15 @@ impl Document {
         // A copied terminal soft ending no longer folds to a space on its
         // own. Reconstruct only the copied inline fragment if its authored
         // syntax cannot compose here, retaining the same verification.
-        if simple_inline || self.format() == Format::Markdown
-            && !export.requires_source_semantics && !export.inline_links.is_empty()
+        if simple_inline
+            || self.format() == Format::Markdown
+                && !export.requires_source_semantics
+                && !export.inline_links.is_empty()
         {
-            match self.prepare_normalized_clipboard_fragment(range.clone(), &export)
-                .and_then(|prepared| verify_styles(prepared, &export, range, whole, self)) {
+            match self
+                .prepare_normalized_clipboard_fragment(range.clone(), &export)
+                .and_then(|prepared| verify_styles(prepared, &export, range, whole, self))
+            {
                 Ok(prepared) => return Ok(Some(prepared)),
                 Err(error) if paste_formulation_rejected(&error) => {}
                 Err(error) => return Err(error),
@@ -988,10 +1184,18 @@ impl Document {
         if result.is_err() && count == 1 && self.format() == Format::Markdown {
             let export: Export = serde_json::from_str(fragment.json())
                 .map_err(|_| DocumentError::UnsupportedFormatting)?;
-            if export.register_kind == 2 && export.is_rich
-                && export.pipeline().is_ok_and(|(format, _, _)| format == Format::Markdown)
+            if export.register_kind == 2
+                && export.is_rich
+                && export
+                    .pipeline()
+                    .is_ok_and(|(format, _, _)| format == Format::Markdown)
             {
-                if let Ok(Some(put)) = self.prepare_markdown_block_put(origin, before, &export.source_text, &export.source_plain_text) {
+                if let Ok(Some(put)) = self.prepare_markdown_block_put(
+                    origin,
+                    before,
+                    &export.source_text,
+                    &export.source_plain_text,
+                ) {
                     return Ok(Some(put));
                 }
             }
@@ -1009,24 +1213,42 @@ impl Document {
         // Literal hard lines inside a code paragraph stay in that owner.
         // The plain put inserts them without the copied fence, keeping the
         // code treatment rather than opening a nested or following block.
-        if self.projection().blocks_for_region(&(origin..origin)).iter().any(|block|
-            block.style.is_code_block() && block.range.start <= origin && origin <= block.range.end) {
+        if self
+            .projection()
+            .blocks_for_region(&(origin..origin))
+            .iter()
+            .any(|block| {
+                block.style.is_code_block()
+                    && block.range.start <= origin
+                    && origin <= block.range.end
+            })
+        {
             return Ok(None);
         }
         let export: Export = serde_json::from_str(fragment.json())
             .map_err(|_| DocumentError::UnsupportedFormatting)?;
-        if export.register_kind != 2 || !export.can_insert_rich_source(self.format(), &export.source_plain_text)
+        if export.register_kind != 2
+            || !export.can_insert_rich_source(self.format(), &export.source_plain_text)
             || export.source_plain_text.is_empty()
-            || export.plain_text != format!("{}\n", export.source_plain_text) {
+            || export.plain_text != format!("{}\n", export.source_plain_text)
+        {
             return Ok(None);
         }
         let body = fragment.as_seen();
-        let candidate = self.prepare_open_line_put(origin, before, count, export.source_plain_text.len(), |scratch, at| {
-            let Some(inserted) = scratch.prepare_clipboard_fragment(at..at, &body, &export.source_plain_text)? else {
-                return Ok(None);
-            };
-            verify_styles(inserted, &export, at..at, true, scratch).map(Some)
-        })?;
+        let candidate = self.prepare_open_line_put(
+            origin,
+            before,
+            count,
+            export.source_plain_text.len(),
+            |scratch, at| {
+                let Some(inserted) =
+                    scratch.prepare_clipboard_fragment(at..at, &body, &export.source_plain_text)?
+                else {
+                    return Ok(None);
+                };
+                verify_styles(inserted, &export, at..at, true, scratch).map(Some)
+            },
+        )?;
         Ok(candidate)
     }
 
@@ -1046,9 +1268,15 @@ impl Document {
             return Ok(None);
         }
         self.prepare_open_line_put(origin, before, count, text.len(), |scratch, at| {
-            let payload = FormattedTextPayload::new(&scratch.hard_line_snapshot(), text.to_owned(), hard_breaks.to_vec())
-                .map_err(|_| DocumentError::FormattedPayloadCannotReproject)?;
-            scratch.prepare_formatted_payload_edits(vec![FormattedPayloadEdit::new(at..at, payload)]).map(Some)
+            let payload = FormattedTextPayload::new(
+                &scratch.hard_line_snapshot(),
+                text.to_owned(),
+                hard_breaks.to_vec(),
+            )
+            .map_err(|_| DocumentError::FormattedPayloadCannotReproject)?;
+            scratch
+                .prepare_formatted_payload_edits(vec![FormattedPayloadEdit::new(at..at, payload)])
+                .map(Some)
         })
     }
 
@@ -1062,15 +1290,23 @@ impl Document {
         before: bool,
         count: usize,
         copy_len: usize,
-        insert: impl Fn(&Document, usize) -> Result<Option<PreparedModelTransaction>, ModelTransactionError>,
+        insert: impl Fn(
+            &Document,
+            usize,
+        ) -> Result<Option<PreparedModelTransaction>, ModelTransactionError>,
     ) -> Result<Option<(PreparedModelTransaction, usize, usize)>, ModelTransactionError> {
         let mut scratch = self.scratch_document();
         let mut sources = replacement::PatchComposition::new(self.source_byte_len());
-        let mut formatted = replacement::PatchComposition::new(self.projection().text_tree().byte_len());
-        let publish = |scratch: &mut Document, prepared: PreparedModelTransaction,
-                       sources: &mut replacement::PatchComposition, formatted: &mut replacement::PatchComposition|
-            -> Result<(), ModelTransactionError> {
-            for patch in prepared.summary.source_patches.iter().rev() { sources.splice(patch.range(), patch.replacement()); }
+        let mut formatted =
+            replacement::PatchComposition::new(self.projection().text_tree().byte_len());
+        let publish = |scratch: &mut Document,
+                       prepared: PreparedModelTransaction,
+                       sources: &mut replacement::PatchComposition,
+                       formatted: &mut replacement::PatchComposition|
+         -> Result<(), ModelTransactionError> {
+            for patch in prepared.summary.source_patches.iter().rev() {
+                sources.splice(patch.range(), patch.replacement());
+            }
             formatted.record_formatted(&prepared)?;
             scratch.commit_model_transaction(prepared)?;
             Ok(())
@@ -1082,28 +1318,57 @@ impl Document {
             let at = if index == 0 && scratch.projection().text_tree().byte_len() == 0 {
                 0
             } else {
-                let line = scratch.hard_line_snapshot().line_at_offset(origin)
+                let line = scratch
+                    .hard_line_snapshot()
+                    .line_at_offset(origin)
                     .map_err(|_| DocumentError::AmbiguousProjection)?;
                 let after = index != 0 || !before;
-                let at = if after { line.content_range().end } else { line.content_range().start };
+                let at = if after {
+                    line.content_range().end
+                } else {
+                    line.content_range().start
+                };
                 let opened = scratch.prepare_open_line(at, origin, after)?;
-                let target = opened.text_position_map().map_text_point(scratch.text_point(at)?,
-                    if after { Association::AfterInsertion } else { Association::BeforeInsertion },
-                    BoundaryAffinity::Downstream, DeletionRecovery::PreferFollowingThenPreceding)?
-                    .value().ok_or(DocumentError::AmbiguousProjection)?.offset();
+                let target = opened
+                    .text_position_map()
+                    .map_text_point(
+                        scratch.text_point(at)?,
+                        if after {
+                            Association::AfterInsertion
+                        } else {
+                            Association::BeforeInsertion
+                        },
+                        BoundaryAffinity::Downstream,
+                        DeletionRecovery::PreferFollowingThenPreceding,
+                    )?
+                    .value()
+                    .ok_or(DocumentError::AmbiguousProjection)?
+                    .offset();
                 publish(&mut scratch, opened, &mut sources, &mut formatted)?;
                 target
             };
-            let Some(inserted) = insert(&scratch, at)? else { return Ok(None) };
-            last = at.checked_add(copy_len).ok_or(DocumentError::UnsupportedFormatting)?;
+            let Some(inserted) = insert(&scratch, at)? else {
+                return Ok(None);
+            };
+            last = at
+                .checked_add(copy_len)
+                .ok_or(DocumentError::UnsupportedFormatting)?;
             publish(&mut scratch, inserted, &mut sources, &mut formatted)?;
             first.get_or_insert(at);
             origin = last;
         }
-        let Some(first) = first else { return Ok(None); };
-        let prepared = self.prepare_text_edits_with_patch_policy(formatted.formatted_edits(), Some(sources.source_patches()), true)?;
+        let Some(first) = first else {
+            return Ok(None);
+        };
+        let prepared = self.prepare_text_edits_with_patch_policy(
+            formatted.formatted_edits(),
+            Some(sources.source_patches()),
+            true,
+        )?;
         let candidate = self.prepared_candidate_document(&prepared)?;
-        if style_runs(candidate.projection(), &(first..last))? != style_runs(scratch.projection(), &(first..last))? {
+        if style_runs(candidate.projection(), &(first..last))?
+            != style_runs(scratch.projection(), &(first..last))?
+        {
             return Err(DocumentError::VerificationFailed.into());
         }
         Ok(Some((prepared, first, last)))
@@ -1121,7 +1386,9 @@ impl Document {
         keep_empty_line: bool,
     ) -> Result<Option<(PreparedModelTransaction, usize)>, ModelTransactionError> {
         self.validate_range(&range)?;
-        if !range.is_empty() && self.clipboard_fragment(range.clone())?.as_seen() == fragment.as_seen() {
+        if !range.is_empty()
+            && self.clipboard_fragment(range.clone())?.as_seen() == fragment.as_seen()
+        {
             return Ok(Some((self.no_op_prepared(), range.end)));
         }
         let export: Export = serde_json::from_str(fragment.json())
@@ -1134,8 +1401,8 @@ impl Document {
             return Ok(None);
         }
         let linewise = export.register_kind == 2;
-        let added_terminator = linewise
-            && text.strip_suffix('\n') == Some(export.source_plain_text.as_str());
+        let added_terminator =
+            linewise && text.strip_suffix('\n') == Some(export.source_plain_text.as_str());
         if (!added_terminator && text != export.source_plain_text)
             || linewise && text.len().checked_sub(1) != export.hard_breaks.last().copied()
         {
@@ -1176,7 +1443,8 @@ impl Document {
         let deleted = if keep_empty_line {
             let payload = FormattedTextPayload::new(&scratch.hard_line_snapshot(), "\n", vec![0])
                 .map_err(|_| DocumentError::FormattedPayloadCannotReproject)?;
-            scratch.prepare_formatted_payload_edits(vec![FormattedPayloadEdit::new(range, payload)])?
+            scratch
+                .prepare_formatted_payload_edits(vec![FormattedPayloadEdit::new(range, payload)])?
         } else {
             scratch.prepare_text_edits(vec![TextEdit::new(range, "")])?
         };
@@ -1198,10 +1466,11 @@ impl Document {
             // source; pasting a heading or code block must not restyle it.
             let payload = FormattedTextPayload::new(&scratch.hard_line_snapshot(), "\n", vec![0])
                 .map_err(|_| DocumentError::FormattedPayloadCannotReproject)?;
-            let separated = scratch.prepare_formatted_payload_edits(vec![FormattedPayloadEdit::new(
-                insertion..insertion,
-                payload,
-            )])?;
+            let separated =
+                scratch.prepare_formatted_payload_edits(vec![FormattedPayloadEdit::new(
+                    insertion..insertion,
+                    payload,
+                )])?;
             retained_line = *separated
                 .text_position_map()
                 .map_text_anchor(retained_line)?
@@ -1214,7 +1483,8 @@ impl Document {
             insertion..insertion,
             &source_fragment,
             &export.source_plain_text,
-        )? else {
+        )?
+        else {
             return Ok(None);
         };
         let caret = inserted
@@ -1224,7 +1494,10 @@ impl Document {
             .ok_or(DocumentError::AmbiguousProjection)?
             .offset();
         publish(&mut scratch, inserted, &mut sources, &mut formatted)?;
-        if caret != insertion.checked_add(text.len()).ok_or(DocumentError::AmbiguousProjection)?
+        if caret
+            != insertion
+                .checked_add(text.len())
+                .ok_or(DocumentError::AmbiguousProjection)?
             || scratch
                 .projection()
                 .text_tree()
@@ -1244,7 +1517,9 @@ impl Document {
         let expected = style_runs(scratch.projection(), &(insertion..caret))?;
         let actual = style_runs(&candidate.projection, &(insertion..caret))?;
         if expected != actual
-            || !candidate.projection.has_same_hard_line_structure(scratch.projection())
+            || !candidate
+                .projection
+                .has_same_hard_line_structure(scratch.projection())
         {
             return Err(DocumentError::VerificationFailed.into());
         }
@@ -1273,9 +1548,13 @@ impl Document {
             Ok(())
         };
 
-        if replaced.is_empty() && scratch.link_at_boundary(replaced.start, BoundaryAffinity::Downstream)?
-            .is_some_and(|link| link.editable && link.destination_source.is_none()) {
-            let (canonical, _) = scratch.prepare_canonical_autolink(replaced.clone(), BoundaryAffinity::Downstream)?;
+        if replaced.is_empty()
+            && scratch
+                .link_at_boundary(replaced.start, BoundaryAffinity::Downstream)?
+                .is_some_and(|link| link.editable && link.destination_source.is_none())
+        {
+            let (canonical, _) = scratch
+                .prepare_canonical_autolink(replaced.clone(), BoundaryAffinity::Downstream)?;
             publish(&mut scratch, canonical, &mut sources)?;
         }
         let payload = super::super::FormattedTextPayload::new(
@@ -1291,7 +1570,11 @@ impl Document {
         publish(&mut scratch, inserted, &mut sources)?;
 
         let mut markdown_runs: Vec<(Range<usize>, CharacterProperties)> = Vec::new();
-        for run in export.inline_character_runs.as_ref().unwrap_or(&export.character_runs) {
+        for run in export
+            .inline_character_runs
+            .as_ref()
+            .unwrap_or(&export.character_runs)
+        {
             let start = replaced.start
                 + run["start"]
                     .as_u64()
@@ -1352,28 +1635,55 @@ impl Document {
             // be reused. Portable runs with literal markers or several
             // paragraphs also have the selected-formatting transaction path.
             for (style, enabled) in [
-                (Some(SemanticInlineStyle::Strong), properties.bold == Some(true)),
-                (Some(SemanticInlineStyle::Emphasis), properties.slant == Some(super::super::FontSlant::Italic)),
+                (
+                    Some(SemanticInlineStyle::Strong),
+                    properties.bold == Some(true),
+                ),
+                (
+                    Some(SemanticInlineStyle::Emphasis),
+                    properties.slant == Some(super::super::FontSlant::Italic),
+                ),
                 (None, properties.strikethrough == Some(true)),
             ] {
-                let application = style.map_or_else(|| StyleApplication::direct(CharacterProperties { strikethrough: Some(true), ..Default::default() }), StyleApplication::Semantic);
-                if enabled || scratch.projection().style_spans_for_region(&range).iter()
-                    .any(|span| span.application == application) {
+                let application = style.map_or_else(
+                    || {
+                        StyleApplication::direct(CharacterProperties {
+                            strikethrough: Some(true),
+                            ..Default::default()
+                        })
+                    },
+                    StyleApplication::Semantic,
+                );
+                if enabled
+                    || scratch
+                        .projection()
+                        .style_spans_for_region(&range)
+                        .iter()
+                        .any(|span| span.application == application)
+                {
                     let request = if let Some(style) = style {
                         ModelRequest::SetSemanticStyle {
-                            document: scratch.id(), revision: scratch.revision(),
-                            range: range.clone(), style, enabled,
+                            document: scratch.id(),
+                            revision: scratch.revision(),
+                            range: range.clone(),
+                            style,
+                            enabled,
                         }
                     } else {
                         ModelRequest::SetStrikethrough {
-                            document: scratch.id(), revision: scratch.revision(),
-                            range: range.clone(), enabled,
+                            document: scratch.id(),
+                            revision: scratch.revision(),
+                            range: range.clone(),
+                            enabled,
                         }
                     };
-                    let styled = scratch.prepare_typing_markdown_application(range.clone(), style, enabled)
+                    let styled = scratch
+                        .prepare_typing_markdown_application(range.clone(), style, enabled)
                         .or_else(|error| match error {
-                            ModelTransactionError::Document(DocumentError::UnsupportedFormatting
-                                | DocumentError::VerificationFailed) => scratch.prepare_model_request(request),
+                            ModelTransactionError::Document(
+                                DocumentError::UnsupportedFormatting
+                                | DocumentError::VerificationFailed,
+                            ) => scratch.prepare_model_request(request),
                             error => Err(error),
                         })?;
                     publish(&mut scratch, styled, &mut sources)?;
@@ -1385,34 +1695,55 @@ impl Document {
                 (StyleProperty::CharacterSubscript, properties.subscript),
             ] {
                 if let Some(enabled) = enabled {
-                    let styled = scratch.prepare_inline_property(range.clone(), property, enabled)?;
+                    let styled =
+                        scratch.prepare_inline_property(range.clone(), property, enabled)?;
                     publish(&mut scratch, styled, &mut sources)?;
                 }
             }
         }
         for (start, end, destination, title) in &export.inline_links {
             let range = replaced.start + start..replaced.start + end;
-            if let Some(link) = scratch.link_snapshot_at(scratch.text_point(range.start)?)?
-                .filter(|link| range.end <= link.range.end) {
-                if link.destination == *destination && scratch.link_title(&link)? == *title { continue; }
+            if let Some(link) = scratch
+                .link_snapshot_at(scratch.text_point(range.start)?)?
+                .filter(|link| range.end <= link.range.end)
+            {
+                if link.destination == *destination && scratch.link_title(&link)? == *title {
+                    continue;
+                }
                 // A bare URL that the inserted text began may have absorbed
                 // following words, which were never linked: remove it whole.
                 // Otherwise the inserted label may have inherited its
                 // destination's link. Split only that selected label out
                 // before applying the donor link; the surrounding labels
                 // retain their own destinations, titles and inline treatment.
-                let intent = if range.start <= link.range.start && scratch.is_bare_autolink(&link)? {
-                    super::super::LinkEditIntent::Remove { range: link.range.clone() }
-                } else {
-                    super::super::LinkEditIntent::RemoveSelection { range: range.clone() }
-                };
-                let (unlinked, _) = scratch.prepare_link_edit(scratch.id(), scratch.revision(), intent)?;
+                let intent =
+                    if range.start <= link.range.start && scratch.is_bare_autolink(&link)? {
+                        super::super::LinkEditIntent::Remove {
+                            range: link.range.clone(),
+                        }
+                    } else {
+                        super::super::LinkEditIntent::RemoveSelection {
+                            range: range.clone(),
+                        }
+                    };
+                let (unlinked, _) =
+                    scratch.prepare_link_edit(scratch.id(), scratch.revision(), intent)?;
                 publish(&mut scratch, unlinked, &mut sources)?;
             }
-            let text = scratch.projection().text_tree().slice(range.clone()).map_err(DocumentError::FormattedTextStorage)?;
-            let (linked, _) = scratch.prepare_link_edit(scratch.id(), scratch.revision(), super::super::LinkEditIntent::Insert {
-                range: range.clone(), text, destination: destination.clone(),
-            })?;
+            let text = scratch
+                .projection()
+                .text_tree()
+                .slice(range.clone())
+                .map_err(DocumentError::FormattedTextStorage)?;
+            let (linked, _) = scratch.prepare_link_edit(
+                scratch.id(),
+                scratch.revision(),
+                super::super::LinkEditIntent::Insert {
+                    range: range.clone(),
+                    text,
+                    destination: destination.clone(),
+                },
+            )?;
             publish(&mut scratch, linked, &mut sources)?;
             if !title.is_empty() {
                 let titled = scratch.prepare_link_title(range, title)?;
@@ -1424,7 +1755,6 @@ impl Document {
             Some(sources.source_patches()),
         )
     }
-
 }
 
 fn source_hull(document: &Document, range: &Range<usize>) -> Result<Range<usize>, DocumentError> {
@@ -1458,24 +1788,58 @@ fn source_hull(document: &Document, range: &Range<usize>) -> Result<Range<usize>
 /// source-view copies continue to carry the exact source artifact.
 fn clipboard_whole_source(document: &Document) -> Result<Vec<u8>, DocumentError> {
     let mut bytes = document.source_bytes();
-    if !document.format().is_markdown() { return Ok(bytes); }
-    let Some(block) = document.projection().blocks_for_region(&(0..0)).into_iter()
-        .find(|block| block.code_kind.clipboard_representation() == super::super::CodeClipboardRepresentation::FencedYaml) else { return Ok(bytes); };
-    let body = document.projection().text_tree().slice(block.range.clone())
+    if !document.format().is_markdown() {
+        return Ok(bytes);
+    }
+    let Some(block) = document
+        .projection()
+        .blocks_for_region(&(0..0))
+        .into_iter()
+        .find(|block| {
+            block.code_kind.clipboard_representation()
+                == super::super::CodeClipboardRepresentation::FencedYaml
+        })
+    else {
+        return Ok(bytes);
+    };
+    let body = document
+        .projection()
+        .text_tree()
+        .slice(block.range.clone())
         .map_err(DocumentError::FormattedTextStorage)?;
     let marker = code_fence_marker(&body);
     let fence = super::super::markdown_code::fenced_source(document, &block)?
         .ok_or(DocumentError::AmbiguousProjection)?;
     let closing = fence.closing.ok_or(DocumentError::AmbiguousProjection)?;
-    let closing_end = fence.closing_content_end.ok_or(DocumentError::AmbiguousProjection)?;
-    let opening_end = document.physical_line_at_source(fence.opening.start)?.content_range.end;
-    bytes.splice(closing.start..closing_end, document.encoding().encode_fragment(&marker)?);
-    bytes.splice(fence.opening.start..opening_end, document.encoding().encode_fragment(&format!("{marker}yaml"))?);
+    let closing_end = fence
+        .closing_content_end
+        .ok_or(DocumentError::AmbiguousProjection)?;
+    let opening_end = document
+        .physical_line_at_source(fence.opening.start)?
+        .content_range
+        .end;
+    bytes.splice(
+        closing.start..closing_end,
+        document.encoding().encode_fragment(&marker)?,
+    );
+    bytes.splice(
+        fence.opening.start..opening_end,
+        document
+            .encoding()
+            .encode_fragment(&format!("{marker}yaml"))?,
+    );
     Ok(bytes)
 }
 
 fn code_fence_marker(body: &str) -> String {
-    "`".repeat(body.split(|ch| ch != '`').map(str::len).max().unwrap_or(0).max(2) + 1)
+    "`".repeat(
+        body.split(|ch| ch != '`')
+            .map(str::len)
+            .max()
+            .unwrap_or(0)
+            .max(2)
+            + 1,
+    )
 }
 
 fn selected_front_matter_source(
@@ -1483,11 +1847,22 @@ fn selected_front_matter_source(
     range: &Range<usize>,
     blocks: bool,
 ) -> Result<Option<Vec<u8>>, DocumentError> {
-    if !document.format().is_markdown() || range.is_empty() { return Ok(None); }
-    let Some(block) = document.projection().blocks_for_region(range).into_iter().find(|block|
-        block.code_kind.clipboard_representation() == super::super::CodeClipboardRepresentation::FencedYaml && block.range.start <= range.start
-            && (range.start < block.range.end || block.range.is_empty()))
-    else { return Ok(None); };
+    if !document.format().is_markdown() || range.is_empty() {
+        return Ok(None);
+    }
+    let Some(block) = document
+        .projection()
+        .blocks_for_region(range)
+        .into_iter()
+        .find(|block| {
+            block.code_kind.clipboard_representation()
+                == super::super::CodeClipboardRepresentation::FencedYaml
+                && block.range.start <= range.start
+                && (range.start < block.range.end || block.range.is_empty())
+        })
+    else {
+        return Ok(None);
+    };
     if range.end > block.range.end {
         // A selection can leave the metadata owner and continue into prose.
         // Balance its code prefix and replace only the copied closing marker;
@@ -1498,31 +1873,65 @@ fn selected_front_matter_source(
         let fence = super::super::markdown_code::fenced_source(document, &block)?
             .ok_or(DocumentError::AmbiguousProjection)?;
         let closing = fence.closing.ok_or(DocumentError::AmbiguousProjection)?;
-        let closing_end = fence.closing_content_end.ok_or(DocumentError::AmbiguousProjection)?;
-        let visible = document.projection().text_tree().slice(range.start..block.range.end)
+        let closing_end = fence
+            .closing_content_end
+            .ok_or(DocumentError::AmbiguousProjection)?;
+        let visible = document
+            .projection()
+            .text_tree()
+            .slice(range.start..block.range.end)
             .map_err(DocumentError::FormattedTextStorage)?;
         let marker = code_fence_marker(&visible);
-        let start = closing.start.checked_sub(hull.start).ok_or(DocumentError::AmbiguousProjection)?;
-        let end = closing_end.checked_sub(hull.start).ok_or(DocumentError::AmbiguousProjection)?;
-        if end > copied.len() { return Err(DocumentError::AmbiguousProjection); }
+        let start = closing
+            .start
+            .checked_sub(hull.start)
+            .ok_or(DocumentError::AmbiguousProjection)?;
+        let end = closing_end
+            .checked_sub(hull.start)
+            .ok_or(DocumentError::AmbiguousProjection)?;
+        if end > copied.len() {
+            return Err(DocumentError::AmbiguousProjection);
+        }
         copied.splice(start..end, document.encoding().encode_fragment(&marker)?);
-        let mut result = document.encoding().encode_fragment(&format!("{marker}yaml{}", document.file_format().spelling()))?;
+        let mut result = document.encoding().encode_fragment(&format!(
+            "{marker}yaml{}",
+            document.file_format().spelling()
+        ))?;
         result.extend(copied);
         return Ok(Some(result));
     }
-    let visible = document.projection().text_tree().slice(range.clone())
+    let visible = document
+        .projection()
+        .text_tree()
+        .slice(range.clone())
         .map_err(DocumentError::FormattedTextStorage)?;
     let source = source_hull(document, range)?;
-    let body = document.state().source.bytes_in(source).ok_or(DocumentError::AmbiguousProjection)?;
+    let body = document
+        .state()
+        .source
+        .bytes_in(source)
+        .ok_or(DocumentError::AmbiguousProjection)?;
     let (opening, closing) = if blocks || visible.contains('\n') {
         let marker = code_fence_marker(&visible);
         let ending = document.file_format().spelling();
         (format!("{marker}yaml{ending}"), format!("{ending}{marker}"))
     } else {
-        let marker = "`".repeat(visible.split(|ch| ch != '`').map(str::len).max().unwrap_or(0) + 1);
-        let padding = if visible.starts_with('`') || visible.ends_with('`')
+        let marker = "`".repeat(
+            visible
+                .split(|ch| ch != '`')
+                .map(str::len)
+                .max()
+                .unwrap_or(0)
+                + 1,
+        );
+        let padding = if visible.starts_with('`')
+            || visible.ends_with('`')
             || visible.starts_with(' ') && visible.ends_with(' ') && !visible.trim().is_empty()
-        { " " } else { "" };
+        {
+            " "
+        } else {
+            ""
+        };
         (format!("{marker}{padding}"), format!("{padding}{marker}"))
     };
     let mut result = document.encoding().encode_fragment(&opening)?;
@@ -1543,8 +1952,13 @@ fn selected_source(
         return Ok(source);
     }
     let hull = source_hull(document, range)?;
-    let bytes = |range: Range<usize>| document.state().source.bytes_in(range)
-        .ok_or(DocumentError::AmbiguousProjection);
+    let bytes = |range: Range<usize>| {
+        document
+            .state()
+            .source
+            .bytes_in(range)
+            .ok_or(DocumentError::AmbiguousProjection)
+    };
 
     if document.format() != Format::Markdown {
         return bytes(hull);
@@ -1556,8 +1970,11 @@ fn selected_source(
 /// The selected blocks' whole source lines, and the next line for a setext
 /// underline, supply every prefix, delimiter run and heading a Markdown
 /// export inspects. Interpreting only them keeps a copy local.
-fn selected_source_band(document: &Document, range: &Range<usize>, hull: &Range<usize>)
-    -> Result<Range<usize>, DocumentError> {
+fn selected_source_band(
+    document: &Document,
+    range: &Range<usize>,
+    hull: &Range<usize>,
+) -> Result<Range<usize>, DocumentError> {
     let mut band = hull.clone();
     for block in document.projection().blocks_for_region(range) {
         if let Some(source) = document.projection().source_range(block.range.clone()) {
@@ -1566,10 +1983,21 @@ fn selected_source_band(document: &Document, range: &Range<usize>, hull: &Range<
         }
     }
     let lines = &document.state().source_hard_lines;
-    let first = lines.line_at_offset(band.start).ok_or(DocumentError::AmbiguousProjection)?;
-    let last = lines.line_at_offset(band.end.saturating_sub(1).max(band.start)).ok_or(DocumentError::AmbiguousProjection)?;
-    Ok(lines.get(first).ok_or(DocumentError::AmbiguousProjection)?.start
-        ..lines.get(last + 1).or_else(|| lines.get(last)).ok_or(DocumentError::AmbiguousProjection)?.end)
+    let first = lines
+        .line_at_offset(band.start)
+        .ok_or(DocumentError::AmbiguousProjection)?;
+    let last = lines
+        .line_at_offset(band.end.saturating_sub(1).max(band.start))
+        .ok_or(DocumentError::AmbiguousProjection)?;
+    Ok(lines
+        .get(first)
+        .ok_or(DocumentError::AmbiguousProjection)?
+        .start
+        ..lines
+            .get(last + 1)
+            .or_else(|| lines.get(last))
+            .ok_or(DocumentError::AmbiguousProjection)?
+            .end)
 }
 
 fn selected_markdown_source(
@@ -1579,39 +2007,74 @@ fn selected_markdown_source(
     hull: Range<usize>,
     band: Range<usize>,
 ) -> Result<Vec<u8>, DocumentError> {
-    let bytes = |range: Range<usize>| document.state().source.bytes_in(range)
-        .ok_or(DocumentError::AmbiguousProjection);
-    let decoded = document.encoding().decode_region(&bytes(band.clone())?, band.start)?;
+    let bytes = |range: Range<usize>| {
+        document
+            .state()
+            .source
+            .bytes_in(range)
+            .ok_or(DocumentError::AmbiguousProjection)
+    };
+    let decoded = document
+        .encoding()
+        .decode_region(&bytes(band.clone())?, band.start)?;
     let input = super::super::line_endings::normalize(&decoded, document.file_format());
     let builder = super::super::rich_text::Builder::new(&input, Revision(0));
     let mut task_prefix = None;
     if blocks {
         let syntax = super::super::markdown_syntax::Blocks::parse(
             &super::super::markdown_syntax::grammar_text(&input),
-            super::super::markdown_syntax::ParseContext::source_region(input.source_at(0), document.projection().source_content_start()),
-        ).to_source(&input);
-        if document.projection().blocks_for_region(&(range.start..range.start)).iter()
-            .any(|block| block.task_checkbox.is_some()
-                && block.range.start <= range.start && range.start < block.range.end)
+            super::super::markdown_syntax::ParseContext::source_region(
+                input.source_at(0),
+                document.projection().source_content_start(),
+            ),
+        )
+        .to_source(&input);
+        if document
+            .projection()
+            .blocks_for_region(&(range.start..range.start))
+            .iter()
+            .any(|block| {
+                block.task_checkbox.is_some()
+                    && block.range.start <= range.start
+                    && range.start < block.range.end
+            })
         {
             // Task syntax lies before the visible source hull, just like its
             // list marker. Preserve both in a block fragment, including the
             // authored checked spelling and surrounding quote/list prefixes.
-            if let Some((marker, _)) = syntax.tasks.iter().rev().find(|(marker, _)| marker.end <= hull.start) {
+            if let Some((marker, _)) = syntax
+                .tasks
+                .iter()
+                .rev()
+                .find(|(marker, _)| marker.end <= hull.start)
+            {
                 let start = input.normalized_at(marker.start);
                 let line_start = input.text[..start].rfind('\n').map_or(0, |at| at + 1);
                 let mut end = input.normalized_at(marker.end);
-                while matches!(input.text.as_bytes().get(end), Some(b' ' | b'\t')) { end += 1; }
+                while matches!(input.text.as_bytes().get(end), Some(b' ' | b'\t')) {
+                    end += 1;
+                }
                 task_prefix = Some(builder.source_range(line_start..end));
             }
         }
-        if let Some(owner) = document.projection().blocks_for_region(range).iter()
-            .find(|block| block.range == *range && block.heading_level().is_some()) {
-            if let Some(heading) = syntax.blocks.iter().find(|heading|
-                matches!(heading.role, super::super::markdown_syntax::BlockRole::Heading(_))
-                    && heading.content.start <= hull.start && hull.end <= heading.content.end) {
+        if let Some(owner) = document
+            .projection()
+            .blocks_for_region(range)
+            .iter()
+            .find(|block| block.range == *range && block.heading_level().is_some())
+        {
+            if let Some(heading) = syntax.blocks.iter().find(|heading| {
+                matches!(
+                    heading.role,
+                    super::super::markdown_syntax::BlockRole::Heading(_)
+                ) && heading.content.start <= hull.start
+                    && hull.end <= heading.content.end
+            }) {
                 let _ = owner;
-                let end = document.physical_line_at_source(heading.range.end.saturating_sub(1))?.content_range.end;
+                let end = document
+                    .physical_line_at_source(heading.range.end.saturating_sub(1))?
+                    .content_range
+                    .end;
                 return bytes(heading.range.start..end);
             }
         }
@@ -1631,19 +2094,35 @@ fn selected_markdown_source(
     // Recreating them from paint runs would turn automatic link underline
     // into direct formatting and normalize the destination spelling.
     for block in document.projection().blocks_for_region(range) {
-        let Some(syntax) = &block.syntax else { continue };
+        let Some(syntax) = &block.syntax else {
+            continue;
+        };
         let base = document.markdown_body_start(&block)?;
         for pair in &syntax.pairs {
             let label = block.range.start + pair.text.start..block.range.start + pair.text.end;
-            if range.start > label.start || label.end > range.end { continue; }
+            if range.start > label.start || label.end > range.end {
+                continue;
+            }
             let opening = base + pair.opening.start..base + pair.opening.end;
             let closing = base + pair.closing.start..base + pair.closing.end;
             if (label.start == range.start || label.end == range.end)
-                && document.encoding().decode_region(&bytes(opening.clone())?, opening.start)?.text == "["
-                && document.encoding().decode_region(&bytes(closing.clone())?, closing.start)?.text.starts_with("](")
+                && document
+                    .encoding()
+                    .decode_region(&bytes(opening.clone())?, opening.start)?
+                    .text
+                    == "["
+                && document
+                    .encoding()
+                    .decode_region(&bytes(closing.clone())?, closing.start)?
+                    .text
+                    .starts_with("](")
             {
-                if label.start == range.start { prefixes.push(opening); }
-                if label.end == range.end { suffixes.push(closing); }
+                if label.start == range.start {
+                    prefixes.push(opening);
+                }
+                if label.end == range.end {
+                    suffixes.push(closing);
+                }
             }
         }
     }
@@ -1654,18 +2133,25 @@ fn selected_markdown_source(
             // Passive effects retain their exact wrapper bytes too. Besides
             // balancing a partial copy, this keeps authored attributes visible
             // to the paste policy instead of silently normalizing them away.
-            for property in [StyleProperty::CharacterUnderline,
-                StyleProperty::CharacterSuperscript, StyleProperty::CharacterSubscript]
-            {
+            for property in [
+                StyleProperty::CharacterUnderline,
+                StyleProperty::CharacterSuperscript,
+                StyleProperty::CharacterSubscript,
+            ] {
                 if super::inline_properties::inline_boolean(properties, property) != Some(true) {
                     continue;
                 }
                 let names = super::inline_properties::tags(property)?;
                 let Some(mut content) = document.projection().source_range(span.range.clone())
-                    else { continue; };
+                else {
+                    continue;
+                };
                 for depth in 0..=64 {
-                    let Ok((opening, closing, _, _)) = document.inline_scope_delimiters_around(&span.range, names, &content)
-                        else { break; };
+                    let Ok((opening, closing, _, _)) =
+                        document.inline_scope_delimiters_around(&span.range, names, &content)
+                    else {
+                        break;
+                    };
                     if depth == 64 {
                         return Err(DocumentError::UnsupportedFormatting);
                     }
@@ -1721,26 +2207,48 @@ fn selected_markdown_source(
         // A selection that includes a fenced block's opening fence and ends at
         // its last body character owns the closing fence too. Without it the
         // pasted fence would absorb whatever follows the paste.
-        for block in document.projection().blocks_for_region(&(range.end..range.end)) {
-            if block.range.end != range.end || block.range.start <= range.start || !block.style.is_code_block() {
+        for block in document
+            .projection()
+            .blocks_for_region(&(range.end..range.end))
+        {
+            if block.range.end != range.end
+                || block.range.start <= range.start
+                || !block.style.is_code_block()
+            {
                 continue;
             }
             let closing_end = if block.markdown_html {
                 // A passive `<pre>` closes with its HTML block's end tag.
                 super::super::markdown_syntax::Blocks::parse(
                     &super::super::markdown_syntax::grammar_text(&input),
-                    super::super::markdown_syntax::ParseContext::source_region(input.source_at(0), document.projection().source_content_start()),
-                ).to_source(&input).blocks.iter()
-                    .find(|html| matches!(html.role, super::super::markdown_syntax::BlockRole::Html)
-                        && html.range.start < hull.end && hull.end <= html.range.end)
-                    .map(|html| document.physical_line_at_source(html.range.end.saturating_sub(1).max(html.range.start))
-                        .map(|line| line.content_range.end))
-                    .transpose()?
+                    super::super::markdown_syntax::ParseContext::source_region(
+                        input.source_at(0),
+                        document.projection().source_content_start(),
+                    ),
+                )
+                .to_source(&input)
+                .blocks
+                .iter()
+                .find(|html| {
+                    matches!(html.role, super::super::markdown_syntax::BlockRole::Html)
+                        && html.range.start < hull.end
+                        && hull.end <= html.range.end
+                })
+                .map(|html| {
+                    document
+                        .physical_line_at_source(
+                            html.range.end.saturating_sub(1).max(html.range.start),
+                        )
+                        .map(|line| line.content_range.end)
+                })
+                .transpose()?
             } else {
                 super::super::markdown_code::fenced_source(document, &block)?
                     .and_then(|fence| fence.closing_content_end)
             };
-            if let Some(closing_end) = closing_end.filter(|closing_end| hull.end <= *closing_end && *closing_end <= band.end) {
+            if let Some(closing_end) = closing_end
+                .filter(|closing_end| hull.end <= *closing_end && *closing_end <= band.end)
+            {
                 suffixes.push(hull.end..closing_end);
             }
         }
@@ -1750,20 +2258,29 @@ fn selected_markdown_source(
     let mut pieces = prefixes;
     pieces.push(hull);
     pieces.extend(suffixes);
-    let images=document.projection().inline_images_for_region(range);
+    let images = document.projection().inline_images_for_region(range);
     let mut result = Vec::new();
     let mut previous_end = 0;
     for mut piece in pieces {
         piece.start = piece.start.max(previous_end);
         if piece.start < piece.end {
-            let mut cursor=piece.start;
+            let mut cursor = piece.start;
             // Reference images need a self-contained destination when their
             // definition is outside the selection. HTML tags already contain
             // it, and their authored dimensions and other attributes are source.
-            for image in images.iter().filter(|image|!image.inline && !image.html && piece.start<=image.source.start && image.source.end<=piece.end) {
+            for image in images.iter().filter(|image| {
+                !image.inline
+                    && !image.html
+                    && piece.start <= image.source.start
+                    && image.source.end <= piece.end
+            }) {
                 result.extend(bytes(cursor..image.source.start)?);
-                result.extend(document.encoding().encode_fragment(&format!("![{}](<{}>)",super::super::links::escape_label(&image.text),super::super::links::escape_destination(&image.destination)))?);
-                cursor=image.source.end;
+                result.extend(document.encoding().encode_fragment(&format!(
+                    "![{}](<{}>)",
+                    super::super::links::escape_label(&image.text),
+                    super::super::links::escape_destination(&image.destination)
+                ))?);
+                cursor = image.source.end;
             }
             result.extend(bytes(cursor..piece.end)?);
             previous_end = piece.end;
@@ -1811,7 +2328,9 @@ fn style_runs_in_context(
                     .text_tree()
                     .slice(block.range.clone())
                     .map_err(DocumentError::FormattedTextStorage)?;
-                super::super::work_statistics::record(|work| work.clipboard_style_text_bytes += body.len());
+                super::super::work_statistics::record(|work| {
+                    work.clipboard_style_text_bytes += body.len()
+                });
                 if unicode_bidi::get_base_direction(body.as_str()) == unicode_bidi::Direction::Rtl {
                     super::super::WritingDirection::RightToLeft
                 } else {
@@ -1841,8 +2360,16 @@ fn style_runs_in_context(
             let mut automatic = CharacterProperties::default();
             let mut link_defaults = CharacterProperties::default();
             let mut named = None;
-            let paragraph_style = if paragraph_context { &block.style } else { &projection.style_sheet().base_paragraph };
-            let defaults = if paragraph_context { block.direct_default_character.clone() } else { CharacterProperties::default() };
+            let paragraph_style = if paragraph_context {
+                &block.style
+            } else {
+                &projection.style_sheet().base_paragraph
+            };
+            let defaults = if paragraph_context {
+                block.direct_default_character.clone()
+            } else {
+                CharacterProperties::default()
+            };
             for span in spans.iter().filter(|span| span.range.contains(&pair[0])) {
                 match &span.application {
                     StyleApplication::Named(id) => {
@@ -1853,7 +2380,9 @@ fn style_runs_in_context(
                     }
                     StyleApplication::Automatic(id) => {
                         if id.0 == "Link" {
-                            if !paragraph_context { continue; }
+                            if !paragraph_context {
+                                continue;
+                            }
                             let properties = projection
                                 .style_sheet()
                                 .automatic_character_properties(id)
@@ -1914,13 +2443,24 @@ fn style_runs_in_context(
 }
 
 fn styles_match(expected: &[Value], actual: &[Value]) -> bool {
-    let bounds = |run: &Value| (run["start"].as_u64().unwrap_or(0), run["end"].as_u64().unwrap_or(0));
+    let bounds = |run: &Value| {
+        (
+            run["start"].as_u64().unwrap_or(0),
+            run["end"].as_u64().unwrap_or(0),
+        )
+    };
     // Runs are emitted in order without overlap, so the runs overlapping an
     // expected run are found by search rather than by scanning every run.
-    let ordered = actual.windows(2).all(|pair| bounds(&pair[0]).1 <= bounds(&pair[1]).0);
+    let ordered = actual
+        .windows(2)
+        .all(|pair| bounds(&pair[0]).1 <= bounds(&pair[1]).0);
     expected.iter().all(|expected| {
         let (start, end) = bounds(expected);
-        let first = if ordered { actual.partition_point(|run| bounds(run).1 <= start) } else { 0 };
+        let first = if ordered {
+            actual.partition_point(|run| bounds(run).1 <= start)
+        } else {
+            0
+        };
         let relevant = actual[first..]
             .iter()
             .take_while(|run| !ordered || bounds(run).0 < end)
@@ -1953,7 +2493,9 @@ fn verify_styles(
     let PreparedPublication::State(state) = &prepared.publication else {
         return Ok(prepared);
     };
-    let inline = (!paragraphs).then_some(export.inline_character_runs.as_ref()).flatten();
+    let inline = (!paragraphs)
+        .then_some(export.inline_character_runs.as_ref())
+        .flatten();
     let expected_characters = inline.unwrap_or(&export.character_runs);
     let (actual, paragraph_runs) = style_runs_in_context(
         &state.projection,
@@ -1985,8 +2527,10 @@ fn verify_styles(
             let Some(link) = candidate.link_snapshot_at(candidate.text_point(range.start)?)? else {
                 return Err(DocumentError::UnsupportedFormatting.into());
             };
-            if link.destination != *destination || range.end > link.range.end
-                || candidate.link_title(&link)? != *title {
+            if link.destination != *destination
+                || range.end > link.range.end
+                || candidate.link_title(&link)? != *title
+            {
                 return Err(DocumentError::UnsupportedFormatting.into());
             }
         }
@@ -1996,20 +2540,30 @@ fn verify_styles(
     // windows. Within them, the unselected prefix and suffix still require the
     // same resolved-style verification as a complete candidate: authored
     // delimiters may otherwise change untouched text in the edited paragraph.
-    let (old_window, new_window) = prepared.reprojected_region.as_ref()
-        .filter(|(old, new)| old.start == new.start
-            && old.start <= replaced.start && replaced.end <= old.end
-            && new.start <= replaced.start && inserted_end <= new.end
-            && old.end - replaced.end == new.end - inserted_end)
+    let (old_window, new_window) = prepared
+        .reprojected_region
+        .as_ref()
+        .filter(|(old, new)| {
+            old.start == new.start
+                && old.start <= replaced.start
+                && replaced.end <= old.end
+                && new.start <= replaced.start
+                && inserted_end <= new.end
+                && old.end - replaced.end == new.end - inserted_end
+        })
         .cloned()
-        .unwrap_or_else(|| (0..before.projection().text_tree().byte_len(),
-            0..state.projection.text_tree().byte_len()));
+        .unwrap_or_else(|| {
+            (
+                0..before.projection().text_tree().byte_len(),
+                0..state.projection.text_tree().byte_len(),
+            )
+        });
     for (old_range, new_range) in [
-        (old_window.start..replaced.start, new_window.start..replaced.start),
         (
-            replaced.end..old_window.end,
-            inserted_end..new_window.end,
+            old_window.start..replaced.start,
+            new_window.start..replaced.start,
         ),
+        (replaced.end..old_window.end, inserted_end..new_window.end),
     ] {
         if old_range.is_empty() {
             continue;
@@ -2050,15 +2604,29 @@ mod tests {
             let document = open(source.as_bytes(), Format::Markdown);
             let text = document.text().to_owned();
             let whole = 0..document.source_byte_len();
-            let boundaries: Vec<usize> = (0..=text.len()).filter(|at| text.is_char_boundary(*at)).collect();
+            let boundaries: Vec<usize> = (0..=text.len())
+                .filter(|at| text.is_char_boundary(*at))
+                .collect();
             for (index, &start) in boundaries.iter().enumerate() {
                 for &end in boundaries[index + 1..].iter().step_by(3) {
                     let range = start..end;
-                    let Ok(hull) = source_hull(&document, &range) else { continue; };
+                    let Ok(hull) = source_hull(&document, &range) else {
+                        continue;
+                    };
                     for blocks in [true, false] {
                         let local = selected_source(&document, &range, blocks);
-                        let expected = selected_markdown_source(&document, &range, blocks, hull.clone(), whole.clone());
-                        assert_eq!(local.ok(), expected.ok(), "{source:?} {range:?} blocks={blocks}");
+                        let expected = selected_markdown_source(
+                            &document,
+                            &range,
+                            blocks,
+                            hull.clone(),
+                            whole.clone(),
+                        );
+                        assert_eq!(
+                            local.ok(),
+                            expected.ok(),
+                            "{source:?} {range:?} blocks={blocks}"
+                        );
                         compared += 1;
                     }
                 }
@@ -2087,13 +2655,10 @@ mod tests {
 
     #[test]
     fn full_selection_retains_original_source_bytes_and_roundtrips_undo() {
-        for (format, source) in [
-            (
-                Format::Markdown,
-                b"# Title\n\n__bold__ and `code`\n".as_slice(),
-            ),
-
-        ] {
+        for (format, source) in [(
+            Format::Markdown,
+            b"# Title\n\n__bold__ and `code`\n".as_slice(),
+        )] {
             let original = open(source, format);
             let fragment = original
                 .clipboard_fragment(0..original.text().len())
@@ -2144,7 +2709,10 @@ mod tests {
         target.commit_model_transaction(prepared).unwrap();
         assert_eq!(target.text(), "before\nX\nY\nadef\nuntouched *tail*");
         let saved = target.source_bytes();
-        assert_eq!(saved, b"before\n\n__X__\n\n*Y*\n\nadef\n\nuntouched \\*tail\\*");
+        assert_eq!(
+            saved,
+            b"before\n\n__X__\n\n*Y*\n\nadef\n\nuntouched \\*tail\\*"
+        );
         let reopened = open(&saved, Format::Markdown);
         assert_eq!(reopened.text(), target.text());
         let style = crate::layout::DocumentLayoutStyles::semantic_character_at(
@@ -2211,7 +2779,10 @@ mod tests {
         );
         assert_eq!(caret, 2);
         target.commit_model_transaction(prepared).unwrap();
-        assert_eq!(target.source_bytes(), format!("__X__\n\n{prefix} tail").as_bytes());
+        assert_eq!(
+            target.source_bytes(),
+            format!("__X__\n\n{prefix} tail").as_bytes()
+        );
     }
 
     #[test]
@@ -2286,10 +2857,7 @@ mod tests {
         let empty_value: Export = serde_json::from_str(empty_fragment.json()).unwrap();
         assert!(empty_value.source_text.is_empty());
         assert!(empty_value.source_segments.is_empty());
-        for (format, source) in [
-            (Format::Markdown, "__ab__ outside-one\n\n__cd__ outside-two"),
-
-        ] {
+        for (format, source) in [(Format::Markdown, "__ab__ outside-one\n\n__cd__ outside-two")] {
             let original = open(source.as_bytes(), format);
             let second = original.text().find("cd").unwrap();
             let fragment = original
@@ -2573,21 +3141,38 @@ impl Export {
 
 #[cfg(test)]
 mod image_tests {
-    use super::*;
     use super::super::super::Encoding;
+    use super::*;
     #[test]
     fn images_roundtrip_private_clipboard_with_passive_plain_text_fallback() {
-        for source in ["before ![cat](cat.png) after", "before ![cat][id] after\n\n[id]: cat.png"] {
-            let document=Document::from_bytes(source.as_bytes().to_vec(),Encoding::Utf8,Format::Markdown).unwrap();
-            let fragment=document.clipboard_fragment(7..10).unwrap();
-            let fallback=fragment.image_plain_text().unwrap();
-            assert_eq!(fallback,"![cat](<cat.png>)");
-            let imported=ClipboardFragment::from_json(fragment.json(),&fallback).unwrap();
-            let text=imported.register_parts().0;
-            let mut target=Document::from_bytes(Vec::new(),Encoding::Utf8,Format::Markdown).unwrap();
-            let prepared=target.prepare_clipboard_fragment(0..0,&imported,&text).unwrap().unwrap();
+        for source in [
+            "before ![cat](cat.png) after",
+            "before ![cat][id] after\n\n[id]: cat.png",
+        ] {
+            let document =
+                Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
+                    .unwrap();
+            let fragment = document.clipboard_fragment(7..10).unwrap();
+            let fallback = fragment.image_plain_text().unwrap();
+            assert_eq!(fallback, "![cat](<cat.png>)");
+            let imported = ClipboardFragment::from_json(fragment.json(), &fallback).unwrap();
+            let text = imported.register_parts().0;
+            let mut target =
+                Document::from_bytes(Vec::new(), Encoding::Utf8, Format::Markdown).unwrap();
+            let prepared = target
+                .prepare_clipboard_fragment(0..0, &imported, &text)
+                .unwrap()
+                .unwrap();
             target.commit_model_transaction(prepared).unwrap();
-            assert_eq!(target.text(),"\u{fffc}");assert_eq!(target.image_snapshot_at(target.text_point(0).unwrap()).unwrap().unwrap().destination,"cat.png");
+            assert_eq!(target.text(), "\u{fffc}");
+            assert_eq!(
+                target
+                    .image_snapshot_at(target.text_point(0).unwrap())
+                    .unwrap()
+                    .unwrap()
+                    .destination,
+                "cat.png"
+            );
         }
     }
 }
