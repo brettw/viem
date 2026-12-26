@@ -153,32 +153,158 @@ pub(super) fn project_markdown_lines(
     syntax: &super::super::markdown_syntax::Blocks,
     block_context: MarkdownBlockContext<'_>,
 ) -> FormattedDocument {
-    let MarkdownBlockContext {
-        list_context,
-        quote_context,
-        indented,
-        explicit_breaks,
-        ..
-    } = block_context;
     let mut builder = MarkdownBuilder::new(normalized, revision, syntax, block_context);
     let input_lines = normalized_hard_line_ranges(normalized);
     let mut hard_breaks = Vec::new();
     let mut tables = Vec::new();
-
-    let mut line_index = 0;
-    // Cell fragments retain the original list/quote line lookup. Replaying
-    // every outer container for each cell would be quadratic.
-    let mut container_index = if block_context.in_cell {
-        syntax.containers.len()
-    } else {
-        0
-    };
-    let mut containers: Vec<&super::super::markdown_syntax::Container> = Vec::new();
+    let mut containers = OpenContainers::new(syntax, block_context.in_cell);
     let mut pending_alert: Option<PendingAlertBody> = None;
-    let normalized_at = |at| normalized.normalized_at(at);
+    let mut line_index = 0;
     while line_index < input_lines.len() {
+        let position = RowPosition::locate(
+            &builder,
+            block_context.quote_context,
+            &input_lines,
+            line_index,
+            source_content_end,
+        );
+        settle_pending_alert(
+            &mut builder,
+            &mut hard_breaks,
+            &mut pending_alert,
+            position.at,
+        );
+        containers.advance(position.at, position.source_end);
+        let row = RowContext::new(
+            normalized,
+            &input_lines,
+            line_index,
+            &position,
+            &containers,
+            syntax,
+            block_context,
+            builder.output.len(),
+            source_content_end,
+        );
+        if let Some(alert) = syntax.alert_marker_at(row.at) {
+            pending_alert = Some(pending_alert_body(
+                &builder,
+                block_context.quote_context,
+                alert,
+                normalized,
+                line_index,
+            ));
+            line_index += 1;
+            continue;
+        }
+        line_index = match project_structured_block(
+            &mut builder,
+            &mut hard_breaks,
+            &mut tables,
+            &row,
+            syntax,
+            block_context,
+            line_index,
+            revision,
+        ) {
+            Some(next) => next,
+            None => project_paragraph_row(
+                &mut builder,
+                &mut hard_breaks,
+                &row,
+                syntax,
+                &containers.open,
+                block_context,
+                line_index,
+            ),
+        };
+    }
+    if let Some(pending) = pending_alert.filter(|pending| builder.blocks.len() == pending.blocks) {
+        push_empty_alert_body(&mut builder, pending.body);
+    }
+    finish_projection(
+        builder,
+        hard_breaks,
+        tables,
+        revision,
+        source_content_start,
+        source_content_end,
+    )
+}
+
+/// The open list and quote containers at the current row. Containers are
+/// visited once each, in source order, as rows advance.
+struct OpenContainers<'a> {
+    syntax: &'a super::super::markdown_syntax::Blocks,
+    next: usize,
+    open: Vec<&'a super::super::markdown_syntax::Container>,
+}
+
+impl<'a> OpenContainers<'a> {
+    fn new(syntax: &'a super::super::markdown_syntax::Blocks, in_cell: bool) -> Self {
+        Self {
+            syntax,
+            // Cell fragments retain the original list/quote line lookup.
+            // Replaying every outer container for each cell would be quadratic.
+            next: if in_cell { syntax.containers.len() } else { 0 },
+            open: Vec::new(),
+        }
+    }
+
+    /// Close the containers that end at or before `at` and open those that
+    /// start by `source_end`.
+    fn advance(&mut self, at: usize, source_end: usize) {
+        self.open.retain(|container| at < container.range.end);
+        while let Some(container) = self
+            .syntax
+            .containers
+            .get(self.next)
+            .filter(|container| container.range.start <= source_end)
+        {
+            if container.range.end > at {
+                self.open.push(container);
+            }
+            self.next += 1;
+        }
+    }
+
+    fn quote_depth(&self) -> usize {
+        self.open
+            .iter()
+            .map(|container| container.quote_depth)
+            .max()
+            .unwrap_or(0)
+    }
+
+    fn innermost_list(&self) -> Option<&'a super::super::markdown_syntax::Container> {
+        self.open
+            .iter()
+            .rev()
+            .find(|container| container.list.is_some())
+            .copied()
+    }
+}
+
+/// Where an input row lies in the source.
+struct RowPosition {
+    /// The row's first source byte.
+    at: usize,
+    /// The source byte at the row's end.
+    source_end: usize,
+    /// The source end of the last real row, standing in for a final empty
+    /// row that has no unit.
+    final_row: Option<usize>,
+}
+
+impl RowPosition {
+    fn locate(
+        builder: &MarkdownBuilder<'_>,
+        quote_context: &[super::super::markdown_quotes::QuoteLine],
+        input_lines: &[Range<usize>],
+        line_index: usize,
+        source_content_end: usize,
+    ) -> Self {
         let line = &input_lines[line_index];
-        let mut output_start = builder.output.len();
         // A final empty row has no unit. After a final line terminator it is
         // the last source row before that terminator (inside its quote, and
         // where typing belongs), not the boundary after the terminator.
@@ -192,413 +318,465 @@ pub(super) fn project_markdown_lines(
             })
             .and_then(|last| quote_context.get(last.checked_sub(1)?))
             .map(|row| row.range.end);
-        let source_at = Some(builder.unit_at(line.start).map_or_else(
+        let at = builder.unit_at(line.start).map_or_else(
             || final_row.unwrap_or(source_content_end),
             |unit| unit.source.start,
-        ));
+        );
         let source_end = builder.unit_at(line.end).map_or_else(
             || final_row.unwrap_or(source_content_end),
             |unit| unit.source.start,
         );
-        let at = source_at.unwrap();
-        // A hidden alert marker leaves its body undecided until a following
-        // row either adds a block to the quote or lies beyond it.
-        if let Some(pending) = pending_alert
-            .take_if(|pending| builder.blocks.len() > pending.blocks || at >= pending.quote_end)
-        {
-            if builder.blocks.len() == pending.blocks {
-                push_empty_alert_body(&mut builder, pending.body);
-                if let Some(ending) = pending.ending {
-                    hard_breaks.push(builder.output.len());
-                    builder.emit_unit_at(ending);
-                }
-                output_start = builder.output.len();
+        Self {
+            at,
+            source_end,
+            final_row,
+        }
+    }
+}
+
+/// A hidden alert marker leaves its body undecided until a following row
+/// either adds a block to the quote or lies beyond it. An alert without body
+/// text then receives its empty paragraph.
+fn settle_pending_alert(
+    builder: &mut MarkdownBuilder<'_>,
+    hard_breaks: &mut Vec<usize>,
+    pending_alert: &mut Option<PendingAlertBody>,
+    at: usize,
+) {
+    if let Some(pending) = pending_alert
+        .take_if(|pending| builder.blocks.len() > pending.blocks || at >= pending.quote_end)
+    {
+        if builder.blocks.len() == pending.blocks {
+            push_empty_alert_body(builder, pending.body);
+            if let Some(ending) = pending.ending {
+                hard_breaks.push(builder.output.len());
+                builder.emit_unit_at(ending);
             }
         }
-        containers.retain(|container| at < container.range.end);
-        while let Some(container) = syntax
-            .containers
-            .get(container_index)
-            .filter(|container| container.range.start <= source_end)
-        {
-            if container.range.end > at {
-                containers.push(container);
-            }
-            container_index += 1;
-        }
-        let quote_depth = containers
-            .iter()
-            .map(|container| container.quote_depth)
-            .max()
-            .unwrap_or(0);
-        let list = containers
-            .iter()
-            .rev()
-            .find(|container| container.list.is_some())
-            .copied();
-        let block_syntax = first_ending_after(&syntax.blocks, at, |block| &block.range)
-            .filter(|block| block.range.start <= source_end);
-        let quote = source_at.and_then(|at| {
-            quote_context
-                .get(
-                    quote_context
-                        .partition_point(|line| line.range.start <= at)
-                        .saturating_sub(1),
-                )
-                .filter(|line| line.range.start <= at && at <= line.range.end)
+    }
+}
+
+/// The `[!TYPE]` line is hidden container syntax, like a fence opener, and
+/// its ending separates nothing in the Preview text. Without body text the
+/// alert still owns one editable empty paragraph: on its blank quote row, or
+/// after the marker.
+fn pending_alert_body(
+    builder: &MarkdownBuilder<'_>,
+    quote_context: &[super::super::markdown_quotes::QuoteLine],
+    alert: &super::super::markdown_syntax::AlertSyntax,
+    normalized: &NormalizedText,
+    line_index: usize,
+) -> PendingAlertBody {
+    let row = quote_context
+        .iter()
+        .find(|row| row.range.start > alert.marker.end)
+        .filter(|row| {
+            row.range.start < alert.quote.end
+                || row.range.start == alert.quote.end && row.range.is_empty()
         });
-        let quote_depth = quote_depth.max(quote.map_or(0, |line| line.depth));
-        let quoted = quote_depth > 0;
-        let semantic_start = line.start;
-        let context = source_at
-            .map(|at| quote.map_or(at, |quote| at.max(quote.content_start)))
-            .and_then(|at| {
-                list_context
-                    .get(
-                        list_context
-                            .partition_point(|(range, _)| range.start <= at)
-                            .saturating_sub(1),
-                    )
-                    .filter(|(range, _)| range.start <= at && at <= range.end)
-                    .map(|(_, context)| context)
-            });
-        let presented_kind = |fallback: BlockKind| {
-            let kind = if let Some(context) = context {
-                context.kind.clone()
-            } else if quote_depth > 0 && !normalized.text[line.clone()].trim().is_empty() {
-                list.and_then(|container| container.list.clone())
-                    .map(|mut kind| {
-                        if let BlockKind::ListItem {
-                            item_start,
-                            container_start,
-                            ..
-                        } = &mut kind
-                        {
-                            *item_start = at <= list.unwrap().range.start;
-                            *container_start &= *item_start;
-                        }
-                        kind
-                    })
-                    .unwrap_or(fallback)
-            } else {
-                fallback
-            };
-            markdown_presented_kind(kind)
-        };
-        let row = RowContext {
-            normalized,
-            input_lines: &input_lines,
-            line,
-            output_start,
-            quote_depth,
-            context,
-            source_content_end,
-            presented_kind: &presented_kind,
-        };
-        if let Some(alert) = syntax.alert_marker_at(at) {
-            // The `[!TYPE]` line is hidden container syntax, like a fence
-            // opener, and its ending separates nothing in the Preview text.
-            // Without body text the alert still owns one editable empty
-            // paragraph: on its blank quote row, or after the marker.
-            let row = quote_context
-                .iter()
-                .find(|row| row.range.start > alert.marker.end)
-                .filter(|row| {
-                    row.range.start < alert.quote.end
-                        || row.range.start == alert.quote.end && row.range.is_empty()
-                });
-            pending_alert = Some(PendingAlertBody {
-                quote_end: alert.quote.end,
-                body: row.map_or(alert.marker.end, |row| row.content_start),
-                blocks: builder.blocks.len(),
-                ending: normalized
-                    .endings
-                    .get(line_index)
-                    .map(|ending| ending.normalized.start),
-            });
-            line_index += 1;
-            continue;
-        }
-        if let Some(table) =
-            first_ending_after(&syntax.tables, at, |table| &table.range).filter(|table| {
-                !block_context.in_cell && table.range.start <= source_end && at < table.range.end
-            })
-        {
-            line_index = project_pipe_table(
-                &mut builder,
-                &mut hard_breaks,
-                &mut tables,
-                &row,
-                table,
-                line_index,
-            );
-            continue;
-        }
-        if let Some(html) = block_syntax.filter(|block| {
-            matches!(block.role, super::super::markdown_syntax::BlockRole::Html)
-                && markdown_inline_break_length(
-                    &normalized.text[normalized_at(block.range.start).min(line.end)..line.end],
-                )
-                .is_none()
-        }) {
-            line_index = project_html_block(
-                &mut builder,
-                &mut hard_breaks,
-                &mut tables,
-                &row,
-                html,
-                line_index,
-                revision,
-                block_context.in_cell,
-            );
-            continue;
-        }
-        if let Some(code) = source_at.and_then(|at| {
+    PendingAlertBody {
+        quote_end: alert.quote.end,
+        body: row.map_or(alert.marker.end, |row| row.content_start),
+        blocks: builder.blocks.len(),
+        ending: normalized
+            .endings
+            .get(line_index)
+            .map(|ending| ending.normalized.start),
+    }
+}
+
+/// Project a row that starts a table, HTML block, indented code block, fenced
+/// code block or front matter. Returns the input row after it, or `None` for
+/// a prose row.
+fn project_structured_block(
+    builder: &mut MarkdownBuilder<'_>,
+    hard_breaks: &mut Vec<usize>,
+    tables: &mut Vec<super::super::MarkdownTable>,
+    row: &RowContext<'_>,
+    syntax: &super::super::markdown_syntax::Blocks,
+    block_context: MarkdownBlockContext<'_>,
+    line_index: usize,
+    revision: Revision,
+) -> Option<usize> {
+    let RowContext {
+        normalized,
+        line,
+        at,
+        source_end,
+        context,
+        block_syntax,
+        ..
+    } = *row;
+    if let Some(table) =
+        first_ending_after(&syntax.tables, at, |table| &table.range).filter(|table| {
+            !block_context.in_cell && table.range.start <= source_end && at < table.range.end
+        })
+    {
+        return Some(project_pipe_table(
+            builder,
+            hard_breaks,
+            tables,
+            row,
+            table,
+            line_index,
+        ));
+    }
+    if let Some(html) = block_syntax.filter(|block| {
+        matches!(block.role, super::super::markdown_syntax::BlockRole::Html)
+            && markdown_inline_break_length(
+                &normalized.text
+                    [normalized.normalized_at(block.range.start).min(line.end)..line.end],
+            )
+            .is_none()
+    }) {
+        return Some(project_html_block(
+            builder,
+            hard_breaks,
+            tables,
+            row,
+            html,
+            line_index,
+            revision,
+            block_context.in_cell,
+        ));
+    }
+    let indented = block_context.indented;
+    if let Some(code) = indented
+        .get(
             indented
-                .get(
-                    indented
-                        .partition_point(|block| block.source.start <= at)
-                        .saturating_sub(1),
-                )
-                .filter(|block| block.source.start <= at && at <= block.source.end)
-        }) {
-            line_index =
-                project_indented_code(&mut builder, &mut hard_breaks, &row, code, line_index);
-            continue;
-        }
-        let fence_start = context
-            .filter(|context| context.code && context.marker.is_some())
-            .map_or(semantic_start, |context| {
-                normalized
-                    .unit_at_or_after_source(context.content_start)
-                    .map_or(line.end, |unit| unit.normalized.start)
-                    .min(line.end)
-            });
-        let fence = first_ending_after(&syntax.code, at, |code| &code.range)
-            .filter(|code| code.fenced && code.range.start <= source_end && at < code.range.end);
-        let front_matter = syntax
-            .front_matter
-            .as_ref()
-            .filter(|front| front.range.start == at);
-        let fence_marker = front_matter
-            .map(|_| (b'-', 3))
-            .or_else(|| markdown_fence(&normalized.text[fence_start..line.end]));
-        if let Some(((delimiter, length), fence)) = fence_marker.zip(fence) {
-            line_index = project_fenced_code(
-                &mut builder,
-                &mut hard_breaks,
-                &row,
-                fence,
-                front_matter,
-                (delimiter, length),
-                fence_start,
-                line_index,
-            );
-            continue;
-        }
-        let (mut content_start, mut kind) =
-            markdown_block_prefix(&normalized.text, semantic_start, line.end);
-        if let Some(context) = context {
-            kind = context.kind.clone();
-            content_start = normalized
+                .partition_point(|block| block.source.start <= at)
+                .saturating_sub(1),
+        )
+        .filter(|block| block.source.start <= at && at <= block.source.end)
+    {
+        return Some(project_indented_code(
+            builder,
+            hard_breaks,
+            row,
+            code,
+            line_index,
+        ));
+    }
+    let fence_start = context
+        .filter(|context| context.code && context.marker.is_some())
+        .map_or(line.start, |context| {
+            normalized
                 .unit_at_or_after_source(context.content_start)
                 .map_or(line.end, |unit| unit.normalized.start)
-                .min(line.end);
-        } else if matches!(kind, BlockKind::ListItem { .. }) {
-            kind = BlockKind::Paragraph;
-            content_start = semantic_start;
-        }
-        if context.is_none() {
-            if let Some(paragraph) = first_ending_after(&syntax.paragraphs, at, |range| range)
-                .filter(|range| at <= range.start && range.start <= source_end)
-            {
-                content_start = content_start.max(normalized_at(paragraph.start).min(line.end));
-            }
-        }
-        let mut content_end = line.end;
-        let mut heading = match kind {
-            BlockKind::Heading(level) => Some(level),
-            _ => None,
-        };
-        let mut thematic_break = false;
-        if let Some(syntax) = block_syntax {
-            match syntax.role {
-                super::super::markdown_syntax::BlockRole::Heading(level) => {
-                    heading = Some(level);
-                    content_start = normalized_at(syntax.content.start).min(line.end);
-                    content_end = normalized_at(syntax.content.end).min(line.end);
-                    if !matches!(kind, BlockKind::ListItem { .. }) {
-                        kind = BlockKind::Heading(level);
-                    }
-                }
-                super::super::markdown_syntax::BlockRole::Rule => {
-                    thematic_break = true;
-                    kind = BlockKind::Paragraph;
-                    content_end = content_start;
-                }
-                _ => {}
-            }
-        }
-        // Quote markers after a list prefix belong to the container too.
-        if quoted && heading.is_none() {
-            content_start +=
-                super::super::markdown_quotes::prefix(&normalized.text[content_start..content_end]);
-        }
-        kind = presented_kind(kind);
-        let task = first_ending_after(&syntax.tasks, at, |(range, _)| range)
-            .filter(|(range, _)| range.start <= source_end && at <= range.start)
-            .filter(|_| {
-                matches!(
-                    kind,
-                    BlockKind::ListItem {
-                        item_start: true,
-                        ..
-                    }
-                )
-            });
-        if let Some((marker, _)) = task {
-            content_start = normalized_at(marker.end).min(content_end);
-            while content_start < content_end
-                && matches!(normalized.text.as_bytes()[content_start], b' ' | b'\t')
-            {
-                content_start += 1;
-            }
-        }
-        let definition = first_ending_after(&syntax.definitions, at, |range| range)
-            .is_some_and(|range| range.start <= source_end && at < range.end);
-        if definition {
-            let start = builder.output.len();
-            builder.emit_range(content_start, content_end);
-            if start < builder.output.len() {
-                builder.styles.push(StyleSpan {
-                    range: start..builder.output.len(),
-                    application: StyleApplication::Automatic("Markdown reference".into()),
-                });
-            }
-        } else {
-            (line_index, content_end) = project_prose_content(
-                &mut builder,
-                &mut hard_breaks,
-                &row,
-                syntax,
-                &containers,
-                quote_context,
-                explicit_breaks,
-                content_start..content_end,
-                line_index,
-                quoted,
-                thematic_break,
-            );
-        }
-        // Setext underlines are part of the same heading; the formatted view
-        // hides the whole annotation.
-        if let Some(syntax) = block_syntax.filter(|syntax| {
-            matches!(
-                syntax.role,
-                super::super::markdown_syntax::BlockRole::Heading(_)
-            )
-        }) {
-            while input_lines.get(line_index + 1).is_some_and(|next| {
-                builder
-                    .unit_at(next.start)
-                    .is_some_and(|unit| unit.source.start < syntax.range.end)
-            }) {
-                line_index += 1;
-            }
-        }
-        if thematic_break {
-            builder.push_provenance(ProvenanceSpan {
-                formatted: output_start..output_start,
-                source: at..at,
-            });
-        }
-        let output_end = builder.output.len();
-        if output_start == output_end
-            && (matches!(kind, BlockKind::ListItem { .. } | BlockKind::Heading(_)) || quoted)
-        {
-            // Structural prefixes are source syntax. Empty blocks retain the
-            // boundary after their prefix, including an empty ATX heading.
-            let content_at = builder.unit_at(content_start).map_or_else(
-                || {
-                    block_syntax.map_or_else(
-                        || final_row.unwrap_or(source_content_end),
-                        |syntax| syntax.content.start,
-                    )
-                },
-                |unit| unit.source.start,
-            );
-            let at = if task.is_some() && content_start == content_end {
-                // Flow can retain the marker's terminal ending while its
-                // parser paragraph starts after that ending. The empty task
-                // caret still belongs to the marker's physical source row.
-                quote.map_or(content_at, |row| row.range.end)
-            } else if heading.is_some() || quoted || task.is_some() || content_start < content_end {
-                content_at
-            } else {
-                context.map_or_else(
-                    || quote.map_or(content_at, |quote| quote.content_start),
-                    |context| context.content_start,
-                )
-            };
-            builder.push_provenance(ProvenanceSpan {
-                formatted: output_start..output_start,
-                source: at..at,
-            });
-        }
-        let style = paragraph_style(heading, &kind);
-        let loose = matches!(kind, BlockKind::ListItem { .. })
-            && list.is_some_and(|container| container.loose);
-        let mut block = Block::new(0, output_start..output_end, kind, style, None);
-        block.task_checkbox = task.map(|(_, checked)| *checked);
-        block.checkbox_insertable = heading.is_none() && !thematic_break && !definition;
-        block.list_loose = loose;
-        block.quote_depth = quote_depth;
-        block.thematic_break = thematic_break;
-        let first_rule = builder
-            .inline_rules
-            .partition_point(|at| *at < output_start);
-        let rules: Vec<_> = builder.inline_rules[first_rule..]
-            .iter()
-            .copied()
-            .take_while(|at| *at <= output_end)
-            .collect();
-        if rules.is_empty() {
-            if !definition && !thematic_break {
-                let body = normalized.source_at(content_start);
-                let heading_prefix = block_syntax
-                    .filter(|s| {
-                        matches!(s.role, super::super::markdown_syntax::BlockRole::Heading(_))
-                    })
-                    .map_or(0, |s| body.saturating_sub(s.range.start));
-                // Headings, quotes and list items already have the content
-                // seed emitted above. Only unseeded prose needs a row offset.
-                let empty_start = (output_start == output_end
-                    && content_start < content_end
-                    && !quoted
-                    && matches!(block.kind, BlockKind::Paragraph))
-                .then(|| body.saturating_sub(quote.map_or(at, |row| row.range.start)));
-                builder.install_inline_syntax(&mut block, body, empty_start, heading_prefix);
-            }
-            builder.blocks.push(block);
-        } else {
-            push_blocks_around_rules(
-                &mut builder,
-                block,
-                &rules,
-                output_start..output_end,
-                quote_depth,
-            );
-        }
-        if let Some(ending) = normalized.endings.get(line_index) {
-            hard_breaks.push(builder.output.len());
-            builder.emit_unit_at(ending.normalized.start);
-        }
-        line_index += 1;
-    }
-    if let Some(pending) = pending_alert.filter(|pending| builder.blocks.len() == pending.blocks) {
-        push_empty_alert_body(&mut builder, pending.body);
-    }
+                .min(line.end)
+        });
+    let fence = first_ending_after(&syntax.code, at, |code| &code.range)
+        .filter(|code| code.fenced && code.range.start <= source_end && at < code.range.end);
+    let front_matter = syntax
+        .front_matter
+        .as_ref()
+        .filter(|front| front.range.start == at);
+    let fence_marker = front_matter
+        .map(|_| (b'-', 3))
+        .or_else(|| markdown_fence(&normalized.text[fence_start..line.end]));
+    let ((delimiter, length), fence) = fence_marker.zip(fence)?;
+    Some(project_fenced_code(
+        builder,
+        hard_breaks,
+        row,
+        fence,
+        front_matter,
+        (delimiter, length),
+        fence_start,
+        line_index,
+    ))
+}
 
+/// How a prose row presents: its content range, block kind and the
+/// structural syntax that shapes its block.
+struct ParagraphShape<'a> {
+    content: Range<usize>,
+    kind: BlockKind,
+    heading: Option<u8>,
+    thematic_break: bool,
+    task: Option<&'a (Range<usize>, bool)>,
+    definition: bool,
+}
+
+/// Resolve a prose row's block prefix, heading or thematic break, quote
+/// prefix, task marker and reference definition.
+fn resolve_paragraph_shape<'a>(
+    row: &RowContext<'_>,
+    syntax: &'a super::super::markdown_syntax::Blocks,
+) -> ParagraphShape<'a> {
+    let RowContext {
+        normalized,
+        line,
+        at,
+        source_end,
+        context,
+        block_syntax,
+        ..
+    } = *row;
+    let normalized_at = |at| normalized.normalized_at(at);
+    let semantic_start = line.start;
+    let (mut content_start, mut kind) =
+        markdown_block_prefix(&normalized.text, semantic_start, line.end);
+    if let Some(context) = context {
+        kind = context.kind.clone();
+        content_start = normalized
+            .unit_at_or_after_source(context.content_start)
+            .map_or(line.end, |unit| unit.normalized.start)
+            .min(line.end);
+    } else if matches!(kind, BlockKind::ListItem { .. }) {
+        kind = BlockKind::Paragraph;
+        content_start = semantic_start;
+    }
+    if context.is_none() {
+        if let Some(paragraph) = first_ending_after(&syntax.paragraphs, at, |range| range)
+            .filter(|range| at <= range.start && range.start <= source_end)
+        {
+            content_start = content_start.max(normalized_at(paragraph.start).min(line.end));
+        }
+    }
+    let mut content_end = line.end;
+    let mut heading = match kind {
+        BlockKind::Heading(level) => Some(level),
+        _ => None,
+    };
+    let mut thematic_break = false;
+    if let Some(syntax) = block_syntax {
+        match syntax.role {
+            super::super::markdown_syntax::BlockRole::Heading(level) => {
+                heading = Some(level);
+                content_start = normalized_at(syntax.content.start).min(line.end);
+                content_end = normalized_at(syntax.content.end).min(line.end);
+                if !matches!(kind, BlockKind::ListItem { .. }) {
+                    kind = BlockKind::Heading(level);
+                }
+            }
+            super::super::markdown_syntax::BlockRole::Rule => {
+                thematic_break = true;
+                kind = BlockKind::Paragraph;
+                content_end = content_start;
+            }
+            _ => {}
+        }
+    }
+    // Quote markers after a list prefix belong to the container too.
+    if row.quoted() && heading.is_none() {
+        content_start +=
+            super::super::markdown_quotes::prefix(&normalized.text[content_start..content_end]);
+    }
+    kind = row.presented_kind(kind);
+    let task = first_ending_after(&syntax.tasks, at, |(range, _)| range)
+        .filter(|(range, _)| range.start <= source_end && at <= range.start)
+        .filter(|_| {
+            matches!(
+                kind,
+                BlockKind::ListItem {
+                    item_start: true,
+                    ..
+                }
+            )
+        });
+    if let Some((marker, _)) = task {
+        content_start = normalized_at(marker.end).min(content_end);
+        while content_start < content_end
+            && matches!(normalized.text.as_bytes()[content_start], b' ' | b'\t')
+        {
+            content_start += 1;
+        }
+    }
+    let definition = first_ending_after(&syntax.definitions, at, |range| range)
+        .is_some_and(|range| range.start <= source_end && at < range.end);
+    ParagraphShape {
+        content: content_start..content_end,
+        kind,
+        heading,
+        thematic_break,
+        task,
+        definition,
+    }
+}
+
+/// Project a prose row (with any rows its inline grammar or setext underline
+/// spans) as a paragraph, heading, list item or thematic break. Returns the
+/// input row after it.
+fn project_paragraph_row(
+    builder: &mut MarkdownBuilder<'_>,
+    hard_breaks: &mut Vec<usize>,
+    row: &RowContext<'_>,
+    syntax: &super::super::markdown_syntax::Blocks,
+    containers: &[&super::super::markdown_syntax::Container],
+    block_context: MarkdownBlockContext<'_>,
+    mut line_index: usize,
+) -> usize {
+    let mut shape = resolve_paragraph_shape(row, syntax);
+    if shape.definition {
+        let start = builder.output.len();
+        builder.emit_range(shape.content.start, shape.content.end);
+        if start < builder.output.len() {
+            builder.styles.push(StyleSpan {
+                range: start..builder.output.len(),
+                application: StyleApplication::Automatic("Markdown reference".into()),
+            });
+        }
+    } else {
+        (line_index, shape.content.end) = project_prose_content(
+            builder,
+            hard_breaks,
+            row,
+            syntax,
+            containers,
+            block_context.quote_context,
+            block_context.explicit_breaks,
+            shape.content.clone(),
+            line_index,
+            row.quoted(),
+            shape.thematic_break,
+        );
+    }
+    // Setext underlines are part of the same heading; the formatted view
+    // hides the whole annotation.
+    if let Some(syntax) = row.block_syntax.filter(|syntax| {
+        matches!(
+            syntax.role,
+            super::super::markdown_syntax::BlockRole::Heading(_)
+        )
+    }) {
+        while row.input_lines.get(line_index + 1).is_some_and(|next| {
+            builder
+                .unit_at(next.start)
+                .is_some_and(|unit| unit.source.start < syntax.range.end)
+        }) {
+            line_index += 1;
+        }
+    }
+    if shape.thematic_break {
+        builder.push_provenance(ProvenanceSpan {
+            formatted: row.output_start..row.output_start,
+            source: row.at..row.at,
+        });
+    }
+    let output_end = builder.output.len();
+    if row.output_start == output_end
+        && (matches!(
+            shape.kind,
+            BlockKind::ListItem { .. } | BlockKind::Heading(_)
+        ) || row.quoted())
+    {
+        seed_empty_structural_block(builder, row, &shape);
+    }
+    push_paragraph_block(builder, row, shape, output_end);
+    if let Some(ending) = row.normalized.endings.get(line_index) {
+        hard_breaks.push(builder.output.len());
+        builder.emit_unit_at(ending.normalized.start);
+    }
+    line_index + 1
+}
+
+/// Structural prefixes are source syntax. Empty blocks retain the boundary
+/// after their prefix, including an empty ATX heading.
+fn seed_empty_structural_block(
+    builder: &mut MarkdownBuilder<'_>,
+    row: &RowContext<'_>,
+    shape: &ParagraphShape<'_>,
+) {
+    let (content_start, content_end) = (shape.content.start, shape.content.end);
+    let content_at = builder.unit_at(content_start).map_or_else(
+        || {
+            row.block_syntax.map_or_else(
+                || row.final_row.unwrap_or(row.source_content_end),
+                |syntax| syntax.content.start,
+            )
+        },
+        |unit| unit.source.start,
+    );
+    let at = if shape.task.is_some() && content_start == content_end {
+        // Flow can retain the marker's terminal ending while its parser
+        // paragraph starts after that ending. The empty task caret still
+        // belongs to the marker's physical source row.
+        row.quote.map_or(content_at, |quote| quote.range.end)
+    } else if shape.heading.is_some()
+        || row.quoted()
+        || shape.task.is_some()
+        || content_start < content_end
+    {
+        content_at
+    } else {
+        row.context.map_or_else(
+            || row.quote.map_or(content_at, |quote| quote.content_start),
+            |context| context.content_start,
+        )
+    };
+    builder.push_provenance(ProvenanceSpan {
+        formatted: row.output_start..row.output_start,
+        source: at..at,
+    });
+}
+
+/// Push a prose row's block, split around any inline thematic breaks, with
+/// its inline syntax installed.
+fn push_paragraph_block(
+    builder: &mut MarkdownBuilder<'_>,
+    row: &RowContext<'_>,
+    shape: ParagraphShape<'_>,
+    output_end: usize,
+) {
+    let output_start = row.output_start;
+    let style = paragraph_style(shape.heading, &shape.kind);
+    let loose = matches!(shape.kind, BlockKind::ListItem { .. })
+        && row.list.is_some_and(|container| container.loose);
+    let mut block = Block::new(0, output_start..output_end, shape.kind, style, None);
+    block.task_checkbox = shape.task.map(|(_, checked)| *checked);
+    block.checkbox_insertable =
+        shape.heading.is_none() && !shape.thematic_break && !shape.definition;
+    block.list_loose = loose;
+    block.quote_depth = row.quote_depth;
+    block.thematic_break = shape.thematic_break;
+    let first_rule = builder
+        .inline_rules
+        .partition_point(|at| *at < output_start);
+    let rules: Vec<_> = builder.inline_rules[first_rule..]
+        .iter()
+        .copied()
+        .take_while(|at| *at <= output_end)
+        .collect();
+    if !rules.is_empty() {
+        push_blocks_around_rules(
+            builder,
+            block,
+            &rules,
+            output_start..output_end,
+            row.quote_depth,
+        );
+        return;
+    }
+    if !shape.definition && !shape.thematic_break {
+        let (content_start, content_end) = (shape.content.start, shape.content.end);
+        let body = row.normalized.source_at(content_start);
+        let heading_prefix = row
+            .block_syntax
+            .filter(|s| matches!(s.role, super::super::markdown_syntax::BlockRole::Heading(_)))
+            .map_or(0, |s| body.saturating_sub(s.range.start));
+        // Headings, quotes and list items already have the content seed
+        // emitted above. Only unseeded prose needs a row offset.
+        let empty_start = (output_start == output_end
+            && content_start < content_end
+            && !row.quoted()
+            && matches!(block.kind, BlockKind::Paragraph))
+        .then(|| body.saturating_sub(row.quote.map_or(row.at, |quote| quote.range.start)));
+        builder.install_inline_syntax(&mut block, body, empty_start, heading_prefix);
+    }
+    builder.blocks.push(block);
+}
+
+/// Build the projection from the emitted text, blocks, hard breaks and
+/// tables.
+fn finish_projection(
+    mut builder: MarkdownBuilder<'_>,
+    mut hard_breaks: Vec<usize>,
+    mut tables: Vec<super::super::MarkdownTable>,
+    revision: Revision,
+    source_content_start: usize,
+    source_content_end: usize,
+) -> FormattedDocument {
     hard_breaks.append(&mut builder.inline_hard_breaks);
     hard_breaks.sort_unstable();
     hard_breaks.dedup();
@@ -788,10 +966,106 @@ struct RowContext<'a> {
     input_lines: &'a [Range<usize>],
     line: &'a Range<usize>,
     output_start: usize,
+    /// The row's first source byte.
+    at: usize,
+    source_end: usize,
+    final_row: Option<usize>,
     quote_depth: usize,
+    quote: Option<&'a super::super::markdown_quotes::QuoteLine>,
+    list: Option<&'a super::super::markdown_syntax::Container>,
     context: Option<&'a super::super::markdown_blocks::ListLine>,
+    block_syntax: Option<&'a super::super::markdown_syntax::BlockSyntax>,
     source_content_end: usize,
-    presented_kind: &'a dyn Fn(BlockKind) -> BlockKind,
+}
+
+impl<'a> RowContext<'a> {
+    fn new(
+        normalized: &'a NormalizedText,
+        input_lines: &'a [Range<usize>],
+        line_index: usize,
+        position: &RowPosition,
+        containers: &OpenContainers<'a>,
+        syntax: &'a super::super::markdown_syntax::Blocks,
+        block_context: MarkdownBlockContext<'a>,
+        output_start: usize,
+        source_content_end: usize,
+    ) -> Self {
+        let RowPosition {
+            at,
+            source_end,
+            final_row,
+        } = *position;
+        let quote_context = block_context.quote_context;
+        let list_context = block_context.list_context;
+        let block_syntax = first_ending_after(&syntax.blocks, at, |block| &block.range)
+            .filter(|block| block.range.start <= source_end);
+        let quote = quote_context
+            .get(
+                quote_context
+                    .partition_point(|line| line.range.start <= at)
+                    .saturating_sub(1),
+            )
+            .filter(|line| line.range.start <= at && at <= line.range.end);
+        let quote_depth = containers
+            .quote_depth()
+            .max(quote.map_or(0, |line| line.depth));
+        let context_at = quote.map_or(at, |quote| at.max(quote.content_start));
+        let context = list_context
+            .get(
+                list_context
+                    .partition_point(|(range, _)| range.start <= context_at)
+                    .saturating_sub(1),
+            )
+            .filter(|(range, _)| range.start <= context_at && context_at <= range.end)
+            .map(|(_, context)| context);
+        Self {
+            normalized,
+            input_lines,
+            line: &input_lines[line_index],
+            output_start,
+            at,
+            source_end,
+            final_row,
+            quote_depth,
+            quote,
+            list: containers.innermost_list(),
+            context,
+            block_syntax,
+            source_content_end,
+        }
+    }
+
+    fn quoted(&self) -> bool {
+        self.quote_depth > 0
+    }
+
+    /// The presented kind of a block on this row: its list context's kind,
+    /// a quoted row's enclosing list item, or `fallback`.
+    fn presented_kind(&self, fallback: BlockKind) -> BlockKind {
+        let kind = if let Some(context) = self.context {
+            context.kind.clone()
+        } else if self.quote_depth > 0 && !self.normalized.text[self.line.clone()].trim().is_empty()
+        {
+            self.list
+                .and_then(|container| container.list.clone())
+                .map(|mut kind| {
+                    if let BlockKind::ListItem {
+                        item_start,
+                        container_start,
+                        ..
+                    } = &mut kind
+                    {
+                        *item_start = self.at <= self.list.unwrap().range.start;
+                        *container_start &= *item_start;
+                    }
+                    kind
+                })
+                .unwrap_or(fallback)
+        } else {
+            fallback
+        };
+        markdown_presented_kind(kind)
+    }
 }
 
 /// Project a GFM pipe table and return the input row after it.
@@ -807,13 +1081,12 @@ fn project_pipe_table(
         normalized,
         input_lines,
         quote_depth,
-        presented_kind,
         ..
     } = *row;
     // All table rows belong to the same enclosing list item. Only
     // its first projected block can own an authored list marker.
     let table_kind = |first: bool| {
-        let mut kind = presented_kind(BlockKind::Paragraph);
+        let mut kind = row.presented_kind(BlockKind::Paragraph);
         if !first {
             if let BlockKind::ListItem {
                 item_start,
@@ -866,7 +1139,6 @@ fn project_html_block(
         output_start,
         quote_depth,
         source_content_end,
-        presented_kind,
         ..
     } = *row;
     let first = line_index;
@@ -883,7 +1155,7 @@ fn project_html_block(
         if let Some(end) = markdown_html_tables::project(
             builder,
             html.range.start,
-            presented_kind(BlockKind::Paragraph),
+            row.presented_kind(BlockKind::Paragraph),
             quote_depth,
             hard_breaks,
             tables,
@@ -926,7 +1198,7 @@ fn project_html_block(
         builder.blocks.push(Block::new(
             0,
             output_start..builder.output.len(),
-            presented_kind(BlockKind::Paragraph),
+            row.presented_kind(BlockKind::Paragraph),
             "Paragraph".into(),
             None,
         ));
@@ -954,7 +1226,7 @@ fn project_html_block(
             .blocks
             .extend(fragment.blocks().iter().cloned().map(|mut block| {
                 block.range = block.range.start + output_start..block.range.end + output_start;
-                block.kind = presented_kind(block.kind.clone());
+                block.kind = row.presented_kind(block.kind.clone());
                 block.quote_depth = quote_depth;
                 block.markdown_html = true;
                 block
@@ -1012,7 +1284,6 @@ fn project_indented_code(
         quote_depth,
         context,
         source_content_end,
-        presented_kind,
         ..
     } = *row;
     let first = line_index;
@@ -1071,7 +1342,7 @@ fn project_indented_code(
         None,
     ));
     if let Some(block) = builder.blocks.last_mut() {
-        block.kind = presented_kind(block.kind.clone());
+        block.kind = row.presented_kind(block.kind.clone());
         block.quote_depth = quote_depth;
         block.code_language_label = true;
     }
@@ -1102,7 +1373,6 @@ fn project_fenced_code(
         quote_depth,
         context,
         source_content_end,
-        presented_kind,
         ..
     } = *row;
     let mut closing = line_index + 1;
@@ -1206,7 +1476,7 @@ fn project_fenced_code(
         ));
     }
     if let Some(block) = builder.blocks.last_mut() {
-        block.kind = presented_kind(block.kind.clone());
+        block.kind = row.presented_kind(block.kind.clone());
         block.quote_depth = quote_depth;
         block.code_language = language;
         block.code_language_label = true;

@@ -32,13 +32,6 @@
 
 ## Structure
 
-- **Break up the rest of `project_markdown_lines`** (~500 lines) in
-  [markdown_builder.rs](src/core/document/projection/markdown_builder.rs).
-  Partly done: the table, HTML, code and prose emitters are separate, and
-  `splice_line_local_projection` and `parse_inline_depth` were split. The rest
-  is the per-row context lookup and paragraph block construction, which share
-  about 15 mutable locals; splitting them needs a row-state struct rather than
-  a pure extraction.
 - **Drop `FormattedDocument`'s lazy flat-text copy** once its callers use the
   tree. Measured on a 456 KB Markdown document: flattening costs ~25 µs per
   342 KB, so the cost is memory, not time. Each materializing edit keeps a
