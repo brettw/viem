@@ -670,13 +670,13 @@ mod tests {
             for _ in 0..60 {
                 let top = core.layout(view).unwrap().viewport_top();
                 let before = core.command_state(view).unwrap().cursor();
-                core.handle_with_layout(view, key(motion.clone())).unwrap();
+                core.handle_with_layout(view, key(motion)).unwrap();
                 if (core.layout(view).unwrap().viewport_top() - top).abs() < 0.01 {
                     // The first page that cannot scroll reaches the extreme row
                     // at the desired column, and a further page stays there.
                     assert_ne!(before, target, "{motion:?} reached the edge row before resting");
                     assert_eq!(core.command_state(view).unwrap().cursor(), target, "{motion:?}");
-                    core.handle_with_layout(view, key(motion.clone())).unwrap();
+                    core.handle_with_layout(view, key(motion)).unwrap();
                     assert_eq!(core.command_state(view).unwrap().cursor(), target, "{motion:?}");
                     rested = true;
                     break;

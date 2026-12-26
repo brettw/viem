@@ -11653,7 +11653,7 @@ mod tests {
         };
         let mut provider = crate::layout::MockTextMeasurementProvider::new();
         provider.set_metrics_generation(MetricsGeneration(3));
-        let valid = provider.shape_batch(&[request.clone()]).unwrap().remove(0);
+        let valid = provider.shape_batch(std::slice::from_ref(&request)).unwrap().remove(0);
         validate_response(&valid, &request, text).unwrap();
 
         let mut wrong_environment = valid.clone();
@@ -11772,7 +11772,7 @@ mod tests {
         };
         let mut provider = crate::layout::MockTextMeasurementProvider::new();
         provider.set_default_font_is_monospaced(true);
-        let valid = provider.shape_batch(&[request.clone()]).unwrap().remove(0);
+        let valid = provider.shape_batch(std::slice::from_ref(&request)).unwrap().remove(0);
         assert_eq!(valid.clusters.len(), 1);
         assert_eq!(valid.clusters[0].text_range, 10..12);
         validate_response(&valid, &request, request.text).unwrap();
@@ -11809,7 +11809,7 @@ mod tests {
             ..request.clone()
         };
         let legacy_tail = provider
-            .shape_batch(&[legacy_tail_shape_request.clone()])
+            .shape_batch(std::slice::from_ref(&legacy_tail_shape_request))
             .unwrap()
             .remove(0);
         let legacy_tail_contract_request = ShapeRequest {
@@ -11896,7 +11896,7 @@ mod tests {
             context_after: "",
             ..request
         };
-        let valid = provider.shape_batch(&[request.clone()]).unwrap().remove(0);
+        let valid = provider.shape_batch(std::slice::from_ref(&request)).unwrap().remove(0);
         let mut gap = valid.clone();
         gap.clusters.remove(1);
         gap.visual_order = vec![0, 1];

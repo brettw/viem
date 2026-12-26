@@ -1147,7 +1147,7 @@ pub(super) fn preserve_empty_item_boundaries(
     for (at, depth) in support.into_iter().rev() {
         let blank = document.encoding().encode_fragment(&format!(
             "{}{}",
-            "> ".repeat(depth as usize),
+            "> ".repeat(depth),
             document.file_format().spelling()
         ))?;
         composition.splice(at..at, &blank);

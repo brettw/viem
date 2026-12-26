@@ -176,7 +176,7 @@ mod tests {
             purpose: ShapePurpose::MetricsAndRenderData,
             render_run_policy: p.render_run_policy(),
         };
-        let actual = shape_with_fallback(&mut p, &[request.clone()]).unwrap();
+        let actual = shape_with_fallback(&mut p, std::slice::from_ref(&request)).unwrap();
         let fallback = ResolvedTextStyle {
             direction: default.direction,
             language: default.language.clone(),

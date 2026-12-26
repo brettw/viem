@@ -1039,7 +1039,7 @@ fn region_provenance_indices(
         }
         first..runs.partition_point_start(old_formatted.end)
     } else {
-        contained_interval_indices(runs, &old_formatted)?
+        contained_interval_indices(runs, old_formatted)?
     };
     // A table row can end in an empty cell. Its caret contributor belongs to
     // this row even though it occupies the half-open formatted endpoint.

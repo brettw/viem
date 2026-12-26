@@ -440,7 +440,7 @@ impl<P: TextMeasurementProvider> CoreScriptHost<'_, P> {
             let text = joined.as_ref().map_or(local.as_str(), |(text, starts)| &text[starts[line - 1]..]);
             let mut matches = Vec::new();
             let mut start = 0;
-            while let Some(found) = crate::vimscript::regex::find_at(&compiled, &text, start, &mut fuel)? {
+            while let Some(found) = crate::vimscript::regex::find_at(&compiled, text, start, &mut fuel)? {
                 if found.start > local.len() { break; }
                 let subpattern = found.groups.iter().skip(1).position(Option::is_some).map_or(1, |index| index + 2);
                 matches.push((found.start..found.end, subpattern));

@@ -501,7 +501,7 @@ impl TableParser {
                 self.current = Some(TableSyntax {
                     range: range.clone(),
                     columns: alignments
-                        .into_iter()
+                        .iter()
                         .map(|a| match a {
                             Alignment::None => TableAlignment::Unspecified,
                             Alignment::Left => TableAlignment::Left,

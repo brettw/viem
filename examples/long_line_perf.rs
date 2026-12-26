@@ -48,7 +48,7 @@ fn time<T>(series: &mut Series, label: &str, operation: impl FnOnce() -> T) -> T
 }
 
 fn key(core: &mut Editor, view: ViewId, key: Key) {
-    core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(key.clone())))
+    core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(key)))
         .unwrap_or_else(|error| panic!("{key:?}: {error:?}"));
 }
 
@@ -231,7 +231,7 @@ fn main() {
         // Caret motions within the long line.
         let mut motions = Series::default();
         for k in [Key::Char('0'), Key::Char('$'), Key::Char('0')] {
-            time(&mut motions, "motion", || key(&mut core, view, k.clone()));
+            time(&mut motions, "motion", || key(&mut core, view, k));
         }
         section.insert("line_start_end".into(), motions.summary());
         let mut words = Series::default();

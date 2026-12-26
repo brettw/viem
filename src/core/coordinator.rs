@@ -2594,7 +2594,7 @@ impl<P: TextMeasurementProvider> Core<P> {
 
     /// The default paragraph's shaping style and line spacing.
     fn default_paragraph_metrics(&self) -> Result<(crate::layout::ResolvedTextStyle, crate::document::LineSpacing), CoreError> {
-        let malformed = |message: &'static str| CoreError::Layout(LayoutError::MalformedMeasurement(message.into()));
+        let malformed = |message: &'static str| CoreError::Layout(LayoutError::MalformedMeasurement(message));
         self.with_default_style_sheet(|sheet| {
             let paragraph = sheet.default_paragraph_style().map_err(|_| malformed("Invalid default paragraph style"))?;
             let style = crate::layout::shaping_style(&paragraph.character).map_err(|_| malformed("Invalid default paragraph font"))?;
@@ -12433,7 +12433,7 @@ mod tests {
         let (provider, _, calls, generation) = ControlledFailureProvider::new_counted();
         let invalidation = Arc::clone(&provider.invalidate_during_shape);
         invalidation.store(true, Ordering::Release);
-        let mut document = Document::new(&"one line of text\n".repeat(100_000));
+        let mut document = Document::new("one line of text\n".repeat(100_000));
         // This oversized fixture checks metric retries and undo identity, not
         // retention pruning when the active projection exceeds its byte target.
         document.set_history_retention_policy(crate::document::HistoryRetentionPolicy::unlimited());

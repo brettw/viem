@@ -42,7 +42,7 @@ pub(in crate::document) fn numbering(blocks: &[Block]) -> BTreeMap<ContainerIden
                     let counter = next.entry(list).or_insert(1);
                     let ordinal = if item(&block.containers) == Some(member.container.id) {
                         if let BlockKind::ListItem { ordinal, .. } = block.kind {
-                            u64::from(ordinal)
+                            ordinal
                         } else {
                             *counter
                         }
@@ -147,7 +147,7 @@ fn markdown(
             || block.style.is_code_block()
         {
             let text = &document.text()[block.range.clone()];
-            let fence = "`".repeat(longest_run(&text, '`').max(2) + 1);
+            let fence = "`".repeat(longest_run(text, '`').max(2) + 1);
             output.push_str(&fence);
             output.push_str(fence_language(block));
             output.push('\n');

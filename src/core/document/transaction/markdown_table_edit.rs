@@ -947,7 +947,7 @@ impl Document {
             .slice(range.clone())
             .map_err(DocumentError::FormattedTextStorage)?;
         let mut boundaries = vec![range.start, range.end];
-        for span in self.projection().style_spans_for_region(&range) {
+        for span in self.projection().style_spans_for_region(range) {
             boundaries.push(span.range.start.max(range.start));
             boundaries.push(span.range.end.min(range.end));
         }

@@ -161,7 +161,7 @@ fn disjoint_edits_in_one_long_literal_line_keep_separate_projection_windows() {
 
 #[test]
 fn distant_group_undo_copies_only_changed_source_bytes() {
-    let mut document = Document::new(&"a".repeat(8 * 1024 * 1024));
+    let mut document = Document::new("a".repeat(8 * 1024 * 1024));
     document.begin_edit_group();
     document.replace(10..11, "XX").unwrap();
     document.replace(8 * 1024 * 1024 - 10..8 * 1024 * 1024 - 9, "YYY").unwrap();

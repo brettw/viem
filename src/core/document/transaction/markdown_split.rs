@@ -1102,7 +1102,7 @@ fn link_scopes(document: &Document, line: &Range<usize>) -> Result<Vec<Scope>, D
     let normalized = normalize(&decoded, document.file_format());
     let mapper = super::super::rich_text::Builder::new(&normalized, document.revision());
     let mut scopes = Vec::new();
-    for reference in projection.inline_references_for_region(&line) {
+    for reference in projection.inline_references_for_region(line) {
         let opening = reference.source.start..reference.label_source.start;
         let closing = reference.label_source.end..reference.source.end;
         scopes.push(Scope {

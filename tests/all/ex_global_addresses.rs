@@ -274,7 +274,7 @@ fn coordinator_global_scans_search_matches_once_for_any_number_of_targets() {
     // Every target's edit restarts the highlight scanner for the `:g` pattern.
     // Scanning between replayed inputs would grow with the targets.
     let scan = |lines: usize| {
-        let mut core = Core::new(Document::new(&"alpha\n".repeat(lines)));
+        let mut core = Core::new(Document::new("alpha\n".repeat(lines)));
         let view = core.add_view(MockTextMeasurementProvider::new(), 250., 200.);
         success(core_ex(&mut core, view, ":set hlsearch"));
         let (output, work) = viem_core::document::measure_document_work(||

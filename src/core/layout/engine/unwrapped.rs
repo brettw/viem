@@ -1683,7 +1683,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                 .transpose()?
                 .filter(|_| !ends_document(&paragraph.style));
             let inputs = super::line_layout_inputs(
-                &line_range,
+                line_range,
                 &paragraph,
                 next.as_ref(),
                 style_runs,
@@ -1691,7 +1691,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
             );
             let mut resolved_gap = 0.;
             if let Some(next) = &next {
-                if starts_new_paragraph(&paragraph, &next) {
+                if starts_new_paragraph(&paragraph, next) {
                     let (position, limited) = block_box::editable_flow_position(
                         Some(y),
                         height + block_box::between(&paragraph.style, &next.style) * view.scale,

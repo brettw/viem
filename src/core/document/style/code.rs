@@ -945,7 +945,7 @@ mod tests {
         };
         let mut sheet = default_sheet();
         let id = resolve_name(&sheet, "Keyword").unwrap().clone();
-        document.install_code_presentation(Arc::new(sheet.clone()), &[run.clone()]);
+        document.install_code_presentation(Arc::new(sheet.clone()), std::slice::from_ref(&run));
         let mut view = ViewLayout::new(400., 200.);
         let mut engine = LayoutEngine::new(MockTextMeasurementProvider::new());
         engine.relayout(&document, &mut view).unwrap();
@@ -962,7 +962,7 @@ mod tests {
             alpha: 1.,
         });
         sheet.revision.0 += 1;
-        document.install_code_presentation(Arc::new(sheet.clone()), &[run.clone()]);
+        document.install_code_presentation(Arc::new(sheet.clone()), std::slice::from_ref(&run));
         view.invalidate_syntax_presentation(false);
         engine.relayout(&document, &mut view).unwrap();
         assert_eq!(

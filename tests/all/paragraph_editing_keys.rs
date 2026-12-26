@@ -409,7 +409,7 @@ fn empty_quote_enter_and_list_backspace_reset_while_other_block_backspace_joins(
         let cursor = if joins_quote { at - 1 } else { at };
         let after = if joins_quote { expected.replacen('\n', "", 1) } else { expected.to_owned() };
         assert_eq!(core.document().text(), after, "{source}");
-        let block = core.document().projection().blocks().into_iter()
+        let block = core.document().projection().blocks().iter()
             .find(|block| block.range.start <= cursor && cursor <= block.range.end).unwrap();
         assert_eq!(block.style.0, "Paragraph", "{source}");
         assert_eq!(core.command_state(view).unwrap().cursor(), cursor);

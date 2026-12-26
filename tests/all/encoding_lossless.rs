@@ -256,7 +256,7 @@ fn markdown_with_malformed_utf16_keeps_syntax_bom_and_history_losslessly() {
         )
         .unwrap();
 
-        assert_eq!(document.text(), format!("{REPLACEMENT}"));
+        assert_eq!(document.text(), REPLACEMENT.to_string());
         assert_eq!(document.source_bytes(), source);
         assert_eq!(document.decoding_diagnostics()[0].source_range, 10..12);
         assert_eq!(document.decoding_diagnostics()[0].formatted_range, 0..3);
@@ -267,7 +267,7 @@ fn markdown_with_malformed_utf16_keeps_syntax_bom_and_history_losslessly() {
         assert!(document.decoding_diagnostics().is_empty());
 
         assert!(document.undo());
-        assert_eq!(document.text(), format!("{REPLACEMENT}"));
+        assert_eq!(document.text(), REPLACEMENT.to_string());
         assert_eq!(document.source_bytes(), source);
         assert_eq!(document.decoding_diagnostics()[0].source_range, 10..12);
 

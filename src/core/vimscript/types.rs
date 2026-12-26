@@ -565,7 +565,7 @@ fn parse_inner(src: &[u8], at: &mut usize, depth: usize) -> Result<Type, VimErro
         while src.get(super::expr::skip_white(src, *at)) != Some(&b'>') {
             *at = super::expr::skip_white(src, *at);
             if rest.is_some() {
-                return Err(VimError::new(1539, "Variadic type must be last").into());
+                return Err(VimError::new(1539, "Variadic type must be last"));
             }
             if src.get(*at..).is_some_and(|s| s.starts_with(b"...")) {
                 *at += 3;

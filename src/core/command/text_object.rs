@@ -730,11 +730,11 @@ fn tag_block(tags: &[Tag], from: usize, old_end: usize, scope: TextObjectScope, 
     loop {
         let mut start = None;
         for _ in 0..count {
-            let found = unclosed_start_before(&tags, start.map_or(from, |index: usize| tags[index].range.start))?;
+            let found = unclosed_start_before(tags, start.map_or(from, |index: usize| tags[index].range.start))?;
             start = Some(found);
         }
         let start = start?;
-        match matching_end_tag(&tags, start) {
+        match matching_end_tag(tags, start) {
             Some(end) if tags[end].range.start >= old_end => {
                 return Some(match scope {
                     TextObjectScope::Around => tags[start].range.start..tags[end].range.end,

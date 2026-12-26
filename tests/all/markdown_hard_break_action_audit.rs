@@ -58,7 +58,7 @@ fn hard_breaks_inside_inline_scopes_and_visible_html_preserve_text_and_history()
                             block
                                 .containers
                                 .iter()
-                                .map(|member| member.container.kind.clone())
+                                .map(|member| member.container.kind)
                                 .collect::<Vec<_>>(),
                         )
                     })
@@ -131,7 +131,7 @@ fn hard_breaks_inside_inline_scopes_and_visible_html_preserve_text_and_history()
                             block
                                 .containers
                                 .iter()
-                                .map(|member| member.container.kind.clone())
+                                .map(|member| member.container.kind)
                                 .collect::<Vec<_>>()
                         ))
                         .collect::<Vec<_>>(),
@@ -263,7 +263,7 @@ fn comment_body_break_preserves_encoded_source_and_owner_prefixes() {
                         block
                             .containers
                             .iter()
-                            .map(|member| member.container.kind.clone())
+                            .map(|member| member.container.kind)
                             .collect::<Vec<_>>(),
                     )
                 })
@@ -295,7 +295,7 @@ fn comment_body_break_preserves_encoded_source_and_owner_prefixes() {
                         block
                             .containers
                             .iter()
-                            .map(|member| member.container.kind.clone())
+                            .map(|member| member.container.kind)
                             .collect::<Vec<_>>(),
                     ))
                     .collect::<Vec<_>>(),
@@ -363,7 +363,7 @@ fn comment_continuations_preserve_whitespace_beyond_list_indentation() {
                         block
                             .containers
                             .iter()
-                            .map(|member| member.container.kind.clone())
+                            .map(|member| member.container.kind)
                             .collect::<Vec<_>>(),
                     )
                 })
@@ -403,7 +403,7 @@ fn comment_continuations_preserve_whitespace_beyond_list_indentation() {
                         block
                             .containers
                             .iter()
-                            .map(|member| member.container.kind.clone())
+                            .map(|member| member.container.kind)
                             .collect::<Vec<_>>(),
                     ))
                     .collect::<Vec<_>>(),

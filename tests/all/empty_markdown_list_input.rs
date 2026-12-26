@@ -126,7 +126,7 @@ fn filling_empty_items_beside_blank_lines_recomputes_list_looseness_and_ownershi
             assert_eq!(reopened.text(), document.text());
             let structure = |document: &Document| document.projection().blocks().iter().map(|block| (block.range.clone(),
                 block.kind.clone(), block.list_loose, block.containers.iter()
-                    .map(|member| (member.container.kind.clone(), member.starts_here, member.ends_here)).collect::<Vec<_>>()))
+                    .map(|member| (member.container.kind, member.starts_here, member.ends_here)).collect::<Vec<_>>()))
                 .collect::<Vec<_>>();
             assert_eq!(structure(&reopened), structure(&document), "{source:?} at {at}");
             assert!(document.undo()); assert_eq!(document.source_bytes(), source.as_bytes());

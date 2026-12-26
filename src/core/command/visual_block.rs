@@ -1018,8 +1018,8 @@ mod tests {
             let view = core.add_view(MockTextMeasurementProvider::new(), 300.0, 100.0);
             let snapshot = core.layout(view).unwrap().snapshot().unwrap();
             let selection = BlockSelection::new(
-                endpoint(&snapshot, &snapshot.rows[0]),
-                endpoint(&snapshot, &snapshot.rows[1]),
+                endpoint(snapshot, &snapshot.rows[0]),
+                endpoint(snapshot, &snapshot.rows[1]),
                 0.0,
                 30.0,
             )

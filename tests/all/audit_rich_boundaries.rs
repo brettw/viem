@@ -26,7 +26,7 @@ fn exact(core: &Core<MockTextMeasurementProvider>) {
 }
 
 fn key(core: &mut Core<MockTextMeasurementProvider>, view: ViewId, key: Key) {
-    let result = core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(key.clone())))
+    let result = core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(key)))
         .unwrap_or_else(|error| panic!("{key:?}: {error:?}, source {:?}", String::from_utf8_lossy(&core.document().source_bytes())));
     if let Some(command) = result.command {
         assert!(matches!(command.status, CommandStatus::Complete | CommandStatus::Pending | CommandStatus::Cancelled), "{key:?}: {:?}", command.status);
@@ -125,7 +125,7 @@ fn nested_list_quote_fences_accept_enter_and_backspace() {
             let initial = core.document().text().to_owned();
             let kind = core.document().projection().blocks()[0].kind.clone();
             let quote_depth = core.document().projection().blocks()[0].quote_depth;
-            key(&mut core, view, action.clone());
+            key(&mut core, view, action);
             assert_eq!(core.document().text(), if action == Key::Enter { format!("\n{initial}") } else { initial });
             let block = &core.document().projection().blocks()[0];
             if action == Key::Backspace {

@@ -93,7 +93,7 @@ pub(super) fn markdown_document(document: &FormattedDocument) -> String {
     let blocks = semantic.blocks();
     let has_containers = blocks.iter().any(|block| !block.containers.is_empty());
     if has_containers {
-        containers::write(&semantic, blocks, &mut output);
+        containers::write(semantic, blocks, &mut output);
     }
     let mut index = if has_containers { blocks.len() } else { 0 };
     while index < blocks.len() {
@@ -116,7 +116,7 @@ pub(super) fn markdown_document(document: &FormattedDocument) -> String {
             // several hard lines. Adjacent code paragraphs stay distinct.
             let text = &semantic.text()[block.range.clone()];
             {
-                let fence = "`".repeat(longest_run(&text, '`').max(2) + 1);
+                let fence = "`".repeat(longest_run(text, '`').max(2) + 1);
                 output.push_str(&fence);
                 output.push_str(fence_language(block));
                 output.push('\n');
@@ -159,7 +159,7 @@ pub(super) fn markdown_document(document: &FormattedDocument) -> String {
         // Container syntax (especially >) does not make its first visible
         // text safe from Markdown's paragraph/list marker grammar.
         output.line_prefix = MarkdownLinePrefix::Empty;
-        inline(&semantic, body, &mut output);
+        inline(semantic, body, &mut output);
         output.push_str(&close);
         index += 1;
     }
@@ -229,7 +229,7 @@ fn markdown_inline_text(
     for tag in &decorations { output.push_str(&format!("<{tag}>")); }
     if code {
         let visible = text;
-        let marker = "`".repeat(longest_run(&visible, '`') + 1);
+        let marker = "`".repeat(longest_run(visible, '`') + 1);
         let pad = if visible.starts_with('`')
             || visible.ends_with('`')
             || (visible.starts_with(' ') && visible.ends_with(' ') && !visible.trim().is_empty())

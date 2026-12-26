@@ -603,7 +603,7 @@ mod tests {
         ] {
             let (found, words, _) = collect(&document, at, direction, 13);
             assert_eq!(found.text, prefix);
-            assert_eq!(words, [word.clone()]);
+            assert_eq!(words, std::slice::from_ref(&word));
         }
     }
 

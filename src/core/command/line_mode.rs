@@ -2548,7 +2548,7 @@ impl CommandInterpreter {
             .filter(|size| *size <= 1_000_000)
             .ok_or(DocumentError::UnsupportedFormatting)?;
         let mut edits = Vec::new();
-        let lists = document.projection().list_window(&range).structure.lists;
+        let lists = document.projection().list_window(range).structure.lists;
         for row in snapshot.rows.iter() {
             if row.text_range.start >= range.end || row.text_range.end <= range.start {
                 continue;

@@ -27,7 +27,7 @@ fn editor(source: &str, width: f32, lines: LineMode, column: usize) -> (Editor, 
 }
 
 fn press(core: &mut Editor, view: ViewId, key: Key, case: &str) {
-    core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(key.clone())))
+    core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(key)))
         .unwrap_or_else(|err| panic!("{case}, {key:?}: {err:?}"));
 }
 
@@ -61,7 +61,7 @@ fn tab_visits_each_origin_once_in_both_directions_then_stops_at_the_first() {
                 for (key, expected) in cells.iter().skip(1).map(|r| (Key::Tab, r))
                     .chain(cells.iter().rev().skip(1).map(|r| (Key::BackTab, r)))
                 {
-                    press(&mut core, view, key.clone(), &case);
+                    press(&mut core, view, key, &case);
                     let state = core.command_state(view).unwrap();
                     let selection = (!expected.is_empty()).then_some(expected.start);
                     assert_eq!((state.visual_anchor(), state.cursor()), (selection, expected.end),

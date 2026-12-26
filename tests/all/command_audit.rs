@@ -595,7 +595,7 @@ fn insert_indentation_changes_keep_ctrl_u_floor_and_history_valid() {
                 .unwrap();
                 key(&mut core, view, Key::Char('i'));
                 for action in &actions {
-                    key(&mut core, view, action.clone());
+                    key(&mut core, view, *action);
                 }
                 key(&mut core, view, Key::Char('x'));
                 key(&mut core, view, Key::Ctrl('u'));

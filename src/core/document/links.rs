@@ -2012,7 +2012,7 @@ fn unique_heading_slug(
 /// Preserve label formatting while preventing bare URLs from relinking on removal.
 pub(super) fn protect_unlinked_label(label: &str) -> String {
     let mut protected = label.to_owned();
-    let code: Vec<_> = pulldown_cmark::Parser::new(&label)
+    let code: Vec<_> = pulldown_cmark::Parser::new(label)
         .into_offset_iter()
         .filter_map(|(event, range)| {
             matches!(event, pulldown_cmark::Event::Code(_)).then_some(range)
@@ -2024,7 +2024,7 @@ pub(super) fn protect_unlinked_label(label: &str) -> String {
         if at < consumed || code.iter().any(|range| range.contains(&at)) {
             continue;
         }
-        if let Some((end, _)) = super::markdown_syntax::autolink(&label, at, label.len()) {
+        if let Some((end, _)) = super::markdown_syntax::autolink(label, at, label.len()) {
             links.push(at..end);
             consumed = end;
         }

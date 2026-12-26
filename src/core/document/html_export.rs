@@ -75,7 +75,7 @@ impl HtmlExport {
         let mut links = Vec::new();
         if let Some((source, encoding, endings)) = &self.source {
             let bytes = source.bytes();
-            let decoded = encoding.decode(&bytes).map_err(DocumentError::from)?;
+            let decoded = encoding.decode(&bytes)?;
             let input = super::line_endings::normalize(&decoded, *endings);
             links = export_links(&self.projection, &input);
         }

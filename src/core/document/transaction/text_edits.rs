@@ -570,7 +570,7 @@ impl Document {
                         let syntax = "<br>";
                         patches.push(SourcePatch::primary(
                             source,
-                            self.encoding().encode_fragment(&syntax)?,
+                            self.encoding().encode_fragment(syntax)?,
                         ));
                     }
                 }

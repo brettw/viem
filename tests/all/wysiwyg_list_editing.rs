@@ -446,7 +446,7 @@ fn selected_list_body_deletion_after_prose_reopens_in_both_directions() {
                         text_offset: anchor, affinity: BoundaryAffinity::Downstream }).unwrap();
                     core.handle(view, CoreEvent::PlaceCursor { document_revision: core.document().revision(),
                         text_offset: caret, affinity: BoundaryAffinity::Downstream, extend_selection: true }).unwrap();
-                    core.handle(view, CoreEvent::Input(InputEvent::Key(key.clone()))).unwrap();
+                    core.handle(view, CoreEvent::Input(InputEvent::Key(key))).unwrap();
                     assert_eq!(core.document().text(), "text\n", "{source:?} {key:?} reverse={reverse} {encoding:?} {file_format:?}");
                     assert_eq!(core.document().source_bytes(), expected, "{source:?} {key:?} reverse={reverse} {encoding:?} {file_format:?}");
                     assert_list_reopens(core.document());

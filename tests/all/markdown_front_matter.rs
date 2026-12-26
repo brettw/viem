@@ -213,7 +213,7 @@ fn assert_key_edit(source: &str, at: usize, keys: &[Key], expected: &str, front_
     .unwrap();
     for key in keys {
         let outcome = core
-            .handle_with_layout(view, CoreEvent::Input(InputEvent::Key(key.clone())))
+            .handle_with_layout(view, CoreEvent::Input(InputEvent::Key(*key)))
             .unwrap_or_else(|error| panic!("{source:?}, at {at}, {keys:?}: {error:?}"));
         if let Some(command) = outcome.command {
             assert!(

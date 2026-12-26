@@ -4,7 +4,7 @@ use viem_core::Document;
 use viem_core::command::{CommandStatus, InputEvent, Key};
 
 fn audit_key(core: &mut viem_core::Core<MockTextMeasurementProvider>, view: viem_core::ViewId, key: Key) {
-    let outcome = core.handle_with_layout(view, viem_core::CoreEvent::Input(InputEvent::Key(key.clone())))
+    let outcome = core.handle_with_layout(view, viem_core::CoreEvent::Input(InputEvent::Key(key)))
         .unwrap_or_else(|error| panic!("{key:?}: {error:?}"));
     if let Some(command) = outcome.command {
         assert!(matches!(command.status, CommandStatus::Complete | CommandStatus::Pending)

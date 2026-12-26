@@ -726,7 +726,7 @@ impl FormattedDocument {
                     .iter()
                     .map(|member| {
                         (
-                            member.container.kind.clone(),
+                            member.container.kind,
                             member.container.style.clone(),
                             member.starts_here,
                             member.ends_here,

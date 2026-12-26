@@ -1888,7 +1888,7 @@ pub(super) fn preserve_edited_paragraph_boundaries(
         }
     }
     for (at, depth) in boundaries {
-        let prefix = "> ".repeat(depth as usize);
+        let prefix = "> ".repeat(depth);
         let suffix = document
             .encoding()
             .encode_fragment(&format!("{prefix}{}", document.file_format().spelling()))?;

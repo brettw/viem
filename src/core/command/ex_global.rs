@@ -62,8 +62,8 @@ impl CommandInterpreter {
             })?;
             let limits = RegexLimits::default();
             let regex = CompiledRegex::compile(
-                &pattern,
-                self.search_options.case_insensitive(&pattern)?,
+                pattern,
+                self.search_options.case_insensitive(pattern)?,
                 limits,
             )?;
             let snapshot = document.hard_line_snapshot();

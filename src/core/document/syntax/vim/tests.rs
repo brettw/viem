@@ -556,7 +556,7 @@ fn zero_width_end_finishes_before_the_real_newline() {
 #[test]
 fn bundled_conf_file_loads_without_partial_translation() {
     let p = VimProgram::load_directory(
-        &bundled_syntax_directory(),
+        bundled_syntax_directory(),
         "conf",
         VimLoadLimits::default(),
     )
@@ -574,7 +574,7 @@ fn bundled_conf_file_loads_without_partial_translation() {
 #[test]
 fn bundled_dosini_file_preserves_declarations() {
     let p = VimProgram::load_directory(
-        &bundled_syntax_directory(),
+        bundled_syntax_directory(),
         "dosini",
         VimLoadLimits::default(),
     )
@@ -592,7 +592,7 @@ fn bundled_dosini_file_preserves_declarations() {
 #[test]
 fn bundled_debsources_loads_nested_shared_runtime_and_highlights_versions() {
     let p = VimProgram::load_directory(
-        &bundled_syntax_directory(),
+        bundled_syntax_directory(),
         "debsources",
         VimLoadLimits::default(),
     )

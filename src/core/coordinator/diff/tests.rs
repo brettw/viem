@@ -464,8 +464,8 @@ fn a_view_of_four_rows_shows_a_tall_change_from_its_top() {
 
 #[test]
 fn scrollbar_marks_show_own_changes_and_the_other_sides_filler() {
-    let (mut base, base_view, mut new, new_view, session) = three_changes(true);
-    let (marks, extent) = session.scrollbar_marks(&mut new, new_view, Side::New).unwrap();
+    let (base, base_view, new, new_view, session) = three_changes(true);
+    let (marks, extent) = session.scrollbar_marks(&new, new_view, Side::New).unwrap();
     assert!((f64::from(extent) - prefix(&new, new_view, new.document().line_count())).abs() < 0.5);
     let added: Vec<_> = marks.iter().filter(|mark| mark.added).collect();
     let removed: Vec<_> = marks.iter().filter(|mark| !mark.added).collect();
@@ -475,15 +475,15 @@ fn scrollbar_marks_show_own_changes_and_the_other_sides_filler() {
     // The removal shows at its filler, which has height when aligned.
     assert_eq!(removed.len(), 1);
     assert!(removed[0].bottom > removed[0].top);
-    let (base_marks, _) = session.scrollbar_marks(&mut base, base_view, Side::Base).unwrap();
+    let (base_marks, _) = session.scrollbar_marks(&base, base_view, Side::Base).unwrap();
     assert_eq!(base_marks.iter().filter(|mark| !mark.added).count(), 2, "line 20 and the removed lines");
     assert_eq!(base_marks.iter().filter(|mark| mark.added).count(), 1, "filler for the added line");
 }
 
 #[test]
 fn unaligned_scrollbar_marks_show_the_other_side_as_a_point() {
-    let (_, _, mut new, new_view, session) = three_changes(false);
-    let (marks, _) = session.scrollbar_marks(&mut new, new_view, Side::New).unwrap();
+    let (_, _, new, new_view, session) = three_changes(false);
+    let (marks, _) = session.scrollbar_marks(&new, new_view, Side::New).unwrap();
     let removed: Vec<_> = marks.iter().filter(|mark| !mark.added).collect();
     assert_eq!(removed.len(), 1);
     assert_eq!(removed[0].top, removed[0].bottom);
@@ -981,7 +981,7 @@ fn a_divider_is_one_default_row_in_the_margin_beside_the_hidden_lines() {
     // The scrollbar marks follow the collapsed extent.
     session.set_collapsed(true);
     session.sync(&mut base, base_view, &mut new, new_view).unwrap();
-    let (marks, extent) = session.scrollbar_marks(&mut new, new_view, Side::New).unwrap();
+    let (marks, extent) = session.scrollbar_marks(&new, new_view, Side::New).unwrap();
     assert_eq!(marks[0].top, row_top(&new, new_view, 10));
     assert_eq!(extent, core_height(&new, new_view));
 }

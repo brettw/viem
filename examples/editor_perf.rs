@@ -101,7 +101,7 @@ fn time<T>(series: &mut Series, operation: impl FnOnce() -> T) -> T {
 
 fn key(core: &mut Editor, view: ViewId, key: Key) {
     let outcome = core
-        .handle_with_layout(view, CoreEvent::Input(InputEvent::Key(key.clone())))
+        .handle_with_layout(view, CoreEvent::Input(InputEvent::Key(key)))
         .unwrap_or_else(|error| panic!("{key:?}: {error:?}"));
     if let Some(command) = outcome.command {
         assert!(

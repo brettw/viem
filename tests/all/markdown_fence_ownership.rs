@@ -12,7 +12,7 @@ fn key_edit(source: &str, at: usize, keys: &[Key], expected: &str) {
         affinity: BoundaryAffinity::Downstream, extend_selection: false,
     }).unwrap();
     for key in keys {
-        let outcome = core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(key.clone())))
+        let outcome = core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(*key)))
             .unwrap_or_else(|error| panic!("{source:?} at {at}, {key:?}: {error:?}"));
         if let Some(command) = outcome.command {
             assert!(matches!(command.status, viem_core::command::CommandStatus::Complete | viem_core::command::CommandStatus::Pending), "{source:?}: {:?}", command.status);

@@ -379,7 +379,7 @@ mod markdown_theme {
     fn base_size(core: &Editor, view: ViewId) -> Option<FontSize> {
         let document = core.view_document(view);
         let sheet = document.projection().style_sheet();
-        sheet.block_style(&sheet.base_paragraph).and_then(|style| style.character.size.clone())
+        sheet.block_style(&sheet.base_paragraph).and_then(|style| style.character.size)
     }
 
     fn add(core: &mut Editor, presentation: ViewPresentation) -> ViewId {

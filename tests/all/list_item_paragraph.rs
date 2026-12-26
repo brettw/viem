@@ -14,7 +14,7 @@ fn verify_reopen(document: &Document) {
     let blocks = |doc: &Document| doc.projection().blocks().iter().map(|block|
         (block.range.clone(), block.kind.clone(), block.style.clone(), block.quote_depth,
             block.list_loose, block.containers.iter().map(|member|
-                (member.container.kind.clone(), member.container.style.clone(),
+                (member.container.kind, member.container.style.clone(),
                     member.starts_here, member.ends_here)).collect::<Vec<_>>())).collect::<Vec<_>>();
     assert_eq!(blocks(&reopened), blocks(document));
     assert_eq!(reopened.projection().style_spans(), document.projection().style_spans());
