@@ -48,6 +48,9 @@ unsafe fn decode_options<T: serde::de::DeserializeOwned>(
 }
 
 /// Validate the complete candidate before settings persistence.
+///
+/// # Safety
+/// `bytes` must identify `length` readable bytes.
 #[no_mangle]
 pub unsafe extern "C" fn viem_validate_whitespace_presentation(
     bytes: *const u8,
@@ -62,6 +65,8 @@ pub unsafe extern "C" fn viem_validate_whitespace_presentation(
     })
 }
 
+/// # Safety
+/// `bytes` must identify `length` readable bytes.
 #[no_mangle]
 pub unsafe extern "C" fn viem_core_set_indentation_defaults(
     handle: ViemCoreHandle,
@@ -80,6 +85,8 @@ pub unsafe extern "C" fn viem_core_set_indentation_defaults(
     })
 }
 
+/// # Safety
+/// `bytes` must identify `length` readable bytes.
 #[no_mangle]
 pub unsafe extern "C" fn viem_core_set_whitespace_presentation_defaults(
     handle: ViemCoreHandle,
@@ -102,6 +109,10 @@ pub unsafe extern "C" fn viem_core_set_whitespace_presentation_defaults(
 /// marker rectangles. Count queries use null/zero; all regions are disjoint.
 /// The supplied identity and viewport must still identify the exact presentation.
 /// Scrolling may reuse the same layout snapshot, but changes clipped markers.
+///
+/// # Safety
+/// `expected` and `expected_viewport` must identify aligned readable values,
+/// and output and length storage must be valid, aligned and disjoint.
 #[no_mangle]
 pub unsafe extern "C" fn viem_core_view_copy_whitespace_markers(
     handle: ViemCoreHandle,

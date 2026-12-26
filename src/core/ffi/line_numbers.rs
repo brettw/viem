@@ -30,6 +30,8 @@ pub struct ViemLineNumberRegion {
     pub bottom: f32,
 }
 
+/// # Safety
+/// `out_enabled` must identify one aligned writable value.
 #[no_mangle]
 pub unsafe extern "C" fn viem_core_view_number(
     handle: ViemCoreHandle,
@@ -145,6 +147,8 @@ fn viewport(
     })
 }
 
+/// # Safety
+/// `out_info` must identify one aligned writable value.
 #[no_mangle]
 pub unsafe extern "C" fn viem_core_view_line_number_snapshot_info(
     handle: ViemCoreHandle,
@@ -184,6 +188,9 @@ pub unsafe extern "C" fn viem_core_view_line_number_snapshot_info(
     })
 }
 
+/// # Safety
+/// `expected` and `expected_viewport` must identify aligned readable values,
+/// and output and count storage must be valid, aligned and disjoint.
 #[no_mangle]
 pub unsafe extern "C" fn viem_core_view_copy_line_number_regions(
     handle: ViemCoreHandle,

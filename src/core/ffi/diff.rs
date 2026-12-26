@@ -699,6 +699,8 @@ fn copy_out(bytes: &[u8], output: *mut u8, capacity: usize) -> Result<(), ViemSt
     Ok(())
 }
 
+/// # Safety
+/// `out_cancellation` must identify one aligned writable handle.
 #[no_mangle]
 pub unsafe extern "C" fn viem_diff_cancellation_create(out_cancellation: *mut ViemDiffCancellationHandle) -> ViemStatus {
     ffi_boundary(|| {

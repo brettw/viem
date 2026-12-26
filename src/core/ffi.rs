@@ -9430,6 +9430,8 @@ pub struct ViemEffectBatchView {
     pub strings: *const u8,
 }
 
+/// # Safety
+/// `out_batch` must identify one aligned writable batch view.
 #[no_mangle]
 pub unsafe extern "C" fn viem_effect_batch_read(
     handle: ViemEffectBatchHandle,
@@ -15198,6 +15200,9 @@ pub unsafe extern "C" fn viem_core_copy_link_destination(
 }
 
 /// Two-pass JSON export of sparse defaults plus explicit document declarations.
+///
+/// # Safety
+/// Output and required-length storage must be valid, aligned and disjoint.
 #[no_mangle]
 pub unsafe extern "C" fn viem_core_export_style_defaults(
     handle: ViemCoreHandle,
