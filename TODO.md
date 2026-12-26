@@ -97,3 +97,25 @@
   single ones.
 - **Tidy the repo root:** `eraseme.cc` and `cmds.txt` are committed there.
 - **Reduce clippy warnings** (659 crate-wide).
+
+# Potential code quality areas
+
+Not started. These are the remaining critical components from the original
+code quality review, after Markdown Preview mapping and edit transactions.
+
+- **Source store and encoding.** It holds the bytes that are saved, so a bug
+  there can corrupt or lose a file. Its files are already small and split
+  ([source.rs](src/core/document/source.rs),
+  [encoding.rs](src/core/document/encoding.rs),
+  [pipeline.rs](src/core/document/pipeline.rs),
+  [history.rs](src/core/document/history.rs)), so a pass would be a careful
+  review rather than a cleanup.
+- **Vim command interpreter.** [command/mod.rs](src/core/command/mod.rs) is the
+  largest file in the repository (about 24,800 lines), and
+  `handle_visual_block_layout_key` is about 600 lines. Splitting it would help
+  readability most, but it touches every command path.
+- **Coordinator and C bridge.** [coordinator.rs](src/core/coordinator.rs) and
+  [ffi.rs](src/core/ffi.rs) are about 14,000 and 16,000 lines. Changes to
+  `ffi.rs` need both native frontends rebuilt and tested.
+- **Layout.** Large, but its bugs are visual and don't damage files, so it
+  ranked below the others.
