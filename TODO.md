@@ -23,12 +23,6 @@
 
 ## Error handling
 
-- **Stop `compat_document_error` collapsing unrelated errors.** In
-  [commit.rs](src/core/document/transaction/commit.rs) it maps Position,
-  History, Style, StaleDocumentState and RevisionExhausted errors to
-  `VerificationFailed`, so spelling retries treat them as "try another
-  spelling" and users see the wrong message. Map them to
-  `InternalInconsistency` or more specific errors.
 - **Separate lookups from verification on the remaining retry paths.** The two
   typing retries in [typing.rs](src/core/document/transaction/typing.rs), and
   the reparse and bracket-escape retries in

@@ -1036,6 +1036,6 @@ pub(super) fn compat_document_error(error: ModelTransactionError) -> DocumentErr
         | ModelTransactionError::History(_)
         | ModelTransactionError::Style(_)
         | ModelTransactionError::StaleDocumentState
-        | ModelTransactionError::RevisionExhausted => DocumentError::VerificationFailed,
+        | ModelTransactionError::RevisionExhausted => DocumentError::InternalInconsistency,
     }
 }
