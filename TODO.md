@@ -48,7 +48,12 @@
   after linewise deletion (it needs a tree-based grapheme floor that matches
   UAX #29 on flat text), identity reconciliation of complete candidates
   (`install_reconciled_block_ids`) and `:%s` verification (two copies).
-- **Reduce clippy warnings** (659 crate-wide).
+- **Reduce the remaining clippy warnings** (125, from 679). The mechanical
+  ones are fixed, and four readability lints are allowed in `Cargo.toml`. The
+  rest need judgment: `needless_update` in test fixtures (22, not
+  machine-fixable), `large_enum_variant` (19, boxing changes allocation),
+  `items_after_test_module` (16, moves code), `if_same_then_else` (8) and
+  small groups.
 
 # Potential code quality areas
 
