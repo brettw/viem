@@ -618,8 +618,17 @@ impl Document {
             &mut next_id,
         );
         let (mut projection, mut range_work) = match splice {
-            Err(SpliceError::Declined(reason)) => return Ok(Regional::Declined(reason)),
-            result => result.map_err(super::super::splice_document_error)?,
+            Ok(value) => value,
+            // The row gates above admit only edits that keep the row's block
+            // shape, and no known input reaches this. Debug builds stop so a
+            // new case is noticed; release builds still decline safely.
+            Err(SpliceError::Declined(reason)) => {
+                debug_assert!(false, "table row splice declined: {reason}");
+                return Ok(Regional::Declined(reason));
+            }
+            Err(SpliceError::Identity(error)) => {
+                return Err(super::super::block_identity_document_error(error).into())
+            }
         };
         range_work.add_range_statistics(
             projection

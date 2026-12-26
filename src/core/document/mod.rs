@@ -190,7 +190,7 @@ use formatted_text::LogicalGraphemeSnapshot;
 use history::History;
 use line_endings::{normalize, normalize_literal, open_interpretation};
 use persistence::{ArtifactWriteResult, PendingArtifactWrite, PendingArtifactWriteKind};
-use projection::{project, BlockIdentityError, SpliceError};
+use projection::{project, BlockIdentityError};
 use source::SourceSnapshot;
 use source_line_index::SourceHardLineIndex;
 use std::collections::HashMap;
@@ -3100,14 +3100,6 @@ fn block_identity_document_error(error: BlockIdentityError) -> DocumentError {
     match error {
         BlockIdentityError::Exhausted => DocumentError::BlockIdentityExhausted,
         BlockIdentityError::InvalidProjection => DocumentError::InternalInconsistency,
-    }
-}
-
-/// A splice decline fails verification like an invalid projection.
-fn splice_document_error(error: SpliceError) -> DocumentError {
-    match error {
-        SpliceError::Declined(_) => DocumentError::VerificationFailed,
-        SpliceError::Identity(error) => block_identity_document_error(error),
     }
 }
 

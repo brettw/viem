@@ -26,10 +26,6 @@
 
 ## Tests
 
-- **Cover or remove the pipe-table row splice decline.** No input reaches it
-  (13 table shapes, edits at every offset) in
-  [markdown_table_projection.rs](src/core/document/transaction/markdown_table_projection.rs).
-  Add a test, a `debug_assert!`, or remove it.
 
 ## Performance
 
