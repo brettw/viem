@@ -32,11 +32,13 @@
 
 ## Structure
 
-- **Break up the remaining giant projection functions:**
-  `project_markdown_lines` (~880 lines) and `parse_inline_depth` (~340) in
-  [markdown_builder.rs](src/core/document/projection/markdown_builder.rs), and
-  `splice_line_local_projection` (~800) in
-  [splice.rs](src/core/document/projection/splice.rs).
+- **Break up the rest of `project_markdown_lines`** (~500 lines) in
+  [markdown_builder.rs](src/core/document/projection/markdown_builder.rs).
+  Partly done: the table, HTML, code and prose emitters are separate, and
+  `splice_line_local_projection` and `parse_inline_depth` were split. The rest
+  is the per-row context lookup and paragraph block construction, which share
+  about 15 mutable locals; splitting them needs a row-state struct rather than
+  a pure extraction.
 - **Add `StyleId::heading_level()`** ([style.rs](src/core/document/style.rs))
   for the ~15 places outside projection that test `starts_with("Heading")` or
   strip that prefix.

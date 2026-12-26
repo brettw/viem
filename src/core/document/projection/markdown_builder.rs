@@ -285,6 +285,16 @@ pub(super) fn project_markdown_lines(
             };
             markdown_presented_kind(kind)
         };
+        let row = RowContext {
+            normalized,
+            input_lines: &input_lines,
+            line,
+            output_start,
+            quote_depth,
+            context,
+            source_content_end,
+            presented_kind: &presented_kind,
+        };
         if let Some(alert) = syntax.alert_marker_at(at) {
             // The `[!TYPE]` line is hidden container syntax, like a fence
             // opener, and its ending separates nothing in the Preview text.
@@ -314,46 +324,14 @@ pub(super) fn project_markdown_lines(
                 !block_context.in_cell && table.range.start <= source_end && at < table.range.end
             })
         {
-            // All table rows belong to the same enclosing list item. Only
-            // its first projected block can own an authored list marker.
-            let table_kind = |first: bool| {
-                let mut kind = presented_kind(BlockKind::Paragraph);
-                if !first {
-                    if let BlockKind::ListItem {
-                        item_start,
-                        container_start,
-                        ..
-                    } = &mut kind
-                    {
-                        *item_start = false;
-                        *container_start = false;
-                    }
-                }
-                kind
-            };
-            let projected = markdown_html_tables::pipe_grid(
+            line_index = project_pipe_table(
                 &mut builder,
-                table,
-                table_kind,
-                quote_depth,
                 &mut hard_breaks,
+                &mut tables,
+                &row,
+                table,
+                line_index,
             );
-            while line_index < input_lines.len()
-                && builder
-                    .unit_at(input_lines[line_index].start)
-                    .is_some_and(|unit| unit.source.start < table.range.end)
-            {
-                line_index += 1;
-            }
-            // The table's final physical ending separates it from subsequent prose.
-            if let Some(ending) = line_index
-                .checked_sub(1)
-                .and_then(|index| normalized.endings.get(index))
-            {
-                hard_breaks.push(builder.output.len());
-                builder.emit_unit_at(ending.normalized.start);
-            }
-            tables.push(projected);
             continue;
         }
         if let Some(html) = block_syntax.filter(|block| {
@@ -363,136 +341,16 @@ pub(super) fn project_markdown_lines(
                 )
                 .is_none()
         }) {
-            let first = line_index;
-            while input_lines.get(line_index + 1).is_some_and(|next| {
-                builder
-                    .unit_at(next.start)
-                    .is_some_and(|unit| unit.source.start < html.range.end)
-            }) {
-                line_index += 1;
-            }
-            let range = input_lines[first].start..input_lines[line_index].end;
-            let contains_table = markdown_html::contains_table(&normalized.text[range.clone()]);
-            if contains_table && !block_context.in_cell {
-                if let Some(end) = markdown_html_tables::project(
-                    &mut builder,
-                    html.range.start,
-                    presented_kind(BlockKind::Paragraph),
-                    quote_depth,
-                    &mut hard_breaks,
-                    &mut tables,
-                ) {
-                    while input_lines
-                        .get(line_index + 1)
-                        .is_some_and(|next| normalized.source_at(next.start) < end)
-                    {
-                        line_index += 1;
-                    }
-                    if let Some(ending) = normalized.endings.get(line_index) {
-                        hard_breaks.push(builder.output.len());
-                        builder.emit_unit_at(ending.normalized.start);
-                    }
-                    line_index += 1;
-                    continue;
-                }
-            }
-            let pre_ending = !contains_table
-                && normalized.endings.get(line_index).is_some_and(|ending| {
-                    ending.source.end == source_content_end
-                        && markdown_html::open_pre(&normalized.text[range.clone()])
-                });
-            let body_start = normalized_at(html.range.start).max(range.start);
-            let comment = normalized.text[body_start..range.end].starts_with("<!--");
-            if comment || contains_table {
-                // Comments are visible literal source, including whitespace
-                // and hard lines. The paragraph-flow pass has already removed
-                // surrounding Markdown owner prefixes.
-                let start = if comment { body_start } else { range.start };
-                builder.emit_range(start, range.end);
-                let first_ending = normalized
-                    .endings
-                    .partition_point(|ending| ending.normalized.start < start);
-                for ending in normalized.endings[first_ending..]
-                    .iter()
-                    .take_while(|ending| ending.normalized.start < range.end)
-                {
-                    hard_breaks.push(output_start + ending.normalized.start - start);
-                }
-                builder.blocks.push(Block::new(
-                    0,
-                    output_start..builder.output.len(),
-                    presented_kind(BlockKind::Paragraph),
-                    "Paragraph".into(),
-                    None,
-                ));
-                let block = builder.blocks.last_mut().unwrap();
-                block.quote_depth = quote_depth;
-                block.markdown_html = comment && body_start != range.start;
-                if comment && output_start < builder.output.len() {
-                    builder.styles.push(StyleSpan {
-                        range: output_start..builder.output.len(),
-                        application: StyleApplication::Automatic("Comment".into()),
-                    });
-                }
-            } else {
-                // The grammar's HTML range begins after an enclosing list
-                // marker; that source prefix remains a list decoration.
-                let end = if pre_ending {
-                    normalized.endings[line_index].normalized.end
-                } else {
-                    range.end
-                };
-                let range = body_start..end;
-                let fragment = markdown_html::block(normalized, range, revision);
-                builder.output.push_str(fragment.text());
-                builder
-                    .blocks
-                    .extend(fragment.blocks().iter().cloned().map(|mut block| {
-                        block.range =
-                            block.range.start + output_start..block.range.end + output_start;
-                        block.kind = presented_kind(block.kind.clone());
-                        block.quote_depth = quote_depth;
-                        block.markdown_html = true;
-                        block
-                    }));
-                builder
-                    .styles
-                    .extend(fragment.style_spans().iter().cloned().map(|mut span| {
-                        span.range = span.range.start + output_start..span.range.end + output_start;
-                        span
-                    }));
-                builder.inline_images.extend(
-                    fragment
-                        .inline_images_for_region(&(0..fragment.text().len()))
-                        .into_iter()
-                        .map(|mut image| {
-                            image.range =
-                                image.range.start + output_start..image.range.end + output_start;
-                            image
-                        }),
-                );
-                for mut span in fragment.provenance() {
-                    span.formatted =
-                        span.formatted.start + output_start..span.formatted.end + output_start;
-                    builder.push_provenance(span);
-                }
-                for index in 0..fragment.hard_line_count().saturating_sub(1) {
-                    hard_breaks.push(output_start + fragment.hard_line_range(index).unwrap().end);
-                }
-            }
-            if !pre_ending {
-                if let Some(ending) = normalized.endings.get(line_index) {
-                    hard_breaks.push(builder.output.len());
-                    builder.emit_unit_at(ending.normalized.start);
-                }
-            }
-            // A still-open pre scope owns the final ending and its empty
-            // trailing line; the fragment already supplied that paragraph.
-            line_index = if pre_ending {
-                input_lines.len()
-            } else {
-                line_index + 1
-            };
+            line_index = project_html_block(
+                &mut builder,
+                &mut hard_breaks,
+                &mut tables,
+                &row,
+                html,
+                line_index,
+                revision,
+                block_context.in_cell,
+            );
             continue;
         }
         if let Some(code) = source_at.and_then(|at| {
@@ -504,70 +362,8 @@ pub(super) fn project_markdown_lines(
                 )
                 .filter(|block| block.source.start <= at && at <= block.source.end)
         }) {
-            let first = line_index;
-            while line_index < input_lines.len() {
-                let row = &input_lines[line_index];
-                let at = builder
-                    .unit_at(row.start)
-                    .map_or(source_content_end, |unit| unit.source.start);
-                if at > code.source.end {
-                    break;
-                }
-                let owner = &code.lines[(line_index - first).min(code.lines.len() - 1)];
-                let content = normalized
-                    .unit_at_or_after_source(owner.content_start)
-                    .map_or(row.end, |unit| unit.normalized.start)
-                    .min(row.end);
-                let output = builder.output.len();
-                if owner.padding > 0 {
-                    let index = normalized
-                        .unit_partition_point(|unit| unit.source.start < owner.content_start);
-                    if let Some(unit) = index
-                        .checked_sub(1)
-                        .and_then(|index| normalized.unit(index))
-                    {
-                        builder.output.push_str(&" ".repeat(owner.padding));
-                        builder.push_provenance(ProvenanceSpan {
-                            formatted: output..builder.output.len(),
-                            source: unit.source.clone(),
-                        });
-                    }
-                }
-                builder.emit_range(content, row.end);
-                if output == builder.output.len() {
-                    builder.push_provenance(ProvenanceSpan {
-                        formatted: output..output,
-                        source: owner.content_start..owner.content_start,
-                    });
-                }
-                builder.push_semantic_style(output, SemanticInlineStyle::Code);
-                line_index += 1;
-                if line_index - first >= code.lines.len() {
-                    break;
-                }
-                if let Some(ending) = normalized.endings.get(line_index - 1) {
-                    hard_breaks.push(builder.output.len());
-                    builder.emit_unit_at(ending.normalized.start);
-                }
-            }
-            builder.blocks.push(Block::new(
-                0,
-                output_start..builder.output.len(),
-                markdown_presented_kind(
-                    context.map_or(BlockKind::Paragraph, |context| context.kind.clone()),
-                ),
-                StyleId::CODE_BLOCK.into(),
-                None,
-            ));
-            if let Some(block) = builder.blocks.last_mut() {
-                block.kind = presented_kind(block.kind.clone());
-                block.quote_depth = quote_depth;
-                block.code_language_label = true;
-            }
-            if let Some(ending) = normalized.endings.get(line_index - 1) {
-                hard_breaks.push(builder.output.len());
-                builder.emit_unit_at(ending.normalized.start);
-            }
+            line_index =
+                project_indented_code(&mut builder, &mut hard_breaks, &row, code, line_index);
             continue;
         }
         let fence_start = context
@@ -588,122 +384,16 @@ pub(super) fn project_markdown_lines(
             .map(|_| (b'-', 3))
             .or_else(|| markdown_fence(&normalized.text[fence_start..line.end]));
         if let Some(((delimiter, length), fence)) = fence_marker.zip(fence) {
-            let mut closing = line_index + 1;
-            let mut closed = false;
-            while closing < input_lines.len() {
-                let source = builder
-                    .unit_at(input_lines[closing].start)
-                    .map_or(source_content_end, |unit| unit.source.start);
-                // The parser's half-open range omits the editable empty row
-                // after a terminal ending in an unclosed fence.
-                let terminal_body = source == source_content_end
-                    && source == fence.range.end
-                    && input_lines[closing].is_empty();
-                if source >= fence.range.end && !terminal_body {
-                    break;
-                }
-                let raw = &normalized.text[input_lines[closing].clone()];
-                if front_matter.map_or_else(
-                    || super::super::markdown_syntax::fence_close(raw, delimiter, length),
-                    |front| source == front.body.end,
-                ) {
-                    closed = true;
-                    break;
-                }
-                closing += 1;
-            }
-            let language = if front_matter.is_some() {
-                Some("yaml".to_owned())
-            } else {
-                normalized.text[fence_start..line.end].trim_start_matches([' ', '\t'])[length..]
-                    .split_whitespace()
-                    .next()
-                    .filter(|value| !value.is_empty())
-                    .map(super::super::syntax::detection::canonical_language)
-            };
-            let after = (closing + usize::from(closed)).min(input_lines.len());
-            let body_start = line_index + 1;
-            let body_end = closing;
-            if body_start < body_end {
-                for index in body_start..body_end {
-                    let output_start = builder.output.len();
-                    let row = &input_lines[index];
-                    let indent = normalized.text[fence_start..line.end]
-                        .bytes()
-                        .take_while(|byte| *byte == b' ')
-                        .count();
-                    let trim = normalized.text[row.clone()]
-                        .bytes()
-                        .take_while(|byte| *byte == b' ')
-                        .take(indent)
-                        .count();
-                    builder.emit_range(row.start + trim, row.end);
-                    if row.start + trim == row.end {
-                        // Optional fence indentation is hidden even on a
-                        // blank row. Its caret belongs after that prefix,
-                        // just as it does after a quote or list prefix.
-                        let at = builder
-                            .unit_at(row.end)
-                            .map_or(source_content_end, |unit| unit.source.start);
-                        builder.push_provenance(ProvenanceSpan {
-                            formatted: output_start..output_start,
-                            source: at..at,
-                        });
-                    }
-                    builder.push_semantic_style(output_start, SemanticInlineStyle::Code);
-                    if index + 1 < body_end {
-                        if let Some(ending) = normalized.endings.get(index) {
-                            hard_breaks.push(builder.output.len());
-                            builder.emit_unit_at(ending.normalized.start);
-                        }
-                    }
-                }
-                builder.blocks.push(Block::new(
-                    0,
-                    output_start..builder.output.len(),
-                    markdown_presented_kind(
-                        context.map_or(BlockKind::Paragraph, |context| context.kind.clone()),
-                    ),
-                    StyleId::CODE_BLOCK.into(),
-                    None,
-                ));
-            } else {
-                let body_at = input_lines
-                    .get(line_index + 1)
-                    .map_or(line.end, |line| line.start);
-                let source_at = builder
-                    .unit_at(body_at)
-                    .map_or(source_content_end, |unit| unit.source.start);
-                builder.push_provenance(ProvenanceSpan {
-                    formatted: output_start..output_start,
-                    source: source_at..source_at,
-                });
-                builder.blocks.push(Block::new(
-                    0,
-                    output_start..output_start,
-                    markdown_presented_kind(
-                        context.map_or(BlockKind::Paragraph, |context| context.kind.clone()),
-                    ),
-                    StyleId::CODE_BLOCK.into(),
-                    None,
-                ));
-            }
-            if let Some(block) = builder.blocks.last_mut() {
-                block.kind = presented_kind(block.kind.clone());
-                block.quote_depth = quote_depth;
-                block.code_language = language;
-                block.code_language_label = true;
-                block.code_kind = if front_matter.is_some() {
-                    CodeBlockKind::FrontMatter
-                } else {
-                    CodeBlockKind::Ordinary
-                };
-            }
-            if let Some(ending) = normalized.endings.get(after - 1) {
-                hard_breaks.push(builder.output.len());
-                builder.emit_unit_at(ending.normalized.start);
-            }
-            line_index = after;
+            line_index = project_fenced_code(
+                &mut builder,
+                &mut hard_breaks,
+                &row,
+                fence,
+                front_matter,
+                (delimiter, length),
+                fence_start,
+                line_index,
+            );
             continue;
         }
         let (mut content_start, mut kind) =
@@ -786,60 +476,19 @@ pub(super) fn project_markdown_lines(
                 });
             }
         } else {
-            if quoted {
-                let limit = containers
-                    .iter()
-                    .map(|container| normalized_at(container.range.end))
-                    .min()
-                    .unwrap_or(content_end);
-                let mut start = content_start;
-                while let Some(image) =
-                    builder.multiline_image(start, content_end, limit, quote_context)
-                {
-                    let last = image.range.end;
-                    while input_lines
-                        .get(line_index + 1)
-                        .is_some_and(|next| next.start < last)
-                    {
-                        line_index += 1;
-                    }
-                    content_end = input_lines[line_index].end;
-                    start = last;
-                }
-            }
-            // Inline grammar spans the whole prose paragraph, including
-            // physical hard breaks. Parsing one visual hard line at a time
-            // would turn valid emphasis, links and code spans into literals.
-            if !thematic_break {
-                while normalized.endings.get(line_index).is_some_and(|ending| {
-                    let html =
-                        first_ending_after(&syntax.inline_html, ending.source.start, |range| range)
-                            .is_some_and(|range| {
-                                range.start <= ending.source.start && ending.source.end < range.end
-                            });
-                    html || explicit_breaks.contains(&ending.source.end)
-                }) {
-                    let Some(next) = input_lines.get(line_index + 1) else {
-                        break;
-                    };
-                    line_index += 1;
-                    content_end = next.end;
-                }
-            }
-            let inline_start = builder.output.len();
-            let provenance_start = builder.provenance.mark(&builder.output);
-            builder.parse_inline(content_start, content_end);
-            for span in builder.provenance.indivisible_since(provenance_start) {
-                if span.formatted.start < inline_start {
-                    continue;
-                }
-                if span.formatted.len() == 1
-                    && explicit_breaks.contains(&span.source.end)
-                    && builder.output.as_bytes().get(span.formatted.start) == Some(&b'\n')
-                {
-                    hard_breaks.push(span.formatted.start);
-                }
-            }
+            (line_index, content_end) = project_prose_content(
+                &mut builder,
+                &mut hard_breaks,
+                &row,
+                syntax,
+                &containers,
+                quote_context,
+                explicit_breaks,
+                content_start..content_end,
+                line_index,
+                quoted,
+                thematic_break,
+            );
         }
         // Setext underlines are part of the same heading; the formatted view
         // hides the whole annotation.
@@ -896,23 +545,7 @@ pub(super) fn project_markdown_lines(
                 source: at..at,
             });
         }
-        let style = if let Some(level) = heading {
-            StyleId::heading(level)
-        } else {
-            match kind {
-                BlockKind::Heading(level) => StyleId::heading(level),
-                BlockKind::Paragraph => "Paragraph".into(),
-                BlockKind::ListItem { ordered, level, .. } => StyleId(format!(
-                    "{}{}",
-                    if ordered {
-                        "NumberedList"
-                    } else {
-                        "BulletedList"
-                    },
-                    u16::from(level).min(3) + 1
-                )),
-            }
-        };
+        let style = paragraph_style(heading, &kind);
         let loose = matches!(kind, BlockKind::ListItem { .. })
             && list.is_some_and(|container| container.loose);
         let mut block = Block::new(0, output_start..output_end, kind, style, None);
@@ -948,24 +581,13 @@ pub(super) fn project_markdown_lines(
             }
             builder.blocks.push(block);
         } else {
-            let mut start = output_start;
-            for at in rules {
-                if start < at {
-                    let mut before = block.clone();
-                    before.range = start..at - 1;
-                    builder.blocks.push(before);
-                }
-                let mut rule =
-                    Block::new(0, at..at, BlockKind::Paragraph, "Paragraph".into(), None);
-                rule.quote_depth = quote_depth;
-                rule.thematic_break = true;
-                builder.blocks.push(rule);
-                start = at + 1;
-            }
-            if start < output_end {
-                block.range = start..output_end;
-                builder.blocks.push(block);
-            }
+            push_blocks_around_rules(
+                &mut builder,
+                block,
+                &rules,
+                output_start..output_end,
+                quote_depth,
+            );
         }
         if let Some(ending) = normalized.endings.get(line_index) {
             hard_breaks.push(builder.output.len());
@@ -1028,6 +650,577 @@ pub(super) fn project_markdown_lines(
     tables.shrink_to_fit();
     projection.tables = tables.into();
     projection
+}
+
+/// The paragraph style for a prose block of `kind`; a heading role found by
+/// the block grammar wins.
+fn paragraph_style(heading: Option<u8>, kind: &BlockKind) -> StyleId {
+    if let Some(level) = heading {
+        StyleId::heading(level)
+    } else {
+        match *kind {
+            BlockKind::Heading(level) => StyleId::heading(level),
+            BlockKind::Paragraph => "Paragraph".into(),
+            BlockKind::ListItem { ordered, level, .. } => StyleId(format!(
+                "{}{}",
+                if ordered {
+                    "NumberedList"
+                } else {
+                    "BulletedList"
+                },
+                u16::from(level).min(3) + 1
+            )),
+        }
+    }
+}
+
+/// Push `block` split around the thematic breaks at `rules`, each of which
+/// becomes its own empty rule block.
+fn push_blocks_around_rules(
+    builder: &mut MarkdownBuilder<'_>,
+    mut block: Block,
+    rules: &[usize],
+    output: Range<usize>,
+    quote_depth: usize,
+) {
+    let (output_start, output_end) = (output.start, output.end);
+    let mut start = output_start;
+    for &at in rules {
+        if start < at {
+            let mut before = block.clone();
+            before.range = start..at - 1;
+            builder.blocks.push(before);
+        }
+        let mut rule = Block::new(0, at..at, BlockKind::Paragraph, "Paragraph".into(), None);
+        rule.quote_depth = quote_depth;
+        rule.thematic_break = true;
+        builder.blocks.push(rule);
+        start = at + 1;
+    }
+    if start < output_end {
+        block.range = start..output_end;
+        builder.blocks.push(block);
+    }
+}
+
+/// Emit a prose paragraph's inline content, extending it over physical hard
+/// breaks that inline grammar spans. Returns the paragraph's last input row
+/// and content end.
+fn project_prose_content(
+    builder: &mut MarkdownBuilder<'_>,
+    hard_breaks: &mut Vec<usize>,
+    row: &RowContext<'_>,
+    syntax: &super::super::markdown_syntax::Blocks,
+    containers: &[&super::super::markdown_syntax::Container],
+    quote_context: &[super::super::markdown_quotes::QuoteLine],
+    explicit_breaks: &std::collections::BTreeSet<usize>,
+    content: Range<usize>,
+    mut line_index: usize,
+    quoted: bool,
+    thematic_break: bool,
+) -> (usize, usize) {
+    let RowContext {
+        normalized,
+        input_lines,
+        ..
+    } = *row;
+    let content_start = content.start;
+    let mut content_end = content.end;
+    if quoted {
+        let limit = containers
+            .iter()
+            .map(|container| normalized.normalized_at(container.range.end))
+            .min()
+            .unwrap_or(content_end);
+        let mut start = content_start;
+        while let Some(image) = builder.multiline_image(start, content_end, limit, quote_context) {
+            let last = image.range.end;
+            while input_lines
+                .get(line_index + 1)
+                .is_some_and(|next| next.start < last)
+            {
+                line_index += 1;
+            }
+            content_end = input_lines[line_index].end;
+            start = last;
+        }
+    }
+    // Inline grammar spans the whole prose paragraph, including
+    // physical hard breaks. Parsing one visual hard line at a time
+    // would turn valid emphasis, links and code spans into literals.
+    if !thematic_break {
+        while normalized.endings.get(line_index).is_some_and(|ending| {
+            let html = first_ending_after(&syntax.inline_html, ending.source.start, |range| range)
+                .is_some_and(|range| {
+                    range.start <= ending.source.start && ending.source.end < range.end
+                });
+            html || explicit_breaks.contains(&ending.source.end)
+        }) {
+            let Some(next) = input_lines.get(line_index + 1) else {
+                break;
+            };
+            line_index += 1;
+            content_end = next.end;
+        }
+    }
+    let inline_start = builder.output.len();
+    let provenance_start = builder.provenance.mark(&builder.output);
+    builder.parse_inline(content_start, content_end);
+    for span in builder.provenance.indivisible_since(provenance_start) {
+        if span.formatted.start < inline_start {
+            continue;
+        }
+        if span.formatted.len() == 1
+            && explicit_breaks.contains(&span.source.end)
+            && builder.output.as_bytes().get(span.formatted.start) == Some(&b'\n')
+        {
+            hard_breaks.push(span.formatted.start);
+        }
+    }
+    (line_index, content_end)
+}
+
+/// The input row being projected, with the context that decides how its
+/// block is presented.
+#[derive(Clone, Copy)]
+struct RowContext<'a> {
+    normalized: &'a NormalizedText,
+    input_lines: &'a [Range<usize>],
+    line: &'a Range<usize>,
+    output_start: usize,
+    quote_depth: usize,
+    context: Option<&'a super::super::markdown_blocks::ListLine>,
+    source_content_end: usize,
+    presented_kind: &'a dyn Fn(BlockKind) -> BlockKind,
+}
+
+/// Project a GFM pipe table and return the input row after it.
+fn project_pipe_table(
+    builder: &mut MarkdownBuilder<'_>,
+    hard_breaks: &mut Vec<usize>,
+    tables: &mut Vec<super::super::MarkdownTable>,
+    row: &RowContext<'_>,
+    table: &crate::document::markdown_tables::TableSyntax,
+    mut line_index: usize,
+) -> usize {
+    let RowContext {
+        normalized,
+        input_lines,
+        quote_depth,
+        presented_kind,
+        ..
+    } = *row;
+    // All table rows belong to the same enclosing list item. Only
+    // its first projected block can own an authored list marker.
+    let table_kind = |first: bool| {
+        let mut kind = presented_kind(BlockKind::Paragraph);
+        if !first {
+            if let BlockKind::ListItem {
+                item_start,
+                container_start,
+                ..
+            } = &mut kind
+            {
+                *item_start = false;
+                *container_start = false;
+            }
+        }
+        kind
+    };
+    let projected =
+        markdown_html_tables::pipe_grid(builder, table, table_kind, quote_depth, hard_breaks);
+    while line_index < input_lines.len()
+        && builder
+            .unit_at(input_lines[line_index].start)
+            .is_some_and(|unit| unit.source.start < table.range.end)
+    {
+        line_index += 1;
+    }
+    // The table's final physical ending separates it from subsequent prose.
+    if let Some(ending) = line_index
+        .checked_sub(1)
+        .and_then(|index| normalized.endings.get(index))
+    {
+        hard_breaks.push(builder.output.len());
+        builder.emit_unit_at(ending.normalized.start);
+    }
+    tables.push(projected);
+    line_index
+}
+
+/// Project an HTML block (a comment, table or passive HTML) and return the
+/// input row after it.
+fn project_html_block(
+    builder: &mut MarkdownBuilder<'_>,
+    hard_breaks: &mut Vec<usize>,
+    tables: &mut Vec<super::super::MarkdownTable>,
+    row: &RowContext<'_>,
+    html: &super::super::markdown_syntax::BlockSyntax,
+    mut line_index: usize,
+    revision: Revision,
+    in_cell: bool,
+) -> usize {
+    let RowContext {
+        normalized,
+        input_lines,
+        output_start,
+        quote_depth,
+        source_content_end,
+        presented_kind,
+        ..
+    } = *row;
+    let first = line_index;
+    while input_lines.get(line_index + 1).is_some_and(|next| {
+        builder
+            .unit_at(next.start)
+            .is_some_and(|unit| unit.source.start < html.range.end)
+    }) {
+        line_index += 1;
+    }
+    let range = input_lines[first].start..input_lines[line_index].end;
+    let contains_table = markdown_html::contains_table(&normalized.text[range.clone()]);
+    if contains_table && !in_cell {
+        if let Some(end) = markdown_html_tables::project(
+            builder,
+            html.range.start,
+            presented_kind(BlockKind::Paragraph),
+            quote_depth,
+            hard_breaks,
+            tables,
+        ) {
+            while input_lines
+                .get(line_index + 1)
+                .is_some_and(|next| normalized.source_at(next.start) < end)
+            {
+                line_index += 1;
+            }
+            if let Some(ending) = normalized.endings.get(line_index) {
+                hard_breaks.push(builder.output.len());
+                builder.emit_unit_at(ending.normalized.start);
+            }
+            return line_index + 1;
+        }
+    }
+    let pre_ending = !contains_table
+        && normalized.endings.get(line_index).is_some_and(|ending| {
+            ending.source.end == source_content_end
+                && markdown_html::open_pre(&normalized.text[range.clone()])
+        });
+    let body_start = normalized.normalized_at(html.range.start).max(range.start);
+    let comment = normalized.text[body_start..range.end].starts_with("<!--");
+    if comment || contains_table {
+        // Comments are visible literal source, including whitespace
+        // and hard lines. The paragraph-flow pass has already removed
+        // surrounding Markdown owner prefixes.
+        let start = if comment { body_start } else { range.start };
+        builder.emit_range(start, range.end);
+        let first_ending = normalized
+            .endings
+            .partition_point(|ending| ending.normalized.start < start);
+        for ending in normalized.endings[first_ending..]
+            .iter()
+            .take_while(|ending| ending.normalized.start < range.end)
+        {
+            hard_breaks.push(output_start + ending.normalized.start - start);
+        }
+        builder.blocks.push(Block::new(
+            0,
+            output_start..builder.output.len(),
+            presented_kind(BlockKind::Paragraph),
+            "Paragraph".into(),
+            None,
+        ));
+        let block = builder.blocks.last_mut().unwrap();
+        block.quote_depth = quote_depth;
+        block.markdown_html = comment && body_start != range.start;
+        if comment && output_start < builder.output.len() {
+            builder.styles.push(StyleSpan {
+                range: output_start..builder.output.len(),
+                application: StyleApplication::Automatic("Comment".into()),
+            });
+        }
+    } else {
+        // The grammar's HTML range begins after an enclosing list
+        // marker; that source prefix remains a list decoration.
+        let end = if pre_ending {
+            normalized.endings[line_index].normalized.end
+        } else {
+            range.end
+        };
+        let range = body_start..end;
+        let fragment = markdown_html::block(normalized, range, revision);
+        builder.output.push_str(fragment.text());
+        builder
+            .blocks
+            .extend(fragment.blocks().iter().cloned().map(|mut block| {
+                block.range = block.range.start + output_start..block.range.end + output_start;
+                block.kind = presented_kind(block.kind.clone());
+                block.quote_depth = quote_depth;
+                block.markdown_html = true;
+                block
+            }));
+        builder
+            .styles
+            .extend(fragment.style_spans().iter().cloned().map(|mut span| {
+                span.range = span.range.start + output_start..span.range.end + output_start;
+                span
+            }));
+        builder.inline_images.extend(
+            fragment
+                .inline_images_for_region(&(0..fragment.text().len()))
+                .into_iter()
+                .map(|mut image| {
+                    image.range = image.range.start + output_start..image.range.end + output_start;
+                    image
+                }),
+        );
+        for mut span in fragment.provenance() {
+            span.formatted = span.formatted.start + output_start..span.formatted.end + output_start;
+            builder.push_provenance(span);
+        }
+        for index in 0..fragment.hard_line_count().saturating_sub(1) {
+            hard_breaks.push(output_start + fragment.hard_line_range(index).unwrap().end);
+        }
+    }
+    if !pre_ending {
+        if let Some(ending) = normalized.endings.get(line_index) {
+            hard_breaks.push(builder.output.len());
+            builder.emit_unit_at(ending.normalized.start);
+        }
+    }
+    // A still-open pre scope owns the final ending and its empty
+    // trailing line; the fragment already supplied that paragraph.
+    if pre_ending {
+        input_lines.len()
+    } else {
+        line_index + 1
+    }
+}
+
+/// Project an indented code block and return the input row after it.
+fn project_indented_code(
+    builder: &mut MarkdownBuilder<'_>,
+    hard_breaks: &mut Vec<usize>,
+    row: &RowContext<'_>,
+    code: &super::super::markdown_indented_code::CodeBlock,
+    mut line_index: usize,
+) -> usize {
+    let RowContext {
+        normalized,
+        input_lines,
+        output_start,
+        quote_depth,
+        context,
+        source_content_end,
+        presented_kind,
+        ..
+    } = *row;
+    let first = line_index;
+    while line_index < input_lines.len() {
+        let row = &input_lines[line_index];
+        let at = builder
+            .unit_at(row.start)
+            .map_or(source_content_end, |unit| unit.source.start);
+        if at > code.source.end {
+            break;
+        }
+        let owner = &code.lines[(line_index - first).min(code.lines.len() - 1)];
+        let content = normalized
+            .unit_at_or_after_source(owner.content_start)
+            .map_or(row.end, |unit| unit.normalized.start)
+            .min(row.end);
+        let output = builder.output.len();
+        if owner.padding > 0 {
+            let index =
+                normalized.unit_partition_point(|unit| unit.source.start < owner.content_start);
+            if let Some(unit) = index
+                .checked_sub(1)
+                .and_then(|index| normalized.unit(index))
+            {
+                builder.output.push_str(&" ".repeat(owner.padding));
+                builder.push_provenance(ProvenanceSpan {
+                    formatted: output..builder.output.len(),
+                    source: unit.source.clone(),
+                });
+            }
+        }
+        builder.emit_range(content, row.end);
+        if output == builder.output.len() {
+            builder.push_provenance(ProvenanceSpan {
+                formatted: output..output,
+                source: owner.content_start..owner.content_start,
+            });
+        }
+        builder.push_semantic_style(output, SemanticInlineStyle::Code);
+        line_index += 1;
+        if line_index - first >= code.lines.len() {
+            break;
+        }
+        if let Some(ending) = normalized.endings.get(line_index - 1) {
+            hard_breaks.push(builder.output.len());
+            builder.emit_unit_at(ending.normalized.start);
+        }
+    }
+    builder.blocks.push(Block::new(
+        0,
+        output_start..builder.output.len(),
+        markdown_presented_kind(
+            context.map_or(BlockKind::Paragraph, |context| context.kind.clone()),
+        ),
+        StyleId::CODE_BLOCK.into(),
+        None,
+    ));
+    if let Some(block) = builder.blocks.last_mut() {
+        block.kind = presented_kind(block.kind.clone());
+        block.quote_depth = quote_depth;
+        block.code_language_label = true;
+    }
+    if let Some(ending) = normalized.endings.get(line_index - 1) {
+        hard_breaks.push(builder.output.len());
+        builder.emit_unit_at(ending.normalized.start);
+    }
+    line_index
+}
+
+/// Project a fenced code block or front matter and return the input row
+/// after its closing fence.
+fn project_fenced_code(
+    builder: &mut MarkdownBuilder<'_>,
+    hard_breaks: &mut Vec<usize>,
+    row: &RowContext<'_>,
+    fence: &super::super::markdown_syntax::CodeSyntax,
+    front_matter: Option<&super::super::markdown_front_matter::FrontMatter>,
+    (delimiter, length): (u8, usize),
+    fence_start: usize,
+    line_index: usize,
+) -> usize {
+    let RowContext {
+        normalized,
+        input_lines,
+        line,
+        output_start,
+        quote_depth,
+        context,
+        source_content_end,
+        presented_kind,
+        ..
+    } = *row;
+    let mut closing = line_index + 1;
+    let mut closed = false;
+    while closing < input_lines.len() {
+        let source = builder
+            .unit_at(input_lines[closing].start)
+            .map_or(source_content_end, |unit| unit.source.start);
+        // The parser's half-open range omits the editable empty row
+        // after a terminal ending in an unclosed fence.
+        let terminal_body = source == source_content_end
+            && source == fence.range.end
+            && input_lines[closing].is_empty();
+        if source >= fence.range.end && !terminal_body {
+            break;
+        }
+        let raw = &normalized.text[input_lines[closing].clone()];
+        if front_matter.map_or_else(
+            || super::super::markdown_syntax::fence_close(raw, delimiter, length),
+            |front| source == front.body.end,
+        ) {
+            closed = true;
+            break;
+        }
+        closing += 1;
+    }
+    let language = if front_matter.is_some() {
+        Some("yaml".to_owned())
+    } else {
+        normalized.text[fence_start..line.end].trim_start_matches([' ', '\t'])[length..]
+            .split_whitespace()
+            .next()
+            .filter(|value| !value.is_empty())
+            .map(super::super::syntax::detection::canonical_language)
+    };
+    let after = (closing + usize::from(closed)).min(input_lines.len());
+    let body_start = line_index + 1;
+    let body_end = closing;
+    if body_start < body_end {
+        for index in body_start..body_end {
+            let output_start = builder.output.len();
+            let row = &input_lines[index];
+            let indent = normalized.text[fence_start..line.end]
+                .bytes()
+                .take_while(|byte| *byte == b' ')
+                .count();
+            let trim = normalized.text[row.clone()]
+                .bytes()
+                .take_while(|byte| *byte == b' ')
+                .take(indent)
+                .count();
+            builder.emit_range(row.start + trim, row.end);
+            if row.start + trim == row.end {
+                // Optional fence indentation is hidden even on a
+                // blank row. Its caret belongs after that prefix,
+                // just as it does after a quote or list prefix.
+                let at = builder
+                    .unit_at(row.end)
+                    .map_or(source_content_end, |unit| unit.source.start);
+                builder.push_provenance(ProvenanceSpan {
+                    formatted: output_start..output_start,
+                    source: at..at,
+                });
+            }
+            builder.push_semantic_style(output_start, SemanticInlineStyle::Code);
+            if index + 1 < body_end {
+                if let Some(ending) = normalized.endings.get(index) {
+                    hard_breaks.push(builder.output.len());
+                    builder.emit_unit_at(ending.normalized.start);
+                }
+            }
+        }
+        builder.blocks.push(Block::new(
+            0,
+            output_start..builder.output.len(),
+            markdown_presented_kind(
+                context.map_or(BlockKind::Paragraph, |context| context.kind.clone()),
+            ),
+            StyleId::CODE_BLOCK.into(),
+            None,
+        ));
+    } else {
+        let body_at = input_lines
+            .get(line_index + 1)
+            .map_or(line.end, |line| line.start);
+        let source_at = builder
+            .unit_at(body_at)
+            .map_or(source_content_end, |unit| unit.source.start);
+        builder.push_provenance(ProvenanceSpan {
+            formatted: output_start..output_start,
+            source: source_at..source_at,
+        });
+        builder.blocks.push(Block::new(
+            0,
+            output_start..output_start,
+            markdown_presented_kind(
+                context.map_or(BlockKind::Paragraph, |context| context.kind.clone()),
+            ),
+            StyleId::CODE_BLOCK.into(),
+            None,
+        ));
+    }
+    if let Some(block) = builder.blocks.last_mut() {
+        block.kind = presented_kind(block.kind.clone());
+        block.quote_depth = quote_depth;
+        block.code_language = language;
+        block.code_language_label = true;
+        block.code_kind = if front_matter.is_some() {
+            CodeBlockKind::FrontMatter
+        } else {
+            CodeBlockKind::Ordinary
+        };
+    }
+    if let Some(ending) = normalized.endings.get(after - 1) {
+        hard_breaks.push(builder.output.len());
+        builder.emit_unit_at(ending.normalized.start);
+    }
+    after
 }
 
 /// The first of `items`, ordered by range, whose range ends after `at`.
@@ -1335,166 +1528,9 @@ impl<'a> MarkdownBuilder<'a> {
                 })
                 .cloned()
             {
-                use super::super::markdown_syntax::InlineKind;
-                let output = self.output.len();
-                let paired = matches!(
-                    inline.kind,
-                    InlineKind::Strong
-                        | InlineKind::Emphasis
-                        | InlineKind::Strike
-                        | InlineKind::Link
-                        | InlineKind::Reference { .. }
-                );
-                match inline.kind {
-                    InlineKind::Image {
-                        destination,
-                        text,
-                        title,
-                        inline: is_inline,
-                    } => {
-                        let source = self.unit_at(at).unwrap().source.start
-                            ..self.unit_at(inline.range.end - 1).unwrap().source.end;
-                        self.output.push('\u{fffc}');
-                        self.push_provenance(ProvenanceSpan {
-                            formatted: output..self.output.len(),
-                            source: source.clone(),
-                        });
-                        self.inline_images.push(InlineImage {
-                            range: output..self.output.len(),
-                            text,
-                            destination,
-                            title,
-                            source,
-                            inline: is_inline,
-                            width: None,
-                            height: None,
-                            html: false,
-                        });
-                    }
-                    InlineKind::Reference {
-                        name,
-                        destination,
-                        title,
-                    } => {
-                        let source = self.unit_at(at).unwrap().source.start
-                            ..self.unit_at(inline.range.end - 1).unwrap().source.end;
-                        // The closing bracket is a scalar boundary even when the
-                        // label ends in multibyte text (or the label is empty).
-                        let label_source = self.unit_at(inline.inner.start).unwrap().source.start
-                            ..self.unit_at(inline.inner.end).unwrap().source.start;
-                        self.link_label_depth += 1;
-                        self.parse_inline_depth(inline.inner.start, inline.inner.end, depth + 1);
-                        self.link_label_depth -= 1;
-                        let range = output..self.output.len();
-                        if !range.is_empty() {
-                            self.styles.push(StyleSpan {
-                                range: range.clone(),
-                                application: StyleApplication::Automatic("Link".into()),
-                            });
-                            self.styles.push(StyleSpan {
-                                range: range.clone(),
-                                application: StyleApplication::Automatic(
-                                    "Markdown reference".into(),
-                                ),
-                            });
-                        }
-                        self.inline_references.push(InlineReference {
-                            range,
-                            source,
-                            label_source,
-                            name,
-                            destination,
-                            title,
-                        });
-                    }
-                    InlineKind::Autolink => {
-                        self.emit_range(inline.inner.start, inline.inner.end);
-                        self.styles.push(StyleSpan {
-                            range: output..self.output.len(),
-                            application: StyleApplication::Automatic("Link".into()),
-                        });
-                    }
-                    InlineKind::Link => {
-                        self.link_label_depth += 1;
-                        self.parse_inline_depth(inline.inner.start, inline.inner.end, depth + 1);
-                        self.link_label_depth -= 1;
-                        if output < self.output.len() {
-                            self.styles.push(StyleSpan {
-                                range: output..self.output.len(),
-                                application: StyleApplication::Automatic("Link".into()),
-                            });
-                        }
-                    }
-                    InlineKind::Emphasis | InlineKind::Strong | InlineKind::Strike => {
-                        self.parse_inline_depth(inline.inner.start, inline.inner.end, depth + 1);
-                        match inline.kind {
-                            InlineKind::Emphasis => {
-                                self.push_semantic_style(output, SemanticInlineStyle::Emphasis)
-                            }
-                            InlineKind::Strong => {
-                                self.push_semantic_style(output, SemanticInlineStyle::Strong)
-                            }
-                            _ => self.styles.push(StyleSpan {
-                                range: output..self.output.len(),
-                                application: StyleApplication::direct(CharacterProperties {
-                                    strikethrough: Some(true),
-                                    ..Default::default()
-                                }),
-                            }),
-                        }
-                    }
-                    InlineKind::Html
-                        if markdown_inline_break_length(
-                            &self.source_text[inline.range.clone()],
-                        )
-                        .is_some() =>
-                    {
-                        let first = self.unit_at(at).unwrap().source.start;
-                        let last = self.unit_at(inline.range.end - 1).unwrap().source.end;
-                        self.inline_hard_breaks.push(output);
-                        self.output.push('\n');
-                        self.push_provenance(ProvenanceSpan {
-                            formatted: output..self.output.len(),
-                            source: first..last,
-                        });
-                    }
-                    InlineKind::Html => {
-                        // Comments remain editable, visible source by product policy.
-                        if self.source_text[inline.range.clone()].starts_with("<!--") {
-                            self.emit_range(at, inline.range.end);
-                            // A newline inside a visible inline comment is
-                            // literal comment content and a hard line, just as
-                            // in a comment recognized as an HTML block.
-                            let first = self
-                                .input
-                                .endings
-                                .partition_point(|ending| ending.normalized.end <= at);
-                            self.inline_hard_breaks.extend(
-                                self.input.endings[first..]
-                                    .iter()
-                                    .take_while(|ending| ending.normalized.start < inline.range.end)
-                                    .map(|ending| output + ending.normalized.start - at),
-                            );
-                            self.styles.push(StyleSpan {
-                                range: output..self.output.len(),
-                                application: StyleApplication::Automatic("Comment".into()),
-                            });
-                        } else {
-                            self.html_tag(inline.range.clone());
-                        }
-                    }
-                }
-                if paired {
-                    if let (Some(opening), Some(closing)) = (
-                        self.input
-                            .source_hull(&(inline.range.start..inline.inner.start)),
-                        self.input
-                            .source_hull(&(inline.inner.end..inline.range.end)),
-                    ) {
-                        self.record_pair(output, opening, closing);
-                    }
-                }
-                at = inline.range.end;
+                let next = inline.range.end;
+                self.emit_inline_construct(at, inline, depth);
+                at = next;
                 continue;
             }
 
@@ -1553,43 +1589,7 @@ impl<'a> MarkdownBuilder<'a> {
                     }
                 }
                 if let Some(close) = close {
-                    let output_start = self.output.len();
-                    let mut body = at + length..close;
-                    let text = &self.source_text[body.clone()];
-                    if text.starts_with(' ')
-                        && text.ends_with(' ')
-                        && text.bytes().any(|byte| byte != b' ')
-                    {
-                        body.start += 1;
-                        body.end -= 1;
-                    }
-                    if self.in_table {
-                        let mut point = body.start;
-                        while point < body.end {
-                            if self.source_text[point..body.end].starts_with("\\|") {
-                                self.emit_escaped(point, point + 1);
-                                point += 2;
-                            } else {
-                                point = self.emit_unit_at(point).unwrap_or(body.end);
-                            }
-                        }
-                    } else {
-                        self.emit_range(body.start, body.end);
-                    }
-
-                    self.push_semantic_style(output_start, SemanticInlineStyle::Code);
-                    if output_start < self.output.len() {
-                        self.styles.push(StyleSpan {
-                            range: output_start..self.output.len(),
-                            application: StyleApplication::Named("Code".into()),
-                        });
-                    }
-                    if let (Some(opening), Some(closing)) = (
-                        self.input.source_hull(&(at..at + length)),
-                        self.input.source_hull(&(close..close + length)),
-                    ) {
-                        self.record_pair(output_start, opening, closing);
-                    }
+                    self.emit_code_span(at, length, close);
                     at = close + length;
                     continue;
                 }
@@ -1613,6 +1613,210 @@ impl<'a> MarkdownBuilder<'a> {
             }
 
             at = self.emit_unit_at(at).unwrap_or(end);
+        }
+    }
+
+    /// Emit one recognized inline construct (image, reference, link,
+    /// emphasis or inline HTML) that starts at `at`.
+    fn emit_inline_construct(
+        &mut self,
+        at: usize,
+        inline: super::super::markdown_syntax::Inline,
+        depth: usize,
+    ) {
+        use super::super::markdown_syntax::InlineKind;
+        let output = self.output.len();
+        let paired = matches!(
+            inline.kind,
+            InlineKind::Strong
+                | InlineKind::Emphasis
+                | InlineKind::Strike
+                | InlineKind::Link
+                | InlineKind::Reference { .. }
+        );
+        match inline.kind {
+            InlineKind::Image {
+                destination,
+                text,
+                title,
+                inline: is_inline,
+            } => {
+                let source = self.unit_at(at).unwrap().source.start
+                    ..self.unit_at(inline.range.end - 1).unwrap().source.end;
+                self.output.push('\u{fffc}');
+                self.push_provenance(ProvenanceSpan {
+                    formatted: output..self.output.len(),
+                    source: source.clone(),
+                });
+                self.inline_images.push(InlineImage {
+                    range: output..self.output.len(),
+                    text,
+                    destination,
+                    title,
+                    source,
+                    inline: is_inline,
+                    width: None,
+                    height: None,
+                    html: false,
+                });
+            }
+            InlineKind::Reference {
+                name,
+                destination,
+                title,
+            } => {
+                let source = self.unit_at(at).unwrap().source.start
+                    ..self.unit_at(inline.range.end - 1).unwrap().source.end;
+                // The closing bracket is a scalar boundary even when the
+                // label ends in multibyte text (or the label is empty).
+                let label_source = self.unit_at(inline.inner.start).unwrap().source.start
+                    ..self.unit_at(inline.inner.end).unwrap().source.start;
+                self.link_label_depth += 1;
+                self.parse_inline_depth(inline.inner.start, inline.inner.end, depth + 1);
+                self.link_label_depth -= 1;
+                let range = output..self.output.len();
+                if !range.is_empty() {
+                    self.styles.push(StyleSpan {
+                        range: range.clone(),
+                        application: StyleApplication::Automatic("Link".into()),
+                    });
+                    self.styles.push(StyleSpan {
+                        range: range.clone(),
+                        application: StyleApplication::Automatic("Markdown reference".into()),
+                    });
+                }
+                self.inline_references.push(InlineReference {
+                    range,
+                    source,
+                    label_source,
+                    name,
+                    destination,
+                    title,
+                });
+            }
+            InlineKind::Autolink => {
+                self.emit_range(inline.inner.start, inline.inner.end);
+                self.styles.push(StyleSpan {
+                    range: output..self.output.len(),
+                    application: StyleApplication::Automatic("Link".into()),
+                });
+            }
+            InlineKind::Link => {
+                self.link_label_depth += 1;
+                self.parse_inline_depth(inline.inner.start, inline.inner.end, depth + 1);
+                self.link_label_depth -= 1;
+                if output < self.output.len() {
+                    self.styles.push(StyleSpan {
+                        range: output..self.output.len(),
+                        application: StyleApplication::Automatic("Link".into()),
+                    });
+                }
+            }
+            InlineKind::Emphasis | InlineKind::Strong | InlineKind::Strike => {
+                self.parse_inline_depth(inline.inner.start, inline.inner.end, depth + 1);
+                match inline.kind {
+                    InlineKind::Emphasis => {
+                        self.push_semantic_style(output, SemanticInlineStyle::Emphasis)
+                    }
+                    InlineKind::Strong => {
+                        self.push_semantic_style(output, SemanticInlineStyle::Strong)
+                    }
+                    _ => self.styles.push(StyleSpan {
+                        range: output..self.output.len(),
+                        application: StyleApplication::direct(CharacterProperties {
+                            strikethrough: Some(true),
+                            ..Default::default()
+                        }),
+                    }),
+                }
+            }
+            InlineKind::Html
+                if markdown_inline_break_length(&self.source_text[inline.range.clone()])
+                    .is_some() =>
+            {
+                let first = self.unit_at(at).unwrap().source.start;
+                let last = self.unit_at(inline.range.end - 1).unwrap().source.end;
+                self.inline_hard_breaks.push(output);
+                self.output.push('\n');
+                self.push_provenance(ProvenanceSpan {
+                    formatted: output..self.output.len(),
+                    source: first..last,
+                });
+            }
+            InlineKind::Html => {
+                // Comments remain editable, visible source by product policy.
+                if self.source_text[inline.range.clone()].starts_with("<!--") {
+                    self.emit_range(at, inline.range.end);
+                    // A newline inside a visible inline comment is
+                    // literal comment content and a hard line, just as
+                    // in a comment recognized as an HTML block.
+                    let first = self
+                        .input
+                        .endings
+                        .partition_point(|ending| ending.normalized.end <= at);
+                    self.inline_hard_breaks.extend(
+                        self.input.endings[first..]
+                            .iter()
+                            .take_while(|ending| ending.normalized.start < inline.range.end)
+                            .map(|ending| output + ending.normalized.start - at),
+                    );
+                    self.styles.push(StyleSpan {
+                        range: output..self.output.len(),
+                        application: StyleApplication::Automatic("Comment".into()),
+                    });
+                } else {
+                    self.html_tag(inline.range.clone());
+                }
+            }
+        }
+        if paired {
+            if let (Some(opening), Some(closing)) = (
+                self.input
+                    .source_hull(&(inline.range.start..inline.inner.start)),
+                self.input
+                    .source_hull(&(inline.inner.end..inline.range.end)),
+            ) {
+                self.record_pair(output, opening, closing);
+            }
+        }
+    }
+
+    /// Emit a code span whose `length`-backtick delimiters start at `at` and
+    /// `close`.
+    fn emit_code_span(&mut self, at: usize, length: usize, close: usize) {
+        let output_start = self.output.len();
+        let mut body = at + length..close;
+        let text = &self.source_text[body.clone()];
+        if text.starts_with(' ') && text.ends_with(' ') && text.bytes().any(|byte| byte != b' ') {
+            body.start += 1;
+            body.end -= 1;
+        }
+        if self.in_table {
+            let mut point = body.start;
+            while point < body.end {
+                if self.source_text[point..body.end].starts_with("\\|") {
+                    self.emit_escaped(point, point + 1);
+                    point += 2;
+                } else {
+                    point = self.emit_unit_at(point).unwrap_or(body.end);
+                }
+            }
+        } else {
+            self.emit_range(body.start, body.end);
+        }
+
+        self.push_semantic_style(output_start, SemanticInlineStyle::Code);
+        if output_start < self.output.len() {
+            self.styles.push(StyleSpan {
+                range: output_start..self.output.len(),
+                application: StyleApplication::Named("Code".into()),
+            });
+        }
+        if let (Some(opening), Some(closing)) = (
+            self.input.source_hull(&(at..at + length)),
+            self.input.source_hull(&(close..close + length)),
+        ) {
+            self.record_pair(output_start, opening, closing);
         }
     }
 
