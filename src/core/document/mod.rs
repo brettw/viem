@@ -2881,7 +2881,7 @@ fn build_state_from_decoded(
 fn block_identity_document_error(error: BlockIdentityError) -> DocumentError {
     match error {
         BlockIdentityError::Exhausted => DocumentError::BlockIdentityExhausted,
-        BlockIdentityError::InvalidProjection => DocumentError::VerificationFailed,
+        BlockIdentityError::InvalidProjection => DocumentError::InternalInconsistency,
     }
 }
 

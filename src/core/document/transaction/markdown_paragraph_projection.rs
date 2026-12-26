@@ -645,7 +645,9 @@ impl Document {
                 self.state().source_hard_lines.len()
             } else { last_line + 1 }, &source_rows)
             .ok_or(DocumentError::InternalInconsistency)?;
-        if source_hard_lines.source_end() != source.len() { return Err(DocumentError::VerificationFailed.into()); }
+        if source_hard_lines.source_end() != source.len() {
+            return Ok(Regional::Declined("the paragraph's source rows do not cover the edited source"));
+        }
         let splices = grapheme_closed_snapshot_map_splices(self.projection(), &projection, &edits)?;
         let map = PositionMap::for_text_snapshots(self.id, self.revision(), revision,
             self.projection(), &projection, splices)?;

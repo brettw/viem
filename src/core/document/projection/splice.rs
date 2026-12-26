@@ -236,24 +236,27 @@ pub(crate) fn splice_line_local_projection(
         return Err(SpliceError::Declined("the region's block count changed"));
     }
 
+    // A local reparse whose text differs from the requested target, for
+    // example because new syntax consumed or exposed characters, cannot be
+    // proven here; a broader strategy reprojects it.
     let new_formatted_end = old_formatted
         .start
         .checked_add(regional.text().len())
         .ok_or(BlockIdentityError::InvalidProjection)?;
-    if new_formatted_end > target_text.byte_len()
-        || target_text
-            .slice(old_formatted.start..new_formatted_end)
-            .map_err(|_| BlockIdentityError::InvalidProjection)?
-            != regional.text()
-        || target_text.byte_len()
-            != previous
-                .text
-                .byte_len()
-                .checked_sub(old_formatted.len())
-                .and_then(|length| length.checked_add(regional.text().len()))
-                .ok_or(BlockIdentityError::InvalidProjection)?
+    let expected_length = previous
+        .text
+        .byte_len()
+        .checked_sub(old_formatted.len())
+        .and_then(|length| length.checked_add(regional.text().len()));
+    if new_formatted_end > target_text.byte_len() || expected_length != Some(target_text.byte_len()) {
+        return Err(SpliceError::Declined("the regional text length differs from the target"));
+    }
+    if target_text
+        .slice(old_formatted.start..new_formatted_end)
+        .map_err(|_| BlockIdentityError::InvalidProjection)?
+        != regional.text()
     {
-        return Err(BlockIdentityError::InvalidProjection.into());
+        return Err(SpliceError::Declined("the regional text differs from the target"));
     }
 
     if literal_topology {
