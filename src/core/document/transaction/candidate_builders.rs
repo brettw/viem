@@ -127,11 +127,11 @@ impl Document {
             let start_line = self
                 .projection()
                 .hard_line_at_offset(edit.range.start)
-                .ok_or(DocumentError::VerificationFailed)?;
+                .ok_or(DocumentError::InternalInconsistency)?;
             let end_line = self
                 .projection()
                 .hard_line_at_offset(edit.range.end)
-                .ok_or(DocumentError::VerificationFailed)?;
+                .ok_or(DocumentError::InternalInconsistency)?;
             if index > first
                 && (start_line > previous_last_line.saturating_add(1)
                     || edit.range.start
@@ -531,7 +531,7 @@ impl Document {
         let new_source = region.old_source.start..new_source_end;
         let regional_bytes = source
             .bytes_in(new_source.clone())
-            .ok_or(DocumentError::VerificationFailed)?;
+            .ok_or(DocumentError::InternalInconsistency)?;
         let decoded = self
             .state()
             .encoding
@@ -610,7 +610,7 @@ impl Document {
         let new_formatted_end = target_text
             .byte_len()
             .checked_sub(self.projection().text_tree().byte_len() - region.old_formatted.end)
-            .ok_or(DocumentError::VerificationFailed)?;
+            .ok_or(DocumentError::InternalInconsistency)?;
         let reprojected_region = Some((
             region.old_formatted.clone(),
             region.old_formatted.start..new_formatted_end,
@@ -663,9 +663,9 @@ impl Document {
             .state()
             .source_hard_lines
             .replace_ranges_with_stats(region.source_lines.clone(), &source_hard_lines)
-            .ok_or(DocumentError::VerificationFailed)?;
+            .ok_or(DocumentError::InternalInconsistency)?;
         if source_hard_lines.source_end() != source.len() {
-            return Err(DocumentError::VerificationFailed.into());
+            return Err(DocumentError::InternalInconsistency.into());
         }
 
         return Ok(Regional::Verified(TextEditCandidate {
@@ -749,7 +749,7 @@ impl Document {
         // not proven, so the caller falls back to a complete reparse.
         regional_projection
             .try_install_paragraph_partition(blocks)
-            .map_err(|_| DocumentError::VerificationFailed)?;
+            .map_err(|_| DocumentError::InternalInconsistency)?;
         Ok(())
     }
 
@@ -768,7 +768,7 @@ impl Document {
                 .state()
                 .source_hard_lines
                 .get(source_lines.start)
-                .ok_or(DocumentError::VerificationFailed)?
+                .ok_or(DocumentError::InternalInconsistency)?
                 .start;
             let mut ranges = Vec::with_capacity(normalized.endings.len() + 1);
             for ending in &normalized.endings {
@@ -781,7 +781,7 @@ impl Document {
                     .state()
                     .source_hard_lines
                     .get(line)
-                    .ok_or(DocumentError::VerificationFailed)?;
+                    .ok_or(DocumentError::InternalInconsistency)?;
                 let association = if line + 1 == self.state().source_hard_lines.len() {
                     Association::AfterInsertion
                 } else {
@@ -799,7 +799,7 @@ impl Document {
                 .state()
                 .source_hard_lines
                 .get(source_lines.start)
-                .ok_or(DocumentError::VerificationFailed)?
+                .ok_or(DocumentError::InternalInconsistency)?
                 .start;
             let mut ranges = Vec::with_capacity(normalized.endings.len() + 1);
             for ending in &normalized.endings {
@@ -964,11 +964,11 @@ impl Document {
         let first_line = self
             .projection()
             .hard_line_at_offset(old_line.start)
-            .ok_or(DocumentError::VerificationFailed)?;
+            .ok_or(DocumentError::InternalInconsistency)?;
         let last_line = self
             .projection()
             .hard_line_at_offset(old_line.end)
-            .ok_or(DocumentError::VerificationFailed)?;
+            .ok_or(DocumentError::InternalInconsistency)?;
         if edit.range.end > edited_line.end
             || edit.replacement.contains(['\r', '\n'])
             || self
@@ -1023,7 +1023,7 @@ impl Document {
             .state()
             .source_hard_lines
             .get(physical_line)
-            .ok_or(DocumentError::VerificationFailed)?;
+            .ok_or(DocumentError::InternalInconsistency)?;
         if patch.range.end >= physical.end
             && physical_line + 1 != self.state().source_hard_lines.len()
         {
@@ -1033,7 +1033,7 @@ impl Document {
             .state()
             .source
             .bytes_in(patch.range.clone())
-            .ok_or(DocumentError::VerificationFailed)?;
+            .ok_or(DocumentError::InternalInconsistency)?;
         let decoded_old_patch = self
             .state()
             .encoding
@@ -1140,7 +1140,7 @@ impl Document {
                 physical_line..physical_line + 1,
                 &[physical.start..physical_end],
             )
-            .ok_or(DocumentError::VerificationFailed)?;
+            .ok_or(DocumentError::InternalInconsistency)?;
         let state = self.state().successor(revision, source.clone(), projection, source_hard_lines);
         let mut work = ProjectionWorkStatistics::regional(
             decoded_bytes,
@@ -1459,7 +1459,7 @@ impl Document {
             .state()
             .source
             .bytes_in(fence.opening.clone())
-            .ok_or(DocumentError::VerificationFailed)?;
+            .ok_or(DocumentError::InternalInconsistency)?;
         let opening = self
             .encoding()
             .decode_region(&opening, fence.opening.start)?
@@ -1479,7 +1479,7 @@ impl Document {
             rebase_source_boundary(physical.end, patches, Association::AfterInsertion)?;
         let bytes = source
             .bytes_in(line_start..line_end)
-            .ok_or(DocumentError::VerificationFailed)?;
+            .ok_or(DocumentError::InternalInconsistency)?;
         let decoded = self.encoding().decode_region(&bytes, line_start)?;
         let normalized = normalize(&decoded, self.file_format());
         let raw = normalized.text.trim_end_matches('\n');
@@ -1702,7 +1702,7 @@ impl Document {
                 let range = self
                     .projection()
                     .hard_line_range(index)
-                    .ok_or(DocumentError::VerificationFailed)?;
+                    .ok_or(DocumentError::InternalInconsistency)?;
                 let start = if index > line {
                     range.start - edit.range.len() + edit.replacement.len()
                 } else {
@@ -2032,7 +2032,7 @@ impl Document {
                 .state()
                 .source_hard_lines
                 .get(index)
-                .ok_or(DocumentError::VerificationFailed)?;
+                .ok_or(DocumentError::InternalInconsistency)?;
             if span.source.end > row.end || prefixes.contains_key(&row.start) {
                 continue;
             }
@@ -2369,11 +2369,11 @@ impl Document {
         let first_formatted = self
             .projection()
             .hard_line_range(first_line)
-            .ok_or(DocumentError::VerificationFailed)?;
+            .ok_or(DocumentError::InternalInconsistency)?;
         let last_formatted = self
             .projection()
             .hard_line_range(last_line)
-            .ok_or(DocumentError::VerificationFailed)?;
+            .ok_or(DocumentError::InternalInconsistency)?;
         let mut old_formatted = first_formatted.start..last_formatted.end;
         if list_grammar_region
             && self
@@ -2387,12 +2387,12 @@ impl Document {
         if self.format().is_literal() && old_formatted.len() > 2 * LITERAL_EDIT_CONTEXT_BYTES {
             let first_edit = edits
                 .first()
-                .ok_or(DocumentError::VerificationFailed)?
+                .ok_or(DocumentError::InternalInconsistency)?
                 .range
                 .start;
             let last_edit = edits
                 .last()
-                .ok_or(DocumentError::VerificationFailed)?
+                .ok_or(DocumentError::InternalInconsistency)?
                 .range
                 .end;
             if let Some((extent, _)) = self
@@ -2552,7 +2552,7 @@ impl Document {
                     .state()
                     .source
                     .bytes_in(patch.range.clone())
-                    .ok_or(DocumentError::VerificationFailed)?;
+                    .ok_or(DocumentError::InternalInconsistency)?;
                 for bytes in [&old, &patch.replacement] {
                     let decoded = self.encoding().decode_region(bytes, patch.range.start)?;
                     if !normalize(&decoded, self.file_format()).endings.is_empty() {
@@ -2813,12 +2813,12 @@ impl Document {
                     .index_touching_point(
                         self.projection().hard_line_range(region.first).unwrap().start,
                     )
-                    .ok_or(DocumentError::VerificationFailed)?;
+                    .ok_or(DocumentError::InternalInconsistency)?;
                 let last = indexed
                     .index_touching_point(
                         self.projection().hard_line_range(region.last).unwrap().end,
                     )
-                    .ok_or(DocumentError::VerificationFailed)?;
+                    .ok_or(DocumentError::InternalInconsistency)?;
                 let first = indexed
                     .find_navigation(0..first, true, |summary| summary.flags & 16 != 0)
                     .map_or(0, |index| index + 1);
@@ -2950,20 +2950,20 @@ impl Document {
             .state()
             .source_hard_lines
             .get(source_lines.start)
-            .ok_or(DocumentError::VerificationFailed)?
+            .ok_or(DocumentError::InternalInconsistency)?
             .start;
         let old_source_end = if let Some(separator) = retained_separator {
             source_lines.end = self
                 .state()
                 .source_hard_lines
                 .line_at_offset(separator.end)
-                .ok_or(DocumentError::VerificationFailed)?;
+                .ok_or(DocumentError::InternalInconsistency)?;
             separator.end
         } else if last_line + 1 == self.projection().hard_line_count() {
             self.state()
                 .source_hard_lines
                 .get(source_lines.end - 1)
-                .ok_or(DocumentError::VerificationFailed)?
+                .ok_or(DocumentError::InternalInconsistency)?
                 .end
         } else {
             self.projection()
@@ -2978,7 +2978,7 @@ impl Document {
                 .state()
                 .source_hard_lines
                 .line_at_offset(old_source_end - 1)
-                .ok_or(DocumentError::VerificationFailed)?;
+                .ok_or(DocumentError::InternalInconsistency)?;
             source_lines.end = source_lines.end.max(last + 1);
         }
         let mut old_source = old_source_start..old_source_end;

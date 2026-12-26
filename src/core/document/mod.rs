@@ -435,6 +435,10 @@ pub enum DocumentError {
     },
     AmbiguousProjection,
     VerificationFailed,
+    /// An internal lookup or consistency check failed while preparing a
+    /// candidate. Unlike `VerificationFailed`, this never means that an
+    /// alternative spelling might succeed.
+    InternalInconsistency,
     UnsupportedBom(Encoding),
     LineEndingConversionWouldReinterpretContent,
     /// Candidate source bytes could not reproduce both the payload's exact
@@ -520,7 +524,7 @@ impl fmt::Display for DocumentError {
             Self::AmbiguousProjection => {
                 formatter.write_str("this edit is not supported for the selected content structure")
             }
-            Self::VerificationFailed => {
+            Self::VerificationFailed | Self::InternalInconsistency => {
                 formatter.write_str("candidate source did not reproduce the requested edit")
             }
             Self::UnsupportedBom(encoding) => {

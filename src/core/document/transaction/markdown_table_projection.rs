@@ -105,10 +105,10 @@ impl Document {
             .state()
             .source
             .bytes_in(old_source.clone())
-            .ok_or(DocumentError::VerificationFailed)?;
+            .ok_or(DocumentError::InternalInconsistency)?;
         let new_bytes = source
             .bytes_in(new_source.clone())
-            .ok_or(DocumentError::VerificationFailed)?;
+            .ok_or(DocumentError::InternalInconsistency)?;
         let (mut old_local, _, old_parsed_source) = parse(old_bytes.clone(), old_source.clone())?;
         let (mut regional, source_ranges, new_parsed_source) =
             parse(new_bytes.clone(), new_source.clone())?;
@@ -143,10 +143,10 @@ impl Document {
             let old_prefixes = table.source_rows.iter()
                 .map(|row| prefix(&self.state().source, row))
                 .collect::<Option<Vec<_>>>()
-                .ok_or(DocumentError::VerificationFailed)?;
+                .ok_or(DocumentError::InternalInconsistency)?;
             let rows = &regional.tables()[0].source_rows;
             for (index, row) in rows.iter().enumerate() {
-                let spelling = prefix(&source, row).ok_or(DocumentError::VerificationFailed)?;
+                let spelling = prefix(&source, row).ok_or(DocumentError::InternalInconsistency)?;
                 let retained = if index == 0 { spelling == old_prefixes[0] }
                     else { old_prefixes[1..].contains(&spelling) };
                 if !retained {
@@ -191,11 +191,11 @@ impl Document {
         let first_line = self
             .projection()
             .hard_line_at_offset(table.range.start)
-            .ok_or(DocumentError::VerificationFailed)?;
+            .ok_or(DocumentError::InternalInconsistency)?;
         let last_line = self
             .projection()
             .hard_line_at_offset(table.range.end)
-            .ok_or(DocumentError::VerificationFailed)?;
+            .ok_or(DocumentError::InternalInconsistency)?;
         let mut next_id = self.next_projected_block_id;
         let projected_bytes = regional.text_tree().byte_len();
         let projected_lines = regional.hard_line_count();
@@ -249,17 +249,17 @@ impl Document {
             .state()
             .source_hard_lines
             .line_at_offset(old_source.start)
-            .ok_or(DocumentError::VerificationFailed)?;
+            .ok_or(DocumentError::InternalInconsistency)?;
         let last_source = self
             .state()
             .source_hard_lines
             .line_at_offset(old_source.end.saturating_sub(1))
-            .ok_or(DocumentError::VerificationFailed)?;
+            .ok_or(DocumentError::InternalInconsistency)?;
         let (source_hard_lines, source_work) = self
             .state()
             .source_hard_lines
             .replace_ranges_with_stats(first_source..last_source + 1, &source_ranges)
-            .ok_or(DocumentError::VerificationFailed)?;
+            .ok_or(DocumentError::InternalInconsistency)?;
         let splices = grapheme_closed_snapshot_map_splices(self.projection(), &projection, &edits)?;
         let map = PositionMap::for_text_snapshots(
             self.id,
@@ -335,9 +335,9 @@ impl Document {
         };
         let physical = self.state().source_hard_lines
             .line_at_offset(physical_start)
-            .ok_or(DocumentError::VerificationFailed)?;
+            .ok_or(DocumentError::InternalInconsistency)?;
         let line = self.state().source_hard_lines.get(physical)
-            .ok_or(DocumentError::VerificationFailed)?;
+            .ok_or(DocumentError::InternalInconsistency)?;
         // An HTML row can occupy part of a physical line. Only reparse
         // it alone if the change is confined to character data and cannot
         // change the surrounding block grammar, slot map or group metadata.
@@ -359,7 +359,7 @@ impl Document {
             }
             let body = cell.source_range.start
                 ..rebase_source_boundary(cell.source_range.end, patches, Association::AfterInsertion)?;
-            let bytes = source.bytes_in(body.clone()).ok_or(DocumentError::VerificationFailed)?;
+            let bytes = source.bytes_in(body.clone()).ok_or(DocumentError::InternalInconsistency)?;
             let before = self.table_source_text(cell.source_range.clone())?;
             let after = self.encoding().decode_region(&bytes, body.start)?.text;
             if cell.html.as_ref().is_some_and(|h| h.markdown) {
@@ -412,7 +412,7 @@ impl Document {
         )?;
         let bytes = source
             .bytes_in(new_start..new_end)
-            .ok_or(DocumentError::VerificationFailed)?;
+            .ok_or(DocumentError::InternalInconsistency)?;
         let decoded = self.encoding().decode_region(&bytes, new_start)?;
         if decoded.text.contains(['\r', '\n'])
             && (!cell.html.as_ref().is_some_and(|h| h.markdown) || decoded.text.contains('['))
@@ -468,7 +468,7 @@ impl Document {
             .range
             .end
             .checked_add_signed(delta)
-            .ok_or(DocumentError::VerificationFailed)?;
+            .ok_or(DocumentError::InternalInconsistency)?;
         if regional.text()
             != target_text
                 .slice(row.range.start..new_row_end)
@@ -479,10 +479,10 @@ impl Document {
         use super::super::range_index::RangedItem;
         parsed_row = parsed_row
             .with_transform(row.range.start..new_row_end, 0, None)
-            .ok_or(DocumentError::VerificationFailed)?;
+            .ok_or(DocumentError::InternalInconsistency)?;
         parsed_source_row = parsed_source_row
             .with_transform(row.range.start..new_row_end, 0, None)
-            .ok_or(DocumentError::VerificationFailed)?;
+            .ok_or(DocumentError::InternalInconsistency)?;
         if html {
             // The stub cannot infer header alignment from other rows or
             // inherit a group. Only the cell contents and ranges changed.
@@ -504,11 +504,11 @@ impl Document {
         let first_line = self
             .projection()
             .hard_line_at_offset(row.range.start)
-            .ok_or(DocumentError::VerificationFailed)?;
+            .ok_or(DocumentError::InternalInconsistency)?;
         let last_line = self
             .projection()
             .hard_line_at_offset(row.range.end)
-            .ok_or(DocumentError::VerificationFailed)?;
+            .ok_or(DocumentError::InternalInconsistency)?;
         let projected_bytes = regional.text_tree().byte_len();
         let projected_lines = regional.hard_line_count();
         let mut next_id = self.next_projected_block_id;
@@ -536,7 +536,7 @@ impl Document {
         range_work.add_range_statistics(
             projection
                 .replace_table_row_metadata(table.id, index, parsed_row, parsed_source_row)
-                .ok_or(DocumentError::VerificationFailed)?,
+                .ok_or(DocumentError::InternalInconsistency)?,
         );
         let (source_hard_lines, source_work) = self
             .state()
@@ -545,7 +545,7 @@ impl Document {
                 physical..physical + 1,
                 &[line.start..physical_end],
             )
-            .ok_or(DocumentError::VerificationFailed)?;
+            .ok_or(DocumentError::InternalInconsistency)?;
         Ok(Regional::Verified(TextEditCandidate {
             state: self.state().successor(revision, source.clone(), projection, source_hard_lines),
             work: ProjectionWorkStatistics::regional(

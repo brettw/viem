@@ -2560,6 +2560,7 @@ fn document_status(error: DocumentError) -> ViemStatus {
         DocumentError::UnrepresentableCharacter { .. } => ViemStatus::UnrepresentableCharacter,
         DocumentError::AmbiguousProjection => ViemStatus::AmbiguousProjection,
         DocumentError::VerificationFailed
+        | DocumentError::InternalInconsistency
         | DocumentError::FormattedPayloadCannotReproject
         | DocumentError::HardLineTransferProjectionMismatch => ViemStatus::VerificationFailed,
         DocumentError::LineEndingConversionWouldReinterpretContent

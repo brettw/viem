@@ -291,7 +291,7 @@ impl Document {
         let revision = Revision(self.next_revision);
         let parse = |source: &super::super::source::SourceSnapshot, range: Range<usize>|
             -> Result<Regional<(FormattedDocument, Vec<Range<usize>>, usize)>, ModelTransactionError> {
-            let bytes = source.bytes_in(range.clone()).ok_or(DocumentError::VerificationFailed)?;
+            let bytes = source.bytes_in(range.clone()).ok_or(DocumentError::InternalInconsistency)?;
             let decoded = self.encoding().decode_region(&bytes, range.start)?;
             let normalized = normalize(&decoded, self.file_format());
             // Terminal trivia can become an empty paragraph, including when
@@ -326,7 +326,7 @@ impl Document {
             }
             let mut rows = Vec::new();
             let mut cursor = self.state().source_hard_lines.get(first_line)
-                .ok_or(DocumentError::VerificationFailed)?.start;
+                .ok_or(DocumentError::InternalInconsistency)?.start;
             for ending in &normalized.endings {
                 rows.push(cursor..ending.source.end);
                 cursor = ending.source.end;
@@ -426,7 +426,7 @@ impl Document {
         while end_index < blocks.len() && blocks.get(end_index).is_some_and(|block| owned(&block)) {
             end_index += 1;
         }
-        let run = blocks.get_range(&(first..end_index)).ok_or(DocumentError::VerificationFailed)?;
+        let run = blocks.get_range(&(first..end_index)).ok_or(DocumentError::InternalInconsistency)?;
         let block_range = run.first().unwrap().range.start..run.last().unwrap().range.end;
         let supported_body = |block: &super::super::Block| {
             (matches!(block.kind, super::super::BlockKind::ListItem { .. })
@@ -480,7 +480,7 @@ impl Document {
         let revision = Revision(self.next_revision);
         let parse = |source: &super::super::source::SourceSnapshot, range: Range<usize>|
             -> Result<Regional<(FormattedDocument, Vec<Range<usize>>, usize)>, ModelTransactionError> {
-            let bytes = source.bytes_in(range.clone()).ok_or(DocumentError::VerificationFailed)?;
+            let bytes = source.bytes_in(range.clone()).ok_or(DocumentError::InternalInconsistency)?;
             let decoded = self.encoding().decode_region(&bytes, range.start)?;
             let normalized = normalize(&decoded, self.file_format());
             // The authoring transaction uses an empty passive span to retain
@@ -578,7 +578,7 @@ impl Document {
         {
             let retained_suffix = self.projection().text_tree().byte_len() - block_range.end;
             let expected_end = target_text.byte_len().checked_sub(retained_suffix)
-                .ok_or(DocumentError::VerificationFailed)?;
+                .ok_or(DocumentError::InternalInconsistency)?;
             if expected_end < block_range.start
                 || regional.text_tree().byte_len() != expected_end - block_range.start
                 || regional.text_tree().slice(0..regional.text_tree().byte_len())
@@ -627,8 +627,8 @@ impl Document {
         let persistent = edits.iter().map(|edit| (edit.range.clone(), edit.replacement.as_str())).collect::<Vec<_>>();
         let (target_text, text_work) = self.projection().text_tree()
             .splice_prevalidated_batch_with_stats(&persistent).map_err(DocumentError::FormattedTextStorage)?;
-        let first_hard = self.projection().hard_line_at_offset(block_range.start).ok_or(DocumentError::VerificationFailed)?;
-        let last_hard = self.projection().hard_line_at_offset(block_range.end).ok_or(DocumentError::VerificationFailed)?;
+        let first_hard = self.projection().hard_line_at_offset(block_range.start).ok_or(DocumentError::InternalInconsistency)?;
+        let last_hard = self.projection().hard_line_at_offset(block_range.end).ok_or(DocumentError::InternalInconsistency)?;
         let new_formatted = block_range.start..block_range.start + regional.text_tree().byte_len();
         let projected_bytes = regional.text_tree().byte_len();
         let projected_lines = regional.hard_line_count();
@@ -644,7 +644,7 @@ impl Document {
             .replace_ranges_with_stats(first_line..if end == self.source_byte_len() {
                 self.state().source_hard_lines.len()
             } else { last_line + 1 }, &source_rows)
-            .ok_or(DocumentError::VerificationFailed)?;
+            .ok_or(DocumentError::InternalInconsistency)?;
         if source_hard_lines.source_end() != source.len() { return Err(DocumentError::VerificationFailed.into()); }
         let splices = grapheme_closed_snapshot_map_splices(self.projection(), &projection, &edits)?;
         let map = PositionMap::for_text_snapshots(self.id, self.revision(), revision,

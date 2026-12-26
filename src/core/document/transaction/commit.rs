@@ -188,7 +188,7 @@ impl Document {
                 .range
                 .start
                 .checked_add_signed(delta)
-                .ok_or(DocumentError::VerificationFailed)?;
+                .ok_or(DocumentError::InternalInconsistency)?;
             delta += patch.replacement.len() as isize - patch.range.len() as isize;
             for (offset, _) in patch
                 .replacement
