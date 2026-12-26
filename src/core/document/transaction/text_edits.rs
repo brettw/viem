@@ -883,10 +883,32 @@ impl Document {
             .iter()
             .map(FormattedPayloadEdit::text_edit)
             .collect::<Vec<_>>();
-        if let Some(prepared) =
-            self.prepare_routed_payload_edits(&edits, &logical_edits, only_text_changing_payloads)?
-        {
+        if let Some(prepared) = self.prepare_routed_payload_edits(&edits, &logical_edits)? {
             return Ok(prepared);
+        }
+
+        // Literal payloads with ordinary logical newlines have the same
+        // graph as a text splice. Keep typing, IME and paste on the persistent
+        // regional path; rich-payload verification must not flatten/reproject
+        // an entire buffer for every inserted character or newline.
+        if self.format().is_literal()
+            && only_text_changing_payloads
+            && edits.iter().all(|edit| {
+                !edit.payload.text().contains('\r')
+                    && edit.payload.break_offsets().iter().copied().eq(edit
+                        .payload
+                        .text()
+                        .match_indices('\n')
+                        .map(|(at, _)| at))
+            })
+        {
+            let patches = self.translate_source_edits(
+                logical_edits
+                    .iter()
+                    .zip(&edits)
+                    .map(|(text, payload)| (text, Some(payload))),
+            )?;
+            return self.prepare_text_edits_with_patches(logical_edits, Some(patches));
         }
 
         let text_edits = logical_edits;
@@ -1032,13 +1054,13 @@ impl Document {
         Ok(Some((edits, only_text_changing_payloads)))
     }
 
-    /// Prepares the edits through a structural, HTML, indented-code, literal
-    /// or Markdown text route when one applies.
+    /// Prepares the edits through a structural, HTML, indented-code or
+    /// Markdown text route when one applies. Literal documents never take
+    /// the Markdown route, so the caller's literal route keeps its order.
     fn prepare_routed_payload_edits(
         &self,
         edits: &[FormattedPayloadEdit],
         logical_edits: &[TextEdit],
-        only_text_changing_payloads: bool,
     ) -> Result<Option<PreparedModelTransaction>, ModelTransactionError> {
         let support = self.markdown_structural_support(logical_edits, None)?;
         if !support.is_empty() {
@@ -1099,32 +1121,6 @@ impl Document {
                     }
                     scratch.prepare_formatted_payload_edits(rebound)
                 })
-                .map(Some);
-        }
-
-        // Literal payloads with ordinary logical newlines have the same
-        // graph as a text splice. Keep typing, IME and paste on the persistent
-        // regional path; rich-payload verification must not flatten/reproject
-        // an entire buffer for every inserted character or newline.
-        if self.format().is_literal()
-            && only_text_changing_payloads
-            && edits.iter().all(|edit| {
-                !edit.payload.text().contains('\r')
-                    && edit.payload.break_offsets().iter().copied().eq(edit
-                        .payload
-                        .text()
-                        .match_indices('\n')
-                        .map(|(at, _)| at))
-            })
-        {
-            let patches = self.translate_source_edits(
-                logical_edits
-                    .iter()
-                    .zip(edits)
-                    .map(|(text, payload)| (text, Some(payload))),
-            )?;
-            return self
-                .prepare_text_edits_with_patches(logical_edits.to_vec(), Some(patches))
                 .map(Some);
         }
 
