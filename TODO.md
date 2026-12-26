@@ -48,7 +48,6 @@
   after linewise deletion (it needs a tree-based grapheme floor that matches
   UAX #29 on flat text), identity reconciliation of complete candidates
   (`install_reconciled_block_ids`) and `:%s` verification (two copies).
-- **Tidy the repo root:** `eraseme.cc` and `cmds.txt` are committed there.
 - **Reduce clippy warnings** (659 crate-wide).
 
 # Potential code quality areas
