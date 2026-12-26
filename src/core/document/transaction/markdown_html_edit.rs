@@ -281,7 +281,8 @@ impl Document {
         markdown_block_styles::preserve_deleted_boundary_spaces(self, edits, &mut base)?;
         match self.prepare_text_edits_with_patches(edits.to_vec(), Some(base.clone())) {
             Ok(prepared) => return Ok(Some(prepared)),
-            Err(_) => {},
+            Err(error) if spelling_did_not_verify(&error) => {}
+            Err(error) => return Err(error),
         }
         // Raw-text HTML owners expose their contents literally, including
         // entity spellings. Try the exact contributor edit before protecting
@@ -569,7 +570,7 @@ impl Document {
                             &expanded.range,
                         ) {
                             Ok(runs) => runs.into_iter().map(|run| run.source).collect(),
-                            Err(_) => {
+                            Err(DocumentError::AmbiguousProjection) => {
                                 let mut runs = Vec::new();
                                 let mut at = expanded.range.start;
                                 for span in self.projection().provenance_for_region(&expanded.range)
@@ -597,6 +598,7 @@ impl Document {
                                 }
                                 runs
                             }
+                            Err(error) => return Err(error),
                         }
                     };
                     let replacement = self
@@ -615,7 +617,14 @@ impl Document {
                 }
                 Ok(patches)
             })();
-            if let Ok(patches) = patches {
+            // Edits that do not map onto complete contributor runs use the
+            // broader spellings below.
+            let patches = match patches {
+                Ok(patches) => Some(patches),
+                Err(DocumentError::AmbiguousProjection) => None,
+                Err(error) => return Err(error.into()),
+            };
+            if let Some(patches) = patches {
                 match self.prepare_text_edits_with_patches(edits.to_vec(), Some(patches.clone())) {
                     Ok(prepared) => return Ok(Some(prepared)),
                     Err(error) if spelling_did_not_verify(&error) => {}

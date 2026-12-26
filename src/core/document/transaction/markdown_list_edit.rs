@@ -623,7 +623,7 @@ impl Document {
         if !block.range.is_empty() || !matches!(block.kind, BlockKind::ListItem { level: 1.., item_start: true, .. }) {
             return Ok(None);
         }
-        Ok(self.prepare_list_indent(at..at, true).ok())
+        self.prepare_list_indent(at..at, true).map(Some)
     }
 
     fn prepare_heading_start_split(

@@ -89,8 +89,8 @@ impl Document {
             self.prepare_visible_source_patches(patches)
         } else {
             if !self.protect_leading_feff(&mut patches.clone())? {
-                if let Ok(Some(prepared)) =
-                    self.prepare_regional_wysiwyg_prose_patches(patches.clone())
+                if let Some(prepared) =
+                    self.prepare_regional_wysiwyg_prose_patches(patches.clone())?
                 {
                     return Ok(prepared);
                 }

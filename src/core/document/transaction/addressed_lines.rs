@@ -196,11 +196,16 @@ impl Document {
                 .map(|range| SourcePatch::primary(range, Vec::new())),
         );
         patches.sort_by_key(|patch| (patch.range().start, patch.range().end));
-        if let Ok(candidate) = self.prepare_text_edits_with_patch_policy(
+        let candidate = match self.prepare_text_edits_with_patch_policy(
             vec![TextEdit::new(range.clone(), "")],
             Some(patches),
             false,
         ) {
+            Ok(candidate) => Some(candidate),
+            Err(error) if spelling_did_not_verify(&error) => None,
+            Err(error) => return Err(error),
+        };
+        if let Some(candidate) = candidate {
             // Removing an opener/divider can preserve text but change retained
             // formatting. Such bytes are necessary supporting syntax, rather
             // than disposable trivia; keep the semantic reverse-rule result.
