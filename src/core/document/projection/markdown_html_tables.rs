@@ -249,15 +249,19 @@ fn merge_role(tag: &Tag, body: &str) -> HtmlCellMerge {
     if tag.attributes.len() > 1 && tag.attributes.iter().any(|(key, _)| !names.insert(key)) {
         return HtmlCellMerge::Never;
     }
-    if tag.attribute("id").is_some_and(|id| {
-        id.is_empty() || id.bytes().any(|b| b.is_ascii_whitespace() || b == 0)
-    }) {
+    if tag
+        .attribute("id")
+        .is_some_and(|id| id.is_empty() || id.bytes().any(|b| b.is_ascii_whitespace() || b == 0))
+    {
         return HtmlCellMerge::Never;
     }
     if tag.attributes.iter().any(|(key, _)| {
-        !matches!(key.as_str(),
-            "rowspan" | "colspan" | "align" | "valign" | "width" | "height" | "nowrap" | "id")
-    }) || body.contains("<!--") {
+        !matches!(
+            key.as_str(),
+            "rowspan" | "colspan" | "align" | "valign" | "width" | "height" | "nowrap" | "id"
+        )
+    }) || body.contains("<!--")
+    {
         return HtmlCellMerge::FirstOnly;
     }
     HtmlCellMerge::Either
@@ -375,12 +379,15 @@ impl Grid {
             let head = group.tag.name == "thead" && !seen_header;
             let foot = group.tag.name == "tfoot" && !seen_footer;
             if foot {
-                grid.info.footer_start =
-                    Some(input.source_at(group.opening.start) - input.source_at(table.opening.start));
+                grid.info.footer_start = Some(
+                    input.source_at(group.opening.start) - input.source_at(table.opening.start),
+                );
             }
             if group.tag.name == "tbody" {
-                grid.info.empty_body_end = (group.children.is_empty() && group.authored())
-                    .then(|| input.source_at(group.closing.start) - input.source_at(table.opening.start));
+                grid.info.empty_body_end =
+                    (group.children.is_empty() && group.authored()).then(|| {
+                        input.source_at(group.closing.start) - input.source_at(table.opening.start)
+                    });
             }
             seen_header |= head;
             seen_footer |= foot;
@@ -550,8 +557,12 @@ impl Grid {
         // editable literal fragment. Recover an unclosed table only once a
         // closing tag or the next origin establishes a real cell boundary.
         if grid.columns.is_empty()
-            || !table.authored() && !grid.rows.iter().flat_map(|row| &row.cells)
-                .any(|cell| cell.body.end < table.closing.start)
+            || !table.authored()
+                && !grid
+                    .rows
+                    .iter()
+                    .flat_map(|row| &row.cells)
+                    .any(|cell| cell.body.end < table.closing.start)
         {
             return None;
         }
@@ -741,7 +752,8 @@ impl MarkdownBuilder<'_> {
             // Markdown code spans already carry both the semantic marker
             // used for editing and the named style used by the cascade.
             // Passive HTML supplies only the named style.
-            if !markdown && matches!(&span.application, StyleApplication::Named(id) if id.0 == "Code")
+            if !markdown
+                && matches!(&span.application, StyleApplication::Named(id) if id.0 == "Code")
             {
                 self.styles.push(StyleSpan {
                     range: span.range.clone(),
@@ -818,8 +830,9 @@ impl MarkdownBuilder<'_> {
         html.prelude_len = table.range.start - prelude_start;
         if let Some(body) = grid.caption {
             let base = table.source_range.start;
-            html.caption_body = Some(self.input.source_at(body.start) - base
-                ..self.input.source_at(body.end) - base);
+            html.caption_body = Some(
+                self.input.source_at(body.start) - base..self.input.source_at(body.end) - base,
+            );
         }
         if let Some(range) = caption_range {
             table.set_caption_range(range);
@@ -862,9 +875,10 @@ impl MarkdownBuilder<'_> {
                     // An empty wrapper or nested cell may already own the caret.
                     // A later seed at the cell opening would move typing outside it.
                     if start == self.output.len()
-                        && !self.provenance.indivisible_since(contributors).any(|span| {
-                            span.formatted == (start..start) && span.source.is_empty()
-                        })
+                        && !self
+                            .provenance
+                            .indivisible_since(contributors)
+                            .any(|span| span.formatted == (start..start) && span.source.is_empty())
                     {
                         let point = source.start;
                         self.push_provenance(ProvenanceSpan {
@@ -917,11 +931,19 @@ impl MarkdownBuilder<'_> {
                     let mut block = Block::new(0, range.clone(), kind, style.into(), formatting);
                     block.quote_depth = quote_depth;
                     block.markdown_html = !html.as_ref().is_some_and(|c| c.markdown);
-                    if self.inline_paragraph_start == start && !self.inline_pairs.is_empty()
-                        && html.as_ref().is_some_and(|c| c.blocks.len() == 1 && c.blocks[0].markdown)
+                    if self.inline_paragraph_start == start
+                        && !self.inline_pairs.is_empty()
+                        && html
+                            .as_ref()
+                            .is_some_and(|c| c.blocks.len() == 1 && c.blocks[0].markdown)
                     {
-                        let body = self.first_inline_source.unwrap_or(source_range.start)
-                            .min(self.inline_pairs.iter().map(|pair| pair.opening.start).min().unwrap());
+                        let body = self.first_inline_source.unwrap_or(source_range.start).min(
+                            self.inline_pairs
+                                .iter()
+                                .map(|pair| pair.opening.start)
+                                .min()
+                                .unwrap(),
+                        );
                         self.install_inline_syntax(&mut block, body, None, 0);
                     }
                     self.blocks.push(block);
@@ -1026,9 +1048,15 @@ pub(super) fn project(
     for mut grid in grids {
         grid.info.isolated_rows = single
             && grid.whole.start == cursor
-            && matches!(&input.text[grid.whole.end..input.normalized_at(end)], "" | "\n")
+            && matches!(
+                &input.text[grid.whole.end..input.normalized_at(end)],
+                "" | "\n"
+            )
             && grid.prelude.is_empty()
-            && grid.rows.windows(2).all(|pair| pair[0].whole.end <= pair[1].whole.start);
+            && grid
+                .rows
+                .windows(2)
+                .all(|pair| pair[0].whole.end <= pair[1].whole.start);
         if previous {
             builder.grid_boundary(hard);
         }
@@ -1078,7 +1106,9 @@ pub(super) fn project(
         if let Some(at) = suffix.find("<!--").filter(|&at| {
             !suffix.contains('\n')
                 && html::table_line_comment_end(suffix) == Some(suffix.len())
-                && suffix[at + 4..].strip_suffix("-->").is_some_and(|body| !body.contains("-->"))
+                && suffix[at + 4..]
+                    .strip_suffix("-->")
+                    .is_some_and(|body| !body.contains("-->"))
         }) {
             builder.emit_range(tail.start + at, tail.end);
             builder.styles.push(StyleSpan {
@@ -1387,15 +1417,21 @@ impl<'a> NestedLocations<'a> {
     pub(super) fn new(patches: &'a [crate::document::SourcePatch]) -> Self {
         let mut deltas = vec![0];
         for patch in patches {
-            deltas.push(deltas.last().unwrap() + patch.replacement().len() as i128
-                - patch.range().len() as i128);
+            deltas.push(
+                deltas.last().unwrap() + patch.replacement().len() as i128
+                    - patch.range().len() as i128,
+            );
         }
         Self { patches, deltas }
     }
 
     fn key(&self, index: usize, start: usize) -> usize {
         // Unchanged projections and transfers do not supply source patches.
-        if self.patches.is_empty() { index } else { start }
+        if self.patches.is_empty() {
+            index
+        } else {
+            start
+        }
     }
 
     fn surviving<'b, T: 'b>(
@@ -1403,23 +1439,31 @@ impl<'a> NestedLocations<'a> {
         old: impl Iterator<Item = &'b T>,
         owner: impl Fn(&T) -> Option<Range<usize>>,
     ) -> std::collections::HashMap<usize, &'b T> {
-        old.enumerate().filter_map(|(index, item)| {
-            if self.patches.is_empty() {
-                return Some((index, item));
-            }
-            let anchor = owner(item)?;
-            let i = self.patches.partition_point(|p| p.range().end <= anchor.start);
-            if let Some(patch) = self.patches.get(i).filter(|p| p.range().start <= anchor.start) {
-                // Changing an opening tag's attributes retains the cell.
-                // Never transfer identity from a removed element to the
-                // next element that slides into its old source position.
-                if patch.range() != anchor || patch.replacement().is_empty() {
-                    return None;
+        old.enumerate()
+            .filter_map(|(index, item)| {
+                if self.patches.is_empty() {
+                    return Some((index, item));
                 }
-            }
-            let at = usize::try_from(anchor.start as i128 + self.deltas[i]).ok()?;
-            Some((at, item))
-        }).collect()
+                let anchor = owner(item)?;
+                let i = self
+                    .patches
+                    .partition_point(|p| p.range().end <= anchor.start);
+                if let Some(patch) = self
+                    .patches
+                    .get(i)
+                    .filter(|p| p.range().start <= anchor.start)
+                {
+                    // Changing an opening tag's attributes retains the cell.
+                    // Never transfer identity from a removed element to the
+                    // next element that slides into its old source position.
+                    if patch.range() != anchor || patch.replacement().is_empty() {
+                        return None;
+                    }
+                }
+                let at = usize::try_from(anchor.start as i128 + self.deltas[i]).ok()?;
+                Some((at, item))
+            })
+            .collect()
     }
 }
 
@@ -1441,27 +1485,34 @@ pub(super) fn assign_nested_ids(
         return Ok(());
     };
     let mut tables = locations.surviving(
-        previous.and_then(|c| c.nested.as_ref()).into_iter().flat_map(|v| v.iter()),
+        previous
+            .and_then(|c| c.nested.as_ref())
+            .into_iter()
+            .flat_map(|v| v.iter()),
         |t| Some(t.source_range.start..t.source_range.start),
     );
     for (index, table) in Arc::make_mut(nested).iter_mut().enumerate() {
         let old = tables.remove(&locations.key(index, table.source_range.start));
         table.id = identity(old.map(|t| t.id), next)?;
-        let mut rows = locations.surviving(
-            old.into_iter().flat_map(|t| t.rows.iter()),
-            |r| Some(r.source_range.start..r.source_range.start),
-        );
+        let mut rows = locations.surviving(old.into_iter().flat_map(|t| t.rows.iter()), |r| {
+            Some(r.source_range.start..r.source_range.start)
+        });
         for (r, row) in table.rows.iter_mut().enumerate() {
             let old_row = rows.remove(&locations.key(r, row.source_range.start));
             row.id = identity(old_row.map(|r| r.id), next)?;
-            let mut cells = locations.surviving(
-                old_row.into_iter().flat_map(|r| r.cells.iter()),
-                |c| (!c.missing).then(|| c.html.as_ref().map_or_else(
-                    || c.source_range.clone(), |h| h.opening.clone(),
-                )),
-            );
+            let mut cells =
+                locations.surviving(old_row.into_iter().flat_map(|r| r.cells.iter()), |c| {
+                    (!c.missing).then(|| {
+                        c.html
+                            .as_ref()
+                            .map_or_else(|| c.source_range.clone(), |h| h.opening.clone())
+                    })
+                });
             for (c, child) in row.cells.iter_mut().enumerate() {
-                let start = child.html.as_ref().map_or(child.source_range.start, |h| h.opening.start);
+                let start = child
+                    .html
+                    .as_ref()
+                    .map_or(child.source_range.start, |h| h.opening.start);
                 let old_cell = if child.missing && !locations.patches.is_empty() {
                     None
                 } else {

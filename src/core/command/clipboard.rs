@@ -68,11 +68,15 @@ impl super::CommandInterpreter {
         let result = (|| {
             if let Some((offset, affinity)) = pointer {
                 if value.text.is_empty()
-                    && value.clipboard_fragment().and_then(|fragment| fragment.table_cells()).is_none()
+                    && value
+                        .clipboard_fragment()
+                        .and_then(|fragment| fragment.table_cells())
+                        .is_none()
                 {
                     return Ok(CommandOutput::complete());
                 }
-                let resume_insert = self.is_text_selection() || matches!(self.mode, Mode::Insert | Mode::Replace);
+                let resume_insert =
+                    self.is_text_selection() || matches!(self.mode, Mode::Insert | Mode::Replace);
                 if !self.set_cursor_from_pointer(document, offset, affinity, false) {
                     return Err(DocumentError::AmbiguousProjection);
                 }
@@ -80,7 +84,11 @@ impl super::CommandInterpreter {
                 self.substitute_confirmation = None;
                 self.retire_source_destination();
                 self.physical_cursor = None;
-                self.mode = if resume_insert { Mode::Insert } else { Mode::Normal };
+                self.mode = if resume_insert {
+                    Mode::Insert
+                } else {
+                    Mode::Normal
+                };
                 // A Normal caret cannot rest at a trailing insertion boundary.
                 // Paste uses the exact hit before normalizing its final caret.
                 self.cursor = offset;
@@ -121,15 +129,25 @@ impl super::CommandInterpreter {
             // External text in Markdown Preview is Markdown; Paste and Match
             // Style and every fallback insert it literally, without typing
             // assistance recognizing its markup.
-            let markdown = key == Key::PasteClipboard && self.puts_clipboard_markdown(document, &value);
+            let markdown =
+                key == Key::PasteClipboard && self.puts_clipboard_markdown(document, &value);
             self.native_paste = true;
             let output = if let Some(output) = self.paste_table_matrix(document, &value, 1)? {
                 output
             } else if let Some(output) = (markdown && self.table_selection(document).is_none())
-                .then(|| self.paste_platform_markdown(document, &value, MarkdownPut {
-                    selected, editing, after: false, replaced: Some(Some('-')),
-                    pointer_affinity: pointer.map(|(_, affinity)| affinity),
-                }))
+                .then(|| {
+                    self.paste_platform_markdown(
+                        document,
+                        &value,
+                        MarkdownPut {
+                            selected,
+                            editing,
+                            after: false,
+                            replaced: Some(Some('-')),
+                            pointer_affinity: pointer.map(|(_, affinity)| affinity),
+                        },
+                    )
+                })
                 .transpose()?
                 .flatten()
             {
@@ -271,14 +289,23 @@ impl super::CommandInterpreter {
         put: MarkdownPut,
     ) -> Result<Option<super::CommandOutput>, crate::document::DocumentError> {
         use super::*;
-        let MarkdownPut { selected, editing, after, replaced: replaced_register, pointer_affinity } = put;
+        let MarkdownPut {
+            selected,
+            editing,
+            after,
+            replaced: replaced_register,
+            pointer_affinity,
+        } = put;
         let lines = document.hard_line_snapshot();
         let extent = selected.then(|| self.visual_extent(document));
         let mut text = std::borrow::Cow::Borrowed(value.text.as_str());
         let (range, affinity) = if let Some(extent) = &extent {
             (extent.range.clone(), BoundaryAffinity::Downstream)
         } else if editing {
-            (self.cursor..self.cursor, self.markdown_typing_affinity(document))
+            (
+                self.cursor..self.cursor,
+                self.markdown_typing_affinity(document),
+            )
         } else if let Some(affinity) = pointer_affinity {
             (self.cursor..self.cursor, affinity)
         } else if value.kind == RegisterKind::Linewise && after {
@@ -290,7 +317,9 @@ impl super::CommandInterpreter {
             let at = line_start(&lines, self.cursor);
             (at..at, BoundaryAffinity::Downstream)
         } else if after && self.cursor < line_end(&lines, self.cursor) {
-            let at = document.next_grapheme_boundary(self.cursor).unwrap_or(self.cursor);
+            let at = document
+                .next_grapheme_boundary(self.cursor)
+                .unwrap_or(self.cursor);
             (at..at, BoundaryAffinity::Upstream)
         } else {
             (self.cursor..self.cursor, BoundaryAffinity::Downstream)
@@ -302,9 +331,14 @@ impl super::CommandInterpreter {
             return Ok(None);
         };
         let replaced = extent.as_ref().map(|extent| {
-            (register_value(document, &lines, extent, None), ordinary_deletion_class(&lines, extent))
+            (
+                register_value(document, &lines, extent, None),
+                ordinary_deletion_class(&lines, extent),
+            )
         });
-        document.commit_model_transaction(prepared).map_err(command_document_error)?;
+        document
+            .commit_model_transaction(prepared)
+            .map_err(command_document_error)?;
         if let Some((replaced, class)) = replaced {
             if let Some(register) = replaced_register {
                 self.delete_register(register, replaced, class);
@@ -326,7 +360,6 @@ impl super::CommandInterpreter {
             ..CommandOutput::complete()
         }))
     }
-
 }
 
 /// How [`CommandInterpreter::paste_platform_markdown`] places its text and
@@ -632,23 +665,33 @@ impl super::CommandInterpreter {
         layout: Option<&super::LayoutCommandContext<'_>>,
     ) -> Result<super::CommandOutput, crate::document::DocumentError> {
         use super::*;
-        if layout.is_some_and(|context| context.snapshot.document_id != document.id()
-            || context.snapshot.document_revision != document.revision())
-        {
+        if layout.is_some_and(|context| {
+            context.snapshot.document_id != document.id()
+                || context.snapshot.document_revision != document.revision()
+        }) {
             return Ok(CommandOutput {
                 status: CommandStatus::Error("stale layout context".to_owned()),
                 ..CommandOutput::complete()
             });
         }
-        if !matches!(self.mode, Mode::VisualCharacter | Mode::VisualLine | Mode::VisualBlock) {
+        if !matches!(
+            self.mode,
+            Mode::VisualCharacter | Mode::VisualLine | Mode::VisualBlock
+        ) {
             return Ok(CommandOutput::complete());
         }
-        if let Err(output) = self.require_register_write(Some('+')) { return Ok(output); }
+        if let Err(output) = self.require_register_write(Some('+')) {
+            return Ok(output);
+        }
         let value = if let Some(extent) = self.table_selection(document) {
-            let (fragment, _) = document.table_clipboard_fragment(extent.table, extent.rows(), extent.columns())?;
-            RegisterValue::from_clipboard_fragment(fragment).map_err(|_| DocumentError::UnsupportedFormatting)?
+            let (fragment, _) =
+                document.table_clipboard_fragment(extent.table, extent.rows(), extent.columns())?;
+            RegisterValue::from_clipboard_fragment(fragment)
+                .map_err(|_| DocumentError::UnsupportedFormatting)?
         } else if self.mode == Mode::VisualBlock {
-            let Some(layout) = layout else { return Ok(layout_required("copy block selection")) };
+            let Some(layout) = layout else {
+                return Ok(layout_required("copy block selection"));
+            };
             let resolved = match self.resolved_visual_block(document, layout) {
                 Ok(resolved) => resolved,
                 Err(error) => return Ok(visual_block_error(error)),
@@ -658,8 +701,12 @@ impl super::CommandInterpreter {
             let range = if self.mode == Mode::VisualLine {
                 self.line_selection_range(document, layout.map(|context| context.snapshot))
                     .unwrap_or_else(|| self.visual_extent(document).range)
-            } else { self.visual_extent(document).range };
-            if range.is_empty() { return Ok(CommandOutput::complete()); }
+            } else {
+                self.visual_extent(document).range
+            };
+            if range.is_empty() {
+                return Ok(CommandOutput::complete());
+            }
             RegisterValue::from_clipboard_fragment(document.clipboard_fragment(range)?.as_seen())
                 .map_err(|_| crate::document::DocumentError::UnsupportedFormatting)?
         };
@@ -765,7 +812,10 @@ impl ClipboardContent {
             return Self::from_plain_text(source);
         }
         Self {
-            plain_text: value.clipboard_fragment().and_then(|fragment|fragment.image_plain_text()).unwrap_or_else(||value.text.clone()),
+            plain_text: value
+                .clipboard_fragment()
+                .and_then(|fragment| fragment.image_plain_text())
+                .unwrap_or_else(|| value.text.clone()),
             portable_register: Some(value),
         }
     }
@@ -776,10 +826,14 @@ impl ClipboardContent {
         portable_register: Option<RegisterValue>,
     ) -> Result<Self, ClipboardContentError> {
         let plain_text = plain_text.into();
-        if portable_register
-            .as_ref()
-            .is_some_and(|value| value.clipboard_fragment().and_then(|fragment|fragment.image_plain_text()).as_deref().unwrap_or(&value.text) != plain_text)
-        {
+        if portable_register.as_ref().is_some_and(|value| {
+            value
+                .clipboard_fragment()
+                .and_then(|fragment| fragment.image_plain_text())
+                .as_deref()
+                .unwrap_or(&value.text)
+                != plain_text
+        }) {
             return Err(ClipboardContentError::PlainTextDoesNotMatchPortablePayload);
         }
         Ok(Self {
@@ -1313,10 +1367,7 @@ mod rich_tests {
                 .unwrap();
             let value: serde_json::Value = serde_json::from_str(fragment.json()).unwrap();
             assert_eq!(value["character_runs"][0]["bold"], true);
-            assert!(value["source_text"]
-                .as_str()
-                .unwrap()
-                .contains("__"));
+            assert!(value["source_text"].as_str().unwrap().contains("__"));
             assert_eq!(core.document().source_bytes(), source);
             assert_eq!(core.command_state(view).unwrap().mode(), Mode::Normal);
         }
@@ -1439,9 +1490,7 @@ mod rich_tests {
 
     #[test]
     fn clipboard_and_ordinary_yanks_retain_authored_rich_source() {
-        for (format, source) in [
-            (Format::Markdown, b"__bold__".as_slice()),
-        ] {
+        for (format, source) in [(Format::Markdown, b"__bold__".as_slice())] {
             let mut source_document = open(source, format);
             let mut commands = CommandInterpreter::new();
             let context = ClipboardCommandContext::new().with_write(ClipboardTarget::Clipboard);
@@ -1503,33 +1552,66 @@ mod rich_tests {
         use crate::command::{Mode, SelectionOrigin};
         use crate::layout::MockTextMeasurementProvider;
         use crate::{Core, CoreEvent};
-        for source in ["**one two** three\n\nfour five", "abcdef ghijkl mnopqr stuvwx yz"] {
+        for source in [
+            "**one two** three\n\nfour five",
+            "abcdef ghijkl mnopqr stuvwx yz",
+        ] {
             for sequence in ["vll", "vllo", "V", "Vjo", "\u{16}lj", "\u{16}ljo"] {
                 for native in [false, true] {
                     let mut core = Core::new(open(source.as_bytes(), Format::Markdown));
                     let view = core.add_view(MockTextMeasurementProvider::new(), 85., 200.);
                     for ch in sequence.chars() {
-                        let key = if ch == '\u{16}' { Key::Ctrl('v') } else { Key::Char(ch) };
-                        core.handle(view, CoreEvent::Input(InputEvent::Key(key))).unwrap();
+                        let key = if ch == '\u{16}' {
+                            Key::Ctrl('v')
+                        } else {
+                            Key::Char(ch)
+                        };
+                        core.handle(view, CoreEvent::Input(InputEvent::Key(key)))
+                            .unwrap();
                     }
-                    if native { core.set_selection_origin(view, SelectionOrigin::Mouse, Mode::Insert).unwrap(); }
+                    if native {
+                        core.set_selection_origin(view, SelectionOrigin::Mouse, Mode::Insert)
+                            .unwrap();
+                    }
                     let before = core.command_state(view).unwrap().clone();
                     let revision = core.document().revision();
                     let history = core.document().history_status();
-                    let context = ClipboardCommandContext::new().with_write(ClipboardTarget::Clipboard);
+                    let context =
+                        ClipboardCommandContext::new().with_write(ClipboardTarget::Clipboard);
                     let mut previous = None;
                     for _ in 0..2 {
-                        let output = core.handle(view, CoreEvent::InputWithClipboard {
-                            input: InputEvent::Key(Key::CopySelection), clipboard: context.clone(),
-                        }).unwrap().command.unwrap();
+                        let output = core
+                            .handle(
+                                view,
+                                CoreEvent::InputWithClipboard {
+                                    input: InputEvent::Key(Key::CopySelection),
+                                    clipboard: context.clone(),
+                                },
+                            )
+                            .unwrap()
+                            .command
+                            .unwrap();
                         assert_eq!(output.status, CommandStatus::Complete, "{sequence}");
-                        assert!(!output.document_changed && !output.cursor_moved && !output.mode_changed);
+                        assert!(
+                            !output.document_changed
+                                && !output.cursor_moved
+                                && !output.mode_changed
+                        );
                         assert_eq!(output.clipboard_writes.len(), 1);
                         let copy = output.clipboard_writes[0].content();
-                        assert_eq!(output.clipboard_writes[0].target(), ClipboardTarget::Clipboard);
+                        assert_eq!(
+                            output.clipboard_writes[0].target(),
+                            ClipboardTarget::Clipboard
+                        );
                         assert!(!copy.plain_text().is_empty());
-                        assert!(copy.portable_register().unwrap().clipboard_fragment().is_some());
-                        if let Some(previous) = &previous { assert_eq!(copy, previous); }
+                        assert!(copy
+                            .portable_register()
+                            .unwrap()
+                            .clipboard_fragment()
+                            .is_some());
+                        if let Some(previous) = &previous {
+                            assert_eq!(copy, previous);
+                        }
                         previous = Some(copy.clone());
                         let after = core.command_state(view).unwrap();
                         assert_eq!(after.mode, before.mode);
@@ -1548,7 +1630,8 @@ mod rich_tests {
                         assert_eq!(core.document().source_bytes(), source.as_bytes());
                     }
                     if !native {
-                        core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Char('y')))).unwrap();
+                        core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Char('y'))))
+                            .unwrap();
                         assert_eq!(core.command_state(view).unwrap().mode(), Mode::Normal);
                     }
                 }
@@ -1568,19 +1651,33 @@ mod rich_tests {
         ] {
             let mut core = Core::new(open(source.as_bytes(), format));
             let view = core.add_view(MockTextMeasurementProvider::new(), 400., 200.);
-            core.handle(view, CoreEvent::Input(InputEvent::Key(Key::SelectAll))).unwrap();
+            core.handle(view, CoreEvent::Input(InputEvent::Key(Key::SelectAll)))
+                .unwrap();
             let before = core.list_selection_identity(view).unwrap();
-            let output = core.handle(view, CoreEvent::InputWithClipboard {
-                input: InputEvent::Key(Key::CopySelection),
-                clipboard: ClipboardCommandContext::new().with_write(ClipboardTarget::Clipboard),
-            }).unwrap().command.unwrap();
+            let output = core
+                .handle(
+                    view,
+                    CoreEvent::InputWithClipboard {
+                        input: InputEvent::Key(Key::CopySelection),
+                        clipboard: ClipboardCommandContext::new()
+                            .with_write(ClipboardTarget::Clipboard),
+                    },
+                )
+                .unwrap()
+                .command
+                .unwrap();
             assert_eq!(output.status, CommandStatus::Complete);
             assert_eq!(core.list_selection_identity(view).unwrap(), before);
             let content = output.clipboard_writes[0].content();
             assert_eq!(content.plain_text(), plain);
-            if format.is_code() { assert!(content.portable_register().is_none()); }
-            else if format.is_markdown() {
-                let fragment = content.portable_register().unwrap().clipboard_fragment().unwrap();
+            if format.is_code() {
+                assert!(content.portable_register().is_none());
+            } else if format.is_markdown() {
+                let fragment = content
+                    .portable_register()
+                    .unwrap()
+                    .clipboard_fragment()
+                    .unwrap();
                 let json: serde_json::Value = serde_json::from_str(fragment.json()).unwrap();
                 assert_eq!(json["character_runs"][0]["bold"], true);
             }
@@ -1603,26 +1700,45 @@ mod rich_tests {
         assert_eq!(after.register_pending, before.register_pending);
         assert_eq!(after.clipboard_copy_as_seen, before.clipboard_copy_as_seen);
         assert_eq!(after.select_visual_once, before.select_visual_once);
-        assert_eq!(after.select_visual_just_started, before.select_visual_just_started);
+        assert_eq!(
+            after.select_visual_just_started,
+            before.select_visual_just_started
+        );
         assert_eq!(after.select_visual_return, before.select_visual_return);
         assert_eq!(after.insert_normal_once, before.insert_normal_once);
         assert_eq!(after.ctrl_o_just_started, before.ctrl_o_just_started);
         assert_eq!(after.recording, before.recording);
-        assert_eq!(after.insert_controls.join_next_horizontal, before.insert_controls.join_next_horizontal);
+        assert_eq!(
+            after.insert_controls.join_next_horizontal,
+            before.insert_controls.join_next_horizontal
+        );
     }
 
     #[test]
     fn platform_copy_preserves_pending_headless_commands_and_macro_recording() {
         let context = ClipboardCommandContext::new().with_write(ClipboardTarget::Clipboard);
-        for (prefix, continuation) in [("vld", 'd'), ("vl\"a", 'y'), ("vlr", 'X'), ("vl3", 'l'), ("qavl", 'y')] {
+        for (prefix, continuation) in [
+            ("vld", 'd'),
+            ("vl\"a", 'y'),
+            ("vlr", 'X'),
+            ("vl3", 'l'),
+            ("qavl", 'y'),
+        ] {
             let mut document = Document::new("abcdef");
             let mut commands = CommandInterpreter::new();
             commands.mappings.execute("vmap dd y").unwrap().unwrap();
-            for character in prefix.chars() { key(&mut commands, &mut document, &context, character); }
+            for character in prefix.chars() {
+                key(&mut commands, &mut document, &context, character);
+            }
             let before = commands.clone();
             let revision = document.revision();
-            let output = commands.handle_with_clipboard_context(&mut document,
-                InputEvent::Key(Key::CopySelection), &context).unwrap();
+            let output = commands
+                .handle_with_clipboard_context(
+                    &mut document,
+                    InputEvent::Key(Key::CopySelection),
+                    &context,
+                )
+                .unwrap();
             assert_eq!(output.clipboard_writes.len(), 1, "{prefix}");
             assert_eq!(output.clipboard_writes[0].content().plain_text(), "ab");
             assert_eq!(document.revision(), revision);
@@ -1630,7 +1746,10 @@ mod rich_tests {
             assert_pending_copy_state(&before, &commands);
             key(&mut commands, &mut document, &context, continuation);
             match prefix {
-                "vld" => { assert_eq!(commands.mode(), Mode::Normal); assert_eq!(document.text(), "abcdef"); }
+                "vld" => {
+                    assert_eq!(commands.mode(), Mode::Normal);
+                    assert_eq!(document.text(), "abcdef");
+                }
                 "vl\"a" => assert_eq!(commands.register('a').unwrap().text, "ab"),
                 "vlr" => assert_eq!(document.text(), "XXcdef"),
                 "vl3" => assert_eq!(commands.cursor(), 4),
@@ -1648,37 +1767,67 @@ mod rich_tests {
             assert!(core.initialize_startup("vmap dd y").is_empty());
             let view = core.add_view(MockTextMeasurementProvider::new(), 400., 200.);
             for character in prefix.chars() {
-                let key = if character == '\u{16}' { Key::Ctrl('v') } else { Key::Char(character) };
-                core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(key))).unwrap();
+                let key = if character == '\u{16}' {
+                    Key::Ctrl('v')
+                } else {
+                    Key::Char(character)
+                };
+                core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(key)))
+                    .unwrap();
             }
             let before = core.command_state(view).unwrap().clone();
             let revision = core.document().revision();
-            let output = core.handle_with_layout(view, CoreEvent::InputWithClipboard {
-                input: InputEvent::Key(Key::CopySelection),
-                clipboard: ClipboardCommandContext::new().with_write(ClipboardTarget::Clipboard),
-            }).unwrap().command.unwrap();
+            let output = core
+                .handle_with_layout(
+                    view,
+                    CoreEvent::InputWithClipboard {
+                        input: InputEvent::Key(Key::CopySelection),
+                        clipboard: ClipboardCommandContext::new()
+                            .with_write(ClipboardTarget::Clipboard),
+                    },
+                )
+                .unwrap()
+                .command
+                .unwrap();
             assert_eq!(output.clipboard_writes.len(), 1, "{prefix}");
             assert_eq!(core.document().revision(), revision);
             assert_pending_copy_state(&before, core.command_state(view).unwrap());
-            core.handle_with_layout(view, CoreEvent::Input(InputEvent::key('d'))).unwrap();
+            core.handle_with_layout(view, CoreEvent::Input(InputEvent::key('d')))
+                .unwrap();
             assert_eq!(core.document().text(), "abcdef\nghijkl");
             assert_eq!(core.command_state(view).unwrap().mode(), Mode::Normal);
         }
         let mut core = Core::new(Document::new("abcdef"));
         let view = core.add_view(MockTextMeasurementProvider::new(), 400., 200.);
         for key in [Key::SelectAll, Key::Ctrl('o')] {
-            core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(key))).unwrap();
+            core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(key)))
+                .unwrap();
         }
         let before = core.command_state(view).unwrap().clone();
-        let output = core.handle_with_layout(view, CoreEvent::InputWithClipboard {
-            input: InputEvent::Key(Key::CopySelection),
-            clipboard: ClipboardCommandContext::new().with_write(ClipboardTarget::Clipboard),
-        }).unwrap().command.unwrap();
+        let output = core
+            .handle_with_layout(
+                view,
+                CoreEvent::InputWithClipboard {
+                    input: InputEvent::Key(Key::CopySelection),
+                    clipboard: ClipboardCommandContext::new()
+                        .with_write(ClipboardTarget::Clipboard),
+                },
+            )
+            .unwrap()
+            .command
+            .unwrap();
         assert_eq!(output.clipboard_writes[0].content().plain_text(), "abcdef");
         assert_pending_copy_state(&before, core.command_state(view).unwrap());
-        core.handle_with_layout(view, CoreEvent::Input(InputEvent::key('y'))).unwrap();
+        core.handle_with_layout(view, CoreEvent::Input(InputEvent::key('y')))
+            .unwrap();
         assert_eq!(core.document().text(), "abcdef");
-        assert_eq!(core.command_state(view).unwrap().register('0').unwrap().text, "abcdef");
+        assert_eq!(
+            core.command_state(view)
+                .unwrap()
+                .register('0')
+                .unwrap()
+                .text,
+            "abcdef"
+        );
     }
-
 }

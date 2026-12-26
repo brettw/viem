@@ -10,8 +10,8 @@ use std::ops::Range;
 
 use crate::document::{Document, DocumentError, DocumentId, HardLineSnapshot, Revision, TextEdit};
 use crate::layout::{
-    affinity_rank, nearest_caret, BoundaryAffinity, CaretPoint, CaretStop, LayoutRevision, LayoutSnapshot,
-    PositionedCaret, PositionedCluster, VisualRow,
+    affinity_rank, nearest_caret, BoundaryAffinity, CaretPoint, CaretStop, LayoutRevision,
+    LayoutSnapshot, PositionedCaret, PositionedCluster, VisualRow,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -281,13 +281,28 @@ fn resolve_block_selection_impl(
             !snapshot.horizontal_row_is_complete(index)
                 || !snapshot.horizontal_geometry_is_materialized(index, selection.left_x())
                 || !snapshot.horizontal_geometry_is_materialized(index, selection.right_x())
-                || row.clusters.iter().map(|cluster| cluster.text_range.start).min().is_some_and(|start| start > row.text_range.start)
-                || row.clusters.iter().map(|cluster| cluster.text_range.end).max().is_some_and(|end| end < row.text_range.end)
+                || row
+                    .clusters
+                    .iter()
+                    .map(|cluster| cluster.text_range.start)
+                    .min()
+                    .is_some_and(|start| start > row.text_range.start)
+                || row
+                    .clusters
+                    .iter()
+                    .map(|cluster| cluster.text_range.end)
+                    .max()
+                    .is_some_and(|end| end < row.text_range.end)
         })
     {
         let super::layout_motion::LayoutMotionError::OutsideMaterializedCoverage(demand) =
-            super::layout_motion::complete_horizontal_demand(snapshot, selection.active.text_offset)
-            else { unreachable!() };
+            super::layout_motion::complete_horizontal_demand(
+                snapshot,
+                selection.active.text_offset,
+            )
+        else {
+            unreachable!()
+        };
         return Err(VisualBlockError::NeedsLayout(demand));
     }
     let mut rows = Vec::with_capacity(last_row - first_row + 1);
@@ -335,7 +350,8 @@ fn resolve_block_selection_impl(
                 row_index: row.row_index,
                 hard_line_index: row.hard_line_index,
                 range: range.clone(),
-                grapheme_count: formatted_text.grapheme_count(range.clone())
+                grapheme_count: formatted_text
+                    .grapheme_count(range.clone())
                     .ok_or(VisualBlockError::NonGraphemeBoundary(range.start))?,
                 left_affinity: row.visual_left.point.affinity,
                 right_affinity: row.visual_right.point.affinity,
@@ -457,12 +473,14 @@ fn validate_snapshot(
     validate_layout_identity(selection, snapshot)?;
     if formatted_text.document() != snapshot.document_id {
         return Err(VisualBlockError::WrongDocument {
-            expected: snapshot.document_id, actual: formatted_text.document(),
+            expected: snapshot.document_id,
+            actual: formatted_text.document(),
         });
     }
     if formatted_text.revision() != snapshot.document_revision {
         return Err(VisualBlockError::WrongDocumentRevision {
-            expected: snapshot.document_revision, actual: formatted_text.revision(),
+            expected: snapshot.document_revision,
+            actual: formatted_text.revision(),
         });
     }
     let materialized_text_end = snapshot
@@ -553,7 +571,11 @@ fn locate_endpoint(
     snapshot
         .rows
         .iter()
-        .position(|row| row.carets.iter().any(|caret| caret.point == CaretStop::from(endpoint)))
+        .position(|row| {
+            row.carets
+                .iter()
+                .any(|caret| caret.point == CaretStop::from(endpoint))
+        })
         .ok_or_else(|| VisualBlockError::EndpointNotInLayout(endpoint.into()))
 }
 
@@ -639,7 +661,10 @@ fn ranges_between_visual_edges(
     }
 }
 
-fn validate_grapheme_range(text: &HardLineSnapshot, range: &Range<usize>) -> Result<(), VisualBlockError> {
+fn validate_grapheme_range(
+    text: &HardLineSnapshot,
+    range: &Range<usize>,
+) -> Result<(), VisualBlockError> {
     for endpoint in [range.start, range.end] {
         if !text.is_grapheme_boundary(endpoint) {
             return Err(VisualBlockError::NonGraphemeBoundary(endpoint));
@@ -672,9 +697,15 @@ mod tests {
         let second = &snapshot.rows[1];
         let left = first.clusters[1].x;
         let right = first.clusters[3].x + first.clusters[3].advance;
-        let selection =
-            BlockSelection::new(endpoint(&snapshot, first), endpoint(&snapshot, second), left, right).unwrap();
-        let resolved = resolve_block_selection(&selection, &snapshot, &document.hard_line_snapshot()).unwrap();
+        let selection = BlockSelection::new(
+            endpoint(&snapshot, first),
+            endpoint(&snapshot, second),
+            left,
+            right,
+        )
+        .unwrap();
+        let resolved =
+            resolve_block_selection(&selection, &snapshot, &document.hard_line_snapshot()).unwrap();
         assert_eq!(resolved.rows.len(), 2);
         assert_eq!(resolved.rows[0].ranges, vec![1..4]);
         // Wide W glyphs mean the same display rectangle covers fewer graphemes.
@@ -687,10 +718,16 @@ mod tests {
         let row = &snapshot.rows[0];
         let width = row.clusters[0].advance;
         for (fraction, expected) in [(0.49, vec![0..1]), (0.51, vec![1..1])] {
-            let selection =
-                BlockSelection::new(endpoint(&snapshot, row), endpoint(&snapshot, row), width * fraction, width * 1.49)
+            let selection = BlockSelection::new(
+                endpoint(&snapshot, row),
+                endpoint(&snapshot, row),
+                width * fraction,
+                width * 1.49,
+            )
+            .unwrap();
+            let resolved =
+                resolve_block_selection(&selection, &snapshot, &document.hard_line_snapshot())
                     .unwrap();
-            let resolved = resolve_block_selection(&selection, &snapshot, &document.hard_line_snapshot()).unwrap();
             assert_eq!(resolved.rows[0].ranges, expected);
         }
     }
@@ -716,7 +753,8 @@ mod tests {
             hebrew.x + hebrew.advance,
         )
         .unwrap();
-        let resolved = resolve_block_selection(&selection, &snapshot, &document.hard_line_snapshot()).unwrap();
+        let resolved =
+            resolve_block_selection(&selection, &snapshot, &document.hard_line_snapshot()).unwrap();
         assert_eq!(resolved.rows[0].ranges, vec![1..2, 4..6]);
         apply_block_edits(&mut document, delete_text_edits(&resolved)).unwrap();
         assert_eq!(document.text(), "aאcd");
@@ -735,7 +773,8 @@ mod tests {
             600.0,
         )
         .unwrap();
-        let resolved = resolve_block_selection(&selection, &snapshot, &document.hard_line_snapshot()).unwrap();
+        let resolved =
+            resolve_block_selection(&selection, &snapshot, &document.hard_line_snapshot()).unwrap();
         assert_eq!(resolved.rows[1].ranges, vec![10..10]);
         assert_eq!(resolved.rows[2].ranges, vec![11..11]);
         let inserts = insert_text_edits(&resolved, BlockInsertEdge::Left, "!");
@@ -754,7 +793,8 @@ mod tests {
             30.0,
         )
         .unwrap();
-        let resolved = resolve_block_selection(&selection, &snapshot, &document.hard_line_snapshot()).unwrap();
+        let resolved =
+            resolve_block_selection(&selection, &snapshot, &document.hard_line_snapshot()).unwrap();
         assert_eq!(resolved.rows.len(), snapshot.rows.len());
         assert!(resolved
             .range_set
@@ -774,7 +814,8 @@ mod tests {
             row.clusters.last().unwrap().x + row.clusters.last().unwrap().advance,
         )
         .unwrap();
-        let resolved = resolve_block_selection(&selection, &snapshot, &document.hard_line_snapshot()).unwrap();
+        let resolved =
+            resolve_block_selection(&selection, &snapshot, &document.hard_line_snapshot()).unwrap();
         assert_eq!(
             resolved.rows[0].visual_left.point.affinity,
             BoundaryAffinity::Upstream
@@ -807,7 +848,9 @@ mod tests {
             let mut selection = BlockSelection::new(point, point, x, x).unwrap();
             selection.update_inclusive_rectangle(&snapshot).unwrap();
 
-            let resolved = resolve_block_selection(&selection, &snapshot, &document.hard_line_snapshot()).unwrap();
+            let resolved =
+                resolve_block_selection(&selection, &snapshot, &document.hard_line_snapshot())
+                    .unwrap();
             assert_eq!(resolved.rows[0].ranges.len(), 1);
             assert_eq!(
                 &document.text()[resolved.rows[0].ranges[0].clone()],
@@ -836,7 +879,8 @@ mod tests {
             second.clusters[0].x + second.clusters[0].advance * 0.51,
         )
         .unwrap();
-        let resolved = resolve_block_selection(&selection, &snapshot, &document.hard_line_snapshot()).unwrap();
+        let resolved =
+            resolve_block_selection(&selection, &snapshot, &document.hard_line_snapshot()).unwrap();
         assert_eq!(resolved.rows[0].ranges[0], 0..3);
         assert_eq!(&document.text()[resolved.rows[1].ranges[0].clone()], "😀");
     }
@@ -848,9 +892,15 @@ mod tests {
         let second = &snapshot.rows[1];
         let left = first.clusters[1].x;
         let right = first.clusters[2].x + first.clusters[2].advance;
-        let selection =
-            BlockSelection::new(endpoint(&snapshot, first), endpoint(&snapshot, second), left, right).unwrap();
-        let resolved = resolve_block_selection(&selection, &snapshot, &document.hard_line_snapshot()).unwrap();
+        let selection = BlockSelection::new(
+            endpoint(&snapshot, first),
+            endpoint(&snapshot, second),
+            left,
+            right,
+        )
+        .unwrap();
+        let resolved =
+            resolve_block_selection(&selection, &snapshot, &document.hard_line_snapshot()).unwrap();
 
         apply_block_edits(&mut document, replace_text_edits(&resolved, "X").unwrap()).unwrap();
         assert_eq!(document.text(), "aXXd\neXXh");
@@ -882,7 +932,8 @@ mod tests {
             row.clusters[0].x + row.clusters[0].advance,
         )
         .unwrap();
-        let mut resolved = resolve_block_selection(&selection, &snapshot, &document.hard_line_snapshot()).unwrap();
+        let mut resolved =
+            resolve_block_selection(&selection, &snapshot, &document.hard_line_snapshot()).unwrap();
         resolved.range_set.segments[0].grapheme_count = usize::MAX;
 
         assert!(matches!(
@@ -944,7 +995,10 @@ mod tests {
         .unwrap();
         assert_eq!(
             resolve_block_selection(&selection, &snapshot, &other.hard_line_snapshot()),
-            Err(VisualBlockError::WrongDocument { expected: document.id(), actual: other.id() })
+            Err(VisualBlockError::WrongDocument {
+                expected: document.id(),
+                actual: other.id()
+            })
         );
         assert_eq!(document.text(), "text");
     }
@@ -953,21 +1007,47 @@ mod tests {
         use crate::coordinator::Core;
         use crate::document::{Encoding, Format};
         for repeats in [100, 100_000] {
-            let mut document = Document::from_bytes(b"ae\xcc\x81 x\n".repeat(repeats), Encoding::Utf8, Format::Code).unwrap();
+            let mut document = Document::from_bytes(
+                b"ae\xcc\x81 x\n".repeat(repeats),
+                Encoding::Utf8,
+                Format::Code,
+            )
+            .unwrap();
             document.replace(0..0, "X").unwrap();
             let mut core = Core::new(document);
             let view = core.add_view(MockTextMeasurementProvider::new(), 300.0, 100.0);
             let snapshot = core.layout(view).unwrap().snapshot().unwrap();
-            let selection = BlockSelection::new(endpoint(&snapshot, &snapshot.rows[0]), endpoint(&snapshot, &snapshot.rows[1]), 0.0, 30.0).unwrap();
-            let resolved = resolve_block_selection(&selection, snapshot, &core.document().hard_line_snapshot()).unwrap();
+            let selection = BlockSelection::new(
+                endpoint(&snapshot, &snapshot.rows[0]),
+                endpoint(&snapshot, &snapshot.rows[1]),
+                0.0,
+                30.0,
+            )
+            .unwrap();
+            let resolved = resolve_block_selection(
+                &selection,
+                snapshot,
+                &core.document().hard_line_snapshot(),
+            )
+            .unwrap();
             assert_eq!(resolved.rows.len(), 2);
-            assert!(!core.document().projection().compatibility_text_is_materialized());
+            assert!(!core
+                .document()
+                .projection()
+                .compatibility_text_is_materialized());
         }
         let (mut document, snapshot) = layout("abcd", 300.0);
-        let selection = BlockSelection::new(endpoint(&snapshot, &snapshot.rows[0]), endpoint(&snapshot, &snapshot.rows[0]), 0.0, 10.0).unwrap();
+        let selection = BlockSelection::new(
+            endpoint(&snapshot, &snapshot.rows[0]),
+            endpoint(&snapshot, &snapshot.rows[0]),
+            0.0,
+            10.0,
+        )
+        .unwrap();
         document.replace(0..1, "A").unwrap();
-        assert!(matches!(resolve_block_selection(&selection, &snapshot, &document.hard_line_snapshot()),
-            Err(VisualBlockError::WrongDocumentRevision { .. })));
+        assert!(matches!(
+            resolve_block_selection(&selection, &snapshot, &document.hard_line_snapshot()),
+            Err(VisualBlockError::WrongDocumentRevision { .. })
+        ));
     }
-
 }

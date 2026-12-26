@@ -209,7 +209,6 @@ impl TextPoint {
         validate_text_pair(self, other)?;
         Ok(self.offset().cmp(&other.offset()))
     }
-
 }
 
 /// A checked half-open range in one source part and source snapshot.
@@ -988,85 +987,168 @@ struct CompactSpliceTransition {
 impl CompactSpliceTransition {
     fn new(step: &PositionMapStep) -> Result<Self, PositionError> {
         let mut delta = 0;
-        let extents = step.splices.iter().map(|splice| {
-            let start = add_signed(splice.old.start, delta)?;
-            let end = start.checked_add(splice.inserted_len).ok_or(PositionError::ArithmeticOverflow)?;
-            delta = checked_delta(delta, splice)?;
-            Ok(MappedSplice { old: splice.old.clone(), new: start..end })
-        }).collect::<Result<Vec<_>, PositionError>>()?;
-        Ok(Self { extents: extents.into(), boundaries: Arc::from([]), inverted: false,
-            source_revision: step.source_revision, source_len: step.source_len, target_len: step.target_len })
+        let extents = step
+            .splices
+            .iter()
+            .map(|splice| {
+                let start = add_signed(splice.old.start, delta)?;
+                let end = start
+                    .checked_add(splice.inserted_len)
+                    .ok_or(PositionError::ArithmeticOverflow)?;
+                delta = checked_delta(delta, splice)?;
+                Ok(MappedSplice {
+                    old: splice.old.clone(),
+                    new: start..end,
+                })
+            })
+            .collect::<Result<Vec<_>, PositionError>>()?;
+        Ok(Self {
+            extents: extents.into(),
+            boundaries: Arc::from([]),
+            inverted: false,
+            source_revision: step.source_revision,
+            source_len: step.source_len,
+            target_len: step.target_len,
+        })
     }
 
     fn inverted(&self, source_revision: Revision) -> Self {
-        Self { extents: self.extents.clone(), boundaries: self.boundaries.clone(), inverted: !self.inverted, source_revision,
-            source_len: self.target_len, target_len: self.source_len }
+        Self {
+            extents: self.extents.clone(),
+            boundaries: self.boundaries.clone(),
+            inverted: !self.inverted,
+            source_revision,
+            source_len: self.target_len,
+            target_len: self.source_len,
+        }
     }
 
     fn ranges(&self, extent: &MappedSplice) -> (Range<usize>, Range<usize>) {
-        if self.inverted { (extent.new.clone(), extent.old.clone()) }
-        else { (extent.old.clone(), extent.new.clone()) }
+        if self.inverted {
+            (extent.new.clone(), extent.old.clone())
+        } else {
+            (extent.old.clone(), extent.new.clone())
+        }
     }
 
     fn step(&self) -> PositionMapStep {
-        PositionMapStep { source_revision: self.source_revision, target_revision: self.source_revision,
-            source_len: self.source_len, target_len: self.target_len,
-            splices: self.extents.iter().map(|extent| {
-                let (old, new) = self.ranges(extent);
-                Splice { old, inserted_len: new.len() }
-            }).collect() }
+        PositionMapStep {
+            source_revision: self.source_revision,
+            target_revision: self.source_revision,
+            source_len: self.source_len,
+            target_len: self.target_len,
+            splices: self
+                .extents
+                .iter()
+                .map(|extent| {
+                    let (old, new) = self.ranges(extent);
+                    Splice {
+                        old,
+                        inserted_len: new.len(),
+                    }
+                })
+                .collect(),
+        }
     }
 
-    fn map_ordinal(&self, offset: usize, association: Association, recovery: DeletionRecovery)
-        -> Result<MappingOutcome<usize>, PositionError> {
-        let index = self.boundaries.binary_search_by_key(&offset, |&(old, new)| if self.inverted { new } else { old });
+    fn map_ordinal(
+        &self,
+        offset: usize,
+        association: Association,
+        recovery: DeletionRecovery,
+    ) -> Result<MappingOutcome<usize>, PositionError> {
+        let index = self
+            .boundaries
+            .binary_search_by_key(&offset, |&(old, new)| if self.inverted { new } else { old });
         if let Ok(index) = index {
             let (old, new) = self.boundaries[index];
             let mapped = if self.inverted { old } else { new };
-            return Ok(if mapped == offset { MappingOutcome::Exact(mapped) } else { MappingOutcome::Moved(mapped) });
+            return Ok(if mapped == offset {
+                MappingOutcome::Exact(mapped)
+            } else {
+                MappingOutcome::Moved(mapped)
+            });
         }
-        let first = self.extents.partition_point(|extent| self.ranges(extent).0.start < offset);
-        let preceding = first.checked_sub(1).map(|index| self.ranges(&self.extents[index]));
+        let first = self
+            .extents
+            .partition_point(|extent| self.ranges(extent).0.start < offset);
+        let preceding = first
+            .checked_sub(1)
+            .map(|index| self.ranges(&self.extents[index]));
         if let Some((old, new)) = &preceding {
             if offset < old.end {
                 if recovery == DeletionRecovery::Unresolvable {
-                    return Ok(MappingOutcome::Unresolvable(UnresolvableAnchor::DeletedContent {
-                        revision: self.source_revision, range: old.clone(),
-                    }));
+                    return Ok(MappingOutcome::Unresolvable(
+                        UnresolvableAnchor::DeletedContent {
+                            revision: self.source_revision,
+                            range: old.clone(),
+                        },
+                    ));
                 }
                 let following = old.end < self.source_len;
                 let preceding = old.start > 0;
                 let target = match recovery {
                     DeletionRecovery::PreferFollowingThenPreceding if following => new.end,
-                    DeletionRecovery::PreferPrecedingThenFollowing if !preceding && following => new.end,
+                    DeletionRecovery::PreferPrecedingThenFollowing if !preceding && following => {
+                        new.end
+                    }
                     _ => new.start,
                 };
                 return Ok(MappingOutcome::CollapsedByDeletion(target));
             }
         }
-        let base = preceding.map_or(Ok(offset), |(old, new)|
-            new.end.checked_add(offset - old.end).ok_or(PositionError::ArithmeticOverflow))?;
+        let base = preceding.map_or(Ok(offset), |(old, new)| {
+            new.end
+                .checked_add(offset - old.end)
+                .ok_or(PositionError::ArithmeticOverflow)
+        })?;
         // Consecutive insertions, or an insertion followed by replacement,
         // can share a source boundary. Their final target endpoint answers
         // AfterInsertion without scanning the group.
         let mapped = if association == Association::AfterInsertion
-            && self.extents.get(first).is_some_and(|extent| self.ranges(extent).0.start == offset) {
-            let end = self.extents.partition_point(|extent| self.ranges(extent).0.start <= offset);
+            && self
+                .extents
+                .get(first)
+                .is_some_and(|extent| self.ranges(extent).0.start == offset)
+        {
+            let end = self
+                .extents
+                .partition_point(|extent| self.ranges(extent).0.start <= offset);
             self.ranges(&self.extents[end - 1]).1.end
-        } else { base };
-        Ok(if mapped == offset { MappingOutcome::Exact(mapped) } else { MappingOutcome::Moved(mapped) })
+        } else {
+            base
+        };
+        Ok(if mapped == offset {
+            MappingOutcome::Exact(mapped)
+        } else {
+            MappingOutcome::Moved(mapped)
+        })
     }
 
-    fn map_content_range(&self, range: Range<usize>) -> Result<(Vec<Range<usize>>, bool), PositionError> {
-        if range.is_empty() { return Ok((Vec::new(), false)); }
-        let first = self.extents.partition_point(|extent| self.ranges(extent).0.end <= range.start);
-        let (mut cursor, mut target) = first.checked_sub(1)
+    fn map_content_range(
+        &self,
+        range: Range<usize>,
+    ) -> Result<(Vec<Range<usize>>, bool), PositionError> {
+        if range.is_empty() {
+            return Ok((Vec::new(), false));
+        }
+        let first = self
+            .extents
+            .partition_point(|extent| self.ranges(extent).0.end <= range.start);
+        let (mut cursor, mut target) = first
+            .checked_sub(1)
             .map(|index| self.ranges(&self.extents[index]))
             .map_or((0, 0), |(old, new)| (old.end, new.end));
         let mut mapped = Vec::new();
         let mut surviving = 0;
-        for (old, new) in self.extents[first..].iter().map(|extent| self.ranges(extent))
-            .chain(std::iter::once((self.source_len..self.source_len, self.target_len..self.target_len))) {
+        for (old, new) in self.extents[first..]
+            .iter()
+            .map(|extent| self.ranges(extent))
+            .chain(std::iter::once((
+                self.source_len..self.source_len,
+                self.target_len..self.target_len,
+            )))
+        {
             let start = cursor.max(range.start);
             let end = old.start.min(range.end);
             if start < end {
@@ -1074,7 +1156,9 @@ impl CompactSpliceTransition {
                 mapped.push(mapped_start..mapped_start + end - start);
                 surviving += end - start;
             }
-            if old.end >= range.end { break; }
+            if old.end >= range.end {
+                break;
+            }
             cursor = old.end;
             target = new.end;
         }
@@ -1155,54 +1239,125 @@ impl PositionMap {
     /// only one transition. Keep one extent pair per change and resolve all
     /// association/recovery policies from it on demand.
     pub(crate) fn for_projection_switch(
-        document: DocumentId, source_revision: Revision, target_revision: Revision,
-        source_text: &super::FormattedDocument, target_text: &super::FormattedDocument,
+        document: DocumentId,
+        source_revision: Revision,
+        target_revision: Revision,
+        source_text: &super::FormattedDocument,
+        target_text: &super::FormattedDocument,
         splices: Vec<Splice>,
         boundaries: Vec<(usize, usize)>,
     ) -> Result<Self, PositionError> {
         for &(old, new) in &boundaries {
-            if !source_text.is_logical_grapheme_boundary(old).unwrap_or(false) {
+            if !source_text
+                .is_logical_grapheme_boundary(old)
+                .unwrap_or(false)
+            {
                 return Err(PositionError::InvalidUnicodeBoundary { offset: old });
             }
-            if !target_text.is_logical_grapheme_boundary(new).unwrap_or(false) {
+            if !target_text
+                .is_logical_grapheme_boundary(new)
+                .unwrap_or(false)
+            {
                 return Err(PositionError::InvalidUnicodeBoundary { offset: new });
             }
         }
-        debug_assert!(boundaries.windows(2).all(|pair| pair[0].0 < pair[1].0 && pair[0].1 < pair[1].1));
-        let mut map = Self::for_text_snapshots_with_storage(document, source_revision, target_revision,
-            source_text, target_text, splices, true)?;
+        debug_assert!(boundaries
+            .windows(2)
+            .all(|pair| pair[0].0 < pair[1].0 && pair[0].1 < pair[1].1));
+        let mut map = Self::for_text_snapshots_with_storage(
+            document,
+            source_revision,
+            target_revision,
+            source_text,
+            target_text,
+            splices,
+            true,
+        )?;
         let boundaries: Arc<[(usize, usize)]> = boundaries.into();
-        Arc::make_mut(&mut map.forward).compact.as_mut().unwrap().boundaries = boundaries.clone();
-        Arc::make_mut(&mut map.reverse).compact.as_mut().unwrap().boundaries = boundaries;
+        Arc::make_mut(&mut map.forward)
+            .compact
+            .as_mut()
+            .unwrap()
+            .boundaries = boundaries.clone();
+        Arc::make_mut(&mut map.reverse)
+            .compact
+            .as_mut()
+            .unwrap()
+            .boundaries = boundaries;
         Ok(map)
     }
 
     /// Heap held by the compacted map itself, without walking document text or
     /// any history chain. Optional presentation caches use this for eviction.
     pub(crate) fn owned_heap_bytes(&self) -> usize {
-        let compact_bytes = self.forward.compact.as_ref().map_or(0, |compact|
-            compact.extents.len() * std::mem::size_of::<MappedSplice>())
-            + self.reverse.compact.as_ref().filter(|reverse| self.forward.compact.as_ref()
-                .is_none_or(|forward| !Arc::ptr_eq(&forward.extents, &reverse.extents)))
-                .map_or(0, |compact| compact.extents.len() * std::mem::size_of::<MappedSplice>());
-        let boundary_bytes = self.forward.compact.as_ref().map_or(0, |compact|
-            compact.boundaries.len() * std::mem::size_of::<(usize, usize)>())
-            + self.reverse.compact.as_ref().filter(|reverse| self.forward.compact.as_ref()
-                .is_none_or(|forward| !Arc::ptr_eq(&forward.boundaries, &reverse.boundaries)))
-                .map_or(0, |compact| compact.boundaries.len() * std::mem::size_of::<(usize, usize)>());
-        compact_bytes + boundary_bytes + [&self.forward, &self.reverse].into_iter().map(|transition| {
-            transition.ordinal.iter().enumerate()
-                .filter(|(index, map)| !transition.ordinal[..*index].iter().any(|other| Arc::ptr_eq(other, map)))
-                .map(|(_, map)| map.pieces.capacity() * std::mem::size_of::<OrdinalPiece>() + map.boxed_bytes()).sum::<usize>()
-                + transition.surviving_content.capacity() * std::mem::size_of::<SurvivingContent>()
-        }).sum::<usize>() + self.source_transition.as_ref().map_or(0, |map| std::mem::size_of::<PositionMap>() + map.owned_heap_bytes())
+        let compact_bytes = self.forward.compact.as_ref().map_or(0, |compact| {
+            compact.extents.len() * std::mem::size_of::<MappedSplice>()
+        }) + self
+            .reverse
+            .compact
+            .as_ref()
+            .filter(|reverse| {
+                self.forward
+                    .compact
+                    .as_ref()
+                    .is_none_or(|forward| !Arc::ptr_eq(&forward.extents, &reverse.extents))
+            })
+            .map_or(0, |compact| {
+                compact.extents.len() * std::mem::size_of::<MappedSplice>()
+            });
+        let boundary_bytes = self.forward.compact.as_ref().map_or(0, |compact| {
+            compact.boundaries.len() * std::mem::size_of::<(usize, usize)>()
+        }) + self
+            .reverse
+            .compact
+            .as_ref()
+            .filter(|reverse| {
+                self.forward
+                    .compact
+                    .as_ref()
+                    .is_none_or(|forward| !Arc::ptr_eq(&forward.boundaries, &reverse.boundaries))
+            })
+            .map_or(0, |compact| {
+                compact.boundaries.len() * std::mem::size_of::<(usize, usize)>()
+            });
+        compact_bytes
+            + boundary_bytes
+            + [&self.forward, &self.reverse]
+                .into_iter()
+                .map(|transition| {
+                    transition
+                        .ordinal
+                        .iter()
+                        .enumerate()
+                        .filter(|(index, map)| {
+                            !transition.ordinal[..*index]
+                                .iter()
+                                .any(|other| Arc::ptr_eq(other, map))
+                        })
+                        .map(|(_, map)| {
+                            map.pieces.capacity() * std::mem::size_of::<OrdinalPiece>()
+                                + map.boxed_bytes()
+                        })
+                        .sum::<usize>()
+                        + transition.surviving_content.capacity()
+                            * std::mem::size_of::<SurvivingContent>()
+                })
+                .sum::<usize>()
+            + self.source_transition.as_ref().map_or(0, |map| {
+                std::mem::size_of::<PositionMap>() + map.owned_heap_bytes()
+            })
     }
 
-    pub(super) fn visit_retained_memory(&self, visitor: &mut super::history_memory::MemoryVisitor<'_>) {
+    pub(super) fn visit_retained_memory(
+        &self,
+        visitor: &mut super::history_memory::MemoryVisitor<'_>,
+    ) {
         for transition in [&self.forward, &self.reverse] {
             visitor.arc(transition, |visitor| {
                 for ordinal in &transition.ordinal {
-                    visitor.arc_once(ordinal, |visitor| visitor.vector(&ordinal.pieces, ordinal.boxed_bytes()));
+                    visitor.arc_once(ordinal, |visitor| {
+                        visitor.vector(&ordinal.pieces, ordinal.boxed_bytes())
+                    });
                 }
                 visitor.vector(&transition.surviving_content, 0);
                 if let Some(compact) = &transition.compact {
@@ -1211,7 +1366,9 @@ impl PositionMap {
                 }
             });
         }
-        if let Some(map) = &self.source_transition { map.visit_retained_memory(visitor); }
+        if let Some(map) = &self.source_transition {
+            map.visit_retained_memory(visitor);
+        }
     }
 
     pub fn identity(
@@ -1300,14 +1457,26 @@ impl PositionMap {
         S: LogicalGraphemeSnapshot,
         T: LogicalGraphemeSnapshot,
     {
-        Self::for_text_snapshots_with_storage(document, source_revision, target_revision,
-            source_text, target_text, splices, false)
+        Self::for_text_snapshots_with_storage(
+            document,
+            source_revision,
+            target_revision,
+            source_text,
+            target_text,
+            splices,
+            false,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
     fn for_text_snapshots_with_storage<S: LogicalGraphemeSnapshot, T: LogicalGraphemeSnapshot>(
-        document: DocumentId, source_revision: Revision, target_revision: Revision,
-        source_text: &S, target_text: &T, splices: Vec<Splice>, compact: bool,
+        document: DocumentId,
+        source_revision: Revision,
+        target_revision: Revision,
+        source_text: &S,
+        target_text: &T,
+        splices: Vec<Splice>,
+        compact: bool,
     ) -> Result<Self, PositionError> {
         for splice in &splices {
             for offset in [splice.old.start, splice.old.end] {
@@ -1388,15 +1557,28 @@ impl PositionMap {
         target_len: usize,
         splices: Vec<Splice>,
     ) -> Result<Self, PositionError> {
-        Self::from_splices_with_storage(document, domain, source_revision, target_revision,
-            source_len, target_len, splices, false)
+        Self::from_splices_with_storage(
+            document,
+            domain,
+            source_revision,
+            target_revision,
+            source_len,
+            target_len,
+            splices,
+            false,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
     fn from_splices_with_storage(
-        document: DocumentId, domain: PositionDomain,
-        source_revision: Revision, target_revision: Revision,
-        source_len: usize, target_len: usize, mut splices: Vec<Splice>, compact: bool,
+        document: DocumentId,
+        domain: PositionDomain,
+        source_revision: Revision,
+        target_revision: Revision,
+        source_len: usize,
+        target_len: usize,
+        mut splices: Vec<Splice>,
+        compact: bool,
     ) -> Result<Self, PositionError> {
         splices.sort_by_key(|splice| (splice.old.start, splice.old.end));
         for splice in &splices {
@@ -1433,10 +1615,16 @@ impl PositionMap {
         let (forward, reverse) = if compact {
             let compact = CompactSpliceTransition::new(&step)?;
             let reverse = compact.inverted(step.target_revision);
-            (CompiledTransition::compact(compact), CompiledTransition::compact(reverse))
+            (
+                CompiledTransition::compact(compact),
+                CompiledTransition::compact(reverse),
+            )
         } else {
             let reverse_step = invert_step(&step)?;
-            (CompiledTransition::from_step(&step)?, CompiledTransition::from_step(&reverse_step)?)
+            (
+                CompiledTransition::from_step(&step)?,
+                CompiledTransition::from_step(&reverse_step)?,
+            )
         };
         Ok(Self {
             document,
@@ -1474,30 +1662,45 @@ impl PositionMap {
         relocations.sort_unstable_by_key(|(range, _)| range.start);
         for (index, (range, target)) in relocations.iter().enumerate() {
             if range.start > range.end {
-                return Err(PositionError::InvertedRange { start: range.start, end: range.end });
+                return Err(PositionError::InvertedRange {
+                    start: range.start,
+                    end: range.end,
+                });
             }
             if range.end > self.source_len {
-                return Err(PositionError::InvalidBoundary { domain: self.domain,
-                    offset: range.end, length: self.source_len });
+                return Err(PositionError::InvalidBoundary {
+                    domain: self.domain,
+                    offset: range.end,
+                    length: self.source_len,
+                });
             }
-            let target_end = target.checked_add(range.len()).ok_or(PositionError::ArithmeticOverflow)?;
+            let target_end = target
+                .checked_add(range.len())
+                .ok_or(PositionError::ArithmeticOverflow)?;
             if target_end > self.target_len {
-                return Err(PositionError::InvalidBoundary { domain: self.domain,
-                    offset: target_end, length: self.target_len });
+                return Err(PositionError::InvalidBoundary {
+                    domain: self.domain,
+                    offset: target_end,
+                    length: self.target_len,
+                });
             }
             if index > 0 && relocations[index - 1].0.end > range.start {
                 return Err(PositionError::OverlappingSplices {
-                    first: relocations[index - 1].0.clone(), second: range.clone(),
+                    first: relocations[index - 1].0.clone(),
+                    second: range.clone(),
                 });
             }
         }
-        let mut reverse = relocations.iter().map(|(range, target)|
-            (*target..*target + range.len(), range.start)).collect::<Vec<_>>();
+        let mut reverse = relocations
+            .iter()
+            .map(|(range, target)| (*target..*target + range.len(), range.start))
+            .collect::<Vec<_>>();
         reverse.sort_unstable_by_key(|(range, _)| range.start);
         for pair in reverse.windows(2) {
             if pair[0].0.end > pair[1].0.start {
                 return Err(PositionError::OverlappingSplices {
-                    first: pair[0].0.clone(), second: pair[1].0.clone(),
+                    first: pair[0].0.clone(),
+                    second: pair[1].0.clone(),
                 });
             }
         }
@@ -1507,11 +1710,15 @@ impl PositionMap {
     }
 
     pub(crate) fn preserved_content_ranges(
-        &self, range: Range<usize>,
+        &self,
+        range: Range<usize>,
     ) -> Result<Option<Vec<Range<usize>>>, PositionError> {
         if range.start > range.end || range.end > self.source_len {
-            return Err(PositionError::InvalidBoundary { domain: self.domain,
-                offset: range.end, length: self.source_len });
+            return Err(PositionError::InvalidBoundary {
+                domain: self.domain,
+                offset: range.end,
+                length: self.source_len,
+            });
         }
         let (ranges, deleted) = self.forward.map_content_range(range)?;
         Ok((!deleted).then_some(ranges))
@@ -1544,7 +1751,9 @@ impl PositionMap {
     /// Old/new extents not connected by surviving content, in document order.
     /// Composed maps report aggregate replacements, not intermediate edits.
     /// This walks only the compacted change boundaries, never document text.
-    pub(crate) fn replacements(&self) -> Box<dyn Iterator<Item = (Range<usize>, Range<usize>)> + '_> {
+    pub(crate) fn replacements(
+        &self,
+    ) -> Box<dyn Iterator<Item = (Range<usize>, Range<usize>)> + '_> {
         if let Some(compact) = &self.forward.compact {
             return Box::new(compact.extents.iter().map(|extent| compact.ranges(extent)));
         }
@@ -1552,21 +1761,33 @@ impl PositionMap {
         // subsequence for the disposable presentation-change summary; its
         // omitted moved ranges are explicit replacements, never inverted gaps.
         let mut retained_target_end = 0;
-        Box::new(self.forward.surviving_content.iter()
-            .map(|piece| (piece.source.clone(), piece.target_start))
-            .chain(std::iter::once((self.source_len..self.source_len, self.target_len)))
-            .filter(move |(source, target_start)| {
-                if *target_start < retained_target_end { return false; }
-                retained_target_end = *target_start + source.len();
-                true
-            })
-            .scan((0, 0), |(source_end, target_end), (source, target_start)| {
-                let replaced = (*source_end..source.start, *target_end..target_start);
-                *target_end = target_start + source.len();
-                *source_end = source.end;
-                Some(replaced)
-            })
-            .filter(|(old, new)| !old.is_empty() || !new.is_empty()))
+        Box::new(
+            self.forward
+                .surviving_content
+                .iter()
+                .map(|piece| (piece.source.clone(), piece.target_start))
+                .chain(std::iter::once((
+                    self.source_len..self.source_len,
+                    self.target_len,
+                )))
+                .filter(move |(source, target_start)| {
+                    if *target_start < retained_target_end {
+                        return false;
+                    }
+                    retained_target_end = *target_start + source.len();
+                    true
+                })
+                .scan(
+                    (0, 0),
+                    |(source_end, target_end), (source, target_start)| {
+                        let replaced = (*source_end..source.start, *target_end..target_start);
+                        *target_end = target_start + source.len();
+                        *source_end = source.end;
+                        Some(replaced)
+                    },
+                )
+                .filter(|(old, new)| !old.is_empty() || !new.is_empty()),
+        )
     }
 
     #[cfg(test)]
@@ -1619,8 +1840,12 @@ impl PositionMap {
             reverse: Arc::new(next.reverse.then(&self.reverse)?),
             source_transition: match (&self.source_transition, &next.source_transition) {
                 (Some(first), Some(second)) => Some(Box::new(first.then(second)?)),
-                (None, Some(second)) if self.source_revision == self.target_revision => Some(second.clone()),
-                (Some(first), None) if next.source_revision == next.target_revision => Some(first.clone()),
+                (None, Some(second)) if self.source_revision == self.target_revision => {
+                    Some(second.clone())
+                }
+                (Some(first), None) if next.source_revision == next.target_revision => {
+                    Some(first.clone())
+                }
                 _ => None,
             },
         })
@@ -1644,7 +1869,11 @@ impl PositionMap {
             target_len: self.source_len,
             forward: self.reverse.clone(),
             reverse: self.forward.clone(),
-            source_transition: self.source_transition.as_ref().map(|map| map.inverted().map(Box::new)).transpose()?,
+            source_transition: self
+                .source_transition
+                .as_ref()
+                .map(|map| map.inverted().map(Box::new))
+                .transpose()?,
         })
     }
 
@@ -1741,7 +1970,10 @@ impl PositionMap {
             validate_document(self.document, point.document)?;
             validate_revision(self.source_revision, point.revision)?;
             if point.part != part {
-                return Err(PositionError::WrongSourcePart { expected: part, actual: point.part });
+                return Err(PositionError::WrongSourcePart {
+                    expected: part,
+                    actual: point.part,
+                });
             }
         }
         if start.offset > end.offset || end.offset > self.source_len {
@@ -1805,21 +2037,43 @@ impl PositionMap {
 impl CompiledTransition {
     fn compact(compact: CompactSpliceTransition) -> Self {
         let empty = Arc::new(CompiledOrdinalMap { pieces: Vec::new() });
-        Self { compact: Some(compact), ordinal: std::array::from_fn(|_| empty.clone()),
-            surviving_content: Vec::new() }
+        Self {
+            compact: Some(compact),
+            ordinal: std::array::from_fn(|_| empty.clone()),
+            surviving_content: Vec::new(),
+        }
     }
 
     fn materialized(&self) -> Result<std::borrow::Cow<'_, Self>, PositionError> {
         match &self.compact {
             Some(compact) => {
                 let mut materialized = Self::from_step(&compact.step())?;
-                if compact.boundaries.is_empty() { return Ok(std::borrow::Cow::Owned(materialized)); }
-                let overlays = compact.boundaries.iter().map(|&(old, new)| {
-                    let (old, new) = if compact.inverted { (new, old) } else { (old, new) };
-                    OrdinalPiece { start: old, end: old, mapping: OrdinalMapping::Constant {
-                        target: new, status: if old == new { ResolvedStatus::Exact } else { ResolvedStatus::Moved },
-                    } }
-                }).collect::<Vec<_>>();
+                if compact.boundaries.is_empty() {
+                    return Ok(std::borrow::Cow::Owned(materialized));
+                }
+                let overlays = compact
+                    .boundaries
+                    .iter()
+                    .map(|&(old, new)| {
+                        let (old, new) = if compact.inverted {
+                            (new, old)
+                        } else {
+                            (old, new)
+                        };
+                        OrdinalPiece {
+                            start: old,
+                            end: old,
+                            mapping: OrdinalMapping::Constant {
+                                target: new,
+                                status: if old == new {
+                                    ResolvedStatus::Exact
+                                } else {
+                                    ResolvedStatus::Moved
+                                },
+                            },
+                        }
+                    })
+                    .collect::<Vec<_>>();
                 let mut policies = Vec::new();
                 for map in &materialized.ordinal {
                     let mut map = CompiledOrdinalMap::clone(map);
@@ -1828,26 +2082,43 @@ impl CompiledTransition {
                 }
                 materialized.ordinal = shared_policy_maps(policies);
                 Ok(std::borrow::Cow::Owned(materialized))
-            },
+            }
             None => Ok(std::borrow::Cow::Borrowed(self)),
         }
     }
 
     fn is_identity(&self) -> bool {
         if let Some(compact) = &self.compact {
-            return compact.extents.is_empty() && compact.boundaries.iter().all(|(old, new)| old == new);
+            return compact.extents.is_empty()
+                && compact.boundaries.iter().all(|(old, new)| old == new);
         }
-        self.ordinal.iter().all(|map| matches!(map.pieces.as_slice(),
-            [OrdinalPiece { mapping: OrdinalMapping::Linear { delta: 0, status: ResolvedStatus::Exact }, .. }]))
-            && match self.surviving_content.as_slice() {
-                [piece] => piece.source == (0..self.ordinal[0].pieces[0].end) && piece.target_start == 0,
-                [] => self.ordinal[0].pieces[0].end == 0,
-                _ => false,
+        self.ordinal.iter().all(|map| {
+            matches!(
+                map.pieces.as_slice(),
+                [OrdinalPiece {
+                    mapping: OrdinalMapping::Linear {
+                        delta: 0,
+                        status: ResolvedStatus::Exact
+                    },
+                    ..
+                }]
+            )
+        }) && match self.surviving_content.as_slice() {
+            [piece] => {
+                piece.source == (0..self.ordinal[0].pieces[0].end) && piece.target_start == 0
             }
+            [] => self.ordinal[0].pieces[0].end == 0,
+            _ => false,
+        }
     }
 
-    fn relocate_content(&mut self, relocations: &[(Range<usize>, usize)]) -> Result<(), PositionError> {
-        if self.compact.is_some() { *self = self.materialized()?.into_owned(); }
+    fn relocate_content(
+        &mut self,
+        relocations: &[(Range<usize>, usize)],
+    ) -> Result<(), PositionError> {
+        if self.compact.is_some() {
+            *self = self.materialized()?.into_owned();
+        }
         let mut ordinal = Vec::with_capacity(self.ordinal.len());
         for (index, map) in self.ordinal.iter().enumerate() {
             let mut map = CompiledOrdinalMap::clone(map);
@@ -1859,31 +2130,44 @@ impl CompiledTransition {
         let mut first = 0;
         for piece in &self.surviving_content {
             let mut cursor = piece.source.start;
-            while first < relocations.len() && relocations[first].0.end <= cursor { first += 1; }
+            while first < relocations.len() && relocations[first].0.end <= cursor {
+                first += 1;
+            }
             let mut index = first;
             while index < relocations.len() && relocations[index].0.start < piece.source.end {
                 let range = &relocations[index].0;
                 if cursor < range.start {
-                    content.push(SurvivingContent { source: cursor..range.start,
-                        target_start: piece.target_start + cursor - piece.source.start });
+                    content.push(SurvivingContent {
+                        source: cursor..range.start,
+                        target_start: piece.target_start + cursor - piece.source.start,
+                    });
                 }
                 cursor = cursor.max(range.end).min(piece.source.end);
                 index += 1;
             }
             if cursor < piece.source.end {
-                content.push(SurvivingContent { source: cursor..piece.source.end,
-                    target_start: piece.target_start + cursor - piece.source.start });
+                content.push(SurvivingContent {
+                    source: cursor..piece.source.end,
+                    target_start: piece.target_start + cursor - piece.source.start,
+                });
             }
         }
-        content.extend(relocations.iter().map(|(source, target_start)| SurvivingContent {
-            source: source.clone(), target_start: *target_start,
-        }).filter(|piece| !piece.source.is_empty()));
+        content.extend(
+            relocations
+                .iter()
+                .map(|(source, target_start)| SurvivingContent {
+                    source: source.clone(),
+                    target_start: *target_start,
+                })
+                .filter(|piece| !piece.source.is_empty()),
+        );
         content.sort_unstable_by_key(|piece| piece.source.start);
         let mut normalized: Vec<SurvivingContent> = Vec::with_capacity(content.len());
         for piece in content {
             if let Some(previous) = normalized.last_mut() {
                 if previous.source.end == piece.source.start
-                    && previous.target_start + previous.source.len() == piece.target_start {
+                    && previous.target_start + previous.source.len() == piece.target_start
+                {
                     previous.source.end = piece.source.end;
                     continue;
                 }
@@ -1909,11 +2193,13 @@ impl CompiledTransition {
     }
 
     fn from_step(step: &PositionMapStep) -> Result<Self, PositionError> {
-        let ordinal = (0..6).map(|index| {
-            let (association, recovery) = ordinal_policy(index);
-            CompiledOrdinalMap::from_step(step, association, recovery)
-                .expect("validated splice arithmetic compiles for every anchor policy")
-        }).collect();
+        let ordinal = (0..6)
+            .map(|index| {
+                let (association, recovery) = ordinal_policy(index);
+                CompiledOrdinalMap::from_step(step, association, recovery)
+                    .expect("validated splice arithmetic compiles for every anchor policy")
+            })
+            .collect();
         Ok(Self {
             compact: None,
             ordinal: shared_policy_maps(ordinal),
@@ -1922,15 +2208,21 @@ impl CompiledTransition {
     }
 
     fn then(&self, next: &Self) -> Result<Self, PositionError> {
-        if self.is_identity() { return Ok(next.clone()); }
-        if next.is_identity() { return Ok(self.clone()); }
+        if self.is_identity() {
+            return Ok(next.clone());
+        }
+        if next.is_identity() {
+            return Ok(self.clone());
+        }
         if self.compact.is_some() || next.compact.is_some() {
             return self.materialized()?.then(next.materialized()?.as_ref());
         }
         let mut ordinal: Vec<CompiledOrdinalMap> = Vec::with_capacity(6);
         for index in 0..6 {
-            let same = (0..index).find(|&other| Arc::ptr_eq(&self.ordinal[other], &self.ordinal[index])
-                && Arc::ptr_eq(&next.ordinal[other], &next.ordinal[index]));
+            let same = (0..index).find(|&other| {
+                Arc::ptr_eq(&self.ordinal[other], &self.ordinal[index])
+                    && Arc::ptr_eq(&next.ordinal[other], &next.ordinal[index])
+            });
             ordinal.push(match same {
                 Some(other) => ordinal[other].clone(),
                 None => self.ordinal[index].then(&next.ordinal[index])?,
@@ -1962,13 +2254,17 @@ impl CompiledTransition {
         &self,
         range: Range<usize>,
     ) -> Result<(Vec<Range<usize>>, bool), PositionError> {
-        if let Some(compact) = &self.compact { return compact.map_content_range(range); }
+        if let Some(compact) = &self.compact {
+            return compact.map_content_range(range);
+        }
         if range.is_empty() {
             return Ok((Vec::new(), false));
         }
         let mut mapped = Vec::new();
         let mut surviving_bytes = 0usize;
-        let first = self.surviving_content.partition_point(|piece| piece.source.end <= range.start);
+        let first = self
+            .surviving_content
+            .partition_point(|piece| piece.source.end <= range.start);
         for piece in &self.surviving_content[first..] {
             if piece.source.start >= range.end {
                 break;
@@ -2008,20 +2304,30 @@ impl CompiledTransition {
 impl CompiledOrdinalMap {
     /// Heap owned by boxed unresolvable anchors.
     fn boxed_bytes(&self) -> usize {
-        self.pieces.iter().filter(|piece| matches!(piece.mapping, OrdinalMapping::Unresolvable(_))).count()
+        self.pieces
+            .iter()
+            .filter(|piece| matches!(piece.mapping, OrdinalMapping::Unresolvable(_)))
+            .count()
             * (std::mem::size_of::<UnresolvableAnchor>() + 16)
     }
 
-    fn relocate_content(&mut self, relocations: &[(Range<usize>, usize)], association: Association)
-        -> Result<(), PositionError> {
+    fn relocate_content(
+        &mut self,
+        relocations: &[(Range<usize>, usize)],
+        association: Association,
+    ) -> Result<(), PositionError> {
         let mut overlays = Vec::with_capacity(relocations.len());
         for (range, target) in relocations {
             if range.is_empty() {
                 if association == Association::AfterInsertion {
-                    overlays.push(OrdinalPiece { start: range.start, end: range.end,
+                    overlays.push(OrdinalPiece {
+                        start: range.start,
+                        end: range.end,
                         mapping: OrdinalMapping::Linear {
-                            delta: signed_difference(*target, range.start)?, status: ResolvedStatus::Moved,
-                        } });
+                            delta: signed_difference(*target, range.start)?,
+                            status: ResolvedStatus::Moved,
+                        },
+                    });
                 }
                 continue;
             }
@@ -2029,9 +2335,18 @@ impl CompiledOrdinalMap {
             let end = range.end - usize::from(association == Association::AfterInsertion);
             if start <= end {
                 let delta = signed_difference(*target, range.start)?;
-                overlays.push(OrdinalPiece { start, end,
-                    mapping: OrdinalMapping::Linear { delta,
-                        status: if delta == 0 { ResolvedStatus::Exact } else { ResolvedStatus::Moved } } });
+                overlays.push(OrdinalPiece {
+                    start,
+                    end,
+                    mapping: OrdinalMapping::Linear {
+                        delta,
+                        status: if delta == 0 {
+                            ResolvedStatus::Exact
+                        } else {
+                            ResolvedStatus::Moved
+                        },
+                    },
+                });
             }
         }
         self.overlay(&overlays)
@@ -2042,23 +2357,38 @@ impl CompiledOrdinalMap {
         let mut index = 0;
         for piece in &self.pieces {
             let mut cursor = piece.start;
-            while index < overlays.len() && overlays[index].end < cursor { index += 1; }
+            while index < overlays.len() && overlays[index].end < cursor {
+                index += 1;
+            }
             while index < overlays.len() && overlays[index].start <= piece.end {
                 let overlay = &overlays[index];
                 if cursor < overlay.start {
-                    result.push(OrdinalPiece { start: cursor, end: overlay.start - 1,
-                        mapping: piece.mapping.clone() });
+                    result.push(OrdinalPiece {
+                        start: cursor,
+                        end: overlay.start - 1,
+                        mapping: piece.mapping.clone(),
+                    });
                 }
                 let end = overlay.end.min(piece.end);
-                result.push(OrdinalPiece { start: cursor.max(overlay.start), end,
-                    mapping: overlay.mapping.clone() });
-                cursor = end.checked_add(1).ok_or(PositionError::ArithmeticOverflow)?;
-                if overlay.end > piece.end { break; }
+                result.push(OrdinalPiece {
+                    start: cursor.max(overlay.start),
+                    end,
+                    mapping: overlay.mapping.clone(),
+                });
+                cursor = end
+                    .checked_add(1)
+                    .ok_or(PositionError::ArithmeticOverflow)?;
+                if overlay.end > piece.end {
+                    break;
+                }
                 index += 1;
             }
             if cursor <= piece.end {
-                result.push(OrdinalPiece { start: cursor, end: piece.end,
-                    mapping: piece.mapping.clone() });
+                result.push(OrdinalPiece {
+                    start: cursor,
+                    end: piece.end,
+                    mapping: piece.mapping.clone(),
+                });
             }
         }
         self.pieces = normalize_ordinal_pieces(result)?;
@@ -2412,7 +2742,9 @@ fn mapping_outcome_at(
         OrdinalMapping::Linear { delta, status } => (add_signed(source, *delta)?, *status),
         OrdinalMapping::Constant { target, status } => (*target, *status),
         OrdinalMapping::Unresolvable(reason) => {
-            return Ok(MappingOutcome::Unresolvable(UnresolvableAnchor::clone(reason)));
+            return Ok(MappingOutcome::Unresolvable(UnresolvableAnchor::clone(
+                reason,
+            )));
         }
     };
     Ok(match status {
@@ -2883,13 +3215,23 @@ mod tests {
                     let compact_reverse = compact.inverted(step.target_revision);
                     let reverse_step = invert_step(step).unwrap();
                     for at in 0..=step.target_len {
-                        assert_eq!(compact_reverse.map_ordinal(at, association, recovery).unwrap(),
-                            map_ordinal_through_step(at, association, recovery, &reverse_step).unwrap());
+                        assert_eq!(
+                            compact_reverse
+                                .map_ordinal(at, association, recovery)
+                                .unwrap(),
+                            map_ordinal_through_step(at, association, recovery, &reverse_step)
+                                .unwrap()
+                        );
                     }
                     for start in 0..=step.source_len {
                         for end in start..=step.source_len {
-                            assert_eq!(compact.map_content_range(start..end).unwrap(),
-                                CompiledTransition::from_step(step).unwrap().map_content_range(start..end).unwrap());
+                            assert_eq!(
+                                compact.map_content_range(start..end).unwrap(),
+                                CompiledTransition::from_step(step)
+                                    .unwrap()
+                                    .map_content_range(start..end)
+                                    .unwrap()
+                            );
                         }
                     }
                     let mut cursor = OrdinalStepCursor::new(step, association, recovery);
@@ -2899,7 +3241,10 @@ mod tests {
                         assert_eq!(cursor.map(at).unwrap(), expected);
                         assert_eq!(cursor.map(at).unwrap(), expected, "repeated boundary");
                         assert_eq!(compiled.map(at).unwrap(), expected);
-                        assert_eq!(compact.map_ordinal(at, association, recovery).unwrap(), expected);
+                        assert_eq!(
+                            compact.map_ordinal(at, association, recovery).unwrap(),
+                            expected
+                        );
                     }
                 }
             }
@@ -3218,22 +3563,60 @@ mod tests {
 
     #[test]
     fn replacement_extents_cover_disjoint_edits_composition_and_inversion() {
-        let first = PositionMap::for_text(DocumentId(9), Revision(0), Revision(1),
-            "abcdef", "XabYefZ", vec![Splice::new(0..0, 1).unwrap(),
-                Splice::new(2..4, 1).unwrap(), Splice::new(6..6, 1).unwrap()]).unwrap();
+        let first = PositionMap::for_text(
+            DocumentId(9),
+            Revision(0),
+            Revision(1),
+            "abcdef",
+            "XabYefZ",
+            vec![
+                Splice::new(0..0, 1).unwrap(),
+                Splice::new(2..4, 1).unwrap(),
+                Splice::new(6..6, 1).unwrap(),
+            ],
+        )
+        .unwrap();
         let expected = vec![(0..0, 0..1), (2..4, 3..4), (6..6, 6..7)];
         assert_eq!(first.replacements().collect::<Vec<_>>(), expected);
-        assert_eq!(first.inverted().unwrap().replacements().collect::<Vec<_>>(),
-            expected.into_iter().map(|(old, new)| (new, old)).collect::<Vec<_>>());
-        let next = PositionMap::for_text(DocumentId(9), Revision(1), Revision(2),
-            "XabYefZ", "XabQQef", vec![Splice::new(3..4, 2).unwrap(), Splice::new(6..7, 0).unwrap()]).unwrap();
-        assert_eq!(first.then(&next).unwrap().replacements().collect::<Vec<_>>(),
-            vec![(0..0, 0..1), (2..4, 3..5)]);
+        assert_eq!(
+            first.inverted().unwrap().replacements().collect::<Vec<_>>(),
+            expected
+                .into_iter()
+                .map(|(old, new)| (new, old))
+                .collect::<Vec<_>>()
+        );
+        let next = PositionMap::for_text(
+            DocumentId(9),
+            Revision(1),
+            Revision(2),
+            "XabYefZ",
+            "XabQQef",
+            vec![Splice::new(3..4, 2).unwrap(), Splice::new(6..7, 0).unwrap()],
+        )
+        .unwrap();
+        assert_eq!(
+            first
+                .then(&next)
+                .unwrap()
+                .replacements()
+                .collect::<Vec<_>>(),
+            vec![(0..0, 0..1), (2..4, 3..5)]
+        );
         for (old, new) in [("", ""), ("", "text"), ("text", ""), ("text", "new")] {
-            let map = PositionMap::for_text(DocumentId(9), Revision(0), Revision(1), old, new,
-                vec![Splice::new(0..old.len(), new.len()).unwrap()]).unwrap();
-            let expected = if old.is_empty() && new.is_empty() { vec![] }
-                else { vec![(0..old.len(), 0..new.len())] };
+            let map = PositionMap::for_text(
+                DocumentId(9),
+                Revision(0),
+                Revision(1),
+                old,
+                new,
+                vec![Splice::new(0..old.len(), new.len()).unwrap()],
+            )
+            .unwrap();
+            let expected = if old.is_empty() && new.is_empty() {
+                vec![]
+            } else {
+                vec![(0..old.len(), 0..new.len())]
+            };
             assert_eq!(map.replacements().collect::<Vec<_>>(), expected);
         }
     }

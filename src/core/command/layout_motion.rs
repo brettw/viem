@@ -110,9 +110,12 @@ pub struct LayoutDemand {
 }
 
 impl LayoutDemand {
-    pub fn requires_complete_horizontal_geometry(&self) -> bool { self.complete_horizontal_geometry }
+    pub fn requires_complete_horizontal_geometry(&self) -> bool {
+        self.complete_horizontal_geometry
+    }
     pub fn horizontal_focus(&self) -> Option<(usize, Option<f32>)> {
-        self.horizontal_focus_offset.map(|offset| (offset, self.horizontal_x_bits.map(f32::from_bits)))
+        self.horizontal_focus_offset
+            .map(|offset| (offset, self.horizontal_x_bits.map(f32::from_bits)))
     }
     pub fn document_id(&self) -> DocumentId {
         self.document_id
@@ -216,9 +219,7 @@ pub(crate) fn g_caret_for_document(
     snapshot: &LayoutSnapshot,
     current: VisualPosition,
 ) -> Result<VisualPosition, LayoutMotionError> {
-    if snapshot.document_id != document.id()
-        || snapshot.document_revision != document.revision()
-    {
+    if snapshot.document_id != document.id() || snapshot.document_revision != document.revision() {
         return Err(LayoutMotionError::TextDoesNotMatchLayout);
     }
     let (row_index, _) = locate(snapshot, current)?;
@@ -242,8 +243,8 @@ pub(super) fn first_non_blank_for_document(
     while at < range.end {
         let chunk = tree.byte_chunk_at(at);
         let chunk = &chunk[..chunk.len().min(range.end - at)];
-        let text = std::str::from_utf8(chunk)
-            .map_err(|_| LayoutMotionError::TextDoesNotMatchLayout)?;
+        let text =
+            std::str::from_utf8(chunk).map_err(|_| LayoutMotionError::TextDoesNotMatchLayout)?;
         if let Some((local, _)) = text.char_indices().find(|(_, ch)| !ch.is_whitespace()) {
             let scalar = at + local;
             // A space followed by a combining mark is one nonblank grapheme.
@@ -251,7 +252,8 @@ pub(super) fn first_non_blank_for_document(
             let offset = if lines.is_grapheme_boundary(scalar) {
                 scalar
             } else {
-                lines.previous_grapheme_boundary(scalar)
+                lines
+                    .previous_grapheme_boundary(scalar)
                     .filter(|offset| *offset >= range.start)
                     .ok_or(LayoutMotionError::TextDoesNotMatchLayout)?
             };
@@ -350,22 +352,31 @@ struct RowCell {
 fn row_cells(row: &VisualRow) -> Vec<RowCell> {
     let mut stops: Vec<(usize, f32)> = Vec::with_capacity(row.carets.len());
     for caret in &row.carets {
-        match stops.iter_mut().find(|(offset, _)| *offset == caret.point.text_offset) {
+        match stops
+            .iter_mut()
+            .find(|(offset, _)| *offset == caret.point.text_offset)
+        {
             Some(stop) if caret.point.affinity == BoundaryAffinity::Downstream => stop.1 = caret.x,
             Some(_) => {}
             None => stops.push((caret.point.text_offset, caret.x)),
         }
     }
     stops.sort_by_key(|(offset, _)| *offset);
-    stops.windows(2).map(|pair| RowCell {
-        start: pair[0].0,
-        left: pair[0].1.min(pair[1].1),
-        right: pair[0].1.max(pair[1].1),
-    }).collect()
+    stops
+        .windows(2)
+        .map(|pair| RowCell {
+            start: pair[0].0,
+            left: pair[0].1.min(pair[1].1),
+            right: pair[0].1.max(pair[1].1),
+        })
+        .collect()
 }
 
 fn cell_position(cell: &RowCell) -> VisualPosition {
-    VisualPosition { text_offset: cell.start, affinity: BoundaryAffinity::Downstream }
+    VisualPosition {
+        text_offset: cell.start,
+        affinity: BoundaryAffinity::Downstream,
+    }
 }
 
 /// Scroll an unwrapped view horizontally and keep the cursor's grapheme in
@@ -384,17 +395,25 @@ pub fn scroll_horizontally(
     let width = snapshot.viewport_width;
     let text_width = (width - insets.left - insets.right).max(1.0);
     let cursor = cells.iter().find(|cell| cell.start == current.text_offset);
-    let (cursor_left, cursor_right) = cursor.map_or((caret.x, caret.x), |cell| (cell.left, cell.right));
+    let (cursor_left, cursor_right) =
+        cursor.map_or((caret.x, caret.x), |cell| (cell.left, cell.right));
     let requested = match scroll {
         HorizontalScroll::Columns(count) => left + count as f32 * snapshot.whitespace_unit.max(1.0),
         HorizontalScroll::HalfScreens(count) => left + count as f32 * text_width / 2.0,
         HorizontalScroll::CursorAtStart => cursor_left - insets.left,
         HorizontalScroll::CursorAtEnd => cursor_right - (width - insets.right),
     };
-    let mut left = if requested.is_finite() { requested.max(0.0) } else { left };
+    let mut left = if requested.is_finite() {
+        requested.max(0.0)
+    } else {
+        left
+    };
     let Some(last) = cells.last() else {
         // An empty row cannot scroll its caret out of view.
-        return Ok(HorizontalScrollResult { left: left.min((caret.x - insets.left).max(0.0)), cursor: None });
+        return Ok(HorizontalScrollResult {
+            left: left.min((caret.x - insets.left).max(0.0)),
+            cursor: None,
+        });
     };
     let visible = left + insets.left..left + width - insets.right;
     const SLOP: f32 = 0.01;
@@ -407,13 +426,19 @@ pub fn scroll_horizontally(
             }
         }
     } else if cursor_right > visible.end + SLOP {
-        cells.iter().rev().find(|cell| cell.right <= visible.end + SLOP)
+        cells
+            .iter()
+            .rev()
+            .find(|cell| cell.right <= visible.end + SLOP)
             .or(cells.first())
             .map(cell_position)
     } else {
         None
     };
-    Ok(HorizontalScrollResult { left, cursor: cursor.filter(|position| position.text_offset != current.text_offset) })
+    Ok(HorizontalScrollResult {
+        left,
+        cursor: cursor.filter(|position| position.text_offset != current.text_offset),
+    })
 }
 
 /// `gm`: the grapheme at the middle of the text area on the cursor's row, or
@@ -427,8 +452,11 @@ pub fn screen_middle(
     let row = &snapshot.rows[row_index];
     let cells = row_cells(row);
     let insets = snapshot.content_insets;
-    let middle = left + insets.left + (snapshot.viewport_width - insets.left - insets.right).max(0.0) / 2.0;
-    Ok(cells.iter().find(|cell| cell.right > middle)
+    let middle =
+        left + insets.left + (snapshot.viewport_width - insets.left - insets.right).max(0.0) / 2.0;
+    Ok(cells
+        .iter()
+        .find(|cell| cell.right > middle)
         .or(cells.last())
         .map_or_else(|| row_start(row), cell_position))
 }
@@ -451,13 +479,27 @@ pub fn move_visual_rows(
         let down = row_delta >= 0;
         let mut target = current_row;
         for _ in 0..row_delta.unsigned_abs() {
-            if let Some(next) = snapshot.adjacent_visual_row(target, down, x) { target = next; }
-            else if snapshot.adjacent_table_column_is_missing(target, down) {
+            if let Some(next) = snapshot.adjacent_visual_row(target, down, x) {
+                target = next;
+            } else if snapshot.adjacent_table_column_is_missing(target, down) {
                 return Err(horizontal_demand(snapshot, current.text_offset, Some(x)));
+            } else if if down {
+                snapshot.contains_document_end()
+            } else {
+                snapshot.contains_document_start()
+            } {
+                break;
+            } else {
+                return Err(outside_materialized_coverage(
+                    snapshot,
+                    if down {
+                        LayoutDemandEdge::After
+                    } else {
+                        LayoutDemandEdge::Before
+                    },
+                    1,
+                ));
             }
-            else if if down { snapshot.contains_document_end() } else { snapshot.contains_document_start() } { break; }
-            else { return Err(outside_materialized_coverage(snapshot,
-                if down { LayoutDemandEdge::After } else { LayoutDemandEdge::Before }, 1)); }
         }
         target
     };
@@ -555,7 +597,9 @@ pub fn screen_motion(
         ScreenMotion::PageUp | ScreenMotion::HalfPageUp | ScreenMotion::ScrollUp => -1,
     };
     let amount_rows = match motion {
-        ScreenMotion::PageDown | ScreenMotion::PageUp => unreachable!("full pages use screen geometry"),
+        ScreenMotion::PageDown | ScreenMotion::PageUp => {
+            unreachable!("full pages use screen geometry")
+        }
         // A zero amount is the internal spelling for Vim's unset window-local
         // 'scroll' value: derive half of the current viewport. Once the user
         // supplies an explicit CTRL-D/CTRL-U count, the interpreter passes
@@ -573,8 +617,13 @@ pub fn screen_motion(
     // last row. Saturate at the same endpoints as an absolute scrollbar move.
     let requested = if direction < 0 && new_first == 0 && snapshot.contains_document_start() {
         0.0
-    } else if direction > 0 && new_first == snapshot.rows.len() - 1 && snapshot.contains_document_end() {
-        snapshot.maximum_viewport_top(viewport.height).expect("materialized document end")
+    } else if direction > 0
+        && new_first == snapshot.rows.len() - 1
+        && snapshot.contains_document_end()
+    {
+        snapshot
+            .maximum_viewport_top(viewport.height)
+            .expect("materialized document end")
     } else {
         // Preserve the within-row offset from continuous scrolling or a prior
         // margin reveal. Re-aligning to row.y can cancel a one-row step.
@@ -585,14 +634,21 @@ pub fn screen_motion(
         height: viewport.height,
     };
     let new_visible = visible_rows(snapshot, viewport)?;
-    let inside: Vec<_> = new_visible.iter().copied().filter(|index| {
-        let row = &snapshot.rows[*index];
-        let bounds = row.reveal_bounds();
-        let visible = snapshot.reveal_vertical_range(row, viewport.height);
-        bounds.start >= viewport.top + visible.start
-            && bounds.end <= viewport.top + visible.end
-    }).collect();
-    let caret_rows = if inside.is_empty() { &new_visible } else { &inside };
+    let inside: Vec<_> = new_visible
+        .iter()
+        .copied()
+        .filter(|index| {
+            let row = &snapshot.rows[*index];
+            let bounds = row.reveal_bounds();
+            let visible = snapshot.reveal_vertical_range(row, viewport.height);
+            bounds.start >= viewport.top + visible.start && bounds.end <= viewport.top + visible.end
+        })
+        .collect();
+    let caret_rows = if inside.is_empty() {
+        &new_visible
+    } else {
+        &inside
+    };
     let x = match desired_x {
         Some(value) if value.is_finite() => value,
         _ => located.map_or(0.0, |(_, caret)| caret.x),
@@ -640,10 +696,13 @@ pub fn screen_motion(
     // is unchanged; the coordinator must not apply a second scroll policy.
     let at_start = viewport.top == 0.0 && snapshot.contains_document_start();
     let at_end = snapshot.maximum_viewport_top(viewport.height) == Some(viewport.top);
-    if !at_start && !at_end && !matches!(motion, ScreenMotion::ScrollDown | ScreenMotion::ScrollUp) {
-        viewport.top = clamped_viewport_top(snapshot,
+    if !at_start && !at_end && !matches!(motion, ScreenMotion::ScrollDown | ScreenMotion::ScrollUp)
+    {
+        viewport.top = clamped_viewport_top(
+            snapshot,
             snapshot.reveal_viewport_top(&snapshot.rows[target_row], viewport.top, viewport.height),
-            viewport.height)?;
+            viewport.height,
+        )?;
     }
     Ok(ScreenMotionResult {
         motion: VisualMotionResult {
@@ -665,86 +724,135 @@ fn full_page_motion(
     let old_visible = visible_rows(snapshot, viewport)?;
     let located = if snapshot.coverage.contains_text_offset(current.text_offset) {
         Some(locate(snapshot, current)?)
-    } else { None };
-    let x = desired_x.filter(|value| value.is_finite())
+    } else {
+        None
+    };
+    let x = desired_x
+        .filter(|value| value.is_finite())
         .unwrap_or_else(|| located.map_or(0., |(_, caret)| caret.x));
     // View chrome is reserved on every screen; document padding scrolls with
     // the content. Reduce excessive chrome so one ordinary row can still fit.
     let margins = (snapshot.content_insets.top - snapshot.document_insets.top).max(0.)
         + (snapshot.content_insets.bottom - snapshot.document_insets.bottom).max(0.);
     let advance = snapshot.default_row_advance;
-    let usable = viewport.height - margins.min((viewport.height - advance.min(viewport.height)).max(0.));
+    let usable =
+        viewport.height - margins.min((viewport.height - advance.min(viewport.height)).max(0.));
     let distance = (usable - 2. * advance).max(usable / 2.);
     let down = motion == ScreenMotion::PageDown;
     let signed_distance = f64::from(distance) * count.max(1) as f64 * if down { 1. } else { -1. };
-    let requested = (f64::from(viewport.top) + signed_distance).clamp(0., f64::from(f32::MAX)) as f32;
+    let requested =
+        (f64::from(viewport.top) + signed_distance).clamp(0., f64::from(f32::MAX)) as f32;
     let next = Viewport {
         top: clamped_viewport_top(snapshot, requested, viewport.height)?,
         height: viewport.height,
     };
     let visible = visible_rows(snapshot, next)?;
-    let inside: Vec<_> = visible.iter().copied().filter(|index| {
-        let row = &snapshot.rows[*index];
-        let bounds = row.reveal_bounds();
-        let area = snapshot.reveal_vertical_range(row, next.height);
-        bounds.start >= next.top + area.start && bounds.end <= next.top + area.end
-    }).collect();
-    let baselines: Vec<_> = if inside.is_empty() {
-        visible.iter().copied().filter(|index| {
+    let inside: Vec<_> = visible
+        .iter()
+        .copied()
+        .filter(|index| {
             let row = &snapshot.rows[*index];
+            let bounds = row.reveal_bounds();
             let area = snapshot.reveal_vertical_range(row, next.height);
-            row.baseline >= next.top + area.start && row.baseline <= next.top + area.end
-        }).collect()
-    } else { Vec::new() };
+            bounds.start >= next.top + area.start && bounds.end <= next.top + area.end
+        })
+        .collect();
+    let baselines: Vec<_> = if inside.is_empty() {
+        visible
+            .iter()
+            .copied()
+            .filter(|index| {
+                let row = &snapshot.rows[*index];
+                let area = snapshot.reveal_vertical_range(row, next.height);
+                row.baseline >= next.top + area.start && row.baseline <= next.top + area.end
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     // Oversized typography can leave no complete row on screen. Prefer a
     // usable baseline when one exists, while allowing continuous paging within
     // a single oversized object even if its text baseline is outside the view.
-    let choices = if !inside.is_empty() { &inside }
-        else if !baselines.is_empty() { &baselines } else { &visible };
+    let choices = if !inside.is_empty() {
+        &inside
+    } else if !baselines.is_empty() {
+        &baselines
+    } else {
+        &visible
+    };
     // Already resting at a proven document edge, a further page moves the
     // caret to the extreme row in its direction, as ordinary editors do.
-    let at_edge = next.top == viewport.top && if down {
-        snapshot.maximum_viewport_top(next.height) == Some(next.top)
-    } else {
-        next.top == 0. && snapshot.contains_document_start()
-    };
+    let at_edge = next.top == viewport.top
+        && if down {
+            snapshot.maximum_viewport_top(next.height) == Some(next.top)
+        } else {
+            next.top == 0. && snapshot.contains_document_start()
+        };
     let y = if at_edge {
-        if down { next.top + next.height * 4. } else { next.top - next.height * 4. }
+        if down {
+            next.top + next.height * 4.
+        } else {
+            next.top - next.height * 4.
+        }
     } else {
-        located.filter(|(index, _)| old_visible.contains(index))
-            .map_or_else(|| if down { next.top } else { next.top + next.height },
+        located
+            .filter(|(index, _)| old_visible.contains(index))
+            .map_or_else(
+                || {
+                    if down {
+                        next.top
+                    } else {
+                        next.top + next.height
+                    }
+                },
                 |(index, _)| {
                     let baseline = next.top + snapshot.rows[index].baseline - viewport.top;
                     if next.top == viewport.top {
                         baseline + advance * count.max(1) as f32 * if down { 1. } else { -1. }
-                    } else { baseline }
-                })
+                    } else {
+                        baseline
+                    }
+                },
+            )
     };
     // A table's side-by-side cells share a vertical band. Choose the cell at
     // desired x before choosing its nearest text baseline, including padding
     // and explicit multiline cells. Array order is not vertical distance.
-    let target_row = *choices.iter().min_by(|left, right| {
-        let distances = |index: usize| {
-            let row = &snapshot.rows[index];
-            let (vertical, horizontal) = row.table_cell.as_ref().map_or_else(
-                || ((row.baseline - y).abs(), 0.),
-                |cell| (
-                    (cell.rect.y - y).max(0.) + (y - cell.rect.y - cell.rect.height).max(0.),
-                    (cell.rect.x - x).max(0.) + (x - cell.rect.x - cell.rect.width).max(0.),
-                ));
-            (vertical, horizontal, (row.baseline - y).abs())
-        };
-        let left = distances(**left);
-        let right = distances(**right);
-        left.0.total_cmp(&right.0).then(left.1.total_cmp(&right.1)).then(left.2.total_cmp(&right.2))
-    }).ok_or(LayoutMotionError::EmptyLayout)?;
+    let target_row = *choices
+        .iter()
+        .min_by(|left, right| {
+            let distances = |index: usize| {
+                let row = &snapshot.rows[index];
+                let (vertical, horizontal) = row.table_cell.as_ref().map_or_else(
+                    || ((row.baseline - y).abs(), 0.),
+                    |cell| {
+                        (
+                            (cell.rect.y - y).max(0.)
+                                + (y - cell.rect.y - cell.rect.height).max(0.),
+                            (cell.rect.x - x).max(0.) + (x - cell.rect.x - cell.rect.width).max(0.),
+                        )
+                    },
+                );
+                (vertical, horizontal, (row.baseline - y).abs())
+            };
+            let left = distances(**left);
+            let right = distances(**right);
+            left.0
+                .total_cmp(&right.0)
+                .then(left.1.total_cmp(&right.1))
+                .then(left.2.total_cmp(&right.2))
+        })
+        .ok_or(LayoutMotionError::EmptyLayout)?;
     let row = &snapshot.rows[target_row];
     if !snapshot.horizontal_geometry_is_materialized(target_row, x) {
         return Err(horizontal_demand(snapshot, row.text_range.start, Some(x)));
     }
     let caret = nearest_caret(row, x).ok_or(LayoutMotionError::EmptyLayout)?;
     Ok(ScreenMotionResult {
-        motion: VisualMotionResult { position: position_of(caret), desired_x: x },
+        motion: VisualMotionResult {
+            position: position_of(caret),
+            desired_x: x,
+        },
         viewport: next,
     })
 }
@@ -787,7 +895,8 @@ fn locate(
         BoundaryAffinity::Upstream => BoundaryAffinity::Downstream,
         BoundaryAffinity::Downstream => BoundaryAffinity::Upstream,
     };
-    if let Ok(geometry) = snapshot.logical_endpoint_geometry(position.text_offset, position.affinity)
+    if let Ok(geometry) = snapshot
+        .logical_endpoint_geometry(position.text_offset, position.affinity)
         .or_else(|_| snapshot.logical_endpoint_geometry(position.text_offset, opposite))
     {
         if let Some(caret) = nearest_caret(&snapshot.rows[geometry.row_index], geometry.rect.x) {
@@ -893,13 +1002,7 @@ fn clamped_viewport_top(
     height: f32,
 ) -> Result<f32, LayoutMotionError> {
     let top = snapshot.clamp_viewport_top(requested, height);
-    ensure_viewport_covered(
-        snapshot,
-        Viewport {
-            top,
-            height,
-        },
-    )?;
+    ensure_viewport_covered(snapshot, Viewport { top, height })?;
     Ok(top)
 }
 
@@ -1006,21 +1109,37 @@ fn outside_materialized_coverage(
     })
 }
 
-fn horizontal_demand(snapshot: &LayoutSnapshot, offset: usize, x: Option<f32>) -> LayoutMotionError {
+fn horizontal_demand(
+    snapshot: &LayoutSnapshot,
+    offset: usize,
+    x: Option<f32>,
+) -> LayoutMotionError {
     let materialized = snapshot.coverage.hard_lines();
     LayoutMotionError::OutsideMaterializedCoverage(LayoutDemand {
-        document_id: snapshot.document_id, document_revision: snapshot.document_revision,
-        layout_revision: snapshot.revision, configuration_generation: snapshot.configuration_generation,
-        metrics_generation: snapshot.metrics_generation, edge: LayoutDemandEdge::Both,
-        materialized_hard_lines: materialized.clone(), requested_hard_lines: materialized,
+        document_id: snapshot.document_id,
+        document_revision: snapshot.document_revision,
+        layout_revision: snapshot.revision,
+        configuration_generation: snapshot.configuration_generation,
+        metrics_generation: snapshot.metrics_generation,
+        edge: LayoutDemandEdge::Both,
+        materialized_hard_lines: materialized.clone(),
+        requested_hard_lines: materialized,
         minimum_additional_visual_rows: 0,
-        horizontal_focus_offset: Some(offset), horizontal_x_bits: x.map(f32::to_bits),
+        horizontal_focus_offset: Some(offset),
+        horizontal_x_bits: x.map(f32::to_bits),
         complete_horizontal_geometry: false,
     })
 }
 
-pub(crate) fn complete_horizontal_demand(snapshot: &LayoutSnapshot, offset: usize) -> LayoutMotionError {
-    let LayoutMotionError::OutsideMaterializedCoverage(mut demand) = horizontal_demand(snapshot, offset, None) else { unreachable!() };
+pub(crate) fn complete_horizontal_demand(
+    snapshot: &LayoutSnapshot,
+    offset: usize,
+) -> LayoutMotionError {
+    let LayoutMotionError::OutsideMaterializedCoverage(mut demand) =
+        horizontal_demand(snapshot, offset, None)
+    else {
+        unreachable!()
+    };
     demand.complete_horizontal_geometry = true;
     LayoutMotionError::OutsideMaterializedCoverage(demand)
 }
@@ -1028,15 +1147,24 @@ pub(crate) fn complete_horizontal_demand(snapshot: &LayoutSnapshot, offset: usiz
 /// Resolve an explicit Ex endpoint in its own bounded presentation band.
 /// The focus makes input retry acquire the target directly, without shaping
 /// every preceding line to manufacture a global visual ordinal.
-pub(crate) fn exact_ex_address_demand(snapshot: &LayoutSnapshot,
-    requested_hard_lines: Range<usize>, offset: usize) -> LayoutMotionError {
+pub(crate) fn exact_ex_address_demand(
+    snapshot: &LayoutSnapshot,
+    requested_hard_lines: Range<usize>,
+    offset: usize,
+) -> LayoutMotionError {
     LayoutMotionError::OutsideMaterializedCoverage(LayoutDemand {
-        document_id: snapshot.document_id, document_revision: snapshot.document_revision,
-        layout_revision: snapshot.revision, configuration_generation: snapshot.configuration_generation,
-        metrics_generation: snapshot.metrics_generation, edge: LayoutDemandEdge::Both,
-        materialized_hard_lines: snapshot.coverage.hard_lines(), requested_hard_lines,
-        minimum_additional_visual_rows: 0, horizontal_focus_offset: Some(offset),
-        horizontal_x_bits: None, complete_horizontal_geometry: true,
+        document_id: snapshot.document_id,
+        document_revision: snapshot.document_revision,
+        layout_revision: snapshot.revision,
+        configuration_generation: snapshot.configuration_generation,
+        metrics_generation: snapshot.metrics_generation,
+        edge: LayoutDemandEdge::Both,
+        materialized_hard_lines: snapshot.coverage.hard_lines(),
+        requested_hard_lines,
+        minimum_additional_visual_rows: 0,
+        horizontal_focus_offset: Some(offset),
+        horizontal_x_bits: None,
+        complete_horizontal_geometry: true,
     })
 }
 
@@ -1162,17 +1290,31 @@ mod tests {
     fn document_home_scan_matches_grapheme_whitespace_semantics() {
         for text in ["", " \t", "\u{2003}\u{a0}x", " \u{301}x", " \t e\u{301}x"] {
             let document = Document::new(text);
-            let expected = text.grapheme_indices(true)
+            let expected = text
+                .grapheme_indices(true)
                 .find(|(_, grapheme)| !grapheme.chars().all(char::is_whitespace))
                 .map_or(0, |(offset, _)| offset);
-            assert_eq!(first_non_blank_for_document(&document, 0..text.len()).unwrap(),
-                VisualPosition { text_offset: expected, affinity: BoundaryAffinity::Downstream });
+            assert_eq!(
+                first_non_blank_for_document(&document, 0..text.len()).unwrap(),
+                VisualPosition {
+                    text_offset: expected,
+                    affinity: BoundaryAffinity::Downstream
+                }
+            );
             assert!(!document.projection().compatibility_text_is_materialized());
         }
         let document = Document::new("prefix \u{301}suffix");
-        assert_eq!(first_non_blank_for_document(&document, 6..15).unwrap().text_offset, 6);
-        assert_eq!(first_non_blank_for_document(&document, 7..15),
-            Err(LayoutMotionError::TextDoesNotMatchLayout), "ranges cannot split graphemes");
+        assert_eq!(
+            first_non_blank_for_document(&document, 6..15)
+                .unwrap()
+                .text_offset,
+            6
+        );
+        assert_eq!(
+            first_non_blank_for_document(&document, 7..15),
+            Err(LayoutMotionError::TextDoesNotMatchLayout),
+            "ranges cannot split graphemes"
+        );
     }
 
     #[test]
@@ -1184,8 +1326,12 @@ mod tests {
             (format!(" {}x", "\u{301}".repeat(bytes / 2)), 0),
         ] {
             let document = Document::new(&text);
-            assert_eq!(first_non_blank_for_document(&document, 0..text.len()).unwrap().text_offset,
-                expected);
+            assert_eq!(
+                first_non_blank_for_document(&document, 0..text.len())
+                    .unwrap()
+                    .text_offset,
+                expected
+            );
             assert!(!document.projection().compatibility_text_is_materialized());
         }
     }
@@ -1200,35 +1346,64 @@ mod tests {
         let bytes = 256 * 1024;
         let ordinary = "   ordinary words on a logical line with enough text to wrap\n";
         for (text, wrap, focus, sparse) in [
-            (ordinary.repeat(4_000), true, ordinary.len() * 2_000 + 15, false),
+            (
+                ordinary.repeat(4_000),
+                true,
+                ordinary.len() * 2_000 + 15,
+                false,
+            ),
             ("a".repeat(bytes), true, bytes / 2, true),
             (format!("{}tail", " ".repeat(bytes)), false, 12, true),
         ] {
             for format in [Format::PlainText, Format::Code] {
-                for (key, mode) in [(Key::Char('i'), Mode::Insert), (Key::Char('R'), Mode::Replace)] {
-                    let document = Document::from_bytes(text.as_bytes().to_vec(), Encoding::Utf8, format).unwrap();
+                for (key, mode) in [
+                    (Key::Char('i'), Mode::Insert),
+                    (Key::Char('R'), Mode::Replace),
+                ] {
+                    let document =
+                        Document::from_bytes(text.as_bytes().to_vec(), Encoding::Utf8, format)
+                            .unwrap();
                     let mut core = Core::new(document);
                     let view = core.add_view(MockTextMeasurementProvider::new(), 180.0, 100.0);
                     core.handle(view, CoreEvent::SetWrap(wrap)).unwrap();
-                    core.handle(view, CoreEvent::PlaceCursor {
-                        document_revision: core.document().revision(), text_offset: focus,
-                        affinity: BoundaryAffinity::Downstream, extend_selection: false,
-                    }).unwrap();
-                    core.handle(view, CoreEvent::Input(InputEvent::Key(key))).unwrap();
+                    core.handle(
+                        view,
+                        CoreEvent::PlaceCursor {
+                            document_revision: core.document().revision(),
+                            text_offset: focus,
+                            affinity: BoundaryAffinity::Downstream,
+                            extend_selection: false,
+                        },
+                    )
+                    .unwrap();
+                    core.handle(view, CoreEvent::Input(InputEvent::Key(key)))
+                        .unwrap();
                     let commands = core.command_state(view).unwrap();
                     assert_eq!(commands.mode(), mode);
                     let current = VisualPosition {
-                        text_offset: commands.cursor(), affinity: commands.boundary_affinity(),
+                        text_offset: commands.cursor(),
+                        affinity: commands.boundary_affinity(),
                     };
                     let snapshot = core.layout(view).unwrap().snapshot().unwrap();
                     assert_eq!(snapshot.has_horizontal_materialization(), sparse);
                     let expected = g_caret(snapshot, &text, current).unwrap();
-                    assert!(!core.document().projection().compatibility_text_is_materialized(),
-                        "fixture should reach Home without a flat copy: {format:?} {mode:?}");
-                    let result = core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Home))).unwrap();
+                    assert!(
+                        !core
+                            .document()
+                            .projection()
+                            .compatibility_text_is_materialized(),
+                        "fixture should reach Home without a flat copy: {format:?} {mode:?}"
+                    );
+                    let result = core
+                        .handle(view, CoreEvent::Input(InputEvent::Key(Key::Home)))
+                        .unwrap();
                     assert_eq!(result.command.unwrap().status, CommandStatus::Complete);
                     let commands = core.command_state(view).unwrap();
-                    assert_eq!(commands.cursor(), expected.text_offset, "{format:?} {mode:?}");
+                    assert_eq!(
+                        commands.cursor(),
+                        expected.text_offset,
+                        "{format:?} {mode:?}"
+                    );
                     assert_eq!(commands.boundary_affinity(), expected.affinity);
                     assert_eq!(commands.mode(), mode);
                     assert!(!core.document().projection().compatibility_text_is_materialized(),
@@ -1455,16 +1630,23 @@ pub(crate) fn command_row_span(
     let target = if snapshot.rows[index].table_cell.is_some() {
         let moved = move_visual_rows(snapshot, current, delta, None)?;
         locate(snapshot, moved.position)?.0
-    } else { shift_row_index(snapshot, index, delta)? };
+    } else {
+        shift_row_index(snapshot, index, delta)?
+    };
     let range = index.min(target)..index.max(target) + 1;
     if let Some(cell) = &snapshot.rows[index].table_cell {
         // The endpoints define the logical edit. A vertically centered
         // neighbor can be painted between two lines of this same cell.
         // Exclude only real boundary crossings, including nested grids.
-        let same_cell = |row: &VisualRow| row.table_cell.as_ref()
-            .is_some_and(|other| other.table_id == cell.table_id && other.cell_id == cell.cell_id);
-        if !same_cell(&snapshot.rows[target]) || snapshot.rows[range.clone()].iter().any(|row|
-            !same_cell(row) && cell.text_range.contains(&row.text_range.start))
+        let same_cell = |row: &VisualRow| {
+            row.table_cell.as_ref().is_some_and(|other| {
+                other.table_id == cell.table_id && other.cell_id == cell.cell_id
+            })
+        };
+        if !same_cell(&snapshot.rows[target])
+            || snapshot.rows[range.clone()]
+                .iter()
+                .any(|row| !same_cell(row) && cell.text_range.contains(&row.text_range.start))
         {
             return Err(LayoutMotionError::TableCellBoundary);
         }

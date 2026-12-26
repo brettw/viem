@@ -1,16 +1,20 @@
+use super::block_box;
 use super::direction::paragraph_is_right_to_left;
 use super::elided::ElidedLines;
-use super::block_box;
 use super::height_index::{
     HardLineHeightHit, HeightMeasurement, ViewHeightIndex, ViewHeightIndexError,
     ViewHeightIndexStatistics,
 };
 use super::jobs::LayoutJobId;
+use super::line_breaks::WrapBreakState;
 use super::measurement::*;
 use super::search_overlay::normalize_search_paint;
 use super::style::{
     DocumentLayoutStyles, DocumentStyleError, PaintStyleRun, ParagraphLayoutStyle,
     ResolvedTextPaint,
+};
+use super::whitespace::{
+    ListCharsError, WhitespaceConfiguration, WhitespaceMarker, WhitespacePresentationOptions,
 };
 use crate::document::{
     Color, Document, DocumentId, LineSpacing, ParagraphAlignment, Revision, StyleSheetRevision,
@@ -20,20 +24,18 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ops::Range;
 use std::sync::Arc;
-use super::line_breaks::WrapBreakState;
 use unicode_segmentation::UnicodeSegmentation;
-use super::whitespace::{WhitespaceConfiguration, WhitespacePresentationOptions, ListCharsError, WhitespaceMarker};
 
-#[path = "unwrapped.rs"]
-mod unwrapped;
 #[path = "tables.rs"]
 pub(super) mod tables;
+#[path = "unwrapped.rs"]
+mod unwrapped;
 pub use tables::{TableCellGeometry, TableGeometry};
 use unwrapped::{HorizontalMaterialization, UnwrappedSummaryCache};
-#[path = "whitespace_geometry.rs"]
-mod whitespace_geometry;
 #[path = "indent_alignment.rs"]
 pub(crate) mod indent_alignment;
+#[path = "whitespace_geometry.rs"]
+mod whitespace_geometry;
 use whitespace_geometry::attach_whitespace_units;
 
 #[cfg(test)]
@@ -186,8 +188,12 @@ pub struct LayoutWorkStatistics {
 }
 
 impl LayoutWorkStatistics {
-    pub fn table_measured_cells(self) -> usize { self.table_measured_cells }
-    pub fn table_measured_text_bytes(self) -> usize { self.table_measured_text_bytes }
+    pub fn table_measured_cells(self) -> usize {
+        self.table_measured_cells
+    }
+    pub fn table_measured_text_bytes(self) -> usize {
+        self.table_measured_text_bytes
+    }
     pub fn segmented_text_bytes(self) -> usize {
         self.segmented_text_bytes
     }
@@ -224,15 +230,23 @@ impl LayoutWorkStatistics {
     pub(crate) fn merged(self, other: Self) -> Self {
         Self {
             table_measured_cells: self.table_measured_cells + other.table_measured_cells,
-            table_measured_text_bytes: self.table_measured_text_bytes + other.table_measured_text_bytes,
+            table_measured_text_bytes: self.table_measured_text_bytes
+                + other.table_measured_text_bytes,
             segmented_text_bytes: self.segmented_text_bytes + other.segmented_text_bytes,
             shaping_fragment_count: self.shaping_fragment_count + other.shaping_fragment_count,
-            reused_shaping_fragment_count: self.reused_shaping_fragment_count + other.reused_shaping_fragment_count,
-            maximum_shaping_fragment_bytes: self.maximum_shaping_fragment_bytes.max(other.maximum_shaping_fragment_bytes),
+            reused_shaping_fragment_count: self.reused_shaping_fragment_count
+                + other.reused_shaping_fragment_count,
+            maximum_shaping_fragment_bytes: self
+                .maximum_shaping_fragment_bytes
+                .max(other.maximum_shaping_fragment_bytes),
             wrapped_cluster_count: self.wrapped_cluster_count + other.wrapped_cluster_count,
-            maximum_wrap_checkpoint_clusters: self.maximum_wrap_checkpoint_clusters.max(other.maximum_wrap_checkpoint_clusters),
-            positioned_cluster_count: self.positioned_cluster_count + other.positioned_cluster_count,
-            maximum_position_checkpoint_clusters: self.maximum_position_checkpoint_clusters
+            maximum_wrap_checkpoint_clusters: self
+                .maximum_wrap_checkpoint_clusters
+                .max(other.maximum_wrap_checkpoint_clusters),
+            positioned_cluster_count: self.positioned_cluster_count
+                + other.positioned_cluster_count,
+            maximum_position_checkpoint_clusters: self
+                .maximum_position_checkpoint_clusters
                 .max(other.maximum_position_checkpoint_clusters),
         }
     }
@@ -411,20 +425,30 @@ pub struct PositionedCluster {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DecorationKind {
-    Checkbox { checked: bool },
+    Checkbox {
+        checked: bool,
+    },
     Text,
     BlockQuoteBorder,
     ThematicBreak,
     BlockBackground,
     BlockBorder,
-    CodeLanguage { picker_disabled: bool },
+    CodeLanguage {
+        picker_disabled: bool,
+    },
     /// A GitHub alert's vector icon, drawn natively in its square bounds.
-    AlertIcon { kind: crate::document::AlertKind },
+    AlertIcon {
+        kind: crate::document::AlertKind,
+    },
     /// A GitHub alert's title text, drawn natively in the system UI font.
-    AlertTitle { kind: crate::document::AlertKind },
+    AlertTitle {
+        kind: crate::document::AlertKind,
+    },
     /// Diff mode's divider for collapsed unchanged lines: its band, or one of
     /// the thin rules along its top and bottom.
-    CollapsedContext { rule: bool },
+    CollapsedContext {
+        rule: bool,
+    },
 }
 
 /// Drawable block furniture. It has no formatted text range or caret stops.
@@ -463,7 +487,10 @@ pub struct CaretStop {
 
 impl From<CaretPoint> for CaretStop {
     fn from(point: CaretPoint) -> Self {
-        Self { text_offset: point.text_offset, affinity: point.affinity }
+        Self {
+            text_offset: point.text_offset,
+            affinity: point.affinity,
+        }
     }
 }
 
@@ -543,7 +570,9 @@ impl VisualRow {
             .chain(
                 self.decorations
                     .iter()
-                    .filter(|decoration| !matches!(decoration.kind, DecorationKind::CodeLanguage { .. }))
+                    .filter(|decoration| {
+                        !matches!(decoration.kind, DecorationKind::CodeLanguage { .. })
+                    })
                     .map(|decoration| decoration.ink_bounds),
             );
         let mut bounds = ink.next()?;
@@ -574,10 +603,19 @@ fn document_end_extent(
     margin_bottom: f32,
     padding_bottom: f32,
 ) -> f32 {
-    let Some(row) = final_row else { return advance_end + margin_bottom + padding_bottom; };
-    let text_bottom = row.clusters.iter().map(|cluster| cluster.ink_bounds.y + cluster.ink_bounds.height)
-        .chain(row.decorations.iter().filter(|d| d.kind == DecorationKind::Text)
-            .map(|d| d.ink_bounds.y + d.ink_bounds.height))
+    let Some(row) = final_row else {
+        return advance_end + margin_bottom + padding_bottom;
+    };
+    let text_bottom = row
+        .clusters
+        .iter()
+        .map(|cluster| cluster.ink_bounds.y + cluster.ink_bounds.height)
+        .chain(
+            row.decorations
+                .iter()
+                .filter(|d| d.kind == DecorationKind::Text)
+                .map(|d| d.ink_bounds.y + d.ink_bounds.height),
+        )
         .fold(row.y + row.natural_height(), f32::max);
     // Box decorations already include border/padding at the owner's end.
     // Count those distances once while retaining any overflowing glyph ink.
@@ -735,8 +773,14 @@ pub(super) fn line_layout_inputs(
         paragraph_len,
         marker_offset,
         is_first_hard_line: paragraph.is_first_hard_line,
-        next: next.filter(|_| !ends_document(&paragraph.style))
-            .map(|next| (starts_new_paragraph(paragraph, next), block_box::between(&paragraph.style, &next.style))),
+        next: next
+            .filter(|_| !ends_document(&paragraph.style))
+            .map(|next| {
+                (
+                    starts_new_paragraph(paragraph, next),
+                    block_box::between(&paragraph.style, &next.style),
+                )
+            }),
         runs,
         inline_images: images_for_shaping_span(&document_styles.inline_images, line).1,
     }
@@ -754,17 +798,22 @@ impl RegionalHardLineLayout {
     /// once, as a copy would: shrinking in place can keep the larger block.
     pub(super) fn into_retained(mut self) -> Arc<Self> {
         fn exact<T>(values: Vec<T>) -> Vec<T> {
-            if values.len() == values.capacity() { return values; }
+            if values.len() == values.capacity() {
+                return values;
+            }
             let mut exact = Vec::with_capacity(values.len());
             exact.extend(values);
             exact
         }
-        self.rows = exact(std::mem::take(&mut self.rows)).into_iter().map(|mut row| {
-            row.clusters = exact(row.clusters);
-            row.decorations = exact(row.decorations);
-            row.carets = exact(row.carets);
-            row
-        }).collect();
+        self.rows = exact(std::mem::take(&mut self.rows))
+            .into_iter()
+            .map(|mut row| {
+                row.clusters = exact(row.clusters);
+                row.decorations = exact(row.decorations);
+                row.carets = exact(row.carets);
+                row
+            })
+            .collect();
         self.diagnostics = exact(std::mem::take(&mut self.diagnostics));
         self.inputs.runs = exact(std::mem::take(&mut self.inputs.runs));
         self.inputs.inline_images = exact(std::mem::take(&mut self.inputs.inline_images));
@@ -777,7 +826,12 @@ impl RegionalHardLineLayout {
 
     /// The same geometry after preceding text changed length: every formatted
     /// offset moves by `byte_delta` and the line number by `line_delta`.
-    fn shifted(&self, line_delta: i128, byte_delta: i128, document_revision: Revision) -> Option<Self> {
+    fn shifted(
+        &self,
+        line_delta: i128,
+        byte_delta: i128,
+        document_revision: Revision,
+    ) -> Option<Self> {
         let hard_line_index = usize::try_from(self.hard_line_index as i128 + line_delta).ok()?;
         let mut rows = Vec::with_capacity(self.rows.len());
         for row in &self.rows {
@@ -805,7 +859,8 @@ impl RegionalHardLineLayout {
                 document_revision,
                 hard_line_index,
                 hard_line_range: shift_range(&checkpoint.hard_line_range, byte_delta)?,
-                next_text_offset: usize::try_from(checkpoint.next_text_offset as i128 + byte_delta).ok()?,
+                next_text_offset: usize::try_from(checkpoint.next_text_offset as i128 + byte_delta)
+                    .ok()?,
                 last_candidate_break: match checkpoint.last_candidate_break {
                     Some(at) => Some(usize::try_from(at as i128 + byte_delta).ok()?),
                     None => None,
@@ -1012,7 +1067,12 @@ impl RegionalLayoutSnapshot {
     /// neighbours: one zero-height record with no rows, sharing `template`'s
     /// identities so the regions join. Nothing is shaped, captured or cached.
     pub(crate) fn elided_run(template: &Self, lines: Range<usize>, text: Range<usize>) -> Self {
-        let inputs = template.lines.first().expect("a laid out region has lines").inputs.clone();
+        let inputs = template
+            .lines
+            .first()
+            .expect("a laid out region has lines")
+            .inputs
+            .clone();
         let record = RegionalHardLineLayout {
             layout_revision: template.revision,
             hard_line_index: lines.start,
@@ -1059,17 +1119,19 @@ impl RegionalLayoutSnapshot {
     }
 
     pub(crate) fn covers_horizontal_viewport(&self, left: f32, width: f32) -> bool {
-        self.horizontal_materialization.as_ref().is_none_or(|sparse| {
-            sparse.rows.iter().all(|(_, _, bands)| {
-                bands.iter().any(|band| band.start <= left && left + width <= band.end)
+        self.horizontal_materialization
+            .as_ref()
+            .is_none_or(|sparse| {
+                sparse.rows.iter().all(|(_, _, bands)| {
+                    bands
+                        .iter()
+                        .any(|band| band.start <= left && left + width <= band.end)
+                })
             })
-        })
     }
 
     pub fn next_long_line_checkpoint(&self) -> Option<&LongLineLayoutCheckpoint> {
-        self.lines
-            .iter()
-            .find_map(|line| line.next_checkpoint())
+        self.lines.iter().find_map(|line| line.next_checkpoint())
     }
 
     /// Keep only the terminal viewport while advancing a long hard line in
@@ -1107,11 +1169,7 @@ impl RegionalLayoutSnapshot {
         }
         let line = Arc::make_mut(&mut self.lines[0]);
         let last = line.rows.last().cloned();
-        rows.extend(
-            line.rows
-                .drain(..)
-                .filter(|row| row.y + row.height() > top),
-        );
+        rows.extend(line.rows.drain(..).filter(|row| row.y + row.height() > top));
         // Bottom padding can exceed the viewport, but a snapshot still needs
         // an editable terminal row to anchor its document-end geometry.
         if rows.is_empty() {
@@ -1121,13 +1179,22 @@ impl RegionalLayoutSnapshot {
             line.text_coverage.start = first.text_range.start;
         }
         line.rows = rows;
-        if let Some(previous_sparse) = previous.and_then(|region| region.horizontal_materialization.as_ref()) {
+        if let Some(previous_sparse) =
+            previous.and_then(|region| region.horizontal_materialization.as_ref())
+        {
             if let Some(sparse) = &mut self.horizontal_materialization {
                 sparse.rows.extend(previous_sparse.rows.iter().cloned());
-            } else { self.horizontal_materialization = Some(previous_sparse.clone()); }
+            } else {
+                self.horizontal_materialization = Some(previous_sparse.clone());
+            }
         }
         if let Some(sparse) = &mut self.horizontal_materialization {
-            sparse.rows.retain(|(line, fragment, _)| self.lines[0].rows.iter().any(|row| row.hard_line_index == *line && row.fragment_index == *fragment));
+            sparse.rows.retain(|(line, fragment, _)| {
+                self.lines[0]
+                    .rows
+                    .iter()
+                    .any(|row| row.hard_line_index == *line && row.fragment_index == *fragment)
+            });
         }
         paints.extend(self.paint_runs.iter().filter_map(|run| {
             let mut run = run.clone();
@@ -1179,7 +1246,9 @@ impl RegionalLayoutSnapshot {
         if first.rows.is_empty() {
             first.rows.extend(last);
         }
-        let start = first.rows.first()
+        let start = first
+            .rows
+            .first()
             .map_or(first.text_coverage.start, |row| row.text_range.start);
         first.text_coverage.start = start;
         self.lines.extend(following.lines.iter().cloned());
@@ -1220,40 +1289,76 @@ impl RegionalLayoutSnapshot {
     pub(crate) fn prepend_long_line_slice(&mut self, preceding: &Self) {
         // Editing near a chunk boundary needs one viewport on each side.
         let boundary = self.lines[0].rows[0].y;
-        self.prepend_long_line_slice_in_range(preceding,
-            boundary - self.viewport_height..boundary + self.viewport_height);
+        self.prepend_long_line_slice_in_range(
+            preceding,
+            boundary - self.viewport_height..boundary + self.viewport_height,
+        );
     }
 
     /// Input preflight can require a different band from caret reveal: retain
     /// its unchanged viewport and cursor together with the demanded new rows.
-    pub(crate) fn prepend_long_line_slice_in_range(&mut self, preceding: &Self, retained: Range<f32>) {
+    pub(crate) fn prepend_long_line_slice_in_range(
+        &mut self,
+        preceding: &Self,
+        retained: Range<f32>,
+    ) {
         debug_assert_eq!(self.lines.len(), 1);
         debug_assert_eq!(preceding.hard_lines.end, self.hard_lines.end);
         debug_assert_eq!(preceding.document_revision, self.document_revision);
-        debug_assert_eq!(preceding.configuration_generation, self.configuration_generation);
-        debug_assert_eq!(preceding.measurement_environment_id, self.measurement_environment_id);
+        debug_assert_eq!(
+            preceding.configuration_generation,
+            self.configuration_generation
+        );
+        debug_assert_eq!(
+            preceding.measurement_environment_id,
+            self.measurement_environment_id
+        );
         debug_assert_eq!(preceding.metrics_generation, self.metrics_generation);
         let owned = self.lines[0].text_coverage.clone();
-        let prior = preceding.lines.last().expect("a regional snapshot has rows");
+        let prior = preceding
+            .lines
+            .last()
+            .expect("a regional snapshot has rows");
         debug_assert_eq!(prior.hard_line_index, self.lines[0].hard_line_index);
         debug_assert_eq!(prior.text_coverage.end, owned.start);
         let line = Arc::make_mut(&mut self.lines[0]);
-        line.rows.retain(|row| row.reveal_bounds().start <= retained.end
-            && row.reveal_bounds().end >= retained.start);
-        line.rows.splice(0..0, prior.rows.iter()
-            .filter(|row| row.reveal_bounds().end >= retained.start
-                && row.reveal_bounds().start <= retained.end).cloned());
+        line.rows.retain(|row| {
+            row.reveal_bounds().start <= retained.end && row.reveal_bounds().end >= retained.start
+        });
+        line.rows.splice(
+            0..0,
+            prior
+                .rows
+                .iter()
+                .filter(|row| {
+                    row.reveal_bounds().end >= retained.start
+                        && row.reveal_bounds().start <= retained.end
+                })
+                .cloned(),
+        );
         line.text_coverage = line.rows[0].text_range.start
-            ..line.rows.last().expect("retained boundary rows").text_range.end;
-        self.lines.splice(0..0, preceding.lines[..preceding.lines.len() - 1].iter().cloned());
+            ..line
+                .rows
+                .last()
+                .expect("retained boundary rows")
+                .text_range
+                .end;
+        self.lines.splice(
+            0..0,
+            preceding.lines[..preceding.lines.len() - 1].iter().cloned(),
+        );
         self.hard_lines.start = preceding.hard_lines.start;
         let prior_start = preceding.lines[0].text_coverage.start;
-        let mut paints = preceding.paint_runs.iter().filter_map(|run| {
-            let mut run = run.clone();
-            run.text_range.start = run.text_range.start.max(prior_start);
-            run.text_range.end = run.text_range.end.min(prior.text_coverage.end);
-            (run.text_range.start < run.text_range.end).then_some(run)
-        }).collect::<Vec<_>>();
+        let mut paints = preceding
+            .paint_runs
+            .iter()
+            .filter_map(|run| {
+                let mut run = run.clone();
+                run.text_range.start = run.text_range.start.max(prior_start);
+                run.text_range.end = run.text_range.end.min(prior.text_coverage.end);
+                (run.text_range.start < run.text_range.end).then_some(run)
+            })
+            .collect::<Vec<_>>();
         paints.extend(self.paint_runs.iter().filter_map(|run| {
             let mut run = run.clone();
             run.text_range.start = run.text_range.start.max(owned.start);
@@ -1261,14 +1366,18 @@ impl RegionalLayoutSnapshot {
             (run.text_range.start < run.text_range.end).then_some(run)
         }));
         self.paint_runs = paints;
-        self.grapheme_boundaries.extend(preceding.grapheme_boundaries.iter().copied());
+        self.grapheme_boundaries
+            .extend(preceding.grapheme_boundaries.iter().copied());
         self.grapheme_boundaries.sort_unstable();
         self.grapheme_boundaries.dedup();
-        self.diagnostics.splice(0..0, preceding.diagnostics.iter().cloned());
+        self.diagnostics
+            .splice(0..0, preceding.diagnostics.iter().cloned());
         if let Some(previous_sparse) = &preceding.horizontal_materialization {
             if let Some(sparse) = &mut self.horizontal_materialization {
                 debug_assert!(sparse.text.shares_root_with(&previous_sparse.text));
-                sparse.rows.splice(0..0, previous_sparse.rows.iter().cloned());
+                sparse
+                    .rows
+                    .splice(0..0, previous_sparse.rows.iter().cloned());
             } else {
                 self.horizontal_materialization = Some(previous_sparse.clone());
             }
@@ -1280,13 +1389,20 @@ impl RegionalLayoutSnapshot {
             run.text_range.end = run.text_range.end.min(retained.end);
             run.text_range.start < run.text_range.end
         });
-        self.grapheme_boundaries.retain(|at| retained.start <= *at && *at <= retained.end);
-        self.diagnostics.retain(|entry| entry.text_range.start <= retained.end
-            && retained.start <= entry.text_range.end);
+        self.grapheme_boundaries
+            .retain(|at| retained.start <= *at && *at <= retained.end);
+        self.diagnostics.retain(|entry| {
+            entry.text_range.start <= retained.end && retained.start <= entry.text_range.end
+        });
         if let Some(sparse) = &mut self.horizontal_materialization {
-            sparse.rows.retain(|(line, fragment, _)| self.lines.iter().any(|retained| {
-                retained.rows.iter().any(|row| row.hard_line_index == *line && row.fragment_index == *fragment)
-            }));
+            sparse.rows.retain(|(line, fragment, _)| {
+                self.lines.iter().any(|retained| {
+                    retained
+                        .rows
+                        .iter()
+                        .any(|row| row.hard_line_index == *line && row.fragment_index == *fragment)
+                })
+            });
         }
     }
 
@@ -1319,18 +1435,23 @@ impl RegionalLayoutSnapshot {
         if let Some(preceding_sparse) = &preceding.horizontal_materialization {
             if let Some(sparse) = &mut self.horizontal_materialization {
                 debug_assert!(sparse.text.shares_root_with(&preceding_sparse.text));
-                sparse.rows.splice(0..0, preceding_sparse.rows.iter().cloned());
+                sparse
+                    .rows
+                    .splice(0..0, preceding_sparse.rows.iter().cloned());
             } else {
                 self.horizontal_materialization = Some(preceding_sparse.clone());
             }
         }
         self.hard_lines.start = preceding.hard_lines.start;
         self.lines.splice(0..0, preceding.lines.iter().cloned());
-        self.paint_runs.splice(0..0, preceding.paint_runs.iter().cloned());
-        self.grapheme_boundaries.extend(preceding.grapheme_boundaries.iter().copied());
+        self.paint_runs
+            .splice(0..0, preceding.paint_runs.iter().cloned());
+        self.grapheme_boundaries
+            .extend(preceding.grapheme_boundaries.iter().copied());
         self.grapheme_boundaries.sort_unstable();
         self.grapheme_boundaries.dedup();
-        self.diagnostics.splice(0..0, preceding.diagnostics.iter().cloned());
+        self.diagnostics
+            .splice(0..0, preceding.diagnostics.iter().cloned());
     }
 
     /// Caret stops carry no identity, so retained lines stay shared.
@@ -1421,7 +1542,13 @@ struct CachedRegionalLine {
 impl CachedRegionalLine {
     fn unshifted(line: Arc<RegionalHardLineLayout>) -> Self {
         let bytes = estimated_regional_line_bytes(&line);
-        Self { line, line_delta: 0, byte_delta: 0, document_revision: None, bytes }
+        Self {
+            line,
+            line_delta: 0,
+            byte_delta: 0,
+            document_revision: None,
+            bytes,
+        }
     }
 
     fn current_range(&self) -> (i128, i128) {
@@ -1440,7 +1567,9 @@ impl CachedRegionalLine {
             return Some(Arc::clone(&self.line));
         }
         let revision = self.document_revision?;
-        self.line.shifted(self.line_delta, self.byte_delta, revision).map(Arc::new)
+        self.line
+            .shifted(self.line_delta, self.byte_delta, revision)
+            .map(Arc::new)
     }
 }
 
@@ -1461,7 +1590,11 @@ struct RegionalLayoutCache {
 impl RegionalLayoutCache {
     /// A replacement cache keeps the eviction focus of its predecessor.
     fn replacement(&self, identity: Option<RegionalCacheIdentity>) -> Self {
-        Self { identity, focus: self.focus, ..Self::default() }
+        Self {
+            identity,
+            focus: self.focus,
+            ..Self::default()
+        }
     }
 
     fn insert_arc(&mut self, line: Arc<RegionalHardLineLayout>) {
@@ -1496,7 +1629,9 @@ impl RegionalLayoutCache {
             || self.visual_row_count > limits.max_visual_rows
             || self.estimated_bytes > limits.max_estimated_bytes
         {
-            let (Some((&first, _)), Some((&last, _))) = (self.lines.first_key_value(), self.lines.last_key_value()) else {
+            let (Some((&first, _)), Some((&last, _))) =
+                (self.lines.first_key_value(), self.lines.last_key_value())
+            else {
                 break;
             };
             let victim = match self.focus {
@@ -1512,17 +1647,36 @@ impl RegionalLayoutCache {
 
     /// Evict lines outside `keep`, farthest from it first, until every
     /// dimension is at most `fraction` of its limit.
-    fn evict_outside(&mut self, keep: &Range<usize>, limits: RegionalLayoutCacheLimits, fraction: f64) {
+    fn evict_outside(
+        &mut self,
+        keep: &Range<usize>,
+        limits: RegionalLayoutCacheLimits,
+        fraction: f64,
+    ) {
         let over = |cache: &Self| {
             cache.lines.len() as f64 > limits.max_hard_lines as f64 * fraction
                 || cache.visual_row_count as f64 > limits.max_visual_rows as f64 * fraction
                 || cache.estimated_bytes as f64 > limits.max_estimated_bytes as f64 * fraction
         };
         while over(self) {
-            let first = self.lines.first_key_value().map(|(index, _)| *index).filter(|index| *index < keep.start);
-            let last = self.lines.last_key_value().map(|(index, _)| *index).filter(|index| *index >= keep.end);
+            let first = self
+                .lines
+                .first_key_value()
+                .map(|(index, _)| *index)
+                .filter(|index| *index < keep.start);
+            let last = self
+                .lines
+                .last_key_value()
+                .map(|(index, _)| *index)
+                .filter(|index| *index >= keep.end);
             let victim = match (first, last) {
-                (Some(first), Some(last)) => if keep.start - first >= last + 1 - keep.end { first } else { last },
+                (Some(first), Some(last)) => {
+                    if keep.start - first >= last + 1 - keep.end {
+                        first
+                    } else {
+                        last
+                    }
+                }
                 (Some(first), None) => first,
                 (None, Some(last)) => last,
                 (None, None) => break,
@@ -1549,7 +1703,8 @@ fn estimated_regional_line_bytes(line: &RegionalHardLineLayout) -> usize {
     let mut bytes = std::mem::size_of::<RegionalHardLineLayout>()
         + line.inputs.runs.capacity() * std::mem::size_of::<ShapeStyleRun>();
     for diagnostic in &line.diagnostics {
-        bytes = bytes.saturating_add(std::mem::size_of::<ShapingDiagnostic>())
+        bytes = bytes
+            .saturating_add(std::mem::size_of::<ShapingDiagnostic>())
             .saturating_add(diagnostic.message.len());
     }
     for row in &line.rows {
@@ -1598,72 +1753,155 @@ impl LayoutSnapshot {
         for (row_index, row) in self.rows.iter().enumerate() {
             for decoration in &row.decorations {
                 let rank = if let Some(owner) = decoration.owner {
-                    *owners.entry(owner).or_insert_with(|| { let rank = next_owner; next_owner += 1; rank })
-                } else { let rank = next_owner; next_owner += 1; rank };
-                let layer = usize::from(!matches!(decoration.kind,
-                    DecorationKind::BlockBackground | DecorationKind::CollapsedContext { rule: false }));
+                    *owners.entry(owner).or_insert_with(|| {
+                        let rank = next_owner;
+                        next_owner += 1;
+                        rank
+                    })
+                } else {
+                    let rank = next_owner;
+                    next_owner += 1;
+                    rank
+                };
+                let layer = usize::from(!matches!(
+                    decoration.kind,
+                    DecorationKind::BlockBackground
+                        | DecorationKind::CollapsedContext { rule: false }
+                ));
                 ordered.push((rank, layer, row_index, decoration));
             }
         }
         ordered.sort_by_key(|(rank, layer, _, _)| (*rank, *layer));
-        ordered.into_iter().map(|(_, _, row, decoration)| (row, decoration)).collect()
+        ordered
+            .into_iter()
+            .map(|(_, _, row, decoration)| (row, decoration))
+            .collect()
     }
 
     /// Whether a row has exact geometry at this horizontal location. A sparse
     /// unwrapped row must request refinement instead of snapping across a gap.
     pub fn horizontal_geometry_is_materialized(&self, row_index: usize, x: f32) -> bool {
-        let Some(row) = self.rows.get(row_index) else { return false; };
-        if row.table_widths_are_exact.is_some() && row.text_range.len()>4096 {
-            let in_cluster=row.clusters.iter().any(|cluster|cluster.x<=x && x<=cluster.x+cluster.advance);
-            let before=row.clusters.iter().min_by(|a,b|a.x.total_cmp(&b.x)).is_some_and(|cluster|x<=cluster.x && cluster.text_range.start==row.text_range.start);
-            let after=row.clusters.iter().max_by(|a,b|a.x.total_cmp(&b.x)).is_some_and(|cluster|x>=cluster.x+cluster.advance && cluster.text_range.end==row.text_range.end);
+        let Some(row) = self.rows.get(row_index) else {
+            return false;
+        };
+        if row.table_widths_are_exact.is_some() && row.text_range.len() > 4096 {
+            let in_cluster = row
+                .clusters
+                .iter()
+                .any(|cluster| cluster.x <= x && x <= cluster.x + cluster.advance);
+            let before = row
+                .clusters
+                .iter()
+                .min_by(|a, b| a.x.total_cmp(&b.x))
+                .is_some_and(|cluster| {
+                    x <= cluster.x && cluster.text_range.start == row.text_range.start
+                });
+            let after = row
+                .clusters
+                .iter()
+                .max_by(|a, b| a.x.total_cmp(&b.x))
+                .is_some_and(|cluster| {
+                    x >= cluster.x + cluster.advance && cluster.text_range.end == row.text_range.end
+                });
             return in_cluster || before || after;
         }
-        let Some((_, _, bands)) = self.horizontal_materialization.as_ref()
-            .and_then(|sparse| sparse.rows.iter().find(|(line, fragment, _)| *line == row.hard_line_index && *fragment == row.fragment_index))
-        else { return true; };
+        let Some((_, _, bands)) = self.horizontal_materialization.as_ref().and_then(|sparse| {
+            sparse.rows.iter().find(|(line, fragment, _)| {
+                *line == row.hard_line_index && *fragment == row.fragment_index
+            })
+        }) else {
+            return true;
+        };
         bands.iter().any(|band| band.start <= x && x <= band.end)
             || row.clusters.first().is_some_and(|cluster| x <= cluster.x)
-            || row.clusters.last().is_some_and(|cluster| x >= cluster.x + cluster.advance)
+            || row
+                .clusters
+                .last()
+                .is_some_and(|cluster| x >= cluster.x + cluster.advance)
     }
 
     pub(crate) fn covers_horizontal_viewport(&self, left: f32, width: f32) -> bool {
-        self.horizontal_materialization.as_ref().is_none_or(|sparse| {
-            sparse.rows.iter().all(|(_, _, bands)| {
-                bands.iter().any(|band| band.start <= left && left + width <= band.end)
+        self.horizontal_materialization
+            .as_ref()
+            .is_none_or(|sparse| {
+                sparse.rows.iter().all(|(_, _, bands)| {
+                    bands
+                        .iter()
+                        .any(|band| band.start <= left && left + width <= band.end)
+                })
             })
-        })
     }
 
     pub fn has_horizontal_materialization(&self) -> bool {
         self.horizontal_materialization.is_some()
-            || self.rows.iter().any(|row| row.table_widths_are_exact.is_some()
-                && row.table_cell.as_ref().map_or(row.text_range.len(), |cell| cell.text_range.len()) > 4096)
-            || self.table_cells.chunk_by(|left, right| left.table_id == right.table_id && left.row == right.row)
+            || self.rows.iter().any(|row| {
+                row.table_widths_are_exact.is_some()
+                    && row
+                        .table_cell
+                        .as_ref()
+                        .map_or(row.text_range.len(), |cell| cell.text_range.len())
+                        > 4096
+            })
+            || self
+                .table_cells
+                .chunk_by(|left, right| left.table_id == right.table_id && left.row == right.row)
                 .any(|cells| cells.len() < cells[0].columns)
     }
 
     pub(crate) fn horizontal_text_is_materialized(&self, offset: usize) -> bool {
-        !self.has_horizontal_materialization() || self.rows.iter().any(|row| {
-            row.carets.iter().any(|caret| caret.point.text_offset == offset)
-                || row.clusters.iter().any(|cluster| cluster.text_range.start <= offset && offset <= cluster.text_range.end)
-        })
+        !self.has_horizontal_materialization()
+            || self.rows.iter().any(|row| {
+                row.carets
+                    .iter()
+                    .any(|caret| caret.point.text_offset == offset)
+                    || row.clusters.iter().any(|cluster| {
+                        cluster.text_range.start <= offset && offset <= cluster.text_range.end
+                    })
+            })
     }
 
     pub(crate) fn horizontal_row_is_complete(&self, index: usize) -> bool {
-        let Some(row) = self.rows.get(index) else { return false; };
-        if !self.has_horizontal_materialization() { return true; }
-        row.clusters.iter().map(|cluster| cluster.text_range.len()).sum::<usize>() == row.text_range.len()
-            && row.clusters.iter().map(|cluster| cluster.text_range.start).min().unwrap_or(row.text_range.start) == row.text_range.start
-            && row.clusters.iter().map(|cluster| cluster.text_range.end).max().unwrap_or(row.text_range.end) == row.text_range.end
+        let Some(row) = self.rows.get(index) else {
+            return false;
+        };
+        if !self.has_horizontal_materialization() {
+            return true;
+        }
+        row.clusters
+            .iter()
+            .map(|cluster| cluster.text_range.len())
+            .sum::<usize>()
+            == row.text_range.len()
+            && row
+                .clusters
+                .iter()
+                .map(|cluster| cluster.text_range.start)
+                .min()
+                .unwrap_or(row.text_range.start)
+                == row.text_range.start
+            && row
+                .clusters
+                .iter()
+                .map(|cluster| cluster.text_range.end)
+                .max()
+                .unwrap_or(row.text_range.end)
+                == row.text_range.end
     }
 
     pub fn hit_test(&self, point: LayoutPoint) -> Result<CaretPoint, LayoutError> {
         let row = self.hit_test_row(point)?;
-        row.carets.iter().min_by(|left, right| {
-            (left.x - point.x).abs().total_cmp(&(right.x - point.x).abs())
-                .then_with(|| affinity_rank(left.point.affinity).cmp(&affinity_rank(right.point.affinity)))
-        }).map(|caret| self.stamp(caret.point)).ok_or(LayoutError::NoCaretStops)
+        row.carets
+            .iter()
+            .min_by(|left, right| {
+                (left.x - point.x)
+                    .abs()
+                    .total_cmp(&(right.x - point.x).abs())
+                    .then_with(|| {
+                        affinity_rank(left.point.affinity).cmp(&affinity_rank(right.point.affinity))
+                    })
+            })
+            .map(|caret| self.stamp(caret.point))
+            .ok_or(LayoutError::NoCaretStops)
     }
 
     /// Character-mode pointer placement uses the containing visual cell, not
@@ -1671,18 +1909,43 @@ impl LayoutSnapshot {
     /// an indivisible cluster retains its first logical grapheme as its target.
     pub fn hit_test_character(&self, point: LayoutPoint) -> Result<CaretPoint, LayoutError> {
         let row = self.hit_test_row(point)?;
-        let nearest = self.stamp(nearest_caret(row, point.x).ok_or(LayoutError::NoCaretStops)?.point);
-        let Some(cluster) = row.clusters.iter().find(|cluster| {
-            cluster.x <= point.x && point.x < cluster.x + cluster.advance
-        }) else { return Ok(nearest) };
+        let nearest = self.stamp(
+            nearest_caret(row, point.x)
+                .ok_or(LayoutError::NoCaretStops)?
+                .point,
+        );
+        let Some(cluster) = row
+            .clusters
+            .iter()
+            .find(|cluster| cluster.x <= point.x && point.x < cluster.x + cluster.advance)
+        else {
+            return Ok(nearest);
+        };
         let rtl = cluster.bidi_level % 2 != 0;
-        let offset = row.carets.iter().filter(|caret| {
-            cluster.text_range.contains(&caret.point.text_offset)
-                && caret.x >= cluster.x && caret.x <= cluster.x + cluster.advance
-                && if rtl { caret.x >= point.x } else { caret.x <= point.x }
-        }).min_by(|left, right| (left.x - point.x).abs().total_cmp(&(right.x - point.x).abs()))
+        let offset = row
+            .carets
+            .iter()
+            .filter(|caret| {
+                cluster.text_range.contains(&caret.point.text_offset)
+                    && caret.x >= cluster.x
+                    && caret.x <= cluster.x + cluster.advance
+                    && if rtl {
+                        caret.x >= point.x
+                    } else {
+                        caret.x <= point.x
+                    }
+            })
+            .min_by(|left, right| {
+                (left.x - point.x)
+                    .abs()
+                    .total_cmp(&(right.x - point.x).abs())
+            })
             .map_or(cluster.text_range.start, |caret| caret.point.text_offset);
-        Ok(CaretPoint { text_offset: offset, affinity: BoundaryAffinity::Downstream, ..nearest })
+        Ok(CaretPoint {
+            text_offset: offset,
+            affinity: BoundaryAffinity::Downstream,
+            ..nearest
+        })
     }
 
     /// Only the actual document edges extend onto the blank canvas. A
@@ -1690,9 +1953,13 @@ impl LayoutSnapshot {
     /// materialization. Text and gutter clicks use the same vertical limits.
     fn covers_hit_y(&self, y: f32) -> bool {
         self.coverage.contains_y(y)
-            || self.rows.first().is_some_and(|row| row.text_range.start == 0 && y < row.y)
+            || self
+                .rows
+                .first()
+                .is_some_and(|row| row.text_range.start == 0 && y < row.y)
             || self.rows.last().is_some_and(|row| {
-                (row.text_range.end == self.text_len || self.ends_at_fold) && y >= row.y + row.height()
+                (row.text_range.end == self.text_len || self.ends_at_fold)
+                    && y >= row.y + row.height()
             })
     }
 
@@ -1703,37 +1970,69 @@ impl LayoutSnapshot {
         if !self.covers_hit_y(point.y) {
             return Err(LayoutError::OutsideMaterializedCoverage);
         }
-        let cell = self.table_cells.iter().filter(|cell| cell.rect.x <= point.x && point.x < cell.rect.x + cell.rect.width
-            && cell.rect.y <= point.y && point.y < cell.rect.y + cell.rect.height)
-            .min_by(|a,b| (a.rect.width * a.rect.height).total_cmp(&(b.rect.width * b.rect.height)))
+        let cell = self
+            .table_cells
+            .iter()
+            .filter(|cell| {
+                cell.rect.x <= point.x
+                    && point.x < cell.rect.x + cell.rect.width
+                    && cell.rect.y <= point.y
+                    && point.y < cell.rect.y + cell.rect.height
+            })
+            .min_by(|a, b| {
+                (a.rect.width * a.rect.height).total_cmp(&(b.rect.width * b.rect.height))
+            })
             .or_else(|| {
                 // Just above a padded first line (including a border rounded
                 // to a device pixel), y alone identifies a row band, not its
                 // first cell. Preserve x when choosing its nearest cell.
                 let nearest = self.row_intervals.closest(point.y)?;
                 let band = self.rows.get(nearest)?.table_cell.as_ref()?;
-                self.table_cells.iter().filter(|cell| cell.table_id == band.table_id && cell.row == band.row)
+                self.table_cells
+                    .iter()
+                    .filter(|cell| cell.table_id == band.table_id && cell.row == band.row)
                     .min_by(|left, right| {
-                        let distance = |cell: &TableCellGeometry| (cell.rect.x - point.x).max(0.)
-                            + (point.x - cell.rect.x - cell.rect.width).max(0.);
-                        distance(left).total_cmp(&distance(right)).then(right.column.cmp(&left.column))
+                        let distance = |cell: &TableCellGeometry| {
+                            (cell.rect.x - point.x).max(0.)
+                                + (point.x - cell.rect.x - cell.rect.width).max(0.)
+                        };
+                        distance(left)
+                            .total_cmp(&distance(right))
+                            .then(right.column.cmp(&left.column))
                     })
             });
         let row_index = if let Some(cell) = cell {
-            self.rows.iter().enumerate().filter(|(_, row)| {
-                std::iter::successors(row.table_cell.as_ref(), |owner| owner.parent.as_deref())
-                    .any(|candidate| candidate.cell_id == cell.cell_id)
-            })
+            self.rows
+                .iter()
+                .enumerate()
+                .filter(|(_, row)| {
+                    std::iter::successors(row.table_cell.as_ref(), |owner| owner.parent.as_deref())
+                        .any(|candidate| candidate.cell_id == cell.cell_id)
+                })
                 .min_by(|(_, left), (_, right)| {
-                    let distance = |row: &VisualRow| if point.y < row.y { row.y - point.y }
-                        else { (point.y - row.y - row.height()).max(0.) };
+                    let distance = |row: &VisualRow| {
+                        if point.y < row.y {
+                            row.y - point.y
+                        } else {
+                            (point.y - row.y - row.height()).max(0.)
+                        }
+                    };
                     distance(left).total_cmp(&distance(right))
-                }).map(|(index, _)| index)
-        } else { self.row_intervals.closest(point.y) }.ok_or(LayoutError::NoRows)?;
+                })
+                .map(|(index, _)| index)
+        } else {
+            self.row_intervals.closest(point.y)
+        }
+        .ok_or(LayoutError::NoRows)?;
         let row = &self.rows[row_index];
-        if let Some(cell) = row.table_cell.as_ref().filter(|cell| cell.text_range.len() > 4096) {
+        if let Some(cell) = row
+            .table_cell
+            .as_ref()
+            .filter(|cell| cell.text_range.len() > 4096)
+        {
             if point.y < row.y && row.text_range.start > cell.text_range.start
-                || point.y > row.y + row.height() && row.text_range.end < cell.text_range.end {
+                || point.y > row.y + row.height() && row.text_range.end < cell.text_range.end
+            {
                 return Err(LayoutError::OutsideMaterializedCoverage);
             }
         }
@@ -1746,15 +2045,29 @@ impl LayoutSnapshot {
     /// Gutter selection has no horizontal coordinate. The row's complete
     /// logical extent remains valid when only its visible glyphs are shaped.
     pub(crate) fn gutter_row(&self, y: f32) -> Result<&VisualRow, LayoutError> {
-        if !y.is_finite() { return Err(LayoutError::InvalidGeometry); }
-        if !self.covers_hit_y(y) { return Err(LayoutError::OutsideMaterializedCoverage); }
-        if let Some(cell) = self.table_cells.iter().find(|cell| cell.rect.y <= y && y < cell.rect.y + cell.rect.height) {
-            if let Some(row) = self.rows.iter().find(|row| row.table_cell.as_ref()
-                .is_some_and(|candidate| candidate.table_id == cell.table_id && candidate.row == cell.row)) {
+        if !y.is_finite() {
+            return Err(LayoutError::InvalidGeometry);
+        }
+        if !self.covers_hit_y(y) {
+            return Err(LayoutError::OutsideMaterializedCoverage);
+        }
+        if let Some(cell) = self
+            .table_cells
+            .iter()
+            .find(|cell| cell.rect.y <= y && y < cell.rect.y + cell.rect.height)
+        {
+            if let Some(row) = self.rows.iter().find(|row| {
+                row.table_cell.as_ref().is_some_and(|candidate| {
+                    candidate.table_id == cell.table_id && candidate.row == cell.row
+                })
+            }) {
                 return Ok(row);
             }
         }
-        self.row_intervals.closest(y).and_then(|index| self.rows.get(index)).ok_or(LayoutError::NoRows)
+        self.row_intervals
+            .closest(y)
+            .and_then(|index| self.rows.get(index))
+            .ok_or(LayoutError::NoRows)
     }
 
     /// The left selection margin follows the exact displayed row's content box,
@@ -1763,25 +2076,36 @@ impl LayoutSnapshot {
     /// table row's margin reaches through the table's left border, sharing it
     /// with the native row controls that hovering there shows.
     pub(crate) fn row_selection_hit_test(&self, point: LayoutPoint) -> Result<bool, LayoutError> {
-        if !point.x.is_finite() { return Err(LayoutError::InvalidGeometry); }
+        if !point.x.is_finite() {
+            return Err(LayoutError::InvalidGeometry);
+        }
         let row = self.gutter_row(point.y)?;
-        let right = row.table_cell.as_ref().map_or(
-            row.paragraph_content_x - 2., |cell| cell.table_x + 1.);
-        Ok(point.x < right || row.decorations.iter().any(|decoration| {
-            // Text furniture is the synthetic list label. RTL labels sit on
-            // the right; only the label itself joins the selection gutter,
-            // leaving the rest of that margin available for text placement.
-            let bounds = decoration.typographic_bounds;
-            decoration.kind == DecorationKind::Text
-                && point.x >= bounds.x && point.x < bounds.x + bounds.width
-                && point.y >= bounds.y && point.y < bounds.y + bounds.height
-        }))
+        let right = row
+            .table_cell
+            .as_ref()
+            .map_or(row.paragraph_content_x - 2., |cell| cell.table_x + 1.);
+        Ok(point.x < right
+            || row.decorations.iter().any(|decoration| {
+                // Text furniture is the synthetic list label. RTL labels sit on
+                // the right; only the label itself joins the selection gutter,
+                // leaving the rest of that margin available for text placement.
+                let bounds = decoration.typographic_bounds;
+                decoration.kind == DecorationKind::Text
+                    && point.x >= bounds.x
+                    && point.x < bounds.x + bounds.width
+                    && point.y >= bounds.y
+                    && point.y < bounds.y + bounds.height
+            }))
     }
 
     pub fn caret_geometry(&self, point: CaretPoint) -> Result<CaretGeometry, LayoutError> {
         self.validate_caret_point(point)?;
         for row in self.rows.iter() {
-            if let Some(caret) = row.carets.iter().find(|caret| caret.point == CaretStop::from(point)) {
+            if let Some(caret) = row
+                .carets
+                .iter()
+                .find(|caret| caret.point == CaretStop::from(point))
+            {
                 return Ok(CaretGeometry {
                     point,
                     rect: LayoutRect {
@@ -1902,14 +2226,20 @@ impl LayoutSnapshot {
             return Ok(rectangles);
         }
         fn whole<'a>(row: &'a VisualRow, tables: &[u64]) -> Option<&'a TableCellGeometry> {
-            row.table_cell.as_ref().filter(|cell| tables.contains(&cell.table_id))
+            row.table_cell
+                .as_ref()
+                .filter(|cell| tables.contains(&cell.table_id))
         }
-        rectangles.retain(|rectangle| whole(&self.rows[rectangle.row_index], whole_tables).is_none());
+        rectangles
+            .retain(|rectangle| whole(&self.rows[rectangle.row_index], whole_tables).is_none());
         let mut painted = BTreeSet::new();
         for (row_index, row) in self.rows.iter().enumerate() {
             if let Some(cell) = whole(row, whole_tables) {
                 if painted.insert((cell.table_id, cell.row, cell.column)) {
-                    rectangles.push(SelectionRectangle { rect: cell.rect, row_index });
+                    rectangles.push(SelectionRectangle {
+                        rect: cell.rect,
+                        row_index,
+                    });
                 }
             }
         }
@@ -2054,9 +2384,12 @@ impl LayoutSnapshot {
         }
         for offset in [start.offset(), end.offset()] {
             let valid = if let Some(sparse) = &self.horizontal_materialization {
-                self.rows.iter().any(|row| offset == row.hard_line_range.start || offset == row.hard_line_range.end)
-                    || sparse.text.is_grapheme_boundary(offset).unwrap_or(false)
-            } else { self.grapheme_boundaries.binary_search(&offset).is_ok() };
+                self.rows.iter().any(|row| {
+                    offset == row.hard_line_range.start || offset == row.hard_line_range.end
+                }) || sparse.text.is_grapheme_boundary(offset).unwrap_or(false)
+            } else {
+                self.grapheme_boundaries.binary_search(&offset).is_ok()
+            };
             if !valid {
                 return Err(LayoutError::InvalidGraphemeBoundary {
                     text_offset: offset,
@@ -2185,7 +2518,11 @@ pub struct ViewLayout {
     search_matches: Option<(DocumentId, Revision, Vec<Range<usize>>)>,
     /// Diff mode's presentation of this view's side, bound to the exact
     /// snapshot it was built for.
-    diff_presentation: Option<(DocumentId, Revision, std::sync::Arc<super::style::DiffLayoutInput>)>,
+    diff_presentation: Option<(
+        DocumentId,
+        Revision,
+        std::sync::Arc<super::style::DiffLayoutInput>,
+    )>,
     /// Whether the presentation's hard lines still name this view's lines, so
     /// its margins can estimate them. An edit renumbers lines until diff mode
     /// installs the next presentation.
@@ -2317,8 +2654,13 @@ impl ViewLayout {
     }
 
     /// Synchronize indentation summaries and return their expanded dirty range.
-    pub(crate) fn synchronize_indent_projection(&mut self, projection: Arc<crate::document::FormattedDocument>) -> Range<usize> {
-        self.indent_index.as_mut().map_or(0..0, |index| index.synchronize(projection, self.whitespace.tabstop))
+    pub(crate) fn synchronize_indent_projection(
+        &mut self,
+        projection: Arc<crate::document::FormattedDocument>,
+    ) -> Range<usize> {
+        self.indent_index.as_mut().map_or(0..0, |index| {
+            index.synchronize(projection, self.whitespace.tabstop)
+        })
     }
 
     /// Absorb one committed document change without discarding unaffected
@@ -2363,7 +2705,9 @@ impl ViewLayout {
             self.discard_for_document_change();
             return;
         }
-        let shown = self.elided.rebase(old_invalidated.clone(), invalidated_lines.clone());
+        let shown = self
+            .elided
+            .rebase(old_invalidated.clone(), invalidated_lines.clone());
         self.show_elided_lines(shown);
         self.diff_margins_current = false;
         let identity_matches = self.regional_cache.identity.is_some_and(|identity| {
@@ -2378,8 +2722,11 @@ impl ViewLayout {
             // Drop the invalidated lines and any cached line whose bytes
             // cross the hull. Lines before it are untouched; lines after it
             // record the pending shift in place rather than being re-inserted.
-            let mut removed: BTreeSet<usize> =
-                cache.lines.range(old_invalidated.clone()).map(|(index, _)| *index).collect();
+            let mut removed: BTreeSet<usize> = cache
+                .lines
+                .range(old_invalidated.clone())
+                .map(|(index, _)| *index)
+                .collect();
             for (index, cached) in cache.lines.range(..old_invalidated.start).rev() {
                 if cached.current_range().1 < old_hull.start as i128 {
                     break;
@@ -2410,7 +2757,11 @@ impl ViewLayout {
                     cached.document_revision = Some(*new_revision);
                     cache.lines.insert(new_index, cached);
                 }
-                if let Some(focus) = cache.focus.as_mut().filter(|focus| **focus >= old_invalidated.end) {
+                if let Some(focus) = cache
+                    .focus
+                    .as_mut()
+                    .filter(|focus| **focus >= old_invalidated.end)
+                {
                     *focus = usize::try_from(*focus as i128 + line_delta).unwrap_or(0);
                 }
             }
@@ -2454,18 +2805,31 @@ impl ViewLayout {
     /// search decorations and disposable cache/job state in this comparison.
     pub(crate) fn same_presentation_configuration(&self, other: &Self) -> bool {
         self.whitespace == other.whitespace
-            && self.width == other.width && self.height == other.height && self.insets == other.insets
-            && self.wrap == other.wrap && self.scale == other.scale
-            && self.default_style == other.default_style && self.default_style_is_override == other.default_style_is_override
-            && self.style_runs == other.style_runs && self.style_runs_are_override == other.style_runs_are_override
+            && self.width == other.width
+            && self.height == other.height
+            && self.insets == other.insets
+            && self.wrap == other.wrap
+            && self.scale == other.scale
+            && self.default_style == other.default_style
+            && self.default_style_is_override == other.default_style_is_override
+            && self.style_runs == other.style_runs
+            && self.style_runs_are_override == other.style_runs_are_override
             && self.regional_cache_limits == other.regional_cache_limits
     }
 
     /// Presentation-only style overlays, bound to the exact searched snapshot.
     /// Changing their coverage retires captured layout jobs and regional runs.
-    pub(crate) fn set_search_matches(&mut self, document: DocumentId, revision: Revision, ranges: Vec<Range<usize>>, changes_metrics: bool) -> bool {
+    pub(crate) fn set_search_matches(
+        &mut self,
+        document: DocumentId,
+        revision: Revision,
+        ranges: Vec<Range<usize>>,
+        changes_metrics: bool,
+    ) -> bool {
         let next = (!ranges.is_empty()).then_some((document, revision, ranges));
-        if self.search_matches == next { return false; }
+        if self.search_matches == next {
+            return false;
+        }
         self.search_matches = next;
         self.bump_configuration(changes_metrics);
         true
@@ -2489,13 +2853,16 @@ impl ViewLayout {
         // Margins left unapplied while an edit renumbered lines apply again.
         let reestimate = !self.diff_margins_current;
         self.diff_margins_current = self.diff_presentation.is_some();
-        self.height_index.track_changes(self.diff_presentation.is_some());
+        self.height_index
+            .track_changes(self.diff_presentation.is_some());
         self.apply_diff_row_estimate();
         match changed_lines {
             Some(lines) => {
                 // A line whose margin changed keeps what was measured of its
                 // text, so diff mode can compare it with its counterpart.
-                if let (false, Some((_, _, old)), Some((_, _, new))) = (reestimate, &previous, &self.diff_presentation) {
+                if let (false, Some((_, _, old)), Some((_, _, new))) =
+                    (reestimate, &previous, &self.diff_presentation)
+                {
                     let mut index = self.height_index.clone();
                     for (line, delta) in margin_height_changes(old, new, self.scale) {
                         if line < index.hard_line_count() && self.elided.run_at(line).is_none() {
@@ -2520,13 +2887,35 @@ impl ViewLayout {
     /// Advance the already installed live overlay through a verified change
     /// within one changed hard line. The transaction invalidated that line's
     /// geometry. All other lines retain their styles and margin ownership.
-    pub(crate) fn rebase_diff_line(&mut self, id: DocumentId, change: &DocumentLayoutChange,
-        line: Range<usize>, spans: Vec<Range<usize>>) {
-        let DocumentLayoutChange::Local { old_revision, new_revision, old_hull, new_hull, invalidated_lines, .. } = change
-            else { return };
-        let Some((document, revision, input)) = &mut self.diff_presentation else { return };
-        if *document != id || *revision != *old_revision || self.rebased_document_revision != Some(*new_revision)
-            || !input.added || !input.changes_line_at(line.start) { return; }
+    pub(crate) fn rebase_diff_line(
+        &mut self,
+        id: DocumentId,
+        change: &DocumentLayoutChange,
+        line: Range<usize>,
+        spans: Vec<Range<usize>>,
+    ) {
+        let DocumentLayoutChange::Local {
+            old_revision,
+            new_revision,
+            old_hull,
+            new_hull,
+            invalidated_lines,
+            ..
+        } = change
+        else {
+            return;
+        };
+        let Some((document, revision, input)) = &mut self.diff_presentation else {
+            return;
+        };
+        if *document != id
+            || *revision != *old_revision
+            || self.rebased_document_revision != Some(*new_revision)
+            || !input.added
+            || !input.changes_line_at(line.start)
+        {
+            return;
+        }
         let old_end = line.end - new_hull.len() + old_hull.len();
         Arc::make_mut(input).replace_line_spans(line, old_end, spans);
         *revision = *new_revision;
@@ -2541,7 +2930,10 @@ impl ViewLayout {
     }
 
     /// The runs of equal height covering `range`, clipped to it.
-    pub(crate) fn height_runs(&self, range: Range<usize>) -> Result<Vec<(Range<usize>, f64)>, ViewHeightIndexError> {
+    pub(crate) fn height_runs(
+        &self,
+        range: Range<usize>,
+    ) -> Result<Vec<(Range<usize>, f64)>, ViewHeightIndexError> {
         self.height_index.runs_in(range)
     }
 
@@ -2550,7 +2942,9 @@ impl ViewLayout {
     /// agree on a line's position whatever each has measured. Other views
     /// use a fixed estimate.
     fn apply_diff_row_estimate(&mut self) {
-        let estimate = self.diff_presentation.as_ref()
+        let estimate = self
+            .diff_presentation
+            .as_ref()
             .map(|(_, _, input)| f64::from(input.row_points * self.scale))
             .filter(|height| height.is_finite() && *height > 0.0)
             .unwrap_or(DEFAULT_ESTIMATED_HARD_LINE_HEIGHT);
@@ -2558,38 +2952,74 @@ impl ViewLayout {
     }
 
     /// Search matches and diff presentation current for one snapshot.
-    pub(crate) fn presentation_overlays(&self, document: DocumentId, revision: Revision) -> super::style::PresentationOverlays<'_> {
+    pub(crate) fn presentation_overlays(
+        &self,
+        document: DocumentId,
+        revision: Revision,
+    ) -> super::style::PresentationOverlays<'_> {
         super::style::PresentationOverlays {
             search_matches: self.search_matches(document, revision),
-            diff: self.diff_presentation.as_ref()
+            diff: self
+                .diff_presentation
+                .as_ref()
                 .filter(|(id, rev, _)| *id == document && *rev == revision)
                 .map(|(_, _, input)| input.as_ref()),
         }
     }
 
     pub(crate) fn awaits_live_diff(&self, document: DocumentId, revision: Revision) -> bool {
-        self.diff_presentation.as_ref().is_some_and(|(id, rev, diff)| *id == document && diff.added
-            && (*rev != revision || !self.diff_margins_current))
+        self.diff_presentation
+            .as_ref()
+            .is_some_and(|(id, rev, diff)| {
+                *id == document && diff.added && (*rev != revision || !self.diff_margins_current)
+            })
     }
 
     pub(crate) fn has_current_diff(&self, document: DocumentId, revision: Revision) -> bool {
-        self.diff_margins_current && self.diff_presentation.as_ref().is_some_and(|(id, rev, _)| (*id, *rev) == (document, revision))
+        self.diff_margins_current
+            && self
+                .diff_presentation
+                .as_ref()
+                .is_some_and(|(id, rev, _)| (*id, *rev) == (document, revision))
     }
 
-    pub(crate) fn search_matches(&self, document: DocumentId, revision: Revision) -> &[Range<usize>] {
-        self.search_matches.as_ref().filter(|(id, rev, _)| *id == document && *rev == revision)
+    pub(crate) fn search_matches(
+        &self,
+        document: DocumentId,
+        revision: Revision,
+    ) -> &[Range<usize>] {
+        self.search_matches
+            .as_ref()
+            .filter(|(id, rev, _)| *id == document && *rev == revision)
             .map_or(&[], |(_, _, ranges)| ranges.as_slice())
     }
 
     /// Current search coverage with the paragraph style cache, borrowed together.
-    pub(crate) fn style_resolution_inputs(&mut self, document: DocumentId, revision: Revision)
-        -> (super::style::PresentationOverlays<'_>, &mut super::style::ParagraphStyleCache) {
-        let matches = self.search_matches.as_ref().filter(|(id, rev, _)| *id == document && *rev == revision)
+    pub(crate) fn style_resolution_inputs(
+        &mut self,
+        document: DocumentId,
+        revision: Revision,
+    ) -> (
+        super::style::PresentationOverlays<'_>,
+        &mut super::style::ParagraphStyleCache,
+    ) {
+        let matches = self
+            .search_matches
+            .as_ref()
+            .filter(|(id, rev, _)| *id == document && *rev == revision)
             .map_or(&[][..], |(_, _, ranges)| ranges.as_slice());
-        let diff = self.diff_presentation.as_ref()
+        let diff = self
+            .diff_presentation
+            .as_ref()
             .filter(|(id, rev, _)| *id == document && *rev == revision)
             .map(|(_, _, input)| input.as_ref());
-        (super::style::PresentationOverlays { search_matches: matches, diff }, &mut self.paragraph_styles)
+        (
+            super::style::PresentationOverlays {
+                search_matches: matches,
+                diff,
+            },
+            &mut self.paragraph_styles,
+        )
     }
 
     /// An internal style has no authored assignment ranges to invalidate.
@@ -2599,25 +3029,46 @@ impl ViewLayout {
         self.bump_configuration(changes_metrics);
     }
 
-    pub fn whitespace_presentation(&self) -> &WhitespacePresentationOptions { &self.whitespace.options }
+    pub fn whitespace_presentation(&self) -> &WhitespacePresentationOptions {
+        &self.whitespace.options
+    }
 
     pub(super) fn initial_wrap_break_state(&self) -> WrapBreakState {
         WrapBreakState::new(self.whitespace.format.is_code())
     }
-    pub fn whitespace_tabstop(&self) -> u32 { self.whitespace.tabstop }
-    pub fn set_whitespace_presentation(&mut self, options: WhitespacePresentationOptions, format: crate::document::Format, tabstop: u32) -> Result<(), ListCharsError> {
+    pub fn whitespace_tabstop(&self) -> u32 {
+        self.whitespace.tabstop
+    }
+    pub fn set_whitespace_presentation(
+        &mut self,
+        options: WhitespacePresentationOptions,
+        format: crate::document::Format,
+        tabstop: u32,
+    ) -> Result<(), ListCharsError> {
         options.validate()?;
-        if tabstop == 0 || tabstop > 1024 { return Err(ListCharsError("tabstop must be between 1 and 1024".into())); }
-        let next = WhitespaceConfiguration { options, format, tabstop };
+        if tabstop == 0 || tabstop > 1024 {
+            return Err(ListCharsError("tabstop must be between 1 and 1024".into()));
+        }
+        let next = WhitespaceConfiguration {
+            options,
+            format,
+            tabstop,
+        };
         if self.whitespace != next {
-            let geometry_changed = self.whitespace.options.align_indents_to_previous_line != next.options.align_indents_to_previous_line
-                || (next.options.align_indents_to_previous_line && self.whitespace.format.is_code() != next.format.is_code())
+            let geometry_changed = self.whitespace.options.align_indents_to_previous_line
+                != next.options.align_indents_to_previous_line
+                || (next.options.align_indents_to_previous_line
+                    && self.whitespace.format.is_code() != next.format.is_code())
                 || self.whitespace.basis() != next.basis()
                 || self.whitespace.tabstop != next.tabstop
-                || (self.wrap && (self.whitespace.format.is_code() != next.format.is_code()
-                    || (next.format.is_code() && self.whitespace.options.code_wrapped_line_indent
-                        != next.options.code_wrapped_line_indent)));
-            if !next.options.align_indents_to_previous_line || !next.format.is_code() { self.indent_index = None; }
+                || (self.wrap
+                    && (self.whitespace.format.is_code() != next.format.is_code()
+                        || (next.format.is_code()
+                            && self.whitespace.options.code_wrapped_line_indent
+                                != next.options.code_wrapped_line_indent)));
+            if !next.options.align_indents_to_previous_line || !next.format.is_code() {
+                self.indent_index = None;
+            }
             self.whitespace = next;
             self.bump_configuration(geometry_changed);
         }
@@ -2625,8 +3076,20 @@ impl ViewLayout {
     }
     /// Caller validates that the text tree and positioned snapshot represent
     /// the same document projection. Also usable with an IME overlay snapshot.
-    pub fn whitespace_markers(&self, text: &crate::document::FormattedTextTree, snapshot: &LayoutSnapshot, viewport: LayoutRect) -> Vec<WhitespaceMarker> {
-        super::whitespace::marker_plan(&self.whitespace, &mut self.whitespace_bounds.borrow_mut(), text, snapshot, viewport, self.wrap)
+    pub fn whitespace_markers(
+        &self,
+        text: &crate::document::FormattedTextTree,
+        snapshot: &LayoutSnapshot,
+        viewport: LayoutRect,
+    ) -> Vec<WhitespaceMarker> {
+        super::whitespace::marker_plan(
+            &self.whitespace,
+            &mut self.whitespace_bounds.borrow_mut(),
+            text,
+            snapshot,
+            viewport,
+            self.wrap,
+        )
     }
 
     pub fn set_insets(&mut self, insets: EdgeInsets) {
@@ -2718,19 +3181,43 @@ impl ViewLayout {
     /// Fit a complete changed area when possible, retaining the caret-only
     /// origin for changes taller than the viewport.
     pub(crate) fn reveal_fitting_vertical_bounds(&self, bounds: std::ops::Range<f32>) -> f32 {
-        if bounds.end - bounds.start > self.height { return self.viewport_top; }
-        let visible = super::scroll::reveal_vertical_range(self.height, self.insets, bounds.end - bounds.start);
-        self.viewport_top.max(bounds.end - visible.end).min(bounds.start - visible.start)
+        if bounds.end - bounds.start > self.height {
+            return self.viewport_top;
+        }
+        let visible = super::scroll::reveal_vertical_range(
+            self.height,
+            self.insets,
+            bounds.end - bounds.start,
+        );
+        self.viewport_top
+            .max(bounds.end - visible.end)
+            .min(bounds.start - visible.start)
     }
 
     pub(crate) fn reveal_viewport_left(&self, bounds: std::ops::Range<f32>, start: f32) -> f32 {
-        super::scroll::reveal_viewport_left(bounds, start, self.viewport_left, self.width, self.insets)
+        super::scroll::reveal_viewport_left(
+            bounds,
+            start,
+            self.viewport_left,
+            self.width,
+            self.insets,
+        )
     }
 
     pub(crate) fn reveal_search_viewport_left(
-        &self, bounds: std::ops::Range<f32>, cursor: f32, right_to_left: bool, complete: bool,
+        &self,
+        bounds: std::ops::Range<f32>,
+        cursor: f32,
+        right_to_left: bool,
+        complete: bool,
     ) -> f32 {
-        super::scroll::reveal_search_viewport_left(bounds, cursor, self.width, right_to_left, complete)
+        super::scroll::reveal_search_viewport_left(
+            bounds,
+            cursor,
+            self.width,
+            right_to_left,
+            complete,
+        )
     }
 
     /// Horizontal presentation offset in document layout coordinates.
@@ -2752,7 +3239,11 @@ impl ViewLayout {
         if !left.is_finite() {
             return Err(LayoutError::InvalidGeometry);
         }
-        if left <= 0.0 || self.visible_content_width().is_some_and(|(width, exact)| exact && left <= (width - self.width).max(0.0)) {
+        if left <= 0.0
+            || self
+                .visible_content_width()
+                .is_some_and(|(width, exact)| exact && left <= (width - self.width).max(0.0))
+        {
             self.preserved_scroll_origin.0 = 0.0;
         }
         self.viewport_left = self.clamp_viewport_left(left);
@@ -2765,7 +3256,11 @@ impl ViewLayout {
     pub fn maximum_viewport_left(&self) -> Option<f32> {
         self.visible_content_width()
             .filter(|(_, exact)| *exact)
-            .map(|(width, _)| (width - self.width).max(0.0).max(self.preserved_scroll_origin.0))
+            .map(|(width, _)| {
+                (width - self.width)
+                    .max(0.0)
+                    .max(self.preserved_scroll_origin.0)
+            })
     }
 
     /// Current visible lower bound when coverage is incomplete. Never derives
@@ -2774,7 +3269,8 @@ impl ViewLayout {
         self.visible_content_width()
             .map_or(self.viewport_left, |(width, _)| {
                 (width - self.width).max(0.0)
-            }).max(self.preserved_scroll_origin.0)
+            })
+            .max(self.preserved_scroll_origin.0)
     }
 
     fn visible_content_width(&self) -> Option<(f32, bool)> {
@@ -2785,7 +3281,9 @@ impl ViewLayout {
         let top = self.viewport_top;
         let bottom = top + self.height;
         let mut width = self.width;
-        snapshot.row_intervals.intersecting(top, bottom, |index| width = width.max(snapshot.row_content_widths[index]));
+        snapshot.row_intervals.intersecting(top, bottom, |index| {
+            width = width.max(snapshot.row_content_widths[index])
+        });
         let exact = snapshot.missing_viewport_edges(top, self.height) == (false, false);
         Some((width, exact))
     }
@@ -2797,26 +3295,44 @@ impl ViewLayout {
     }
 
     pub(crate) fn own_vertical_bound(&self) -> VerticalScrollBound {
-        let snapshot = self.snapshot.as_ref().filter(|s| s.configuration_generation == self.configuration_generation);
+        let snapshot = self
+            .snapshot
+            .as_ref()
+            .filter(|s| s.configuration_generation == self.configuration_generation);
         let exact = snapshot.and_then(|s| s.maximum_viewport_top(self.height));
-        let maximum = exact.unwrap_or_else(|| snapshot.map_or(self.viewport_top, |s| s.estimated_maximum_viewport_top(self.height)));
-        VerticalScrollBound { maximum: maximum.max(self.preserved_scroll_origin.1), exact: exact.is_some() }
+        let maximum = exact.unwrap_or_else(|| {
+            snapshot.map_or(self.viewport_top, |s| {
+                s.estimated_maximum_viewport_top(self.height)
+            })
+        });
+        VerticalScrollBound {
+            maximum: maximum.max(self.preserved_scroll_origin.1),
+            exact: exact.is_some(),
+        }
     }
 
     pub(crate) fn set_diff_peer_bound(&mut self, bound: Option<VerticalScrollBound>) {
         let leaving = self.diff_peer_bound.is_some() && bound.is_none();
         self.diff_peer_bound = bound;
-        if bound.is_none() { self.diff_scroll_request = None; }
-        if leaving { self.viewport_top = self.clamp_viewport_top(self.viewport_top); }
+        if bound.is_none() {
+            self.diff_scroll_request = None;
+        }
+        if leaving {
+            self.viewport_top = self.clamp_viewport_top(self.viewport_top);
+        }
     }
 
-    pub(crate) fn has_shared_scroll_range(&self) -> bool { self.diff_peer_bound.is_some() }
+    pub(crate) fn has_shared_scroll_range(&self) -> bool {
+        self.diff_peer_bound.is_some()
+    }
 
     fn vertical_bound(&self) -> VerticalScrollBound {
         let own = self.own_vertical_bound();
-        self.diff_peer_bound.map_or(own, |peer| VerticalScrollBound {
-            maximum: own.maximum.max(peer.maximum), exact: own.exact && peer.exact,
-        })
+        self.diff_peer_bound
+            .map_or(own, |peer| VerticalScrollBound {
+                maximum: own.maximum.max(peer.maximum),
+                exact: own.exact && peer.exact,
+            })
     }
 
     pub fn maximum_viewport_top(&self) -> Option<f32> {
@@ -2832,7 +3348,13 @@ impl ViewLayout {
         if !top.is_finite() {
             return Err(LayoutError::InvalidGeometry);
         }
-        if top <= 0.0 || self.snapshot.as_ref().and_then(|snapshot| snapshot.maximum_viewport_top(self.height)).is_some_and(|maximum| top <= maximum) {
+        if top <= 0.0
+            || self
+                .snapshot
+                .as_ref()
+                .and_then(|snapshot| snapshot.maximum_viewport_top(self.height))
+                .is_some_and(|maximum| top <= maximum)
+        {
             self.preserved_scroll_origin.1 = 0.0;
         }
         self.viewport_top = self.clamp_viewport_top(top);
@@ -2842,11 +3364,18 @@ impl ViewLayout {
 
     /// Retain the previous origin through a formatting-only content shrink.
     /// Blank space after a proven document end is covered without fake rows.
-    pub(crate) fn retain_viewport_origin(&mut self, left: f32, top: f32) -> Result<(), LayoutError> {
-        if !left.is_finite() || !top.is_finite() { return Err(LayoutError::InvalidGeometry); }
+    pub(crate) fn retain_viewport_origin(
+        &mut self,
+        left: f32,
+        top: f32,
+    ) -> Result<(), LayoutError> {
+        if !left.is_finite() || !top.is_finite() {
+            return Err(LayoutError::InvalidGeometry);
+        }
         let snapshot = self.snapshot.as_ref().ok_or(LayoutError::NoRows)?;
         if snapshot.configuration_generation != self.configuration_generation
-            || snapshot.missing_viewport_edges(top.max(0.0), self.height) != (false, false) {
+            || snapshot.missing_viewport_edges(top.max(0.0), self.height) != (false, false)
+        {
             return Err(LayoutError::OutsideMaterializedCoverage);
         }
         self.preserved_scroll_origin = (left.max(0.0), top.max(0.0));
@@ -2881,7 +3410,8 @@ impl ViewLayout {
 
     fn advance_geometry(&mut self, lines: Option<Range<usize>>) {
         self.geometry_generation = self.geometry_generation.wrapping_add(1).max(1);
-        self.geometry_changes.push_back((self.geometry_generation, lines));
+        self.geometry_changes
+            .push_back((self.geometry_generation, lines));
         while self.geometry_changes.len() > MAX_GEOMETRY_CHANGES {
             self.geometry_changes.pop_front();
         }
@@ -2894,11 +3424,22 @@ impl ViewLayout {
         if generation == self.geometry_generation {
             return true;
         }
-        let mut later = self.geometry_changes.iter().filter(|(changed, _)| *changed > generation).peekable();
-        if later.peek().is_none_or(|(first, _)| *first != generation.wrapping_add(1)) {
+        let mut later = self
+            .geometry_changes
+            .iter()
+            .filter(|(changed, _)| *changed > generation)
+            .peekable();
+        if later
+            .peek()
+            .is_none_or(|(first, _)| *first != generation.wrapping_add(1))
+        {
             return false;
         }
-        later.all(|(_, changed)| changed.as_ref().is_some_and(|changed| changed.end <= lines.start || lines.end <= changed.start))
+        later.all(|(_, changed)| {
+            changed
+                .as_ref()
+                .is_some_and(|changed| changed.end <= lines.start || lines.end <= changed.start)
+        })
     }
 
     pub fn snapshot(&self) -> Option<&LayoutSnapshot> {
@@ -2947,7 +3488,10 @@ impl ViewLayout {
         self.height_index.hard_line_at_y(y)
     }
 
-    pub(crate) fn first_line_reaching_y(&self, y: f64) -> Result<Option<usize>, ViewHeightIndexError> {
+    pub(crate) fn first_line_reaching_y(
+        &self,
+        y: f64,
+    ) -> Result<Option<usize>, ViewHeightIndexError> {
         self.height_index.first_line_reaching_y(y)
     }
 
@@ -2984,8 +3528,16 @@ impl ViewLayout {
     #[cfg(test)]
     pub(crate) fn regional_cache_is_consistent(&self) -> bool {
         let cache = &self.regional_cache;
-        let bytes = cache.lines.values().map(|cached| estimated_regional_line_bytes(&cached.line)).sum::<usize>();
-        let rows = cache.lines.values().map(|cached| cached.line.rows.len()).sum::<usize>();
+        let bytes = cache
+            .lines
+            .values()
+            .map(|cached| estimated_regional_line_bytes(&cached.line))
+            .sum::<usize>();
+        let rows = cache
+            .lines
+            .values()
+            .map(|cached| cached.line.rows.len())
+            .sum::<usize>();
         bytes == cache.estimated_bytes
             && rows == cache.visual_row_count
             && cache.lines.iter().all(|(index, cached)| {
@@ -3002,16 +3554,20 @@ impl ViewLayout {
     /// viewport snapshot and height index remain installed and exact.
     pub fn set_regional_cache_limits(&mut self, limits: RegionalLayoutCacheLimits) {
         self.regional_cache_limits = limits;
-        self.regional_cache.enforce_limits(self.effective_regional_cache_limits());
+        self.regional_cache
+            .enforce_limits(self.effective_regional_cache_limits());
     }
 
     /// Retain every hard line (bounded only by a byte guard) instead of
     /// evicting by distance from the viewport. A zero limit still disables
     /// retention entirely.
     pub fn set_regional_cache_retains_document(&mut self, retains: bool) {
-        if self.regional_cache_retains_document == retains { return; }
+        if self.regional_cache_retains_document == retains {
+            return;
+        }
         self.regional_cache_retains_document = retains;
-        self.regional_cache.enforce_limits(self.effective_regional_cache_limits());
+        self.regional_cache
+            .enforce_limits(self.effective_regional_cache_limits());
     }
 
     pub fn regional_cache_retains_document(&self) -> bool {
@@ -3020,12 +3576,18 @@ impl ViewLayout {
 
     pub(crate) fn effective_regional_cache_limits(&self) -> RegionalLayoutCacheLimits {
         let limits = self.regional_cache_limits;
-        let disabled = limits.max_hard_lines == 0 || limits.max_visual_rows == 0 || limits.max_estimated_bytes == 0;
-        if !self.regional_cache_retains_document || disabled { return limits; }
+        let disabled = limits.max_hard_lines == 0
+            || limits.max_visual_rows == 0
+            || limits.max_estimated_bytes == 0;
+        if !self.regional_cache_retains_document || disabled {
+            return limits;
+        }
         RegionalLayoutCacheLimits {
             max_hard_lines: usize::MAX,
             max_visual_rows: usize::MAX,
-            max_estimated_bytes: limits.max_estimated_bytes.max(RETAINED_REGIONAL_CACHE_ESTIMATED_BYTES),
+            max_estimated_bytes: limits
+                .max_estimated_bytes
+                .max(RETAINED_REGIONAL_CACHE_ESTIMATED_BYTES),
         }
     }
 
@@ -3033,7 +3595,12 @@ impl ViewLayout {
     /// Lines with cached geometry, counting hidden lines as cached.
     pub(crate) fn regional_cached_line_count(&self) -> usize {
         let hidden: usize = self.elided.runs().iter().map(Range::len).sum();
-        let cached_hidden: usize = self.elided.runs().iter().map(|run| self.regional_cache.lines.range(run.clone()).count()).sum();
+        let cached_hidden: usize = self
+            .elided
+            .runs()
+            .iter()
+            .map(|run| self.regional_cache.lines.range(run.clone()).count())
+            .sum();
         self.regional_cache.lines.len() - cached_hidden + hidden
     }
 
@@ -3041,64 +3608,110 @@ impl ViewLayout {
     /// shift still counts: it is applied on the next hit. A hidden line needs
     /// no geometry.
     pub(crate) fn regional_line_is_cached(&self, hard_line: usize) -> bool {
-        self.regional_cache.lines.contains_key(&hard_line) || self.elided.run_at(hard_line).is_some()
+        self.regional_cache.lines.contains_key(&hard_line)
+            || self.elided.run_at(hard_line).is_some()
     }
 
     /// Whether `hard_line` is retained whole with exact geometry for these
     /// identities in a pre-rendered document. Visible layout reuses such a
     /// line, even a giant one, instead of shaping resumable slices; the
     /// document's size bounds it.
-    pub(crate) fn regional_line_prepared_whole(&self, document_id: DocumentId, document_revision: Revision,
-        requirements: super::jobs::LayoutProviderRequirements, document_hard_line_count: usize, hard_line: usize) -> bool {
+    pub(crate) fn regional_line_prepared_whole(
+        &self,
+        document_id: DocumentId,
+        document_revision: Revision,
+        requirements: super::jobs::LayoutProviderRequirements,
+        document_hard_line_count: usize,
+        hard_line: usize,
+    ) -> bool {
         let identity = RegionalCacheIdentity {
-            document_id, document_revision,
+            document_id,
+            document_revision,
             configuration_generation: self.configuration_generation,
             measurement_environment_id: requirements.measurement_environment_id,
             metrics_generation: requirements.metrics_generation,
             document_hard_line_count,
         };
-        self.regional_cache_retains_document && self.regional_cache.identity == Some(identity)
-            && self.regional_cache.lines.get(&hard_line).is_some_and(|cached| cached.line.height_is_exact
-                && cached.line.text_coverage == cached.line.hard_line_range
-                && (!cached.is_shifted() || cached.document_revision.is_some()))
+        self.regional_cache_retains_document
+            && self.regional_cache.identity == Some(identity)
+            && self
+                .regional_cache
+                .lines
+                .get(&hard_line)
+                .is_some_and(|cached| {
+                    cached.line.height_is_exact
+                        && cached.line.text_coverage == cached.line.hard_line_range
+                        && (!cached.is_shifted() || cached.document_revision.is_some())
+                })
     }
 
-    pub(crate) fn regional_cache_identity_matches(&self, document_id: DocumentId, document_revision: Revision,
-        document_hard_line_count: usize) -> bool {
-        self.regional_cache.identity.is_some_and(|identity| identity.document_id == document_id
-            && identity.document_revision == document_revision
-            && identity.configuration_generation == self.configuration_generation
-            && identity.document_hard_line_count == document_hard_line_count)
+    pub(crate) fn regional_cache_identity_matches(
+        &self,
+        document_id: DocumentId,
+        document_revision: Revision,
+        document_hard_line_count: usize,
+    ) -> bool {
+        self.regional_cache.identity.is_some_and(|identity| {
+            identity.document_id == document_id
+                && identity.document_revision == document_revision
+                && identity.configuration_generation == self.configuration_generation
+                && identity.document_hard_line_count == document_hard_line_count
+        })
     }
 
     /// First hard line in `range`, scanning forward or backward, without
     /// cached geometry. Iterates only cached keys.
     /// Hidden collapsed-context lines need no geometry and count as cached;
     /// each run is skipped whole.
-    pub(crate) fn first_uncached_regional_line(&self, mut range: Range<usize>, forward: bool) -> Option<usize> {
+    pub(crate) fn first_uncached_regional_line(
+        &self,
+        mut range: Range<usize>,
+        forward: bool,
+    ) -> Option<usize> {
         loop {
             let line = self.first_uncached_unhidden_line(range.clone(), forward)?;
-            let Some(run) = self.elided.run_at(line) else { return Some(line) };
-            if forward { range.start = run.end.max(range.start); } else { range.end = run.start.min(range.end); }
-            if range.is_empty() { return None; }
+            let Some(run) = self.elided.run_at(line) else {
+                return Some(line);
+            };
+            if forward {
+                range.start = run.end.max(range.start);
+            } else {
+                range.end = run.start.min(range.end);
+            }
+            if range.is_empty() {
+                return None;
+            }
         }
     }
 
     fn first_uncached_unhidden_line(&self, range: Range<usize>, forward: bool) -> Option<usize> {
-        if range.is_empty() { return None; }
+        if range.is_empty() {
+            return None;
+        }
         let cache = &self.regional_cache;
         if forward {
             let mut expected = range.start;
             for index in cache.lines.range(range.clone()).map(|(index, _)| *index) {
-                if index != expected { return Some(expected); }
+                if index != expected {
+                    return Some(expected);
+                }
                 expected += 1;
             }
             (expected < range.end).then_some(expected)
         } else {
             let mut expected = range.end - 1;
-            for index in cache.lines.range(range.clone()).rev().map(|(index, _)| *index) {
-                if index != expected { return Some(expected); }
-                if expected == range.start { return None; }
+            for index in cache
+                .lines
+                .range(range.clone())
+                .rev()
+                .map(|(index, _)| *index)
+            {
+                if index != expected {
+                    return Some(expected);
+                }
+                if expected == range.start {
+                    return None;
+                }
                 expected -= 1;
             }
             Some(expected)
@@ -3110,7 +3723,13 @@ impl ViewLayout {
     pub(crate) fn regional_cache_usage(&self) -> f64 {
         let limits = self.effective_regional_cache_limits();
         let cache = &self.regional_cache;
-        let ratio = |used: usize, limit: usize| if limit == 0 { f64::INFINITY } else { used as f64 / limit as f64 };
+        let ratio = |used: usize, limit: usize| {
+            if limit == 0 {
+                f64::INFINITY
+            } else {
+                used as f64 / limit as f64
+            }
+        };
         ratio(cache.lines.len(), limits.max_hard_lines)
             .max(ratio(cache.visual_row_count, limits.max_visual_rows))
             .max(ratio(cache.estimated_bytes, limits.max_estimated_bytes))
@@ -3145,15 +3764,25 @@ impl ViewLayout {
         range: Range<usize>,
     ) -> BTreeMap<usize, Arc<RegionalHardLineLayout>> {
         let identity = RegionalCacheIdentity {
-            document_id, document_revision, measurement_environment_id, metrics_generation,
-            configuration_generation: self.configuration_generation, document_hard_line_count,
+            document_id,
+            document_revision,
+            measurement_environment_id,
+            metrics_generation,
+            configuration_generation: self.configuration_generation,
+            document_hard_line_count,
         };
         if self.regional_cache.identity != Some(identity) {
             return BTreeMap::new();
         }
-        self.regional_cache.lines.range(range)
-            .filter(|(_, cached)| cached.line.height_is_exact && cached.line.text_coverage == cached.line.hard_line_range)
-            .filter_map(|(index, cached)| Some((*index, cached.materialize()?))).collect()
+        self.regional_cache
+            .lines
+            .range(range)
+            .filter(|(_, cached)| {
+                cached.line.height_is_exact
+                    && cached.line.text_coverage == cached.line.hard_line_range
+            })
+            .filter_map(|(index, cached)| Some((*index, cached.materialize()?)))
+            .collect()
     }
 
     /// Ordered compact ranges currently represented by regional cache entries.
@@ -3176,7 +3805,8 @@ impl ViewLayout {
     /// snapshot remains available while its replacement is computed, but its
     /// heights are no longer advertised as exact for the new environment.
     pub fn invalidate_text_metrics(&mut self) {
-        self.height_index.invalidate_retaining_estimates(0..self.height_index.hard_line_count())
+        self.height_index
+            .invalidate_retaining_estimates(0..self.height_index.hard_line_count())
             .expect("retiring certainty preserves valid measurements");
         self.restore_diff_heights(None);
         self.regional_cache = self.regional_cache.replacement(None);
@@ -3193,30 +3823,44 @@ impl ViewLayout {
         generation: MetricsGeneration,
         geometry_changed: bool,
     ) {
-        let identity = self.regional_cache.identity.or_else(|| self.snapshot.as_ref().map(|snapshot|
-            RegionalCacheIdentity {
-                document_id: snapshot.document_id,
-                document_revision: snapshot.document_revision,
-                configuration_generation: snapshot.configuration_generation,
-                measurement_environment_id: snapshot.measurement_environment_id,
-                metrics_generation: snapshot.metrics_generation,
-                document_hard_line_count: snapshot_hard_line_count(snapshot),
-            }));
-        if geometry_changed || identity.is_some_and(|identity| identity.measurement_environment_id != environment) {
-            self.height_index.invalidate_retaining_estimates(0..self.height_index.hard_line_count())
+        let identity = self.regional_cache.identity.or_else(|| {
+            self.snapshot
+                .as_ref()
+                .map(|snapshot| RegionalCacheIdentity {
+                    document_id: snapshot.document_id,
+                    document_revision: snapshot.document_revision,
+                    configuration_generation: snapshot.configuration_generation,
+                    measurement_environment_id: snapshot.measurement_environment_id,
+                    metrics_generation: snapshot.metrics_generation,
+                    document_hard_line_count: snapshot_hard_line_count(snapshot),
+                })
+        });
+        if geometry_changed
+            || identity.is_some_and(|identity| identity.measurement_environment_id != environment)
+        {
+            self.height_index
+                .invalidate_retaining_estimates(0..self.height_index.hard_line_count())
                 .expect("retiring certainty preserves valid measurements");
             self.restore_diff_heights(None);
         }
-        self.regional_cache = self.regional_cache.replacement(identity.map(|mut identity| {
-            identity.measurement_environment_id = environment;
-            identity.metrics_generation = generation;
-            identity
-        }));
+        self.regional_cache = self
+            .regional_cache
+            .replacement(identity.map(|mut identity| {
+                identity.measurement_environment_id = environment;
+                identity.metrics_generation = generation;
+                identity
+            }));
     }
 
-    pub(crate) fn height_metrics_match(&self, environment: MeasurementEnvironmentId, generation: MetricsGeneration) -> bool {
-        self.regional_cache.identity.is_some_and(|identity|
-            identity.measurement_environment_id == environment && identity.metrics_generation == generation)
+    pub(crate) fn height_metrics_match(
+        &self,
+        environment: MeasurementEnvironmentId,
+        generation: MetricsGeneration,
+    ) -> bool {
+        self.regional_cache.identity.is_some_and(|identity| {
+            identity.measurement_environment_id == environment
+                && identity.metrics_generation == generation
+        })
     }
 
     /// A syntax/settings presentation revision is independent of text. Retain
@@ -3225,11 +3869,23 @@ impl ViewLayout {
     /// and their heights become estimates retaining the measured values, so a
     /// style that keeps line heights cannot move the scroll extent. Every other
     /// line is retained as for a paint-only publication.
-    pub(crate) fn invalidate_syntax_presentation_lines(&mut self, lines: Range<usize>) -> Option<Range<usize>> {
-        let lines = if self.whitespace.options.align_indents_to_previous_line && self.whitespace.format.is_code() {
-            lines.start..self.indent_index.as_ref().map_or(lines.end, |index| index.dependent_end(&lines))
-        } else { lines };
-        self.invalidate_geometry_lines(lines.clone()).then_some(lines)
+    pub(crate) fn invalidate_syntax_presentation_lines(
+        &mut self,
+        lines: Range<usize>,
+    ) -> Option<Range<usize>> {
+        let lines = if self.whitespace.options.align_indents_to_previous_line
+            && self.whitespace.format.is_code()
+        {
+            lines.start
+                ..self
+                    .indent_index
+                    .as_ref()
+                    .map_or(lines.end, |index| index.dependent_end(&lines))
+        } else {
+            lines
+        };
+        self.invalidate_geometry_lines(lines.clone())
+            .then_some(lines)
     }
 
     /// Invalidate an already expanded dependency range. Callers that have
@@ -3237,7 +3893,11 @@ impl ViewLayout {
     pub(crate) fn invalidate_geometry_lines(&mut self, lines: Range<usize>) -> bool {
         let count = self.height_index.hard_line_count();
         let lines = lines.start.min(count)..lines.end.min(count);
-        if self.height_index.invalidate_retaining_estimates(lines.clone()).is_err() {
+        if self
+            .height_index
+            .invalidate_retaining_estimates(lines.clone())
+            .is_err()
+        {
             self.bump_configuration(true);
             return false;
         }
@@ -3253,29 +3913,52 @@ impl ViewLayout {
     /// displayed rows survive. Keep their layout revision only if every row,
     /// including overscan and indent dependencies, still has the same geometry.
     pub(crate) fn refresh_code_snapshot(
-        &mut self, document: &Document, previous: ViewConfigurationGeneration,
-        replaced: &[Range<usize>], invalidated: Range<usize>,
+        &mut self,
+        document: &Document,
+        previous: ViewConfigurationGeneration,
+        replaced: &[Range<usize>],
+        invalidated: Range<usize>,
     ) -> bool {
-        let Some(snapshot) = &self.snapshot else { return false };
-        if snapshot.configuration_generation != previous || snapshot.rows.is_empty()
-            || snapshot.rows.iter().any(|row| invalidated.contains(&row.hard_line_index)) {
+        let Some(snapshot) = &self.snapshot else {
+            return false;
+        };
+        if snapshot.configuration_generation != previous
+            || snapshot.rows.is_empty()
+            || snapshot
+                .rows
+                .iter()
+                .any(|row| invalidated.contains(&row.hard_line_index))
+        {
             return false;
         }
         // Invalidated heights retain their estimates, except for diff bands.
         // Refuse a moved origin or extent. Only exactness may have changed.
         let mut exact = None;
         if !invalidated.is_empty() {
-            let LayoutCoverage::PartialHardLines { hard_lines, vertical_range, .. } = &snapshot.coverage
-                else { return false };
-            let Ok(prefix) = self.height_index.prefix_height(hard_lines.start) else { return false };
+            let LayoutCoverage::PartialHardLines {
+                hard_lines,
+                vertical_range,
+                ..
+            } = &snapshot.coverage
+            else {
+                return false;
+            };
+            let Ok(prefix) = self.height_index.prefix_height(hard_lines.start) else {
+                return false;
+            };
             let total = self.height_index.total_extent();
-            if prefix.height() as f32 != vertical_range.start || total.height() as f32 != snapshot.total_height {
+            if prefix.height() as f32 != vertical_range.start
+                || total.height() as f32 != snapshot.total_height
+            {
                 return false;
             }
             exact = Some((prefix.is_exact(), total.is_exact()));
         }
-        let touches_paint = replaced.iter().any(|range| snapshot.rows.iter().any(|row|
-            row.hard_line_range.start < range.end && range.start < row.hard_line_range.end));
+        let touches_paint = replaced.iter().any(|range| {
+            snapshot.rows.iter().any(|row| {
+                row.hard_line_range.start < range.end && range.start < row.hard_line_range.end
+            })
+        });
         let paint = if touches_paint {
             // Resolve only contiguous shown lines. Never walk a collapsed
             // diff gap or ask for an entire giant line to recolor a slice.
@@ -3284,31 +3967,54 @@ impl ViewLayout {
             let mut remaining = super::jobs::MAX_LONG_LINE_LAYOUT_SLICE_BYTES;
             while let Some(first) = rows.first() {
                 let mut count = 1;
-                while count < rows.len() && rows[count].hard_line_index <= rows[count - 1].hard_line_index + 1 {
+                while count < rows.len()
+                    && rows[count].hard_line_index <= rows[count - 1].hard_line_index + 1
+                {
                     count += 1;
                 }
                 let range = first.hard_line_range.start..rows[count - 1].hard_line_range.end;
-                if range.len() > remaining { return false; }
-                remaining -= range.len();
-                let Ok(mut styles) = DocumentLayoutStyles::resolve_region_for_presentation(
-                    document.projection(), range, self.presentation_overlays(document.id(), document.revision()),
-                    document.format(),
-                ) else { return false };
-                if styles.default_paint != snapshot.default_paint || Some(styles.style_sheet_revision) != snapshot.document_style_revision {
+                if range.len() > remaining {
                     return false;
                 }
-                normalize_search_paint(&mut styles.paint_runs, &styles.default_paint,
-                    rows[..count].iter().flat_map(|row| &row.clusters).map(|cluster| &cluster.text_range),
-                    styles.search_paint_overlay.as_ref());
+                remaining -= range.len();
+                let Ok(mut styles) = DocumentLayoutStyles::resolve_region_for_presentation(
+                    document.projection(),
+                    range,
+                    self.presentation_overlays(document.id(), document.revision()),
+                    document.format(),
+                ) else {
+                    return false;
+                };
+                if styles.default_paint != snapshot.default_paint
+                    || Some(styles.style_sheet_revision) != snapshot.document_style_revision
+                {
+                    return false;
+                }
+                normalize_search_paint(
+                    &mut styles.paint_runs,
+                    &styles.default_paint,
+                    rows[..count]
+                        .iter()
+                        .flat_map(|row| &row.clusters)
+                        .map(|cluster| &cluster.text_range),
+                    styles.search_paint_overlay.as_ref(),
+                );
                 runs.extend(styles.paint_runs);
                 rows = &rows[count..];
             }
             Some(runs)
-        } else { None };
+        } else {
+            None
+        };
         let snapshot = self.snapshot.as_mut().unwrap();
-        if let Some(runs) = paint { snapshot.paint_runs = runs; }
+        if let Some(runs) = paint {
+            snapshot.paint_runs = runs;
+        }
         if let Some((prefix, total)) = exact {
-            if let LayoutCoverage::PartialHardLines { prefix_is_exact, .. } = &mut snapshot.coverage {
+            if let LayoutCoverage::PartialHardLines {
+                prefix_is_exact, ..
+            } = &mut snapshot.coverage
+            {
                 *prefix_is_exact = prefix;
             }
             snapshot.total_height_is_exact = total;
@@ -3366,7 +4072,9 @@ impl ViewLayout {
             cached_lines: BTreeMap::new(),
             default_font_metrics: None,
             whitespace: self.whitespace.clone(),
-            alignment_style_runs: (self.style_runs_are_override && self.whitespace.options.align_indents_to_previous_line).then(|| self.style_runs.clone()),
+            alignment_style_runs: (self.style_runs_are_override
+                && self.whitespace.options.align_indents_to_previous_line)
+                .then(|| self.style_runs.clone()),
             width: self.width,
             height: self.height,
             viewport_left: self.viewport_left,
@@ -3451,32 +4159,56 @@ impl ViewLayout {
     /// publish the new extent, under a new revision. Returns whether the
     /// visible snapshot or viewport changed.
     pub(crate) fn realign_snapshot_with_heights(&mut self) -> Result<bool, ViewHeightIndexError> {
-        let Some(snapshot) = self.snapshot.as_ref() else { return Ok(false); };
-        let LayoutCoverage::PartialHardLines { hard_lines, text_ranges, prefix_is_exact, .. } = &snapshot.coverage else {
+        let Some(snapshot) = self.snapshot.as_ref() else {
             return Ok(false);
         };
-        let matches = self.regional_cache.identity.is_some_and(|identity|
+        let LayoutCoverage::PartialHardLines {
+            hard_lines,
+            text_ranges,
+            prefix_is_exact,
+            ..
+        } = &snapshot.coverage
+        else {
+            return Ok(false);
+        };
+        let matches = self.regional_cache.identity.is_some_and(|identity| {
             identity.document_id == snapshot.document_id
                 && identity.document_revision == snapshot.document_revision
                 && identity.configuration_generation == snapshot.configuration_generation
                 && identity.measurement_environment_id == snapshot.measurement_environment_id
                 && identity.metrics_generation == snapshot.metrics_generation
-                && identity.document_hard_line_count == snapshot_hard_line_count(snapshot));
+                && identity.document_hard_line_count == snapshot_hard_line_count(snapshot)
+        });
         // A long-line continuation starts inside its hard line; its prefix
         // cannot be translated exactly (see the visible refinement path).
-        if !matches || snapshot.rows.first().is_some_and(|row| text_ranges.first() != Some(&row.hard_line_range)) {
+        if !matches
+            || snapshot
+                .rows
+                .first()
+                .is_some_and(|row| text_ranges.first() != Some(&row.hard_line_range))
+        {
             return Ok(false);
         }
         let prefix = self.height_index.prefix_height(hard_lines.start)?;
         let total = self.height_index.total_extent();
-        let start = snapshot.coverage.vertical_range().expect("partial coverage always has a vertical range").start;
+        let start = snapshot
+            .coverage
+            .vertical_range()
+            .expect("partial coverage always has a vertical range")
+            .start;
         let delta = height_as_layout_unit(prefix.height())? - start;
-        if delta == 0.0 && prefix.is_exact() == *prefix_is_exact
+        if delta == 0.0
+            && prefix.is_exact() == *prefix_is_exact
             && height_as_layout_unit(total.height())? == snapshot.total_height
-            && total.is_exact() == snapshot.total_height_is_exact {
+            && total.is_exact() == snapshot.total_height_is_exact
+        {
             return Ok(false);
         }
-        let newest = snapshot.revision.max(self.regional_cache.latest_revision.unwrap_or(snapshot.revision));
+        let newest = snapshot.revision.max(
+            self.regional_cache
+                .latest_revision
+                .unwrap_or(snapshot.revision),
+        );
         let revision = LayoutRevision(newest.0.wrapping_add(1).max(1));
         let refreshed = translate_partial_snapshot(snapshot, &self.height_index, revision)?;
         self.snapshot = Some(refreshed);
@@ -3531,7 +4263,8 @@ impl ViewLayout {
         requested_viewport_top: f32,
     ) -> Result<LayoutRevision, ViewHeightIndexError> {
         let prepared = self.prepare_layout_job_region(region)?;
-        let mut snapshot = partial_snapshot_from_region(&prepared.region, &prepared.height_index, self.scale)?;
+        let mut snapshot =
+            partial_snapshot_from_region(&prepared.region, &prepared.height_index, self.scale)?;
         if let Some(previous) = self.snapshot.as_ref().filter(|previous| {
             previous.document_id == snapshot.document_id
                 && previous.document_revision == snapshot.document_revision
@@ -3545,7 +4278,11 @@ impl ViewLayout {
             // the new local snapshot, so this cannot grow with scrolling.
             for (index, insets) in &mut snapshot.hard_line_text_insets {
                 if !insets.after_is_exact {
-                    if let Some(old) = previous.hard_line_text_insets.get(index).filter(|old| old.after_is_exact) {
+                    if let Some(old) = previous
+                        .hard_line_text_insets
+                        .get(index)
+                        .filter(|old| old.after_is_exact)
+                    {
                         insets.after = old.after;
                         insets.after_is_exact = true;
                     }
@@ -3622,13 +4359,17 @@ impl ViewLayout {
             });
             if !installed_snapshot_matches {
                 let old_count = next_index.hard_line_count();
-                let metrics_only = self.snapshot.as_ref().is_some_and(|snapshot|
+                let metrics_only = self.snapshot.as_ref().is_some_and(|snapshot| {
                     snapshot.document_id == identity.document_id
                         && snapshot.document_revision == identity.document_revision
                         && snapshot.configuration_generation == identity.configuration_generation
-                        && snapshot_hard_line_count(snapshot) == identity.document_hard_line_count);
-                if metrics_only { next_index.invalidate_retaining_estimates(0..old_count)?; }
-                else { next_index.invalidate(0..old_count)?; }
+                        && snapshot_hard_line_count(snapshot) == identity.document_hard_line_count
+                });
+                if metrics_only {
+                    next_index.invalidate_retaining_estimates(0..old_count)?;
+                } else {
+                    next_index.invalidate(0..old_count)?;
+                }
             }
             reconcile_height_index_count(&mut next_index, region.document_hard_line_count)?;
         }
@@ -3658,7 +4399,9 @@ impl ViewLayout {
                 next_index.set_exact_heights_with_extents(exact_start, &exact)?;
                 exact.clear();
                 if line.is_elided() {
-                    next_index.set_hidden_range(line.hard_line_index..line.hard_line_index + line.hard_line_span())?;
+                    next_index.set_hidden_range(
+                        line.hard_line_index..line.hard_line_index + line.hard_line_span(),
+                    )?;
                 } else if let Some(height) = extrapolated_long_line_height(line) {
                     next_index.extend_line_estimate(line.hard_line_index, height)?;
                 }
@@ -3667,8 +4410,11 @@ impl ViewLayout {
             if exact.is_empty() {
                 exact_start = line.hard_line_index;
             }
-            let extent = line.rows.iter().fold(line.height, |end, row|
-                end.max(f64::from(row.reveal_bounds().end + region.content_insets.bottom)));
+            let extent = line.rows.iter().fold(line.height, |end, row| {
+                end.max(f64::from(
+                    row.reveal_bounds().end + region.content_insets.bottom,
+                ))
+            });
             exact.push((line.height, extent));
         }
         next_index.set_exact_heights_with_extents(exact_start, &exact)?;
@@ -3690,7 +4436,9 @@ impl ViewLayout {
     /// the current budget.
     fn commit_regional_cache(&mut self, prepared: &PreparedRegionalInstall, visible: bool) {
         if prepared.reset_cache {
-            self.regional_cache = self.regional_cache.replacement(Some(prepared.cache_identity));
+            self.regional_cache = self
+                .regional_cache
+                .replacement(Some(prepared.cache_identity));
         }
         let region = &prepared.region;
         if region.horizontal_materialization.is_none() {
@@ -3703,7 +4451,8 @@ impl ViewLayout {
         if visible && !region.hard_lines.is_empty() {
             self.regional_cache.focus = Some(region.hard_lines.start + region.hard_lines.len() / 2);
         }
-        self.regional_cache.enforce_limits(self.effective_regional_cache_limits());
+        self.regional_cache
+            .enforce_limits(self.effective_regional_cache_limits());
         self.regional_cache.latest_revision = Some(prepared.installed_revision);
     }
 
@@ -3722,14 +4471,17 @@ impl ViewLayout {
         } else {
             // Keep measured heights under the new identity so the next
             // regional install does not mistake them for another configuration.
-            let identity = self.snapshot.as_ref().map(|snapshot| RegionalCacheIdentity {
-                document_id: snapshot.document_id,
-                document_revision: snapshot.document_revision,
-                configuration_generation: self.configuration_generation,
-                measurement_environment_id: snapshot.measurement_environment_id,
-                metrics_generation: snapshot.metrics_generation,
-                document_hard_line_count: snapshot_hard_line_count(snapshot),
-            });
+            let identity = self
+                .snapshot
+                .as_ref()
+                .map(|snapshot| RegionalCacheIdentity {
+                    document_id: snapshot.document_id,
+                    document_revision: snapshot.document_revision,
+                    configuration_generation: self.configuration_generation,
+                    measurement_environment_id: snapshot.measurement_environment_id,
+                    metrics_generation: snapshot.metrics_generation,
+                    document_hard_line_count: snapshot_hard_line_count(snapshot),
+                });
             self.regional_cache = self.regional_cache.replacement(identity);
         }
     }
@@ -3754,18 +4506,35 @@ impl ViewLayout {
     }
 
     fn restore_diff_heights_in(&self, index: &mut ViewHeightIndex, within: Option<Range<usize>>) {
-        if let Some((_, _, input)) = self.diff_presentation.as_ref().filter(|_| self.diff_margins_current) {
+        if let Some((_, _, input)) = self
+            .diff_presentation
+            .as_ref()
+            .filter(|_| self.diff_margins_current)
+        {
             let count = index.hard_line_count();
             let range = within.clone().unwrap_or(0..usize::MAX);
             let range = range.start..range.end.min(count);
             // The first and last laid-out lines also hold the document's
             // insets, as their measured heights do.
             let (first, last) = self.elided.shown_ends(count);
-            let insets = self.snapshot.as_ref().map_or(self.insets, |snapshot| snapshot.content_insets);
-            let inset = |line: usize| f64::from(if Some(line) == first { insets.top } else { 0.0 })
-                + f64::from(if Some(line) == last { insets.bottom } else { 0.0 });
+            let insets = self
+                .snapshot
+                .as_ref()
+                .map_or(self.insets, |snapshot| snapshot.content_insets);
+            let inset = |line: usize| {
+                f64::from(if Some(line) == first { insets.top } else { 0.0 })
+                    + f64::from(if Some(line) == last {
+                        insets.bottom
+                    } else {
+                        0.0
+                    })
+            };
             let mut bands = input.band_margins(range.clone());
-            for line in [first, last].into_iter().flatten().filter(|line| range.contains(line)) {
+            for line in [first, last]
+                .into_iter()
+                .flatten()
+                .filter(|line| range.contains(line))
+            {
                 if let Err(at) = bands.binary_search_by_key(&line, |(line, _)| *line) {
                     bands.insert(at, (line, 0.0));
                 }
@@ -3794,7 +4563,12 @@ impl ViewLayout {
     /// exact zero height without visiting their lines. Returns whether the set
     /// changed, after which the visible snapshot must be rebuilt.
     pub(crate) fn set_elided_lines(&mut self, runs: Vec<Range<usize>>) -> bool {
-        let Some(shown) = self.elided.replace(runs, self.height_index.hard_line_count()) else { return false };
+        let Some(shown) = self
+            .elided
+            .replace(runs, self.height_index.hard_line_count())
+        else {
+            return false;
+        };
         self.show_elided_lines(shown);
         self.restore_diff_heights(None);
         self.bump_configuration(false);
@@ -3816,11 +4590,18 @@ impl ViewLayout {
         let before = run.start == 0;
         self.show_elided_lines(vec![run]);
         self.bump_configuration(false);
-        if let (Some((line, offset)), Some((document, revision, input))) = (divider, self.diff_presentation.clone()) {
+        if let (Some((line, offset)), Some((document, revision, input))) =
+            (divider, self.diff_presentation.clone())
+        {
             let mut next = (*input).clone();
             next.remove_divider(offset, before);
             if next != *input {
-                self.set_diff_presentation(document, revision, Some(std::sync::Arc::new(next)), Some(&[line..line + 1]));
+                self.set_diff_presentation(
+                    document,
+                    revision,
+                    Some(std::sync::Arc::new(next)),
+                    Some(&[line..line + 1]),
+                );
             }
         }
     }
@@ -3828,11 +4609,20 @@ impl ViewLayout {
     /// A caret entering the source behind a blank diff gap needs its real
     /// text immediately, even before the peer view synchronizes.
     pub(crate) fn open_diff_gap(&mut self, line: usize, at: usize) {
-        let Some((document, revision, input)) = self.diff_presentation.clone() else { return };
+        let Some((document, revision, input)) = self.diff_presentation.clone() else {
+            return;
+        };
         let mut next = (*input).clone();
-        if !next.show_gap_text(at) { return; }
+        if !next.show_gap_text(at) {
+            return;
+        }
         self.elided.record_opened(line..line + 1);
-        self.set_diff_presentation(document, revision, Some(std::sync::Arc::new(next)), Some(&[line..line + 1]));
+        self.set_diff_presentation(
+            document,
+            revision,
+            Some(std::sync::Arc::new(next)),
+            Some(&[line..line + 1]),
+        );
     }
 
     /// The runs the caret opened since the last call.
@@ -3848,7 +4638,8 @@ impl ViewLayout {
     /// Move from `line` by `count` visible lines in either direction, stopping
     /// at the document's edges; hidden runs are crossed without counting.
     pub(crate) fn step_visible_lines(&self, line: usize, count: usize, forward: bool) -> usize {
-        self.elided.step(line, count, forward, self.height_index.hard_line_count())
+        self.elided
+            .step(line, count, forward, self.height_index.hard_line_count())
     }
 
     fn clamp_viewport_top(&self, requested: f32) -> f32 {
@@ -3856,11 +4647,18 @@ impl ViewLayout {
             let bound = self.vertical_bound();
             // An end gesture first refines each document's own end. Never
             // install its sentinel as a coordinate while waiting for the peer.
-            return if bound.exact || requested == f32::MAX { requested.clamp(0.0, bound.maximum) } else { requested.max(0.0) };
+            return if bound.exact || requested == f32::MAX {
+                requested.clamp(0.0, bound.maximum)
+            } else {
+                requested.max(0.0)
+            };
         }
-        self.snapshot.as_ref().map_or(requested.max(0.0), |snapshot| {
-            snapshot.clamp_viewport_top(requested, self.height)
-        }).max(requested.max(0.0).min(self.preserved_scroll_origin.1))
+        self.snapshot
+            .as_ref()
+            .map_or(requested.max(0.0), |snapshot| {
+                snapshot.clamp_viewport_top(requested, self.height)
+            })
+            .max(requested.max(0.0).min(self.preserved_scroll_origin.1))
     }
 
     fn clamp_viewport_left(&self, requested: f32) -> f32 {
@@ -3871,13 +4669,22 @@ impl ViewLayout {
 }
 
 impl LayoutSnapshot {
-    pub fn table_cells(&self) -> &[TableCellGeometry] { &self.table_cells }
-    pub fn has_provisional_table_widths(&self) -> bool { self.rows.iter().any(|row| row.table_widths_are_exact == Some(false)) }
-    pub fn tables(&self) -> &[TableGeometry] { &self.tables }
+    pub fn table_cells(&self) -> &[TableCellGeometry] {
+        &self.table_cells
+    }
+    pub fn has_provisional_table_widths(&self) -> bool {
+        self.rows
+            .iter()
+            .any(|row| row.table_widths_are_exact == Some(false))
+    }
+    pub fn tables(&self) -> &[TableGeometry] {
+        &self.tables
+    }
 
     pub(crate) fn hard_line_text_band_insets(&self, index: usize) -> Option<(f32, f32, bool)> {
-        self.hard_line_text_insets.get(&index).map(|insets|
-            (insets.before, insets.after, insets.after_is_exact))
+        self.hard_line_text_insets
+            .get(&index)
+            .map(|insets| (insets.before, insets.after, insets.after_is_exact))
     }
 
     /// Caret stops carry no identity, so the shared rows are not copied.
@@ -3910,28 +4717,51 @@ fn partial_snapshot_from_region(
     for line in &region.lines {
         let line_top =
             height_as_layout_unit(height_index.prefix_height(line.hard_line_index)?.height())?;
-        if line.rows.first().is_some_and(|row| row.table_cell.is_none()) {
+        if line
+            .rows
+            .first()
+            .is_some_and(|row| row.table_cell.is_none())
+        {
             let before = if starts_document(line.hard_line_index, &line.inputs.paragraph) {
-                block_box::editable_flow_position(None,
-                    region.content_insets.top + block_box::before(&line.inputs.paragraph) * scale, scale).0
-            } else { 0. };
+                block_box::editable_flow_position(
+                    None,
+                    region.content_insets.top + block_box::before(&line.inputs.paragraph) * scale,
+                    scale,
+                )
+                .0
+            } else {
+                0.
+            };
             let last = line.rows.last().expect("nonempty line");
-            let has_final_row = line.height_is_exact && !last.wraps_to_next
+            let has_final_row = line.height_is_exact
+                && !last.wraps_to_next
                 && last.text_range.end == line.hard_line_range.end;
             ends_at_fold = has_final_row && ends_document(&line.inputs.paragraph);
-            let after_is_exact = has_final_row || line.inputs.next.is_some_and(|(new_paragraph, gap)|
-                !new_paragraph || gap >= 0.);
+            let after_is_exact = has_final_row
+                || line
+                    .inputs
+                    .next
+                    .is_some_and(|(new_paragraph, gap)| !new_paragraph || gap >= 0.);
             let after = if has_final_row {
                 line.height as f32 - last.y - last.height()
             } else {
                 match line.inputs.next {
                     Some((true, gap)) => gap * scale,
                     Some((false, _)) => 0.,
-                    None => block_box::after(&line.inputs.paragraph) * scale + region.content_insets.bottom,
+                    None => {
+                        block_box::after(&line.inputs.paragraph) * scale
+                            + region.content_insets.bottom
+                    }
                 }
             };
-            hard_line_text_insets.insert(line.hard_line_index,
-                HardLineTextInsets { before, after, after_is_exact });
+            hard_line_text_insets.insert(
+                line.hard_line_index,
+                HardLineTextInsets {
+                    before,
+                    after,
+                    after_is_exact,
+                },
+            );
         }
         for relative_row in &line.rows {
             let mut row = relative_row.clone();
@@ -3971,8 +4801,9 @@ fn partial_snapshot_from_region(
                 "a materialized viewport must contain visual rows",
             ),
         )?;
-        if let Some(last) = region.lines.last().filter(|line| line.height_is_exact
-            && line.text_coverage.end == line.hard_line_range.end) {
+        if let Some(last) = region.lines.last().filter(|line| {
+            line.height_is_exact && line.text_coverage.end == line.hard_line_range.end
+        }) {
             end = height_as_layout_unit(
                 height_index.prefix_height(last.hard_line_index)?.height() + last.height,
             )?;
@@ -3986,7 +4817,9 @@ fn partial_snapshot_from_region(
     };
 
     if region.hard_lines.end == region.document_hard_line_count {
-        vertical_range.end = rows.iter().map(|row| row.reveal_bounds().end)
+        vertical_range.end = rows
+            .iter()
+            .map(|row| row.reveal_bounds().end)
             .fold(vertical_range.end, f32::max);
     }
 
@@ -4038,7 +4871,9 @@ fn partial_snapshot_from_region(
             vertical_range,
             prefix_is_exact: prefix.is_exact(),
         },
-        row_intervals: super::row_intervals::RowIntervalIndex::new(rows.iter().map(|row| (row.y, row.y + row.height()))),
+        row_intervals: super::row_intervals::RowIntervalIndex::new(
+            rows.iter().map(|row| (row.y, row.y + row.height())),
+        ),
         rows: Arc::new(rows),
         content_width,
         content_width_is_exact,
@@ -4133,7 +4968,9 @@ fn translate_partial_snapshot(
             owner = cell.parent.as_mut().map(Arc::make_mut);
         }
     }
-    for table in &mut refreshed.tables { table.rect.y += delta; }
+    for table in &mut refreshed.tables {
+        table.rect.y += delta;
+    }
     let LayoutCoverage::PartialHardLines {
         vertical_range,
         prefix_is_exact,
@@ -4157,8 +4994,12 @@ fn translate_partial_snapshot(
 /// and wrapping everything up to the document end.
 fn extrapolated_long_line_height(line: &RegionalHardLineLayout) -> Option<f64> {
     let checkpoint = line.next_checkpoint.as_ref()?;
-    let consumed = checkpoint.next_text_offset().checked_sub(line.hard_line_range.start)?;
-    if consumed == 0 { return None; }
+    let consumed = checkpoint
+        .next_text_offset()
+        .checked_sub(line.hard_line_range.start)?;
+    if consumed == 0 {
+        return None;
+    }
     let total = line.hard_line_range.len() as f64;
     let height = f64::from(checkpoint.completed_height()) * total / consumed as f64;
     (height.is_finite() && height > 0.0).then_some(height.max(line.height))
@@ -4203,7 +5044,10 @@ fn translate_row_vertically(row: &mut VisualRow, delta: f32) -> Result<(), ViewH
         decoration.typographic_bounds.y =
             checked_layout_coordinate_sum(decoration.typographic_bounds.y, delta)?;
         decoration.ink_bounds.y = checked_layout_coordinate_sum(decoration.ink_bounds.y, delta)?;
-        if matches!(decoration.kind, DecorationKind::Text | DecorationKind::AlertTitle { .. }) {
+        if matches!(
+            decoration.kind,
+            DecorationKind::Text | DecorationKind::AlertTitle { .. }
+        ) {
             decoration.baseline = checked_layout_coordinate_sum(decoration.baseline, delta)?;
         }
     }
@@ -4234,20 +5078,37 @@ fn content_width_from_row(row: &VisualRow, viewport_width: f32) -> f32 {
                 cluster.ink_bounds.x + cluster.ink_bounds.width,
             ]
         })
-        .chain(row.decorations.iter().filter(|item| item.kind == DecorationKind::Text).flat_map(|item| {
-            [
-                item.x + item.advance,
-                item.ink_bounds.x + item.ink_bounds.width,
-            ]
-        }))
+        .chain(
+            row.decorations
+                .iter()
+                .filter(|item| item.kind == DecorationKind::Text)
+                .flat_map(|item| {
+                    [
+                        item.x + item.advance,
+                        item.ink_bounds.x + item.ink_bounds.width,
+                    ]
+                }),
+        )
         .chain(row.carets.iter().map(|caret| caret.x))
         .fold(row.paragraph_content_x, f32::max);
     // Backgrounds and borders already include their owner's padding. Their
     // absolute right edge must not acquire the text content box's trailing
     // inset again, or fitting padded blocks create horizontal overflow.
-    let decoration_right = row.decorations.iter()
-        .filter(|item| !matches!(item.kind, DecorationKind::Text | DecorationKind::CodeLanguage { .. }))
-        .flat_map(|item| [item.x + item.advance, item.ink_bounds.x + item.ink_bounds.width])
+    let decoration_right = row
+        .decorations
+        .iter()
+        .filter(|item| {
+            !matches!(
+                item.kind,
+                DecorationKind::Text | DecorationKind::CodeLanguage { .. }
+            )
+        })
+        .flat_map(|item| {
+            [
+                item.x + item.advance,
+                item.ink_bounds.x + item.ink_bounds.width,
+            ]
+        })
         .fold(viewport_width, f32::max);
     if let Some(cell) = &row.table_cell {
         // A cell content box is not the viewport's paragraph box. Treating
@@ -4263,9 +5124,14 @@ fn content_width_from_row(row: &VisualRow, viewport_width: f32) -> f32 {
     // Existing right padding already accommodates a thin caret. Reserve
     // extra reach only when it extends beyond that padding, so normally
     // wrapped rows do not acquire a spurious horizontal scrollbar.
-    let caret_right = row.carets.iter().map(|caret| caret.x + super::CARET_REVEAL_WIDTH)
+    let caret_right = row
+        .carets
+        .iter()
+        .map(|caret| caret.x + super::CARET_REVEAL_WIDTH)
         .fold(0.0, f32::max);
-    decoration_right.max(positioned_right + trailing_canvas).max(caret_right)
+    decoration_right
+        .max(positioned_right + trailing_canvas)
+        .max(caret_right)
 }
 
 fn snapshot_hard_line_count(snapshot: &LayoutSnapshot) -> usize {
@@ -4274,20 +5140,34 @@ fn snapshot_hard_line_count(snapshot: &LayoutSnapshot) -> usize {
 
 /// The change, in scaled height, that diff margins make to each line's band
 /// from `old` to `new`.
-fn margin_height_changes(old: &super::style::DiffLayoutInput, new: &super::style::DiffLayoutInput, scale: f32)
-    -> Vec<(usize, f64)> {
-    let (old, new) = (old.band_margins(0..usize::MAX), new.band_margins(0..usize::MAX));
+fn margin_height_changes(
+    old: &super::style::DiffLayoutInput,
+    new: &super::style::DiffLayoutInput,
+    scale: f32,
+) -> Vec<(usize, f64)> {
+    let (old, new) = (
+        old.band_margins(0..usize::MAX),
+        new.band_margins(0..usize::MAX),
+    );
     let (mut i, mut j) = (0, 0);
     let mut changes = Vec::new();
     while i < old.len() || j < new.len() {
         let (a, b) = (old.get(i), new.get(j));
-        let line = a.map_or(usize::MAX, |a| a.0).min(b.map_or(usize::MAX, |b| b.0));
+        let line = a
+            .map_or(usize::MAX, |a| a.0)
+            .min(b.map_or(usize::MAX, |b| b.0));
         let before = match a.filter(|a| a.0 == line) {
-            Some(a) => { i += 1; a.1 }
+            Some(a) => {
+                i += 1;
+                a.1
+            }
             None => 0.0,
         };
         let after = match b.filter(|b| b.0 == line) {
-            Some(b) => { j += 1; b.1 }
+            Some(b) => {
+                j += 1;
+                b.1
+            }
             None => 0.0,
         };
         let delta = f64::from(after * scale) - f64::from(before * scale);
@@ -4407,17 +5287,21 @@ impl RelativeClusters {
                 && left.bidi_level == right.bidi_level
                 && left.fallback_font == right.fallback_font
                 && left.caret_stops.len() == right.caret_stops.len()
-                && left.caret_stops.iter().zip(&right.caret_stops).all(|(left_caret, right_caret)| {
-                    left_caret.text_offset - left.text_range.start == right_caret.text_offset - right.text_range.start
-                        && left_caret.inline_offset == right_caret.inline_offset
-                        && left_caret.affinity == right_caret.affinity
-                })
+                && left.caret_stops.iter().zip(&right.caret_stops).all(
+                    |(left_caret, right_caret)| {
+                        left_caret.text_offset - left.text_range.start
+                            == right_caret.text_offset - right.text_range.start
+                            && left_caret.inline_offset == right_caret.inline_offset
+                            && left_caret.affinity == right_caret.affinity
+                    },
+                )
         }
         let mut groups: Vec<Range<usize>> = Vec::new();
         for (index, cluster) in clusters.iter().enumerate() {
             if let Some(group) = groups.last_mut() {
                 if clusters[index - 1].text_range.end == cluster.text_range.start
-                    && same_geometry(&clusters[group.start], cluster) {
+                    && same_geometry(&clusters[group.start], cluster)
+                {
                     group.end += 1;
                     continue;
                 }
@@ -4426,20 +5310,41 @@ impl RelativeClusters {
         }
         let caret_size = std::mem::size_of::<ClusterCaretStop>();
         let individual_bytes = clusters.len() * std::mem::size_of::<RelativeCluster>()
-            + clusters.iter().map(|cluster| cluster.caret_stops.len() * caret_size).sum::<usize>();
+            + clusters
+                .iter()
+                .map(|cluster| cluster.caret_stops.len() * caret_size)
+                .sum::<usize>();
         let run_bytes = groups.len() * std::mem::size_of::<RelativeClusterRun>()
             + clusters.len() * std::mem::size_of::<Option<RenderRunHandle>>()
-            + groups.iter().map(|group| clusters[group.start].caret_stops.len() * caret_size).sum::<usize>();
+            + groups
+                .iter()
+                .map(|group| clusters[group.start].caret_stops.len() * caret_size)
+                .sum::<usize>();
         if run_bytes >= individual_bytes {
-            return Self::Individual(clusters.iter().map(|cluster| RelativeCluster::from_absolute(cluster, origin)).collect());
+            return Self::Individual(
+                clusters
+                    .iter()
+                    .map(|cluster| RelativeCluster::from_absolute(cluster, origin))
+                    .collect(),
+            );
         }
         Self::Runs {
-            runs: groups.into_iter().map(|group| {
-                let mut template = RelativeCluster::from_absolute(&clusters[group.start], origin);
-                template.render_run = None;
-                RelativeClusterRun { template, count: group.len() }
-            }).collect(),
-            render_runs: clusters.iter().map(|cluster| cluster.render_run.clone()).collect(),
+            runs: groups
+                .into_iter()
+                .map(|group| {
+                    let mut template =
+                        RelativeCluster::from_absolute(&clusters[group.start], origin);
+                    template.render_run = None;
+                    RelativeClusterRun {
+                        template,
+                        count: group.len(),
+                    }
+                })
+                .collect(),
+            render_runs: clusters
+                .iter()
+                .map(|cluster| cluster.render_run.clone())
+                .collect(),
         }
     }
 
@@ -4448,29 +5353,44 @@ impl RelativeClusters {
             Self::Individual(clusters) => (clusters, &[]),
             Self::Runs { runs, .. } => (&[], runs),
         };
-        individual.iter().chain(runs.iter().map(|run| &run.template))
+        individual
+            .iter()
+            .chain(runs.iter().map(|run| &run.template))
     }
 
     fn owned_heap_bytes(&self) -> usize {
         let storage = match self {
-            Self::Individual(clusters) => clusters.capacity() * std::mem::size_of::<RelativeCluster>(),
-            Self::Runs { runs, render_runs } => runs.capacity() * std::mem::size_of::<RelativeClusterRun>()
-                + render_runs.capacity() * std::mem::size_of::<Option<RenderRunHandle>>(),
+            Self::Individual(clusters) => {
+                clusters.capacity() * std::mem::size_of::<RelativeCluster>()
+            }
+            Self::Runs { runs, render_runs } => {
+                runs.capacity() * std::mem::size_of::<RelativeClusterRun>()
+                    + render_runs.capacity() * std::mem::size_of::<Option<RenderRunHandle>>()
+            }
         };
-        storage + self.templates().map(|cluster| cluster.caret_stops.capacity()
-            * std::mem::size_of::<ClusterCaretStop>()).sum::<usize>()
+        storage
+            + self
+                .templates()
+                .map(|cluster| {
+                    cluster.caret_stops.capacity() * std::mem::size_of::<ClusterCaretStop>()
+                })
+                .sum::<usize>()
     }
 
     fn to_absolute(&self, origin: usize) -> Vec<ShapedCluster> {
         match self {
-            Self::Individual(clusters) => clusters.iter().map(|cluster|
-                cluster.to_absolute(origin, cluster.render_run.clone())).collect(),
+            Self::Individual(clusters) => clusters
+                .iter()
+                .map(|cluster| cluster.to_absolute(origin, cluster.render_run.clone()))
+                .collect(),
             Self::Runs { runs, render_runs } => {
                 let mut output = Vec::with_capacity(render_runs.len());
                 for run in runs {
                     for index in 0..run.count {
-                        output.push(run.template.to_absolute(origin + index * run.template.text_range.len(),
-                            render_runs[output.len()].clone()));
+                        output.push(run.template.to_absolute(
+                            origin + index * run.template.text_range.len(),
+                            render_runs[output.len()].clone(),
+                        ));
                     }
                 }
                 output
@@ -4489,11 +5409,15 @@ impl RelativeCluster {
             ink_bounds: cluster.ink_bounds,
             bidi_level: cluster.bidi_level,
             fallback_font: Arc::clone(&cluster.fallback_font),
-            caret_stops: cluster.caret_stops.iter().map(|caret| ClusterCaretStop {
-                text_offset: caret.text_offset - origin,
-                inline_offset: caret.inline_offset,
-                affinity: caret.affinity,
-            }).collect(),
+            caret_stops: cluster
+                .caret_stops
+                .iter()
+                .map(|caret| ClusterCaretStop {
+                    text_offset: caret.text_offset - origin,
+                    inline_offset: caret.inline_offset,
+                    affinity: caret.affinity,
+                })
+                .collect(),
             render_run: cluster.render_run.clone(),
         }
     }
@@ -4507,11 +5431,15 @@ impl RelativeCluster {
             ink_bounds: self.ink_bounds,
             bidi_level: self.bidi_level,
             fallback_font: Arc::clone(&self.fallback_font),
-            caret_stops: self.caret_stops.iter().map(|caret| ClusterCaretStop {
-                text_offset: caret.text_offset + origin,
-                inline_offset: caret.inline_offset,
-                affinity: caret.affinity,
-            }).collect(),
+            caret_stops: self
+                .caret_stops
+                .iter()
+                .map(|caret| ClusterCaretStop {
+                    text_offset: caret.text_offset + origin,
+                    inline_offset: caret.inline_offset,
+                    affinity: caret.affinity,
+                })
+                .collect(),
             render_run,
         }
     }
@@ -4628,7 +5556,11 @@ impl ShapeCacheEntry {
     fn estimated_bytes(&self) -> usize {
         fn style_heap(style: &ResolvedTextStyle) -> usize {
             style.font_families.capacity() * std::mem::size_of::<String>()
-                + style.font_families.iter().map(String::capacity).sum::<usize>()
+                + style
+                    .font_families
+                    .iter()
+                    .map(String::capacity)
+                    .sum::<usize>()
                 + style.language.as_ref().map_or(0, String::capacity)
                 + style.script.as_ref().map_or(0, String::capacity)
                 + style.features.capacity() * std::mem::size_of::<OpenTypeFeature>()
@@ -4655,9 +5587,8 @@ impl ShapeCacheEntry {
         let mut fonts = BTreeSet::new();
         for cluster in fragment.clusters.templates() {
             if fonts.insert(cluster.fallback_font.as_ptr()) {
-                bytes = bytes.saturating_add(
-                    cluster.fallback_font.len() + 2 * std::mem::size_of::<usize>(),
-                );
+                bytes = bytes
+                    .saturating_add(cluster.fallback_font.len() + 2 * std::mem::size_of::<usize>());
             }
         }
         for diagnostic in &fragment.diagnostics {
@@ -4773,11 +5704,17 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
     pub(crate) fn rebase_document_change(&mut self, change: &DocumentLayoutChange) {
         self.table_cache.rebase_document_change(change);
     }
-    pub(crate) fn table_measurements(&self) -> tables::TableMeasurementCache { self.table_cache.clone() }
-    pub(crate) fn install_table_measurements(&mut self, cache: tables::TableMeasurementCache) { self.table_cache = cache; }
+    pub(crate) fn table_measurements(&self) -> tables::TableMeasurementCache {
+        self.table_cache.clone()
+    }
+    pub(crate) fn install_table_measurements(&mut self, cache: tables::TableMeasurementCache) {
+        self.table_cache = cache;
+    }
     /// Adopt a speculative worker's table measurements without discarding
     /// more complete entries this engine has measured since the capture.
-    pub(crate) fn merge_table_measurements(&mut self, cache: tables::TableMeasurementCache) { self.table_cache.merge_from(cache); }
+    pub(crate) fn merge_table_measurements(&mut self, cache: tables::TableMeasurementCache) {
+        self.table_cache.merge_from(cache);
+    }
     pub fn new(provider: P) -> Self {
         Self {
             provider,
@@ -4800,15 +5737,31 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
     }
 
     /// Use the same font measurement and cache as the rows being aligned.
-    pub(crate) fn measured_row_advance(&mut self, document: DocumentId, revision: Revision,
-        style: &ResolvedTextStyle, spacing: LineSpacing, scale: f32) -> Result<f32, LayoutError> {
+    pub(crate) fn measured_row_advance(
+        &mut self,
+        document: DocumentId,
+        revision: Revision,
+        style: &ResolvedTextStyle,
+        spacing: LineSpacing,
+        scale: f32,
+    ) -> Result<f32, LayoutError> {
         let environment = self.provider.measurement_environment_id();
         let generation = self.provider.metrics_generation();
-        match self.default_row_advance(document, revision, style, spacing, scale, environment, generation,
-            &LayoutRunControl::synchronous(&NeverCancelled)) {
+        match self.default_row_advance(
+            document,
+            revision,
+            style,
+            spacing,
+            scale,
+            environment,
+            generation,
+            &LayoutRunControl::synchronous(&NeverCancelled),
+        ) {
             Ok(height) => Ok(height),
             Err(LayoutComputationError::Layout(error)) => Err(error),
-            Err(LayoutComputationError::Cancelled) => unreachable!("synchronous measurement never cancels"),
+            Err(LayoutComputationError::Cancelled) => {
+                unreachable!("synchronous measurement never cancels")
+            }
         }
     }
 
@@ -4862,9 +5815,13 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
         document: &Document,
         view: &mut ViewLayout,
     ) -> Result<(), LayoutError> {
-        self.lay_out_whole(view, (document.id(), document.revision()), |view, requirements, job| {
-            super::jobs::prepare_whole_document_layout_job(document, view, requirements, job)
-        })
+        self.lay_out_whole(
+            view,
+            (document.id(), document.revision()),
+            |view, requirements, job| {
+                super::jobs::prepare_whole_document_layout_job(document, view, requirements, job)
+            },
+        )
     }
 
     fn lay_out_whole(
@@ -4875,11 +5832,12 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
             &mut ViewLayout,
             super::jobs::LayoutProviderRequirements,
             super::jobs::LayoutJobId,
-        ) -> Result<super::jobs::LayoutJobRequest, super::jobs::LayoutJobError>,
+        )
+            -> Result<super::jobs::LayoutJobRequest, super::jobs::LayoutJobError>,
     ) -> Result<(), LayoutError> {
         use super::jobs::{
-            compute_layout_job, inspect_layout_provider, install_layout_job, LayoutExecutionContext,
-            LayoutInstallTarget, LayoutJobError, LayoutJobId,
+            compute_layout_job, inspect_layout_provider, install_layout_job,
+            LayoutExecutionContext, LayoutInstallTarget, LayoutJobError, LayoutJobId,
         };
         let job_error = |error| match error {
             LayoutJobError::Layout(error) => error,
@@ -4892,14 +5850,20 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
         let newest = view.active_layout_job().into_iter().chain(installed).max();
         let job = LayoutJobId(newest.map_or(1, |newest| newest.0 + 1));
         let request = prepare(view, requirements, job).map_err(job_error)?;
-        let candidate = compute_layout_job(self, &request, LayoutExecutionContext::FrontendMainThread)
-            .map_err(job_error)?;
-        install_layout_job(view, LayoutInstallTarget {
-            document_id,
-            document_revision,
-            measurement_environment_id: requirements.measurement_environment_id,
-            metrics_generation: requirements.metrics_generation,
-        }, candidate).unwrap_or_else(|rejection| panic!("whole-document layout was rejected: {rejection:?}"));
+        let candidate =
+            compute_layout_job(self, &request, LayoutExecutionContext::FrontendMainThread)
+                .map_err(job_error)?;
+        install_layout_job(
+            view,
+            LayoutInstallTarget {
+                document_id,
+                document_revision,
+                measurement_environment_id: requirements.measurement_environment_id,
+                metrics_generation: requirements.metrics_generation,
+            },
+            candidate,
+        )
+        .unwrap_or_else(|rejection| panic!("whole-document layout was rejected: {rejection:?}"));
         view.last_installed_layout_job = installed;
         Ok(())
     }
@@ -4918,11 +5882,21 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
         view: &mut ViewLayout,
     ) -> Result<(), LayoutError> {
         let lines = hard_line_ranges(text, 0);
-        self.lay_out_whole(view, (document_id, document_revision), |view, requirements, job| {
-            super::jobs::prepare_styled_text_layout_job(
-                (document_id, document_revision), text, lines, document_styles, view, requirements, job,
-            )
-        })
+        self.lay_out_whole(
+            view,
+            (document_id, document_revision),
+            |view, requirements, job| {
+                super::jobs::prepare_styled_text_layout_job(
+                    (document_id, document_revision),
+                    text,
+                    lines,
+                    document_styles,
+                    view,
+                    requirements,
+                    job,
+                )
+            },
+        )
     }
 
     /// Compute exact layout for a bounded, contiguous hard-line region. The
@@ -4987,7 +5961,10 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
         view: &LayoutJobViewConfiguration,
         cancellation: &dyn LayoutCancellationProbe,
     ) -> Result<RegionalLayoutSnapshot, LayoutComputationError> {
-        let table_work_before = (self.table_cache.measured_cells, self.table_cache.measured_text_bytes);
+        let table_work_before = (
+            self.table_cache.measured_cells,
+            self.table_cache.measured_text_bytes,
+        );
         let control = LayoutRunControl::cancellable(cancellation);
         control.checkpoint()?;
         let Some(first_hard_line) = line_slices.first().map(|line| line.hard_line_index) else {
@@ -5047,8 +6024,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                     || checkpoint.hard_line_index != line.hard_line_index
                     || checkpoint.hard_line_range != line.full_range
                     || checkpoint.next_text_offset != line.work_range.start
-                    || (view.wrap
-                        && checkpoint.last_candidate_break != Some(line.work_range.start))
+                    || (view.wrap && checkpoint.last_candidate_break != Some(line.work_range.start))
                     || !checkpoint.completed_height.is_finite()
                     || checkpoint.completed_height < 0.0
                     || !checkpoint.cumulative_advance.is_finite()
@@ -5121,8 +6097,14 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
         control.checkpoint()?;
         let following_paragraph = following_line_range
             .as_ref()
-            .map(|line| resolve_flow_line_paragraph(line, paragraph_styles, &default_style,
-                document_styles.table_context.as_ref()))
+            .map(|line| {
+                resolve_flow_line_paragraph(
+                    line,
+                    paragraph_styles,
+                    &default_style,
+                    document_styles.table_context.as_ref(),
+                )
+            })
             .transpose()?;
 
         let render_run_policy = self.provider.render_run_policy();
@@ -5133,29 +6115,45 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                 line_layout_inputs(
                     &slice.full_range,
                     &line_paragraphs[offset],
-                    line_paragraphs.get(offset + 1).or(following_paragraph.as_ref()),
+                    line_paragraphs
+                        .get(offset + 1)
+                        .or(following_paragraph.as_ref()),
                     style_runs,
                     document_styles,
                 )
             })
             .collect::<Vec<_>>();
         for (input, slice) in line_inputs.iter_mut().zip(line_slices) {
-            input.aligned_indent_width = self.aligned_indent_width_for_line(slice.full_range.start, view,
-                &document_styles.whitespace_shaping_style, document_id, document_revision, &control)?.map(f64::to_bits);
+            input.aligned_indent_width = self
+                .aligned_indent_width_for_line(
+                    slice.full_range.start,
+                    view,
+                    &document_styles.whitespace_shaping_style,
+                    document_id,
+                    document_revision,
+                    &control,
+                )?
+                .map(f64::to_bits);
         }
         let cached_any_line = |offset: usize, slice: &HardLineLayoutSlice| {
-            view.cached_lines.get(&slice.hard_line_index).filter(|cached| {
-                cached.render_run_policy == render_run_policy
-                    && cached.hard_line_range == slice.full_range
-                    && cached.text_coverage == slice.work_range
-                    && slice.checkpoint.is_none()
-                    && cached.inputs == line_inputs[offset]
-            })
+            view.cached_lines
+                .get(&slice.hard_line_index)
+                .filter(|cached| {
+                    cached.render_run_policy == render_run_policy
+                        && cached.hard_line_range == slice.full_range
+                        && cached.text_coverage == slice.work_range
+                        && slice.checkpoint.is_none()
+                        && cached.inputs == line_inputs[offset]
+                })
         };
         // Table rows depend on the whole table's widths and are validated
         // separately against the current measurements.
         let cached_line = |offset: usize, slice: &HardLineLayoutSlice| {
-            if document_styles.table_context.as_ref().is_some_and(|context| context.contains_line(&slice.full_range)) {
+            if document_styles
+                .table_context
+                .as_ref()
+                .is_some_and(|context| context.contains_line(&slice.full_range))
+            {
                 return None;
             }
             cached_any_line(offset, slice)
@@ -5163,9 +6161,17 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
         let mut reused_table_lines = vec![false; line_slices.len()];
         if let Some(context) = &document_styles.table_context {
             for (offset, slice) in line_slices.iter().enumerate() {
-                if let Some(cached) = cached_any_line(offset, slice).filter(|_| context.contains_line(&slice.full_range)) {
-                    reused_table_lines[offset] = self.table_line_reusable(context, &slice.full_range,
-                        document_id, document_revision, view, cached);
+                if let Some(cached) = cached_any_line(offset, slice)
+                    .filter(|_| context.contains_line(&slice.full_range))
+                {
+                    reused_table_lines[offset] = self.table_line_reusable(
+                        context,
+                        &slice.full_range,
+                        document_id,
+                        document_revision,
+                        view,
+                        cached,
+                    );
                 }
             }
         }
@@ -5174,7 +6180,12 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
             .zip(line_slices)
             .enumerate()
             .map(|(offset, (line, slice))| {
-                if document_styles.table_context.as_ref().is_some_and(|context| context.contains_line(&slice.full_range)) || cached_line(offset, slice).is_some() {
+                if document_styles
+                    .table_context
+                    .as_ref()
+                    .is_some_and(|context| context.contains_line(&slice.full_range))
+                    || cached_line(offset, slice).is_some()
+                {
                     Ok(Vec::new())
                 } else {
                     fragment_range_at_graphemes(region_text, line.clone(), &control)
@@ -5197,10 +6208,20 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                 &paragraph.style.default_shaping_style
             };
             let right_to_left = line_slices[offset].checkpoint.as_ref().map_or_else(
-                || paragraph_is_right_to_left(&paragraph.style, &region_text[line.clone()], text_origin + line.start),
+                || {
+                    paragraph_is_right_to_left(
+                        &paragraph.style,
+                        &region_text[line.clone()],
+                        text_origin + line.start,
+                    )
+                },
                 |checkpoint| checkpoint.right_to_left,
             );
-            let direction = if right_to_left { TextDirection::RightToLeft } else { TextDirection::LeftToRight };
+            let direction = if right_to_left {
+                TextDirection::RightToLeft
+            } else {
+                TextDirection::LeftToRight
+            };
             for (index, range) in ranges.iter().enumerate() {
                 if index % MAX_CANCELLABLE_SHAPE_BATCH_FRAGMENTS == 0 {
                     control.checkpoint()?;
@@ -5267,8 +6288,20 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
         if let Some(context) = &document_styles.table_context {
             for (index, slice) in line_slices.iter().enumerate() {
                 if context.contains_line(&slice.full_range) && !reused_table_lines[index] {
-                    self.table_line(context, &slice.full_range, document_id, document_revision, view,
-                        slice.hard_line_index, layout_revision, content_insets, &line_paragraphs[index].style, 0., true, &control)?;
+                    self.table_line(
+                        context,
+                        &slice.full_range,
+                        document_id,
+                        document_revision,
+                        view,
+                        slice.hard_line_index,
+                        layout_revision,
+                        content_insets,
+                        &line_paragraphs[index].style,
+                        0.,
+                        true,
+                        &control,
+                    )?;
                 }
             }
         }
@@ -5278,29 +6311,84 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
         for (line_offset, line_slice) in line_slices.iter().enumerate() {
             control.checkpoint()?;
             let hard_line_index = line_slice.hard_line_index;
-            let cached = if reused_table_lines[line_offset] { cached_any_line(line_offset, line_slice) }
-                else { cached_line(line_offset, line_slice) };
-            if let Some(context) = document_styles.table_context.as_ref().filter(|_| !reused_table_lines[line_offset]) {
+            let cached = if reused_table_lines[line_offset] {
+                cached_any_line(line_offset, line_slice)
+            } else {
+                cached_line(line_offset, line_slice)
+            };
+            if let Some(context) = document_styles
+                .table_context
+                .as_ref()
+                .filter(|_| !reused_table_lines[line_offset])
+            {
                 let paragraph = &line_paragraphs[line_offset];
                 let origin = if starts_document(hard_line_index, &paragraph.style) {
                     (content_insets.top + block_box::before(&paragraph.style) * view.scale).max(0.)
-                } else { 0. };
-                if let Some((mut rows, height)) = self.table_line(context, &line_slice.full_range, document_id,
-                    document_revision, view, hard_line_index, layout_revision, content_insets, &paragraph.style,
-                    origin, false, &control)? {
-                    let next = line_paragraphs.get(line_offset + 1).or(following_paragraph.as_ref())
+                } else {
+                    0.
+                };
+                if let Some((mut rows, height)) = self.table_line(
+                    context,
+                    &line_slice.full_range,
+                    document_id,
+                    document_revision,
+                    view,
+                    hard_line_index,
+                    layout_revision,
+                    content_insets,
+                    &paragraph.style,
+                    origin,
+                    false,
+                    &control,
+                )? {
+                    let next = line_paragraphs
+                        .get(line_offset + 1)
+                        .or(following_paragraph.as_ref())
                         .filter(|_| !ends_document(&paragraph.style));
-                    let (height, gap) = table_line_flow_height(height + origin, &rows, paragraph,
-                        next, content_insets.bottom, view.scale);
+                    let (height, gap) = table_line_flow_height(
+                        height + origin,
+                        &rows,
+                        paragraph,
+                        next,
+                        content_insets.bottom,
+                        view.scale,
+                    );
                     if let Some(row) = rows.first_mut().filter(|row| row.table_cell.is_some()) {
-                        decorate_block_row(row, &paragraph.style, gap, content_insets.left,
-                            usable_width, view.scale, paragraph.style.base_direction == WritingDirection::RightToLeft);
-                        self.shape_alert_titles(row, &paragraph.style, document_id, document_revision, view.scale, &control)?;
+                        decorate_block_row(
+                            row,
+                            &paragraph.style,
+                            gap,
+                            content_insets.left,
+                            usable_width,
+                            view.scale,
+                            paragraph.style.base_direction == WritingDirection::RightToLeft,
+                        );
+                        self.shape_alert_titles(
+                            row,
+                            &paragraph.style,
+                            document_id,
+                            document_revision,
+                            view.scale,
+                            &control,
+                        )?;
                     }
-                    lines.push(RegionalHardLineLayout { layout_revision, hard_line_index,
-                        hard_line_range: line_slice.full_range.clone(), text_coverage: line_slice.full_range.clone(),
-                        rows, height: f64::from(height), height_is_exact: true, next_checkpoint: None,
-                        diagnostics: Vec::new(), render_run_policy, inputs: line_inputs[line_offset].clone(), elided: 0 }.into_retained());
+                    lines.push(
+                        RegionalHardLineLayout {
+                            layout_revision,
+                            hard_line_index,
+                            hard_line_range: line_slice.full_range.clone(),
+                            text_coverage: line_slice.full_range.clone(),
+                            rows,
+                            height: f64::from(height),
+                            height_is_exact: true,
+                            next_checkpoint: None,
+                            diagnostics: Vec::new(),
+                            render_run_policy,
+                            inputs: line_inputs[line_offset].clone(),
+                            elided: 0,
+                        }
+                        .into_retained(),
+                    );
                     continue;
                 }
             }
@@ -5322,18 +6410,46 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                 extends_past_work,
                 &control,
             )?;
-            let whitespace_leading = line_slice.checkpoint.as_ref().map_or(true, |c| c.whitespace_leading);
+            let whitespace_leading = line_slice
+                .checkpoint
+                .as_ref()
+                .map_or(true, |c| c.whitespace_leading);
             let line_default_style = if view.default_style_is_override {
                 &default_style
             } else {
                 &paragraph.style.default_shaping_style
             };
-            let (_, _, tab_units) = self.layout_whitespace_clusters(&mut clusters, region_text, text_origin, &view.whitespace, whitespace_unit,
-                if view.default_style_is_override { &default_style } else { &paragraph.style.default_shaping_style }, style_runs,
-                view.scale, document_id, document_revision, &control,
-                whitespace_leading, line_slice.checkpoint.as_ref().map_or(0.0, |c| c.cumulative_advance))?;
-            self.align_indent_clusters(&mut clusters, line_slice.full_range.start, view,
-                &document_styles.whitespace_shaping_style, document_id, document_revision, &control)?;
+            let (_, _, tab_units) = self.layout_whitespace_clusters(
+                &mut clusters,
+                region_text,
+                text_origin,
+                &view.whitespace,
+                whitespace_unit,
+                if view.default_style_is_override {
+                    &default_style
+                } else {
+                    &paragraph.style.default_shaping_style
+                },
+                style_runs,
+                view.scale,
+                document_id,
+                document_revision,
+                &control,
+                whitespace_leading,
+                line_slice
+                    .checkpoint
+                    .as_ref()
+                    .map_or(0.0, |c| c.cumulative_advance),
+            )?;
+            self.align_indent_clusters(
+                &mut clusters,
+                line_slice.full_range.start,
+                view,
+                &document_styles.whitespace_shaping_style,
+                document_id,
+                document_revision,
+                &control,
+            )?;
             let right_to_left = line_slice.checkpoint.as_ref().map_or_else(
                 || {
                     paragraph_is_right_to_left(
@@ -5351,7 +6467,12 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                 right_to_left,
                 view.scale,
             );
-            fit_inline_images(&mut clusters, &document_styles.inline_images, continuation_box.width, view.scale);
+            fit_inline_images(
+                &mut clusters,
+                &document_styles.inline_images,
+                continuation_box.width,
+                view.scale,
+            );
             let first_row_box = if line_slice.checkpoint.is_none() && paragraph.is_first_hard_line {
                 list_first_row_box(
                     paragraph_first_box,
@@ -5368,26 +6489,52 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                     checkpoint.code_wrap_indent
                 } else {
                     let leading = if extends_past_work
-                        && region_text[local_line_ranges[line_offset].clone()].bytes()
+                        && region_text[local_line_ranges[line_offset].clone()]
+                            .bytes()
                             .all(|byte| byte == b' ' || byte == b'\t')
                     {
                         let tree = line_slice.indentation_tree.as_ref().ok_or(
-                            LayoutError::MalformedMeasurement("a partial Code indent requires its text snapshot"),
+                            LayoutError::MalformedMeasurement(
+                                "a partial Code indent requires its text snapshot",
+                            ),
                         )?;
-                        let (leading, prefix_statistics) = self.code_leading_indent_from_tree(tree, &line_slice.full_range, view,
-                            whitespace_unit, &document_styles.whitespace_shaping_style, line_default_style, style_runs,
-                            document_id, document_revision, &control)?;
-                        work_statistics.segmented_text_bytes += prefix_statistics.segmented_text_bytes;
-                        work_statistics.shaping_fragment_count += prefix_statistics.shaping_fragment_count;
-                        work_statistics.maximum_shaping_fragment_bytes = work_statistics.maximum_shaping_fragment_bytes
+                        let (leading, prefix_statistics) = self.code_leading_indent_from_tree(
+                            tree,
+                            &line_slice.full_range,
+                            view,
+                            whitespace_unit,
+                            &document_styles.whitespace_shaping_style,
+                            line_default_style,
+                            style_runs,
+                            document_id,
+                            document_revision,
+                            &control,
+                        )?;
+                        work_statistics.segmented_text_bytes +=
+                            prefix_statistics.segmented_text_bytes;
+                        work_statistics.shaping_fragment_count +=
+                            prefix_statistics.shaping_fragment_count;
+                        work_statistics.maximum_shaping_fragment_bytes = work_statistics
+                            .maximum_shaping_fragment_bytes
                             .max(prefix_statistics.maximum_shaping_fragment_bytes);
                         leading
                     } else {
-                        whitespace_geometry::leading_indent_advance(&clusters, region_text, text_origin)
+                        whitespace_geometry::leading_indent_advance(
+                            &clusters,
+                            region_text,
+                            text_origin,
+                        )
                     };
-                    let extra = self.code_wrap_extra_indent(line_slice.full_range.start, view,
-                        &document_styles.whitespace_shaping_style, line_default_style, style_runs,
-                        document_id, document_revision, &control)?;
+                    let extra = self.code_wrap_extra_indent(
+                        line_slice.full_range.start,
+                        view,
+                        &document_styles.whitespace_shaping_style,
+                        line_default_style,
+                        style_runs,
+                        document_id,
+                        document_revision,
+                        &control,
+                    )?;
                     (leading + f64::from(extra)) as f32
                 }
             } else {
@@ -5396,7 +6543,8 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
             if !code_wrap_indent.is_finite() {
                 return Err(LayoutError::InvalidGeometry.into());
             }
-            let continuation_box = code_continuation_box(continuation_box, code_wrap_indent, right_to_left);
+            let continuation_box =
+                code_continuation_box(continuation_box, code_wrap_indent, right_to_left);
             let first_row_box = if line_slice.checkpoint.is_some() {
                 continuation_box
             } else {
@@ -5449,7 +6597,9 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                         }
                         width += cluster.advance;
                     }
-                    if !breaks.contains(&clusters[range.end - 1].text_range.end) || width < available {
+                    if !breaks.contains(&clusters[range.end - 1].text_range.end)
+                        || width < available
+                    {
                         row_cluster_ranges.pop();
                     }
                 }
@@ -5465,10 +6615,20 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                 .checkpoint
                 .as_ref()
                 .map_or(0, |checkpoint| checkpoint.completed_visual_rows);
-            let (hard_line_origin, limited_origin) = block_box::editable_flow_position(None,
-                if starts_document(hard_line_index, &paragraph.style) { content_insets.top + block_box::before(&paragraph.style) * view.scale } else { 0. }, view.scale);
+            let (hard_line_origin, limited_origin) = block_box::editable_flow_position(
+                None,
+                if starts_document(hard_line_index, &paragraph.style) {
+                    content_insets.top + block_box::before(&paragraph.style) * view.scale
+                } else {
+                    0.
+                },
+                view.scale,
+            );
             if limited_origin && line_slice.checkpoint.is_none() {
-                diagnostics.push(ShapingDiagnostic { text_range: line_range.clone(), message: block_box::REVERSE_FLOW_DIAGNOSTIC.into() });
+                diagnostics.push(ShapingDiagnostic {
+                    text_range: line_range.clone(),
+                    message: block_box::REVERSE_FLOW_DIAGNOSTIC.into(),
+                });
             }
             let mut y = line_slice.checkpoint.as_ref().map_or_else(
                 || hard_line_origin,
@@ -5605,22 +6765,47 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
             if !extends_past_work {
                 if let Some(next) = next_paragraph {
                     if starts_new_paragraph(paragraph, next) {
-                        let (position, limited) = block_box::editable_flow_position(rows.last().map(|row| row.y),
-                            y + block_box::between(&paragraph.style, &next.style) * view.scale, view.scale);
+                        let (position, limited) = block_box::editable_flow_position(
+                            rows.last().map(|row| row.y),
+                            y + block_box::between(&paragraph.style, &next.style) * view.scale,
+                            view.scale,
+                        );
                         resolved_gap = position - y;
                         y = position;
-                        if limited { diagnostics.push(ShapingDiagnostic { text_range: line_range.clone(), message: block_box::REVERSE_FLOW_DIAGNOSTIC.into() }); }
+                        if limited {
+                            diagnostics.push(ShapingDiagnostic {
+                                text_range: line_range.clone(),
+                                message: block_box::REVERSE_FLOW_DIAGNOSTIC.into(),
+                            });
+                        }
                     }
                 }
             }
-            let plan = BlockDecorationPlan::new(&paragraph.style, content_insets.left, usable_width,
-                view.scale, right_to_left);
+            let plan = BlockDecorationPlan::new(
+                &paragraph.style,
+                content_insets.left,
+                usable_width,
+                view.scale,
+                right_to_left,
+            );
             for row in &mut rows {
                 decorate_block_row_with(row, &paragraph.style, &plan, resolved_gap);
-                self.shape_alert_titles(row, &paragraph.style, document_id, document_revision, view.scale, &control)?;
+                self.shape_alert_titles(
+                    row,
+                    &paragraph.style,
+                    document_id,
+                    document_revision,
+                    view.scale,
+                    &control,
+                )?;
             }
             if !extends_past_work && next_paragraph.is_none() {
-                y = document_end_extent(y, rows.last(), block_box::after(&paragraph.style) * view.scale, content_insets.bottom);
+                y = document_end_extent(
+                    y,
+                    rows.last(),
+                    block_box::after(&paragraph.style) * view.scale,
+                    content_insets.bottom,
+                );
             }
             let height = f64::from(y);
             if !height.is_finite() || height <= 0.0 {
@@ -5639,7 +6824,11 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                 .sum::<f64>();
             let mut next_wrap_break_state = wrap_break_state;
             if extends_past_work {
-                for (index, character) in region_text[line_range.start - text_origin..text_coverage_end - text_origin].chars().enumerate() {
+                for (index, character) in region_text
+                    [line_range.start - text_origin..text_coverage_end - text_origin]
+                    .chars()
+                    .enumerate()
+                {
                     if index % CANCELLATION_CLUSTER_BATCH == 0 {
                         control.checkpoint()?;
                     }
@@ -5649,7 +6838,10 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
             let next_checkpoint = extends_past_work.then(|| LongLineLayoutCheckpoint {
                 wrap_break_state: next_wrap_break_state,
                 code_wrap_indent,
-                whitespace_leading: whitespace_leading && region_text[line_range.start - text_origin..text_coverage_end - text_origin].bytes().all(|b| b == b' ' || b == b'\t'),
+                whitespace_leading: whitespace_leading
+                    && region_text[line_range.start - text_origin..text_coverage_end - text_origin]
+                        .bytes()
+                        .all(|b| b == b' ' || b == b'\t'),
                 document_id,
                 document_revision,
                 configuration_generation: view.configuration_generation,
@@ -5671,25 +6863,33 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                 continuation_width: continuation_box.width,
                 right_to_left,
             });
-            lines.push(RegionalHardLineLayout {
-                render_run_policy,
-                elided: 0,
-                diagnostics: diagnostics.iter().filter(|diagnostic| {
-                    (diagnostic.text_range.start < text_coverage_end
-                        && line_range.start < diagnostic.text_range.end)
-                        || (diagnostic.text_range.is_empty() && line_range.start <= diagnostic.text_range.start
-                            && diagnostic.text_range.start <= text_coverage_end)
-                }).cloned().collect(),
-                layout_revision,
-                hard_line_index,
-                hard_line_range: line_slice.full_range.clone(),
-                text_coverage: line_range.start..text_coverage_end,
-                rows,
-                height,
-                height_is_exact: !extends_past_work,
-                next_checkpoint,
-                inputs: line_inputs[line_offset].clone(),
-            }.into_retained());
+            lines.push(
+                RegionalHardLineLayout {
+                    render_run_policy,
+                    elided: 0,
+                    diagnostics: diagnostics
+                        .iter()
+                        .filter(|diagnostic| {
+                            (diagnostic.text_range.start < text_coverage_end
+                                && line_range.start < diagnostic.text_range.end)
+                                || (diagnostic.text_range.is_empty()
+                                    && line_range.start <= diagnostic.text_range.start
+                                    && diagnostic.text_range.start <= text_coverage_end)
+                        })
+                        .cloned()
+                        .collect(),
+                    layout_revision,
+                    hard_line_index,
+                    hard_line_range: line_slice.full_range.clone(),
+                    text_coverage: line_range.start..text_coverage_end,
+                    rows,
+                    height,
+                    height_is_exact: !extends_past_work,
+                    next_checkpoint,
+                    inputs: line_inputs[line_offset].clone(),
+                }
+                .into_retained(),
+            );
         }
 
         let paint_start = lines.first().expect("nonempty range").text_coverage.start;
@@ -5709,8 +6909,11 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
         normalize_search_paint(
             &mut paint_runs,
             &document_styles.default_paint,
-            lines.iter().flat_map(|line| &line.rows)
-                .flat_map(|row| &row.clusters).map(|cluster| &cluster.text_range),
+            lines
+                .iter()
+                .flat_map(|line| &line.rows)
+                .flat_map(|row| &row.clusters)
+                .map(|cluster| &cluster.text_range),
             document_styles.search_paint_overlay.as_ref(),
         );
         let hard_lines = first_hard_line..requested_end;
@@ -5726,17 +6929,32 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
         diagnostics.retain(|diagnostic| {
             coverage_ranges.iter().any(|range| {
                 diagnostic.text_range.start < range.end && range.start < diagnostic.text_range.end
-                    || (diagnostic.text_range.is_empty() && range.start <= diagnostic.text_range.start
+                    || (diagnostic.text_range.is_empty()
+                        && range.start <= diagnostic.text_range.start
                         && diagnostic.text_range.start <= range.end)
             })
         });
-        work_statistics.table_measured_cells = self.table_cache.measured_cells.saturating_sub(table_work_before.0);
-        work_statistics.table_measured_text_bytes = self.table_cache.measured_text_bytes.saturating_sub(table_work_before.1);
+        work_statistics.table_measured_cells = self
+            .table_cache
+            .measured_cells
+            .saturating_sub(table_work_before.0);
+        work_statistics.table_measured_text_bytes = self
+            .table_cache
+            .measured_text_bytes
+            .saturating_sub(table_work_before.1);
         let default_row_advance = self.default_row_advance(
-            document_id, document_revision,
-            if view.default_style_is_override { &default_style } else { &document_styles.whitespace_shaping_style },
-            document_styles.default_line_spacing, view.scale,
-            measurement_environment_id, metrics_generation, &control,
+            document_id,
+            document_revision,
+            if view.default_style_is_override {
+                &default_style
+            } else {
+                &document_styles.whitespace_shaping_style
+            },
+            document_styles.default_line_spacing,
+            view.scale,
+            measurement_environment_id,
+            metrics_generation,
+            &control,
         )?;
         let result = RegionalLayoutSnapshot {
             whitespace_unit,
@@ -5832,27 +7050,51 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
         // authored spans, images or paragraph direction. Reuse an ordinary
         // shaping request with exactly this font and measurement identity.
         let render_run_policy = self.provider.render_run_policy();
-        let cached_height = self.default_font_metrics.as_ref().filter(|entry| {
-            entry.style == *style && entry.scale_bits == scale.to_bits()
-                && entry.measurement_environment_id == measurement_environment_id
-                && entry.metrics_generation == metrics_generation
-                && entry.render_run_policy == render_run_policy
-        }).map(|entry| entry.height);
-        let natural_height = match cached_height {
-            Some(height) => height,
-            None => match self.shape_cache.entries.iter().rev().find_map(|(entry, _)| {
-                (entry.default_style == *style && entry.scale_bits == scale.to_bits()
+        let cached_height = self
+            .default_font_metrics
+            .as_ref()
+            .filter(|entry| {
+                entry.style == *style
+                    && entry.scale_bits == scale.to_bits()
                     && entry.measurement_environment_id == measurement_environment_id
                     && entry.metrics_generation == metrics_generation
-                    && entry.render_run_policy == render_run_policy)
-                    .then(|| entry.fragment.default_metrics.height())
-            }) {
+                    && entry.render_run_policy == render_run_policy
+            })
+            .map(|entry| entry.height);
+        let natural_height = match cached_height {
+            Some(height) => height,
+            None => match self
+                .shape_cache
+                .entries
+                .iter()
+                .rev()
+                .find_map(|(entry, _)| {
+                    (entry.default_style == *style
+                        && entry.scale_bits == scale.to_bits()
+                        && entry.measurement_environment_id == measurement_environment_id
+                        && entry.metrics_generation == metrics_generation
+                        && entry.render_run_policy == render_run_policy)
+                        .then(|| entry.fragment.default_metrics.height())
+                }) {
                 Some(height) => height,
                 None => self.shape_ranges_with_origin(
-                    document_id, document_revision, "", &[0..0], &[0..0], 0,
-                    &[], &[], std::slice::from_ref(style), &[TextDirection::LeftToRight],
-                    scale, measurement_environment_id, metrics_generation, control,
-                )?[0].default_metrics.height(),
+                    document_id,
+                    document_revision,
+                    "",
+                    &[0..0],
+                    &[0..0],
+                    0,
+                    &[],
+                    &[],
+                    std::slice::from_ref(style),
+                    &[TextDirection::LeftToRight],
+                    scale,
+                    measurement_environment_id,
+                    metrics_generation,
+                    control,
+                )?[0]
+                    .default_metrics
+                    .height(),
             },
         };
         if self.provider.measurement_environment_id() != measurement_environment_id {
@@ -5867,8 +7109,12 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
         }
         if cached_height.is_none() {
             self.default_font_metrics = Some(DefaultFontMetrics {
-                style: style.clone(), scale_bits: scale.to_bits(), measurement_environment_id,
-                metrics_generation, render_run_policy, height: natural_height,
+                style: style.clone(),
+                scale_bits: scale.to_bits(),
+                measurement_environment_id,
+                metrics_generation,
+                render_run_policy,
+                height: natural_height,
             });
         }
         Ok(advance)
@@ -5877,27 +7123,64 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
     /// Replace each alert title placeholder with clusters shaped in its
     /// Heading 4 style and centered on the band, through the same bounded
     /// furniture cache as list labels.
-    fn shape_alert_titles(&mut self, row: &mut VisualRow, paragraph: &ParagraphLayoutStyle,
-        document_id: DocumentId, document_revision: Revision, scale: f32, control: &LayoutRunControl<'_>,
+    fn shape_alert_titles(
+        &mut self,
+        row: &mut VisualRow,
+        paragraph: &ParagraphLayoutStyle,
+        document_id: DocumentId,
+        document_revision: Revision,
+        scale: f32,
+        control: &LayoutRunControl<'_>,
     ) -> Result<(), LayoutComputationError> {
-        while let Some(index) = row.decorations.iter().position(|item|
-            matches!(item.kind, DecorationKind::AlertTitle { .. }) && item.render_run.is_none() && !item.text.is_empty()) {
+        while let Some(index) = row.decorations.iter().position(|item| {
+            matches!(item.kind, DecorationKind::AlertTitle { .. })
+                && item.render_run.is_none()
+                && !item.text.is_empty()
+        }) {
             let placeholder = row.decorations.remove(index);
-            let Some(alert) = paragraph.containers.iter()
-                .find(|container| Some(DecorationOwner::Container(container.id)) == placeholder.owner)
-                .and_then(|container| container.style.alert.as_ref()) else { continue; };
+            let Some(alert) = paragraph
+                .containers
+                .iter()
+                .find(|container| {
+                    Some(DecorationOwner::Container(container.id)) == placeholder.owner
+                })
+                .and_then(|container| container.style.alert.as_ref())
+            else {
+                continue;
+            };
             let mut style = alert.style.clone();
             style.direction = TextDirection::LeftToRight;
             let text = placeholder.text.clone();
             std::mem::swap(&mut self.shape_cache, &mut self.decoration_shape_cache);
-            let result = self.shape_ranges_with_origin(document_id, document_revision, &text, &[0..text.len()],
-                &[0..text.len()], 0, &[], &[], std::slice::from_ref(&style), &[TextDirection::LeftToRight], scale,
-                self.provider.measurement_environment_id(), self.provider.metrics_generation(), control);
+            let result = self.shape_ranges_with_origin(
+                document_id,
+                document_revision,
+                &text,
+                &[0..text.len()],
+                &[0..text.len()],
+                0,
+                &[],
+                &[],
+                std::slice::from_ref(&style),
+                &[TextDirection::LeftToRight],
+                scale,
+                self.provider.measurement_environment_id(),
+                self.provider.metrics_generation(),
+                control,
+            );
             std::mem::swap(&mut self.shape_cache, &mut self.decoration_shape_cache);
             let fragments = result?;
             let shaped = &fragments[0];
-            let ascent = shaped.clusters.iter().map(|cluster| cluster.metrics.ascent).fold(shaped.default_metrics.ascent, f32::max);
-            let descent = shaped.clusters.iter().map(|cluster| cluster.metrics.descent).fold(shaped.default_metrics.descent, f32::max);
+            let ascent = shaped
+                .clusters
+                .iter()
+                .map(|cluster| cluster.metrics.ascent)
+                .fold(shaped.default_metrics.ascent, f32::max);
+            let descent = shaped
+                .clusters
+                .iter()
+                .map(|cluster| cluster.metrics.descent)
+                .fold(shaped.default_metrics.descent, f32::max);
             let bounds = placeholder.typographic_bounds;
             let baseline = bounds.y + (bounds.height - ascent - descent) * 0.5 + ascent;
             let mut x = placeholder.x;
@@ -5905,12 +7188,21 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
             for cluster_index in fragment_visual_order(&shaped.clusters) {
                 let cluster = &shaped.clusters[cluster_index];
                 clusters.push(PositionedDecoration {
-                    kind: placeholder.kind, owner: placeholder.owner, text: text[cluster.text_range.clone()].into(),
-                    x, advance: cluster.advance,
-                    typographic_bounds: position_shaped_bounds(cluster.typographic_bounds, x, baseline),
+                    kind: placeholder.kind,
+                    owner: placeholder.owner,
+                    text: text[cluster.text_range.clone()].into(),
+                    x,
+                    advance: cluster.advance,
+                    typographic_bounds: position_shaped_bounds(
+                        cluster.typographic_bounds,
+                        x,
+                        baseline,
+                    ),
                     ink_bounds: position_shaped_bounds(cluster.ink_bounds, x, baseline),
-                    render_run: cluster.render_run.clone(), paint: placeholder.paint.clone(),
-                    font_size: placeholder.font_size, baseline,
+                    render_run: cluster.render_run.clone(),
+                    paint: placeholder.paint.clone(),
+                    font_size: placeholder.font_size,
+                    baseline,
                 });
                 x += cluster.advance;
             }
@@ -5939,7 +7231,11 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
         // The trailing measured space is the gutter gap, never document text.
         // A capital plus a space obtains the paragraph font's native cap height
         // and gutter gap through the same bounded furniture shaping cache.
-        let text = if paragraph.task_checkbox.is_some() { "H ".to_owned() } else { format!("{marker} ") };
+        let text = if paragraph.task_checkbox.is_some() {
+            "H ".to_owned()
+        } else {
+            format!("{marker} ")
+        };
         let mut style = override_style
             .unwrap_or(&paragraph.default_shaping_style)
             .clone();
@@ -5991,21 +7287,44 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
             let cap_height = shaped.default_metrics.cap_height;
             // Some fonts omit the cap-height metric. Their shaped capital is
             // still authoritative geometry, unlike an em/ascent percentage.
-            let size = if cap_height > 0.0 { cap_height } else {
-                shaped.clusters.iter().find(|cluster| cluster.text_range.start == 0)
+            let size = if cap_height > 0.0 {
+                cap_height
+            } else {
+                shaped
+                    .clusters
+                    .iter()
+                    .find(|cluster| cluster.text_range.start == 0)
                     .map_or(0.0, |cluster| cluster.ink_bounds.height)
             };
-            let gap: f32 = shaped.clusters.iter().filter(|cluster| cluster.text_range.start >= 1)
-                .map(|cluster| cluster.advance).sum();
-            let x = if right_to_left { row.paragraph_content_x + row.paragraph_content_width + gap }
-                else { row.paragraph_content_x - gap - size };
-            let bounds = LayoutRect { x, y: row.baseline - size, width: size, height: size };
+            let gap: f32 = shaped
+                .clusters
+                .iter()
+                .filter(|cluster| cluster.text_range.start >= 1)
+                .map(|cluster| cluster.advance)
+                .sum();
+            let x = if right_to_left {
+                row.paragraph_content_x + row.paragraph_content_width + gap
+            } else {
+                row.paragraph_content_x - gap - size
+            };
+            let bounds = LayoutRect {
+                x,
+                y: row.baseline - size,
+                width: size,
+                height: size,
+            };
             row.decorations.push(PositionedDecoration {
                 kind: DecorationKind::Checkbox { checked },
                 owner: Some(DecorationOwner::Paragraph(paragraph.block_id)),
-                text: String::new(), x, advance: size,
-                typographic_bounds: bounds, ink_bounds: bounds, render_run: None,
-                paint: paragraph.marker_paint.clone(), font_size: style.size * scale, baseline: 0.,
+                text: String::new(),
+                x,
+                advance: size,
+                typographic_bounds: bounds,
+                ink_bounds: bounds,
+                render_run: None,
+                paint: paragraph.marker_paint.clone(),
+                font_size: style.size * scale,
+                baseline: 0.,
             });
             return Ok(());
         }
@@ -6411,21 +7730,42 @@ fn validate_response(
         .chain(std::iter::once(context_end))
         .collect();
     for image in request.inline_images {
-        if image.text_range.start < context_start || image.text_range.end > context_end
+        if image.text_range.start < context_start
+            || image.text_range.end > context_end
             || image.text_range.len() != 3
-            || shaping_text.get(image.text_range.start - context_start..image.text_range.end - context_start) != Some("\u{fffc}") {
-            return Err(LayoutError::MalformedMeasurement("invalid inline image range"));
+            || shaping_text
+                .get(image.text_range.start - context_start..image.text_range.end - context_start)
+                != Some("\u{fffc}")
+        {
+            return Err(LayoutError::MalformedMeasurement(
+                "invalid inline image range",
+            ));
         }
         grapheme_boundaries.extend([image.text_range.start, image.text_range.end]);
         if request.text_range.contains(&image.text_range.start) {
-            let index = response.clusters.partition_point(|cluster| cluster.text_range.start < image.text_range.start);
-            let Some(cluster) = response.clusters.get(index).filter(|cluster| cluster.text_range == image.text_range) else {
-                return Err(LayoutError::MalformedMeasurement("image must be one atomic cluster"));
+            let index = response
+                .clusters
+                .partition_point(|cluster| cluster.text_range.start < image.text_range.start);
+            let Some(cluster) = response
+                .clusters
+                .get(index)
+                .filter(|cluster| cluster.text_range == image.text_range)
+            else {
+                return Err(LayoutError::MalformedMeasurement(
+                    "image must be one atomic cluster",
+                ));
             };
-            if cluster.advance <= 0. || cluster.typographic_bounds.width <= 0.
+            if cluster.advance <= 0.
+                || cluster.typographic_bounds.width <= 0.
                 || cluster.typographic_bounds.height <= 0.
-                || cluster.caret_stops.iter().any(|caret| caret.text_offset != image.text_range.start && caret.text_offset != image.text_range.end) {
-                return Err(LayoutError::MalformedMeasurement("invalid inline image geometry"));
+                || cluster.caret_stops.iter().any(|caret| {
+                    caret.text_offset != image.text_range.start
+                        && caret.text_offset != image.text_range.end
+                })
+            {
+                return Err(LayoutError::MalformedMeasurement(
+                    "invalid inline image geometry",
+                ));
             }
         }
     }
@@ -6585,19 +7925,26 @@ pub(crate) fn fragment_visual_order(clusters: &[ShapedCluster]) -> Vec<usize> {
 }
 
 /// Return relative image dependencies for both shaping and line-cache keys.
-fn images_for_shaping_span(images: &[ShapeInlineImage], range: &Range<usize>)
-    -> (Vec<ShapeInlineImage>, Vec<ShapeInlineImage>)
-{
+fn images_for_shaping_span(
+    images: &[ShapeInlineImage],
+    range: &Range<usize>,
+) -> (Vec<ShapeInlineImage>, Vec<ShapeInlineImage>) {
     let first = images.partition_point(|image| image.text_range.end <= range.start);
-    let global: Vec<_> = images[first..].iter()
-        .take_while(|image| image.text_range.start < range.end).cloned().collect();
-    let relative = global.iter().map(|image| ShapeInlineImage {
-        text_range: image.text_range.start.saturating_sub(range.start)
-            ..image.text_range.end.saturating_sub(range.start),
-        destination: image.destination.clone(),
-        width: image.width,
-        height: image.height,
-    }).collect();
+    let global: Vec<_> = images[first..]
+        .iter()
+        .take_while(|image| image.text_range.start < range.end)
+        .cloned()
+        .collect();
+    let relative = global
+        .iter()
+        .map(|image| ShapeInlineImage {
+            text_range: image.text_range.start.saturating_sub(range.start)
+                ..image.text_range.end.saturating_sub(range.start),
+            destination: image.destination.clone(),
+            width: image.width,
+            height: image.height,
+        })
+        .collect();
     (global, relative)
 }
 
@@ -6606,35 +7953,63 @@ fn images_for_shaping_span(images: &[ShapeInlineImage], range: &Range<usize>)
 /// Fit the result proportionally within the content width and a 1024-DIP square
 /// after document zoom. Only explicit authored dimensions may enlarge an image.
 /// Width-independent shaping remains reusable across changes to the view width.
-fn fit_inline_images(clusters: &mut [ShapedCluster], images: &[ShapeInlineImage], max_width: f32, scale: f32) {
-    if images.is_empty() { return; }
+fn fit_inline_images(
+    clusters: &mut [ShapedCluster],
+    images: &[ShapeInlineImage],
+    max_width: f32,
+    scale: f32,
+) {
+    if images.is_empty() {
+        return;
+    }
     for cluster in clusters {
         let i = images.partition_point(|image| image.text_range.start < cluster.text_range.start);
-        let Some(image) = images.get(i).filter(|image| image.text_range == cluster.text_range) else { continue; };
+        let Some(image) = images
+            .get(i)
+            .filter(|image| image.text_range == cluster.text_range)
+        else {
+            continue;
+        };
         let intrinsic_width = cluster.advance;
         let intrinsic_height = cluster.typographic_bounds.height;
-        if intrinsic_width <= 0. || intrinsic_height <= 0. { continue; }
-        let width = image.width.filter(|width| *width > 0).map(|width| width as f32 * scale);
-        let height = image.height.filter(|height| *height > 0).map(|height| height as f32 * scale);
+        if intrinsic_width <= 0. || intrinsic_height <= 0. {
+            continue;
+        }
+        let width = image
+            .width
+            .filter(|width| *width > 0)
+            .map(|width| width as f32 * scale);
+        let height = image
+            .height
+            .filter(|height| *height > 0)
+            .map(|height| height as f32 * scale);
         let (width, height) = match (width, height) {
             (Some(width), Some(height)) => (width, height),
             (Some(width), None) => (width, intrinsic_height * (width / intrinsic_width)),
             (None, Some(height)) => (intrinsic_width * (height / intrinsic_height), height),
             (None, None) => (intrinsic_width, intrinsic_height),
         };
-        let ratio = (max_width.max(1.).min(1024.) / width).min(1024. / height).min(1.);
+        let ratio = (max_width.max(1.).min(1024.) / width)
+            .min(1024. / height)
+            .min(1.);
         let horizontal = width * ratio / intrinsic_width;
         let vertical = height * ratio / intrinsic_height;
-        if !horizontal.is_finite() || !vertical.is_finite() { continue; }
+        if !horizontal.is_finite() || !vertical.is_finite() {
+            continue;
+        }
         cluster.advance *= horizontal;
         cluster.metrics.ascent *= vertical;
         cluster.metrics.descent *= vertical;
         cluster.metrics.leading *= vertical;
         for bounds in [&mut cluster.typographic_bounds, &mut cluster.ink_bounds] {
-            bounds.x *= horizontal; bounds.y *= vertical;
-            bounds.width *= horizontal; bounds.height *= vertical;
+            bounds.x *= horizontal;
+            bounds.y *= vertical;
+            bounds.width *= horizontal;
+            bounds.height *= vertical;
         }
-        for caret in &mut cluster.caret_stops { caret.inline_offset *= horizontal; }
+        for caret in &mut cluster.caret_stops {
+            caret.inline_offset *= horizontal;
+        }
     }
 }
 
@@ -6653,7 +8028,9 @@ fn flatten_line_fragments_for_slice(
     };
     for fragment in fragments {
         control.checkpoint()?;
-        empty_metrics.cap_height = empty_metrics.cap_height.max(fragment.default_metrics.cap_height);
+        empty_metrics.cap_height = empty_metrics
+            .cap_height
+            .max(fragment.default_metrics.cap_height);
         empty_metrics.ascent = empty_metrics.ascent.max(fragment.default_metrics.ascent);
         empty_metrics.descent = empty_metrics.descent.max(fragment.default_metrics.descent);
         empty_metrics.leading = empty_metrics.leading.max(fragment.default_metrics.leading);
@@ -6885,10 +8262,14 @@ fn resolve_line_paragraph(
             .iter()
             .position(|paragraph| paragraph.text_range.start == line.start)
             .or_else(|| {
-                paragraphs.iter().position(|paragraph| paragraph.contains_hard_line(line))
+                paragraphs
+                    .iter()
+                    .position(|paragraph| paragraph.contains_hard_line(line))
             })
     } else {
-        paragraphs.iter().position(|paragraph| paragraph.contains_hard_line(line))
+        paragraphs
+            .iter()
+            .position(|paragraph| paragraph.contains_hard_line(line))
     };
     if let Some(index) = paragraph_index {
         let style = paragraphs[index].clone();
@@ -6949,11 +8330,17 @@ fn resolve_flow_line_paragraph(
     let (first_cell, last_cell, row_count) = {
         let cells = &table.rows[row].cells;
         (
-            cells.iter().find(|cell| table.html.is_none() || !cell.missing).map(|cell| &cell.range),
-            cells.iter().rev().find(|cell| table.html.is_none() || !cell.missing).map(|cell| &cell.range),
+            cells
+                .iter()
+                .find(|cell| table.html.is_none() || !cell.missing)
+                .map(|cell| &cell.range),
+            cells
+                .iter()
+                .rev()
+                .find(|cell| table.html.is_none() || !cell.missing)
+                .map(|cell| &cell.range),
             table.rows.len(),
         )
-    
     };
     if let Some(first) = first_cell {
         paragraph = resolve_line_paragraph(first, paragraphs, fallback_style);
@@ -6966,7 +8353,11 @@ fn resolve_flow_line_paragraph(
     paragraph.style.text_range = line.clone();
     let first_row = line.start == table.range.start;
     let last_row = row + 1 == row_count || line.end == table.range.end;
-    paragraph.style.margin_top = if first_row { table_style.margin_top } else { 0. };
+    paragraph.style.margin_top = if first_row {
+        table_style.margin_top
+    } else {
+        0.
+    };
     paragraph.style.margin_bottom = if last_row {
         table_style.margin_bottom
     } else {
@@ -7015,12 +8406,15 @@ fn table_line_flow_height(
             (end, end - height)
         }
         Some(_) => (height, 0.),
-        None => (document_end_extent(
-            height,
-            rows.last(),
-            block_box::after(&paragraph.style) * scale,
-            bottom_inset,
-        ), 0.),
+        None => (
+            document_end_extent(
+                height,
+                rows.last(),
+                block_box::after(&paragraph.style) * scale,
+                bottom_inset,
+            ),
+            0.,
+        ),
     }
 }
 
@@ -7031,36 +8425,71 @@ fn decorate_quote_row(row: &mut VisualRow, paragraph: &ParagraphLayoutStyle, sca
     paint.background = None;
     paint.underline = false;
     paint.strikethrough = false;
-    paint.foreground = crate::document::Color { red: 0.6, green: 0.6, blue: 0.6, alpha: 1.0 };
+    paint.foreground = crate::document::Color {
+        red: 0.6,
+        green: 0.6,
+        blue: 0.6,
+        alpha: 1.0,
+    };
     paint.foreground_is_default = false;
     let mut rectangles = Vec::new();
-    let quote_depth = if paragraph.containers.is_empty() { paragraph.quote_depth.max(usize::from(paragraph.quote_border)) } else { 0 };
+    let quote_depth = if paragraph.containers.is_empty() {
+        paragraph
+            .quote_depth
+            .max(usize::from(paragraph.quote_border))
+    } else {
+        0
+    };
     for depth in 0..quote_depth {
-        rectangles.push((DecorationKind::BlockQuoteBorder, LayoutRect {
-            x: row.paragraph_content_x - (16.0 + 32.0 * depth as f32) * scale,
-            y: row.y, width: 2.0 * scale, height: row.height(),
-        }));
+        rectangles.push((
+            DecorationKind::BlockQuoteBorder,
+            LayoutRect {
+                x: row.paragraph_content_x - (16.0 + 32.0 * depth as f32) * scale,
+                y: row.y,
+                width: 2.0 * scale,
+                height: row.height(),
+            },
+        ));
     }
     if paragraph.thematic_break && row.fragment_index == 0 {
-        rectangles.push((DecorationKind::ThematicBreak, LayoutRect {
-            x: row.paragraph_content_x, y: row.y + row.height() * 0.5,
-            width: row.paragraph_content_width, height: 2.0 * scale,
-        }));
+        rectangles.push((
+            DecorationKind::ThematicBreak,
+            LayoutRect {
+                x: row.paragraph_content_x,
+                y: row.y + row.height() * 0.5,
+                width: row.paragraph_content_width,
+                height: 2.0 * scale,
+            },
+        ));
     }
     for (kind, rect) in rectangles {
         row.decorations.push(PositionedDecoration {
             owner: None,
-            kind, text: String::new(), x: rect.x, advance: rect.width,
-            typographic_bounds: rect, ink_bounds: rect, render_run: None,
-            paint: paint.clone(), font_size: 0.0, baseline: 0.,
+            kind,
+            text: String::new(),
+            x: rect.x,
+            advance: rect.width,
+            typographic_bounds: rect,
+            ink_bounds: rect,
+            render_run: None,
+            paint: paint.clone(),
+            font_size: 0.0,
+            baseline: 0.,
         });
     }
 }
 
 /// Paint row-sized slices of each enclosing normal-flow box. Owner edge flags
 /// let a bounded viewport draw its portion without laying out distant children.
-fn decorate_block_row(row: &mut VisualRow, paragraph: &ParagraphLayoutStyle,
-    resolved_gap: f32, canvas_left: f32, canvas_width: f32, scale: f32, right_to_left: bool) {
+fn decorate_block_row(
+    row: &mut VisualRow,
+    paragraph: &ParagraphLayoutStyle,
+    resolved_gap: f32,
+    canvas_left: f32,
+    canvas_width: f32,
+    scale: f32,
+    right_to_left: bool,
+) {
     let plan = BlockDecorationPlan::new(paragraph, canvas_left, canvas_width, scale, right_to_left);
     decorate_block_row_with(row, paragraph, &plan, resolved_gap);
 }
@@ -7082,64 +8511,140 @@ struct BlockDecorationPlan {
 }
 
 impl BlockDecorationPlan {
-    fn new(paragraph: &ParagraphLayoutStyle, canvas_left: f32, canvas_width: f32, scale: f32,
-        right_to_left: bool) -> Self {
+    fn new(
+        paragraph: &ParagraphLayoutStyle,
+        canvas_left: f32,
+        canvas_width: f32,
+        scale: f32,
+        right_to_left: bool,
+    ) -> Self {
         let (top, bottom) = block_box::vertical_extents(paragraph);
         let mut painting = Vec::new();
         let mut left = canvas_left;
         let mut right = canvas_left + canvas_width;
         for index in 0..=paragraph.containers.len() {
-            let style = paragraph.containers.get(index).map_or(&paragraph.block_box, |container| &container.style);
-            left += (style.margin.left + if right_to_left { style.inline_end } else { style.inline_start }) * scale;
-            right -= (style.margin.right + if right_to_left { style.inline_start } else { style.inline_end }) * scale;
-            let border = [style.border.top, style.border.right, style.border.bottom, style.border.left];
-            if style.language_label.is_some() || style.background.is_some() || style.alert.is_some()
-                || border.iter().any(|weight| !(*weight <= 0.)) {
+            let style = paragraph
+                .containers
+                .get(index)
+                .map_or(&paragraph.block_box, |container| &container.style);
+            left += (style.margin.left
+                + if right_to_left {
+                    style.inline_end
+                } else {
+                    style.inline_start
+                })
+                * scale;
+            right -= (style.margin.right
+                + if right_to_left {
+                    style.inline_start
+                } else {
+                    style.inline_end
+                })
+                * scale;
+            let border = [
+                style.border.top,
+                style.border.right,
+                style.border.bottom,
+                style.border.left,
+            ];
+            if style.language_label.is_some()
+                || style.background.is_some()
+                || style.alert.is_some()
+                || border.iter().any(|weight| !(*weight <= 0.))
+            {
                 painting.push((index, left, right));
             }
             left += (style.border.left + style.padding.left) * scale;
             right -= (style.border.right + style.padding.right) * scale;
         }
-        Self { top, bottom, scale, canvas: (canvas_left, canvas_left + canvas_width), painting }
+        Self {
+            top,
+            bottom,
+            scale,
+            canvas: (canvas_left, canvas_left + canvas_width),
+            painting,
+        }
     }
 }
 
-fn decorate_block_row_with(row: &mut VisualRow, paragraph: &ParagraphLayoutStyle,
-    plan: &BlockDecorationPlan, resolved_gap: f32) {
-    let BlockDecorationPlan { top, bottom, scale, .. } = plan;
+fn decorate_block_row_with(
+    row: &mut VisualRow,
+    paragraph: &ParagraphLayoutStyle,
+    plan: &BlockDecorationPlan,
+    resolved_gap: f32,
+) {
+    let BlockDecorationPlan {
+        top, bottom, scale, ..
+    } = plan;
     let scale = *scale;
     // A table row is one normal-flow slice, including its cell and table
     // padding/borders. Individual cell text rows never own enclosing boxes.
     let (first, last, start_y, end_y) = if let Some(cell) = &row.table_cell {
-        (true, true, cell.table_row_rect.y, cell.table_row_rect.y + cell.table_row_rect.height)
+        (
+            true,
+            true,
+            cell.table_row_rect.y,
+            cell.table_row_rect.y + cell.table_row_rect.height,
+        )
     } else {
-        (row.text_range.start == paragraph.text_range.start && row.fragment_index == 0,
+        (
+            row.text_range.start == paragraph.text_range.start && row.fragment_index == 0,
             !row.wraps_to_next && row.text_range.end >= paragraph.text_range.end,
-            row.y, row.y + row.height())
+            row.y,
+            row.y + row.height(),
+        )
     };
     // Parent owners must precede table/cell owners in paint order, so a quote
     // background cannot paint over the table's own background or borders.
-    let mut child_decorations = if row.table_cell.is_some() { std::mem::take(&mut row.decorations) } else { Vec::new() };
+    let mut child_decorations = if row.table_cell.is_some() {
+        std::mem::take(&mut row.decorations)
+    } else {
+        Vec::new()
+    };
     let gap = if last { resolved_gap } else { 0. };
     let default_paint = ResolvedTextPaint::default();
     for &(index, left, right) in &plan.painting {
-        let (style, starts, ends, quote) = if let Some(container) = paragraph.containers.get(index) {
-            (&container.style, container.starts_here, container.ends_here,
-                matches!(container.kind, crate::document::ContainerKind::Quote))
-        } else { (&paragraph.block_box, true, true, false) };
+        let (style, starts, ends, quote) = if let Some(container) = paragraph.containers.get(index)
+        {
+            (
+                &container.style,
+                container.starts_here,
+                container.ends_here,
+                matches!(container.kind, crate::document::ContainerKind::Quote),
+            )
+        } else {
+            (&paragraph.block_box, true, true, false)
+        };
         let is_top = first && starts;
         let is_bottom = last && ends;
         let y = start_y - if is_top { top[index] * scale } else { 0. };
-        let end = end_y + if is_bottom { bottom[index] * scale } else { gap };
-        let rect = LayoutRect { x: left, y, width: (right - left).max(0.), height: (end - y).max(0.) };
-        let owner = paragraph.containers.get(index).map_or(DecorationOwner::Paragraph(paragraph.block_id),
-            |container| DecorationOwner::Container(container.id));
+        let end = end_y
+            + if is_bottom {
+                bottom[index] * scale
+            } else {
+                gap
+            };
+        let rect = LayoutRect {
+            x: left,
+            y,
+            width: (right - left).max(0.),
+            height: (end - y).max(0.),
+        };
+        let owner = paragraph.containers.get(index).map_or(
+            DecorationOwner::Paragraph(paragraph.block_id),
+            |container| DecorationOwner::Container(container.id),
+        );
         let mut paint = default_paint.clone();
         // Background covers content and padding, stopping at the inner border
         // edge. Only the first/last slice owns a horizontal border. Partition
         // the four border strips too, so translucent corners paint just once.
         let inner_top = y + if is_top { style.border.top * scale } else { 0. };
-        let inner_bottom = end - if is_bottom { style.border.bottom * scale } else { 0. };
+        let inner_bottom = end
+            - if is_bottom {
+                style.border.bottom * scale
+            } else {
+                0.
+            };
         let inner_rect = LayoutRect {
             x: left + style.border.left * scale,
             y: inner_top,
@@ -7150,42 +8655,114 @@ fn decorate_block_row_with(row: &mut VisualRow, paragraph: &ParagraphLayoutStyle
             if let Some(language) = &style.language_label {
                 // Native frontends paint this overlay beneath the code glyphs;
                 // its bounds never reserve space in the normal-flow box.
-                let text = if style.language_picker_disabled { language.clone() } else { format!("{language} ▾") };
+                let text = if style.language_picker_disabled {
+                    language.clone()
+                } else {
+                    format!("{language} ▾")
+                };
                 let inset_x = (4.0 * scale).min(inner_rect.width * 0.5);
                 let inset_y = (2.0 * scale).min(inner_rect.height);
-                let width = (text.chars().count() as f32 * 6.7 * scale).min(220.0 * scale)
+                let width = (text.chars().count() as f32 * 6.7 * scale)
+                    .min(220.0 * scale)
                     .min((inner_rect.width - inset_x * 2.0).max(0.0));
-                let bounds = LayoutRect { x: inner_rect.x + inner_rect.width - width - inset_x,
-                    y: inner_top + inset_y, width,
-                    height: (16.0 * scale).min((inner_rect.height - inset_y).max(0.0)) };
+                let bounds = LayoutRect {
+                    x: inner_rect.x + inner_rect.width - width - inset_x,
+                    y: inner_top + inset_y,
+                    width,
+                    height: (16.0 * scale).min((inner_rect.height - inset_y).max(0.0)),
+                };
                 let mut label_paint = ResolvedTextPaint::default();
                 label_paint.foreground = style.foreground;
                 label_paint.foreground_is_default = style.foreground_is_default;
-                row.decorations.push(PositionedDecoration { kind: DecorationKind::CodeLanguage { picker_disabled: style.language_picker_disabled },
-                    owner: Some(owner), text, x: bounds.x, advance: width, typographic_bounds: bounds,
-                    ink_bounds: bounds, render_run: None, paint: label_paint, font_size: 11.0 * scale, baseline: 0. });
+                row.decorations.push(PositionedDecoration {
+                    kind: DecorationKind::CodeLanguage {
+                        picker_disabled: style.language_picker_disabled,
+                    },
+                    owner: Some(owner),
+                    text,
+                    x: bounds.x,
+                    advance: width,
+                    typographic_bounds: bounds,
+                    ink_bounds: bounds,
+                    render_run: None,
+                    paint: label_paint,
+                    font_size: 11.0 * scale,
+                    baseline: 0.,
+                });
             }
             if let Some(alert) = &style.alert {
-                push_alert_heading(row, owner, alert, inner_rect.x + style.padding.left * scale,
-                    inner_top + style.padding.top * scale, scale);
+                push_alert_heading(
+                    row,
+                    owner,
+                    alert,
+                    inner_rect.x + style.padding.left * scale,
+                    inner_top + style.padding.top * scale,
+                    scale,
+                );
             }
         }
         if let Some(color) = style.background {
             paint.foreground = color;
             paint.foreground_is_default = false;
-            push_box_rectangle(row, owner, DecorationKind::BlockBackground, inner_rect, paint.clone());
+            push_box_rectangle(
+                row,
+                owner,
+                DecorationKind::BlockBackground,
+                inner_rect,
+                paint.clone(),
+            );
         }
         let borders = [
-            (is_top, style.border.top, LayoutRect { height: style.border.top * scale, ..rect }),
-            (true, style.border.right, LayoutRect { x: right - style.border.right * scale, width: style.border.right * scale, y: inner_top, height: inner_rect.height }),
-            (is_bottom, style.border.bottom, LayoutRect { y: end - style.border.bottom * scale, height: style.border.bottom * scale, ..rect }),
-            (true, style.border.left, LayoutRect { x: left, width: style.border.left * scale, y: inner_top, height: inner_rect.height }),
+            (
+                is_top,
+                style.border.top,
+                LayoutRect {
+                    height: style.border.top * scale,
+                    ..rect
+                },
+            ),
+            (
+                true,
+                style.border.right,
+                LayoutRect {
+                    x: right - style.border.right * scale,
+                    width: style.border.right * scale,
+                    y: inner_top,
+                    height: inner_rect.height,
+                },
+            ),
+            (
+                is_bottom,
+                style.border.bottom,
+                LayoutRect {
+                    y: end - style.border.bottom * scale,
+                    height: style.border.bottom * scale,
+                    ..rect
+                },
+            ),
+            (
+                true,
+                style.border.left,
+                LayoutRect {
+                    x: left,
+                    width: style.border.left * scale,
+                    y: inner_top,
+                    height: inner_rect.height,
+                },
+            ),
         ];
         for (side, (visible, weight, bounds)) in borders.into_iter().enumerate() {
-            if !visible || weight <= 0. { continue; }
+            if !visible || weight <= 0. {
+                continue;
+            }
             paint.foreground = style.border_colors[side].unwrap_or(style.foreground);
-            paint.foreground_is_default = style.border_colors[side].is_none() && style.foreground_is_default;
-            let kind = if quote && side == 3 { DecorationKind::BlockQuoteBorder } else { DecorationKind::BlockBorder };
+            paint.foreground_is_default =
+                style.border_colors[side].is_none() && style.foreground_is_default;
+            let kind = if quote && side == 3 {
+                DecorationKind::BlockQuoteBorder
+            } else {
+                DecorationKind::BlockBorder
+            };
             push_box_rectangle(row, owner, kind, bounds, paint.clone());
         }
     }
@@ -7196,8 +8773,17 @@ fn decorate_block_row_with(row: &mut VisualRow, paragraph: &ParagraphLayoutStyle
         }
         // A diff gap represents a source paragraph by a single empty
         // line. Its displayed end can precede the source paragraph's end.
-        if divider.positions.after && !row.wraps_to_next && row.text_range.end == row.hard_line_range.end {
-            push_collapsed_divider(row, paragraph, divider, plan, end_y + divider.filler_after * scale);
+        if divider.positions.after
+            && !row.wraps_to_next
+            && row.text_range.end == row.hard_line_range.end
+        {
+            push_collapsed_divider(
+                row,
+                paragraph,
+                divider,
+                plan,
+                end_y + divider.filler_after * scale,
+            );
         }
     }
     row.decorations.append(&mut child_decorations);
@@ -7205,65 +8791,156 @@ fn decorate_block_row_with(row: &mut VisualRow, paragraph: &ParagraphLayoutStyle
 
 /// The divider band fills the margin that stands for collapsed lines, across
 /// the whole canvas, with its rules inside its top and bottom edges.
-fn push_collapsed_divider(row: &mut VisualRow, paragraph: &ParagraphLayoutStyle,
-    divider: &block_box::CollapsedDivider, plan: &BlockDecorationPlan, y: f32) {
+fn push_collapsed_divider(
+    row: &mut VisualRow,
+    paragraph: &ParagraphLayoutStyle,
+    divider: &block_box::CollapsedDivider,
+    plan: &BlockDecorationPlan,
+    y: f32,
+) {
     let owner = DecorationOwner::Paragraph(paragraph.block_id);
     let (left, right) = plan.canvas;
     let height = divider.height * plan.scale;
-    let band = LayoutRect { x: left, y, width: (right - left).max(0.), height };
+    let band = LayoutRect {
+        x: left,
+        y,
+        width: (right - left).max(0.),
+        height,
+    };
     let mut paint = ResolvedTextPaint::default();
     if let Some(color) = divider.background {
         paint.foreground = color;
         paint.foreground_is_default = false;
-        push_box_rectangle(row, owner, DecorationKind::CollapsedContext { rule: false }, band, paint.clone());
+        push_box_rectangle(
+            row,
+            owner,
+            DecorationKind::CollapsedContext { rule: false },
+            band,
+            paint.clone(),
+        );
     }
     for (index, (width, color)) in divider.rules.iter().enumerate() {
         let weight = (width * plan.scale).min(height * 0.5);
-        if !(weight > 0.) { continue; }
+        if !(weight > 0.) {
+            continue;
+        }
         paint.foreground = color.unwrap_or(paragraph.block_box.foreground);
         paint.foreground_is_default = color.is_none() && paragraph.block_box.foreground_is_default;
-        let rule = LayoutRect { y: if index == 0 { y } else { y + height - weight }, height: weight, ..band };
-        push_box_rectangle(row, owner, DecorationKind::CollapsedContext { rule: true }, rule, paint.clone());
+        let rule = LayoutRect {
+            y: if index == 0 { y } else { y + height - weight },
+            height: weight,
+            ..band
+        };
+        push_box_rectangle(
+            row,
+            owner,
+            DecorationKind::CollapsedContext { rule: true },
+            rule,
+            paint.clone(),
+        );
     }
 }
 
 /// Whether a hard line begins the laid-out document: the first line, or the
 /// first shown line after diff mode collapses the lines before it.
 pub(crate) fn starts_document(hard_line_index: usize, paragraph: &ParagraphLayoutStyle) -> bool {
-    hard_line_index == 0 || paragraph.block_box.collapsed_divider.as_ref().is_some_and(|divider| divider.positions.before)
+    hard_line_index == 0
+        || paragraph
+            .block_box
+            .collapsed_divider
+            .as_ref()
+            .is_some_and(|divider| divider.positions.before)
 }
 
 /// Whether a paragraph ends the laid-out document although lines follow it:
 /// diff mode collapses every one of them.
 pub(crate) fn ends_document(paragraph: &ParagraphLayoutStyle) -> bool {
-    paragraph.block_box.collapsed_divider.as_ref().is_some_and(|divider| divider.positions.ends_document)
+    paragraph
+        .block_box
+        .collapsed_divider
+        .as_ref()
+        .is_some_and(|divider| divider.positions.ends_document)
 }
 
 /// The icon is one title em square, vertically centered in the band, in the
 /// title's color. The title is a placeholder spanning the band until
 /// `shape_alert_titles` replaces it with shaped clusters on a baseline.
-fn push_alert_heading(row: &mut VisualRow, owner: DecorationOwner, alert: &block_box::AlertHeading,
-    x: f32, top: f32, scale: f32) {
+fn push_alert_heading(
+    row: &mut VisualRow,
+    owner: DecorationOwner,
+    alert: &block_box::AlertHeading,
+    x: f32,
+    top: f32,
+    scale: f32,
+) {
     let size = alert.style.size * scale;
     let height = alert.height() * scale;
-    let icon = LayoutRect { x, y: top + (height - size) * 0.5, width: size, height: size };
-    row.decorations.push(PositionedDecoration { kind: DecorationKind::AlertIcon { kind: alert.kind },
-        owner: Some(owner), text: String::new(), x, advance: size, typographic_bounds: icon, ink_bounds: icon,
-        render_run: None, paint: alert.paint.clone(), font_size: size, baseline: 0. });
+    let icon = LayoutRect {
+        x,
+        y: top + (height - size) * 0.5,
+        width: size,
+        height: size,
+    };
+    row.decorations.push(PositionedDecoration {
+        kind: DecorationKind::AlertIcon { kind: alert.kind },
+        owner: Some(owner),
+        text: String::new(),
+        x,
+        advance: size,
+        typographic_bounds: icon,
+        ink_bounds: icon,
+        render_run: None,
+        paint: alert.paint.clone(),
+        font_size: size,
+        baseline: 0.,
+    });
     let title = alert.kind.title();
     let start = x + size * 1.5;
     let width = title.chars().count() as f32 * size * 0.65;
-    let bounds = LayoutRect { x: start, y: top, width, height };
-    row.decorations.push(PositionedDecoration { kind: DecorationKind::AlertTitle { kind: alert.kind },
-        owner: Some(owner), text: title.into(), x: start, advance: width, typographic_bounds: bounds, ink_bounds: bounds,
-        render_run: None, paint: alert.paint.clone(), font_size: size, baseline: top + height * 0.8 });
+    let bounds = LayoutRect {
+        x: start,
+        y: top,
+        width,
+        height,
+    };
+    row.decorations.push(PositionedDecoration {
+        kind: DecorationKind::AlertTitle { kind: alert.kind },
+        owner: Some(owner),
+        text: title.into(),
+        x: start,
+        advance: width,
+        typographic_bounds: bounds,
+        ink_bounds: bounds,
+        render_run: None,
+        paint: alert.paint.clone(),
+        font_size: size,
+        baseline: top + height * 0.8,
+    });
 }
 
-fn push_box_rectangle(row: &mut VisualRow, owner: DecorationOwner, kind: DecorationKind, rect: LayoutRect, paint: ResolvedTextPaint) {
-    if rect.width <= 0. || rect.height <= 0. { return; }
-    row.decorations.push(PositionedDecoration { kind, owner: Some(owner), text: String::new(), x: rect.x,
-        advance: rect.width, typographic_bounds: rect, ink_bounds: rect, render_run: None,
-        paint, font_size: 0., baseline: 0. });
+fn push_box_rectangle(
+    row: &mut VisualRow,
+    owner: DecorationOwner,
+    kind: DecorationKind,
+    rect: LayoutRect,
+    paint: ResolvedTextPaint,
+) {
+    if rect.width <= 0. || rect.height <= 0. {
+        return;
+    }
+    row.decorations.push(PositionedDecoration {
+        kind,
+        owner: Some(owner),
+        text: String::new(),
+        x: rect.x,
+        advance: rect.width,
+        typographic_bounds: rect,
+        ink_bounds: rect,
+        render_run: None,
+        paint,
+        font_size: 0.,
+        baseline: 0.,
+    });
 }
 
 fn starts_new_paragraph(current: &LineParagraphLayout, next: &LineParagraphLayout) -> bool {
@@ -7296,7 +8973,11 @@ fn paragraph_row_boxes(
 }
 
 /// A continuation indent is paragraph margin geometry, never text or a run.
-fn code_continuation_box(base: ParagraphRowBox, indent: f32, right_to_left: bool) -> ParagraphRowBox {
+fn code_continuation_box(
+    base: ParagraphRowBox,
+    indent: f32,
+    right_to_left: bool,
+) -> ParagraphRowBox {
     if right_to_left {
         row_box(base.x, base.x + base.width - indent)
     } else {
@@ -7371,7 +9052,11 @@ fn aligned_row_x(
     }
 }
 
-fn paragraph_row_advance(paragraph: &ParagraphLayoutStyle, row_height: f32, font_height: f32) -> f32 {
+fn paragraph_row_advance(
+    paragraph: &ParagraphLayoutStyle,
+    row_height: f32,
+    font_height: f32,
+) -> f32 {
     if paragraph.image_paragraph {
         // The image occupies its fitted height. Only the extra space that the
         // paragraph font would receive is added below it.
@@ -7476,7 +9161,11 @@ fn line_break_opportunities(
         }
     }
     control.checkpoint()?;
-    result.insert(origin.checked_add(line.len()).ok_or(LayoutError::InvalidTextOffset(origin))?);
+    result.insert(
+        origin
+            .checked_add(line.len())
+            .ok_or(LayoutError::InvalidTextOffset(origin))?,
+    );
     Ok(result)
 }
 
@@ -7493,12 +9182,7 @@ fn line_break_opportunities_for_slice(
         .ok_or(LayoutError::InvalidTextOffset(work_start))?;
     // Exact break state comes from the hard-line start or the resume checkpoint;
     // shaping context alone cannot recover arbitrary Unicode prefix state.
-    line_break_opportunities(
-        &captured[local_work_start..],
-        work_start,
-        state,
-        control,
-    )
+    line_break_opportunities(&captured[local_work_start..], work_start, state, control)
 }
 
 /// Split `text` into hard-line ranges expressed from `origin`, checkpointing
@@ -7535,8 +9219,12 @@ fn hard_line_ranges_cancellable(
 /// Synchronous counterpart of [`hard_line_ranges_cancellable`]. A scan which
 /// cannot be cancelled cannot fail.
 pub(crate) fn hard_line_ranges(text: &str, origin: usize) -> Vec<Range<usize>> {
-    hard_line_ranges_cancellable(text, origin, &LayoutRunControl::synchronous(&NeverCancelled))
-        .expect("a never-cancelled hard-line scan cannot fail")
+    hard_line_ranges_cancellable(
+        text,
+        origin,
+        &LayoutRunControl::synchronous(&NeverCancelled),
+    )
+    .expect("a never-cancelled hard-line scan cannot fail")
 }
 
 fn logical_grapheme_boundaries(
@@ -7551,7 +9239,11 @@ fn logical_grapheme_boundaries(
             control.checkpoint()?;
         }
         index += 1;
-        boundaries.push(origin.checked_add(offset).ok_or(LayoutError::InvalidTextOffset(origin))?);
+        boundaries.push(
+            origin
+                .checked_add(offset)
+                .ok_or(LayoutError::InvalidTextOffset(origin))?,
+        );
         Ok::<(), LayoutComputationError>(())
     };
     // Clusters always break after a line feed. Within a line, two adjacent
@@ -7786,11 +9478,33 @@ mod tests {
     #[test]
     fn ascii_grapheme_fast_path_matches_unicode_segmentation() {
         let control = LayoutRunControl::synchronous(&NeverCancelled);
-        for text in ["", "a", "ab\r\ncd\n", "\r\n\r\n", "\r\r\n\n", "plain prose.\nnext line",
-            "e\u{301} x\ny", "a\u{200D}b", "\n\u{301}", "abc\r", "\r", "x\r\n\u{301}y", "👩🏽‍💻 ok\nfine\r\nend"] {
-            let expected: Vec<usize> = text.grapheme_indices(true).map(|(offset, _)| offset + 7)
-                .chain(std::iter::once(text.len() + 7)).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
-            assert_eq!(logical_grapheme_boundaries(text, 7, &control).unwrap(), expected, "{text:?}");
+        for text in [
+            "",
+            "a",
+            "ab\r\ncd\n",
+            "\r\n\r\n",
+            "\r\r\n\n",
+            "plain prose.\nnext line",
+            "e\u{301} x\ny",
+            "a\u{200D}b",
+            "\n\u{301}",
+            "abc\r",
+            "\r",
+            "x\r\n\u{301}y",
+            "👩🏽‍💻 ok\nfine\r\nend",
+        ] {
+            let expected: Vec<usize> = text
+                .grapheme_indices(true)
+                .map(|(offset, _)| offset + 7)
+                .chain(std::iter::once(text.len() + 7))
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            assert_eq!(
+                logical_grapheme_boundaries(text, 7, &control).unwrap(),
+                expected,
+                "{text:?}"
+            );
         }
     }
 
@@ -8122,7 +9836,8 @@ mod tests {
         );
         assert!(row.clusters.iter().all(|cluster| {
             cluster
-                .render_run.as_ref()
+                .render_run
+                .as_ref()
                 .is_some_and(|run| run.metrics_generation == MetricsGeneration(1))
         }));
         let ink = row.ink_bounds().unwrap();
@@ -8139,8 +9854,15 @@ mod tests {
         styles.paragraphs[0].default_shaping_style.size = 34.0;
         let mut engine = LayoutEngine::new(crate::layout::MockTextMeasurementProvider::new());
         let mut view = ViewLayout::new(300.0, 100.0);
-        engine.relayout_styled_text(document.id(), document.revision(), document.text(),
-            styles.clone(), &mut view).unwrap();
+        engine
+            .relayout_styled_text(
+                document.id(),
+                document.revision(),
+                document.text(),
+                styles.clone(),
+                &mut view,
+            )
+            .unwrap();
         let base_advance = 17.0 * 1.12 * 1.5;
         assert!((view.snapshot().unwrap().default_row_advance - base_advance).abs() < 0.001);
         assert!((view.snapshot().unwrap().rows[0].height() - 34.0 * 1.12).abs() < 0.001);
@@ -8149,40 +9871,111 @@ mod tests {
         // Wrapping, viewport size and the visible paragraph's font do not
         // change the ordinary paragraph basis or repeat its measurement.
         view.resize(60.0, 40.0);
-        engine.relayout_styled_text(document.id(), document.revision(), document.text(),
-            styles.clone(), &mut view).unwrap();
+        engine
+            .relayout_styled_text(
+                document.id(),
+                document.revision(),
+                document.text(),
+                styles.clone(),
+                &mut view,
+            )
+            .unwrap();
         assert_eq!(engine.provider().request_calls(), requests);
         assert!((view.snapshot().unwrap().default_row_advance - base_advance).abs() < 0.001);
         styles.paragraphs[0].default_shaping_style.size = 60.0;
-        engine.relayout_styled_text(document.id(), document.revision(), document.text(),
-            styles.clone(), &mut view).unwrap();
+        engine
+            .relayout_styled_text(
+                document.id(),
+                document.revision(),
+                document.text(),
+                styles.clone(),
+                &mut view,
+            )
+            .unwrap();
         assert!((view.snapshot().unwrap().default_row_advance - base_advance).abs() < 0.001);
         assert_eq!(engine.provider().request_calls(), requests + 1);
 
         view.set_scale(2.0).unwrap();
-        engine.relayout_styled_text(document.id(), document.revision(), document.text(),
-            styles.clone(), &mut view).unwrap();
+        engine
+            .relayout_styled_text(
+                document.id(),
+                document.revision(),
+                document.text(),
+                styles.clone(),
+                &mut view,
+            )
+            .unwrap();
         assert!((view.snapshot().unwrap().default_row_advance - base_advance * 2.0).abs() < 0.001);
-        view.set_default_style(ResolvedTextStyle { size: 11.0, ..Default::default() }).unwrap();
-        engine.relayout_styled_text(document.id(), document.revision(), document.text(),
-            styles.clone(), &mut view).unwrap();
-        assert!((view.snapshot().unwrap().default_row_advance - 11.0 * 2.0 * 1.12 * 1.5).abs() < 0.001);
+        view.set_default_style(ResolvedTextStyle {
+            size: 11.0,
+            ..Default::default()
+        })
+        .unwrap();
+        engine
+            .relayout_styled_text(
+                document.id(),
+                document.revision(),
+                document.text(),
+                styles.clone(),
+                &mut view,
+            )
+            .unwrap();
+        assert!(
+            (view.snapshot().unwrap().default_row_advance - 11.0 * 2.0 * 1.12 * 1.5).abs() < 0.001
+        );
         let requests = engine.provider().request_calls();
         styles.default_line_spacing = LineSpacing::Multiplier(2.0);
-        engine.relayout_styled_text(document.id(), document.revision(), document.text(),
-            styles.clone(), &mut view).unwrap();
-        assert!((view.snapshot().unwrap().default_row_advance - 11.0 * 2.0 * 1.12 * 2.0).abs() < 0.001);
-        assert_eq!(engine.provider().request_calls(), requests, "spacing reuses font metrics");
+        engine
+            .relayout_styled_text(
+                document.id(),
+                document.revision(),
+                document.text(),
+                styles.clone(),
+                &mut view,
+            )
+            .unwrap();
+        assert!(
+            (view.snapshot().unwrap().default_row_advance - 11.0 * 2.0 * 1.12 * 2.0).abs() < 0.001
+        );
+        assert_eq!(
+            engine.provider().request_calls(),
+            requests,
+            "spacing reuses font metrics"
+        );
 
-        engine.provider_mut().set_metrics_generation(MetricsGeneration(2));
-        engine.relayout_styled_text(document.id(), document.revision(), document.text(),
-            styles.clone(), &mut view).unwrap();
-        assert_eq!(view.snapshot().unwrap().metrics_generation, MetricsGeneration(2));
+        engine
+            .provider_mut()
+            .set_metrics_generation(MetricsGeneration(2));
+        engine
+            .relayout_styled_text(
+                document.id(),
+                document.revision(),
+                document.text(),
+                styles.clone(),
+                &mut view,
+            )
+            .unwrap();
+        assert_eq!(
+            view.snapshot().unwrap().metrics_generation,
+            MetricsGeneration(2)
+        );
         assert_eq!(engine.provider().request_calls(), requests + 1);
-        engine.provider_mut().set_measurement_environment_id(MeasurementEnvironmentId(2));
-        engine.relayout_styled_text(document.id(), document.revision(), document.text(),
-            styles, &mut view).unwrap();
-        assert_eq!(view.snapshot().unwrap().measurement_environment_id, MeasurementEnvironmentId(2));
+        engine
+            .provider_mut()
+            .set_measurement_environment_id(MeasurementEnvironmentId(2));
+        engine
+            .relayout_styled_text(
+                document.id(),
+                document.revision(),
+                document.text(),
+                styles,
+                &mut view,
+            )
+            .unwrap();
+        assert_eq!(
+            view.snapshot().unwrap().measurement_environment_id,
+            MeasurementEnvironmentId(2)
+        );
         assert_eq!(engine.provider().request_calls(), requests + 2);
     }
 
@@ -8205,18 +9998,36 @@ mod tests {
                 (LineSpacing::Exact(0.0), 17.0 * 1.12),
             ] {
                 styles.default_line_spacing = spacing;
-                engine.relayout_styled_text(document.id(), document.revision(), document.text(),
-                    styles.clone(), &mut view).unwrap();
+                engine
+                    .relayout_styled_text(
+                        document.id(),
+                        document.revision(),
+                        document.text(),
+                        styles.clone(),
+                        &mut view,
+                    )
+                    .unwrap();
                 let snapshot = view.snapshot().unwrap();
                 assert!((snapshot.default_row_advance - expected).abs() < 0.001);
                 assert!(!snapshot.rows.is_empty());
-                assert!(snapshot.rows.iter().all(|row| row.line_advance == row.natural_height()));
-                assert!(styles.paragraphs.iter().all(|paragraph| paragraph.line_spacing == LineSpacing::Exact(0.0)),
-                    "the display fallback must not rewrite authored zero spacing");
+                assert!(snapshot
+                    .rows
+                    .iter()
+                    .all(|row| row.line_advance == row.natural_height()));
+                assert!(
+                    styles
+                        .paragraphs
+                        .iter()
+                        .all(|paragraph| paragraph.line_spacing == LineSpacing::Exact(0.0)),
+                    "the display fallback must not rewrite authored zero spacing"
+                );
                 assert!(snapshot.total_height.is_finite() && snapshot.total_height > 0.0);
                 let calls = engine.provider().request_calls();
-                assert_eq!(*requests.get_or_insert(calls), calls,
-                    "spacing changes must reuse the measured default font");
+                assert_eq!(
+                    *requests.get_or_insert(calls),
+                    calls,
+                    "spacing changes must reuse the measured default font"
+                );
             }
         }
     }
@@ -8232,23 +10043,47 @@ mod tests {
         let view = ViewLayout::new(300.0, 100.0);
         let line = 0..document.text().len();
         let configuration = view.capture_for_regional_layout_job(line.clone());
-        let region = engine.layout_hard_line_region_cancellable(
-            document.id(), document.revision(), document.text(), 0,
-            std::slice::from_ref(&line), 0, 1, document.text().len(), None,
-            &styles, &configuration, &NeverCancelled,
-        ).unwrap();
+        let region = engine
+            .layout_hard_line_region_cancellable(
+                document.id(),
+                document.revision(),
+                document.text(),
+                0,
+                std::slice::from_ref(&line),
+                0,
+                1,
+                document.text().len(),
+                None,
+                &styles,
+                &configuration,
+                &NeverCancelled,
+            )
+            .unwrap();
         let base_advance = 17.0 * 1.12 * 1.5;
         assert!((region.default_row_advance - base_advance).abs() < 0.001);
         let mut height_index = ViewHeightIndex::new_estimated(1, 20.0).unwrap();
-        height_index.set_exact_height(0, region.lines[0].height()).unwrap();
+        height_index
+            .set_exact_height(0, region.lines[0].height())
+            .unwrap();
         let snapshot = partial_snapshot_from_region(&region, &height_index, 1.).unwrap();
         assert!((snapshot.default_row_advance - base_advance).abs() < 0.001);
         let requests = engine.provider().request_calls();
-        engine.layout_hard_line_region_cancellable(
-            document.id(), document.revision(), document.text(), 0,
-            std::slice::from_ref(&line), 0, 1, document.text().len(), None,
-            &styles, &configuration, &NeverCancelled,
-        ).unwrap();
+        engine
+            .layout_hard_line_region_cancellable(
+                document.id(),
+                document.revision(),
+                document.text(),
+                0,
+                std::slice::from_ref(&line),
+                0,
+                1,
+                document.text().len(),
+                None,
+                &styles,
+                &configuration,
+                &NeverCancelled,
+            )
+            .unwrap();
         assert_eq!(engine.provider().request_calls(), requests);
     }
 
@@ -8271,7 +10106,10 @@ mod tests {
         );
         assert!((snapshot.rows[0].ascent - 24.0 * 0.78).abs() < 0.001);
         assert!((snapshot.rows[1].ascent - 14.0 * 0.78).abs() < 0.001);
-        assert_eq!(snapshot.rows[0].clusters[0].fallback_font.as_ref(), crate::document::DEFAULT_FONT_FAMILY);
+        assert_eq!(
+            snapshot.rows[0].clusters[0].fallback_font.as_ref(),
+            crate::document::DEFAULT_FONT_FAMILY
+        );
     }
 
     #[test]
@@ -8310,7 +10148,13 @@ mod tests {
         let mut raw_view = ViewLayout::new(1_000.0, 200.0);
         let styles = DocumentLayoutStyles::resolve(document.projection()).unwrap();
         engine
-            .relayout_styled_text(document.id(), document.revision(), document.text(), styles, &mut raw_view)
+            .relayout_styled_text(
+                document.id(),
+                document.revision(),
+                document.text(),
+                styles,
+                &mut raw_view,
+            )
             .unwrap();
         assert_eq!(raw_view.snapshot().unwrap().rows.len(), 4);
     }
@@ -8329,7 +10173,9 @@ mod tests {
         engine.relayout(&document, &mut view).unwrap();
         assert!((view.snapshot().unwrap().rows[0].ascent - 10.0 * 0.78).abs() < 0.001);
         assert_eq!(
-            view.snapshot().unwrap().rows[0].clusters[0].fallback_font.as_ref(),
+            view.snapshot().unwrap().rows[0].clusters[0]
+                .fallback_font
+                .as_ref(),
             "View Override"
         );
 
@@ -8337,7 +10183,9 @@ mod tests {
         engine.relayout(&document, &mut view).unwrap();
         assert!((view.snapshot().unwrap().rows[0].ascent - 14.0 * 0.78).abs() < 0.001);
         assert_eq!(
-            view.snapshot().unwrap().rows[0].clusters[0].fallback_font.as_ref(),
+            view.snapshot().unwrap().rows[0].clusters[0]
+                .fallback_font
+                .as_ref(),
             crate::document::DEFAULT_FONT_FAMILY
         );
     }
@@ -8358,7 +10206,13 @@ mod tests {
             },
             CharacterProperties::default(),
         );
-        let blocks = [Block::new(41, 0..document.text().len(), BlockKind::Paragraph, paragraph_style, None)];
+        let blocks = [Block::new(
+            41,
+            0..document.text().len(),
+            BlockKind::Paragraph,
+            paragraph_style,
+            None,
+        )];
         let styles = resolve_fixture_styles(document.text(), &blocks, &sheet);
         let mut engine = LayoutEngine::new(crate::layout::MockTextMeasurementProvider::new());
         let mut view = ViewLayout::new(120.0, 300.0);
@@ -8383,9 +10237,27 @@ mod tests {
         let snapshot = view.snapshot().unwrap();
         for row in snapshot.rows.iter() {
             let y = row.y + row.height() / 2.;
-            assert!(snapshot.row_selection_hit_test(LayoutPoint { x: row.paragraph_content_x - 2.01, y }).unwrap());
-            assert!(!snapshot.row_selection_hit_test(LayoutPoint { x: row.paragraph_content_x - 2., y }).unwrap());
-            assert!(!snapshot.row_selection_hit_test(LayoutPoint { x: row.clusters[0].x - 1., y }).unwrap(), "alignment space belongs to ordinary text placement");
+            assert!(snapshot
+                .row_selection_hit_test(LayoutPoint {
+                    x: row.paragraph_content_x - 2.01,
+                    y
+                })
+                .unwrap());
+            assert!(!snapshot
+                .row_selection_hit_test(LayoutPoint {
+                    x: row.paragraph_content_x - 2.,
+                    y
+                })
+                .unwrap());
+            assert!(
+                !snapshot
+                    .row_selection_hit_test(LayoutPoint {
+                        x: row.clusters[0].x - 1.,
+                        y
+                    })
+                    .unwrap(),
+                "alignment space belongs to ordinary text placement"
+            );
         }
         let centered_x = rows[0].clusters[0].x;
         let shape_calls = engine.provider().request_calls();
@@ -8419,8 +10291,18 @@ mod tests {
         let snapshot = view.snapshot().unwrap();
         for row in snapshot.rows.iter() {
             let y = row.y + row.height() / 2.;
-            assert!(snapshot.row_selection_hit_test(LayoutPoint { x: row.paragraph_content_x - 3., y }).unwrap());
-            assert!(!snapshot.row_selection_hit_test(LayoutPoint { x: row.paragraph_content_x - 1., y }).unwrap());
+            assert!(snapshot
+                .row_selection_hit_test(LayoutPoint {
+                    x: row.paragraph_content_x - 3.,
+                    y
+                })
+                .unwrap());
+            assert!(!snapshot
+                .row_selection_hit_test(LayoutPoint {
+                    x: row.paragraph_content_x - 1.,
+                    y
+                })
+                .unwrap());
         }
         assert_eq!(engine.provider().request_calls(), shape_calls);
     }
@@ -8492,7 +10374,9 @@ mod tests {
         assert!((rows[2].ascent - 20.0 * 0.78).abs() < 0.001);
         assert_eq!(rows[2].paragraph_content_x, 11.0);
         assert_eq!(rows[2].carets[0].x, 11.0);
-        assert!((snapshot.total_height - (rows[2].y + rows[2].natural_height() + 8.0)).abs() < 0.001);
+        assert!(
+            (snapshot.total_height - (rows[2].y + rows[2].natural_height() + 8.0)).abs() < 0.001
+        );
         let second_line_y = f64::from(rows[1].y);
         let third_line_y = f64::from(rows[2].y);
         let total_height = f64::from(snapshot.total_height);
@@ -8888,40 +10772,84 @@ mod tests {
         for row in snapshot.rows.iter() {
             for cluster in &row.clusters {
                 for fraction in [0.1, 0.9] {
-                    let point = LayoutPoint { x: cluster.x + cluster.advance * fraction, y: row.y + 1.0 };
+                    let point = LayoutPoint {
+                        x: cluster.x + cluster.advance * fraction,
+                        y: row.y + 1.0,
+                    };
                     let hit = snapshot.hit_test_character(point).unwrap();
-                    assert_eq!(hit.text_offset, cluster.text_range.start, "{cluster:?}, fraction {fraction}");
+                    assert_eq!(
+                        hit.text_offset, cluster.text_range.start,
+                        "{cluster:?}, fraction {fraction}"
+                    );
                     assert_eq!(hit.affinity, BoundaryAffinity::Downstream);
                 }
             }
         }
         let empty = &snapshot.rows[1];
-        let point = LayoutPoint { x: 200.0, y: empty.y + 1.0 };
+        let point = LayoutPoint {
+            x: 200.0,
+            y: empty.y + 1.0,
+        };
         assert_eq!(snapshot.hit_test_character(point), snapshot.hit_test(point));
-        assert_eq!(engine.provider().request_calls(), shapes, "hit testing reuses the exact snapshot");
-        assert_eq!(snapshot.hit_test_character(LayoutPoint { x: f32::NAN, y: 1.0 }), Err(LayoutError::InvalidGeometry));
+        assert_eq!(
+            engine.provider().request_calls(),
+            shapes,
+            "hit testing reuses the exact snapshot"
+        );
+        assert_eq!(
+            snapshot.hit_test_character(LayoutPoint {
+                x: f32::NAN,
+                y: 1.0
+            }),
+            Err(LayoutError::InvalidGeometry)
+        );
     }
 
     #[test]
     fn character_hit_testing_keeps_ligature_targets_on_their_containing_cluster() {
         let (_document, _engine, view) = lay_out("office", 500.0);
         let snapshot = view.snapshot().unwrap();
-        let cluster = snapshot.rows[0].clusters.iter().find(|cluster| cluster.text_range == (1..4)).unwrap();
-        let point = LayoutPoint { x: cluster.x + cluster.advance * 0.9, y: snapshot.rows[0].y + 1.0 };
+        let cluster = snapshot.rows[0]
+            .clusters
+            .iter()
+            .find(|cluster| cluster.text_range == (1..4))
+            .unwrap();
+        let point = LayoutPoint {
+            x: cluster.x + cluster.advance * 0.9,
+            y: snapshot.rows[0].y + 1.0,
+        };
         assert_eq!(snapshot.hit_test_character(point).unwrap().text_offset, 1);
-        assert_eq!(snapshot.hit_test(point).unwrap().text_offset, 4, "insertion still uses the closest boundary");
+        assert_eq!(
+            snapshot.hit_test(point).unwrap().text_offset,
+            4,
+            "insertion still uses the closest boundary"
+        );
 
         // A provider that exposes internal ligature stops makes those logical
         // graphemes individually targetable, without evenly splitting glyphs.
         let mut split = snapshot.clone();
         let row = &mut Arc::make_mut(&mut split.rows)[0];
         for (offset, fraction) in [(2, 0.25), (3, 0.6)] {
-            row.carets.push(PositionedCaret { point: CaretStop {
-                text_offset: offset, affinity: BoundaryAffinity::Downstream,
-            }, x: cluster.x + cluster.advance * fraction, row_index: 0 });
+            row.carets.push(PositionedCaret {
+                point: CaretStop {
+                    text_offset: offset,
+                    affinity: BoundaryAffinity::Downstream,
+                },
+                x: cluster.x + cluster.advance * fraction,
+                row_index: 0,
+            });
         }
         for (fraction, expected) in [(0.1, 1), (0.5, 2), (0.9, 3)] {
-            assert_eq!(split.hit_test_character(LayoutPoint { x: cluster.x + cluster.advance * fraction, ..point }).unwrap().text_offset, expected);
+            assert_eq!(
+                split
+                    .hit_test_character(LayoutPoint {
+                        x: cluster.x + cluster.advance * fraction,
+                        ..point
+                    })
+                    .unwrap()
+                    .text_offset,
+                expected
+            );
         }
     }
 
@@ -9615,7 +11543,11 @@ mod tests {
         engine.set_shape_cache_byte_budgets(0, 0);
         assert_eq!(engine.shaping_cache_statistics().estimated_bytes, 0);
         assert_eq!(engine.shaping_cache_statistics().fragment_count, 0);
-        assert_eq!(view.snapshot().unwrap().rows, rows, "eviction changed the installed geometry");
+        assert_eq!(
+            view.snapshot().unwrap().rows,
+            rows,
+            "eviction changed the installed geometry"
+        );
     }
 
     #[test]
@@ -9654,7 +11586,8 @@ mod tests {
             .iter()
             .all(|cluster| {
                 cluster
-                    .render_run.as_ref()
+                    .render_run
+                    .as_ref()
                     .is_some_and(|run| run.metrics_generation == MetricsGeneration(2))
             }));
     }
@@ -9989,5 +11922,4 @@ mod tests {
             ))
         ));
     }
-
 }

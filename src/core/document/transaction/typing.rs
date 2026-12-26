@@ -2,7 +2,9 @@
 //! stages never publish history. Their local patch lists are composed against
 //! the original source, then verified and committed as one model transaction.
 use super::*;
-use crate::document::{FontSlant, LinkEditIntent, LinkSnapshot, ReplacementTypingContext, StylePropertyValue};
+use crate::document::{
+    FontSlant, LinkEditIntent, LinkSnapshot, ReplacementTypingContext, StylePropertyValue,
+};
 
 use super::replacement::PatchComposition;
 
@@ -86,7 +88,12 @@ impl Document {
         range: &Range<usize>,
     ) -> Result<PreparedModelTransaction, ModelTransactionError> {
         let link_style = StyleApplication::Automatic("Link".into());
-        if !self.projection().style_spans_for_region(range).iter().any(|span| span.application == link_style) {
+        if !self
+            .projection()
+            .style_spans_for_region(range)
+            .iter()
+            .any(|span| span.application == link_style)
+        {
             return Ok(prepared);
         }
         let candidate = self.prepared_candidate_document(&prepared)?;
@@ -96,20 +103,37 @@ impl Document {
             if span.application != link_style {
                 continue;
             }
-            let Some(link) = candidate.link_snapshot_at(candidate.text_point(span.range.start)?)?
+            let Some(link) = candidate
+                .link_snapshot_at(candidate.text_point(span.range.start)?)?
                 .filter(|link| link.editable && link.destination_source.is_some())
-            else { continue };
-            let bytes = candidate.state().source.bytes_in(link.source.clone()).ok_or(DocumentError::AmbiguousProjection)?;
-            let authored = candidate.encoding().decode_region(&bytes, link.source.start)?.text;
+            else {
+                continue;
+            };
+            let bytes = candidate
+                .state()
+                .source
+                .bytes_in(link.source.clone())
+                .ok_or(DocumentError::AmbiguousProjection)?;
+            let authored = candidate
+                .encoding()
+                .decode_region(&bytes, link.source.start)?
+                .text;
             let destination = super::super::links::escape_destination(&link.destination);
-            if ![link.text.clone(), super::super::links::escape_label(&link.text)].iter()
-                    .any(|label| authored == format!("[{label}](<{destination}>)"))
+            if ![
+                link.text.clone(),
+                super::super::links::escape_label(&link.text),
+            ]
+            .iter()
+            .any(|label| authored == format!("[{label}](<{destination}>)"))
                 || super::super::markdown_syntax::autolink(&link.text, 0, link.text.len())
                     != Some((link.text.len(), link.destination.clone()))
             {
                 continue;
             }
-            collapsed.push(SourcePatch::primary(link.source.clone(), candidate.encoding().encode_fragment(&link.text)?));
+            collapsed.push(SourcePatch::primary(
+                link.source.clone(),
+                candidate.encoding().encode_fragment(&link.text)?,
+            ));
             shown.push(link.range);
         }
         if collapsed.is_empty() {
@@ -123,16 +147,29 @@ impl Document {
         for patch in collapsed.iter().rev() {
             sources.splice(patch.range(), patch.replacement());
         }
-        let unchanged = self.projection().text_tree().slice(range.clone())
+        let unchanged = self
+            .projection()
+            .text_tree()
+            .slice(range.clone())
             .map_err(DocumentError::FormattedTextStorage)?;
         let Ok(bare) = self.prepare_text_edits_with_patch_policy(
-            vec![TextEdit::new(range.clone(), unchanged)], Some(sources.source_patches()), true)
-        else {
+            vec![TextEdit::new(range.clone(), unchanged)],
+            Some(sources.source_patches()),
+            true,
+        ) else {
             return Ok(prepared);
         };
         let result = self.prepared_candidate_document(&bare)?;
-        Ok(if shown.iter().all(|link| result.projection().style_spans_for_region(link)
-            == candidate.projection().style_spans_for_region(link)) { bare } else { prepared })
+        Ok(
+            if shown.iter().all(|link| {
+                result.projection().style_spans_for_region(link)
+                    == candidate.projection().style_spans_for_region(link)
+            }) {
+                bare
+            } else {
+                prepared
+            },
+        )
     }
 
     fn prepare_treating_autolinks(
@@ -144,12 +181,18 @@ impl Document {
         if self.format() == Format::Markdown {
             for span in self.projection().style_spans_for_region(range) {
                 if span.application != StyleApplication::Automatic("Link".into())
-                    || span.range.end <= range.start || range.end <= span.range.start {
+                    || span.range.end <= range.start
+                    || range.end <= span.range.start
+                {
                     continue;
                 }
-                if let Some(link) = self.link_snapshot_at(self.text_point(span.range.start)?)?
-                    .filter(|link| link.editable && link.destination_source.is_none()
-                        && !links.iter().any(|known| known.source == link.source))
+                if let Some(link) = self
+                    .link_snapshot_at(self.text_point(span.range.start)?)?
+                    .filter(|link| {
+                        link.editable
+                            && link.destination_source.is_none()
+                            && !links.iter().any(|known| known.source == link.source)
+                    })
                 {
                     links.push(link);
                 }
@@ -158,14 +201,20 @@ impl Document {
         if links.is_empty() {
             return prepare(self);
         }
-        let direct = if links.iter().all(|link| range.start <= link.range.start && link.range.end <= range.end) {
+        let direct = if links
+            .iter()
+            .all(|link| range.start <= link.range.start && link.range.end <= range.end)
+        {
             let direct = prepare(self);
             if let Ok(prepared) = &direct {
                 let candidate = self.prepared_candidate_document(prepared)?;
                 let mut kept = true;
                 for link in &links {
-                    kept &= candidate.link_snapshot_at(candidate.text_point(link.range.start)?)?
-                        .is_some_and(|after| after.range == link.range && after.destination == link.destination);
+                    kept &= candidate
+                        .link_snapshot_at(candidate.text_point(link.range.start)?)?
+                        .is_some_and(|after| {
+                            after.range == link.range && after.destination == link.destination
+                        });
                 }
                 if kept {
                     return direct;
@@ -178,7 +227,9 @@ impl Document {
         let canonical = |plain: bool| -> Result<PreparedModelTransaction, ModelTransactionError> {
             let mut scratch = self.scratch_document();
             let mut sources = PatchComposition::new(self.source_byte_len());
-            let mut publish = |scratch: &mut Document, prepared: PreparedModelTransaction| -> Result<(), ModelTransactionError> {
+            let mut publish = |scratch: &mut Document,
+                               prepared: PreparedModelTransaction|
+             -> Result<(), ModelTransactionError> {
                 for patch in prepared.summary.source_patches.iter().rev() {
                     sources.splice(patch.range(), patch.replacement());
                 }
@@ -187,15 +238,24 @@ impl Document {
             };
             for link in links.iter().rev() {
                 let (explicit, _) = scratch.prepare_canonical_autolink_spelled(
-                    link.range.clone(), BoundaryAffinity::Downstream, plain)?;
+                    link.range.clone(),
+                    BoundaryAffinity::Downstream,
+                    plain,
+                )?;
                 publish(&mut scratch, explicit)?;
             }
             let treated = prepare(&scratch)?;
             publish(&mut scratch, treated)?;
-            let unchanged = self.projection().text_tree().slice(range.clone())
+            let unchanged = self
+                .projection()
+                .text_tree()
+                .slice(range.clone())
                 .map_err(DocumentError::FormattedTextStorage)?;
             self.prepare_text_edits_with_patch_policy(
-                vec![TextEdit::new(range.clone(), unchanged)], Some(sources.source_patches()), true)
+                vec![TextEdit::new(range.clone(), unchanged)],
+                Some(sources.source_patches()),
+                true,
+            )
         };
         // Plain URL labels read best, but their punctuation can pair with
         // the treatment's delimiters; escaped labels cannot.
@@ -692,7 +752,11 @@ impl Document {
                     })
             })
         }) && p.strikethrough.is_none_or(|enabled| {
-            enabled == has(StyleApplication::direct(CharacterProperties { strikethrough: Some(true), ..Default::default() }))
+            enabled
+                == has(StyleApplication::direct(CharacterProperties {
+                    strikethrough: Some(true),
+                    ..Default::default()
+                }))
         })
     }
 
@@ -712,7 +776,12 @@ impl Document {
         enabled: bool,
     ) -> Result<PreparedModelTransaction, ModelTransactionError> {
         let application = style.map_or_else(
-            || StyleApplication::direct(CharacterProperties { strikethrough: Some(true), ..Default::default() }),
+            || {
+                StyleApplication::direct(CharacterProperties {
+                    strikethrough: Some(true),
+                    ..Default::default()
+                })
+            },
             StyleApplication::Semantic,
         );
         let removal = |content: &Range<usize>| match style {
@@ -724,8 +793,11 @@ impl Document {
             .style_spans_for_region(&range)
             .into_iter()
             .find(|span| {
-                (span.application == application || self.raw_table_prose(&range)
-                    && style.is_some_and(|style| application_has_semantic_style(&span.application, style)))
+                (span.application == application
+                    || self.raw_table_prose(&range)
+                        && style.is_some_and(|style| {
+                            application_has_semantic_style(&span.application, style)
+                        }))
                     && span.range.start <= range.start
                     && span.range.end >= range.end
             });
@@ -737,32 +809,65 @@ impl Document {
             .source_range(range.clone())
             .ok_or(DocumentError::AmbiguousProjection)?;
         if enabled && self.format() == Format::Markdown {
-            if let Some(code) = self.projection().style_spans_for_region(&range).into_iter().find(|span|
-                span.application == StyleApplication::Semantic(SemanticInlineStyle::Code)
-                    && span.range.start <= range.start && range.end <= span.range.end
-                    && span.range != range)
+            if let Some(code) = self
+                .projection()
+                .style_spans_for_region(&range)
+                .into_iter()
+                .find(|span| {
+                    span.application == StyleApplication::Semantic(SemanticInlineStyle::Code)
+                        && span.range.start <= range.start
+                        && range.end <= span.range.end
+                        && span.range != range
+                })
             {
-                let content = self.projection().source_range(code.range.clone())
+                let content = self
+                    .projection()
+                    .source_range(code.range.clone())
                     .ok_or(DocumentError::AmbiguousProjection)?;
-                if let Some((opening, closing)) = super::super::markdown_code::delimiter_ranges(self, &content)? {
+                if let Some((opening, closing)) =
+                    super::super::markdown_code::delimiter_ranges(self, &content)?
+                {
                     let wrap_code = |body: &str| {
-                        if body.is_empty() { return String::new(); }
-                        let marker = "`".repeat(body.split(|ch| ch != '`').map(str::len).max().unwrap_or(0) + 1);
-                        let pad = if body.starts_with('`') || body.ends_with('`')
-                            || body.starts_with(' ') && body.ends_with(' ') && !body.trim().is_empty() { " " } else { "" };
+                        if body.is_empty() {
+                            return String::new();
+                        }
+                        let marker = "`".repeat(
+                            body.split(|ch| ch != '`').map(str::len).max().unwrap_or(0) + 1,
+                        );
+                        let pad = if body.starts_with('`')
+                            || body.ends_with('`')
+                            || body.starts_with(' ')
+                                && body.ends_with(' ')
+                                && !body.trim().is_empty()
+                        {
+                            " "
+                        } else {
+                            ""
+                        };
                         let body = if self.projection().table_cell_at(range.start).is_some() {
                             body.replace('|', "\\|")
-                        } else { body.to_owned() };
+                        } else {
+                            body.to_owned()
+                        };
                         format!("{marker}{pad}{body}{pad}{marker}")
                     };
-                    let marker = if style == Some(SemanticInlineStyle::Strong) { "**" }
-                        else if style.is_some() { "*" } else { "~~" };
-                    let syntax = format!("{}{marker}{}{marker}{}",
+                    let marker = if style == Some(SemanticInlineStyle::Strong) {
+                        "**"
+                    } else if style.is_some() {
+                        "*"
+                    } else {
+                        "~~"
+                    };
+                    let syntax = format!(
+                        "{}{marker}{}{marker}{}",
                         wrap_code(&self.text()[code.range.start..range.start]),
                         wrap_code(&self.text()[range.clone()]),
-                        wrap_code(&self.text()[range.end..code.range.end]));
+                        wrap_code(&self.text()[range.end..code.range.end])
+                    );
                     return self.prepare_source_only_patches(vec![SourcePatch::primary(
-                        opening.start..closing.end, self.encoding().encode_fragment(&syntax)?)]);
+                        opening.start..closing.end,
+                        self.encoding().encode_fragment(&syntax)?,
+                    )]);
                 }
             }
         }
@@ -886,11 +991,24 @@ impl Document {
                 .ok_or(DocumentError::AmbiguousProjection)?;
             for code in self.projection().style_spans_for_region(&span.range) {
                 if code.application != StyleApplication::Semantic(SemanticInlineStyle::Code)
-                    || code.range.start < span.range.start || span.range.end < code.range.end { continue; }
-                let body = self.projection().source_range(code.range.clone()).ok_or(DocumentError::AmbiguousProjection)?;
-                if let Some((opening, closing)) = super::super::markdown_code::delimiter_ranges(self, &body)? {
-                    if code.range.start == span.range.start { content.start = content.start.min(opening.start); }
-                    if code.range.end == span.range.end { content.end = content.end.max(closing.end); }
+                    || code.range.start < span.range.start
+                    || span.range.end < code.range.end
+                {
+                    continue;
+                }
+                let body = self
+                    .projection()
+                    .source_range(code.range.clone())
+                    .ok_or(DocumentError::AmbiguousProjection)?;
+                if let Some((opening, closing)) =
+                    super::super::markdown_code::delimiter_ranges(self, &body)?
+                {
+                    if code.range.start == span.range.start {
+                        content.start = content.start.min(opening.start);
+                    }
+                    if code.range.end == span.range.end {
+                        content.end = content.end.max(closing.end);
+                    }
                 }
             }
             // A complete link label can be enclosed by emphasis whose
@@ -900,13 +1018,21 @@ impl Document {
             let removal = match removal(&content) {
                 Ok(patches) => patches,
                 Err(ModelTransactionError::Document(DocumentError::UnsupportedFormatting)) => {
-                    for at in [span.range.start, self.previous_grapheme_boundary(span.range.end)
-                        .unwrap_or(span.range.start)]
-                    {
+                    for at in [
+                        span.range.start,
+                        self.previous_grapheme_boundary(span.range.end)
+                            .unwrap_or(span.range.start),
+                    ] {
                         if let Some(link) = self.link_snapshot_at(self.text_point(at)?)? {
-                            if span.range.start <= link.range.start && link.range.end <= span.range.end {
-                                if link.range.start == span.range.start { content.start = content.start.min(link.source.start); }
-                                if link.range.end == span.range.end { content.end = content.end.max(link.source.end); }
+                            if span.range.start <= link.range.start
+                                && link.range.end <= span.range.end
+                            {
+                                if link.range.start == span.range.start {
+                                    content.start = content.start.min(link.source.start);
+                                }
+                                if link.range.end == span.range.end {
+                                    content.end = content.end.max(link.source.end);
+                                }
                             }
                         }
                     }
@@ -914,8 +1040,12 @@ impl Document {
                 }
                 Err(error) => return Err(error),
             };
-            if range.start == span.range.start { source.start = content.start; }
-            if range.end == span.range.end { source.end = content.end; }
+            if range.start == span.range.start {
+                source.start = content.start;
+            }
+            if range.end == span.range.end {
+                source.end = content.end;
+            }
             let opening = removal[0].range();
             let closing = removal[1].range();
             source.start = source.start.max(content.start);
@@ -950,19 +1080,28 @@ impl Document {
             if source.start == content.start {
                 patches.push(SourcePatch::primary(opening.clone(), Vec::new()));
             } else {
-                let close = self.state().source.bytes_in(closing.clone())
+                let close = self
+                    .state()
+                    .source
+                    .bytes_in(closing.clone())
                     .ok_or(DocumentError::AmbiguousProjection)?;
                 patches.push(SourcePatch::primary(source.start..source.start, close));
             }
             if source.end == content.end {
                 patches.push(SourcePatch::primary(closing, Vec::new()));
             } else {
-                let open = self.state().source.bytes_in(opening)
+                let open = self
+                    .state()
+                    .source
+                    .bytes_in(opening)
                     .ok_or(DocumentError::AmbiguousProjection)?;
                 patches.push(SourcePatch::primary(source.end..source.end, open));
             }
         }
-        let identity = [TextEdit::new(range.clone(), self.text()[range.clone()].to_owned())];
+        let identity = [TextEdit::new(
+            range.clone(),
+            self.text()[range.clone()].to_owned(),
+        )];
         super::markdown_block_styles::preserve_retained_literals(self, &identity, &mut patches)?;
         super::markdown_block_styles::preserve_retained_literals(self, &identity, &mut fallback)?;
         self.prepare_source_only_patches(patches).or_else(|error| {
@@ -975,7 +1114,6 @@ impl Document {
                 Err(error)
             }
         })
-    
     }
 
     /// Returns the exact caret after the authored content, before generated
@@ -1069,16 +1207,22 @@ impl Document {
         if named.is_some_and(|style| style.is_comment()) {
             // Comment bodies are literal; do not silently discard an explicit
             // inline formatting choice that their source cannot represent.
-            if !values.is_empty() { return Err(DocumentError::UnsupportedFormatting.into()); }
+            if !values.is_empty() {
+                return Err(DocumentError::UnsupportedFormatting.into());
+            }
             return self.prepare_comment_typing(edit);
         }
         let properties = self.validate_typing_properties(values)?;
         if self.format() == Format::Markdown && (named.is_some() || !values.is_empty()) {
             let sample = if edit.range.start == self.text().len() && edit.range.start > 0 {
-                self.previous_grapheme_boundary(edit.range.start).unwrap_or(edit.range.start)
-            } else { edit.range.start };
-            if self.link_snapshot_at(self.text_point(sample)?)?.is_some_and(|link|
-                link.editable && link.destination_source.is_none())
+                self.previous_grapheme_boundary(edit.range.start)
+                    .unwrap_or(edit.range.start)
+            } else {
+                edit.range.start
+            };
+            if self
+                .link_snapshot_at(self.text_point(sample)?)?
+                .is_some_and(|link| link.editable && link.destination_source.is_none())
             {
                 // Automatic link syntax cannot contain authored Code/emphasis.
                 // Canonicalize just this link before applying the typing choice.
@@ -1086,14 +1230,18 @@ impl Document {
             }
         }
         let at = edit.range.start;
-        if self.format() == Format::Markdown && edit.range.is_empty()
+        if self.format() == Format::Markdown
+            && edit.range.is_empty()
             && edit.payload.text().chars().any(char::is_whitespace)
             && !edit.payload.text().contains(['\r', '\n'])
         {
             // A bare URL is text: whitespace ends or splits it, as Markdown
             // shows. Other automatic links keep their label and destination.
-            let affinity = edit.boundary_affinity.unwrap_or(BoundaryAffinity::Downstream);
-            if let Some(link) = self.link_at_boundary(at, affinity)?
+            let affinity = edit
+                .boundary_affinity
+                .unwrap_or(BoundaryAffinity::Downstream);
+            if let Some(link) = self
+                .link_at_boundary(at, affinity)?
                 .filter(|link| link.editable && link.destination_source.is_none())
             {
                 if !self.is_bare_autolink(&link)? {
@@ -1184,7 +1332,10 @@ impl Document {
             && context_matches
             && (inherited.is_none()
                 || single_replacement
-                    && self.replacement_typing_context(edit.range.clone())?.as_ref() == inherited)
+                    && self
+                        .replacement_typing_context(edit.range.clone())?
+                        .as_ref()
+                        == inherited)
         {
             // Replacing one already-matching grapheme retains its existing
             // source syntax, so no redundant wrapper edit is needed.
@@ -1256,7 +1407,6 @@ impl Document {
             )];
             let edits = vec![edit.text_edit()];
             scratch.prepare_text_edits_with_patches(edits, Some(patches))?
-        
         } else {
             let edits = vec![edit];
             scratch.prepare_formatted_payload_edits(edits)?
@@ -1395,13 +1545,20 @@ impl Document {
                     Some(SemanticInlineStyle::Emphasis) => StyleProperty::CharacterSlant,
                     _ => StyleProperty::CharacterStrikethrough,
                 };
-                if inherited.is_some() && !explicit_values.iter().any(|(key, _)| *key == property)
-                    && super::super::rich_text::resolved_character_at(scratch.projection(), selection.start)
-                        .is_some_and(|actual| match style {
-                            Some(SemanticInlineStyle::Strong) => actual.bold == enabled,
-                            Some(SemanticInlineStyle::Emphasis) => (actual.slant != FontSlant::Upright) == enabled,
-                            _ => actual.strikethrough == enabled,
-                        }) {
+                if inherited.is_some()
+                    && !explicit_values.iter().any(|(key, _)| *key == property)
+                    && super::super::rich_text::resolved_character_at(
+                        scratch.projection(),
+                        selection.start,
+                    )
+                    .is_some_and(|actual| match style {
+                        Some(SemanticInlineStyle::Strong) => actual.bold == enabled,
+                        Some(SemanticInlineStyle::Emphasis) => {
+                            (actual.slant != FontSlant::Upright) == enabled
+                        }
+                        _ => actual.strikethrough == enabled,
+                    })
+                {
                     continue;
                 }
                 let prepared = scratch.prepare_typing_markdown_application(

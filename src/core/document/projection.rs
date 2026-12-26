@@ -132,7 +132,12 @@ impl LogicalGraphemeSnapshot for FormattedDocument {
         &self,
         offset: usize,
     ) -> Result<Option<usize>, FormattedTextError> {
-        logical_previous_grapheme_boundary(&self.text, &self.hard_lines, &self.inline_images, offset)
+        logical_previous_grapheme_boundary(
+            &self.text,
+            &self.hard_lines,
+            &self.inline_images,
+            offset,
+        )
     }
 }
 
@@ -171,19 +176,26 @@ impl FormattedDocument {
             let mut shared: Vec<Arc<BlockAttributes>> = Vec::new();
             let mut changed = false;
             // `to_vec` reads the tree once; slice access would retain a flat copy.
-            let blocks = blocks.to_vec().into_iter().map(|mut block| {
-                if block.containers.is_empty() {
-                    if let Some(existing) = shared.iter().find(|candidate| ***candidate == *block.attributes) {
-                        if !Arc::ptr_eq(existing, &block.attributes) {
-                            block.attributes = existing.clone();
-                            changed = true;
+            let blocks = blocks
+                .to_vec()
+                .into_iter()
+                .map(|mut block| {
+                    if block.containers.is_empty() {
+                        if let Some(existing) = shared
+                            .iter()
+                            .find(|candidate| ***candidate == *block.attributes)
+                        {
+                            if !Arc::ptr_eq(existing, &block.attributes) {
+                                block.attributes = existing.clone();
+                                changed = true;
+                            }
+                        } else if shared.len() < DISTINCT {
+                            shared.push(block.attributes.clone());
                         }
-                    } else if shared.len() < DISTINCT {
-                        shared.push(block.attributes.clone());
                     }
-                }
-                block
-            }).collect::<Vec<_>>();
+                    block
+                })
+                .collect::<Vec<_>>();
             changed.then(|| OrderedRangeStore::new(blocks))
         }
         if let Some(blocks) = share(&self.blocks) {
@@ -192,34 +204,53 @@ impl FormattedDocument {
     }
 
     fn assign_image_paragraph_styles(&mut self) {
-        if self.inline_images.is_empty() { return; }
+        if self.inline_images.is_empty() {
+            return;
+        }
         let assign = |blocks: &OrderedRangeStore<Block>| {
-            blocks.to_vec().into_iter().map(|mut block| {
-                if block.kind != BlockKind::Paragraph || block.style.0 != "Paragraph" {
-                    return block;
-                }
-                let images = self.inline_images.query_overlapping(&block.range);
-                if images.is_empty() { return block; }
-                let mut body = String::new();
-                let mut at = block.range.start;
-                for image in images {
-                    if image.range.start < at || image.range.end > block.range.end {
+            blocks
+                .to_vec()
+                .into_iter()
+                .map(|mut block| {
+                    if block.kind != BlockKind::Paragraph || block.style.0 != "Paragraph" {
                         return block;
                     }
-                    let Ok(gap) = self.text.slice(at..image.range.start) else { return block; };
-                    if gap.contains('\u{fffc}') { return block; }
-                    body.push_str(&gap);
-                    body.push('\u{fffc}');
-                    at = image.range.end;
-                }
-                let Ok(tail) = self.text.slice(at..block.range.end) else { return block; };
-                if tail.contains('\u{fffc}') { return block; }
-                body.push_str(&tail);
-                if body.chars().all(|ch| ch == '\u{fffc}' || ch.is_whitespace()) {
-                    block.style = "Image".into();
-                }
-                block
-            }).collect()
+                    let images = self.inline_images.query_overlapping(&block.range);
+                    if images.is_empty() {
+                        return block;
+                    }
+                    let mut body = String::new();
+                    let mut at = block.range.start;
+                    for image in images {
+                        if image.range.start < at || image.range.end > block.range.end {
+                            return block;
+                        }
+                        let Ok(gap) = self.text.slice(at..image.range.start) else {
+                            return block;
+                        };
+                        if gap.contains('\u{fffc}') {
+                            return block;
+                        }
+                        body.push_str(&gap);
+                        body.push('\u{fffc}');
+                        at = image.range.end;
+                    }
+                    let Ok(tail) = self.text.slice(at..block.range.end) else {
+                        return block;
+                    };
+                    if tail.contains('\u{fffc}') {
+                        return block;
+                    }
+                    body.push_str(&tail);
+                    if body
+                        .chars()
+                        .all(|ch| ch == '\u{fffc}' || ch.is_whitespace())
+                    {
+                        block.style = "Image".into();
+                    }
+                    block
+                })
+                .collect()
         };
         self.blocks = OrderedRangeStore::new(assign(&self.blocks));
     }
@@ -230,22 +261,44 @@ impl FormattedDocument {
         let trace = std::env::var_os("VIEM_HISTORY_MEMORY_BREAKDOWN").is_some();
         let mut before = visitor.retained_bytes();
         self.text.visit_retained_memory(visitor);
-        if trace { eprintln!("  text {}", visitor.retained_bytes() - before); before = visitor.retained_bytes(); }
+        if trace {
+            eprintln!("  text {}", visitor.retained_bytes() - before);
+            before = visitor.retained_bytes();
+        }
         visitor.arc(&self.flat_text, |_| {});
-        if let Some(text) = self.flat_text.get() { visitor.arc(text, |_| {}); }
-        if trace { eprintln!("  flat {}", visitor.retained_bytes() - before); before = visitor.retained_bytes(); }
+        if let Some(text) = self.flat_text.get() {
+            visitor.arc(text, |_| {});
+        }
+        if trace {
+            eprintln!("  flat {}", visitor.retained_bytes() - before);
+            before = visitor.retained_bytes();
+        }
         self.blocks.visit_retained_memory(visitor);
-        if trace { eprintln!("  blocks {}", visitor.retained_bytes() - before); before = visitor.retained_bytes(); }
+        if trace {
+            eprintln!("  blocks {}", visitor.retained_bytes() - before);
+            before = visitor.retained_bytes();
+        }
         self.hard_lines.visit_retained_memory(visitor);
-        if trace { eprintln!("  hard_lines {}", visitor.retained_bytes() - before); before = visitor.retained_bytes(); }
-        if let Some(lines) = &self.table_lines { lines.visit_retained_memory(visitor); }
+        if trace {
+            eprintln!("  hard_lines {}", visitor.retained_bytes() - before);
+            before = visitor.retained_bytes();
+        }
+        if let Some(lines) = &self.table_lines {
+            lines.visit_retained_memory(visitor);
+        }
         self.tables.visit_retained_memory(visitor);
         self.inline_images.visit_retained_memory(visitor);
         self.inline_references.visit_retained_memory(visitor);
         self.styles.visit_retained_memory(visitor);
-        if trace { eprintln!("  styles {}", visitor.retained_bytes() - before); before = visitor.retained_bytes(); }
+        if trace {
+            eprintln!("  styles {}", visitor.retained_bytes() - before);
+            before = visitor.retained_bytes();
+        }
         self.provenance.visit_retained_memory(visitor);
-        if trace { eprintln!("  provenance {}", visitor.retained_bytes() - before); before = visitor.retained_bytes(); }
+        if trace {
+            eprintln!("  provenance {}", visitor.retained_bytes() - before);
+            before = visitor.retained_bytes();
+        }
         self.decoding_diagnostics.visit_retained_memory(visitor);
 
         visitor.arc(&self.style_sheet, |visitor| {
@@ -265,7 +318,9 @@ impl FormattedDocument {
                     .direct_default_character
                     .owned_heap_bytes(),
         );
-        if trace { eprintln!("  sheet/doc {}", visitor.retained_bytes() - before); }
+        if trace {
+            eprintln!("  sheet/doc {}", visitor.retained_bytes() - before);
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -280,8 +335,18 @@ impl FormattedDocument {
         source_content_start: usize,
         source_content_end: usize,
     ) -> Self {
-        Self::from_parts_with(revision, flat_text, blocks, styles, provenance, decoding_diagnostics,
-            style_sheet, source_content_start, source_content_end, true)
+        Self::from_parts_with(
+            revision,
+            flat_text,
+            blocks,
+            styles,
+            provenance,
+            decoding_diagnostics,
+            style_sheet,
+            source_content_start,
+            source_content_end,
+            true,
+        )
     }
 
     /// `divisible` stores one-to-one scalar contributors as runs. Literal
@@ -306,7 +371,8 @@ impl FormattedDocument {
         // can lie inside the following break's contributor (an empty list
         // item's padding, for example) without reordering visible content.
         let mut previous_source = None;
-        let source_ordered = provenance.iter()
+        let source_ordered = provenance
+            .iter()
             .filter(|span| !span.formatted.is_empty() || !span.source.is_empty())
             .all(|span| {
                 let ordered = previous_source.is_none_or(|before| before <= span.source.start);
@@ -314,8 +380,19 @@ impl FormattedDocument {
                 ordered
             });
         let provenance = ProvenanceIndex::new(provenance, &flat_text, divisible);
-        Self::from_indexed_parts(revision, flat_text, text, blocks, styles, provenance, source_ordered,
-            decoding_diagnostics, style_sheet, source_content_start, source_content_end)
+        Self::from_indexed_parts(
+            revision,
+            flat_text,
+            text,
+            blocks,
+            styles,
+            provenance,
+            source_ordered,
+            decoding_diagnostics,
+            style_sheet,
+            source_content_start,
+            source_content_end,
+        )
     }
 
     /// `from_parts` for an adapter that compressed its contributors while
@@ -336,8 +413,19 @@ impl FormattedDocument {
         let flat_text: Arc<str> = flat_text.into();
         let text = FormattedTextTree::try_from_shared(flat_text.clone())
             .expect("a materialized Rust string has representable text-tree aggregates");
-        Self::from_indexed_parts(revision, flat_text, text, blocks, styles, ProvenanceIndex::from_runs(runs),
-            source_ordered, decoding_diagnostics, style_sheet, source_content_start, source_content_end)
+        Self::from_indexed_parts(
+            revision,
+            flat_text,
+            text,
+            blocks,
+            styles,
+            ProvenanceIndex::from_runs(runs),
+            source_ordered,
+            decoding_diagnostics,
+            style_sheet,
+            source_content_start,
+            source_content_end,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -399,12 +487,18 @@ impl FormattedDocument {
     /// unchanged. Equal UTF-8 alone is insufficient after line-ending policy
     /// or projection changes; a false result only declines cache reuse.
     pub(crate) fn shares_presentation_lines_with(&self, other: &Self) -> bool {
-        self.table_lines.as_ref().unwrap_or(&self.hard_lines)
+        self.table_lines
+            .as_ref()
+            .unwrap_or(&self.hard_lines)
             .shares_storage_with(other.table_lines.as_ref().unwrap_or(&other.hard_lines))
     }
 
     pub fn presentation_line_range(&self, index: usize) -> Option<Range<usize>> {
-        self.table_lines.as_ref().unwrap_or(&self.hard_lines).get(index).map(|line| line.range)
+        self.table_lines
+            .as_ref()
+            .unwrap_or(&self.hard_lines)
+            .get(index)
+            .map(|line| line.range)
     }
 
     pub fn presentation_line_at_offset(&self, offset: usize) -> Option<usize> {
@@ -543,9 +637,13 @@ impl FormattedDocument {
     pub(crate) fn semantic_difference(&self, other: &Self) -> Option<String> {
         fn excerpt(text: &str, at: usize) -> &str {
             let mut start = at.saturating_sub(24);
-            while !text.is_char_boundary(start) { start -= 1; }
+            while !text.is_char_boundary(start) {
+                start -= 1;
+            }
             let mut end = (at + 24).min(text.len());
-            while !text.is_char_boundary(end) { end += 1; }
+            while !text.is_char_boundary(end) {
+                end += 1;
+            }
             &text[start..end]
         }
         fn clipped(value: impl fmt::Debug) -> String {
@@ -554,10 +652,16 @@ impl FormattedDocument {
         }
         let (left, right) = (self.text.flatten(), other.text.flatten());
         if left != right {
-            let at = left.bytes().zip(right.bytes()).position(|(a, b)| a != b)
+            let at = left
+                .bytes()
+                .zip(right.bytes())
+                .position(|(a, b)| a != b)
                 .unwrap_or(left.len().min(right.len()));
-            return Some(format!("text differs at byte {at}: regional {:?}, complete {:?}",
-                excerpt(&left, at), excerpt(&right, at)));
+            return Some(format!(
+                "text differs at byte {at}: regional {:?}, complete {:?}",
+                excerpt(&left, at),
+                excerpt(&right, at)
+            ));
         }
         // Configuration overlays (direct formatting and deleted-style
         // fallbacks) are installed identically for every strategy when block
@@ -572,15 +676,25 @@ impl FormattedDocument {
             }
             (block.range.clone(), attributes)
         };
-        if let Some((index, (a, b))) = left.iter().zip(&right).enumerate()
-            .find(|(_, (a, b))| structure(a, &self.style_sheet) != structure(b, &self.style_sheet))
+        if let Some((index, (a, b))) =
+            left.iter().zip(&right).enumerate().find(|(_, (a, b))| {
+                structure(a, &self.style_sheet) != structure(b, &self.style_sheet)
+            })
         {
-            let ((a_range, a), (b_range, b)) = (structure(a, &self.style_sheet), structure(b, &self.style_sheet));
+            let ((a_range, a), (b_range, b)) = (
+                structure(a, &self.style_sheet),
+                structure(b, &self.style_sheet),
+            );
             let mut fields = Vec::new();
             macro_rules! field {
                 ($name:literal, $left:expr, $right:expr) => {
                     if $left != $right {
-                        fields.push(format!("{}: {} vs {}", $name, clipped(&$left), clipped(&$right)));
+                        fields.push(format!(
+                            "{}: {} vs {}",
+                            $name,
+                            clipped(&$left),
+                            clipped(&$right)
+                        ));
                     }
                 };
             }
@@ -592,35 +706,75 @@ impl FormattedDocument {
             field!("list_loose", a.list_loose, b.list_loose);
             field!("list_editing", a.list_editing, b.list_editing);
             field!("task_checkbox", a.task_checkbox, b.task_checkbox);
-            field!("checkbox_insertable", a.checkbox_insertable, b.checkbox_insertable);
+            field!(
+                "checkbox_insertable",
+                a.checkbox_insertable,
+                b.checkbox_insertable
+            );
             field!("thematic_break", a.thematic_break, b.thematic_break);
             field!("markdown_html", a.markdown_html, b.markdown_html);
             field!("code_kind", a.code_kind, b.code_kind);
             field!("code_language", a.code_language, b.code_language);
-            let containers = |attributes: &BlockAttributes| attributes.containers.iter()
-                .map(|member| (member.container.kind.clone(), member.container.style.clone(), member.starts_here, member.ends_here))
-                .collect::<Vec<_>>();
+            let containers = |attributes: &BlockAttributes| {
+                attributes
+                    .containers
+                    .iter()
+                    .map(|member| {
+                        (
+                            member.container.kind.clone(),
+                            member.container.style.clone(),
+                            member.starts_here,
+                            member.ends_here,
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            };
             field!("containers", containers(&a), containers(&b));
             if fields.is_empty() {
                 fields.push(format!("attributes: {} vs {}", clipped(&a), clipped(&b)));
             }
-            return Some(format!("block {index} differs (regional vs complete): {}", fields.join("; ")));
+            return Some(format!(
+                "block {index} differs (regional vs complete): {}",
+                fields.join("; ")
+            ));
         }
         if left.len() != right.len() {
-            return Some(format!("regional has {} blocks, complete has {}", left.len(), right.len()));
+            return Some(format!(
+                "regional has {} blocks, complete has {}",
+                left.len(),
+                right.len()
+            ));
         }
-        let (left, right) = (self.styles.items().collect::<Vec<_>>(), other.styles.items().collect::<Vec<_>>());
+        let (left, right) = (
+            self.styles.items().collect::<Vec<_>>(),
+            other.styles.items().collect::<Vec<_>>(),
+        );
         if let Some((a, b)) = left.iter().zip(&right).find(|(a, b)| a != b) {
-            return Some(format!("style span differs: regional {}, complete {}", clipped(a), clipped(b)));
+            return Some(format!(
+                "style span differs: regional {}, complete {}",
+                clipped(a),
+                clipped(b)
+            ));
         }
         if left.len() != right.len() {
-            return Some(format!("regional has {} style spans, complete has {}", left.len(), right.len()));
+            return Some(format!(
+                "regional has {} style spans, complete has {}",
+                left.len(),
+                right.len()
+            ));
         }
         let (left, right) = (self.hard_break_offsets(), other.hard_break_offsets());
         if left != right {
-            let at = left.iter().zip(&right).position(|(a, b)| a != b).unwrap_or(left.len().min(right.len()));
-            return Some(format!("hard breaks differ at index {at}: regional {:?}, complete {:?}",
-                left.get(at), right.get(at)));
+            let at = left
+                .iter()
+                .zip(&right)
+                .position(|(a, b)| a != b)
+                .unwrap_or(left.len().min(right.len()));
+            return Some(format!(
+                "hard breaks differ at index {at}: regional {:?}, complete {:?}",
+                left.get(at),
+                right.get(at)
+            ));
         }
         None
     }
@@ -663,9 +817,18 @@ impl FormattedDocument {
     /// Front matter has a fixed language and never supplies a creation default.
     pub(crate) fn default_code_language(&self, at: usize) -> Option<String> {
         let index = self.blocks.partition_point_start(at);
-        let prior = self.blocks.find_navigation(0..index, true, |summary| summary.flags & 4 != 0);
-        let found = prior.or_else(|| self.blocks.find_navigation(index..self.blocks.len(), false, |summary| summary.flags & 4 != 0));
-        found.and_then(|index| self.blocks.get(index)).and_then(|block| block.code_language.clone())
+        let prior = self
+            .blocks
+            .find_navigation(0..index, true, |summary| summary.flags & 4 != 0);
+        let found = prior.or_else(|| {
+            self.blocks
+                .find_navigation(index..self.blocks.len(), false, |summary| {
+                    summary.flags & 4 != 0
+                })
+        });
+        found
+            .and_then(|index| self.blocks.get(index))
+            .and_then(|block| block.code_language.clone())
     }
 
     pub(super) fn list_indentation_blocks(&self) -> &OrderedRangeStore<Block> {
@@ -674,7 +837,8 @@ impl FormattedDocument {
 
     pub(super) fn heading_after(&self, index: usize) -> Option<(usize, Block)> {
         let blocks = self.list_indentation_blocks();
-        let index = blocks.find_navigation(index..blocks.len(), false, |summary| summary.flags & 8 != 0)?;
+        let index =
+            blocks.find_navigation(index..blocks.len(), false, |summary| summary.flags & 8 != 0)?;
         Some((index, blocks.get(index)?))
     }
 
@@ -700,7 +864,9 @@ impl FormattedDocument {
     }
 
     pub(super) fn append_link_styles(&mut self, spans: Vec<StyleSpan>) {
-        if spans.is_empty() { return; }
+        if spans.is_empty() {
+            return;
+        }
         let mut styles = self.styles.to_vec();
         styles.extend(spans);
         styles.sort_by_key(|span| span.range.start);
@@ -729,7 +895,6 @@ impl FormattedDocument {
     ) -> Vec<DecodingDiagnostic> {
         self.decoding_diagnostics.query_touching(range)
     }
-
 }
 pub(crate) fn project(
     normalized: &NormalizedText,
@@ -738,7 +903,14 @@ pub(crate) fn project(
     source_content_start: usize,
     source_content_end: usize,
 ) -> FormattedDocument {
-    project_with_start(normalized, format, revision, source_content_start, source_content_end, true)
+    project_with_start(
+        normalized,
+        format,
+        revision,
+        source_content_start,
+        source_content_end,
+        true,
+    )
 }
 
 /// Project a band of complete source lines beginning at `source_content_start`.
@@ -754,7 +926,14 @@ pub(crate) fn project_band(
     source_content_end: usize,
     document_start: bool,
 ) -> FormattedDocument {
-    project_with_start(normalized, format, revision, source_content_start, source_content_end, document_start)
+    project_with_start(
+        normalized,
+        format,
+        revision,
+        source_content_start,
+        source_content_end,
+        document_start,
+    )
 }
 
 fn project_with_start(
@@ -773,7 +952,12 @@ fn project_with_start(
             source_content_end,
         ),
         // Code styling is a layer over the literal structure, never stored.
-        Format::Code => project_plain(normalized, revision, source_content_start, source_content_end),
+        Format::Code => project_plain(
+            normalized,
+            revision,
+            source_content_start,
+            source_content_end,
+        ),
         Format::Markdown => project_markdown(
             normalized,
             revision,
@@ -893,6 +1077,9 @@ pub(super) fn markdown_html_open_pre(source: &str) -> bool {
     markdown_html::open_pre(source)
 }
 
-pub(super) fn markdown_html_pre_owners(source: &str, excluded: &[Range<usize>]) -> Vec<super::html::PreOwner> {
+pub(super) fn markdown_html_pre_owners(
+    source: &str,
+    excluded: &[Range<usize>],
+) -> Vec<super::html::PreOwner> {
     markdown_html::pre_owners(source, excluded)
 }

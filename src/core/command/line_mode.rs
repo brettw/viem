@@ -25,10 +25,18 @@ fn includes_line_separator(
     last: &crate::layout::VisualRow,
 ) -> bool {
     !last.wraps_to_next
-        && document.projection().text_tree().byte_chunk_at(last.text_range.end).first() == Some(&b'\n')
-        && (first.fragment_index == 0 || first.table_cell.is_some()
-            && document.hard_line_snapshot().line_at_offset(first.text_range.start)
-                .is_ok_and(|line| line.content_range().start == first.text_range.start))
+        && document
+            .projection()
+            .text_tree()
+            .byte_chunk_at(last.text_range.end)
+            .first()
+            == Some(&b'\n')
+        && (first.fragment_index == 0
+            || first.table_cell.is_some()
+                && document
+                    .hard_line_snapshot()
+                    .line_at_offset(first.text_range.start)
+                    .is_ok_and(|line| line.content_range().start == first.text_range.start))
 }
 
 impl CommandInterpreter {
@@ -101,15 +109,23 @@ impl CommandInterpreter {
             return Ok(source.offset());
         }
         document.text_point(self.cursor)?;
-        document.projection().source_insertion_point(self.cursor, true)
+        document
+            .projection()
+            .source_insertion_point(self.cursor, true)
             .or_else(|| {
                 // A shared source contributor can yield several logical
                 // graphemes (for example &fjlig;). Its interior has no
                 // editable source boundary. Display queries identify that
                 // construct without creating an insertion point or anchor.
-                document.projection().provenance_touching(&(self.cursor..self.cursor))
-                    .into_iter().find(|span| !span.source.is_empty()
-                        && span.formatted.start < self.cursor && self.cursor < span.formatted.end)
+                document
+                    .projection()
+                    .provenance_touching(&(self.cursor..self.cursor))
+                    .into_iter()
+                    .find(|span| {
+                        !span.source.is_empty()
+                            && span.formatted.start < self.cursor
+                            && self.cursor < span.formatted.end
+                    })
                     .map(|span| span.source.start)
             })
             .ok_or(DocumentError::AmbiguousProjection)
@@ -141,11 +157,18 @@ impl CommandInterpreter {
             (LineMode::PhysicalSource, _) => self
                 .physical_line(document)
                 .and_then(|line| {
-                    let point = document.visible_point_for_source(physical_first_nonblank(document, &line)?, true)?;
+                    let point = document.visible_point_for_source(
+                        physical_first_nonblank(document, &line)?,
+                        true,
+                    )?;
                     Ok(if matches!(self.mode, Mode::Insert | Mode::Replace) {
                         point
                     } else {
-                        normalize_normal_cursor_document(document, &document.hard_line_snapshot(), point)
+                        normalize_normal_cursor_document(
+                            document,
+                            &document.hard_line_snapshot(),
+                            point,
+                        )
                     })
                 })
                 .is_ok_and(|first| first == self.cursor),
@@ -159,20 +182,34 @@ impl CommandInterpreter {
             .map(|(source, text)| PhysicalCursor { source, text });
     }
 
-    pub(super) fn retained_physical_cursor_source(&self, document: &Document) -> Option<crate::document::SourcePoint> {
-        self.physical_cursor.filter(|cached| cached.source.document() == document.id()
-            && cached.source.revision() == document.revision()
-            && cached.text.revision() == document.revision()
-            && cached.text.offset() == self.cursor).map(|cached| cached.source)
+    pub(super) fn retained_physical_cursor_source(
+        &self,
+        document: &Document,
+    ) -> Option<crate::document::SourcePoint> {
+        self.physical_cursor
+            .filter(|cached| {
+                cached.source.document() == document.id()
+                    && cached.source.revision() == document.revision()
+                    && cached.text.revision() == document.revision()
+                    && cached.text.offset() == self.cursor
+            })
+            .map(|cached| cached.source)
     }
 
     pub(super) fn rebase_physical_cursor(
-        &mut self, map: &PositionMap, association: Association,
+        &mut self,
+        map: &PositionMap,
+        association: Association,
     ) -> Result<(), PositionError> {
-        let Some(previous) = self.physical_cursor else { return Ok(()); };
-        if previous.source.revision() == map.target_revision() { return Ok(()); }
+        let Some(previous) = self.physical_cursor else {
+            return Ok(());
+        };
+        if previous.source.revision() == map.target_revision() {
+            return Ok(());
+        }
         if previous.source.revision() != map.source_revision()
-            || previous.text.revision() != map.source_revision() {
+            || previous.text.revision() != map.source_revision()
+        {
             self.physical_cursor = None;
             return Ok(());
         }
@@ -180,11 +217,25 @@ impl CommandInterpreter {
             self.physical_cursor = None;
             return Ok(());
         };
-        let source = source_map.map_source_point(previous.source, association,
-            DeletionRecovery::PreferFollowingThenPreceding)?.value().copied();
-        let text = map.map_text_point(previous.text, association, self.boundary_affinity,
-            DeletionRecovery::PreferFollowingThenPreceding)?.value().copied();
-        self.physical_cursor = source.zip(text)
+        let source = source_map
+            .map_source_point(
+                previous.source,
+                association,
+                DeletionRecovery::PreferFollowingThenPreceding,
+            )?
+            .value()
+            .copied();
+        let text = map
+            .map_text_point(
+                previous.text,
+                association,
+                self.boundary_affinity,
+                DeletionRecovery::PreferFollowingThenPreceding,
+            )?
+            .value()
+            .copied();
+        self.physical_cursor = source
+            .zip(text)
             .filter(|(_, text)| text.offset() == self.cursor)
             .map(|(source, text)| PhysicalCursor { source, text });
         Ok(())
@@ -194,18 +245,24 @@ impl CommandInterpreter {
     /// Hidden syntax can supply no unique glyph; the existing downstream
     /// presentation policy selects its usable neighboring caret geometry.
     pub(crate) fn recover_physical_cursor_display(
-        &mut self, document: &Document,
+        &mut self,
+        document: &Document,
     ) -> Result<bool, DocumentError> {
-        let Some(cached) = self.physical_cursor else { return Ok(false); };
+        let Some(cached) = self.physical_cursor else {
+            return Ok(false);
+        };
         if cached.source.document() != document.id()
             || cached.source.revision() != document.revision()
             || cached.text.revision() != document.revision()
-            || cached.text.offset() != self.cursor {
+            || cached.text.offset() != self.cursor
+        {
             self.physical_cursor = None;
             return Ok(false);
         }
         let visible = document.visible_point_for_source(cached.source.offset(), true)?;
-        self.cursor = if matches!(self.mode, Mode::Insert | Mode::Replace) { visible } else {
+        self.cursor = if matches!(self.mode, Mode::Insert | Mode::Replace) {
+            visible
+        } else {
             normalize_normal_cursor_document(document, &document.hard_line_snapshot(), visible)
         };
         self.remember_physical_cursor(document, cached.source.offset());
@@ -218,9 +275,11 @@ impl CommandInterpreter {
         document: &Document,
         one_based: usize,
     ) -> Result<(usize, usize), DocumentError> {
-        let index = one_based
-            .saturating_sub(1)
-            .min(document.physical_source_line_number_count().saturating_sub(1));
+        let index = one_based.saturating_sub(1).min(
+            document
+                .physical_source_line_number_count()
+                .saturating_sub(1),
+        );
         let source = document.physical_first_nonblank_source(index)?;
         let point = document.visible_point_for_source(source, true)?;
         Ok((
@@ -234,16 +293,25 @@ impl CommandInterpreter {
         document: &Document,
         one_based: usize,
     ) -> CommandOutput {
-        self.goto_physical_line_with_column(document, one_based, !self.vim_options.flag("startofline"))
+        self.goto_physical_line_with_column(
+            document,
+            one_based,
+            !self.vim_options.flag("startofline"),
+        )
     }
     pub(super) fn goto_physical_line_with_column(
-        &mut self, document: &Document, one_based: usize, preserve_column: bool,
+        &mut self,
+        document: &Document,
+        one_based: usize,
+        preserve_column: bool,
     ) -> CommandOutput {
         let (source, point) = match self.physical_line_destination(document, one_based) {
             Ok(destination) => destination,
             Err(error) => {
                 return CommandOutput {
-                    status: CommandStatus::Error(format!("physical line navigation failed: {error}")),
+                    status: CommandStatus::Error(format!(
+                        "physical line navigation failed: {error}"
+                    )),
                     ..CommandOutput::complete()
                 };
             }
@@ -252,9 +320,18 @@ impl CommandInterpreter {
         let old_source = self.physical_source_cursor(document).ok();
         let (source, point) = if preserve_column {
             let lines = document.hard_line_snapshot();
-            let target = options::at_logical_column(&lines, point, options::logical_column(&lines, old));
-            (document.projection().source_insertion_point(target, true).unwrap_or(source), target)
-        } else { (source, point) };
+            let target =
+                options::at_logical_column(&lines, point, options::logical_column(&lines, old));
+            (
+                document
+                    .projection()
+                    .source_insertion_point(target, true)
+                    .unwrap_or(source),
+                target,
+            )
+        } else {
+            (source, point)
+        };
         self.cursor = point;
         self.boundary_affinity = BoundaryAffinity::Downstream;
         self.visual_position = None;
@@ -322,7 +399,11 @@ impl LineMode {
     /// Code counts physical source lines; formatted and plain text count
     /// displayed rows.
     pub const fn default_for(format: crate::document::Format) -> Self {
-        if format.is_code() { Self::PhysicalSource } else { Self::Visual }
+        if format.is_code() {
+            Self::PhysicalSource
+        } else {
+            Self::Visual
+        }
     }
 
     /// Whether views of this format always use its default line mode.
@@ -356,14 +437,27 @@ mod status_tests {
             for file_format in [FileFormat::Unix, FileFormat::Dos, FileFormat::Mac] {
                 let source = format!("first{0}{0}e\u{301} &fjlig;z", file_format.spelling());
                 let bytes = encoding.encode_fragment(&source).unwrap();
-                let document = Document::from_bytes_with_file_format(bytes.clone(), encoding, Format::Markdown, file_format).unwrap();
+                let document = Document::from_bytes_with_file_format(
+                    bytes.clone(),
+                    encoding,
+                    Format::Markdown,
+                    file_format,
+                )
+                .unwrap();
                 let mut commands = super::CommandInterpreter::new();
                 let at = document.text().find('j').unwrap();
                 assert!(commands.set_cursor(&document, at));
                 let before_revision = document.revision();
                 let location = commands.physical_line_location(&document).unwrap();
-                assert_eq!((location.line, location.column), (Some(3), 3), "{encoding:?} {file_format:?}");
-                assert!(commands.physical_cursor.is_none(), "display recovery must not authorize an ambiguous edit");
+                assert_eq!(
+                    (location.line, location.column),
+                    (Some(3), 3),
+                    "{encoding:?} {file_format:?}"
+                );
+                assert!(
+                    commands.physical_cursor.is_none(),
+                    "display recovery must not authorize an ambiguous edit"
+                );
                 assert_eq!(commands.cursor(), at);
                 assert_eq!(document.source_bytes(), bytes);
                 assert_eq!(document.revision(), before_revision);
@@ -378,16 +472,21 @@ mod status_tests {
     fn entity_interior_gutter_source_line_matches_status_without_decoding() {
         use crate::document::{Encoding, Format};
         let source = b"first\n\n&fjlig;z".to_vec();
-        let document = Document::from_bytes(source.clone(), Encoding::Utf8, Format::Markdown).unwrap();
+        let document =
+            Document::from_bytes(source.clone(), Encoding::Utf8, Format::Markdown).unwrap();
         let at = document.text().find('j').unwrap();
         let mut core = Core::new(document);
         let view = core.add_view(MockTextMeasurementProvider::new(), 500.0, 200.0);
-        core.handle(view, CoreEvent::PlaceCursor {
-            document_revision: core.document().revision(),
-            text_offset: at,
-            affinity: BoundaryAffinity::Downstream,
-            extend_selection: false,
-        }).unwrap();
+        core.handle(
+            view,
+            CoreEvent::PlaceCursor {
+                document_revision: core.document().revision(),
+                text_offset: at,
+                affinity: BoundaryAffinity::Downstream,
+                extend_selection: false,
+            },
+        )
+        .unwrap();
         let before_revision = core.document().revision();
         let (line, work) = crate::document::measure_document_work(|| {
             core.current_physical_source_line(view).unwrap()
@@ -408,16 +507,26 @@ mod status_tests {
         document.insert(0, "A").unwrap();
         let mut core = Core::new(document);
         let view = core.add_view(MockTextMeasurementProvider::new(), 500.0, 200.0);
-        core.handle(view, CoreEvent::PlaceCursor {
-            document_revision: core.document().revision(),
-            text_offset: prefix.len(),
-            affinity: BoundaryAffinity::Downstream,
-            extend_selection: false,
-        }).unwrap();
-        assert!(!core.document().projection().compatibility_text_is_materialized());
+        core.handle(
+            view,
+            CoreEvent::PlaceCursor {
+                document_revision: core.document().revision(),
+                text_offset: prefix.len(),
+                affinity: BoundaryAffinity::Downstream,
+                extend_selection: false,
+            },
+        )
+        .unwrap();
+        assert!(!core
+            .document()
+            .projection()
+            .compatibility_text_is_materialized());
         let location = core.line_location(view).unwrap();
         assert_eq!(location.column, 4);
-        assert!(!core.document().projection().compatibility_text_is_materialized());
+        assert!(!core
+            .document()
+            .projection()
+            .compatibility_text_is_materialized());
     }
 }
 
@@ -493,7 +602,8 @@ impl CommandInterpreter {
                     Some(
                         RepeatAction::Operator {
                             command: OperatorRepeat {
-                                target: RepeatTarget::ViewLine(..) | RepeatTarget::VisualViewLine(..),
+                                target: RepeatTarget::ViewLine(..)
+                                    | RepeatTarget::VisualViewLine(..),
                                 ..
                             },
                             ..
@@ -510,7 +620,9 @@ impl CommandInterpreter {
                 ),
                 _ => false,
             },
-            Pending::G { .. } => key == Key::Char('J') || self.mode == Mode::Normal && key == Key::Char('I'),
+            Pending::G { .. } => {
+                key == Key::Char('J') || self.mode == Mode::Normal && key == Key::Char('I')
+            }
             _ => false,
         }
     }
@@ -614,7 +726,8 @@ impl CommandInterpreter {
             Err(error) => return Ok(Err(error)),
         };
         let end = document.projection().text_tree().byte_len();
-        if rows.len() > 1 && snapshot.rows[rows.end - 1].text_range == (end..end)
+        if rows.len() > 1
+            && snapshot.rows[rows.end - 1].text_range == (end..end)
             && document.addressable_hard_line_count() < document.line_count()
         {
             rows.end -= 1;
@@ -672,8 +785,13 @@ impl CommandInterpreter {
         if key == Key::Char('V') || matches!(self.pending, Pending::G { .. }) {
             return Ok(None);
         }
-        if self.pending == Pending::None && self.mode != Mode::Normal
-            && matches!(key, Key::Char('J' | 'A' | 'I' | 'o' | 'O' | 'C' | 'D' | 'Y' | 'S')) {
+        if self.pending == Pending::None
+            && self.mode != Mode::Normal
+            && matches!(
+                key,
+                Key::Char('J' | 'A' | 'I' | 'o' | 'O' | 'C' | 'D' | 'Y' | 'S')
+            )
+        {
             return Ok(None);
         }
         if key == Key::Char('.') {
@@ -770,13 +888,19 @@ impl CommandInterpreter {
                         motion.position
                     })
                 }
-                Key::Char('+') | Key::Enter => gj(&snapshot, current, count, None)
-                    .and_then(|motion| layout_motion::g_caret_for_document(document, &snapshot, motion.position)),
-                Key::Char('-') => gk(&snapshot, current, count, None)
-                    .and_then(|motion| layout_motion::g_caret_for_document(document, &snapshot, motion.position)),
+                Key::Char('+') | Key::Enter => {
+                    gj(&snapshot, current, count, None).and_then(|motion| {
+                        layout_motion::g_caret_for_document(document, &snapshot, motion.position)
+                    })
+                }
+                Key::Char('-') => gk(&snapshot, current, count, None).and_then(|motion| {
+                    layout_motion::g_caret_for_document(document, &snapshot, motion.position)
+                }),
                 Key::Char('0') => g0(&snapshot, current),
                 Key::Home if self.smart_home_reaches_line_start(document) => g0(&snapshot, current),
-                Key::Char('^') | Key::Home => layout_motion::g_caret_for_document(document, &snapshot, current),
+                Key::Char('^') | Key::Home => {
+                    layout_motion::g_caret_for_document(document, &snapshot, current)
+                }
                 Key::Char('$') | Key::End => {
                     if count == 1 {
                         g_dollar_for_document(document, &snapshot, current)
@@ -790,8 +914,13 @@ impl CommandInterpreter {
                     if count == 1 {
                         layout_motion::g_caret_for_document(document, &snapshot, current)
                     } else {
-                        gj(&snapshot, current, count - 1, None)
-                            .and_then(|motion| layout_motion::g_caret_for_document(document, &snapshot, motion.position))
+                        gj(&snapshot, current, count - 1, None).and_then(|motion| {
+                            layout_motion::g_caret_for_document(
+                                document,
+                                &snapshot,
+                                motion.position,
+                            )
+                        })
                     }
                 }
                 Key::Char('|') => {
@@ -827,8 +956,12 @@ impl CommandInterpreter {
                     Err(error) => return Ok(Some(layout_error(error))),
                 };
                 let edge = match key {
-                    Key::Char('+' | '_') | Key::Enter => layout_motion::g_caret_for_document(document, &snapshot, position),
-                    Key::Char('$') | Key::End => g_dollar_for_document(document, &snapshot, position),
+                    Key::Char('+' | '_') | Key::Enter => {
+                        layout_motion::g_caret_for_document(document, &snapshot, position)
+                    }
+                    Key::Char('$') | Key::End => {
+                        g_dollar_for_document(document, &snapshot, position)
+                    }
                     _ => Ok(position),
                 };
                 position = match edge {
@@ -837,8 +970,8 @@ impl CommandInterpreter {
                 };
             }
             let output = self.install_visual_position(document, &snapshot, position);
-            self.visual_to_line_end = self.mode == Mode::VisualCharacter
-                && matches!(key, Key::Char('$') | Key::End);
+            self.visual_to_line_end =
+                self.mode == Mode::VisualCharacter && matches!(key, Key::Char('$') | Key::End);
             self.desired_x = desired_x;
             return Ok(Some(output));
         }
@@ -877,7 +1010,9 @@ impl CommandInterpreter {
         let source = match key {
             Key::Char('$') | Key::End => target.content_range.end,
             Key::Home if line_start => target.content_range.start,
-            Key::Char('^' | '+' | '-' | '_') | Key::Home | Key::Enter => physical_first_nonblank(document, &target)?,
+            Key::Char('^' | '+' | '-' | '_') | Key::Home | Key::Enter => {
+                physical_first_nonblank(document, &target)?
+            }
             Key::Char('j' | 'k') | Key::Up | Key::Down => {
                 let prefix = target
                     .text
@@ -906,8 +1041,8 @@ impl CommandInterpreter {
             BoundaryAffinity::Downstream
         };
         self.visual_position = None;
-        self.visual_to_line_end = self.mode == Mode::VisualCharacter
-            && matches!(key, Key::Char('$') | Key::End);
+        self.visual_to_line_end =
+            self.mode == Mode::VisualCharacter && matches!(key, Key::Char('$') | Key::End);
         self.remember_physical_cursor(document, source);
         Ok(Some(CommandOutput {
             cursor_moved: self.cursor != before,
@@ -922,9 +1057,12 @@ impl CommandInterpreter {
         count: usize,
         register: Option<char>,
     ) -> Result<CommandOutput, DocumentError> {
-        let output = self.apply_mode_line_operator_repeated(document, operator, shape, count, register, 1)?;
+        let output =
+            self.apply_mode_line_operator_repeated(document, operator, shape, count, register, 1)?;
         if operator == Operator::Yank && shape == LineShape::End {
-            if let Some(event) = self.pending_yank_event.as_mut() { event.inclusive = true; }
+            if let Some(event) = self.pending_yank_event.as_mut() {
+                event.inclusive = true;
+            }
         }
         Ok(output)
     }
@@ -941,57 +1079,123 @@ impl CommandInterpreter {
                 return Ok(invalid_percentage(count));
             };
             address
-        } else { count };
+        } else {
+            count
+        };
         let current = self.physical_source_line_index(document)?;
-        let target = address.saturating_sub(1)
-            .min(document.physical_source_line_number_count().saturating_sub(1));
+        let target = address.saturating_sub(1).min(
+            document
+                .physical_source_line_number_count()
+                .saturating_sub(1),
+        );
         let (first, _) = document.physical_line_ranges(current.min(target))?;
         let (last, _) = document.physical_line_ranges(current.max(target))?;
         let source = first.start..last.end;
         let a = document.visible_point_for_source(source.start, true)?;
         let b = document.visible_point_for_source(source.end, false)?;
         if matches!(operator, Operator::Format | Operator::FormatKeepCursor) {
-            return self.apply_operator_with_repeat(document, operator,
-                MotionExtent { range: a.min(b)..a.max(b), kind: MotionKind::Linewise },
-                register, RepeatTarget::PhysicalLineAddress(motion), count);
+            return self.apply_operator_with_repeat(
+                document,
+                operator,
+                MotionExtent {
+                    range: a.min(b)..a.max(b),
+                    kind: MotionKind::Linewise,
+                },
+                register,
+                RepeatTarget::PhysicalLineAddress(motion),
+                count,
+            );
         }
         let origin = if target != current {
-            Some(document.text_anchor(document.text_point(self.cursor)?,
-                Association::AfterInsertion, BoundaryAffinity::Downstream,
-                DeletionRecovery::PreferFollowingThenPreceding).map_err(command_position_document_error)?)
-        } else { None };
-        let (result, map) = document.capture_position_maps(|document| self.apply_mode_line_extent(document,
-            operator, LineShape::Whole, count, register,
-            LineExtent { text: a.min(b)..a.max(b), source: Some(source), whole: true, last_visual_row: None }, 1));
+            Some(
+                document
+                    .text_anchor(
+                        document.text_point(self.cursor)?,
+                        Association::AfterInsertion,
+                        BoundaryAffinity::Downstream,
+                        DeletionRecovery::PreferFollowingThenPreceding,
+                    )
+                    .map_err(command_position_document_error)?,
+            )
+        } else {
+            None
+        };
+        let (result, map) = document.capture_position_maps(|document| {
+            self.apply_mode_line_extent(
+                document,
+                operator,
+                LineShape::Whole,
+                count,
+                register,
+                LineExtent {
+                    text: a.min(b)..a.max(b),
+                    source: Some(source),
+                    whole: true,
+                    last_visual_row: None,
+                },
+                1,
+            )
+        });
         let mut output = result?;
-        if operator == Operator::Yank && target < current && output.status == CommandStatus::Complete {
+        if operator == Operator::Yank
+            && target < current
+            && output.status == CommandStatus::Complete
+        {
             let old_cursor = self.cursor;
             let old_line = document.physical_line(current)?;
-            let old_source = self.physical_source_cursor(document)?
+            let old_source = self
+                .physical_source_cursor(document)?
                 .clamp(old_line.content_range.start, old_line.content_range.end);
-            let column = document.physical_source_text(old_line.content_range.start..old_source)?.graphemes(true).count();
+            let column = document
+                .physical_source_text(old_line.content_range.start..old_source)?
+                .graphemes(true)
+                .count();
             let line = document.physical_line(target)?;
-            let prefix = line.text.trim_end_matches('\n').graphemes(true).take(column).collect::<String>();
-            let source = line.content_range.start + document.encoding().encode_fragment(&prefix)?.len();
-            self.cursor = normalize_normal_cursor_document(document, &document.hard_line_snapshot(),
-                document.visible_point_for_source(source, true)?);
+            let prefix = line
+                .text
+                .trim_end_matches('\n')
+                .graphemes(true)
+                .take(column)
+                .collect::<String>();
+            let source =
+                line.content_range.start + document.encoding().encode_fragment(&prefix)?.len();
+            self.cursor = normalize_normal_cursor_document(
+                document,
+                &document.hard_line_snapshot(),
+                document.visible_point_for_source(source, true)?,
+            );
             self.remember_physical_cursor(document, source);
             self.boundary_affinity = BoundaryAffinity::Downstream;
             output.cursor_moved = self.cursor != old_cursor;
         }
         if let Some(origin) = origin {
             if output.document_changed || operator == Operator::Yank {
-                if let Some(mapped) = mapped_anchor(&map, origin).map_err(command_position_document_error)? {
+                if let Some(mapped) =
+                    mapped_anchor(&map, origin).map_err(command_position_document_error)?
+                {
                     self.record_jump(document, mapped, self.cursor);
                 }
             }
         }
-        if !self.replaying && operator != Operator::Yank && (output.document_changed || operator == Operator::Change) {
-            let command = OperatorRepeat { operator, target: RepeatTarget::PhysicalLineAddress(motion), count, register };
+        if !self.replaying
+            && operator != Operator::Yank
+            && (output.document_changed || operator == Operator::Change)
+        {
+            let command = OperatorRepeat {
+                operator,
+                target: RepeatTarget::PhysicalLineAddress(motion),
+                count,
+                register,
+            };
             if operator == Operator::Change {
-                if let Some(session) = self.insert_session.as_mut() { session.repeat_operator = Some(command); }
+                if let Some(session) = self.insert_session.as_mut() {
+                    session.repeat_operator = Some(command);
+                }
             } else {
-                self.last_repeat = Some(RepeatAction::Operator { command, edits: None });
+                self.last_repeat = Some(RepeatAction::Operator {
+                    command,
+                    edits: None,
+                });
             }
         }
         Ok(output)
@@ -1005,8 +1209,12 @@ impl CommandInterpreter {
         register: Option<char>,
         applications: usize,
     ) -> Result<CommandOutput, DocumentError> {
-        let extent = match self.mode_extent(document, shape, count,
-            operator.is_format() && document.format().is_markdown())? {
+        let extent = match self.mode_extent(
+            document,
+            shape,
+            count,
+            operator.is_format() && document.format().is_markdown(),
+        )? {
             Ok(extent) => extent,
             Err(error) => return Ok(layout_error(error)),
         };
@@ -1030,24 +1238,39 @@ impl CommandInterpreter {
         extent: LineExtent,
         applications: usize,
     ) -> Result<CommandOutput, DocumentError> {
-        if document.format().is_markdown() && matches!(operator, Operator::Indent | Operator::Outdent) {
-            let output = self.apply_preview_list_shift(document, extent.text, operator, applications)?;
+        if document.format().is_markdown()
+            && matches!(operator, Operator::Indent | Operator::Outdent)
+        {
+            let output =
+                self.apply_preview_list_shift(document, extent.text, operator, applications)?;
             if output.document_changed && !self.replaying {
                 self.last_repeat = Some(RepeatAction::Operator {
-                    command: OperatorRepeat { operator,
-                        target: RepeatTarget::ViewLine(shape, applications), count, register },
+                    command: OperatorRepeat {
+                        operator,
+                        target: RepeatTarget::ViewLine(shape, applications),
+                        count,
+                        register,
+                    },
                     edits: None,
                 });
             }
             return Ok(output);
         }
         if operator.is_format() && document.format().is_markdown() {
-            let output = self.apply_preview_format_operator(document,
-                operator == Operator::FormatKeepCursor, extent.text, extent.last_visual_row)?;
+            let output = self.apply_preview_format_operator(
+                document,
+                operator == Operator::FormatKeepCursor,
+                extent.text,
+                extent.last_visual_row,
+            )?;
             if output.document_changed && !self.replaying {
                 self.last_repeat = Some(RepeatAction::Operator {
-                    command: OperatorRepeat { operator,
-                        target: RepeatTarget::ViewLine(shape, applications), count, register },
+                    command: OperatorRepeat {
+                        operator,
+                        target: RepeatTarget::ViewLine(shape, applications),
+                        count,
+                        register,
+                    },
                     edits: None,
                 });
             }
@@ -1059,16 +1282,24 @@ impl CommandInterpreter {
                 extent.text = content;
                 extent.source = None;
                 true
-            } else { false }
-        } else { false };
+            } else {
+                false
+            }
+        } else {
+            false
+        };
         let inherited_typing = if operator == Operator::Change && extent.source.is_none() {
             document.replacement_typing_context(extent.text.clone())?
-        } else { None };
+        } else {
+            None
+        };
         if matches!(
             operator,
             Operator::Yank | Operator::Delete | Operator::Change
         ) {
-            if let Err(output) = self.require_register_write_kind(register, operator == Operator::Yank) {
+            if let Err(output) =
+                self.require_register_write_kind(register, operator == Operator::Yank)
+            {
                 return Ok(output);
             }
         }
@@ -1080,24 +1311,43 @@ impl CommandInterpreter {
             return Ok(repetition_too_large(applications));
         }
         if operator == Operator::Yank && register == Some('*') && self.clipboard_copy_as_seen {
-            let value = if let Some(source) =
-                extent.source.as_ref().filter(|_| !document.format().is_markdown())
+            let value = if let Some(source) = extent
+                .source
+                .as_ref()
+                .filter(|_| !document.format().is_markdown())
             {
                 let bytes = document.source_bytes();
-                RegisterValue::characterwise(document.encoding().decode(&bytes[source.clone()])?.text)
+                RegisterValue::characterwise(
+                    document.encoding().decode(&bytes[source.clone()])?.text,
+                )
             } else {
-                RegisterValue::from_clipboard_fragment(document.clipboard_fragment(extent.text.clone())?.as_seen())
-                    .map_err(|_| DocumentError::UnsupportedFormatting)?
+                RegisterValue::from_clipboard_fragment(
+                    document.clipboard_fragment(extent.text.clone())?.as_seen(),
+                )
+                .map_err(|_| DocumentError::UnsupportedFormatting)?
             };
             self.yank_register(register, value);
             self.note_affected_range(document, extent.text.clone(), false, false);
             return Ok(CommandOutput::complete());
         }
-        let shift_lines = matches!(operator, Operator::Indent | Operator::Outdent | Operator::Reindent).then(|| {
+        let shift_lines = matches!(
+            operator,
+            Operator::Indent | Operator::Outdent | Operator::Reindent
+        )
+        .then(|| {
             let lines = document.hard_line_snapshot();
-            let first = lines.line_at_offset(extent.text.start).expect("valid shift start").index();
-            let end = lines.previous_grapheme_boundary(extent.text.end).unwrap_or(extent.text.start).max(extent.text.start);
-            (first, lines.line_at_offset(end).expect("valid shift end").index())
+            let first = lines
+                .line_at_offset(extent.text.start)
+                .expect("valid shift start")
+                .index();
+            let end = lines
+                .previous_grapheme_boundary(extent.text.end)
+                .unwrap_or(extent.text.start)
+                .max(extent.text.start);
+            (
+                first,
+                lines.line_at_offset(end).expect("valid shift end").index(),
+            )
         });
         let before = document.revision();
         let deletion_containment = (operator == Operator::Delete && extent.whole)
@@ -1112,13 +1362,24 @@ impl CommandInterpreter {
             let normalized = payload.text().to_owned();
             let mut register_text = normalized.clone();
             let mut breaks = payload.break_offsets().to_vec();
-            if extent.whole && !breaks.last().is_some_and(|index| index + 1 == register_text.len()) {
+            if extent.whole
+                && !breaks
+                    .last()
+                    .is_some_and(|index| index + 1 == register_text.len())
+            {
                 breaks.push(register_text.len());
                 register_text.push('\n');
             }
-            let value = RegisterValue::try_new(register_text,
-                if extent.whole { RegisterKind::Linewise } else { RegisterKind::Characterwise }, breaks)
-                .map_err(|_| DocumentError::FormattedPayloadCannotReproject)?;
+            let value = RegisterValue::try_new(
+                register_text,
+                if extent.whole {
+                    RegisterKind::Linewise
+                } else {
+                    RegisterKind::Characterwise
+                },
+                breaks,
+            )
+            .map_err(|_| DocumentError::FormattedPayloadCannotReproject)?;
             if operator == Operator::Yank {
                 self.yank_register(register, value);
                 self.note_affected_range(document, extent.text.clone(), false, false);
@@ -1130,23 +1391,45 @@ impl CommandInterpreter {
                 Operator::Uppercase => Some(crate::document::PhysicalSourceTransform::Uppercase),
                 Operator::ToggleCase => Some(crate::document::PhysicalSourceTransform::ToggleCase),
                 Operator::Rot13 => Some(crate::document::PhysicalSourceTransform::Rot13),
-                Operator::Indent => Some(crate::document::PhysicalSourceTransform::Indent { columns: self.indentation_options().shift_width().saturating_mul(applications), options: self.indentation_options() }),
-                Operator::Outdent => Some(crate::document::PhysicalSourceTransform::Outdent { columns: self.indentation_options().shift_width().saturating_mul(applications), options: self.indentation_options() }),
-                Operator::Reindent => Some(crate::document::PhysicalSourceTransform::Reindent { options: self.indentation_options() }),
+                Operator::Indent => Some(crate::document::PhysicalSourceTransform::Indent {
+                    columns: self
+                        .indentation_options()
+                        .shift_width()
+                        .saturating_mul(applications),
+                    options: self.indentation_options(),
+                }),
+                Operator::Outdent => Some(crate::document::PhysicalSourceTransform::Outdent {
+                    columns: self
+                        .indentation_options()
+                        .shift_width()
+                        .saturating_mul(applications),
+                    options: self.indentation_options(),
+                }),
+                Operator::Reindent => Some(crate::document::PhysicalSourceTransform::Reindent {
+                    options: self.indentation_options(),
+                }),
                 _ => None,
             };
             let replacement = match operator {
                 Operator::Delete | Operator::Change => {
                     let first = normalized.split('\n').next().unwrap_or_default();
-                    if operator == Operator::Change && extent.whole && document.format().is_markdown() {
+                    if operator == Operator::Change
+                        && extent.whole
+                        && document.format().is_markdown()
+                    {
                         // Preview changes the line's visible content; its quote and
                         // list markup stay, so the new text keeps its containers.
-                        container_prefix = first[..document.markdown_container_prefix_len(first)].to_owned();
+                        container_prefix =
+                            first[..document.markdown_container_prefix_len(first)].to_owned();
                         if document.preview_code_lines(&extent.text)?.is_some() {
                             let lines = document.hard_line_snapshot();
-                            let line = lines.line_at_offset(extent.text.start)
-                                .map_err(|_| DocumentError::AmbiguousProjection)?.content_range();
-                            let code = lines.slice_utf8(line).map_err(DocumentError::FormattedTextStorage)?;
+                            let line = lines
+                                .line_at_offset(extent.text.start)
+                                .map_err(|_| DocumentError::AmbiguousProjection)?
+                                .content_range();
+                            let code = lines
+                                .slice_utf8(line)
+                                .map_err(DocumentError::FormattedTextStorage)?;
                             // A code line's own indentation is content, not container.
                             if let Some(container) = first.strip_suffix(code.as_str()) {
                                 container_prefix = container.to_owned();
@@ -1154,18 +1437,31 @@ impl CommandInterpreter {
                         }
                     }
                     let content = &first[container_prefix.len()..];
-                    if operator == Operator::Change && extent.whole && self.literal_indentation_at(document, extent.text.clone())
-                        && self.indentation_options().autoindent {
-                        retained_indent = content[..crate::document::leading_whitespace_len(content)].to_owned();
+                    if operator == Operator::Change
+                        && extent.whole
+                        && self.literal_indentation_at(document, extent.text.clone())
+                        && self.indentation_options().autoindent
+                    {
+                        retained_indent =
+                            content[..crate::document::leading_whitespace_len(content)].to_owned();
                     }
-                    if operator == Operator::Change && extent.whole
-                        && (source.end < source_len || payload.break_offsets().last().is_some_and(|offset| offset + 1 == normalized.len())) {
+                    if operator == Operator::Change
+                        && extent.whole
+                        && (source.end < source_len
+                            || payload
+                                .break_offsets()
+                                .last()
+                                .is_some_and(|offset| offset + 1 == normalized.len()))
+                    {
                         format!("{container_prefix}{retained_indent}\n")
                     } else {
                         format!("{container_prefix}{retained_indent}")
                     }
                 }
-                Operator::Lowercase | Operator::Uppercase | Operator::ToggleCase | Operator::Rot13 => String::new(),
+                Operator::Lowercase
+                | Operator::Uppercase
+                | Operator::ToggleCase
+                | Operator::Rot13 => String::new(),
                 Operator::Format | Operator::FormatKeepCursor => {
                     unreachable!("reflow bypasses view-line extents")
                 }
@@ -1176,7 +1472,11 @@ impl CommandInterpreter {
                 && extent.whole
                 && source.end == source_len
                 && source.start > 0
-                && (source.is_empty() || !payload.break_offsets().last().is_some_and(|offset| offset + 1 == normalized.len()))
+                && (source.is_empty()
+                    || !payload
+                        .break_offsets()
+                        .last()
+                        .is_some_and(|offset| offset + 1 == normalized.len()))
             {
                 let index = document.physical_line_at_source(source.start)?.index;
                 if index > 0 {
@@ -1187,12 +1487,19 @@ impl CommandInterpreter {
                 document.begin_edit_group();
             }
             if let Some(transform) = transform {
-                document.apply_model_request(ModelRequest::TransformPhysicalSource {
-                    document: document.id(), revision: document.revision(), range: source.clone(), transform,
-                }).map_err(command_document_error)?;
+                document
+                    .apply_model_request(ModelRequest::TransformPhysicalSource {
+                        document: document.id(),
+                        revision: document.revision(),
+                        range: source.clone(),
+                        transform,
+                    })
+                    .map_err(command_document_error)?;
             } else {
                 let result = document.replace_physical_source(source.clone(), replacement);
-                if result.is_err() && operator == Operator::Change { document.end_edit_group(); }
+                if result.is_err() && operator == Operator::Change {
+                    document.end_edit_group();
+                }
                 result?;
             }
             if matches!(operator, Operator::Delete | Operator::Change) {
@@ -1206,13 +1513,20 @@ impl CommandInterpreter {
                     },
                 );
             }
-            let insertion_source = (source.start + document.encoding()
-                .encode_fragment(&format!("{container_prefix}{retained_indent}"))?.len()).min(document.source_byte_len());
+            let insertion_source = (source.start
+                + document
+                    .encoding()
+                    .encode_fragment(&format!("{container_prefix}{retained_indent}"))?
+                    .len())
+            .min(document.source_byte_len());
             self.cursor = document.visible_point_for_source(insertion_source, true)?;
             self.remember_physical_cursor(document, insertion_source);
             if operator == Operator::Change {
-                physical_change_at = Some(document.source_point(insertion_source)
-                    .map_err(|_| DocumentError::AmbiguousProjection)?);
+                physical_change_at = Some(
+                    document
+                        .source_point(insertion_source)
+                        .map_err(|_| DocumentError::AmbiguousProjection)?,
+                );
             }
             CommandOutput {
                 document_changed: before != document.revision(),
@@ -1264,15 +1578,24 @@ impl CommandInterpreter {
             // like the last line of a document. The following separator
             // belongs to the grid. Keep the register's original linewise
             // range and never absorb a break for just a wrapped fragment.
-            let cell_tail = if operator == Operator::Delete && extent.whole && whole_hard_lines
-                && !in_html_cell {
-                document.projection().table_at(range.start)
+            let cell_tail = if operator == Operator::Delete
+                && extent.whole
+                && whole_hard_lines
+                && !in_html_cell
+            {
+                document
+                    .projection()
+                    .table_at(range.start)
                     .and_then(|root| root.at_offset(range.start, None))
                     .and_then(|table| table.cell_at(range.start))
-                    .filter(|(_, cell)| range.start > cell.range.start
-                        && (cell.range.end..=cell.range.end + 1).contains(&range.end))
+                    .filter(|(_, cell)| {
+                        range.start > cell.range.start
+                            && (cell.range.end..=cell.range.end + 1).contains(&range.end)
+                    })
                     .map(|(_, cell)| cell.range.end)
-            } else { None };
+            } else {
+                None
+            };
             if let Some(end) = cell_tail {
                 range = range.start - 1..end;
             }
@@ -1284,19 +1607,28 @@ impl CommandInterpreter {
             {
                 range.end -= 1;
             }
-            if operator == Operator::Change && extent.whole && whole_hard_lines
-                && self.literal_indentation_at(document, extent.text.clone()) && self.indentation_options().autoindent {
-                let line = lines.line_at_offset(range.start).map_err(|_| DocumentError::AmbiguousProjection)?;
-                let content = lines.slice_utf8(line.content_range()).map_err(DocumentError::FormattedTextStorage)?;
+            if operator == Operator::Change
+                && extent.whole
+                && whole_hard_lines
+                && self.literal_indentation_at(document, extent.text.clone())
+                && self.indentation_options().autoindent
+            {
+                let line = lines
+                    .line_at_offset(range.start)
+                    .map_err(|_| DocumentError::AmbiguousProjection)?;
+                let content = lines
+                    .slice_utf8(line.content_range())
+                    .map_err(DocumentError::FormattedTextStorage)?;
                 let prefix = crate::document::leading_whitespace_len(&content);
                 retained_indent = content[..prefix].to_owned();
                 range.start += prefix;
             }
             let replacement = match operator {
                 Operator::Delete | Operator::Change => String::new(),
-                Operator::Lowercase | Operator::Uppercase | Operator::ToggleCase | Operator::Rot13 => {
-                    change_case(&document.text()[range.clone()], operator)
-                }
+                Operator::Lowercase
+                | Operator::Uppercase
+                | Operator::ToggleCase
+                | Operator::Rot13 => change_case(&document.text()[range.clone()], operator),
                 _ => String::new(),
             };
             if operator == Operator::Change {
@@ -1309,12 +1641,23 @@ impl CommandInterpreter {
             ) {
                 let edits = self.visual_indent_edits(document, &range, operator, applications)?;
                 document.apply_edits(edits)?;
-            } else if operator == Operator::Delete && extent.whole && !in_html_cell && cell_tail.is_none() {
+            } else if operator == Operator::Delete
+                && extent.whole
+                && !in_html_cell
+                && cell_tail.is_none()
+            {
                 document.delete_visual_text(range.clone(), extent.last_visual_row)?;
             } else if operator == Operator::Change {
                 changed_cursor = Some(delete_with_cursor(document, range.clone())?);
-            } else if matches!(operator, Operator::Lowercase | Operator::Uppercase | Operator::ToggleCase | Operator::Rot13) {
-                document.apply_edits(case_edits(&document.text()[range.clone()], range.start, operator))?;
+            } else if matches!(
+                operator,
+                Operator::Lowercase | Operator::Uppercase | Operator::ToggleCase | Operator::Rot13
+            ) {
+                document.apply_edits(case_edits(
+                    &document.text()[range.clone()],
+                    range.start,
+                    operator,
+                ))?;
             } else {
                 document.replace(range.clone(), &replacement)?;
             }
@@ -1362,11 +1705,7 @@ impl CommandInterpreter {
                 self.cursor = cursor_after_linewise_deletion(document, self.cursor);
                 self.physical_cursor = None;
             }
-            self.cursor = normalize_normal_cursor(
-                document.text(),
-                &lines,
-                self.cursor,
-            );
+            self.cursor = normalize_normal_cursor(document.text(), &lines, self.cursor);
             if let Some(at) = physical_change_at {
                 if document.source_insertion_requires_materialization(at)? {
                     self.remember_physical_cursor(document, at.offset());
@@ -1409,9 +1748,16 @@ impl CommandInterpreter {
         operator: Operator,
         applications: usize,
     ) -> Result<CommandOutput, DocumentError> {
-        if applications > 250_000 { return Ok(repetition_too_large(applications)); }
+        if applications > 250_000 {
+            return Ok(repetition_too_large(applications));
+        }
         if let Some(lines) = document.preview_code_lines(&range)? {
-            return self.apply_preview_code_shift(document, &lines, operator == Operator::Indent, applications);
+            return self.apply_preview_code_shift(
+                document,
+                &lines,
+                operator == Operator::Indent,
+                applications,
+            );
         }
         if document.projection().range_intersects_table(&range) {
             return Ok(CommandOutput::complete());
@@ -1419,9 +1765,15 @@ impl CommandInterpreter {
         let unindent = operator == Operator::Outdent;
         let capable = |document: &Document| {
             let (indent, outdent) = document.list_indent_capabilities(range.clone());
-            if unindent { outdent } else { indent }
+            if unindent {
+                outdent
+            } else {
+                indent
+            }
         };
-        if !capable(document) { return Ok(CommandOutput::complete()); }
+        if !capable(document) {
+            return Ok(CommandOutput::complete());
+        }
         document.require_modifiable()?;
         let before = document.revision();
         // Counts repeat button presses up to the structural limit. Group the
@@ -1430,15 +1782,24 @@ impl CommandInterpreter {
         document.begin_edit_group();
         let result = (|| {
             for _ in 0..applications {
-                if !capable(document) { break; }
+                if !capable(document) {
+                    break;
+                }
                 let prepared = match document.prepare_model_request(ModelRequest::IndentList {
-                    document: document.id(), revision: document.revision(), range: range.clone(), unindent,
+                    document: document.id(),
+                    revision: document.revision(),
+                    range: range.clone(),
+                    unindent,
                 }) {
                     Ok(prepared) => prepared,
-                    Err(ModelTransactionError::Document(DocumentError::UnsupportedFormatting)) => break,
+                    Err(ModelTransactionError::Document(DocumentError::UnsupportedFormatting)) => {
+                        break
+                    }
                     Err(error) => return Err(command_document_error(error)),
                 };
-                document.commit_model_transaction(prepared).map_err(command_document_error)?;
+                document
+                    .commit_model_transaction(prepared)
+                    .map_err(command_document_error)?;
             }
             Ok(())
         })();
@@ -1451,14 +1812,30 @@ impl CommandInterpreter {
             self.visual_position = None;
             self.desired_x = None;
         }
-        Ok(CommandOutput { document_changed: changed, ..CommandOutput::complete() })
+        Ok(CommandOutput {
+            document_changed: changed,
+            ..CommandOutput::complete()
+        })
     }
 
     /// New leading-whitespace columns for a shift, honoring 'shiftround'.
-    pub(crate) fn shifted_indent_columns(&self, old: usize, applications: usize, right: bool) -> Option<usize> {
+    pub(crate) fn shifted_indent_columns(
+        &self,
+        old: usize,
+        applications: usize,
+        right: bool,
+    ) -> Option<usize> {
         let width = self.indentation_options().shift_width();
-        applications.checked_mul(width).filter(|shift| *shift <= 1_000_000)?;
-        options::shifted_columns(old, width, applications, right, self.vim_options.flag("shiftround"))
+        applications
+            .checked_mul(width)
+            .filter(|shift| *shift <= 1_000_000)?;
+        options::shifted_columns(
+            old,
+            width,
+            applications,
+            right,
+            self.vim_options.flag("shiftround"),
+        )
     }
 
     /// Preview code blocks shift like Code: every selected nonempty line's
@@ -1471,26 +1848,53 @@ impl CommandInterpreter {
         right: bool,
         applications: usize,
     ) -> Result<CommandOutput, DocumentError> {
-        let edits = document.preview_code_shift_edits(lines, self.indentation_options(),
-            |old| self.shifted_indent_columns(old, applications, right))?;
-        if edits.is_empty() { return Ok(CommandOutput::complete()); }
+        let edits =
+            document.preview_code_shift_edits(lines, self.indentation_options(), |old| {
+                self.shifted_indent_columns(old, applications, right)
+            })?;
+        if edits.is_empty() {
+            return Ok(CommandOutput::complete());
+        }
         document.require_modifiable()?;
-        let prepared = document.prepare_model_request(ModelRequest::ApplyTextEdits {
-            document: document.id(), revision: document.revision(), edits,
-        }).map_err(command_document_error)?;
-        document.commit_model_transaction(prepared).map_err(command_document_error)?;
+        let prepared = document
+            .prepare_model_request(ModelRequest::ApplyTextEdits {
+                document: document.id(),
+                revision: document.revision(),
+                edits,
+            })
+            .map_err(command_document_error)?;
+        document
+            .commit_model_transaction(prepared)
+            .map_err(command_document_error)?;
         let snapshot = document.hard_line_snapshot();
-        let first = snapshot.line_at_offset(lines[0].start).map_err(|_| DocumentError::AmbiguousProjection)?;
+        let first = snapshot
+            .line_at_offset(lines[0].start)
+            .map_err(|_| DocumentError::AmbiguousProjection)?;
         let content = first.content_range();
-        let text = snapshot.slice_utf8(content.clone()).map_err(DocumentError::FormattedTextStorage)?;
-        self.cursor = normalize_normal_cursor(document.text(), &snapshot,
-            content.start + crate::document::leading_whitespace_len(&text));
-        self.note_shift_mark_range(document, first.index(),
-            snapshot.line_at_offset(lines[lines.len() - 1].start).map_err(|_| DocumentError::AmbiguousProjection)?.index());
+        let text = snapshot
+            .slice_utf8(content.clone())
+            .map_err(DocumentError::FormattedTextStorage)?;
+        self.cursor = normalize_normal_cursor(
+            document.text(),
+            &snapshot,
+            content.start + crate::document::leading_whitespace_len(&text),
+        );
+        self.note_shift_mark_range(
+            document,
+            first.index(),
+            snapshot
+                .line_at_offset(lines[lines.len() - 1].start)
+                .map_err(|_| DocumentError::AmbiguousProjection)?
+                .index(),
+        );
         self.physical_cursor = None;
         self.visual_position = None;
         self.desired_x = None;
-        Ok(CommandOutput { document_changed: true, cursor_moved: true, ..CommandOutput::complete() })
+        Ok(CommandOutput {
+            document_changed: true,
+            cursor_moved: true,
+            ..CommandOutput::complete()
+        })
     }
 
     pub(super) fn finish_line_deletion_caret(
@@ -1499,7 +1903,9 @@ impl CommandInterpreter {
         containment: Option<crate::document::LineDeletionContainment>,
         deletion_boundary: usize,
     ) {
-        if !document.format().is_markdown() { return; }
+        if !document.format().is_markdown() {
+            return;
+        }
         // Follow the next surviving character, even if reflow moves it upward.
         // At a shared wrap boundary prefer the next row, never a stale upstream
         // caret. Do NOT preserve a screen-row index by skipping surviving text.
@@ -1520,8 +1926,14 @@ impl CommandInterpreter {
                 }
             }
         }
-        if let Some(previous) = containment.and_then(|policy| policy.fallback(document, self.cursor)) {
-            self.cursor = normalize_normal_cursor_document(document, &document.hard_line_snapshot(), previous);
+        if let Some(previous) =
+            containment.and_then(|policy| policy.fallback(document, self.cursor))
+        {
+            self.cursor = normalize_normal_cursor_document(
+                document,
+                &document.hard_line_snapshot(),
+                previous,
+            );
             self.physical_cursor = None;
         }
         self.boundary_affinity = BoundaryAffinity::Downstream;
@@ -1613,13 +2025,13 @@ impl CommandInterpreter {
             tree.hard_line_at_byte(range.end),
         ) {
             (Ok(start), Ok(end), Ok(first), Ok(last))
-                if end - start == range.len() && first == last => range.len(),
-            _ => document
-                .hard_line_snapshot()
-                .grapheme_count(range)
-                .ok_or(crate::coordinator::CoreError::LayoutMotion(
-                    LayoutMotionError::EmptyLayout,
-                ))?,
+                if end - start == range.len() && first == last =>
+            {
+                range.len()
+            }
+            _ => document.hard_line_snapshot().grapheme_count(range).ok_or(
+                crate::coordinator::CoreError::LayoutMotion(LayoutMotionError::EmptyLayout),
+            )?,
         } + 1;
         Ok(LineLocation {
             mode: self.line_mode,
@@ -1693,7 +2105,11 @@ impl CommandInterpreter {
         };
         self.cursor = document.visible_point_for_source(source, true)?;
         if !matches!(self.mode, Mode::Insert | Mode::Replace) {
-            self.cursor = normalize_normal_cursor(document.text(), &document.hard_line_snapshot(), self.cursor);
+            self.cursor = normalize_normal_cursor(
+                document.text(),
+                &document.hard_line_snapshot(),
+                self.cursor,
+            );
         }
         self.visual_position = None;
         self.remember_physical_cursor(document, source);
@@ -1743,12 +2159,20 @@ impl CommandInterpreter {
                 return Ok(self.install_visual_position(document, &snapshot, position));
             }
             // Headless command interpretation retains its hard-line fallback.
-            let output = self.move_cursor(document, if at_end {
-                Motion::InsertionLineEnd
+            let output = self.move_cursor(
+                document,
+                if at_end {
+                    Motion::InsertionLineEnd
+                } else {
+                    self.home_motion(document)
+                },
+                1,
+            );
+            self.boundary_affinity = if at_end {
+                BoundaryAffinity::Upstream
             } else {
-                self.home_motion(document)
-            }, 1);
-            self.boundary_affinity = if at_end { BoundaryAffinity::Upstream } else { BoundaryAffinity::Downstream };
+                BoundaryAffinity::Downstream
+            };
             self.visual_position = None;
             return Ok(output);
         }
@@ -1764,7 +2188,11 @@ impl CommandInterpreter {
         let point = document.visible_point_for_source(source, !at_end)?;
         let before = (self.cursor, self.boundary_affinity);
         self.cursor = point;
-        self.boundary_affinity = if at_end { BoundaryAffinity::Upstream } else { BoundaryAffinity::Downstream };
+        self.boundary_affinity = if at_end {
+            BoundaryAffinity::Upstream
+        } else {
+            BoundaryAffinity::Downstream
+        };
         self.visual_position = None;
         self.desired_x = None;
         self.preferred_column = None;
@@ -1808,7 +2236,10 @@ impl CommandInterpreter {
         } else if nonblank {
             let rows = layout_motion::command_row_span(snapshot, position, 0).ok()?;
             let row = &snapshot.rows[rows.start];
-            let text = document.hard_line_snapshot().slice_utf8(row.text_range.clone()).ok()?;
+            let text = document
+                .hard_line_snapshot()
+                .slice_utf8(row.text_range.clone())
+                .ok()?;
             let prefix = crate::document::leading_whitespace_len(&text);
             return Some(row.text_range.start + prefix);
         } else {
@@ -1991,14 +2422,23 @@ impl CommandInterpreter {
     /// change places too, so operators keep covering the same lines.
     pub(super) fn swap_visual_ends(&mut self, document: &Document) {
         let source_cursor = (self.line_mode == LineMode::PhysicalSource)
-            .then(|| self.physical_source_cursor(document).ok().and_then(|at| document.source_point(at).ok()))
+            .then(|| {
+                self.physical_source_cursor(document)
+                    .ok()
+                    .and_then(|at| document.source_point(at).ok())
+            })
             .flatten();
-        let Some(anchor) = self.visual_anchor.as_mut() else { return };
+        let Some(anchor) = self.visual_anchor.as_mut() else {
+            return;
+        };
         std::mem::swap(anchor, &mut self.cursor);
         if let Some(source_cursor) = source_cursor {
-            let previous = self.visual_source_anchor.replace(source_cursor).filter(|source| {
-                source.document() == document.id() && source.revision() == document.revision()
-            });
+            let previous = self
+                .visual_source_anchor
+                .replace(source_cursor)
+                .filter(|source| {
+                    source.document() == document.id() && source.revision() == document.revision()
+                });
             match previous {
                 Some(previous) => self.remember_physical_cursor(document, previous.offset()),
                 None => self.physical_cursor = None,
@@ -2025,21 +2465,36 @@ impl CommandInterpreter {
             } else {
                 let target = document
                     .physical_line(
-                        line.index
-                            .saturating_add(count - 1)
-                            .min(document.physical_source_line_number_count().saturating_sub(1)),
+                        line.index.saturating_add(count - 1).min(
+                            document
+                                .physical_source_line_number_count()
+                                .saturating_sub(1),
+                        ),
                     )
                     .ok()?;
                 let at = at.clamp(line.content_range.start, line.content_range.end);
                 let column = self.preferred_column.unwrap_or(
-                    document.physical_source_text(line.content_range.start..at).ok()?.graphemes(true).count(),
+                    document
+                        .physical_source_text(line.content_range.start..at)
+                        .ok()?
+                        .graphemes(true)
+                        .count(),
                 );
                 self.preferred_column = Some(column);
-                let prefix = target.text.trim_end_matches('\n').graphemes(true).take(column).collect::<String>();
-                let source = target.content_range.start + document.encoding().encode_fragment(&prefix).ok()?.len();
+                let prefix = target
+                    .text
+                    .trim_end_matches('\n')
+                    .graphemes(true)
+                    .take(column)
+                    .collect::<String>();
+                let source = target.content_range.start
+                    + document.encoding().encode_fragment(&prefix).ok()?.len();
                 source_target = Some(source);
-                normalize_normal_cursor_document(document, &document.hard_line_snapshot(),
-                    document.visible_point_for_source(source, true).ok()?)
+                normalize_normal_cursor_document(
+                    document,
+                    &document.hard_line_snapshot(),
+                    document.visible_point_for_source(source, true).ok()?,
+                )
             }
         } else if count == 1 {
             origin
@@ -2114,23 +2569,41 @@ impl CommandInterpreter {
             let prefix = crate::document::leading_whitespace_len(text);
             let old_columns = options.columns(&text[..prefix]);
             let columns = match operator {
-                Operator::Indent | Operator::Outdent => options::shifted_columns(old_columns, options.shift_width(), applications, operator == Operator::Indent, self.vim_options.flag("shiftround"))
-                    .ok_or(DocumentError::UnsupportedFormatting)?,
+                Operator::Indent | Operator::Outdent => options::shifted_columns(
+                    old_columns,
+                    options.shift_width(),
+                    applications,
+                    operator == Operator::Indent,
+                    self.vim_options.flag("shiftround"),
+                )
+                .ok_or(DocumentError::UnsupportedFormatting)?,
                 Operator::Reindent => {
                     let lines = document.hard_line_snapshot();
-                    let index = lines.line_at_offset(start).map_err(|_| DocumentError::AmbiguousProjection)?.index();
+                    let index = lines
+                        .line_at_offset(start)
+                        .map_err(|_| DocumentError::AmbiguousProjection)?
+                        .index();
                     let mut columns = 0;
                     for previous in (index.saturating_sub(512)..index).rev() {
-                        let line = lines.line(previous).ok_or(DocumentError::AmbiguousProjection)?;
-                        let text = lines.slice_utf8(line.content_range()).map_err(DocumentError::FormattedTextStorage)?;
+                        let line = lines
+                            .line(previous)
+                            .ok_or(DocumentError::AmbiguousProjection)?;
+                        let text = lines
+                            .slice_utf8(line.content_range())
+                            .map_err(DocumentError::FormattedTextStorage)?;
                         let prefix = crate::document::leading_whitespace_len(&text);
-                        if prefix < text.len() { columns = options.columns(&text[..prefix]); break; }
+                        if prefix < text.len() {
+                            columns = options.columns(&text[..prefix]);
+                            break;
+                        }
                     }
                     columns
-                },
+                }
                 _ => unreachable!(),
             };
-            let replacement = options.try_whitespace(0, columns).map_err(|_| DocumentError::UnsupportedFormatting)?;
+            let replacement = options
+                .try_whitespace(0, columns)
+                .map_err(|_| DocumentError::UnsupportedFormatting)?;
             if replacement != text[..prefix] {
                 edits.push(TextEdit::new(start..start + prefix, replacement));
             }
@@ -2155,9 +2628,15 @@ impl CommandInterpreter {
         // The last selected row can be empty at EOF. Its start still
         // identifies the row even though it contributes no selected bytes.
         let lines = document.hard_line_snapshot();
-        let line = |at| lines.line_at_offset(at).map(|line| line.index())
-            .map_err(|_| DocumentError::AmbiguousProjection);
-        let last = extent.last_visual_row.ok_or(DocumentError::AmbiguousProjection)?;
+        let line = |at| {
+            lines
+                .line_at_offset(at)
+                .map(|line| line.index())
+                .map_err(|_| DocumentError::AmbiguousProjection)
+        };
+        let last = extent
+            .last_visual_row
+            .ok_or(DocumentError::AmbiguousProjection)?;
         Ok(Ok(line(last)?.saturating_sub(line(extent.text.start)?) + 1))
     }
     pub(super) fn join_physical_lines(
@@ -2167,10 +2646,11 @@ impl CommandInterpreter {
         insert_space: bool,
     ) -> Result<CommandOutput, DocumentError> {
         let first = self.physical_line(document)?;
-        let last_index = first
-            .index
-            .saturating_add(count.max(2) - 1)
-            .min(document.physical_source_line_number_count().saturating_sub(1));
+        let last_index = first.index.saturating_add(count.max(2) - 1).min(
+            document
+                .physical_source_line_number_count()
+                .saturating_sub(1),
+        );
         // The empty boundary after a final delimiter is past the last line;
         // like the last line itself, it has nothing to join.
         if last_index <= first.index {
@@ -2180,17 +2660,26 @@ impl CommandInterpreter {
         let first_text_len = joined.len();
         let mut cursor = joined.len();
         let mut previous = joined.clone();
-        let profile = (document.format().is_code() && self.reflow_options.has('j')).then(|| self.reflow_options.profile());
+        let profile = (document.format().is_code() && self.reflow_options.has('j'))
+            .then(|| self.reflow_options.profile());
         let snapshot = document.hard_line_snapshot();
-        let mut comment_join = profile.as_ref().map(|profile|
-            crate::document::CommentJoinContext::new(&snapshot, profile, self.reflow_options.language()));
+        let mut comment_join = profile.as_ref().map(|profile| {
+            crate::document::CommentJoinContext::new(
+                &snapshot,
+                profile,
+                self.reflow_options.language(),
+            )
+        });
         for index in first.index + 1..=last_index {
             let line = document.physical_line(index)?;
             let content = document.physical_source_text(line.content_range)?;
             cursor = joined.len();
             let value = if insert_space {
-                if let Some(comment_join) = &mut comment_join { &content[comment_join.prefix(index - 1, &previous, &content)..] }
-                else { content.trim_start_matches([' ', '\t']) }
+                if let Some(comment_join) = &mut comment_join {
+                    &content[comment_join.prefix(index - 1, &previous, &content)..]
+                } else {
+                    content.trim_start_matches([' ', '\t'])
+                }
             } else {
                 content.as_str()
             };
@@ -2200,7 +2689,11 @@ impl CommandInterpreter {
                 && !value.is_empty()
                 && !value.starts_with(')')
             {
-                joined.push_str(options::join_separator(joined.chars().last(), value.chars().next(), self.vim_options.flag("joinspaces")));
+                joined.push_str(options::join_separator(
+                    joined.chars().last(),
+                    value.chars().next(),
+                    self.vim_options.flag("joinspaces"),
+                ));
             }
             joined.push_str(value);
             previous = content;
@@ -2270,5 +2763,9 @@ fn physical_first_nonblank(
     line: &crate::document::PhysicalSourceLine,
 ) -> Result<usize, DocumentError> {
     let blank = line.text.len() - line.text.trim_start_matches([' ', '\t']).len();
-    Ok(line.content_range.start + document.encoding().encode_fragment(&line.text[..blank])?.len())
+    Ok(line.content_range.start
+        + document
+            .encoding()
+            .encode_fragment(&line.text[..blank])?
+            .len())
 }

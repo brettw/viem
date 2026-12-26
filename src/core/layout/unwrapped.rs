@@ -122,14 +122,22 @@ impl IncrementalBase {
         let shift = match &self.change {
             None => 0,
             Some((old, _)) if fragment.context.end <= old.start => 0,
-            Some((old, new)) if fragment.context.start >= old.end && fragment.text.start > old.start => {
+            Some((old, new))
+                if fragment.context.start >= old.end && fragment.text.start > old.start =>
+            {
                 new.end as isize - old.end as isize
             }
             Some(_) => return None,
         };
-        let text = fragment.text.start.checked_add_signed(shift)?..fragment.text.end.checked_add_signed(shift)?;
-        let context = fragment.context.start.checked_add_signed(shift)?..fragment.context.end.checked_add_signed(shift)?;
-        Some(MappedFragment { text, context, old_start: fragment.text.start })
+        let text = fragment.text.start.checked_add_signed(shift)?
+            ..fragment.text.end.checked_add_signed(shift)?;
+        let context = fragment.context.start.checked_add_signed(shift)?
+            ..fragment.context.end.checked_add_signed(shift)?;
+        Some(MappedFragment {
+            text,
+            context,
+            old_start: fragment.text.start,
+        })
     }
 
     /// Whether shaping the mapped fragment now would reproduce the earlier
@@ -156,8 +164,12 @@ impl IncrementalBase {
         {
             return Ok(false);
         }
-        if !tree.is_grapheme_boundary(mapped.text.start).map_err(text_error)?
-            || !tree.is_grapheme_boundary(mapped.text.end).map_err(text_error)?
+        if !tree
+            .is_grapheme_boundary(mapped.text.start)
+            .map_err(text_error)?
+            || !tree
+                .is_grapheme_boundary(mapped.text.end)
+                .map_err(text_error)?
             || context(tree, &mapped.text, line)? != mapped.context
         {
             return Ok(false);
@@ -178,8 +190,11 @@ fn clipped_style_runs<'a>(
         .iter()
         .take_while(move |run| run.text_range.start < range.end)
         .map(move |run| {
-            (run.text_range.start.max(range.start) - range.start
-                ..run.text_range.end.min(range.end) - range.start, &run.style)
+            (
+                run.text_range.start.max(range.start) - range.start
+                    ..run.text_range.end.min(range.end) - range.start,
+                &run.style,
+            )
         })
 }
 
@@ -215,7 +230,11 @@ impl UnwrappedSummaryCache {
 
     /// The most recent compatible summary of the same line in a retained
     /// snapshot, with the text change since then.
-    fn incremental_base(&self, key: &SummaryKey, tree: &FormattedTextTree) -> Option<IncrementalBase> {
+    fn incremental_base(
+        &self,
+        key: &SummaryKey,
+        tree: &FormattedTextTree,
+    ) -> Option<IncrementalBase> {
         self.entries.iter().rev().find_map(|(cached, summary, _)| {
             if !cached.reuse_compatible(key) {
                 return None;
@@ -228,16 +247,18 @@ impl UnwrappedSummaryCache {
             let map = |offset: usize| match &change {
                 None => Some(offset),
                 Some((old, _)) if offset <= old.start => Some(offset),
-                Some((old, new)) if offset >= old.end => {
-                    (offset - old.end).checked_add(new.end)
-                }
+                Some((old, new)) if offset >= old.end => (offset - old.end).checked_add(new.end),
                 Some(_) => None,
             };
             // The earlier line must be this line: the change may lie inside
             // it but not across either end.
             let start = map(cached.line.start)?;
             let end = match &change {
-                Some((old, new)) if cached.line.end == old.end && old.start >= cached.line.start => new.end,
+                Some((old, new))
+                    if cached.line.end == old.end && old.start >= cached.line.start =>
+                {
+                    new.end
+                }
                 _ => map(cached.line.end)?,
             };
             (start == key.line.start && end == key.line.end).then(|| IncrementalBase {
@@ -260,7 +281,11 @@ impl UnwrappedSummaryCache {
     }
 
     fn insert(&mut self, key: SummaryKey, summary: Arc<LineSummary>, tree: &FormattedTextTree) {
-        if !self.recent_trees.iter().any(|recent| recent.shares_root_with(tree)) {
+        if !self
+            .recent_trees
+            .iter()
+            .any(|recent| recent.shares_root_with(tree))
+        {
             if self.recent_trees.len() == 2 {
                 self.recent_trees.pop_front();
             }
@@ -289,7 +314,11 @@ impl UnwrappedSummaryCache {
             + summary.runs.capacity() * std::mem::size_of::<DirectionRun>()
             + key.style_runs.capacity() * std::mem::size_of::<ShapeStyleRun>()
             + key.inline_images.capacity() * std::mem::size_of::<ShapeInlineImage>()
-            + key.inline_images.iter().map(|image| image.destination.capacity()).sum::<usize>()
+            + key
+                .inline_images
+                .iter()
+                .map(|image| image.destination.capacity())
+                .sum::<usize>()
             + key
                 .style_runs
                 .iter()
@@ -527,7 +556,8 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                 || WrapBreakState::new(view.whitespace.format.is_code()),
                 |checkpoint| checkpoint.wrap_break_state,
             );
-            let first_break = next_break(tree, start..full_range.end, &mut break_state, cancellation)?;
+            let first_break =
+                next_break(tree, start..full_range.end, &mut break_state, cancellation)?;
             let end = bounded_end(
                 tree,
                 start,
@@ -663,7 +693,12 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
             control,
         )?;
         let mut fragment = result.remove(0);
-        fit_inline_images(&mut fragment.clusters, inline_images, image_max_width, view.scale);
+        fit_inline_images(
+            &mut fragment.clusters,
+            inline_images,
+            image_max_width,
+            view.scale,
+        );
         Ok(fragment)
     }
 
@@ -681,9 +716,23 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
         view: &LayoutJobViewConfiguration,
         cancellation: &dyn LayoutCancellationProbe,
     ) -> Result<RegionalLayoutSnapshot, LayoutComputationError> {
-        if styles.table_context.as_ref().is_some_and(|context| line_ranges.iter().any(|range| context.contains_line(range))) {
-            return self.layout_table_region_from_tree(document_id, document_revision, tree, line_ranges,
-                first_hard_line, document_hard_line_count, following_line_range, styles, view, cancellation);
+        if styles
+            .table_context
+            .as_ref()
+            .is_some_and(|context| line_ranges.iter().any(|range| context.contains_line(range)))
+        {
+            return self.layout_table_region_from_tree(
+                document_id,
+                document_revision,
+                tree,
+                line_ranges,
+                first_hard_line,
+                document_hard_line_count,
+                following_line_range,
+                styles,
+                view,
+                cancellation,
+            );
         }
         self.layout_streamed_rows_cancellable(
             document_id,
@@ -812,7 +861,12 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
         if extends {
             // This slice is one indivisible overflow segment. Advance directly
             // over tree leaves, retaining no flat copy of a potentially huge word.
-            let end = next_break(tree, slice.work_range.clone(), &mut wrap_break_state, cancellation)?;
+            let end = next_break(
+                tree,
+                slice.work_range.clone(),
+                &mut wrap_break_state,
+                cancellation,
+            )?;
             debug_assert_eq!(end, slice.work_range.end);
         }
         line.next_checkpoint = extends.then(|| LongLineLayoutCheckpoint {
@@ -920,7 +974,12 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
             }
             if view.wrap
                 && overflow_slice.is_none()
-                && next_break(tree, line_range.clone(), &mut WrapBreakState::new(view.whitespace.format.is_code()), cancellation)? < line_range.end
+                && next_break(
+                    tree,
+                    line_range.clone(),
+                    &mut WrapBreakState::new(view.whitespace.format.is_code()),
+                    cancellation,
+                )? < line_range.end
             {
                 let preceding_height: f64 = lines.iter().map(|line| line.height).sum();
                 let desired_top = (view.regional_viewport_top - preceding_height as f32).max(0.0);
@@ -970,15 +1029,36 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
             } else {
                 base_direction(tree, full_range.clone(), &paragraph.style, &control)?
             };
-            let direction = if right_to_left { TextDirection::RightToLeft } else { TextDirection::LeftToRight };
-            let (_, image_box) = paragraph_row_boxes(content_insets.left, usable_width,
-                &paragraph.style, right_to_left, view.scale);
+            let direction = if right_to_left {
+                TextDirection::RightToLeft
+            } else {
+                TextDirection::LeftToRight
+            };
+            let (_, image_box) = paragraph_row_boxes(
+                content_insets.left,
+                usable_width,
+                &paragraph.style,
+                right_to_left,
+                view.scale,
+            );
             let inline_images = images_for_shaping_span(&styles.inline_images, full_range).0;
-            let image_max_width = if inline_images.is_empty() { 0 } else { image_box.width.to_bits() };
+            let image_max_width = if inline_images.is_empty() {
+                0
+            } else {
+                image_box.width.to_bits()
+            };
             let summary_key = SummaryKey {
                 code_wrap: view.wrap && view.whitespace.format.is_code(),
-                aligned_indent_width: self.aligned_indent_width_for_line(full_range.start, view,
-                    &styles.whitespace_shaping_style, document_id, document_revision, &control)?.map(f64::to_bits),
+                aligned_indent_width: self
+                    .aligned_indent_width_for_line(
+                        full_range.start,
+                        view,
+                        &styles.whitespace_shaping_style,
+                        document_id,
+                        document_revision,
+                        &control,
+                    )?
+                    .map(f64::to_bits),
                 whitespace_style: styles.whitespace_shaping_style.clone(),
                 whitespace_basis: view.whitespace.basis(),
                 whitespace_tabstop: view.whitespace.tabstop,
@@ -1011,7 +1091,8 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                 // same line; only the fragments the change can affect are
                 // shaped again.
                 let base = if overflow_slice.is_none() {
-                    self.unwrapped_summary_cache.incremental_base(&summary_key, tree)
+                    self.unwrapped_summary_cache
+                        .incremental_base(&summary_key, tree)
                 } else {
                     None
                 };
@@ -1042,23 +1123,38 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                             let old_runs = &base.summary.runs[old.runs.clone()];
                             if mapped.text.start == at
                                 && expected == at
-                                && old_runs.first().is_some_and(|run| run.text.start == old.text.start)
-                                && base.reusable(old, &mapped, tree, full_range, style_runs,
-                                    whitespace_leading, whitespace_advance)?
+                                && old_runs
+                                    .first()
+                                    .is_some_and(|run| run.text.start == old.text.start)
+                                && base.reusable(
+                                    old,
+                                    &mapped,
+                                    tree,
+                                    full_range,
+                                    style_runs,
+                                    whitespace_leading,
+                                    whitespace_advance,
+                                )?
                             {
-                                expected = mapped.shift(&old_runs.last().expect("nonempty runs").text).end;
+                                expected = mapped
+                                    .shift(&old_runs.last().expect("nonempty runs").text)
+                                    .end;
                                 let run_start = runs.len();
-                                runs.extend(base.summary.runs[old.runs.clone()].iter().map(|run| DirectionRun {
-                                    text: mapped.shift(&run.text),
-                                    ..run.clone()
-                                }));
+                                runs.extend(base.summary.runs[old.runs.clone()].iter().map(
+                                    |run| DirectionRun {
+                                        text: mapped.shift(&run.text),
+                                        ..run.clone()
+                                    },
+                                ));
                                 fragments.push(FragmentSummary {
                                     text: mapped.text.clone(),
                                     context: mapped.context.clone(),
                                     runs: run_start..runs.len(),
                                     whitespace_leading,
                                     whitespace_advance,
-                                    marker_end: old.marker_end.map(|end| mapped.shift(&(end..end)).start),
+                                    marker_end: old
+                                        .marker_end
+                                        .map(|end| mapped.shift(&(end..end)).start),
                                     ..old.clone()
                                 });
                                 whitespace_leading = old.whitespace_leading_after;
@@ -1072,7 +1168,9 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                             // can resume, when that boundary survives.
                             if at < mapped.text.start
                                 && mapped.text.start < end
-                                && tree.is_grapheme_boundary(mapped.text.start).map_err(text_error)?
+                                && tree
+                                    .is_grapheme_boundary(mapped.text.start)
+                                    .map_err(text_error)?
                             {
                                 end = mapped.text.start;
                             }
@@ -1110,10 +1208,23 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                         whitespace_leading,
                         whitespace_advance,
                     )?;
-                    let original_advance: f64 = fragment.clusters.iter().map(|c| f64::from(c.advance)).sum();
-                    self.align_indent_clusters(&mut fragment.clusters, full_range.start, view,
-                        &styles.whitespace_shaping_style, document_id, document_revision, &control)?;
-                    whitespace_advance += fragment.clusters.iter().map(|c| f64::from(c.advance)).sum::<f64>() - original_advance;
+                    let original_advance: f64 =
+                        fragment.clusters.iter().map(|c| f64::from(c.advance)).sum();
+                    self.align_indent_clusters(
+                        &mut fragment.clusters,
+                        full_range.start,
+                        view,
+                        &styles.whitespace_shaping_style,
+                        document_id,
+                        document_revision,
+                        &control,
+                    )?;
+                    whitespace_advance += fragment
+                        .clusters
+                        .iter()
+                        .map(|c| f64::from(c.advance))
+                        .sum::<f64>()
+                        - original_advance;
                     let mut summary = FragmentSummary {
                         text: at..end,
                         context: context(tree, &(at..end), full_range)?,
@@ -1123,7 +1234,12 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                         whitespace_leading_after: whitespace_leading,
                         has_tabs: whitespace_text.contains('\t'),
                         width: 0.0,
-                        metrics: TextMetrics { cap_height: 0.0, ascent: 0.0, descent: 0.0, leading: 0.0 },
+                        metrics: TextMetrics {
+                            cap_height: 0.0,
+                            ascent: 0.0,
+                            descent: 0.0,
+                            leading: 0.0,
+                        },
                         font_height: fragment.default_metrics.height(),
                         leading_indent_width: 0.0,
                         marker_width: 0.0,
@@ -1201,7 +1317,12 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                     );
                 }
                 statistics.reused_shaping_fragment_count += reused_fragments;
-                let mut metrics = TextMetrics { cap_height: 0.0, ascent: 0.0, descent: 0.0, leading: 0.0 };
+                let mut metrics = TextMetrics {
+                    cap_height: 0.0,
+                    ascent: 0.0,
+                    descent: 0.0,
+                    leading: 0.0,
+                };
                 let mut font_height = 0.0_f32;
                 let mut width = 0.0f64;
                 let mut leading_indent_width = 0.0;
@@ -1219,7 +1340,9 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                     marker_end = fragment.marker_end.unwrap_or(marker_end);
                 }
                 if summary_key.code_wrap
-                    && fragments.last().is_some_and(|fragment| fragment.whitespace_leading_after)
+                    && fragments
+                        .last()
+                        .is_some_and(|fragment| fragment.whitespace_leading_after)
                     && line_range.start == full_range.start
                     && line_range.end < full_range.end
                 {
@@ -1356,12 +1479,21 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                 }
             }
             let bands = merge_bands(bands);
-            let (y, limited_origin) = block_box::editable_flow_position(None, if starts_document(hard_line_index, &paragraph.style) {
-                content_insets.top + block_box::before(&paragraph.style) * view.scale
-            } else {
-                0.0
-            }, view.scale);
-            if limited_origin { diagnostics.push(ShapingDiagnostic { text_range: line_range.clone(), message: block_box::REVERSE_FLOW_DIAGNOSTIC.into() }); }
+            let (y, limited_origin) = block_box::editable_flow_position(
+                None,
+                if starts_document(hard_line_index, &paragraph.style) {
+                    content_insets.top + block_box::before(&paragraph.style) * view.scale
+                } else {
+                    0.0
+                },
+                view.scale,
+            );
+            if limited_origin {
+                diagnostics.push(ShapingDiagnostic {
+                    text_range: line_range.clone(),
+                    message: block_box::REVERSE_FLOW_DIAGNOSTIC.into(),
+                });
+            }
             let baseline = y + metrics.ascent;
             let mut row = VisualRow {
                 table_cell: None,
@@ -1376,7 +1508,11 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                 ascent: metrics.ascent,
                 descent: metrics.descent,
                 leading: metrics.leading,
-                line_advance: paragraph_row_advance(&paragraph.style, metrics.height(), summary.font_height),
+                line_advance: paragraph_row_advance(
+                    &paragraph.style,
+                    metrics.height(),
+                    summary.font_height,
+                ),
                 width: width as f32,
                 paragraph_content_x: paragraph_box.x,
                 paragraph_content_width: paragraph_box.width,
@@ -1437,8 +1573,15 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                     summary.whitespace_leading,
                     summary.whitespace_advance,
                 )?;
-                self.align_indent_clusters(&mut fragment.clusters, full_range.start, view,
-                    &styles.whitespace_shaping_style, document_id, document_revision, &control)?;
+                self.align_indent_clusters(
+                    &mut fragment.clusters,
+                    full_range.start,
+                    view,
+                    &styles.whitespace_shaping_style,
+                    document_id,
+                    document_revision,
+                    &control,
+                )?;
                 statistics.segmented_text_bytes += summary.text.len();
                 statistics.shaping_fragment_count += 1;
                 for run in &runs[summary.runs.clone()] {
@@ -1540,24 +1683,53 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                 .transpose()?
                 .filter(|_| !ends_document(&paragraph.style));
             let inputs = super::line_layout_inputs(
-                &line_range, &paragraph, next.as_ref(), style_runs, styles,
+                &line_range,
+                &paragraph,
+                next.as_ref(),
+                style_runs,
+                styles,
             );
             let mut resolved_gap = 0.;
             if let Some(next) = &next {
                 if starts_new_paragraph(&paragraph, &next) {
-                    let (position, limited) = block_box::editable_flow_position(Some(y),
-                        height + block_box::between(&paragraph.style, &next.style) * view.scale, view.scale);
+                    let (position, limited) = block_box::editable_flow_position(
+                        Some(y),
+                        height + block_box::between(&paragraph.style, &next.style) * view.scale,
+                        view.scale,
+                    );
                     resolved_gap = position - height;
                     height = position;
-                    if limited { diagnostics.push(ShapingDiagnostic { text_range: line_range.clone(), message: block_box::REVERSE_FLOW_DIAGNOSTIC.into() }); }
+                    if limited {
+                        diagnostics.push(ShapingDiagnostic {
+                            text_range: line_range.clone(),
+                            message: block_box::REVERSE_FLOW_DIAGNOSTIC.into(),
+                        });
+                    }
                 }
             }
-            decorate_block_row(&mut row, &paragraph.style, resolved_gap,
-                content_insets.left, usable_width, view.scale, right_to_left);
-            self.shape_alert_titles(&mut row, &paragraph.style, document_id, document_revision, view.scale, &control)?;
+            decorate_block_row(
+                &mut row,
+                &paragraph.style,
+                resolved_gap,
+                content_insets.left,
+                usable_width,
+                view.scale,
+                right_to_left,
+            );
+            self.shape_alert_titles(
+                &mut row,
+                &paragraph.style,
+                document_id,
+                document_revision,
+                view.scale,
+                &control,
+            )?;
             if next.is_none() {
                 height = document_end_extent(
-                    height, Some(&row), block_box::after(&paragraph.style) * view.scale, content_insets.bottom,
+                    height,
+                    Some(&row),
+                    block_box::after(&paragraph.style) * view.scale,
+                    content_insets.bottom,
                 );
             }
             statistics.positioned_cluster_count += row.clusters.len();
@@ -1594,15 +1766,26 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
         normalize_search_paint(
             &mut paint_runs,
             &styles.default_paint,
-            lines.iter().flat_map(|line| &line.rows)
-                .flat_map(|row| &row.clusters).map(|cluster| &cluster.text_range),
+            lines
+                .iter()
+                .flat_map(|line| &line.rows)
+                .flat_map(|row| &row.clusters)
+                .map(|cluster| &cluster.text_range),
             styles.search_paint_overlay.as_ref(),
         );
         let default_row_advance = self.default_row_advance(
-            document_id, document_revision,
-            if view.default_style_is_override { &view.default_style } else { &styles.whitespace_shaping_style },
-            styles.default_line_spacing, view.scale,
-            measurement_environment_id, metrics_generation, &control,
+            document_id,
+            document_revision,
+            if view.default_style_is_override {
+                &view.default_style
+            } else {
+                &styles.whitespace_shaping_style
+            },
+            styles.default_line_spacing,
+            view.scale,
+            measurement_environment_id,
+            metrics_generation,
+            &control,
         )?;
         Ok((
             RegionalLayoutSnapshot {
@@ -1628,7 +1811,10 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                 canvas_background_is_default: styles.canvas_background_is_default,
                 default_paint: styles.default_paint.clone(),
                 paint_runs,
-                lines: lines.into_iter().map(RegionalHardLineLayout::into_retained).collect(),
+                lines: lines
+                    .into_iter()
+                    .map(RegionalHardLineLayout::into_retained)
+                    .collect(),
                 diagnostics,
                 grapheme_boundaries: Vec::new(),
                 work_statistics: statistics,
@@ -1847,13 +2033,19 @@ mod tests {
         // tab moves with every edit before it, so only the prefix has tabs.
         let unit = "fi AV e\u{301} שלום مرحبا 👩\u{200d}🚀 word ";
         let mut document = Document::new("\tword ".repeat(1000) + &unit.repeat(5000));
-        assert!(document.text().len() > super::super::super::jobs::MAX_LONG_LINE_LAYOUT_SLICE_BYTES);
+        assert!(
+            document.text().len() > super::super::super::jobs::MAX_LONG_LINE_LAYOUT_SLICE_BYTES
+        );
         let mut engine = LayoutEngine::new(MockTextMeasurementProvider::new());
         let mut view = ViewLayout::new(320.0, 80.0);
         view.set_wrap(false);
         let len = document.text().len();
-        let space_after = |document: &Document, at: usize| at + document.text().as_bytes()[at..]
-            .iter().position(|byte| *byte == b' ').unwrap();
+        let space_after = |document: &Document, at: usize| {
+            at + document.text().as_bytes()[at..]
+                .iter()
+                .position(|byte| *byte == b' ')
+                .unwrap()
+        };
         let middle = space_after(&document, len / 2);
         materialize(&document, &mut engine, &mut view, 1, middle);
         let mut job = 1;
@@ -1862,8 +2054,12 @@ mod tests {
             |_, middle| (middle..middle, "x"),
             |_, middle| (middle..middle, "שלום e\u{301}"),
             |document, middle| {
-                let end = middle + 40 + document.text().as_bytes()[middle + 40..]
-                    .iter().position(|byte| *byte == b' ').unwrap();
+                let end = middle
+                    + 40
+                    + document.text().as_bytes()[middle + 40..]
+                        .iter()
+                        .position(|byte| *byte == b' ')
+                        .unwrap();
                 (middle..end, "")
             },
             |_, _| (0..0, "\t"),
@@ -1877,7 +2073,10 @@ mod tests {
             let focus = start + text.len();
             job += 1;
             let work = materialize(&document, &mut engine, &mut view, job, focus);
-            assert!(work.reused_shaping_fragment_count() > 0, "edit at {start} reshaped every fragment");
+            assert!(
+                work.reused_shaping_fragment_count() > 0,
+                "edit at {start} reshaped every fragment"
+            );
             let mut fresh_engine = LayoutEngine::new(MockTextMeasurementProvider::new());
             let mut fresh_view = ViewLayout::new(320.0, 80.0);
             fresh_view.set_wrap(false);
@@ -1885,12 +2084,22 @@ mod tests {
             let (actual, expected) = (view.snapshot().unwrap(), fresh_view.snapshot().unwrap());
             let (actual, expected) = (&actual.rows[0], &expected.rows[0]);
             assert_eq!(actual.width, expected.width, "edit at {start}");
-            assert_eq!((actual.baseline, actual.line_advance), (expected.baseline, expected.line_advance));
+            assert_eq!(
+                (actual.baseline, actual.line_advance),
+                (expected.baseline, expected.line_advance)
+            );
             assert_eq!(actual.clusters.len(), expected.clusters.len());
             for (actual, expected) in actual.clusters.iter().zip(&expected.clusters) {
                 assert_eq!(actual.text_range, expected.text_range);
-                assert!((actual.x - expected.x).abs() <= 0.02, "edit at {start}: cluster {:?}", actual.text_range);
-                assert_eq!((actual.advance, actual.bidi_level), (expected.advance, expected.bidi_level));
+                assert!(
+                    (actual.x - expected.x).abs() <= 0.02,
+                    "edit at {start}: cluster {:?}",
+                    actual.text_range
+                );
+                assert_eq!(
+                    (actual.advance, actual.bidi_level),
+                    (expected.advance, expected.bidi_level)
+                );
             }
         }
     }
@@ -1989,5 +2198,4 @@ mod tests {
         assert_eq!(view.snapshot().unwrap().revision, before);
         assert_eq!(view.viewport_left(), 100_000.0);
     }
-
 }

@@ -32,9 +32,16 @@ impl CommandInterpreter {
         if self.replaying || session.preserve_normal_repeat {
             return;
         }
-        if session.repeat_program.as_ref().is_some_and(|program| program.steps.is_empty())
-            && session.repeat_operator.is_none() && session.repeat_visual_operator.is_none()
-            && !matches!(session.placement, InsertPlacement::OpenAbove | InsertPlacement::OpenBelow)
+        if session
+            .repeat_program
+            .as_ref()
+            .is_some_and(|program| program.steps.is_empty())
+            && session.repeat_operator.is_none()
+            && session.repeat_visual_operator.is_none()
+            && !matches!(
+                session.placement,
+                InsertPlacement::OpenAbove | InsertPlacement::OpenBelow
+            )
         {
             return;
         }
@@ -72,11 +79,17 @@ impl CommandInterpreter {
 
     pub(super) fn normalized_input_key(&self, key: Key) -> Key {
         let key = match key {
-            Key::Keypad { code, modifiers } if !self.literal_input_pending() => keypad::fallback(code, modifiers),
+            Key::Keypad { code, modifiers } if !self.literal_input_pending() => {
+                keypad::fallback(code, modifiers)
+            }
             other => other,
         };
-        if self.is_native_selection() && key == Key::Tab { return key; }
-        if self.is_text_selection() && NavigationKey::from_key(key).is_some() { return key; }
+        if self.is_native_selection() && key == Key::Tab {
+            return key;
+        }
+        if self.is_text_selection() && NavigationKey::from_key(key).is_some() {
+            return key;
+        }
         if self.literal_input_pending() {
             return key;
         }
@@ -528,7 +541,12 @@ mod tests {
     fn empty_insert_ctrl_o_keeps_the_previous_normal_repeat_and_resumes_insertion() {
         let mut document = Document::new("abcdef");
         let mut commands = CommandInterpreter::new();
-        for input in [Key::Char('x'), Key::Char('i'), Key::Ctrl('o'), Key::Char('.')] {
+        for input in [
+            Key::Char('x'),
+            Key::Char('i'),
+            Key::Ctrl('o'),
+            Key::Char('.'),
+        ] {
             key(&mut commands, &mut document, input);
         }
         assert_eq!(document.text(), "cdef");

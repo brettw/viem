@@ -183,9 +183,14 @@ impl LayoutJobRegion {
             Self::HardLines(_) => Self::HardLines(HardLineLayoutRegion::new(lines)?),
             Self::Viewport(viewport) => {
                 if lines.is_empty() {
-                    return Err(LayoutJobError::InvalidRegion("viewport hard-line range must be non-empty and ordered"));
+                    return Err(LayoutJobError::InvalidRegion(
+                        "viewport hard-line range must be non-empty and ordered",
+                    ));
                 }
-                Self::Viewport(ViewportLayoutRegion { hard_lines: lines, ..viewport.clone() })
+                Self::Viewport(ViewportLayoutRegion {
+                    hard_lines: lines,
+                    ..viewport.clone()
+                })
             }
         })
     }
@@ -343,7 +348,10 @@ enum CapturedSegment {
         captured_view: Box<LayoutJobViewConfiguration>,
     },
     /// Hidden hard lines and their text, which nothing captures.
-    Hidden { lines: Range<usize>, text: Range<usize> },
+    Hidden {
+        lines: Range<usize>,
+        text: Range<usize>,
+    },
 }
 
 impl CapturedLayoutInput {
@@ -351,14 +359,20 @@ impl CapturedLayoutInput {
         match self {
             Self::UnwrappedViewport { .. } | Self::StreamingOverflowSlice { .. } => 0,
             Self::Regional { text, .. } | Self::LongHardLineSlice { text, .. } => text.len(),
-            Self::Segmented { parts } => parts.iter().map(|part| match part {
-                CapturedSegment::Visible { input, .. } => input.captured_text_len(),
-                CapturedSegment::Hidden { .. } => 0,
-            }).sum(),
+            Self::Segmented { parts } => parts
+                .iter()
+                .map(|part| match part {
+                    CapturedSegment::Visible { input, .. } => input.captured_text_len(),
+                    CapturedSegment::Hidden { .. } => 0,
+                })
+                .sum(),
         }
     }
 
-    fn capture_statistics(&self, captured_view: &LayoutJobViewConfiguration) -> LayoutJobCaptureStatistics {
+    fn capture_statistics(
+        &self,
+        captured_view: &LayoutJobViewConfiguration,
+    ) -> LayoutJobCaptureStatistics {
         let styles = |styles: &DocumentLayoutStyles, text: usize| LayoutJobCaptureStatistics {
             regional_text_bytes: text,
             document_shaping_style_runs: styles.shaping_runs.len(),
@@ -366,24 +380,56 @@ impl CapturedLayoutInput {
             document_paragraph_styles: styles.paragraphs.len(),
             view_override_style_runs: captured_view.retained_override_style_run_count(),
             retained_regional_cache_lines: captured_view.cached_lines.len(),
-            retained_positioned_rows: captured_view.cached_lines.values().map(|line| line.rows().len()).sum(),
+            retained_positioned_rows: captured_view
+                .cached_lines
+                .values()
+                .map(|line| line.rows().len())
+                .sum(),
         };
         match self {
-            Self::UnwrappedViewport { styles: style, .. } | Self::StreamingOverflowSlice { styles: style, .. } => styles(style, 0),
-            Self::Regional { text, styles: style, .. } | Self::LongHardLineSlice { text, styles: style, .. } => styles(style, text.len()),
-            Self::Segmented { parts } => parts.iter().fold(LayoutJobCaptureStatistics::default(), |total, part| {
-                let CapturedSegment::Visible { input, captured_view, .. } = part else { return total };
-                let part = input.capture_statistics(captured_view);
-                LayoutJobCaptureStatistics {
-                    regional_text_bytes: total.regional_text_bytes + part.regional_text_bytes,
-                    document_shaping_style_runs: total.document_shaping_style_runs + part.document_shaping_style_runs,
-                    document_paint_style_runs: total.document_paint_style_runs + part.document_paint_style_runs,
-                    document_paragraph_styles: total.document_paragraph_styles + part.document_paragraph_styles,
-                    view_override_style_runs: total.view_override_style_runs + part.view_override_style_runs,
-                    retained_positioned_rows: total.retained_positioned_rows + part.retained_positioned_rows,
-                    retained_regional_cache_lines: total.retained_regional_cache_lines + part.retained_regional_cache_lines,
-                }
-            }),
+            Self::UnwrappedViewport { styles: style, .. }
+            | Self::StreamingOverflowSlice { styles: style, .. } => styles(style, 0),
+            Self::Regional {
+                text,
+                styles: style,
+                ..
+            }
+            | Self::LongHardLineSlice {
+                text,
+                styles: style,
+                ..
+            } => styles(style, text.len()),
+            Self::Segmented { parts } => {
+                parts
+                    .iter()
+                    .fold(LayoutJobCaptureStatistics::default(), |total, part| {
+                        let CapturedSegment::Visible {
+                            input,
+                            captured_view,
+                            ..
+                        } = part
+                        else {
+                            return total;
+                        };
+                        let part = input.capture_statistics(captured_view);
+                        LayoutJobCaptureStatistics {
+                            regional_text_bytes: total.regional_text_bytes
+                                + part.regional_text_bytes,
+                            document_shaping_style_runs: total.document_shaping_style_runs
+                                + part.document_shaping_style_runs,
+                            document_paint_style_runs: total.document_paint_style_runs
+                                + part.document_paint_style_runs,
+                            document_paragraph_styles: total.document_paragraph_styles
+                                + part.document_paragraph_styles,
+                            view_override_style_runs: total.view_override_style_runs
+                                + part.view_override_style_runs,
+                            retained_positioned_rows: total.retained_positioned_rows
+                                + part.retained_positioned_rows,
+                            retained_regional_cache_lines: total.retained_regional_cache_lines
+                                + part.retained_regional_cache_lines,
+                        }
+                    })
+            }
         }
     }
 
@@ -391,7 +437,9 @@ impl CapturedLayoutInput {
     fn complete_table_columns(&mut self) {
         if let Self::Segmented { parts } = self {
             for part in parts {
-                if let CapturedSegment::Visible { captured_view, .. } = part { captured_view.complete_table_columns = true; }
+                if let CapturedSegment::Visible { captured_view, .. } = part {
+                    captured_view.complete_table_columns = true;
+                }
             }
         }
     }
@@ -467,7 +515,12 @@ impl LayoutJobCaptureStatistics {
 }
 
 impl LayoutJobRequest {
-    pub(crate) fn capture_table_measurements<P: TextMeasurementProvider>(&mut self, engine: &LayoutEngine<P>) { self.table_measurements = Some(engine.table_measurements()); }
+    pub(crate) fn capture_table_measurements<P: TextMeasurementProvider>(
+        &mut self,
+        engine: &LayoutEngine<P>,
+    ) {
+        self.table_measurements = Some(engine.table_measurements());
+    }
     pub fn job_id(&self) -> LayoutJobId {
         self.job_id
     }
@@ -534,13 +587,22 @@ fn retain_regional_styles(
     styles
         .shaping_runs
         .retain(|run| run.text_range.start < text_end && text_start < run.text_range.end);
-    styles.inline_images.retain(|image| image.text_range.start < text_end && text_start < image.text_range.end);
+    styles
+        .inline_images
+        .retain(|image| image.text_range.start < text_end && text_start < image.text_range.end);
     styles
         .paint_runs
         .retain(|run| run.text_range.start < text_end && text_start < run.text_range.end);
     // Table membership is a lookup per line, not per paragraph and line.
-    let table_lines: Vec<bool> = line_ranges.iter().chain(following_line_range)
-        .map(|line| styles.table_context.as_ref().is_some_and(|context| context.contains_line(line)))
+    let table_lines: Vec<bool> = line_ranges
+        .iter()
+        .chain(following_line_range)
+        .map(|line| {
+            styles
+                .table_context
+                .as_ref()
+                .is_some_and(|context| context.contains_line(line))
+        })
         .collect();
     styles.paragraphs.retain(|paragraph| {
         line_ranges
@@ -620,7 +682,12 @@ fn bounded_long_line_work_end(
     if bounded_end == hard_line_end {
         return Ok(bounded_end);
     }
-    let first_break = super::line_breaks::first_line_break(document.projection().text_tree(), start..hard_line_end, &mut break_state, cancellation)?;
+    let first_break = super::line_breaks::first_line_break(
+        document.projection().text_tree(),
+        start..hard_line_end,
+        &mut break_state,
+        cancellation,
+    )?;
     // Ordinary text keeps a bounded work slice. An oversized first word must
     // reach its actual break so the worker can publish a complete overflow row.
     Ok(bounded_end.max(first_break))
@@ -762,9 +829,19 @@ pub(crate) fn prepare_cache_layout_job(
     region: HardLineLayoutRegion,
     cancellation: LayoutCancellationToken,
 ) -> Result<LayoutJobRequest, LayoutJobError> {
-    let mut request = prepare_layout_job_with_registration_hooks(document, view, requirements, job_id,
-        LayoutJobPriority::Background, LayoutJobRegion::HardLines(region), cancellation,
-        false, true, || {}, || {})?;
+    let mut request = prepare_layout_job_with_registration_hooks(
+        document,
+        view,
+        requirements,
+        job_id,
+        LayoutJobPriority::Background,
+        LayoutJobRegion::HardLines(region),
+        cancellation,
+        false,
+        true,
+        || {},
+        || {},
+    )?;
     // Speculative rows are retained for any later horizontal scroll, so a
     // table row materializes every column; callers bound each line's text,
     // including a giant line that a cache fill lays out whole.
@@ -783,11 +860,25 @@ pub(crate) fn prepare_whole_document_layout_job(
     job_id: LayoutJobId,
 ) -> Result<LayoutJobRequest, LayoutJobError> {
     let lines = 0..document.projection().presentation_line_count();
-    let region = ViewportLayoutRegion::new(lines, view.viewport_top(), view.height().max(f32::MIN_POSITIVE))?
-        .with_complete_horizontal_geometry();
-    prepare_layout_job_with_registration_hooks(document, view, requirements, job_id,
-        LayoutJobPriority::ChangedVisibleRows, LayoutJobRegion::Viewport(region), LayoutCancellationToken::new(),
-        true, true, || {}, || {})
+    let region = ViewportLayoutRegion::new(
+        lines,
+        view.viewport_top(),
+        view.height().max(f32::MIN_POSITIVE),
+    )?
+    .with_complete_horizontal_geometry();
+    prepare_layout_job_with_registration_hooks(
+        document,
+        view,
+        requirements,
+        job_id,
+        LayoutJobPriority::ChangedVisibleRows,
+        LayoutJobRegion::Viewport(region),
+        LayoutCancellationToken::new(),
+        true,
+        true,
+        || {},
+        || {},
+    )
 }
 
 /// As [`prepare_whole_document_layout_job`], for text with no owning document
@@ -801,14 +892,23 @@ pub(crate) fn prepare_styled_text_layout_job(
     provider_requirements: LayoutProviderRequirements,
     job_id: LayoutJobId,
 ) -> Result<LayoutJobRequest, LayoutJobError> {
-    let region = ViewportLayoutRegion::new(0..line_ranges.len(), view.viewport_top(), view.height().max(f32::MIN_POSITIVE))?
-        .with_complete_horizontal_geometry();
+    let region = ViewportLayoutRegion::new(
+        0..line_ranges.len(),
+        view.viewport_top(),
+        view.height().max(f32::MIN_POSITIVE),
+    )?
+    .with_complete_horizontal_geometry();
     let mut captured_view = view.capture_for_regional_layout_job(0..text.len());
     captured_view.complete_horizontal_geometry = true;
     let cancellation = LayoutCancellationToken::new();
-    cancellation.try_register().expect("a new token registers once");
+    cancellation
+        .try_register()
+        .expect("a new token registers once");
     if !view.begin_layout_job(job_id) {
-        return Err(LayoutJobError::NonMonotonicJobId { requested: job_id, newest: view.active_layout_job() });
+        return Err(LayoutJobError::NonMonotonicJobId {
+            requested: job_id,
+            newest: view.active_layout_job(),
+        });
     }
     Ok(LayoutJobRequest {
         job_id,
@@ -870,16 +970,21 @@ where
             newest: newest_job,
         });
     }
-    let hard_line_count = document
-        .projection()
-        .presentation_line_count();
+    let hard_line_count = document.projection().presentation_line_count();
     let requested_lines = region.hard_lines();
     if requested_lines.end > hard_line_count {
         return Err(LayoutJobError::RegionOutsideDocument { hard_line_count });
     }
 
-    let (input, captured_view) = capture_layout_input_segments(document, view, provider_requirements,
-        &region, &cancellation, complete_lines, hard_line_count)?;
+    let (input, captured_view) = capture_layout_input_segments(
+        document,
+        view,
+        provider_requirements,
+        &region,
+        &cancellation,
+        complete_lines,
+        hard_line_count,
+    )?;
     before_registration();
     // This CAS is the preparation acceptance point. If cancellation happened
     // while capture was running, it wins the token's atomic modification order
@@ -918,7 +1023,11 @@ where
         input,
         captured_view,
         table_measurements: None,
-        indent_projection: (view.whitespace_presentation().align_indents_to_previous_line && document.format().is_code()).then(|| Arc::new(document.projection().clone())),
+        indent_projection: (view
+            .whitespace_presentation()
+            .align_indents_to_previous_line
+            && document.format().is_code())
+        .then(|| Arc::new(document.projection().clone())),
         indent_index: view.indent_index.clone(),
     })
 }
@@ -940,32 +1049,60 @@ fn capture_layout_input_segments(
     let hidden = view.elided().within(range.clone());
     let continuation = matches!(region, LayoutJobRegion::Viewport(viewport) if viewport.long_line_checkpoint().is_some());
     if hidden.is_empty() || continuation {
-        return capture_layout_input(document, view, provider_requirements, region, cancellation, complete_lines, hard_line_count);
+        return capture_layout_input(
+            document,
+            view,
+            provider_requirements,
+            region,
+            cancellation,
+            complete_lines,
+            hard_line_count,
+        );
     }
     let mut segments = Vec::new();
     let mut at = range.start;
     for run in hidden {
-        if at < run.start { segments.push((at..run.start, false)); }
+        if at < run.start {
+            segments.push((at..run.start, false));
+        }
         at = run.end;
         segments.push((run, true));
     }
-    if at < range.end { segments.push((at..range.end, false)); }
+    if at < range.end {
+        segments.push((at..range.end, false));
+    }
     let mut parts = Vec::with_capacity(segments.len());
     let mut first_view = None;
     for (lines, hidden) in segments {
         if hidden {
             let first = document_line_range(document, lines.start)?;
             let last = document_line_range(document, lines.end - 1)?;
-            parts.push(CapturedSegment::Hidden { lines, text: first.start..last.end });
+            parts.push(CapturedSegment::Hidden {
+                lines,
+                text: first.start..last.end,
+            });
             continue;
         }
         let part_region = region.with_hard_lines(lines)?;
-        let (input, captured_view) = capture_layout_input(document, view, provider_requirements, &part_region,
-            cancellation, complete_lines, hard_line_count)?;
+        let (input, captured_view) = capture_layout_input(
+            document,
+            view,
+            provider_requirements,
+            &part_region,
+            cancellation,
+            complete_lines,
+            hard_line_count,
+        )?;
         first_view.get_or_insert_with(|| captured_view.clone());
-        parts.push(CapturedSegment::Visible { region: part_region, input: Box::new(input), captured_view: Box::new(captured_view) });
+        parts.push(CapturedSegment::Visible {
+            region: part_region,
+            input: Box::new(input),
+            captured_view: Box::new(captured_view),
+        });
     }
-    let captured_view = first_view.ok_or(LayoutJobError::InvalidRegion("every requested hard line is hidden"))?;
+    let captured_view = first_view.ok_or(LayoutJobError::InvalidRegion(
+        "every requested hard line is hidden",
+    ))?;
     Ok((CapturedLayoutInput::Segmented { parts }, captured_view))
 }
 
@@ -981,7 +1118,9 @@ fn capture_layout_input(
 ) -> Result<(CapturedLayoutInput, LayoutJobViewConfiguration), LayoutJobError> {
     let cancellation = cancellation.clone();
     let range = region.hard_lines();
-    let diff = view.presentation_overlays(document.id(), document.revision()).diff;
+    let diff = view
+        .presentation_overlays(document.id(), document.revision())
+        .diff;
     let line_ranges = (range.clone())
         .map(|hard_line| {
             if cancellation.is_cancelled() {
@@ -1011,39 +1150,82 @@ fn capture_layout_input(
             "a continuation requires one wrapped viewport hard line",
         ));
     }
-    let has_table_line = line_ranges.iter().any(|line| document.projection().table_at(line.start).is_some_and(|table| line.end <= table.range.end));
+    let has_table_line = line_ranges.iter().any(|line| {
+        document
+            .projection()
+            .table_at(line.start)
+            .is_some_and(|table| line.end <= table.range.end)
+    });
     // A pre-rendered document retains its giant lines whole and exact.
     // Visible layout reuses them like any other cached line rather than
     // shaping resumable slices; the document's size bounds their capture.
-    let prepared_whole = !complete_lines && checkpoint.is_none() && view.wrap() && !has_table_line
-        && range.clone().zip(&line_ranges)
+    let prepared_whole = !complete_lines
+        && checkpoint.is_none()
+        && view.wrap()
+        && !has_table_line
+        && range
+            .clone()
+            .zip(&line_ranges)
             .filter(|(_, line)| line.len() > MAX_LONG_LINE_LAYOUT_SLICE_BYTES)
-            .all(|(hard_line, _)| view.regional_line_prepared_whole(document.id(), document.revision(),
-                provider_requirements, hard_line_count, hard_line));
+            .all(|(hard_line, _)| {
+                view.regional_line_prepared_whole(
+                    document.id(),
+                    document.revision(),
+                    provider_requirements,
+                    hard_line_count,
+                    hard_line,
+                )
+            });
     // A cache fill retains only complete lines, so it never uses the
     // resumable slices that bound foreground work in a giant line.
-    let use_long_line_slice = !complete_lines && !prepared_whole && !has_table_line && line_ranges.len() == 1
+    let use_long_line_slice = !complete_lines
+        && !prepared_whole
+        && !has_table_line
+        && line_ranges.len() == 1
         && view.wrap()
         && (checkpoint.is_some() || line_ranges[0].len() > MAX_LONG_LINE_LAYOUT_SLICE_BYTES);
 
     // Multi-line viewport capture shares the tree whenever one line is
     // enormous; the worker wraps its ordinary lines and streams oversized rows.
     // Single wrapped-line continuations retain the explicit resumable protocol.
-    let giant_line = !prepared_whole && line_ranges.iter().any(|line| line.len() > MAX_LONG_LINE_LAYOUT_SLICE_BYTES);
-    let stream_wrapped_region = !complete_lines && view.wrap() && checkpoint.is_none()
-        && (line_ranges.len() > 1 || (giant_line
-            && super::line_breaks::first_line_break(document.projection().text_tree(), line_ranges[0].clone(), &mut view.initial_wrap_break_state(), &cancellation)? == line_ranges[0].end));
-    let use_unwrapped_viewport = giant_line && (has_table_line || ((!view.wrap() || stream_wrapped_region)
-        && matches!(&region, LayoutJobRegion::Viewport(viewport) if !viewport.complete_horizontal_geometry)));
+    let giant_line = !prepared_whole
+        && line_ranges
+            .iter()
+            .any(|line| line.len() > MAX_LONG_LINE_LAYOUT_SLICE_BYTES);
+    let stream_wrapped_region = !complete_lines
+        && view.wrap()
+        && checkpoint.is_none()
+        && (line_ranges.len() > 1
+            || (giant_line
+                && super::line_breaks::first_line_break(
+                    document.projection().text_tree(),
+                    line_ranges[0].clone(),
+                    &mut view.initial_wrap_break_state(),
+                    &cancellation,
+                )? == line_ranges[0].end));
+    let use_unwrapped_viewport = giant_line
+        && (has_table_line
+            || ((!view.wrap() || stream_wrapped_region)
+                && matches!(&region, LayoutJobRegion::Viewport(viewport) if !viewport.complete_horizontal_geometry)));
     let (input, mut captured_view) = if use_unwrapped_viewport {
         let text_origin = line_ranges.first().unwrap().start;
         let text_end = line_ranges.last().unwrap().end;
         let style_end = following_style_end(document, following_line_range.as_ref(), text_end)?;
-        let styles = DocumentLayoutStyles::resolve_region_for_presentation(document.projection(), text_origin..style_end, view.presentation_overlays(document.id(), document.revision()), document.format())?;
+        let styles = DocumentLayoutStyles::resolve_region_for_presentation(
+            document.projection(),
+            text_origin..style_end,
+            view.presentation_overlays(document.id(), document.revision()),
+            document.format(),
+        )?;
         let styles = retain_regional_styles(styles, &line_ranges, following_line_range.as_ref());
         (
-            CapturedLayoutInput::UnwrappedViewport { text: document.projection().text_tree().clone(), line_ranges,
-                following_line_range, document_hard_line_count: hard_line_count, styles: Arc::new(styles) },
+            CapturedLayoutInput::UnwrappedViewport {
+                text: document.projection().text_tree().clone(),
+                line_ranges,
+                following_line_range,
+                document_hard_line_count: hard_line_count,
+                styles: Arc::new(styles),
+            },
             view.capture_for_regional_layout_job(text_origin..text_end),
         )
     } else if use_long_line_slice {
@@ -1066,19 +1248,39 @@ fn capture_layout_input(
             ));
         }
         let mut break_state = checkpoint.as_ref().map_or_else(
-            || view.initial_wrap_break_state(), |checkpoint| checkpoint.wrap_break_state,
+            || view.initial_wrap_break_state(),
+            |checkpoint| checkpoint.wrap_break_state,
         );
-        let work_end = bounded_long_line_work_end(document, work_start, full_range.end, break_state, &cancellation)?;
+        let work_end = bounded_long_line_work_end(
+            document,
+            work_start,
+            full_range.end,
+            break_state,
+            &cancellation,
+        )?;
         let context_start = bounded_context_start(document, work_start, full_range.start);
         let context_end = bounded_context_end(document, work_end, full_range.end);
         let capture_range = context_start..context_end;
         let stream_overflow = matches!(&region, LayoutJobRegion::Viewport(viewport) if !viewport.complete_horizontal_geometry)
             && work_end - work_start > MAX_LONG_LINE_LAYOUT_SLICE_BYTES
-            && super::line_breaks::first_line_break(document.projection().text_tree(), work_start..full_range.end, &mut break_state, &cancellation)? == work_end;
-        let text = if stream_overflow { None } else {
-            Some(document.projection().text_tree().slice(capture_range.clone())?)
+            && super::line_breaks::first_line_break(
+                document.projection().text_tree(),
+                work_start..full_range.end,
+                &mut break_state,
+                &cancellation,
+            )? == work_end;
+        let text = if stream_overflow {
+            None
+        } else {
+            Some(
+                document
+                    .projection()
+                    .text_tree()
+                    .slice(capture_range.clone())?,
+            )
         };
-        let following_line_range = following_line_range.filter(|_| work_end == full_range.end || stream_overflow);
+        let following_line_range =
+            following_line_range.filter(|_| work_end == full_range.end || stream_overflow);
         // The rare width-fit fallback can complete the remaining paragraph.
         // Retain its immutable style metadata, while the text stays in the tree.
         let indentation_tree = (checkpoint.is_none()
@@ -1086,19 +1288,31 @@ fn capture_layout_input(
             && view.wrap()
             && work_end < full_range.end)
             .then(|| document.projection().text_tree().clone());
-        let mut style_capture_range = if stream_overflow { context_start..full_range.end } else { capture_range.clone() };
+        let mut style_capture_range = if stream_overflow {
+            context_start..full_range.end
+        } else {
+            capture_range.clone()
+        };
         if let Some(tree) = &indentation_tree {
             // Initial slices entirely inside a giant indentation prefix need
             // all of its styles for measurement, but retain only bounded text.
             let indentation_end = ascii_indentation_end(tree, full_range.clone(), &cancellation)?;
             style_capture_range.end = style_capture_range.end.max(indentation_end);
         }
-        let style_end = following_style_end(document, following_line_range.as_ref(), style_capture_range.end)?;
+        let style_end = following_style_end(
+            document,
+            following_line_range.as_ref(),
+            style_capture_range.end,
+        )?;
         if cancellation.is_cancelled() {
             return Err(LayoutJobError::Cancelled);
         }
-        let styles =
-            DocumentLayoutStyles::resolve_region_for_presentation(document.projection(), context_start..style_end, view.presentation_overlays(document.id(), document.revision()), document.format())?;
+        let styles = DocumentLayoutStyles::resolve_region_for_presentation(
+            document.projection(),
+            context_start..style_end,
+            view.presentation_overlays(document.id(), document.revision()),
+            document.format(),
+        )?;
         if cancellation.is_cancelled() {
             return Err(LayoutJobError::Cancelled);
         }
@@ -1158,12 +1372,22 @@ fn capture_layout_input(
         // Successive viewport captures share most paragraphs; speculative
         // regions elsewhere would only displace them.
         let styles = if matches!(region, LayoutJobRegion::Viewport(_)) {
-            let (search_matches, cache) = view.style_resolution_inputs(document.id(), document.revision());
-            DocumentLayoutStyles::resolve_region_for_presentation_cached(document.projection(),
-                text_origin..style_end, search_matches, document.format(), cache)?
+            let (search_matches, cache) =
+                view.style_resolution_inputs(document.id(), document.revision());
+            DocumentLayoutStyles::resolve_region_for_presentation_cached(
+                document.projection(),
+                text_origin..style_end,
+                search_matches,
+                document.format(),
+                cache,
+            )?
         } else {
-            DocumentLayoutStyles::resolve_region_for_presentation(document.projection(), text_origin..style_end,
-                view.presentation_overlays(document.id(), document.revision()), document.format())?
+            DocumentLayoutStyles::resolve_region_for_presentation(
+                document.projection(),
+                text_origin..style_end,
+                view.presentation_overlays(document.id(), document.revision()),
+                document.format(),
+            )?
         };
         if cancellation.is_cancelled() {
             return Err(LayoutJobError::Cancelled);
@@ -1187,24 +1411,36 @@ fn capture_layout_input(
         | CapturedLayoutInput::StreamingOverflowSlice { styles, .. }
         | CapturedLayoutInput::Regional { styles, .. }
         | CapturedLayoutInput::LongHardLineSlice { styles, .. } => styles,
-        CapturedLayoutInput::Segmented { .. } => unreachable!("a contiguous capture is never segmented"),
+        CapturedLayoutInput::Segmented { .. } => {
+            unreachable!("a contiguous capture is never segmented")
+        }
     };
-    captured_view.default_font_metrics = view.snapshot().filter(|snapshot| {
-        snapshot.document_id == document.id()
-            && snapshot.document_revision == document.revision()
-            && snapshot.configuration_generation == view.configuration_generation()
-            && snapshot.document_style_revision == Some(styles.style_sheet_revision)
-            && snapshot.measurement_environment_id == provider_requirements.measurement_environment_id
-            && snapshot.metrics_generation == provider_requirements.metrics_generation
-    }).and_then(|snapshot| snapshot.default_font_metrics.clone());
+    captured_view.default_font_metrics = view
+        .snapshot()
+        .filter(|snapshot| {
+            snapshot.document_id == document.id()
+                && snapshot.document_revision == document.revision()
+                && snapshot.configuration_generation == view.configuration_generation()
+                && snapshot.document_style_revision == Some(styles.style_sheet_revision)
+                && snapshot.measurement_environment_id
+                    == provider_requirements.measurement_environment_id
+                && snapshot.metrics_generation == provider_requirements.metrics_generation
+        })
+        .and_then(|snapshot| snapshot.default_font_metrics.clone());
     if matches!(&input, CapturedLayoutInput::Regional { .. }) {
         captured_view.cached_lines = view.capture_regional_cache_hits(
-            document.id(), document.revision(), provider_requirements.measurement_environment_id,
-            provider_requirements.metrics_generation, hard_line_count, range.clone(),
+            document.id(),
+            document.revision(),
+            provider_requirements.measurement_environment_id,
+            provider_requirements.metrics_generation,
+            hard_line_count,
+            range.clone(),
         );
     }
     if let LayoutJobRegion::Viewport(viewport) = &region {
-        let prefix = view.hard_line_prefix_height(range.start).map_or(0.0, |height| height.height() as f32);
+        let prefix = view
+            .hard_line_prefix_height(range.start)
+            .map_or(0.0, |height| height.height() as f32);
         captured_view.regional_viewport_top = (viewport.viewport_top - prefix).max(0.0);
         captured_view.horizontal_focus_offset = viewport.horizontal_focus_offset;
         captured_view.horizontal_anchor_offset = viewport.horizontal_anchor_offset;
@@ -1246,7 +1482,9 @@ pub struct LayoutJobCandidate {
 }
 
 impl LayoutJobCandidate {
-    pub(crate) fn table_measurements(&self) -> super::engine::tables::TableMeasurementCache { self.table_measurements.clone() }
+    pub(crate) fn table_measurements(&self) -> super::engine::tables::TableMeasurementCache {
+        self.table_measurements.clone()
+    }
     pub fn job_id(&self) -> LayoutJobId {
         self.job_id
     }
@@ -1327,14 +1565,22 @@ impl LayoutJobCandidate {
     pub(crate) fn prepend_long_line_slice(&mut self, preceding: &RegionalLayoutSnapshot) {
         match &mut self.product {
             LayoutJobProduct::RegionalHardLines(region)
-            | LayoutJobProduct::PartialViewport(region) => region.prepend_long_line_slice(preceding),
+            | LayoutJobProduct::PartialViewport(region) => {
+                region.prepend_long_line_slice(preceding)
+            }
         }
     }
 
-    pub(crate) fn prepend_long_line_slice_in_range(&mut self, preceding: &RegionalLayoutSnapshot, retained: Range<f32>) {
+    pub(crate) fn prepend_long_line_slice_in_range(
+        &mut self,
+        preceding: &RegionalLayoutSnapshot,
+        retained: Range<f32>,
+    ) {
         match &mut self.product {
             LayoutJobProduct::RegionalHardLines(region)
-            | LayoutJobProduct::PartialViewport(region) => region.prepend_long_line_slice_in_range(preceding, retained),
+            | LayoutJobProduct::PartialViewport(region) => {
+                region.prepend_long_line_slice_in_range(preceding, retained)
+            }
         }
     }
 
@@ -1391,10 +1637,22 @@ pub fn compute_layout_job<P: TextMeasurementProvider>(
         });
     }
 
-    engine.prepare_indent_alignment(request.indent_projection.clone(), request.indent_index.clone(), request.captured_view.whitespace.tabstop);
+    engine.prepare_indent_alignment(
+        request.indent_projection.clone(),
+        request.indent_index.clone(),
+        request.captured_view.whitespace.tabstop,
+    );
     engine.reuse_captured_font_metrics(&request.captured_view);
-    if let Some(cache) = &request.table_measurements { engine.install_table_measurements(cache.clone()); }
-    let snapshot = compute_input(engine, request, &request.input, &request.region, &request.captured_view)?;
+    if let Some(cache) = &request.table_measurements {
+        engine.install_table_measurements(cache.clone());
+    }
+    let snapshot = compute_input(
+        engine,
+        request,
+        &request.input,
+        &request.region,
+        &request.captured_view,
+    )?;
     if snapshot.measurement_environment_id()
         != request.provider_requirements.measurement_environment_id
     {
@@ -1453,19 +1711,45 @@ fn compute_input<P: TextMeasurementProvider>(
     if let CapturedLayoutInput::Segmented { parts } = input {
         let mut visible = Vec::with_capacity(parts.len());
         for part in parts {
-            if let CapturedSegment::Visible { region, input, captured_view } = part {
-                visible.push(compute_input(engine, request, input, region, captured_view)?);
+            if let CapturedSegment::Visible {
+                region,
+                input,
+                captured_view,
+            } = part
+            {
+                visible.push(compute_input(
+                    engine,
+                    request,
+                    input,
+                    region,
+                    captured_view,
+                )?);
             }
         }
-        let template = visible.first().cloned().ok_or(LayoutJobError::InvalidRegion("every requested hard line is hidden"))?;
-        let statistics = visible.iter().fold(Default::default(), |total: super::engine::LayoutWorkStatistics, part| total.merged(part.work_statistics()));
+        let template = visible
+            .first()
+            .cloned()
+            .ok_or(LayoutJobError::InvalidRegion(
+                "every requested hard line is hidden",
+            ))?;
+        let statistics = visible.iter().fold(
+            Default::default(),
+            |total: super::engine::LayoutWorkStatistics, part| total.merged(part.work_statistics()),
+        );
         let mut visible = visible.into_iter();
         let mut joined: Option<super::engine::RegionalLayoutSnapshot> = None;
         for part in parts {
             let next = match part {
-                CapturedSegment::Visible { .. } => visible.next().expect("one result per visible part"),
-                CapturedSegment::Hidden { lines, text } =>
-                    super::engine::RegionalLayoutSnapshot::elided_run(&template, lines.clone(), text.clone()),
+                CapturedSegment::Visible { .. } => {
+                    visible.next().expect("one result per visible part")
+                }
+                CapturedSegment::Hidden { lines, text } => {
+                    super::engine::RegionalLayoutSnapshot::elided_run(
+                        &template,
+                        lines.clone(),
+                        text.clone(),
+                    )
+                }
             };
             match &mut joined {
                 Some(joined) => joined.append_adjacent_region(&next),
@@ -1478,21 +1762,55 @@ fn compute_input<P: TextMeasurementProvider>(
     }
     Ok(match input {
         CapturedLayoutInput::Segmented { .. } => unreachable!("handled above"),
-        CapturedLayoutInput::UnwrappedViewport { text, line_ranges, following_line_range, document_hard_line_count, styles } => {
-            match engine.layout_unwrapped_viewport_cancellable(request.document_id, request.document_revision, text, line_ranges,
-                region.hard_lines().start, *document_hard_line_count, following_line_range.clone(), styles,
-                captured_view, &request.cancellation) {
+        CapturedLayoutInput::UnwrappedViewport {
+            text,
+            line_ranges,
+            following_line_range,
+            document_hard_line_count,
+            styles,
+        } => {
+            match engine.layout_unwrapped_viewport_cancellable(
+                request.document_id,
+                request.document_revision,
+                text,
+                line_ranges,
+                region.hard_lines().start,
+                *document_hard_line_count,
+                following_line_range.clone(),
+                styles,
+                captured_view,
+                &request.cancellation,
+            ) {
                 Ok(snapshot) => snapshot,
                 Err(LayoutComputationError::Cancelled) => return Err(LayoutJobError::Cancelled),
-                Err(LayoutComputationError::Layout(error)) => return Err(LayoutJobError::Layout(error)),
+                Err(LayoutComputationError::Layout(error)) => {
+                    return Err(LayoutJobError::Layout(error))
+                }
             }
         }
-        CapturedLayoutInput::StreamingOverflowSlice { tree, line_slice, document_hard_line_count, following_line_range, styles } => {
-            match engine.layout_overflow_slice_cancellable(request.document_id, request.document_revision, tree, line_slice,
-                *document_hard_line_count, following_line_range.clone(), styles, captured_view, &request.cancellation) {
+        CapturedLayoutInput::StreamingOverflowSlice {
+            tree,
+            line_slice,
+            document_hard_line_count,
+            following_line_range,
+            styles,
+        } => {
+            match engine.layout_overflow_slice_cancellable(
+                request.document_id,
+                request.document_revision,
+                tree,
+                line_slice,
+                *document_hard_line_count,
+                following_line_range.clone(),
+                styles,
+                captured_view,
+                &request.cancellation,
+            ) {
                 Ok(snapshot) => snapshot,
                 Err(LayoutComputationError::Cancelled) => return Err(LayoutJobError::Cancelled),
-                Err(LayoutComputationError::Layout(error)) => return Err(LayoutJobError::Layout(error)),
+                Err(LayoutComputationError::Layout(error)) => {
+                    return Err(LayoutJobError::Layout(error))
+                }
             }
         }
         CapturedLayoutInput::Regional {
@@ -1648,15 +1966,21 @@ fn install_layout_job_impl(
     let current_configuration = view.configuration_generation();
     let mut candidate = candidate;
     let unchanged_geometry = match &candidate.product {
-        LayoutJobProduct::RegionalHardLines(region) | LayoutJobProduct::PartialViewport(region) =>
-            view.geometry_unchanged_since(candidate.geometry_generation, &region.hard_lines()),
+        LayoutJobProduct::RegionalHardLines(region) | LayoutJobProduct::PartialViewport(region) => {
+            view.geometry_unchanged_since(candidate.geometry_generation, &region.hard_lines())
+        }
     };
-    if cache_only && candidate.configuration_generation != current_configuration && unchanged_geometry {
+    if cache_only
+        && candidate.configuration_generation != current_configuration
+        && unchanged_geometry
+    {
         // Only paint changed since capture: the geometry remains exact.
         candidate.configuration_generation = current_configuration;
         match &mut candidate.product {
-            LayoutJobProduct::RegionalHardLines(region) | LayoutJobProduct::PartialViewport(region) =>
-                region.rebind_configuration(current_configuration),
+            LayoutJobProduct::RegionalHardLines(region)
+            | LayoutJobProduct::PartialViewport(region) => {
+                region.rebind_configuration(current_configuration)
+            }
         }
     }
     if candidate.configuration_generation != current_configuration {
@@ -1692,7 +2016,9 @@ fn install_layout_job_impl(
         });
     }
     let region = match &candidate.product {
-        LayoutJobProduct::RegionalHardLines(region) | LayoutJobProduct::PartialViewport(region) => region,
+        LayoutJobProduct::RegionalHardLines(region) | LayoutJobProduct::PartialViewport(region) => {
+            region
+        }
     };
     if !region.covers_horizontal_viewport(view.viewport_left(), view.width()) {
         return Err(LayoutJobInstallRejection::OutsideHorizontalCoverage);
@@ -1718,8 +2044,12 @@ fn install_layout_job_impl(
             )
             .map_err(LayoutJobInstallRejection::HeightIndex)?,
     };
-    if !view.indent_index.as_ref().zip(candidate.indent_index.as_ref())
-        .is_some_and(|(current, candidate)| current.has_longer_compatible_prefix(candidate)) {
+    if !view
+        .indent_index
+        .as_ref()
+        .zip(candidate.indent_index.as_ref())
+        .is_some_and(|(current, candidate)| current.has_longer_compatible_prefix(candidate))
+    {
         view.indent_index = candidate.indent_index;
     }
     Ok(InstalledLayoutJob {
@@ -1959,9 +2289,14 @@ mod tests {
                                     affinity: super::super::BoundaryAffinity::Upstream,
                                 },
                             ],
-                            render_run: request.render_run_policy.map(|policy| RenderRunHandle::new(
-                                policy.owner, index as u64 + 1,
-                                request.metrics_generation, policy.threading)),
+                            render_run: request.render_run_policy.map(|policy| {
+                                RenderRunHandle::new(
+                                    policy.owner,
+                                    index as u64 + 1,
+                                    request.metrics_generation,
+                                    policy.threading,
+                                )
+                            }),
                         })
                         .into_iter()
                         .collect::<Vec<_>>();
@@ -2131,12 +2466,19 @@ mod tests {
             crate::document::Format::Markdown,
         )
         .unwrap();
-        let mut defaults: serde_json::Value = serde_json::from_slice(&document.export_style_defaults().unwrap()).unwrap();
+        let mut defaults: serde_json::Value =
+            serde_json::from_slice(&document.export_style_defaults().unwrap()).unwrap();
         for style in defaults["block_styles"].as_array_mut().unwrap() {
-            if style["id"] == "Paragraph" { style["character"]["size"] = 17.into(); }
-            if style["id"] == "Heading1" { style["character"]["size"] = 31.into(); }
+            if style["id"] == "Paragraph" {
+                style["character"]["size"] = 17.into();
+            }
+            if style["id"] == "Heading1" {
+                style["character"]["size"] = 31.into();
+            }
         }
-        document.initialize_style_defaults(&serde_json::to_vec(&defaults).unwrap()).unwrap();
+        document
+            .initialize_style_defaults(&serde_json::to_vec(&defaults).unwrap())
+            .unwrap();
         let mut full_engine = LayoutEngine::new(MockTextMeasurementProvider::new());
         let mut view = ViewLayout::new(90.0, 100.0);
         full_engine.relayout(&document, &mut view).unwrap();
@@ -2304,7 +2646,8 @@ mod tests {
                 "{changed}"
             );
             let candidate =
-                compute_layout_job(&mut engine, &request, LayoutExecutionContext::WorkerPool).unwrap();
+                compute_layout_job(&mut engine, &request, LayoutExecutionContext::WorkerPool)
+                    .unwrap();
             assert!(
                 engine.provider().request_ranges.contains(&(0..0)),
                 "{changed}: stale default metrics must be measured again"
@@ -2455,8 +2798,8 @@ mod tests {
         let requirements = inspect_layout_provider(&engine);
         let request = LayoutJobRequest {
             table_measurements: None,
-        indent_projection: None,
-        indent_index: None,
+            indent_projection: None,
+            indent_index: None,
             job_id: LayoutJobId(1),
             priority: LayoutJobPriority::Background,
             document_id: document.id(),
@@ -2523,8 +2866,8 @@ mod tests {
         let requirements = inspect_layout_provider(&engine);
         let request = LayoutJobRequest {
             table_measurements: None,
-        indent_projection: None,
-        indent_index: None,
+            indent_projection: None,
+            indent_index: None,
             job_id: LayoutJobId(1),
             priority: LayoutJobPriority::ViewportOverscan,
             document_id: document.id(),
@@ -2659,26 +3002,34 @@ mod tests {
             snapshot.selection_rectangles(crossing, super::super::BoundaryAffinity::Downstream),
             Err(LayoutError::OutsideMaterializedCoverage)
         );
-        let visible_crossing = TextRange::new(
-            document.text_point(expected.start).unwrap(),
-            crossing.end(),
-        )
-        .unwrap();
+        let visible_crossing =
+            TextRange::new(document.text_point(expected.start).unwrap(), crossing.end()).unwrap();
         assert_eq!(
-            snapshot.materialized_selection_rectangles(
-                crossing, super::super::BoundaryAffinity::Downstream,
-            ).unwrap(),
-            snapshot.selection_rectangles(
-                visible_crossing, super::super::BoundaryAffinity::Downstream,
-            ).unwrap(),
+            snapshot
+                .materialized_selection_rectangles(
+                    crossing,
+                    super::super::BoundaryAffinity::Downstream,
+                )
+                .unwrap(),
+            snapshot
+                .selection_rectangles(visible_crossing, super::super::BoundaryAffinity::Downstream,)
+                .unwrap(),
         );
-        assert!(snapshot.materialized_selection_rectangles(
-            uncovered, super::super::BoundaryAffinity::Downstream,
-        ).unwrap().is_empty());
+        assert!(snapshot
+            .materialized_selection_rectangles(
+                uncovered,
+                super::super::BoundaryAffinity::Downstream,
+            )
+            .unwrap()
+            .is_empty());
         let offscreen_caret = TextRange::new(uncovered.start(), uncovered.start()).unwrap();
-        assert!(snapshot.materialized_selection_rectangles(
-            offscreen_caret, super::super::BoundaryAffinity::Downstream,
-        ).unwrap().is_empty());
+        assert!(snapshot
+            .materialized_selection_rectangles(
+                offscreen_caret,
+                super::super::BoundaryAffinity::Downstream,
+            )
+            .unwrap()
+            .is_empty());
         let coverage = snapshot.coverage.vertical_range().unwrap();
         assert_eq!(
             snapshot.hit_test(super::super::LayoutPoint {
@@ -2735,7 +3086,8 @@ mod tests {
             .unwrap();
             assert!(request.captured_text_len() < 32);
             let candidate =
-                compute_layout_job(&mut engine, &request, LayoutExecutionContext::WorkerPool).unwrap();
+                compute_layout_job(&mut engine, &request, LayoutExecutionContext::WorkerPool)
+                    .unwrap();
             install_layout_job(
                 &mut view,
                 target(&document, requirements.metrics_generation),
@@ -2999,8 +3351,8 @@ mod tests {
         let requirements = inspect_layout_provider(&engine);
         let request = LayoutJobRequest {
             table_measurements: None,
-        indent_projection: None,
-        indent_index: None,
+            indent_projection: None,
+            indent_index: None,
             job_id: LayoutJobId(1),
             priority: LayoutJobPriority::ChangedVisibleRows,
             document_id: document.id(),
@@ -3056,18 +3408,30 @@ mod tests {
         );
     }
 
-
-
     #[test]
     fn exact_line_spacing_preserves_final_row_extent_in_every_layout_path() {
-        let mut document = Document::from_bytes(b"first<br>second<br>last".to_vec(), crate::document::Encoding::Utf8, crate::document::Format::Markdown).unwrap();
-        let mut defaults: serde_json::Value = serde_json::from_slice(&document.export_style_defaults().unwrap()).unwrap();
-        let paragraph = defaults["block_styles"].as_array_mut().unwrap().iter_mut().find(|style| style["id"] == "Paragraph").unwrap();
+        let mut document = Document::from_bytes(
+            b"first<br>second<br>last".to_vec(),
+            crate::document::Encoding::Utf8,
+            crate::document::Format::Markdown,
+        )
+        .unwrap();
+        let mut defaults: serde_json::Value =
+            serde_json::from_slice(&document.export_style_defaults().unwrap()).unwrap();
+        let paragraph = defaults["block_styles"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|style| style["id"] == "Paragraph")
+            .unwrap();
         paragraph["character"]["size"] = serde_json::json!(20.0);
         paragraph["block"]["line_spacing"] = serde_json::json!({"Exact": 8.0});
         paragraph["block"]["margin_top"] = serde_json::json!(0.0);
         paragraph["block"]["margin_bottom"] = serde_json::json!(0.0);
-        assert!(document.initialize_style_defaults(&serde_json::to_vec(&defaults).unwrap()).unwrap().is_empty());
+        assert!(document
+            .initialize_style_defaults(&serde_json::to_vec(&defaults).unwrap())
+            .unwrap()
+            .is_empty());
         assert_eq!(document.line_count(), 3);
         for regional in [false, true] {
             for wrap in [false, true] {
@@ -3076,17 +3440,35 @@ mod tests {
                 view.set_wrap(wrap);
                 for (job, margin) in [(1, 12.), (2, 32.)] {
                     let old_configuration = view.configuration_generation();
-                    view.set_insets(super::super::EdgeInsets { bottom: margin, ..Default::default() });
+                    view.set_insets(super::super::EdgeInsets {
+                        bottom: margin,
+                        ..Default::default()
+                    });
                     assert_ne!(view.configuration_generation(), old_configuration);
                     if regional {
                         let requirements = inspect_layout_provider(&engine);
                         let request = prepare_layout_job(
-                            &document, &mut view, requirements, LayoutJobId(job),
-                            LayoutJobPriority::ChangedVisibleRows, viewport(0..3, 0., 40.),
+                            &document,
+                            &mut view,
+                            requirements,
+                            LayoutJobId(job),
+                            LayoutJobPriority::ChangedVisibleRows,
+                            viewport(0..3, 0., 40.),
                             LayoutCancellationToken::new(),
-                        ).unwrap();
-                        let candidate = compute_layout_job(&mut engine, &request, LayoutExecutionContext::WorkerPool).unwrap();
-                        install_layout_job(&mut view, target(&document, requirements.metrics_generation), candidate).unwrap();
+                        )
+                        .unwrap();
+                        let candidate = compute_layout_job(
+                            &mut engine,
+                            &request,
+                            LayoutExecutionContext::WorkerPool,
+                        )
+                        .unwrap();
+                        install_layout_job(
+                            &mut view,
+                            target(&document, requirements.metrics_generation),
+                            candidate,
+                        )
+                        .unwrap();
                     } else {
                         engine.relayout(&document, &mut view).unwrap();
                     }
@@ -3096,13 +3478,20 @@ mod tests {
                     assert_eq!(rows.len(), 3);
                     assert_eq!(last.line_advance, 8.);
                     assert!(last.natural_height() > last.line_advance);
-                    assert_eq!(rows[1].y - rows[0].y, 8., "interline spacing remains unchanged");
+                    assert_eq!(
+                        rows[1].y - rows[0].y,
+                        8.,
+                        "interline spacing remains unchanged"
+                    );
                     assert_eq!(last.y - rows[1].y, 8.);
                     assert!((snapshot.total_height - row_bottom(last) - margin).abs() < 0.001,
                         "regional={regional}, wrap={wrap}: final-row bottom {} plus margin {margin} differs from extent {}",
                         row_bottom(last), snapshot.total_height);
                     assert!(snapshot.total_height_is_exact);
-                    assert!((view.content_height().height() as f32 - snapshot.total_height).abs() < 0.001);
+                    assert!(
+                        (view.content_height().height() as f32 - snapshot.total_height).abs()
+                            < 0.001
+                    );
                     let max_top = snapshot.total_height - view.height();
                     view.set_viewport_top(f32::MAX).unwrap();
                     assert!((view.viewport_top() - max_top).abs() < 0.001);
@@ -3112,7 +3501,8 @@ mod tests {
 
         fn row_bottom(row: &super::super::VisualRow) -> f32 {
             let natural = row.y + row.natural_height();
-            row.ink_bounds().map_or(natural, |ink| natural.max(ink.y + ink.height))
+            row.ink_bounds()
+                .map_or(natural, |ink| natural.max(ink.y + ink.height))
         }
     }
 
@@ -3240,7 +3630,11 @@ mod tests {
             LayoutCancellationToken::new(),
         )
         .unwrap();
-        assert_eq!(request.captured_text_len(), 0, "capture must share the immutable tree");
+        assert_eq!(
+            request.captured_text_len(),
+            0,
+            "capture must share the immutable tree"
+        );
 
         let candidate =
             compute_layout_job(&mut engine, &request, LayoutExecutionContext::WorkerPool).unwrap();
@@ -3274,8 +3668,13 @@ mod tests {
         assert!(view.maximum_viewport_left().unwrap() > LONG_LINE_BYTES as f32 / 2.0);
         assert!(view.snapshot().unwrap().has_horizontal_materialization());
         assert!(view.regional_cached_ranges().is_empty());
-        assert_eq!(view.snapshot().unwrap().caret_point(LONG_LINE_BYTES / 2, super::super::BoundaryAffinity::Downstream),
-            Err(LayoutError::OutsideMaterializedCoverage));
+        assert_eq!(
+            view.snapshot().unwrap().caret_point(
+                LONG_LINE_BYTES / 2,
+                super::super::BoundaryAffinity::Downstream
+            ),
+            Err(LayoutError::OutsideMaterializedCoverage)
+        );
     }
 
     #[test]
@@ -3285,14 +3684,40 @@ mod tests {
             let engine = LayoutEngine::new(MockTextMeasurementProvider::new());
             let requirements = inspect_layout_provider(&engine);
             let mut view = ViewLayout::new(120.0, 80.0);
-            let request = prepare_layout_job(&document, &mut view, requirements, LayoutJobId(1), LayoutJobPriority::ChangedVisibleRows,
-                viewport(0..3, 0.0, 80.0), LayoutCancellationToken::new()).unwrap();
+            let request = prepare_layout_job(
+                &document,
+                &mut view,
+                requirements,
+                LayoutJobId(1),
+                LayoutJobPriority::ChangedVisibleRows,
+                viewport(0..3, 0.0, 80.0),
+                LayoutCancellationToken::new(),
+            )
+            .unwrap();
             assert_eq!(request.captured_text_len(), 0);
-            assert!(matches!(request.input, CapturedLayoutInput::UnwrappedViewport { .. }));
-            let complete = LayoutJobRegion::Viewport(ViewportLayoutRegion::new(0..3, 0.0, 80.0).unwrap().with_complete_horizontal_geometry());
-            let request = prepare_layout_job(&document, &mut view, requirements, LayoutJobId(2), LayoutJobPriority::ChangedVisibleRows,
-                complete, LayoutCancellationToken::new()).unwrap();
-            assert_eq!(request.captured_text_len(), document.projection().text_tree().byte_len());
+            assert!(matches!(
+                request.input,
+                CapturedLayoutInput::UnwrappedViewport { .. }
+            ));
+            let complete = LayoutJobRegion::Viewport(
+                ViewportLayoutRegion::new(0..3, 0.0, 80.0)
+                    .unwrap()
+                    .with_complete_horizontal_geometry(),
+            );
+            let request = prepare_layout_job(
+                &document,
+                &mut view,
+                requirements,
+                LayoutJobId(2),
+                LayoutJobPriority::ChangedVisibleRows,
+                complete,
+                LayoutCancellationToken::new(),
+            )
+            .unwrap();
+            assert_eq!(
+                request.captured_text_len(),
+                document.projection().text_tree().byte_len()
+            );
             assert!(!document.projection().compatibility_text_is_materialized());
         }
     }
@@ -3304,30 +3729,69 @@ mod tests {
         let mut engine = LayoutEngine::new(MockTextMeasurementProvider::new());
         let requirements = inspect_layout_provider(&engine);
         let mut view = ViewLayout::new(120.0, 80.0);
-        let first = prepare_layout_job(&document, &mut view, requirements, LayoutJobId(1), LayoutJobPriority::ChangedVisibleRows,
-            viewport(0..1, 0.0, 80.0), LayoutCancellationToken::new()).unwrap();
-        assert!(first.captured_text_len() <= MAX_LONG_LINE_LAYOUT_SLICE_BYTES + LONG_LINE_CAPTURE_CONTEXT_BYTES * 2);
-        let first = compute_layout_job(&mut engine, &first, LayoutExecutionContext::WorkerPool).unwrap();
+        let first = prepare_layout_job(
+            &document,
+            &mut view,
+            requirements,
+            LayoutJobId(1),
+            LayoutJobPriority::ChangedVisibleRows,
+            viewport(0..1, 0.0, 80.0),
+            LayoutCancellationToken::new(),
+        )
+        .unwrap();
+        assert!(
+            first.captured_text_len()
+                <= MAX_LONG_LINE_LAYOUT_SLICE_BYTES + LONG_LINE_CAPTURE_CONTEXT_BYTES * 2
+        );
+        let first =
+            compute_layout_job(&mut engine, &first, LayoutExecutionContext::WorkerPool).unwrap();
         let checkpoint = first.next_long_line_checkpoint().unwrap().clone();
         assert_eq!(checkpoint.next_text_offset(), 7);
-        let resumed = prepare_layout_job(&document, &mut view, requirements, LayoutJobId(2), LayoutJobPriority::ChangedVisibleRows,
-            LayoutJobRegion::Viewport(ViewportLayoutRegion::resume_long_line(checkpoint.clone(), 0.0, 80.0).unwrap()),
-            LayoutCancellationToken::new()).unwrap();
+        let resumed = prepare_layout_job(
+            &document,
+            &mut view,
+            requirements,
+            LayoutJobId(2),
+            LayoutJobPriority::ChangedVisibleRows,
+            LayoutJobRegion::Viewport(
+                ViewportLayoutRegion::resume_long_line(checkpoint.clone(), 0.0, 80.0).unwrap(),
+            ),
+            LayoutCancellationToken::new(),
+        )
+        .unwrap();
         assert_eq!(resumed.captured_text_len(), 0);
         assert_eq!(resumed.capture_statistics().regional_text_bytes(), 0);
         match &resumed.input {
-            CapturedLayoutInput::StreamingOverflowSlice { line_slice, following_line_range, .. } => {
+            CapturedLayoutInput::StreamingOverflowSlice {
+                line_slice,
+                following_line_range,
+                ..
+            } => {
                 assert_eq!(line_slice.work_range, 7..word_bytes + 8);
                 assert_eq!(line_slice.full_range, 0..word_bytes + 12);
-                assert!(following_line_range.is_some(), "width-fit fallback retains the following paragraph");
+                assert!(
+                    following_line_range.is_some(),
+                    "width-fit fallback retains the following paragraph"
+                );
             }
             _ => panic!("giant word continuation must share the text tree"),
         }
         assert!(!document.projection().compatibility_text_is_materialized());
         view.resize(90.0, 80.0);
-        assert!(matches!(prepare_layout_job(&document, &mut view, requirements, LayoutJobId(3), LayoutJobPriority::ChangedVisibleRows,
-            LayoutJobRegion::Viewport(ViewportLayoutRegion::resume_long_line(checkpoint, 0.0, 80.0).unwrap()), LayoutCancellationToken::new()),
-            Err(LayoutJobError::InvalidLongLineCheckpoint(_))));
+        assert!(matches!(
+            prepare_layout_job(
+                &document,
+                &mut view,
+                requirements,
+                LayoutJobId(3),
+                LayoutJobPriority::ChangedVisibleRows,
+                LayoutJobRegion::Viewport(
+                    ViewportLayoutRegion::resume_long_line(checkpoint, 0.0, 80.0).unwrap()
+                ),
+                LayoutCancellationToken::new()
+            ),
+            Err(LayoutJobError::InvalidLongLineCheckpoint(_))
+        ));
     }
 
     #[test]
@@ -3340,16 +3804,34 @@ mod tests {
         let mut checkpoint = None;
         let mut rows = Vec::new();
         for job in 1..=5 {
-            let region = checkpoint.take().map_or_else(|| viewport(0..1, 0.0, 80.0), |checkpoint| {
-                LayoutJobRegion::Viewport(ViewportLayoutRegion::resume_long_line(checkpoint, 0.0, 80.0).unwrap())
-            });
-            let request = prepare_layout_job(&document, &mut view, requirements, LayoutJobId(job), LayoutJobPriority::ChangedVisibleRows,
-                region, LayoutCancellationToken::new()).unwrap();
-            let candidate = compute_layout_job(&mut engine, &request, LayoutExecutionContext::WorkerPool).unwrap();
+            let region = checkpoint.take().map_or_else(
+                || viewport(0..1, 0.0, 80.0),
+                |checkpoint| {
+                    LayoutJobRegion::Viewport(
+                        ViewportLayoutRegion::resume_long_line(checkpoint, 0.0, 80.0).unwrap(),
+                    )
+                },
+            );
+            let request = prepare_layout_job(
+                &document,
+                &mut view,
+                requirements,
+                LayoutJobId(job),
+                LayoutJobPriority::ChangedVisibleRows,
+                region,
+                LayoutCancellationToken::new(),
+            )
+            .unwrap();
+            let candidate =
+                compute_layout_job(&mut engine, &request, LayoutExecutionContext::WorkerPool)
+                    .unwrap();
             let line = &candidate.regional_snapshot().lines()[0];
             rows.extend(line.rows().iter().cloned());
             checkpoint = line.next_checkpoint().cloned();
-            if checkpoint.is_none() { assert!(line.height_is_exact()); break; }
+            if checkpoint.is_none() {
+                assert!(line.height_is_exact());
+                break;
+            }
         }
         assert!(checkpoint.is_none());
         assert_eq!(rows.len(), 3);
@@ -3369,7 +3851,11 @@ mod tests {
             assert_eq!(row.baseline, expected.baseline);
             assert_eq!(row.width, expected.width);
             for cluster in &row.clusters {
-                let actual = expected.clusters.iter().find(|candidate| candidate.text_range == cluster.text_range).unwrap();
+                let actual = expected
+                    .clusters
+                    .iter()
+                    .find(|candidate| candidate.text_range == cluster.text_range)
+                    .unwrap();
                 assert_eq!(cluster.x, actual.x);
                 assert_eq!(cluster.advance, actual.advance);
             }

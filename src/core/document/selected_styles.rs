@@ -100,12 +100,16 @@ impl FormattedDocument {
             }
         }
         for (index, span) in spans.iter().enumerate() {
-            if !(!suppress_authored && matches!(
-                span.application,
-                StyleApplication::Named(_)
-                    | StyleApplication::Semantic(super::SemanticInlineStyle::Code)
-            )) && !(display && matches!(&span.application, StyleApplication::Automatic(id)
-                if matches!(id.0.as_str(), "Link" | "Comment" | "Markdown reference") && !(suppress_link && id.0 == "Link"))) {
+            if !(!suppress_authored
+                && matches!(
+                    span.application,
+                    StyleApplication::Named(_)
+                        | StyleApplication::Semantic(super::SemanticInlineStyle::Code)
+                ))
+                && !(display
+                    && matches!(&span.application, StyleApplication::Automatic(id)
+                if matches!(id.0.as_str(), "Link" | "Comment" | "Markdown reference") && !(suppress_link && id.0 == "Link")))
+            {
                 continue;
             }
             let lower = span.range.start.max(start);
@@ -146,7 +150,9 @@ impl FormattedDocument {
             if let Some(indices) = starts.get(&point) {
                 for index in indices {
                     match &spans[*index].application {
-                        StyleApplication::Named(id) if !id.is_internal_in(crate::document::StyleNamespace::Character) => {
+                        StyleApplication::Named(id)
+                            if !id.is_internal_in(crate::document::StyleNamespace::Character) =>
+                        {
                             active_characters.insert(*index, id.clone());
                         }
 
@@ -165,18 +171,44 @@ impl FormattedDocument {
                 .checked_sub(1)
                 .and_then(|index| blocks.get(index))
                 .or_else(|| blocks.first());
-            let paragraph = block.map(|block| {
-                    if block.style == self.style_sheet().base_paragraph || block.style.is_code_block() {
-                        block.containers.iter().rev().find(|member| matches!(member.container.kind, super::ContainerKind::Quote | super::ContainerKind::CodeBlock))
-                            .map(|member| member.container.style.clone()).unwrap_or_else(|| block.style.clone())
-                    } else { block.style.clone() }
+            let paragraph = block
+                .map(|block| {
+                    if block.style == self.style_sheet().base_paragraph
+                        || block.style.is_code_block()
+                    {
+                        block
+                            .containers
+                            .iter()
+                            .rev()
+                            .find(|member| {
+                                matches!(
+                                    member.container.kind,
+                                    super::ContainerKind::Quote | super::ContainerKind::CodeBlock
+                                )
+                            })
+                            .map(|member| member.container.style.clone())
+                            .unwrap_or_else(|| block.style.clone())
+                    } else {
+                        block.style.clone()
+                    }
                 })
                 .unwrap_or_else(|| self.style_sheet().base_paragraph.clone());
-            has_code_block |= block.is_some_and(|block| block.style.is_code_block()
-                || block.containers.iter().any(|member| member.container.kind == super::ContainerKind::CodeBlock));
-            if block.is_some_and(|block| block.quote_depth > 0) { has_quotes = true; }
-            else { has_non_quote = true; }
-            match block.and_then(|block| block.containers.first()).filter(|member| member.container.kind == super::ContainerKind::Quote) {
+            has_code_block |= block.is_some_and(|block| {
+                block.style.is_code_block()
+                    || block
+                        .containers
+                        .iter()
+                        .any(|member| member.container.kind == super::ContainerKind::CodeBlock)
+            });
+            if block.is_some_and(|block| block.quote_depth > 0) {
+                has_quotes = true;
+            } else {
+                has_non_quote = true;
+            }
+            match block
+                .and_then(|block| block.containers.first())
+                .filter(|member| member.container.kind == super::ContainerKind::Quote)
+            {
                 Some(member) => match member.container.alert {
                     Some(kind) => alerts |= 1 << (kind.ordinal() - 1),
                     None => has_plain_quote = true,
@@ -184,7 +216,11 @@ impl FormattedDocument {
                 None => {}
             }
             let list_owner = block.and_then(|block| self.list_item_first_block(block));
-            match list_owner.as_ref().or(block).map(|block| (block.task_checkbox, &block.kind)) {
+            match list_owner
+                .as_ref()
+                .or(block)
+                .map(|block| (block.task_checkbox, &block.kind))
+            {
                 Some((Some(_), _)) => has_tasks = true,
                 Some((_, super::BlockKind::ListItem { ordered: false, .. })) => has_bullets = true,
                 Some((_, super::BlockKind::ListItem { ordered: true, .. })) => has_numbering = true,
@@ -193,7 +229,10 @@ impl FormattedDocument {
             let character = active_characters
                 .last_key_value()
                 .map(|(_, id)| id.clone())
-                .or_else(|| (!active_code.is_empty() && !paragraph.is_code_block()).then(|| StyleId::from("Code")));
+                .or_else(|| {
+                    (!active_code.is_empty() && !paragraph.is_code_block())
+                        .then(|| StyleId::from("Code"))
+                });
             paragraphs.insert(paragraph);
             // Character assignments attach to text within each containing
             // block. Separators between those wrappers carry no competing
@@ -207,9 +246,16 @@ impl FormattedDocument {
                     // A reference carries Link paint as well as its more
                     // specific reference appearance. That is one inspector
                     // identity, not a mixed character-style selection.
-                    let reference = active_automatic.values().any(|id| id.0 == "Markdown reference");
-                    characters.extend(active_automatic.values()
-                        .filter(|id| !reference || id.0 != "Link").cloned().map(Some));
+                    let reference = active_automatic
+                        .values()
+                        .any(|id| id.0 == "Markdown reference");
+                    characters.extend(
+                        active_automatic
+                            .values()
+                            .filter(|id| !reference || id.0 != "Link")
+                            .cloned()
+                            .map(Some),
+                    );
                 } else {
                     characters.insert(character);
                 }
@@ -229,7 +275,9 @@ impl FormattedDocument {
             paragraph_mixed: paragraphs.len() > 1,
             character_mixed: characters.len() > 1,
             paragraph: (paragraphs.len() == 1).then(|| paragraphs.into_iter().next().unwrap()),
-            character: (characters.len() == 1).then(|| characters.into_iter().next().unwrap()).flatten(),
+            character: (characters.len() == 1)
+                .then(|| characters.into_iter().next().unwrap())
+                .flatten(),
         }
     }
 }
@@ -242,29 +290,51 @@ mod tests {
     #[test]
     fn code_block_membership_survives_quotes_and_mixed_selections() {
         for format in [Format::Markdown] {
-            for code in ["```mermaid\ngraph LR\n```", "    graph LR", "> ```\n> graph LR\n> ```"] {
+            for code in [
+                "```mermaid\ngraph LR\n```",
+                "    graph LR",
+                "> ```\n> graph LR\n> ```",
+            ] {
                 let source = format!("Before `inline`\n\n{code}\n\nAfter");
-                let doc = Document::from_bytes(source.into_bytes(), Encoding::Utf8, format).unwrap();
+                let doc =
+                    Document::from_bytes(source.into_bytes(), Encoding::Utf8, format).unwrap();
                 let projection = doc.projection();
                 let at = doc.text().find("graph").unwrap();
-                assert!(projection.selected_named_styles(at..at, BoundaryAffinity::Downstream).has_code_block,
-                    "{format:?}: {code}");
-                assert!(projection.selected_named_styles(0..doc.text().len(), BoundaryAffinity::Downstream).has_code_block);
-                assert!(!projection.selected_named_styles(0..6, BoundaryAffinity::Downstream).has_code_block);
+                assert!(
+                    projection
+                        .selected_named_styles(at..at, BoundaryAffinity::Downstream)
+                        .has_code_block,
+                    "{format:?}: {code}"
+                );
+                assert!(
+                    projection
+                        .selected_named_styles(0..doc.text().len(), BoundaryAffinity::Downstream)
+                        .has_code_block
+                );
+                assert!(
+                    !projection
+                        .selected_named_styles(0..6, BoundaryAffinity::Downstream)
+                        .has_code_block
+                );
                 let inline = doc.text().find("inline").unwrap();
-                assert!(!projection.selected_named_styles(inline..inline, BoundaryAffinity::Downstream).has_code_block);
+                assert!(
+                    !projection
+                        .selected_named_styles(inline..inline, BoundaryAffinity::Downstream)
+                        .has_code_block
+                );
                 let after = doc.text().find("After").unwrap();
-                assert!(!projection.selected_named_styles(after..after, BoundaryAffinity::Downstream).has_code_block);
+                assert!(
+                    !projection
+                        .selected_named_styles(after..after, BoundaryAffinity::Downstream)
+                        .has_code_block
+                );
             }
         }
     }
 
     #[test]
     fn list_membership_ignores_depth_and_retains_mixed_non_list_content() {
-        for (format, source) in [
-            (Format::Markdown, "- One\n  - Two\n\nPlain"),
-
-        ] {
+        for (format, source) in [(Format::Markdown, "- One\n  - Two\n\nPlain")] {
             let document =
                 Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, format).unwrap();
             let projection = document.projection();
@@ -273,10 +343,8 @@ mod tests {
             assert!(!lists.has_numbering);
             assert!(!lists.has_non_list);
             assert!(lists.paragraph_mixed);
-            let mixed = projection.selected_named_styles(
-                0..document.text().len(),
-                BoundaryAffinity::Downstream,
-            );
+            let mixed = projection
+                .selected_named_styles(0..document.text().len(), BoundaryAffinity::Downstream);
             assert!(mixed.has_bullets);
             assert!(mixed.has_non_list);
             assert!(!mixed.has_numbering);
@@ -290,10 +358,7 @@ mod tests {
 
     #[test]
     fn empty_terminal_paragraph_reports_its_own_style_for_either_affinity() {
-        for (format, source) in [
-
-            (Format::Markdown, "prose\n\n> "),
-        ] {
+        for (format, source) in [(Format::Markdown, "prose\n\n> ")] {
             let doc =
                 Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, format).unwrap();
             let at = doc.text().len();
@@ -307,10 +372,7 @@ mod tests {
 
     #[test]
     fn uniform_character_assignment_across_paragraphs_ignores_separator_gaps() {
-        for (format, source) in [
-
-            (Format::Markdown, "`one`\n\n`two`\n\n`three`"),
-        ] {
+        for (format, source) in [(Format::Markdown, "`one`\n\n`two`\n\n`three`")] {
             let document =
                 Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, format).unwrap();
             let selected = document
@@ -329,10 +391,7 @@ mod tests {
                 .character,
             None
         );
-        for (format, source) in [
-
-            (Format::Markdown, "`one`  \ntwo"),
-        ] {
+        for (format, source) in [(Format::Markdown, "`one`  \ntwo")] {
             let document =
                 Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, format).unwrap();
             let selected = document
@@ -360,7 +419,6 @@ mod tests {
                     range: 0..6,
                     application: StyleApplication::Automatic("Syntax keyword".into()),
                 },
-
             ],
             base.provenance().to_vec(),
             vec![],

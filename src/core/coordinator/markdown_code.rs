@@ -25,7 +25,11 @@ pub(super) struct MarkdownCodeSyntax {
     /// revision is part of every line's layout inputs, so an unchanged pair
     /// of sources must keep it, or each publication would invalidate all
     /// retained geometry.
-    merged_sheet: Option<(crate::document::StyleSheetRevision, crate::document::StyleSheetRevision, std::sync::Arc<crate::document::StyleSheet>)>,
+    merged_sheet: Option<(
+        crate::document::StyleSheetRevision,
+        crate::document::StyleSheetRevision,
+        std::sync::Arc<crate::document::StyleSheet>,
+    )>,
     revision: Option<Revision>,
     sheet_revision: Option<crate::document::StyleSheetRevision>,
     document_sheet_revision: Option<crate::document::StyleSheetRevision>,
@@ -57,39 +61,70 @@ mod tests {
         let body = "name: update-themes\nenabled: true\ncount: 42\ntitle: \"Writer\"\n# settings\n";
         for (filename, format, source) in [
             ("settings.yaml", Format::PlainText, body.to_owned()),
-            ("SKILL.md", Format::Markdown, format!("---\n{body}---\n\nProse")),
-            ("example.md", Format::Markdown, format!("```yaml\n{body}```\n\nProse")),
+            (
+                "SKILL.md",
+                Format::Markdown,
+                format!("---\n{body}---\n\nProse"),
+            ),
+            (
+                "example.md",
+                Format::Markdown,
+                format!("```yaml\n{body}```\n\nProse"),
+            ),
         ] {
-            let mut core = Core::new(Document::from_bytes(
-                source.as_bytes().to_vec(), Encoding::Utf8, format,
-            ).unwrap());
-            core.configure_syntax(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/vim/runtime/syntax"));
+            let mut core = Core::new(
+                Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, format).unwrap(),
+            );
+            core.configure_syntax(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/assets/vim/runtime/syntax"
+            ));
             core.initialize_code_detection(filename, true).unwrap();
             core.add_view(MockTextMeasurementProvider::new(), 900., 600.);
-            let expected = [("name", "Identifier"), ("true", "Constant"), ("42", "Number"),
-                ("Writer", "String"), ("# settings", "Comment")];
+            let expected = [
+                ("name", "Identifier"),
+                ("true", "Constant"),
+                ("42", "Number"),
+                ("Writer", "String"),
+                ("# settings", "Comment"),
+            ];
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
             loop {
                 core.poll_syntax();
                 let projection = core.document().projection();
                 if expected.iter().all(|(token, name)| {
                     let at = core.document().text().find(token).unwrap();
-                    projection.layout_style_spans_for_region(&(at..at + token.len())).iter().any(|span| span.range.contains(&at)
-                        && matches!(&span.application, StyleApplication::Automatic(id)
+                    projection
+                        .layout_style_spans_for_region(&(at..at + token.len()))
+                        .iter()
+                        .any(|span| {
+                            span.range.contains(&at)
+                                && matches!(&span.application, StyleApplication::Automatic(id)
                             if projection.layout_style_sheet().character_style_metadata(id)
-                                .is_some_and(|metadata| metadata.display_name == *name)))
-                }) { break; }
-                assert!(std::time::Instant::now() < deadline,
-                    "{filename}: {:?}; {}", projection.layout_style_spans_for_region(&(0..source.len())),
-                    core.syntax_diagnostics());
+                                .is_some_and(|metadata| metadata.display_name == *name))
+                        })
+                }) {
+                    break;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "{filename}: {:?}; {}",
+                    projection.layout_style_spans_for_region(&(0..source.len())),
+                    core.syntax_diagnostics()
+                );
                 std::thread::sleep(std::time::Duration::from_millis(2));
             }
             assert_eq!(core.document().source_bytes(), source.as_bytes());
             assert!(!core.document().is_dirty());
             if format == Format::Markdown {
                 let prose = core.document().text().find("Prose").unwrap();
-                assert!(!core.document().projection().layout_style_spans_for_region(&(prose..prose + 5)).iter().any(|span|
-                    span.range.contains(&prose) && matches!(&span.application, StyleApplication::Automatic(_))));
+                assert!(!core
+                    .document()
+                    .projection()
+                    .layout_style_spans_for_region(&(prose..prose + 5))
+                    .iter()
+                    .any(|span| span.range.contains(&prose)
+                        && matches!(&span.application, StyleApplication::Automatic(_))));
             }
         }
     }
@@ -210,7 +245,12 @@ mod tests {
         while quiet < 20 && Instant::now() < deadline {
             // Merged layout sheets take revisions from the top half of the range.
             let busy = core.poll_syntax()
-                || core.syntax.markdown.services.values().any(|entry| entry.service.has_pending_work())
+                || core
+                    .syntax
+                    .markdown
+                    .services
+                    .values()
+                    .any(|entry| entry.service.has_pending_work())
                 || core.document.projection().layout_style_sheet().revision.0 < 1 << 63;
             quiet = if busy { 0 } else { quiet + 1 };
             std::thread::sleep(Duration::from_millis(1));
@@ -220,31 +260,51 @@ mod tests {
 
     #[test]
     fn pre_rendered_markdown_highlights_every_block_and_keeps_its_layout_sheet() {
-        let source = (0..60).map(|index| format!("Paragraph {index}.\n\n```rust\nfn item_{index}() {{}}\n```\n\n")).collect::<String>();
-        let document = Document::from_bytes(source.into_bytes(), Encoding::Utf8, Format::Markdown).unwrap();
+        let source = (0..60)
+            .map(|index| format!("Paragraph {index}.\n\n```rust\nfn item_{index}() {{}}\n```\n\n"))
+            .collect::<String>();
+        let document =
+            Document::from_bytes(source.into_bytes(), Encoding::Utf8, Format::Markdown).unwrap();
         let mut core = Core::new(document);
         core.syntax.markdown.code_sheet = Some(fixture_code_sheet(14.));
         core.set_syntax_provider_factory(Arc::new(|| Box::new(WholeRegionToken)));
         let view = core.add_view(MockTextMeasurementProvider::new(), 400., 120.);
         poll_until_settled(&mut core);
-        assert_eq!(core.syntax.markdown.services.len(), 60, "offscreen blocks are highlighted ahead of scrolling");
+        assert_eq!(
+            core.syntax.markdown.services.len(),
+            60,
+            "offscreen blocks are highlighted ahead of scrolling"
+        );
         let revision = core.document.projection().layout_style_sheet().revision;
         // Republishing after an edit keeps the merged sheet: its revision is
         // an input of every retained line's geometry.
         for key in ":4\rAx".chars() {
-            let key = if key == '\r' { Key::Enter } else { Key::Char(key) };
-            core.handle(view, CoreEvent::Input(InputEvent::Key(key))).unwrap();
+            let key = if key == '\r' {
+                Key::Enter
+            } else {
+                Key::Char(key)
+            };
+            core.handle(view, CoreEvent::Input(InputEvent::Key(key)))
+                .unwrap();
         }
-        core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape))).unwrap();
+        core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape)))
+            .unwrap();
         poll_until_settled(&mut core);
-        assert!(core.document.source_bytes().starts_with(b"Paragraph 0.\n\n```rust\nfn item_0() {}x"));
-        assert_eq!(core.document.projection().layout_style_sheet().revision, revision);
+        assert!(core
+            .document
+            .source_bytes()
+            .starts_with(b"Paragraph 0.\n\n```rust\nfn item_0() {}x"));
+        assert_eq!(
+            core.document.projection().layout_style_sheet().revision,
+            revision
+        );
     }
 
     #[test]
     fn typing_in_prose_keeps_retained_geometry_of_unedited_code_blocks() {
         let source = (0..60).map(|index| format!("Paragraph {index}.\n\n```rust\nfn item_{index}() {{}}\nlet value = {index};\n```\n\n")).collect::<String>();
-        let document = Document::from_bytes(source.into_bytes(), Encoding::Utf8, Format::Markdown).unwrap();
+        let document =
+            Document::from_bytes(source.into_bytes(), Encoding::Utf8, Format::Markdown).unwrap();
         let mut core = Core::new(document);
         // A token size different from the body makes every highlight a metric change.
         core.syntax.markdown.code_sheet = Some(fixture_code_sheet(20.));
@@ -253,10 +313,22 @@ mod tests {
         poll_until_settled(&mut core);
         let fill = |core: &mut Core<MockTextMeasurementProvider>| {
             // Frontends present the publication before speculating again.
-            core.handle(view, CoreEvent::SetViewportOrigin { left: 0., top: Some(0.) }).unwrap();
+            core.handle(
+                view,
+                CoreEvent::SetViewportOrigin {
+                    left: 0.,
+                    top: Some(0.),
+                },
+            )
+            .unwrap();
             let mut worker = crate::layout::LayoutEngine::new(MockTextMeasurementProvider::new());
             while let Some(request) = core.prepare_view_prelayout(view, true).unwrap() {
-                let candidate = crate::layout::compute_layout_job(&mut worker, &request, LayoutExecutionContext::WorkerPool).unwrap();
+                let candidate = crate::layout::compute_layout_job(
+                    &mut worker,
+                    &request,
+                    LayoutExecutionContext::WorkerPool,
+                )
+                .unwrap();
                 core.install_view_prelayout(view, true, candidate).unwrap();
             }
         };
@@ -264,13 +336,21 @@ mod tests {
         let lines = core.document.projection().presentation_line_count();
         assert_eq!(core.views[&view].layout.regional_cached_line_count(), lines);
         for key in ":1\rAx".chars() {
-            let key = if key == '\r' { Key::Enter } else { Key::Char(key) };
-            core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(key))).unwrap();
+            let key = if key == '\r' {
+                Key::Enter
+            } else {
+                Key::Char(key)
+            };
+            core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(key)))
+                .unwrap();
         }
         poll_until_settled(&mut core);
         assert!(core.document.source_bytes().starts_with(b"Paragraph 0.x"));
         let cached = core.views[&view].layout.regional_cached_line_count();
-        assert!(cached + 8 >= lines, "only lines near the edit leave the cache: {cached} of {lines}");
+        assert!(
+            cached + 8 >= lines,
+            "only lines near the edit leave the cache: {cached} of {lines}"
+        );
     }
 
     #[test]
@@ -425,8 +505,12 @@ mod tests {
             "fn main() {}\n".repeat(12),
             "after\n\n".repeat(20)
         );
-        let mut document =
-            Document::from_bytes(source.clone().into_bytes(), Encoding::Utf8, Format::Markdown).unwrap();
+        let mut document = Document::from_bytes(
+            source.clone().into_bytes(),
+            Encoding::Utf8,
+            Format::Markdown,
+        )
+        .unwrap();
         let mut defaults: serde_json::Value =
             serde_json::from_slice(&document.export_style_defaults().unwrap()).unwrap();
         for style in defaults["block_styles"].as_array_mut().unwrap() {
@@ -438,7 +522,9 @@ mod tests {
             .initialize_style_defaults(&serde_json::to_vec(&defaults).unwrap())
             .unwrap();
         let at = document.text().find("fn main").unwrap();
-        let line = document.physical_line_index_at_source(source.find("fn main").unwrap()).unwrap();
+        let line = document
+            .physical_line_index_at_source(source.find("fn main").unwrap())
+            .unwrap();
         let release = Arc::new(AtomicBool::new(false));
         let provider_release = release.clone();
         let mut core = Core::new(document);
@@ -525,7 +611,8 @@ mod tests {
             core.syntax.markdown.language_change, identity,
             "empty work before current layout must not retire the language scroll policy"
         );
-        core.refresh_views_after_native_change(view, &map, ImmediateLayoutIntent::PreserveViewport).unwrap();
+        core.refresh_views_after_native_change(view, &map, ImmediateLayoutIntent::PreserveViewport)
+            .unwrap();
         core.restore_code_language_viewport(view, origin.0, origin.1)
             .unwrap();
         core.poll_syntax();
@@ -688,7 +775,9 @@ impl<P: TextMeasurementProvider> Core<P> {
         let map = self.commit_native_edit(view, prepared, |_| false)?;
         self.syntax.markdown.language_change = Some((self.document.id(), self.document.revision()));
         let composition_changes = self.refresh_views_after_native_change(
-            view, &map, ImmediateLayoutIntent::PreserveViewport,
+            view,
+            &map,
+            ImmediateLayoutIntent::PreserveViewport,
         )?;
         // The language label is viewport furniture, independent of the caret.
         // Source refresh can refine regional height estimates while restoring
@@ -769,19 +858,34 @@ impl<P: TextMeasurementProvider> Core<P> {
         let revision = self.document.revision();
         // A pre-rendered document highlights every block ahead of scrolling.
         if super::prelayout::retains_complete_presentation(&self.document) {
-            if self.syntax.markdown.document_blocks.as_ref().is_none_or(|(at, _)| *at != revision) {
+            if self
+                .syntax
+                .markdown
+                .document_blocks
+                .as_ref()
+                .is_none_or(|(at, _)| *at != revision)
+            {
                 let projection = self.document.projection();
                 let blocks = projection
                     .blocks_for_region(&(0..projection.text_tree().byte_len()))
                     .into_iter()
                     .filter(|block| {
-                        block.style.is_code_block() && block.code_language.is_some() && !block.range.is_empty()
+                        block.style.is_code_block()
+                            && block.code_language.is_some()
+                            && !block.range.is_empty()
                     })
                     .take(MAX_RETAINED_CODE_BLOCKS)
                     .collect();
                 self.syntax.markdown.document_blocks = Some((revision, blocks));
             }
-            for block in &self.syntax.markdown.document_blocks.as_ref().expect("blocks computed above").1 {
+            for block in &self
+                .syntax
+                .markdown
+                .document_blocks
+                .as_ref()
+                .expect("blocks computed above")
+                .1
+            {
                 if requests.contains_key(&block.id) {
                     continue;
                 }
@@ -808,7 +912,8 @@ impl<P: TextMeasurementProvider> Core<P> {
         let sheets_changed = self.syntax.markdown.revision.is_none()
             || self.syntax.markdown.sheet_revision != Some(code_sheet.revision)
             || self.syntax.markdown.document_sheet_revision != Some(document_sheet_revision);
-        let presentation_changed = sheets_changed || self.syntax.markdown.revision != Some(revision);
+        let presentation_changed =
+            sheets_changed || self.syntax.markdown.revision != Some(revision);
         let mut changed =
             presentation_changed || self.syntax.markdown.services.keys().ne(requests.keys());
         let mut completed_analysis = false;
@@ -816,7 +921,13 @@ impl<P: TextMeasurementProvider> Core<P> {
         if changed {
             // A block that is no longer requested loses its highlighting where
             // it now is. Requested blocks are compared at their current range.
-            for (_, entry) in self.syntax.markdown.services.iter().filter(|(id, _)| sheets_changed || !requests.contains_key(id)) {
+            for (_, entry) in self
+                .syntax
+                .markdown
+                .services
+                .iter()
+                .filter(|(id, _)| sheets_changed || !requests.contains_key(id))
+            {
                 if let Some((start, end)) = entry.anchors {
                     if let (Ok(start), Ok(end)) = (
                         self.document.resolve_text_anchor(start),
@@ -843,20 +954,30 @@ impl<P: TextMeasurementProvider> Core<P> {
         let mut offscreen_publications = 0;
         // Text changes since the last publication, whose block text every
         // published entry's input holds. A block outside them is unchanged.
-        let published_hull = self.syntax.markdown.published.as_ref()
+        let published_hull = self
+            .syntax
+            .markdown
+            .published
+            .as_ref()
             .map(|(previous, _)| previous.text_tree().changed_extent(full.text_tree()));
         for (position, id) in order.into_iter().enumerate() {
             let (block, regions) = &requests[&id];
             let unchanged = published_hull.as_ref().and_then(|hull| {
                 let entry = self.syntax.markdown.services.get(&id)?;
                 let previous = match hull {
-                    Some((_, new)) if block.range.start < new.end && new.start < block.range.end => return None,
+                    Some((_, new))
+                        if block.range.start < new.end && new.start < block.range.end =>
+                    {
+                        return None
+                    }
                     Some((old, new)) if block.range.start >= new.end => {
                         block.range.start - new.end + old.end..block.range.end - new.end + old.end
                     }
                     _ => block.range.clone(),
                 };
-                (entry.published_range.as_ref() == Some(&previous)).then(|| entry.input.clone()).flatten()
+                (entry.published_range.as_ref() == Some(&previous))
+                    .then(|| entry.input.clone())
+                    .flatten()
             });
             let reused = unchanged.is_some();
             let mut input = match unchanged {
@@ -957,10 +1078,13 @@ impl<P: TextMeasurementProvider> Core<P> {
                 .service
                 .rebase_input(input.clone(), map.as_ref(), hull);
             entry.input = Some(input.clone());
-            let relative_regions = regions.iter().map(|region|
-                region.start - block.range.start..region.end - block.range.start).collect::<Vec<_>>();
+            let relative_regions = regions
+                .iter()
+                .map(|region| region.start - block.range.start..region.end - block.range.start)
+                .collect::<Vec<_>>();
             entry.service.set_visible_demands(&input, &relative_regions);
-            let deferred = position >= visible_blocks && offscreen_publications >= MAX_OFFSCREEN_PUBLICATIONS;
+            let deferred =
+                position >= visible_blocks && offscreen_publications >= MAX_OFFSCREEN_PUBLICATIONS;
             let completed = !deferred && entry.service.poll(input.identity());
             completed_analysis |= completed;
             if completed && position >= visible_blocks {
@@ -983,21 +1107,30 @@ impl<P: TextMeasurementProvider> Core<P> {
         // Runs are rebuilt only for a publication, never on an idle poll.
         inputs.sort_by_key(|(id, _)| *id);
         let services = &self.syntax.markdown.services;
-        let block_runs = |id: &u64, input: &SyntaxInputSnapshot| {
-            let block = &requests[id].0;
-            let mut runs = vec![SyntaxRun {
-                range: block.range.clone(),
-                name: SyntaxStyleName("ViemCodeBase".into()),
-                origin: "markdown-code".into(),
-                priority: -1,
-            }];
-            runs.extend(services[id].service.runs(input.identity()).into_iter().map(|mut run| {
-                run.range = run.range.start + block.range.start..run.range.end + block.range.start;
-                run
-            }));
-            runs
+        let block_runs =
+            |id: &u64, input: &SyntaxInputSnapshot| {
+                let block = &requests[id].0;
+                let mut runs = vec![SyntaxRun {
+                    range: block.range.clone(),
+                    name: SyntaxStyleName("ViemCodeBase".into()),
+                    origin: "markdown-code".into(),
+                    priority: -1,
+                }];
+                runs.extend(services[id].service.runs(input.identity()).into_iter().map(
+                    |mut run| {
+                        run.range =
+                            run.range.start + block.range.start..run.range.end + block.range.start;
+                        run
+                    },
+                ));
+                runs
+            };
+        let all_runs = || {
+            inputs
+                .iter()
+                .flat_map(|(id, input)| block_runs(id, input))
+                .collect::<Vec<_>>()
         };
-        let all_runs = || inputs.iter().flat_map(|(id, input)| block_runs(id, input)).collect::<Vec<_>>();
         // Unedited blocks keep identical runs at shifted positions; their
         // retained geometry is rebased and revalidated by its inputs.
         if sheets_changed {
@@ -1012,10 +1145,18 @@ impl<P: TextMeasurementProvider> Core<P> {
         }
         let previous = self.document.projection().clone();
         let sheet = match &self.syntax.markdown.merged_sheet {
-            Some((document, code, sheet)) if *document == document_sheet_revision && *code == code_sheet.revision => sheet.clone(),
+            Some((document, code, sheet))
+                if *document == document_sheet_revision && *code == code_sheet.revision =>
+            {
+                sheet.clone()
+            }
             _ => {
-                let sheet = code_style::markdown_sheet(self.document.projection().style_sheet(), &code_sheet);
-                self.syntax.markdown.merged_sheet = Some((document_sheet_revision, code_sheet.revision, sheet.clone()));
+                let sheet = code_style::markdown_sheet(
+                    self.document.projection().style_sheet(),
+                    &code_sheet,
+                );
+                self.syntax.markdown.merged_sheet =
+                    Some((document_sheet_revision, code_sheet.revision, sheet.clone()));
                 sheet
             }
         };
@@ -1034,32 +1175,62 @@ impl<P: TextMeasurementProvider> Core<P> {
         // text, language or analysis changed, or that the edit touches, are
         // rebuilt. A different block set or sheet installs every run.
         let block_ids: Vec<u64> = inputs.iter().map(|(id, _)| *id).collect();
-        let published = self.syntax.markdown.published.take()
-            .filter(|(_, ids)| !sheets_changed && inputs.len() == requests.len() && *ids == block_ids);
+        let published = self.syntax.markdown.published.take().filter(|(_, ids)| {
+            !sheets_changed && inputs.len() == requests.len() && *ids == block_ids
+        });
         let incremental = published.as_ref().is_some_and(|(previous, _)| {
-            let hull = previous.text_tree().changed_extent(self.document.projection().text_tree());
-            let touched = |range: &std::ops::Range<usize>| hull.as_ref()
-                .is_some_and(|(_, new)| range.start <= new.end && new.start <= range.end);
-            let replaced = inputs.iter()
+            let hull = previous
+                .text_tree()
+                .changed_extent(self.document.projection().text_tree());
+            let touched = |range: &std::ops::Range<usize>| {
+                hull.as_ref()
+                    .is_some_and(|(_, new)| range.start <= new.end && new.start <= range.end)
+            };
+            let replaced = inputs
+                .iter()
                 .map(|(id, _)| (id, &requests[id].0.range))
                 .filter(|(id, range)| republish.contains(*id) || touched(range))
-                .map(|(id, range)| services[id].published_range.clone().map(|old| (old, range.clone())))
+                .map(|(id, range)| {
+                    services[id]
+                        .published_range
+                        .clone()
+                        .map(|old| (old, range.clone()))
+                })
                 .collect::<Option<Vec<_>>>();
-            let Some(replaced) = replaced else { return false };
-            let runs_in = |region: &std::ops::Range<usize>| inputs.iter()
-                .find(|(id, _)| requests[id].0.range == *region)
-                .map_or_else(Vec::new, |(id, input)| block_runs(id, input));
-            self.document.install_markdown_code_presentation_incrementally(
-                sheet.clone(), previous, hull.as_ref(), &replaced, &runs_in)
+            let Some(replaced) = replaced else {
+                return false;
+            };
+            let runs_in = |region: &std::ops::Range<usize>| {
+                inputs
+                    .iter()
+                    .find(|(id, _)| requests[id].0.range == *region)
+                    .map_or_else(Vec::new, |(id, input)| block_runs(id, input))
+            };
+            self.document
+                .install_markdown_code_presentation_incrementally(
+                    sheet.clone(),
+                    previous,
+                    hull.as_ref(),
+                    &replaced,
+                    &runs_in,
+                )
         });
         if incremental {
             #[cfg(debug_assertions)]
-            assert!(self.document.projection().markdown_code_styles_match(&sheet, &all_runs()),
-                "incremental Markdown code presentation differs from a complete installation");
+            assert!(
+                self.document
+                    .projection()
+                    .markdown_code_styles_match(&sheet, &all_runs()),
+                "incremental Markdown code presentation differs from a complete installation"
+            );
         } else {
-            self.document.install_markdown_code_presentation(sheet.clone(), &all_runs());
+            self.document
+                .install_markdown_code_presentation(sheet.clone(), &all_runs());
         }
-        self.syntax.markdown.published = self.document.code_presentation_projection().cloned()
+        self.syntax.markdown.published = self
+            .document
+            .code_presentation_projection()
+            .cloned()
             .map(|projection| (projection, block_ids));
         for (id, _) in &inputs {
             if let Some(entry) = self.syntax.markdown.services.get_mut(id) {
