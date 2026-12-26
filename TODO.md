@@ -39,8 +39,15 @@
   is the per-row context lookup and paragraph block construction, which share
   about 15 mutable locals; splitting them needs a row-state struct rather than
   a pure extraction.
-- **Drop `FormattedDocument`'s lazy flat-text copy** once its ~44 `.text()`
-  callers use the tree. Measure the benefit first.
+- **Drop `FormattedDocument`'s lazy flat-text copy** once its callers use the
+  tree. Measured on a 456 KB Markdown document: flattening costs ~25 µs per
+  342 KB, so the cost is memory, not time. Each materializing edit keeps a
+  second copy of the formatted text (342 KB) in that history snapshot. After
+  `text_len()` replaced `.text().len()`, `cw` and typing no longer copy, and
+  `dd` copies once instead of twice. Still copying: `normalize_normal_cursor`
+  after linewise deletion (it needs a tree-based grapheme floor that matches
+  UAX #29 on flat text), identity reconciliation of complete candidates
+  (`install_reconciled_block_ids`) and `:%s` verification (two copies).
 - **Move the remaining `#[path]` modules into folders:**
   [layout/engine.rs](src/core/layout/engine.rs) (7),
   [layout/tables.rs](src/core/layout/tables.rs) (4),

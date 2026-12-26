@@ -9555,7 +9555,7 @@ mod tests {
                 std::slice::from_ref(&line_range),
                 hard_line,
                 document.line_count(),
-                document.text().len(),
+                document.text_len(),
                 following_line_range,
                 &styles,
                 &captured_view,
@@ -10041,7 +10041,7 @@ mod tests {
         styles.paragraphs[0].default_shaping_style.size = 34.0;
         let mut engine = LayoutEngine::new(crate::layout::MockTextMeasurementProvider::new());
         let view = ViewLayout::new(300.0, 100.0);
-        let line = 0..document.text().len();
+        let line = 0..document.text_len();
         let configuration = view.capture_for_regional_layout_job(line.clone());
         let region = engine
             .layout_hard_line_region_cancellable(
@@ -10052,7 +10052,7 @@ mod tests {
                 std::slice::from_ref(&line),
                 0,
                 1,
-                document.text().len(),
+                document.text_len(),
                 None,
                 &styles,
                 &configuration,
@@ -10077,7 +10077,7 @@ mod tests {
                 std::slice::from_ref(&line),
                 0,
                 1,
-                document.text().len(),
+                document.text_len(),
                 None,
                 &styles,
                 &configuration,
@@ -10208,7 +10208,7 @@ mod tests {
         );
         let blocks = [Block::new(
             41,
-            0..document.text().len(),
+            0..document.text_len(),
             BlockKind::Paragraph,
             paragraph_style,
             None,
@@ -10512,7 +10512,7 @@ mod tests {
         let rows = &view.snapshot().unwrap().rows;
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].text_range, 0.."indivisibleword ".len());
-        assert_eq!(rows[1].text_range.end, document.text().len());
+        assert_eq!(rows[1].text_range.end, document.text_len());
         assert!(rows[0].width > view.snapshot().unwrap().usable_width);
     }
 
@@ -10747,7 +10747,7 @@ mod tests {
     fn unchanged_hard_line_reuses_shape_after_document_edit() {
         let (mut document, mut engine, mut view) = lay_out("alpha\nbeta", 400.0);
         assert_eq!(engine.provider().request_calls(), 2);
-        document.insert(document.text().len(), "!").unwrap();
+        document.insert(document.text_len(), "!").unwrap();
         engine.relayout(&document, &mut view).unwrap();
         assert_eq!(engine.provider().request_calls(), 3);
         assert_eq!(view.snapshot().unwrap().rows.len(), 2);
@@ -10967,7 +10967,7 @@ mod tests {
         engine.relayout(&document, &mut view).unwrap();
         let range = TextRange::new(
             document.text_point(0).unwrap(),
-            document.text_point(document.text().len()).unwrap(),
+            document.text_point(document.text_len()).unwrap(),
         )
         .unwrap();
         let rectangles = view
@@ -11029,7 +11029,7 @@ mod tests {
         let other = Document::new("a\u{301}b");
         let other_range = TextRange::new(
             other.text_point(0).unwrap(),
-            other.text_point(other.text().len()).unwrap(),
+            other.text_point(other.text_len()).unwrap(),
         )
         .unwrap();
         assert_eq!(
@@ -11039,10 +11039,10 @@ mod tests {
 
         let boundary = document.text_point("a\u{301}".len()).unwrap();
         let range = TextRange::new(boundary, boundary).unwrap();
-        document.insert(document.text().len(), "c").unwrap();
+        document.insert(document.text_len(), "c").unwrap();
         let stale_range = TextRange::new(
             document.text_point(0).unwrap(),
-            document.text_point(document.text().len()).unwrap(),
+            document.text_point(document.text_len()).unwrap(),
         )
         .unwrap();
         assert_eq!(
@@ -11144,7 +11144,7 @@ mod tests {
         assert_eq!(view.snapshot().unwrap().rows[0].clusters, full_row.clusters);
 
         let styles = DocumentLayoutStyles::resolve(document.projection()).unwrap();
-        let hard_line_range = 0..document.text().len();
+        let hard_line_range = 0..document.text_len();
         let mut regional_engine =
             LayoutEngine::new(crate::layout::MockTextMeasurementProvider::new());
         let regional = regional_engine
@@ -11156,7 +11156,7 @@ mod tests {
                 std::slice::from_ref(&hard_line_range),
                 0,
                 1,
-                document.text().len(),
+                document.text_len(),
                 None,
                 &styles,
                 &view.capture_for_layout_job(),
@@ -11178,7 +11178,7 @@ mod tests {
                 std::slice::from_ref(&hard_line_range),
                 0,
                 1,
-                document.text().len(),
+                document.text_len(),
                 None,
                 &styles,
                 &view.capture_for_layout_job(),
@@ -11200,7 +11200,7 @@ mod tests {
                 std::slice::from_ref(&hard_line_range),
                 0,
                 1,
-                document.text().len(),
+                document.text_len(),
                 None,
                 &styles,
                 &view.capture_for_layout_job(),

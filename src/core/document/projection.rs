@@ -516,6 +516,11 @@ impl FormattedDocument {
         self.revision
     }
 
+    /// Byte length of the formatted text, without materializing it.
+    pub fn text_len(&self) -> usize {
+        self.text.byte_len()
+    }
+
     pub fn text(&self) -> &str {
         self.flat_text
             .get_or_init(|| Arc::from(self.text.flatten()))

@@ -1408,6 +1408,11 @@ impl Document {
         self.state().projection.text()
     }
 
+    /// Byte length of the formatted text, without materializing it.
+    pub fn text_len(&self) -> usize {
+        self.state().projection.text_len()
+    }
+
     pub fn projection(&self) -> &FormattedDocument {
         let format = self.format();
         let published = self
@@ -3615,7 +3620,7 @@ mod tests {
                 let payload = document.capture_formatted_payload(0..5).unwrap();
                 assert_eq!(payload.text(), "a\nb\nc");
                 assert_eq!(payload.break_offsets(), &[1]);
-                let at = document.text().len();
+                let at = document.text_len();
                 let request = FormattedPayloadEditRequest::new(
                     document.id(),
                     document.revision(),
@@ -3677,7 +3682,7 @@ mod tests {
         let snapshot = markdown.hard_line_snapshot();
         let payload = FormattedTextPayload::new(&snapshot, "*literal*\n# title", vec![9]).unwrap();
         markdown
-            .insert_formatted_payload(markdown.text().len(), payload)
+            .insert_formatted_payload(markdown.text_len(), payload)
             .unwrap();
         assert_eq!(markdown.text(), "before*literal*\n# title");
         assert_eq!(markdown.source_bytes(), b"before\\*literal*\n\n\\# title");
@@ -3863,7 +3868,7 @@ mod tests {
         )
         .unwrap();
         document
-            .set_list_style(0..document.text().len(), Some(ListStyle::Bullet))
+            .set_list_style(0..document.text_len(), Some(ListStyle::Bullet))
             .unwrap();
         assert_eq!(
             document.source_bytes(),
@@ -4025,7 +4030,7 @@ mod tests {
             let (result, inner) =
                 document.capture_position_maps(|document| document.replace(0..1, "XY"));
             result?;
-            document.insert(document.text().len(), "!")?;
+            document.insert(document.text_len(), "!")?;
             document.end_edit_group();
             Ok::<_, DocumentError>(inner)
         });
@@ -4363,7 +4368,7 @@ mod tests {
             Err(SourceToTextError::InteriorMappedUnit { .. })
         ));
         let eof = map(document.source_byte_len(), BoundaryAffinity::Downstream).unwrap();
-        assert_eq!(eof.text().offset(), document.text().len());
+        assert_eq!(eof.text().offset(), document.text_len());
         assert_eq!(eof.relation(), SourceBoundaryRelation::DocumentEnd);
     }
 
@@ -4487,9 +4492,9 @@ mod tests {
         let sole_id = block_ids(&sole)[0];
         sole.insert(0, "content").unwrap();
         assert_eq!(block_ids(&sole), vec![sole_id]);
-        sole.replace(0..sole.text().len(), "replacement").unwrap();
+        sole.replace(0..sole.text_len(), "replacement").unwrap();
         assert_eq!(block_ids(&sole), vec![sole_id]);
-        sole.delete(0..sole.text().len()).unwrap();
+        sole.delete(0..sole.text_len()).unwrap();
         assert_eq!(block_ids(&sole), vec![sole_id]);
     }
 
@@ -4596,7 +4601,7 @@ mod tests {
         let first_new_id = first_branch_ids[1];
 
         document.try_undo().unwrap();
-        document.insert(document.text().len(), "\n").unwrap();
+        document.insert(document.text_len(), "\n").unwrap();
         let second_branch = document.history_status().current.node;
         let second_branch_ids = block_ids(&document);
         let second_new_id = *second_branch_ids.last().unwrap();
@@ -4639,7 +4644,7 @@ mod tests {
         );
 
         document.try_undo().unwrap();
-        document.insert(document.text().len(), "\n").unwrap();
+        document.insert(document.text_len(), "\n").unwrap();
         let alternate_new_id = *block_ids(&document).last().unwrap();
         assert!(alternate_new_id > published_new_id);
     }

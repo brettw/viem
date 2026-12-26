@@ -336,7 +336,7 @@ impl Document {
         if self.format() == Format::Markdown {
             // An empty overlap query excludes a span's edges. Include both
             // neighboring sides so comment starts and ends remain reachable.
-            let nearby = at.saturating_sub(1)..at.saturating_add(1).min(self.text().len());
+            let nearby = at.saturating_sub(1)..at.saturating_add(1).min(self.text_len());
             if let Some(comment) = self
                 .projection()
                 .style_spans_for_region(&nearby)
@@ -477,7 +477,7 @@ impl Document {
             }
         }
         let in_code = self.projection().style_spans_for_region(
-            &(at.saturating_sub(1)..at.saturating_add(1).min(self.text().len())),
+            &(at.saturating_sub(1)..at.saturating_add(1).min(self.text_len())),
         ).into_iter().any(|span| span.range.start <= at && at <= span.range.end
             && (matches!(span.application, StyleApplication::Semantic(SemanticInlineStyle::Code))
                 || matches!(span.application, StyleApplication::Named(ref id) if id.0 == "Code"))

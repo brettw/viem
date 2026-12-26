@@ -735,7 +735,7 @@ impl MarkdownBuilder<'_> {
         }
         self.inline_references.extend(
             fragment
-                .inline_references_for_region(&(0..fragment.text().len()))
+                .inline_references_for_region(&(0..fragment.text_len()))
                 .into_iter()
                 .map(|mut reference| {
                     reference.range = offset + reference.range.start..offset + reference.range.end;
@@ -764,7 +764,7 @@ impl MarkdownBuilder<'_> {
         }
         self.inline_images.extend(
             fragment
-                .inline_images_for_region(&(0..fragment.text().len()))
+                .inline_images_for_region(&(0..fragment.text_len()))
                 .into_iter()
                 .map(|mut image| {
                     image.range = offset + image.range.start..offset + image.range.end;

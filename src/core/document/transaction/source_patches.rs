@@ -153,9 +153,9 @@ fn reprojection_edits_matching_sources(
             }
         }
     }
-    if old_start != before.text().len() || new_start != after.text().len() {
+    if old_start != before.text_len() || new_start != after.text_len() {
         edits.push(TextEdit::new(
-            old_start..before.text().len(),
+            old_start..before.text_len(),
             &after.text()[new_start..],
         ));
     }

@@ -1274,7 +1274,7 @@ mod tests {
     fn g_caret_uses_first_nonblank_grapheme() {
         let (document, snapshot) = snapshot_for("   e\u{301}x", 500.0);
         let end = VisualPosition {
-            text_offset: document.text().len(),
+            text_offset: document.text_len(),
             affinity: BoundaryAffinity::Upstream,
         };
         assert_eq!(

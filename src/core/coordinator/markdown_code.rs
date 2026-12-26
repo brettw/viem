@@ -692,7 +692,7 @@ mod tests {
             sheet,
             &[
                 SyntaxRun {
-                    range: 0..document.text().len(),
+                    range: 0..document.text_len(),
                     name: SyntaxStyleName("ViemCodeBase".into()),
                     origin: "markdown-code".into(),
                     priority: -1,

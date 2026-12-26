@@ -260,7 +260,7 @@ pub(super) fn patches(
         let Some(span) = document
             .projection()
             .style_spans_for_region(
-                &(range.start.saturating_sub(1)..(range.end + 1).min(document.text().len())),
+                &(range.start.saturating_sub(1)..(range.end + 1).min(document.text_len())),
             )
             .into_iter()
             .find(|span| {

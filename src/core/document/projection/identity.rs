@@ -307,7 +307,7 @@ impl FormattedDocument {
                 .map(|line| line.range.clone())
                 .collect::<Vec<_>>(),
         );
-        let mappings = build_edit_mappings(previous.text().len(), self.text().len(), edits)?;
+        let mappings = build_edit_mappings(previous.text_len(), self.text_len(), edits)?;
         for old in &old_lines {
             let block = Block::new(
                 old.id,
@@ -443,8 +443,8 @@ impl FormattedDocument {
         if position_map.domain() != PositionDomain::FormattedText
             || position_map.source_revision() != previous.revision
             || position_map.target_revision() != self.revision
-            || position_map.source_len() != previous.text().len()
-            || position_map.target_len() != self.text().len()
+            || position_map.source_len() != previous.text_len()
+            || position_map.target_len() != self.text_len()
         {
             return Err(BlockIdentityError::InvalidProjection);
         }
@@ -460,7 +460,7 @@ impl FormattedDocument {
             return Err(BlockIdentityError::InvalidProjection);
         }
 
-        let edit_mappings = build_edit_mappings(previous.text().len(), self.text().len(), edits)?;
+        let edit_mappings = build_edit_mappings(previous.text_len(), self.text_len(), edits)?;
         for block in &mut blocks {
             block.id = 0;
         }

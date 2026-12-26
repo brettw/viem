@@ -441,7 +441,7 @@ mod tests {
         .unwrap();
         let projection = doc.projection();
         assert!(!projection.has_block_style_assignment(&id));
-        let flow = projection.blocks_for_region(&(0..doc.text().len()));
+        let flow = projection.blocks_for_region(&(0..doc.text_len()));
         assert!(flow
             .iter()
             .flat_map(|block| block.containers.iter())

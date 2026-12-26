@@ -580,7 +580,7 @@ impl ProjectionWorkStatistics {
             // Detection and state construction consume one shared decoded
             // value, so a complete candidate performs one decoder pass.
             decoded_source_bytes: candidate.source.len(),
-            projected_formatted_bytes: candidate.projection.text().len(),
+            projected_formatted_bytes: candidate.projection.text_len(),
             projected_hard_lines: candidate.projection.hard_line_count(),
             source_hard_line_records_rebuilt: candidate.projection.hard_line_count(),
             formatted_text_nodes_visited: 0,
@@ -594,7 +594,7 @@ impl ProjectionWorkStatistics {
             source_hard_line_nodes_copied: 0,
             source_hard_line_leaves_copied: 0,
             source_hard_line_records_copied: candidate.projection.hard_line_count(),
-            full_text_bytes_materialized: candidate.projection.text().len(),
+            full_text_bytes_materialized: candidate.projection.text_len(),
         }
     }
 

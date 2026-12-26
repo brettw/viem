@@ -3760,7 +3760,7 @@ mod tests {
         let right = first.then(&second.then(&third).unwrap()).unwrap();
         assert_eq!(left, right);
 
-        for offset in 0..=document.text().len() {
+        for offset in 0..=document.text_len() {
             for association in [Association::BeforeInsertion, Association::AfterInsertion] {
                 for recovery in [
                     DeletionRecovery::PreferFollowingThenPreceding,

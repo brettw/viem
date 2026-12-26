@@ -141,7 +141,7 @@ impl Document {
                     let mut endings = 0;
                     for boundary in [
                         current.start.checked_sub(1),
-                        (current.end < self.text().len()).then_some(current.end),
+                        (current.end < self.text_len()).then_some(current.end),
                     ]
                     .into_iter()
                     .flatten()

@@ -407,7 +407,7 @@ mod tests {
         key(&mut commands, &mut document, Key::WordRight);
         assert_eq!(commands.cursor(), 4);
         key(&mut commands, &mut document, Key::WordRight);
-        assert_eq!(commands.cursor(), document.text().len());
+        assert_eq!(commands.cursor(), document.text_len());
         key(&mut commands, &mut document, Key::WordLeft);
         assert_eq!(commands.cursor(), 4);
         key(&mut commands, &mut document, Key::Ctrl('v'));

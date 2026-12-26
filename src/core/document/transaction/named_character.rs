@@ -37,7 +37,7 @@ fn verify_assignment(
         boundaries.extend([block.range.start, block.range.end]);
     }
     for at in boundaries {
-        if at >= before.text().len() || before.text().as_bytes()[at] == b'\n' {
+        if at >= before.text_len() || before.text().as_bytes()[at] == b'\n' {
             continue;
         }
         let old = before
@@ -408,7 +408,7 @@ impl Document {
             }
             for at in boundaries
                 .into_iter()
-                .filter(|at| *at < self.text().len() && self.text().as_bytes()[*at] != b'\n')
+                .filter(|at| *at < self.text_len() && self.text().as_bytes()[*at] != b'\n')
             {
                 let code_paragraph = self.format().is_markdown()
                     && self
@@ -461,7 +461,7 @@ impl Document {
                 continue;
             }
             let context = fragment.start.saturating_sub(1)
-                ..fragment.end.saturating_add(1).min(self.text().len());
+                ..fragment.end.saturating_add(1).min(self.text_len());
             let code_spans = self
                 .projection()
                 .style_spans_for_region(&context)

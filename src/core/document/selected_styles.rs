@@ -308,7 +308,7 @@ mod tests {
                 );
                 assert!(
                     projection
-                        .selected_named_styles(0..doc.text().len(), BoundaryAffinity::Downstream)
+                        .selected_named_styles(0..doc.text_len(), BoundaryAffinity::Downstream)
                         .has_code_block
                 );
                 assert!(
@@ -344,7 +344,7 @@ mod tests {
             assert!(!lists.has_non_list);
             assert!(lists.paragraph_mixed);
             let mixed = projection
-                .selected_named_styles(0..document.text().len(), BoundaryAffinity::Downstream);
+                .selected_named_styles(0..document.text_len(), BoundaryAffinity::Downstream);
             assert!(mixed.has_bullets);
             assert!(mixed.has_non_list);
             assert!(!mixed.has_numbering);
@@ -361,7 +361,7 @@ mod tests {
         for (format, source) in [(Format::Markdown, "prose\n\n> ")] {
             let doc =
                 Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, format).unwrap();
-            let at = doc.text().len();
+            let at = doc.text_len();
             for affinity in [BoundaryAffinity::Upstream, BoundaryAffinity::Downstream] {
                 let selected = doc.projection().selected_named_styles(at..at, affinity);
                 assert_eq!(selected.paragraph, Some("Block quote".into()));
@@ -396,7 +396,7 @@ mod tests {
                 Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, format).unwrap();
             let selected = document
                 .projection()
-                .selected_named_styles(0..document.text().len(), BoundaryAffinity::Downstream);
+                .selected_named_styles(0..document.text_len(), BoundaryAffinity::Downstream);
             assert!(selected.character_mixed, "{format:?}");
             assert_eq!(selected.character, None);
         }

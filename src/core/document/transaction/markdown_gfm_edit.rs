@@ -119,7 +119,7 @@ impl Document {
                     }
                     replacement.push_str(&self.escape_markdown_source_text(source.start, text)?);
                 }
-                if edit.range.end < self.text().len() {
+                if edit.range.end < self.text_len() {
                     replacement.push_str(ending);
                     replacement.push_str(ending);
                 }

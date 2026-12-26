@@ -1542,10 +1542,9 @@ impl CommandInterpreter {
                 .line_at_offset(range.start)
                 .is_ok_and(|line| line.content_range().start == range.start)
                 && lines
-                    .line_at_offset(range.end.min(document.text().len()))
+                    .line_at_offset(range.end.min(document.text_len()))
                     .is_ok_and(|line| {
-                        line.content_range().start == range.end
-                            || range.end == document.text().len()
+                        line.content_range().start == range.end || range.end == document.text_len()
                     });
             let value = if extent.whole && whole_hard_lines {
                 register_value(
@@ -1672,7 +1671,7 @@ impl CommandInterpreter {
                     },
                 );
             }
-            self.cursor = changed_cursor.unwrap_or_else(|| range.start.min(document.text().len()));
+            self.cursor = changed_cursor.unwrap_or_else(|| range.start.min(document.text_len()));
             CommandOutput {
                 document_changed: before != document.revision(),
                 cursor_moved: true,

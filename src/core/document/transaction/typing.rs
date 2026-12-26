@@ -1214,7 +1214,7 @@ impl Document {
         }
         let properties = self.validate_typing_properties(values)?;
         if self.format() == Format::Markdown && (named.is_some() || !values.is_empty()) {
-            let sample = if edit.range.start == self.text().len() && edit.range.start > 0 {
+            let sample = if edit.range.start == self.text_len() && edit.range.start > 0 {
                 self.previous_grapheme_boundary(edit.range.start)
                     .unwrap_or(edit.range.start)
             } else {

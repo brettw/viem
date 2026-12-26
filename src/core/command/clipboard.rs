@@ -1332,7 +1332,7 @@ mod rich_tests {
             let row = core.layout(view).unwrap().snapshot().unwrap().rows[0]
                 .text_range
                 .clone();
-            assert!(row.end < core.document().text().len());
+            assert!(row.end < core.document().text_len());
             let selected = core.document().text()[row].to_owned();
             let context = ClipboardCommandContext::new().with_write(ClipboardTarget::Primary);
             let mut writes = Vec::new();

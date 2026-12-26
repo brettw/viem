@@ -132,7 +132,7 @@ mod tests {
         key(&mut c, &mut d, Key::Ctrl('y'));
         key(&mut c, &mut d, Key::Escape);
         assert_eq!(d.text(), "abc\naa\nXYZ\n\n");
-        c.set_cursor(&d, d.text().len() - 1);
+        c.set_cursor(&d, d.text_len() - 1);
         keys(&mut c, &mut d, ".");
         assert_eq!(d.text(), "abc\naa\nXYZ\naa\n");
         keys(&mut c, &mut d, "u");
@@ -149,7 +149,7 @@ mod tests {
         key(&mut c, &mut d, Key::Escape);
         keys(&mut c, &mut d, "q");
         assert_eq!(d.text(), "abc\na\nXYZ\n\n");
-        assert!(c.set_cursor(&d, d.text().len() - 1));
+        assert!(c.set_cursor(&d, d.text_len() - 1));
         keys(&mut c, &mut d, "@a");
         assert_eq!(d.text(), "abc\na\nXYZ\nX\n");
     }

@@ -168,7 +168,7 @@ mod tests {
             strike(&mut document, range, false);
             assert_eq!(document.source_bytes(), b"~~w~~or~~d~~", "{format:?}");
             let partial = document.source_bytes();
-            let end = document.text().len();
+            let end = document.text_len();
             strike(&mut document, 0..end, false);
             assert_eq!(document.source_bytes(), b"word", "{format:?}");
             assert!(document.undo());

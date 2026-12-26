@@ -824,7 +824,7 @@ mod tests {
             resolved.rows[0].visual_right.point.affinity,
             BoundaryAffinity::Downstream
         );
-        assert_eq!(resolved.rows[0].ranges, vec![0..document.text().len()]);
+        assert_eq!(resolved.rows[0].ranges, vec![0..document.text_len()]);
     }
 
     #[test]
@@ -839,7 +839,7 @@ mod tests {
             ),
             (
                 snapshot
-                    .caret_point(document.text().len(), BoundaryAffinity::Upstream)
+                    .caret_point(document.text_len(), BoundaryAffinity::Upstream)
                     .unwrap(),
                 "ג",
             ),

@@ -478,13 +478,13 @@ fn regional_text_end(
     // proven here; a broader strategy reprojects it.
     let new_formatted_end = old_formatted
         .start
-        .checked_add(regional.text().len())
+        .checked_add(regional.text_len())
         .ok_or(BlockIdentityError::InvalidProjection)?;
     let expected_length = previous
         .text
         .byte_len()
         .checked_sub(old_formatted.len())
-        .and_then(|length| length.checked_add(regional.text().len()));
+        .and_then(|length| length.checked_add(regional.text_len()));
     if new_formatted_end > target_text.byte_len() || expected_length != Some(target_text.byte_len())
     {
         return Err(SpliceError::Declined(
@@ -1678,7 +1678,7 @@ fn assign_matched_block_ids(
         candidate.range = shift_region_range(&candidate.range, old_formatted.start)?;
         if partial_preserved_block {
             candidate.range =
-                old.range.start..old.range.end - old_formatted.len() + regional.text().len();
+                old.range.start..old.range.end - old_formatted.len() + regional.text_len();
         }
         candidate.id = old.id;
         candidate.direct_formatting = old.direct_formatting.clone();

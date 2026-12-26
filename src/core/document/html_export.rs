@@ -387,7 +387,7 @@ fn render_projection(
             &mut output,
             document,
             &styles,
-            0..document.text().len(),
+            0..document.text_len(),
             links,
             &mut classes,
         );

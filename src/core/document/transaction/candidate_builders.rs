@@ -73,6 +73,10 @@ impl Document {
         if candidate.projection.text() != expected_text {
             return Err(mismatch_error.into());
         }
+        let unchanged_text = candidate
+            .projection
+            .text_tree()
+            .content_eq(self.projection().text_tree());
         let preserves_current_hard_lines = candidate
             .projection
             .has_same_hard_line_structure(self.projection());
@@ -80,10 +84,10 @@ impl Document {
             if candidate.projection.hard_break_offsets() != expected_hard_breaks {
                 return Err(mismatch_error.into());
             }
-        } else if candidate.projection.text() == self.text() && !preserves_current_hard_lines {
+        } else if unchanged_text && !preserves_current_hard_lines {
             return Err(mismatch_error.into());
         }
-        if candidate.projection.text() == self.text() {
+        if unchanged_text {
             candidate
                 .projection
                 .install_unchanged_text_storage(self.projection())
@@ -599,7 +603,7 @@ impl Document {
         if self.can_inherit_markdown_list_context(edits, source_patches) {
             self.inherit_list_partition(&mut regional_projection, &region, edits)?;
         }
-        let projected_formatted_bytes = regional_projection.text().len();
+        let projected_formatted_bytes = regional_projection.text_len();
         let projected_hard_lines = regional_projection.hard_line_count();
         let new_formatted_end = target_text
             .byte_len()
@@ -1105,7 +1109,7 @@ impl Document {
         let hard_line_ranges =
             self.shifted_hard_line_ranges(first_line..=last_line, line, edit, &old_line)?;
         regional.install_hard_line_partition(hard_line_ranges);
-        let projected_bytes = regional.text().len();
+        let projected_bytes = regional.text_len();
         let previous_projection = self.projection();
         let reprojected_region = Some((
             old_line.clone(),

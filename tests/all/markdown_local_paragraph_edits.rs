@@ -1129,3 +1129,36 @@ fn case_changes_across_a_long_paragraph_parse_it_a_bounded_number_of_times() {
         );
     }
 }
+
+#[test]
+fn change_word_in_markdown_keeps_formatted_text_unmaterialized() {
+    let source = "Some words in a paragraph here.\n\n".repeat(4096);
+    let document =
+        Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
+    let mut core = Core::new(document);
+    let view = core.add_view(MockTextMeasurementProvider::new(), 600., 400.);
+    core.handle(
+        view,
+        CoreEvent::PlaceCursor {
+            document_revision: core.document().revision(),
+            text_offset: 33 * 2048 + 5,
+            affinity: BoundaryAffinity::Downstream,
+            extend_selection: false,
+        },
+    )
+    .unwrap();
+    let (result, work) = measure_document_work(|| {
+        for key in "cwphrases".chars() {
+            core.handle(view, CoreEvent::Input(InputEvent::key(key)))?;
+        }
+        core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape)))
+    });
+    result.unwrap();
+    assert_eq!(
+        work.formatted_compatibility_materialized_bytes, 0,
+        "{work:?}"
+    );
+    let saved = String::from_utf8(core.document().source_bytes()).unwrap();
+    assert_eq!(saved.matches("Some phrases in").count(), 1);
+    assert_eq!(saved.len(), source.len() + 2);
+}

@@ -570,9 +570,7 @@ fn verify_character_styles(
         before,
         after,
         0,
-        boundaries
-            .into_iter()
-            .filter(|at| *at < before.text().len()),
+        boundaries.into_iter().filter(|at| *at < before.text_len()),
     )
 }
 

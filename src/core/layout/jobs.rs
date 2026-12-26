@@ -3049,7 +3049,7 @@ mod tests {
         let affinity = super::super::BoundaryAffinity::Downstream;
         let original = TextRange::new(
             document.text_point(0).unwrap(),
-            document.text_point(document.text().len()).unwrap(),
+            document.text_point(document.text_len()).unwrap(),
         )
         .unwrap();
         let mut previous_snapshot: Option<LayoutSnapshot> = None;
@@ -3070,7 +3070,7 @@ mod tests {
             }
             let selection = TextRange::new(
                 document.text_point(0).unwrap(),
-                document.text_point(document.text().len()).unwrap(),
+                document.text_point(document.text_len()).unwrap(),
             )
             .unwrap();
             let requirements = inspect_layout_provider(&engine);
@@ -3151,7 +3151,7 @@ mod tests {
         let mut engine = LayoutEngine::new(MockTextMeasurementProvider::new());
         let requirements = inspect_layout_provider(&engine);
         let mut view = ViewLayout::new(100.0, 20.0);
-        let end = document.text().len();
+        let end = document.text_len();
         let request = prepare_layout_job(
             &document,
             &mut view,
@@ -4374,7 +4374,7 @@ mod tests {
         // new request has revalidated text, bounded context, style, direction,
         // environment, and metrics through the complete cache key.
         let old_revision = document.revision();
-        document.insert(document.text().len(), "!").unwrap();
+        document.insert(document.text_len(), "!").unwrap();
         let current_request = prepare_layout_job(
             &document,
             &mut view,

@@ -1941,7 +1941,7 @@ mod tests {
             }
             let full = TextRange::new(
                 document.text_point(0).unwrap(),
-                document.text_point(document.text().len()).unwrap(),
+                document.text_point(document.text_len()).unwrap(),
             )
             .unwrap();
             assert!(!snapshot
@@ -2033,13 +2033,11 @@ mod tests {
         // tab moves with every edit before it, so only the prefix has tabs.
         let unit = "fi AV e\u{301} שלום مرحبا 👩\u{200d}🚀 word ";
         let mut document = Document::new("\tword ".repeat(1000) + &unit.repeat(5000));
-        assert!(
-            document.text().len() > super::super::super::jobs::MAX_LONG_LINE_LAYOUT_SLICE_BYTES
-        );
+        assert!(document.text_len() > super::super::super::jobs::MAX_LONG_LINE_LAYOUT_SLICE_BYTES);
         let mut engine = LayoutEngine::new(MockTextMeasurementProvider::new());
         let mut view = ViewLayout::new(320.0, 80.0);
         view.set_wrap(false);
-        let len = document.text().len();
+        let len = document.text_len();
         let space_after = |document: &Document, at: usize| {
             at + document.text().as_bytes()[at..]
                 .iter()
@@ -2063,7 +2061,7 @@ mod tests {
                 (middle..end, "")
             },
             |_, _| (0..0, "\t"),
-            |document, _| (document.text().len()..document.text().len(), " tail"),
+            |document, _| (document.text_len()..document.text_len(), " tail"),
             |_, _| (10..10, "🚀"),
         ];
         for edit in edits {

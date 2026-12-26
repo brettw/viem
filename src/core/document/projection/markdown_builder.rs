@@ -967,7 +967,7 @@ fn project_html_block(
             }));
         builder.inline_images.extend(
             fragment
-                .inline_images_for_region(&(0..fragment.text().len()))
+                .inline_images_for_region(&(0..fragment.text_len()))
                 .into_iter()
                 .map(|mut image| {
                     image.range = image.range.start + output_start..image.range.end + output_start;

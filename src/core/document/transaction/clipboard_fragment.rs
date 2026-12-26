@@ -296,7 +296,7 @@ impl ClipboardFragment {
                 return Err(DocumentError::UnsupportedFormatting);
             }
             let mut expected = document
-                .image_plain_text_for_range(0..document.text().len())?
+                .image_plain_text_for_range(0..document.text_len())?
                 .ok_or(DocumentError::UnsupportedFormatting)?;
             if value.register_kind == 2
                 && value.plain_text == format!("{}\n", value.source_plain_text)
@@ -463,7 +463,7 @@ impl ClipboardFragment {
             )
             .collect::<BTreeMap<_, _>>();
         document.apply_edits(edits)?;
-        let fragment = document.clipboard_fragment(0..document.text().len())?;
+        let fragment = document.clipboard_fragment(0..document.text_len())?;
         let mut transformed: Export = serde_json::from_str(fragment.json())
             .map_err(|_| DocumentError::UnsupportedFormatting)?;
         // Configuration-only typography need not occur in copied source.
@@ -2667,9 +2667,7 @@ mod tests {
             b"# Title\n\n__bold__ and `code`\n".as_slice(),
         )] {
             let original = open(source, format);
-            let fragment = original
-                .clipboard_fragment(0..original.text().len())
-                .unwrap();
+            let fragment = original.clipboard_fragment(0..original.text_len()).unwrap();
             let value: Export = serde_json::from_str(fragment.json()).unwrap();
             assert_eq!(value.source_bytes, source);
             let imported = ClipboardFragment::from_json(fragment.json(), original.text()).unwrap();
@@ -2696,7 +2694,7 @@ mod tests {
     fn native_linewise_rich_replacement_retains_joined_line_and_authored_source() {
         let original = open(b"__X__\n\n*Y*", Format::Markdown);
         let fragment = original
-            .clipboard_fragment(0..original.text().len())
+            .clipboard_fragment(0..original.text_len())
             .unwrap()
             .with_register("X\nY\n", 2, &[1, 3]);
         let source = b"before\n\nabcdef\n\nuntouched \\*tail\\*";
@@ -2739,7 +2737,7 @@ mod tests {
     fn native_linewise_rich_replacement_preserves_empty_line_at_document_start() {
         let original = open(b"__X__\n\n*Y*", Format::Markdown);
         let fragment = original
-            .clipboard_fragment(0..original.text().len())
+            .clipboard_fragment(0..original.text_len())
             .unwrap()
             .with_register("X\nY\n", 2, &[1, 3]);
         for (selected, expected, saved) in [
@@ -2763,7 +2761,7 @@ mod tests {
     fn native_linewise_rich_replacement_keeps_unselected_source_between_its_patches() {
         let original = open(b"__X__", Format::Markdown);
         let fragment = original
-            .clipboard_fragment(0..original.text().len())
+            .clipboard_fragment(0..original.text_len())
             .unwrap()
             .with_register("X\n", 2, &[1]);
         let prefix = "untouched ".repeat(1_024);
@@ -2796,7 +2794,7 @@ mod tests {
     fn native_linewise_rich_replacement_retains_selected_line_placeholder() {
         let original = open(b"__X__", Format::Markdown);
         let fragment = original
-            .clipboard_fragment(0..original.text().len())
+            .clipboard_fragment(0..original.text_len())
             .unwrap()
             .with_register("X\n", 2, &[1]);
         let source = b"abc\n\ndef";
@@ -2828,9 +2826,7 @@ mod tests {
     #[test]
     fn native_characterwise_rich_replacement_fills_selected_line_placeholder() {
         let original = open(b"__X__", Format::Markdown);
-        let fragment = original
-            .clipboard_fragment(0..original.text().len())
-            .unwrap();
+        let fragment = original.clipboard_fragment(0..original.text_len()).unwrap();
         let source = b"abc\n\ndef";
         let mut target = open(source, Format::Markdown);
         let (prepared, caret) = target

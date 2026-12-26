@@ -703,7 +703,7 @@ mod tests {
     fn whole_document(document: &Document) -> TextRange {
         TextRange::new(
             document.text_point(0).unwrap(),
-            document.text_point(document.text().len()).unwrap(),
+            document.text_point(document.text_len()).unwrap(),
         )
         .unwrap()
     }
