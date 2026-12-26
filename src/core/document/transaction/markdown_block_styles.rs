@@ -71,35 +71,54 @@ fn preserve_retained_literals_pass(
             // Typing after that break may make Markdown trim the original
             // indentation before it, even though it is another logical row.
             for block in document.projection().blocks_for_region(&edit.range) {
-                if block.range.start >= start { continue; }
+                if block.range.start >= start {
+                    continue;
+                }
                 let mut inspected = block.range.start;
                 while inspected < block.range.end {
                     let chunk = text.byte_chunk_at(inspected);
                     let length = chunk.len().min(block.range.end - inspected);
-                    if length == 0 || !chunk[..length].iter().all(|byte| matches!(byte, b' ' | b'\t' | b'\n')) { break; }
+                    if length == 0
+                        || !chunk[..length]
+                            .iter()
+                            .all(|byte| matches!(byte, b' ' | b'\t' | b'\n'))
+                    {
+                        break;
+                    }
                     inspected += length;
                 }
-                if inspected == block.range.end { start = block.range.start; }
+                if inspected == block.range.end {
+                    start = block.range.start;
+                }
             }
         }
         if !edit.replacement.contains('\n')
-            && text.slice(edit.range.clone()).is_ok_and(|value| value.contains('\n'))
+            && text
+                .slice(edit.range.clone())
+                .is_ok_and(|value| value.contains('\n'))
         {
             // Paragraph boundaries prevent inline delimiters from pairing.
             // A join can activate punctuation anywhere in the two adjacent
             // lines, even when letters separate it from the edited boundary.
-            if let Some(line) = document.projection().hard_line_at_offset(start)
-                .and_then(|index| document.projection().hard_line_range(index)) {
+            if let Some(line) = document
+                .projection()
+                .hard_line_at_offset(start)
+                .and_then(|index| document.projection().hard_line_range(index))
+            {
                 start = line.start;
             }
-            if let Some(line) = document.projection().hard_line_at_offset(end)
-                .and_then(|index| document.projection().hard_line_range(index)) {
+            if let Some(line) = document
+                .projection()
+                .hard_line_at_offset(end)
+                .and_then(|index| document.projection().hard_line_range(index))
+            {
                 end = line.end;
             }
         }
-        for region in regions.iter().filter(|region| {
-            region.start <= edit.range.end && edit.range.start <= region.end
-        }) {
+        for region in regions
+            .iter()
+            .filter(|region| region.start <= edit.range.end && edit.range.start <= region.end)
+        {
             start = start.min(region.start);
             end = end.max(region.end);
         }
@@ -167,34 +186,54 @@ fn preserve_retained_literals_pass(
             let at = candidate.patched_start(&span.source)?;
             let after = at..at + span.source.len();
             if visible.chars().all(|ch| matches!(ch, ' ' | '\t')) {
-                if let Some(previous) = document.projection()
-                        .provenance_touching(&(span.formatted.start..span.formatted.start))
-                        .into_iter().find(|previous| !previous.formatted.is_empty()
+                if let Some(previous) = document
+                    .projection()
+                    .provenance_touching(&(span.formatted.start..span.formatted.start))
+                    .into_iter()
+                    .find(|previous| {
+                        !previous.formatted.is_empty()
                             && previous.formatted.end == span.formatted.start
-                            && previous.source.end < span.source.start)
+                            && previous.source.end < span.source.start
+                    })
+                {
+                    // A trailing whitespace row has no visible folded
+                    // break. Once it gains text, retain that old absence
+                    // rather than introduce an extra space before it.
+                    let gap = previous.source.end..span.source.start;
+                    let bytes = document
+                        .state()
+                        .source
+                        .bytes_in(gap.clone())
+                        .ok_or(DocumentError::AmbiguousProjection)?;
+                    let decoded = document.encoding().decode_region(&bytes, gap.start)?;
+                    if line_endings::normalize(&decoded, document.file_format()).text == "\n"
+                        && !patches
+                            .iter()
+                            .any(|patch| patch.range.start < gap.end && gap.start < patch.range.end)
                     {
-                        // A trailing whitespace row has no visible folded
-                        // break. Once it gains text, retain that old absence
-                        // rather than introduce an extra space before it.
-                        let gap = previous.source.end..span.source.start;
-                        let bytes = document.state().source.bytes_in(gap.clone())
-                            .ok_or(DocumentError::AmbiguousProjection)?;
-                        let decoded = document.encoding().decode_region(&bytes, gap.start)?;
-                        if line_endings::normalize(&decoded, document.file_format()).text == "\n"
-                            && !patches.iter().any(|patch| patch.range.start < gap.end
-                                && gap.start < patch.range.end)
+                        if let Some(row) = document
+                            .state()
+                            .source_hard_lines
+                            .line_at_offset(span.source.start)
+                            .and_then(|index| document.state().source_hard_lines.get(index))
                         {
-                            if let Some(row) = document.state().source_hard_lines
-                                .line_at_offset(span.source.start)
-                                .and_then(|index| document.state().source_hard_lines.get(index)) {
-                                let bytes = document.state().source.bytes_in(row.clone())
-                                    .ok_or(DocumentError::AmbiguousProjection)?;
-                                if document.encoding().decode_region(&bytes, row.start)?.text.trim().is_empty() {
-                                    support.push(SourcePatch::primary(gap, Vec::new()));
-                                }
+                            let bytes = document
+                                .state()
+                                .source
+                                .bytes_in(row.clone())
+                                .ok_or(DocumentError::AmbiguousProjection)?;
+                            if document
+                                .encoding()
+                                .decode_region(&bytes, row.start)?
+                                .text
+                                .trim()
+                                .is_empty()
+                            {
+                                support.push(SourcePatch::primary(gap, Vec::new()));
                             }
                         }
                     }
+                }
             }
             if !projected
                 .provenance_contained_in_source(&after)
@@ -213,10 +252,14 @@ fn preserve_retained_literals_pass(
                     // Materializing a whitespace-only line can turn its
                     // retained spaces into hidden Markdown indentation.
                     // Protect only contributors the candidate would consume.
-                    let syntax = visible.chars().map(|ch| if ch == ' ' { "&#32;" } else { "&#9;" }).collect::<String>();
-                    support.push(SourcePatch::primary(span.source.clone(),
-                        document.encoding().encode_fragment(&syntax)?));
-
+                    let syntax = visible
+                        .chars()
+                        .map(|ch| if ch == ' ' { "&#32;" } else { "&#9;" })
+                        .collect::<String>();
+                    support.push(SourcePatch::primary(
+                        span.source.clone(),
+                        document.encoding().encode_fragment(&syntax)?,
+                    ));
                 } else {
                     escape_retained_punctuation(document, span.formatted.start, &mut support)?;
                 }
@@ -305,20 +348,44 @@ pub(super) fn preserve_deleted_source_prefixes(
                     let indent = body.len() - body.trim_start_matches([' ', '\t']).len();
                     let marker = super::super::markdown_blocks::marker_prefix_length(body);
                     let hidden_marker = if let Some(length) = marker {
-                        let start = line.start + document.encoding().encode_fragment(&decoded.text[..prefix + indent])?.len();
-                        let end = line.start + document.encoding().encode_fragment(&decoded.text[..prefix + length])?.len();
-                        (!document.projection().provenance_contained_in_source(&(start..end))
-                            .iter().any(|span| !span.formatted.is_empty())).then_some(length)
-                    } else { None };
+                        let start = line.start
+                            + document
+                                .encoding()
+                                .encode_fragment(&decoded.text[..prefix + indent])?
+                                .len();
+                        let end = line.start
+                            + document
+                                .encoding()
+                                .encode_fragment(&decoded.text[..prefix + length])?
+                                .len();
+                        (!document
+                            .projection()
+                            .provenance_contained_in_source(&(start..end))
+                            .iter()
+                            .any(|span| !span.formatted.is_empty()))
+                        .then_some(length)
+                    } else {
+                        None
+                    };
                     // A numbered-looking continuation can be literal prose.
                     // Its digits and punctuation survive deletion of the fold.
                     prefix += hidden_marker.unwrap_or(indent);
                     if hidden_marker.is_some() {
-                        if let Some(task) = super::super::markdown_blocks::task_prefix_length(&decoded.text[prefix..]) {
-                            let start = decoded.source_boundary(prefix).ok_or(DocumentError::AmbiguousProjection)?;
-                            let end = decoded.source_boundary(prefix + task).ok_or(DocumentError::AmbiguousProjection)?;
-                            if !document.projection().provenance_contained_in_source(&(start..end))
-                                .iter().any(|span| !span.formatted.is_empty()) {
+                        if let Some(task) = super::super::markdown_blocks::task_prefix_length(
+                            &decoded.text[prefix..],
+                        ) {
+                            let start = decoded
+                                .source_boundary(prefix)
+                                .ok_or(DocumentError::AmbiguousProjection)?;
+                            let end = decoded
+                                .source_boundary(prefix + task)
+                                .ok_or(DocumentError::AmbiguousProjection)?;
+                            if !document
+                                .projection()
+                                .provenance_contained_in_source(&(start..end))
+                                .iter()
+                                .any(|span| !span.formatted.is_empty())
+                            {
                                 prefix += task;
                             }
                         }
@@ -356,37 +423,88 @@ pub(super) fn carriage_return_row_support(
     for edit in edits {
         for at in [edit.range.start, edit.range.end] {
             if text.byte_chunk_at(at).first() != Some(&b'\r')
-                && (at == 0 || text.byte_chunk_at(at - 1).first() != Some(&b'\r')) { continue; }
-            let Some(line) = projection.hard_line_at_offset(at).and_then(|i| projection.hard_line_range(i)) else { continue };
-            if line.len() != 1 || text.byte_chunk_at(line.start).first() != Some(&b'\r') { continue; }
-            let Some(block) = projection.blocks_for_region(&line).into_iter()
-                .find(|block| block.range == line && block.kind == BlockKind::Paragraph && !block.markdown_html)
-                else { continue };
-            if crate::document::edit_boundary::is_code_paragraph(document, &block)? { continue; }
-            let removes_body = edit.replacement.is_empty() && edit.range.start <= line.start && line.end <= edit.range.end;
-            let Some(control) = projection.source_range(line.clone()) else { continue };
+                && (at == 0 || text.byte_chunk_at(at - 1).first() != Some(&b'\r'))
+            {
+                continue;
+            }
+            let Some(line) = projection
+                .hard_line_at_offset(at)
+                .and_then(|i| projection.hard_line_range(i))
+            else {
+                continue;
+            };
+            if line.len() != 1 || text.byte_chunk_at(line.start).first() != Some(&b'\r') {
+                continue;
+            }
+            let Some(block) = projection
+                .blocks_for_region(&line)
+                .into_iter()
+                .find(|block| {
+                    block.range == line
+                        && block.kind == BlockKind::Paragraph
+                        && !block.markdown_html
+                })
+            else {
+                continue;
+            };
+            if crate::document::edit_boundary::is_code_paragraph(document, &block)? {
+                continue;
+            }
+            let removes_body = edit.replacement.is_empty()
+                && edit.range.start <= line.start
+                && line.end <= edit.range.end;
+            let Some(control) = projection.source_range(line.clone()) else {
+                continue;
+            };
             let probe = SourcePatch::primary(control, document.encoding().encode_fragment("x")?);
             let context = line.start.saturating_sub(1)..line.end;
-            for boundary in [line.start.checked_sub(1), Some(line.end)].into_iter().flatten() {
-                if boundary >= text.byte_len() || edit.range.contains(&boundary) { continue; }
-                let Some(source) = hard_boundary_contributor(document, boundary..boundary + 1) else { continue };
-                let ending = document.encoding().encode_fragment(document.file_format().spelling())?;
-                if source.len() == ending.len() && document.source_bytes_in(source.clone())? == ending {
+            for boundary in [line.start.checked_sub(1), Some(line.end)]
+                .into_iter()
+                .flatten()
+            {
+                if boundary >= text.byte_len() || edit.range.contains(&boundary) {
+                    continue;
+                }
+                let Some(source) = hard_boundary_contributor(document, boundary..boundary + 1)
+                else {
+                    continue;
+                };
+                let ending = document
+                    .encoding()
+                    .encode_fragment(document.file_format().spelling())?;
+                if source.len() == ending.len()
+                    && document.source_bytes_in(source.clone())? == ending
+                {
                     // A heading already separates a nonempty body. Only an
                     // ending that folds beside ordinary text needs doubling.
                     if !removes_body {
-                        if let Some(candidate) = project_local_candidate_with_limit(document, &context, &source,
-                            std::slice::from_ref(&probe), false, Some(32768))? {
-                            if candidate.contributor_survives(&source, "\n")? { continue; }
+                        if let Some(candidate) = project_local_candidate_with_limit(
+                            document,
+                            &context,
+                            &source,
+                            std::slice::from_ref(&probe),
+                            false,
+                            Some(32768),
+                        )? {
+                            if candidate.contributor_survives(&source, "\n")? {
+                                continue;
+                            }
                         }
                     }
-                    let separator = format!("{}{}", "> ".repeat(block.quote_depth), document.file_format().spelling());
+                    let separator = format!(
+                        "{}{}",
+                        "> ".repeat(block.quote_depth),
+                        document.file_format().spelling()
+                    );
                     support.insert(source.end, document.encoding().encode_fragment(&separator)?);
                 }
             }
         }
     }
-    Ok(support.into_iter().map(|(at, bytes)| SourcePatch::primary(at..at, bytes)).collect())
+    Ok(support
+        .into_iter()
+        .map(|(at, bytes)| SourcePatch::primary(at..at, bytes))
+        .collect())
 }
 
 /// Deleting a physical-line body can expose a formerly folded newline or
@@ -414,7 +532,8 @@ pub(super) fn preserve_deleted_boundary_spaces(
         // Deleting the last letter beside a retained CR can leave that CR
         // alone on its source line. Check the folded space on its far side.
         let text = projection.text_tree();
-        if edit.range.start > 0 && text.byte_chunk_at(edit.range.start - 1).first() == Some(&b'\r') {
+        if edit.range.start > 0 && text.byte_chunk_at(edit.range.start - 1).first() == Some(&b'\r')
+        {
             band.start = band.start.saturating_sub(1);
         }
         if text.byte_chunk_at(edit.range.end).first() == Some(&b'\r') {
@@ -463,7 +582,9 @@ pub(super) fn preserve_deleted_boundary_spaces(
             } else {
                 "&#32;".to_owned()
             };
-            let Some(candidate) = bands.project(document, &band, &span.source, patches, generation)? else {
+            let Some(candidate) =
+                bands.project(document, &band, &span.source, patches, generation)?
+            else {
                 continue;
             };
             let start = candidate.patched_start(&span.source)?;
@@ -482,9 +603,12 @@ pub(super) fn preserve_deleted_boundary_spaces(
                 // The folded contributor can already contain a supporting
                 // removal of its old list indentation. Rewrite that shared
                 // contributor once, including the consumed indentation.
-                patches.retain(|patch| !(span.source.start <= patch.range.start
-                    && patch.range.end <= span.source.end && patch.replacement.is_empty()
-                    && !patch.range.is_empty()));
+                patches.retain(|patch| {
+                    !(span.source.start <= patch.range.start
+                        && patch.range.end <= span.source.end
+                        && patch.replacement.is_empty()
+                        && !patch.range.is_empty())
+                });
                 added.push(span.source.clone());
                 patches.push(SourcePatch::primary(
                     span.source,
@@ -558,8 +682,14 @@ pub(super) fn remove_empty_continuation_prefixes(
                     .len();
             // Joining the next body into a generated empty paragraph
             // consumes its placeholder but still uses this indentation.
-            if document.state().source.placeholder_in(line.clone()).is_some()
-                && patches.iter().any(|patch| patch.range.start <= end && end < patch.range.end)
+            if document
+                .state()
+                .source
+                .placeholder_in(line.clone())
+                .is_some()
+                && patches
+                    .iter()
+                    .any(|patch| patch.range.start <= end && end < patch.range.end)
             {
                 continue;
             }
@@ -628,18 +758,30 @@ pub(super) fn preserve_empty_body(
     let start = document.markdown_body_start(block)?;
     // A whole-paragraph deletion (including clearing the sole paragraph)
     // owns the list prefix too. Only a retained owner needs an empty body.
-    if patches.iter().any(|patch| patch.range.start < start && start <= patch.range.end) {
+    if patches
+        .iter()
+        .any(|patch| patch.range.start < start && start <= patch.range.end)
+    {
         return Ok(());
     }
-    let end = document.projection().source_insertion_point(block.range.end, false)
+    let end = document
+        .projection()
+        .source_insertion_point(block.range.end, false)
         .ok_or(DocumentError::AmbiguousProjection)?;
     let (_, line) = document.physical_line_ranges(document.physical_line_index_at_source(end)?)?;
     let mut retained = Vec::new();
-    super::super::source_edit::append_uncovered_deletions(&(start..line.end), patches, &mut retained);
+    super::super::source_edit::append_uncovered_deletions(
+        &(start..line.end),
+        patches,
+        &mut retained,
+    );
     if retained.is_empty() {
-        if let Some(patch) = patches.iter_mut().find(|patch|
-            patch.range.start < end && end <= patch.range.end && patch.replacement.is_empty()) {
-            patch.replacement = document.encoding().encode_fragment(super::super::markdown_quotes::PLACEHOLDER)?;
+        if let Some(patch) = patches.iter_mut().find(|patch| {
+            patch.range.start < end && end <= patch.range.end && patch.replacement.is_empty()
+        }) {
+            patch.replacement = document
+                .encoding()
+                .encode_fragment(super::super::markdown_quotes::PLACEHOLDER)?;
         }
     }
     Ok(())
@@ -656,17 +798,19 @@ pub(super) fn preserve_empty_continuation_paragraphs(
 ) -> Result<(), DocumentError> {
     let projection = document.projection();
     for (index, edit) in edits.iter().enumerate() {
-        if edit.range.is_empty() || !edit.replacement.is_empty() { continue; }
+        if edit.range.is_empty() || !edit.replacement.is_empty() {
+            continue;
+        }
         for block in projection.blocks_for_region(&edit.range) {
             if block.range.is_empty()
                 || block.style.is_code_block()
                 || !matches!(
                     block.kind,
-                    BlockKind::Paragraph |
-                    BlockKind::ListItem {
-                        item_start: false,
-                        ..
-                    }
+                    BlockKind::Paragraph
+                        | BlockKind::ListItem {
+                            item_start: false,
+                            ..
+                        }
                 )
                 || !empties_body(&edits[index..], &block.range)
             {
@@ -731,7 +875,8 @@ pub(super) fn preserve_empty_continuation_paragraphs(
                 // Hidden structural syntax (for example a setext underline)
                 // owns a boundary here. Retain the emptied paragraph's body
                 // without changing that syntax or an unselected neighbor.
-                let at = projection.source_insertion_point(block.range.end, false)
+                let at = projection
+                    .source_insertion_point(block.range.end, false)
                     .ok_or(DocumentError::AmbiguousProjection)?;
                 if let Some(patch) = patches.iter_mut().find(|patch| {
                     patch.range.end == at && patch.replacement.is_empty() && !patch.range.is_empty()
@@ -833,17 +978,21 @@ pub(super) fn preserve_split_literals(
         // continuation line of that paragraph, not only beside the caret.
         let band = list.map_or_else(
             || {
-                let mut end = document.next_grapheme_boundary(edit.range.end).unwrap_or(edit.range.end);
+                let mut end = document
+                    .next_grapheme_boundary(edit.range.end)
+                    .unwrap_or(edit.range.end);
                 // A hard break retained at the new line's start may be a tag
                 // alone on its source row, which would begin an HTML block
                 // there. Check the folded ending after it as well.
-                if projection.hard_breaks_for_region(&(edit.range.end..end)).contains(&edit.range.end) {
+                if projection
+                    .hard_breaks_for_region(&(edit.range.end..end))
+                    .contains(&edit.range.end)
+                {
                     end = document.next_grapheme_boundary(end).unwrap_or(end);
                 }
                 document
                     .previous_grapheme_boundary(edit.range.start)
-                    .unwrap_or(edit.range.start)
-                    ..end
+                    .unwrap_or(edit.range.start)..end
             },
             |block| block.range,
         );
@@ -851,7 +1000,11 @@ pub(super) fn preserve_split_literals(
         for span in projection.provenance_for_region(&band) {
             if span.formatted.len() != 1
                 || span.source.is_empty()
-                || projection.text_tree().byte_chunk_at(span.formatted.start).first() != Some(&b' ')
+                || projection
+                    .text_tree()
+                    .byte_chunk_at(span.formatted.start)
+                    .first()
+                    != Some(&b' ')
                 || edits.iter().any(|edit| {
                     edit.range.start < span.formatted.end && span.formatted.start < edit.range.end
                 })
@@ -894,10 +1047,13 @@ pub(super) fn preserve_split_literals(
         if !edit.replacement.ends_with('\n') {
             continue;
         }
-        let line_end = projection.hard_line_at_offset(edit.range.end)
+        let line_end = projection
+            .hard_line_at_offset(edit.range.end)
             .and_then(|line| projection.hard_line_range(line))
             .map_or(edit.range.end, |line| line.end.max(edit.range.end));
-        let line = projection.text_tree().slice(edit.range.end..line_end)
+        let line = projection
+            .text_tree()
+            .slice(edit.range.end..line_end)
             .map_err(DocumentError::FormattedTextStorage)?;
         let line = line.as_str();
         let whitespace = line
@@ -974,38 +1130,82 @@ fn preserve_split_heading_closings(
     let mut seen = BTreeSet::new();
     let mut support = Vec::new();
     for edit in edits.iter().filter(|edit| edit.replacement.contains('\n')) {
-        for block in projection.blocks_for_region(&edit.range).into_iter().filter(|block|
-            block.style.0.starts_with("Heading") && edit.range.end <= block.range.end)
+        for block in projection
+            .blocks_for_region(&edit.range)
+            .into_iter()
+            .filter(|block| {
+                block.style.0.starts_with("Heading") && edit.range.end <= block.range.end
+            })
         {
-            let Some(body) = projection.source_range(block.range.clone()) else { continue; };
-            let line = document.state().source_hard_lines.line_at_offset(body.end)
+            let Some(body) = projection.source_range(block.range.clone()) else {
+                continue;
+            };
+            let line = document
+                .state()
+                .source_hard_lines
+                .line_at_offset(body.end)
                 .ok_or(DocumentError::AmbiguousProjection)?;
             let (_, content) = document.physical_line_ranges(line)?;
-            if body.end >= content.end || !seen.insert(body.end) { continue; }
-            let bytes = document.state().source.bytes_in(body.end..content.end)
+            if body.end >= content.end || !seen.insert(body.end) {
+                continue;
+            }
+            let bytes = document
+                .state()
+                .source
+                .bytes_in(body.end..content.end)
                 .ok_or(DocumentError::AmbiguousProjection)?;
             let decoded = document.encoding().decode_region(&bytes, body.end)?;
             let tail = decoded.text.trim_end_matches([' ', '\t']);
             let hashes = tail.bytes().rev().take_while(|byte| *byte == b'#').count();
-            if hashes == 0 { continue; }
+            if hashes == 0 {
+                continue;
+            }
             let before = &tail[..tail.len() - hashes];
-            if !before.ends_with([' ', '\t']) { continue; }
-            let start = decoded.source_boundary(before.trim_end_matches([' ', '\t']).len())
+            if !before.ends_with([' ', '\t']) {
+                continue;
+            }
+            let start = decoded
+                .source_boundary(before.trim_end_matches([' ', '\t']).len())
                 .ok_or(DocumentError::AmbiguousProjection)?;
             let closing = start..content.end;
-            if patches.iter().any(|patch| patch.range.start < closing.end && closing.start < patch.range.end)
-                || projection.provenance_contained_in_source(&closing).iter().any(|span| !span.formatted.is_empty())
-            { continue; }
-            let Some(candidate) = project_local_candidate(document, &block.range, &closing, patches, false)? else { continue; };
-            let delta = candidate.patches.iter().filter(|patch| patch.range.end <= closing.start)
-                .map(|patch| patch.replacement.len() as isize - patch.range.len() as isize).sum::<isize>();
-            let mapped_start = (closing.start - candidate.source_start).checked_add_signed(delta)
+            if patches
+                .iter()
+                .any(|patch| patch.range.start < closing.end && closing.start < patch.range.end)
+                || projection
+                    .provenance_contained_in_source(&closing)
+                    .iter()
+                    .any(|span| !span.formatted.is_empty())
+            {
+                continue;
+            }
+            let Some(candidate) =
+                project_local_candidate(document, &block.range, &closing, patches, false)?
+            else {
+                continue;
+            };
+            let delta = candidate
+                .patches
+                .iter()
+                .filter(|patch| patch.range.end <= closing.start)
+                .map(|patch| patch.replacement.len() as isize - patch.range.len() as isize)
+                .sum::<isize>();
+            let mapped_start = (closing.start - candidate.source_start)
+                .checked_add_signed(delta)
                 .ok_or(DocumentError::AmbiguousProjection)?;
             let mapped = mapped_start..mapped_start + closing.len();
-            let projected = crate::document::projection::project_band(&candidate.normalized,
-                super::Format::Markdown, document.revision(), 0, candidate.source_len,
-                candidate.source_start == document.projection().source_content_start());
-            if projected.provenance_contained_in_source(&mapped).iter().any(|span| !span.formatted.is_empty()) {
+            let projected = crate::document::projection::project_band(
+                &candidate.normalized,
+                super::Format::Markdown,
+                document.revision(),
+                0,
+                candidate.source_len,
+                candidate.source_start == document.projection().source_content_start(),
+            );
+            if projected
+                .provenance_contained_in_source(&mapped)
+                .iter()
+                .any(|span| !span.formatted.is_empty())
+            {
                 support.push(SourcePatch::primary(closing, Vec::new()));
             }
         }
@@ -1174,31 +1374,49 @@ pub(super) fn explicit_paragraph_separator(
     if boundary.len() > 32768 {
         return Ok(false);
     }
-    let mut bytes = document.state().source.bytes_in(boundary.clone())
+    let mut bytes = document
+        .state()
+        .source
+        .bytes_in(boundary.clone())
         .ok_or(DocumentError::AmbiguousProjection)?;
-    let mut local = patches.iter().filter(|patch| {
-        boundary.start < patch.range.start && patch.range.start <= boundary.end
-            && patch.range.end <= boundary.end
-    }).collect::<Vec<_>>();
-    if boundary.len().saturating_add(local.iter()
-        .map(|patch| patch.replacement.len()).sum::<usize>()) > 32768
-        || patches.iter().any(|patch| !patch.range.is_empty()
-            && patch.range.start < boundary.end && boundary.start < patch.range.end
-            && (patch.range.start <= boundary.start || patch.range.end > boundary.end))
+    let mut local = patches
+        .iter()
+        .filter(|patch| {
+            boundary.start < patch.range.start
+                && patch.range.start <= boundary.end
+                && patch.range.end <= boundary.end
+        })
+        .collect::<Vec<_>>();
+    if boundary.len().saturating_add(
+        local
+            .iter()
+            .map(|patch| patch.replacement.len())
+            .sum::<usize>(),
+    ) > 32768
+        || patches.iter().any(|patch| {
+            !patch.range.is_empty()
+                && patch.range.start < boundary.end
+                && boundary.start < patch.range.end
+                && (patch.range.start <= boundary.start || patch.range.end > boundary.end)
+        })
     {
         return Ok(false);
     }
     local.sort_by_key(|patch| (patch.range.start, patch.range.end));
     for patch in local.into_iter().rev() {
-        bytes.splice(patch.range.start - boundary.start..patch.range.end - boundary.start,
-            patch.replacement.iter().copied());
+        bytes.splice(
+            patch.range.start - boundary.start..patch.range.end - boundary.start,
+            patch.replacement.iter().copied(),
+        );
     }
     let decoded = document.encoding().decode_region(&bytes, boundary.start)?;
     let normalized = line_endings::normalize(&decoded, document.file_format());
-    Ok(normalized.endings.len() >= 2 && normalized.text.split('\n').all(|line| {
-        line[crate::document::markdown_quotes::prefix(line)..]
-            .chars().all(|character| matches!(character, ' ' | '\t'))
-    }))
+    Ok(normalized.endings.len() >= 2
+        && normalized.text.split('\n').all(|line| {
+            line[crate::document::markdown_quotes::prefix(line)..]
+                .chars()
+                .all(|character| matches!(character, ' ' | '\t'))
+        }))
 }
 
 /// Whether a retained source contributor still produces its original flowed
@@ -1264,20 +1482,34 @@ fn paragraph_band(
     boundary: &Range<usize>,
 ) -> Option<(Range<usize>, Range<usize>)> {
     let projection = document.projection();
-    let owner = |at: usize| projection.blocks_for_region(&(at..at)).into_iter()
-        .find(|block| block.range.start <= at && at <= block.range.end)
-        .map(|block| block.range.clone());
+    let owner = |at: usize| {
+        projection
+            .blocks_for_region(&(at..at))
+            .into_iter()
+            .find(|block| block.range.start <= at && at <= block.range.end)
+            .map(|block| block.range.clone())
+    };
     let paragraphs = owner(range.start)?.start..owner(range.end)?.end;
     let source = projection.source_range(paragraphs.clone())?;
     (source.len() <= 32768 && boundary.end <= source.end)
         .then(|| (paragraphs.start..range.end, source.end..source.end))
 }
 
-fn local_candidate_lines(document: &Document, range: &Range<usize>, boundary: &Range<usize>) -> Option<Range<usize>> {
-    let start = document.projection().source_insertion_point(range.start, false)?;
+fn local_candidate_lines(
+    document: &Document,
+    range: &Range<usize>,
+    boundary: &Range<usize>,
+) -> Option<Range<usize>> {
+    let start = document
+        .projection()
+        .source_insertion_point(range.start, false)?;
     let source_lines = &document.state().source_hard_lines;
-    let first = source_lines.line_at_offset(start).and_then(|index| source_lines.get(index))?;
-    let following = source_lines.line_at_offset(boundary.end).and_then(|index| source_lines.get(index))?;
+    let first = source_lines
+        .line_at_offset(start)
+        .and_then(|index| source_lines.get(index))?;
+    let following = source_lines
+        .line_at_offset(boundary.end)
+        .and_then(|index| source_lines.get(index))?;
     Some(first.start..following.end)
 }
 
@@ -1294,14 +1526,25 @@ impl OverlapIndex {
         let mut ranges = ranges.collect::<Vec<_>>();
         ranges.sort_by_key(|range| range.start);
         let mut end = 0;
-        let ends = ranges.iter().map(|range| { end = end.max(range.end); end }).collect();
-        Self { starts: ranges.into_iter().map(|range| range.start).collect(), ends }
+        let ends = ranges
+            .iter()
+            .map(|range| {
+                end = end.max(range.end);
+                end
+            })
+            .collect();
+        Self {
+            starts: ranges.into_iter().map(|range| range.start).collect(),
+            ends,
+        }
     }
 
     /// Whether some range starts before `range` ends and ends after it starts.
     fn overlaps(&self, range: &Range<usize>) -> bool {
         let before = self.starts.partition_point(|start| *start < range.end);
-        before.checked_sub(1).is_some_and(|last| self.ends[last] > range.start)
+        before
+            .checked_sub(1)
+            .is_some_and(|last| self.ends[last] > range.start)
     }
 }
 
@@ -1320,8 +1563,12 @@ impl ProjectedLocalBand {
     /// Where an original source range starts in the patched band.
     fn patched_start(&self, source: &Range<usize>) -> Result<usize, DocumentError> {
         let before = self.shifts.partition_point(|(end, _)| *end <= source.start);
-        let delta = before.checked_sub(1).map_or(0, |index| self.shifts[index].1);
-        (source.start - self.source_start).checked_add_signed(delta).ok_or(DocumentError::AmbiguousProjection)
+        let delta = before
+            .checked_sub(1)
+            .map_or(0, |index| self.shifts[index].1);
+        (source.start - self.source_start)
+            .checked_add_signed(delta)
+            .ok_or(DocumentError::AmbiguousProjection)
     }
 
     fn units_starting_at(&self, start: usize) -> &[crate::document::projection::ProvenanceSpan] {
@@ -1355,28 +1602,42 @@ impl LocalBandCache {
         };
         let key = (lines, generation);
         if self.entry.as_ref().is_none_or(|(cached, _)| *cached != key) {
-            let band = project_local_candidate(document, range, boundary, patches, false)?.map(|candidate| {
-                let projected = super::super::projection::project_band(
-                    &candidate.normalized,
-                    super::Format::Markdown,
-                    document.revision(),
-                    0,
-                    candidate.source_len,
-                    candidate.source_start == document.projection().source_content_start(),
-                );
-                let mut units = projected.provenance();
-                units.sort_by_key(|unit| unit.source.start);
-                let mut shifts = candidate.patches.iter()
-                    .map(|patch| (patch.range.end, patch.replacement.len() as isize - patch.range.len() as isize))
-                    .collect::<Vec<_>>();
-                shifts.sort_by_key(|(end, _)| *end);
-                let mut total = 0;
-                for (_, shift) in &mut shifts {
-                    total += *shift;
-                    *shift = total;
-                }
-                ProjectedLocalBand { source_start: candidate.source_start, shifts, projected, units }
-            });
+            let band = project_local_candidate(document, range, boundary, patches, false)?.map(
+                |candidate| {
+                    let projected = super::super::projection::project_band(
+                        &candidate.normalized,
+                        super::Format::Markdown,
+                        document.revision(),
+                        0,
+                        candidate.source_len,
+                        candidate.source_start == document.projection().source_content_start(),
+                    );
+                    let mut units = projected.provenance();
+                    units.sort_by_key(|unit| unit.source.start);
+                    let mut shifts = candidate
+                        .patches
+                        .iter()
+                        .map(|patch| {
+                            (
+                                patch.range.end,
+                                patch.replacement.len() as isize - patch.range.len() as isize,
+                            )
+                        })
+                        .collect::<Vec<_>>();
+                    shifts.sort_by_key(|(end, _)| *end);
+                    let mut total = 0;
+                    for (_, shift) in &mut shifts {
+                        total += *shift;
+                        *shift = total;
+                    }
+                    ProjectedLocalBand {
+                        source_start: candidate.source_start,
+                        shifts,
+                        projected,
+                        units,
+                    }
+                },
+            );
             self.entry = Some((key, band));
         }
         Ok(self.entry.as_ref().and_then(|(_, band)| band.as_ref()))
@@ -1407,7 +1668,11 @@ fn project_local_candidate_with_limit<'a>(
     let Some(mut band) = local_candidate_lines(document, range, boundary) else {
         return Ok(None);
     };
-    if band.start > band.end || patches.iter().any(|patch| patch.range.start > patch.range.end) {
+    if band.start > band.end
+        || patches
+            .iter()
+            .any(|patch| patch.range.start > patch.range.end)
+    {
         // A discontiguous owner (for example another table cell) cannot be
         // simulated as one contiguous local source band.
         return Ok(None);
@@ -1451,15 +1716,23 @@ fn project_local_candidate_with_limit<'a>(
         .iter()
         .filter(|patch| patch.range.start <= band.end && band.start <= patch.range.end)
         .collect::<Vec<_>>();
-    if byte_limit.is_some_and(|limit| band.len().saturating_add(local.iter()
-        .map(|patch| patch.replacement.len()).sum::<usize>()) > limit)
-    {
+    if byte_limit.is_some_and(|limit| {
+        band.len().saturating_add(
+            local
+                .iter()
+                .map(|patch| patch.replacement.len())
+                .sum::<usize>(),
+        ) > limit
+    }) {
         return Ok(None);
     }
     local.sort_by_key(|patch| (patch.range.start, patch.range.end));
     // Commit rejects overlapping patches (`validate_source_patches`); reject
     // them before splicing too, where they would index past the band.
-    if local.windows(2).any(|pair| pair[0].range.end > pair[1].range.start) {
+    if local
+        .windows(2)
+        .any(|pair| pair[0].range.end > pair[1].range.start)
+    {
         return Err(DocumentError::AmbiguousProjection);
     }
     let mut bytes = source
@@ -1497,11 +1770,9 @@ pub(super) fn preserve_edited_paragraph_boundaries(
     // a structural block. Once prose is typed there, that ending can fold or
     // become a setext underline boundary. Keep the untouched logical separator.
     let mut boundaries = BTreeMap::new();
-    for edit in edits
-        .iter()
-        .filter(|edit| (!edit.replacement.is_empty() || !edit.range.is_empty())
-            && !edit.replacement.contains('\n'))
-    {
+    for edit in edits.iter().filter(|edit| {
+        (!edit.replacement.is_empty() || !edit.range.is_empty()) && !edit.replacement.contains('\n')
+    }) {
         let Some(paragraph) = document
             .projection()
             .blocks_for_region(&edit.range)
@@ -1527,7 +1798,10 @@ pub(super) fn preserve_edited_paragraph_boundaries(
             continue;
         }
         if line.end < paragraph.range.end
-            && document.projection().hard_breaks_for_region(&(line.end..line.end + 1)).contains(&line.end)
+            && document
+                .projection()
+                .hard_breaks_for_region(&(line.end..line.end + 1))
+                .contains(&line.end)
         {
             // An empty hard line inside a literal owner (for example a
             // visible comment) is not an implicit paragraph separator.
@@ -1544,10 +1818,18 @@ pub(super) fn preserve_edited_paragraph_boundaries(
                     .iter()
                     .any(|block| block.thematic_break)
             });
-        let reference_definition = document.projection().style_spans_for_region(&line).iter()
-            .any(|span| span.application == crate::document::StyleApplication::Automatic("Markdown reference".into())
-                && document.text()[span.range.clone()].trim_start().starts_with('[')
-                && document.text()[span.range.clone()].contains("]:"));
+        let reference_definition = document
+            .projection()
+            .style_spans_for_region(&line)
+            .iter()
+            .any(|span| {
+                span.application
+                    == crate::document::StyleApplication::Automatic("Markdown reference".into())
+                    && document.text()[span.range.clone()]
+                        .trim_start()
+                        .starts_with('[')
+                    && document.text()[span.range.clone()].contains("]:")
+            });
         if !line.is_empty() && !next_is_rule && !reference_definition {
             continue;
         }
@@ -1595,18 +1877,15 @@ pub(super) fn preserve_edited_paragraph_boundaries(
             candidate.source_len,
             candidate.source_start == document.projection().source_content_start(),
         );
-        if !projected
-            .provenance()
-            .iter()
-            .any(|span| {
-                span.source.start <= mapped.start && mapped.end <= span.source.end
-                    && projected
-                        .text_tree()
-                        .slice(span.formatted.clone())
-                        .as_deref()
-                        == Ok("\n")
-            })
-        {
+        if !projected.provenance().iter().any(|span| {
+            span.source.start <= mapped.start
+                && mapped.end <= span.source.end
+                && projected
+                    .text_tree()
+                    .slice(span.formatted.clone())
+                    .as_deref()
+                    == Ok("\n")
+        }) {
             boundaries.insert(boundary.end, paragraph.quote_depth);
         }
     }
@@ -1634,7 +1913,8 @@ pub(super) fn preserve_split_boundaries<'a>(
     let mut boundaries = BTreeSet::new();
     for range in ranges {
         if projection.blocks_for_region(range).iter().any(|block| {
-            block.range.start <= range.start && range.end <= block.range.end
+            block.range.start <= range.start
+                && range.end <= block.range.end
                 && crate::document::edit_boundary::is_code_paragraph(document, block)
                     .unwrap_or(false)
         }) {
@@ -1655,10 +1935,18 @@ pub(super) fn preserve_split_boundaries<'a>(
         // behind it. A preceding fence may contribute only one physical ending.
         if range.is_empty() && range.start == line.start && index > 0 {
             let previous = crate::document::edit_boundary::paragraph_at(document, line.start - 1)?;
-            if previous.as_ref().is_some_and(|block| block.range.is_empty() && !block.thematic_break
-                && !matches!(block.kind, BlockKind::ListItem { .. })) {
-                if let Some(boundary) = hard_boundary_contributor(document, line.start - 1..line.start) {
-                    let bytes = document.state().source.bytes_in(boundary.clone())
+            if previous.as_ref().is_some_and(|block| {
+                block.range.is_empty()
+                    && !block.thematic_break
+                    && !matches!(block.kind, BlockKind::ListItem { .. })
+            }) {
+                if let Some(boundary) =
+                    hard_boundary_contributor(document, line.start - 1..line.start)
+                {
+                    let bytes = document
+                        .state()
+                        .source
+                        .bytes_in(boundary.clone())
                         .ok_or(DocumentError::AmbiguousProjection)?;
                     let decoded = document.encoding().decode_region(&bytes, boundary.start)?;
                     if line_endings::normalize(&decoded, document.file_format()).text == "\n" {
@@ -1669,18 +1957,32 @@ pub(super) fn preserve_split_boundaries<'a>(
                     }
                 }
             }
-            if previous.as_ref().is_some_and(|block| !block.style.is_code_block()) {
-                if let Some(boundary) = hard_boundary_contributor(document, line.start - 1..line.start) {
-                    let at = projection.source_insertion_point(range.start, true)
+            if previous
+                .as_ref()
+                .is_some_and(|block| !block.style.is_code_block())
+            {
+                if let Some(boundary) =
+                    hard_boundary_contributor(document, line.start - 1..line.start)
+                {
+                    let at = projection
+                        .source_insertion_point(range.start, true)
                         .ok_or(DocumentError::AmbiguousProjection)?;
                     if let Some(patch) = patches.iter().find(|patch| patch.range == (at..at)) {
-                        let existing = document.state().source.bytes_in(boundary.clone())
+                        let existing = document
+                            .state()
+                            .source
+                            .bytes_in(boundary.clone())
                             .ok_or(DocumentError::AmbiguousProjection)?;
-                        let existing = document.encoding().decode_region(&existing, boundary.start)?;
+                        let existing = document
+                            .encoding()
+                            .decode_region(&existing, boundary.start)?;
                         let added = document.encoding().decode_region(&patch.replacement, at)?;
                         if line_endings::normalize(&existing, document.file_format()).text == "\n"
                             && added.text.chars().all(char::is_whitespace)
-                            && !line_endings::normalize(&added, document.file_format()).endings.is_empty() {
+                            && !line_endings::normalize(&added, document.file_format())
+                                .endings
+                                .is_empty()
+                        {
                             boundaries.insert(boundary.end);
                         }
                     }
@@ -1717,7 +2019,9 @@ pub(super) fn preserve_split_boundaries<'a>(
                                         .endings
                                         .len();
                             if existing.text.chars().all(char::is_whitespace)
-                                && added.text.chars().all(char::is_whitespace) && endings < 4 {
+                                && added.text.chars().all(char::is_whitespace)
+                                && endings < 4
+                            {
                                 patch
                                     .replacement
                                     .extend(document.encoding().encode_fragment(
@@ -1745,7 +2049,7 @@ pub(super) fn preserve_split_boundaries<'a>(
             .state()
             .source
             .bytes_in(source.clone())
-            .ok_or(DocumentError::VerificationFailed)?;
+            .ok_or(DocumentError::InternalInconsistency)?;
         let decoded = document.encoding().decode_region(&bytes, source.start)?;
         if line_endings::normalize(&decoded, document.file_format()).text == "\n"
             && source_contributor_survives(document, range, &source, patches, false, "\n")?
@@ -1786,35 +2090,72 @@ pub(super) fn protect_structured_body(
 ) -> Result<Vec<SourcePatch>, DocumentError> {
     let projection = document.projection();
     let mut patches = Vec::new();
-    for block in projection.blocks_for_region(range).into_iter().filter(|block|
-        if range.is_empty() { block.range.start <= range.start && range.start <= block.range.end }
-        else { block.range.start < range.end && range.start < block.range.end }) {
+    for block in projection
+        .blocks_for_region(range)
+        .into_iter()
+        .filter(|block| {
+            if range.is_empty() {
+                block.range.start <= range.start && range.start <= block.range.end
+            } else {
+                block.range.start < range.end && range.start < block.range.end
+            }
+        })
+    {
         if block.style.is_code_block() {
             continue;
         }
-        let body = projection.text_tree().slice(block.range.clone())
+        let body = projection
+            .text_tree()
+            .slice(block.range.clone())
             .map_err(DocumentError::FormattedTextStorage)?;
         let leading = body.len() - body.trim_start_matches([' ', '\t']).len();
         let trailing = body.trim_end_matches([' ', '\t']).len();
         for span in projection.provenance_for_region(&block.range) {
-            let visible = projection.text_tree().slice(span.formatted.clone())
+            let visible = projection
+                .text_tree()
+                .slice(span.formatted.clone())
                 .map_err(DocumentError::FormattedTextStorage)?;
             let edge_space = span.formatted.end <= block.range.start + leading
                 || block.range.start + trailing <= span.formatted.start;
-            if span.source.is_empty() || projection.markdown_replacement_begins_in_code(&span.formatted) {
+            if span.source.is_empty()
+                || projection.markdown_replacement_begins_in_code(&span.formatted)
+            {
                 continue;
             }
-            let bytes = document.state().source.bytes_in(span.source.clone())
+            let bytes = document
+                .state()
+                .source
+                .bytes_in(span.source.clone())
                 .ok_or(DocumentError::AmbiguousProjection)?;
-            let decoded = document.encoding().decode_region(&bytes, span.source.start)?;
-            let syntax = if edge_space && !visible.is_empty()
-                && visible.chars().all(|ch| matches!(ch, ' ' | '\t')) && decoded.text == visible {
-                visible.chars().map(|ch| if ch == ' ' { "&#32;" } else { "&#9;" }).collect::<String>()
-            } else if headings && visible == "\n"
-                && matches!(line_endings::normalize(&decoded, document.file_format()).text.as_str(), "\\\n" | "  \n") {
+            let decoded = document
+                .encoding()
+                .decode_region(&bytes, span.source.start)?;
+            let syntax = if edge_space
+                && !visible.is_empty()
+                && visible.chars().all(|ch| matches!(ch, ' ' | '\t'))
+                && decoded.text == visible
+            {
+                visible
+                    .chars()
+                    .map(|ch| if ch == ' ' { "&#32;" } else { "&#9;" })
+                    .collect::<String>()
+            } else if headings
+                && visible == "\n"
+                && matches!(
+                    line_endings::normalize(&decoded, document.file_format())
+                        .text
+                        .as_str(),
+                    "\\\n" | "  \n"
+                )
+            {
                 document.file_format().spelling().to_owned()
-            } else { continue; };
-            patches.push(SourcePatch::primary(span.source, document.encoding().encode_fragment(&syntax)?));
+            } else {
+                continue;
+            };
+            patches.push(SourcePatch::primary(
+                span.source,
+                document.encoding().encode_fragment(&syntax)?,
+            ));
         }
     }
     patches.sort_by_key(|patch| (patch.range.start, patch.range.end));
@@ -1839,7 +2180,7 @@ fn support_patches_impl(
     let projection = document.projection();
     let first = projection
         .hard_line_at_offset(range.start)
-        .ok_or(DocumentError::VerificationFailed)?;
+        .ok_or(DocumentError::InternalInconsistency)?;
     let last = if range.is_empty() {
         first
     } else {
@@ -1847,16 +2188,16 @@ fn support_patches_impl(
             .hard_line_at_offset(
                 document
                     .previous_grapheme_boundary(range.end)
-                    .ok_or(DocumentError::VerificationFailed)?,
+                    .ok_or(DocumentError::InternalInconsistency)?,
             )
-            .ok_or(DocumentError::VerificationFailed)?
+            .ok_or(DocumentError::InternalInconsistency)?
     };
     let mut patches = Vec::new();
     if make_structural {
         for index in first..=last {
             let line = projection
                 .hard_line_range(index)
-                .ok_or(DocumentError::VerificationFailed)?;
+                .ok_or(DocumentError::InternalInconsistency)?;
             if line.is_empty() {
                 continue;
             }
@@ -1880,20 +2221,39 @@ fn support_patches_impl(
                 continue;
             }
             for span in spans {
-                if projection.text_tree().slice(span.formatted.clone()).as_deref() != Ok(" ") {
+                if projection
+                    .text_tree()
+                    .slice(span.formatted.clone())
+                    .as_deref()
+                    != Ok(" ")
+                {
                     continue;
                 }
-                let bytes = document.state().source.bytes_in(span.source.clone())
-                    .ok_or(DocumentError::VerificationFailed)?;
-                let decoded = document.encoding().decode_region(&bytes, span.source.start)?;
-                if line_endings::normalize(&decoded, document.file_format()).endings.is_empty() {
+                let bytes = document
+                    .state()
+                    .source
+                    .bytes_in(span.source.clone())
+                    .ok_or(DocumentError::InternalInconsistency)?;
+                let decoded = document
+                    .encoding()
+                    .decode_region(&bytes, span.source.start)?;
+                if line_endings::normalize(&decoded, document.file_format())
+                    .endings
+                    .is_empty()
+                {
                     continue;
                 }
                 let end = crate::document::source_edit::document_insertion_point(
-                    document, span.formatted.end, Some(crate::document::BoundaryAffinity::Upstream),
-                )?.unwrap_or(span.source.end).max(span.source.end);
-                patches.push(SourcePatch::primary(span.source.start..end,
-                    document.encoding().encode_fragment(" ")?));
+                    document,
+                    span.formatted.end,
+                    Some(crate::document::BoundaryAffinity::Upstream),
+                )?
+                .unwrap_or(span.source.end)
+                .max(span.source.end);
+                patches.push(SourcePatch::primary(
+                    span.source.start..end,
+                    document.encoding().encode_fragment(" ")?,
+                ));
             }
         }
     }
@@ -1952,7 +2312,9 @@ fn support_patches_impl(
         for index in boundaries {
             let left = projection.hard_line_range(index).unwrap();
             let right = projection.hard_line_range(index + 1).unwrap();
-            if projection.table_at(left.start).zip(projection.table_at(right.start))
+            if projection
+                .table_at(left.start)
+                .zip(projection.table_at(right.start))
                 .is_some_and(|(left, right)| left.id == right.id)
             {
                 // Removing an enclosing list/quote leaves the table intact.
@@ -1998,7 +2360,7 @@ fn support_patches_impl(
                 .state()
                 .source
                 .bytes_in(source.clone())
-                .ok_or(DocumentError::VerificationFailed)?;
+                .ok_or(DocumentError::InternalInconsistency)?;
             let decoded = document.encoding().decode_region(&bytes, source.start)?;
             let normalized = line_endings::normalize(&decoded, document.file_format());
             if normalized.text == "\n" {
@@ -2044,7 +2406,11 @@ pub(super) fn absorb_blank_line_trivia(
             }
         }
         let inserted = document.encoding().decode_region(&patch.replacement, 0)?;
-        if inserted.text.bytes().all(|byte| matches!(byte, b' ' | b'\t')) {
+        if inserted
+            .text
+            .bytes()
+            .all(|byte| matches!(byte, b' ' | b'\t'))
+        {
             continue;
         }
         let Ok(line) = document.physical_line_index_at_source(at) else {
@@ -2058,22 +2424,41 @@ pub(super) fn absorb_blank_line_trivia(
             continue;
         };
         let decoded = document.encoding().decode_region(&bytes, content.start)?;
-        if !decoded.text.bytes().all(|byte| matches!(byte, b' ' | b'\t'))
-            || projection.provenance_contained_in_source(&content).iter().any(|span| !span.formatted.is_empty())
-            || patches.iter().enumerate().any(|(other, patch)| other != index
-                && patch.range.start <= content.end && content.start <= patch.range.end)
+        if !decoded
+            .text
+            .bytes()
+            .all(|byte| matches!(byte, b' ' | b'\t'))
+            || projection
+                .provenance_contained_in_source(&content)
+                .iter()
+                .any(|span| !span.formatted.is_empty())
+            || patches.iter().enumerate().any(|(other, patch)| {
+                other != index
+                    && patch.range.start <= content.end
+                    && content.start <= patch.range.end
+            })
         {
             continue;
         }
         // A document of blank lines has no visible contributor to map from.
         let empty_document = projection.text_tree().byte_len() == 0;
-        let empty_top_level = [true, false].into_iter()
+        let empty_top_level = [true, false]
+            .into_iter()
             .filter_map(|downstream| projection.nearest_text_boundary_for_source(at, downstream))
             .chain(empty_document.then_some(0))
-            .any(|offset| projection.blocks_for_region(&(offset..offset)).iter().any(|block|
-                block.range.is_empty() && block.range.start == offset
-                    && block.kind == BlockKind::Paragraph && block.quote_depth == 0
-                    && block.containers.is_empty() && !block.markdown_html));
+            .any(|offset| {
+                projection
+                    .blocks_for_region(&(offset..offset))
+                    .iter()
+                    .any(|block| {
+                        block.range.is_empty()
+                            && block.range.start == offset
+                            && block.kind == BlockKind::Paragraph
+                            && block.quote_depth == 0
+                            && block.containers.is_empty()
+                            && !block.markdown_html
+                    })
+            });
         if empty_top_level {
             patches[index].range = content;
         }

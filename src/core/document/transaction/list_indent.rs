@@ -22,12 +22,25 @@ fn item_start(block: &Block) -> bool {
 }
 
 fn same_list_parent(left: &Block, right: &Block) -> bool {
-    let parent = |block: &Block| block.containers.iter().rposition(|member|
-        matches!(member.container.kind, super::super::ContainerKind::List { .. })).unwrap_or(0);
+    let parent = |block: &Block| {
+        block
+            .containers
+            .iter()
+            .rposition(|member| {
+                matches!(
+                    member.container.kind,
+                    super::super::ContainerKind::List { .. }
+                )
+            })
+            .unwrap_or(0)
+    };
     let left_parent = &left.containers[..parent(left)];
     let right_parent = &right.containers[..parent(right)];
-    left_parent.len() == right_parent.len() && left_parent.iter().zip(right_parent)
-        .all(|(left, right)| left.container.id == right.container.id)
+    left_parent.len() == right_parent.len()
+        && left_parent
+            .iter()
+            .zip(right_parent)
+            .all(|(left, right)| left.container.id == right.container.id)
 }
 
 /// Indices of the blocks a list shift selects, including a caret's owner.
@@ -99,8 +112,10 @@ fn targets(
                 level < base || level == base && item_start(&blocks[*index])
             })
         })
-        .filter(|index| level(&blocks[*index]) == Some(base)
-            && same_list_parent(&blocks[*index], &blocks[first]));
+        .filter(|index| {
+            level(&blocks[*index]) == Some(base)
+                && same_list_parent(&blocks[*index], &blocks[first])
+        });
     let parent = (0..first)
         .rev()
         .find(|index| navigation_level(&blocks[*index]).map_or(true, |level| level < base))
@@ -109,12 +124,15 @@ fn targets(
             // The nearest parent leaf may be a continuation or an editable
             // empty paragraph. Its physical indentation is body whitespace;
             // lifting a child uses the owning item's marker and ordinal.
-            if item_start(&blocks[index]) { return Some(index); }
+            if item_start(&blocks[index]) {
+                return Some(index);
+            }
             let owner = blocks[index].list_item_owner()?;
-            (0..=index).rev().find(|candidate|
+            (0..=index).rev().find(|candidate| {
                 level(&blocks[*candidate]) == base.checked_sub(1)
                     && item_start(&blocks[*candidate])
-                    && blocks[*candidate].list_item_owner() == Some(owner))
+                    && blocks[*candidate].list_item_owner() == Some(owner)
+            })
         });
     if unindent {
         // Without a parent paragraph the item may still share its line with
@@ -189,14 +207,10 @@ impl Document {
     }
 
     fn nested_list_indent_capabilities(&self, range: Range<usize>) -> (bool, bool) {
-        if !self.format().is_markdown()
-            || self.validate_range(&range).is_err()
-        {
+        if !self.format().is_markdown() || self.validate_range(&range).is_err() {
             return (false, false);
         }
-        let blocks = self
-            .projection()
-            .list_indentation_blocks();
+        let blocks = self.projection().list_indentation_blocks();
         let Some(mut selected) = blocks.index_touching_point(range.start) else {
             return (false, false);
         };
@@ -221,11 +235,15 @@ impl Document {
             // Skip a leading unassigned separator only when the selection
             // reaches another item. A caret or separator-only selection is
             // still ineligible, and a non-list boundary still stops the scan.
-            let Some(next) = blocks.find_navigation(selected + 1..last, false, |summary|
-                summary.minimum == 0 || summary.minimum_start != u16::MAX)
-            else { return (false, false); };
+            let Some(next) = blocks.find_navigation(selected + 1..last, false, |summary| {
+                summary.minimum == 0 || summary.minimum_start != u16::MAX
+            }) else {
+                return (false, false);
+            };
             selected = next;
-            let Some(next) = blocks.get(selected) else { return (false, false); };
+            let Some(next) = blocks.get(selected) else {
+                return (false, false);
+            };
             current = next;
         }
         let Some(base) = level(&current).map(|level| u16::from(level) + 1) else {
@@ -254,8 +272,10 @@ impl Document {
         let previous = blocks
             .find_navigation(0..first, true, boundary)
             .and_then(|index| blocks.get(index))
-            .is_some_and(|block| level(&block).map(|level| u16::from(level) + 1) == Some(base)
-                && same_list_parent(&block, &current));
+            .is_some_and(|block| {
+                level(&block).map(|level| u16::from(level) + 1) == Some(base)
+                    && same_list_parent(&block, &current)
+            });
         // A nested item without a parent paragraph shares its line with an
         // empty parent's marker (`- - b`) and can still be lifted.
         let parent = base > 1
@@ -285,7 +305,10 @@ impl Document {
     ) -> Result<PreparedModelTransaction, ModelTransactionError> {
         match self.prepare_nested_list_indent(range.clone(), unindent) {
             Err(ModelTransactionError::Document(DocumentError::UnsupportedFormatting))
-                if unindent && self.format().is_markdown() => self.prepare_lifting_unindent(range),
+                if unindent && self.format().is_markdown() =>
+            {
+                self.prepare_lifting_unindent(range)
+            }
             result => result,
         }
     }
@@ -296,13 +319,18 @@ impl Document {
         if super::super::edit_boundary::is_code_paragraph(self, block)? {
             return Ok(None);
         }
-        Ok(block.containers.iter().rev().find_map(|member| match member.container.kind {
-            super::super::ContainerKind::Quote => Some(Lift::Quote),
-            super::super::ContainerKind::List { .. } | super::super::ContainerKind::ListItem => {
-                level(block).map(|level| if level == 0 { Lift::List } else { Lift::Nested })
-            }
-            super::super::ContainerKind::CodeBlock => None,
-        }))
+        Ok(block
+            .containers
+            .iter()
+            .rev()
+            .find_map(|member| match member.container.kind {
+                super::super::ContainerKind::Quote => Some(Lift::Quote),
+                super::super::ContainerKind::List { .. }
+                | super::super::ContainerKind::ListItem => {
+                    level(block).map(|level| if level == 0 { Lift::List } else { Lift::Nested })
+                }
+                super::super::ContainerKind::CodeBlock => None,
+            }))
     }
 
     /// Unindent each selected paragraph by one level, like a code shift:
@@ -337,9 +365,11 @@ impl Document {
             let mut target = block.range.clone();
             if kind == Lift::List && !item_start(block) {
                 let owner = block.list_item_owner();
-                if let Some(start) = (0..index).rev().find(|candidate| owner.is_some()
-                    && blocks[*candidate].list_item_owner() == owner && item_start(&blocks[*candidate]))
-                {
+                if let Some(start) = (0..index).rev().find(|candidate| {
+                    owner.is_some()
+                        && blocks[*candidate].list_item_owner() == owner
+                        && item_start(&blocks[*candidate])
+                }) {
                     target.start = blocks[start].range.start;
                 }
             }
@@ -365,7 +395,10 @@ impl Document {
             };
             let prepared = match prepared {
                 Ok(prepared) if !prepared.is_no_op() => prepared,
-                Ok(_) | Err(ModelTransactionError::Document(DocumentError::UnsupportedFormatting)) => continue,
+                Ok(_)
+                | Err(ModelTransactionError::Document(DocumentError::UnsupportedFormatting)) => {
+                    continue
+                }
                 Err(error) => return Err(error),
             };
             for patch in prepared.summary.source_patches.iter().rev() {
@@ -389,8 +422,13 @@ impl Document {
         if !after.has_same_hard_line_structure(expected)
             || after.style_spans() != expected.style_spans()
             || after.blocks().len() != expected.blocks().len()
-            || after.blocks().iter().zip(expected.blocks())
-                .any(|(after, expected)| after.range != expected.range || after.attributes != expected.attributes)
+            || after
+                .blocks()
+                .iter()
+                .zip(expected.blocks())
+                .any(|(after, expected)| {
+                    after.range != expected.range || after.attributes != expected.attributes
+                })
         {
             return Err(DocumentError::VerificationFailed.into());
         }
@@ -403,8 +441,10 @@ impl Document {
         unindent: bool,
     ) -> Result<PreparedModelTransaction, ModelTransactionError> {
         self.require_modifiable()?;
-        let parentless = unindent && self.format().is_markdown()
-            && targets(self.projection().blocks(), &range, unindent).is_ok_and(|target| target.parent.is_none());
+        let parentless = unindent
+            && self.format().is_markdown()
+            && targets(self.projection().blocks(), &range, unindent)
+                .is_ok_and(|target| target.parent.is_none());
         let prepared = self.prepare_list_indent_in_place(range, unindent);
         // Lifting out of an empty parent is only an alternative spelling; when
         // it cannot be verified the item simply has no unindent available.
@@ -429,14 +469,28 @@ impl Document {
         let input = normalize(&decoded, self.file_format());
         let patches = markdown_patches(self, &input, blocks, &target, unindent)?;
         let separator = patches.iter().find_map(|patch| {
-            let decoded = self.encoding().decode_region(&patch.replacement, patch.range.start).ok()?;
-            decoded.text.starts_with(self.file_format().spelling()).then(|| {
-                patch.range.start..patch.range.start + self.encoding().encode_fragment(self.file_format().spelling()).unwrap().len()
-            })
+            let decoded = self
+                .encoding()
+                .decode_region(&patch.replacement, patch.range.start)
+                .ok()?;
+            decoded
+                .text
+                .starts_with(self.file_format().spelling())
+                .then(|| {
+                    patch.range.start
+                        ..patch.range.start
+                            + self
+                                .encoding()
+                                .encode_fragment(self.file_format().spelling())
+                                .unwrap()
+                                .len()
+                })
         });
         let mut prepared = self.prepare_source_only_patches(patches)?;
         if let PreparedPublication::State(candidate) = &mut prepared.publication {
-            if separator.is_some() { candidate.transient_list_separator = separator; }
+            if separator.is_some() {
+                candidate.transient_list_separator = separator;
+            }
         }
         let PreparedPublication::State(candidate) = &prepared.publication else {
             return Err(DocumentError::VerificationFailed.into());
@@ -471,13 +525,24 @@ impl Document {
             };
             let paragraph = before.direct_paragraph.clone();
             let retained_parent_continuation = !unindent
-                && before.kind == BlockKind::Paragraph && before.range.is_empty()
+                && before.kind == BlockKind::Paragraph
+                && before.range.is_empty()
                 && before.list_item_owner().is_none()
-                && matches!(after.kind, BlockKind::ListItem { item_start: false, .. })
-                && target.previous.is_some_and(|parent| parent < index && index < target.first
-                    && blocks[parent].range.is_empty()
-                    && after.list_item_owner().is_some()
-                    && after.list_item_owner() == candidate.projection.blocks()[parent].list_item_owner());
+                && matches!(
+                    after.kind,
+                    BlockKind::ListItem {
+                        item_start: false,
+                        ..
+                    }
+                )
+                && target.previous.is_some_and(|parent| {
+                    parent < index
+                        && index < target.first
+                        && blocks[parent].range.is_empty()
+                        && after.list_item_owner().is_some()
+                        && after.list_item_owner()
+                            == candidate.projection.blocks()[parent].list_item_owner()
+                });
 
             if before.range != after.range
                 || expected != navigation_level(after)
@@ -501,8 +566,14 @@ fn verify_character_styles(
         boundaries.insert(span.range.start);
         boundaries.insert(span.range.end);
     }
-    verify_character_style_boundaries(before, after, 0, boundaries.into_iter()
-        .filter(|at| *at < before.text().len()))
+    verify_character_style_boundaries(
+        before,
+        after,
+        0,
+        boundaries
+            .into_iter()
+            .filter(|at| *at < before.text().len()),
+    )
 }
 
 /// Character styles within one region of text that a source edit retained.
@@ -529,8 +600,12 @@ pub(super) fn verify_shifted_character_styles(
             boundaries.insert(region.start + (span.range.end.min(band.end) - band.start));
         }
     }
-    verify_character_style_boundaries(before, after, shift, boundaries.into_iter()
-        .filter(|at| *at < region.end))
+    verify_character_style_boundaries(
+        before,
+        after,
+        shift,
+        boundaries.into_iter().filter(|at| *at < region.end),
+    )
 }
 
 fn verify_character_style_boundaries(
@@ -565,7 +640,9 @@ fn verify_character_style_boundaries(
         (direct, named, semantic)
     };
     for at in boundaries {
-        let mapped = at.checked_add_signed(shift).ok_or(DocumentError::VerificationFailed)?;
+        let mapped = at
+            .checked_add_signed(shift)
+            .ok_or(DocumentError::InternalInconsistency)?;
         if state(before, at) != state(after, mapped) {
             return Err(DocumentError::VerificationFailed);
         }
@@ -590,21 +667,33 @@ fn markdown_patches(
     let original = input;
     let syntax = super::super::markdown_syntax::Blocks::parse(
         &super::super::markdown_syntax::grammar_text(input),
-        super::super::markdown_syntax::ParseContext::source_region(input.source_at(0), document.projection().source_content_start()),
-    ).to_source(input);
+        super::super::markdown_syntax::ParseContext::source_region(
+            input.source_at(0),
+            document.projection().source_content_start(),
+        ),
+    )
+    .to_source(input);
     let mut quotes = super::super::markdown_quotes::classify_with_syntax(input, &syntax);
     // Move the item's inner quotes with it. Only quotes enclosing the list
     // remain outside the indentation patch; stripping every quote would add
     // whitespace to the quote body instead of moving its marker.
     let memberships = &blocks[target.first].containers;
-    let owner = memberships.iter().rposition(|member|
-        member.container.kind == super::super::ContainerKind::ListItem).unwrap_or(0);
-    let outer_quotes = memberships[..owner].iter().filter(|member|
-        member.container.kind == super::super::ContainerKind::Quote).count();
+    let owner = memberships
+        .iter()
+        .rposition(|member| member.container.kind == super::super::ContainerKind::ListItem)
+        .unwrap_or(0);
+    let outer_quotes = memberships[..owner]
+        .iter()
+        .filter(|member| member.container.kind == super::super::ContainerKind::Quote)
+        .count();
     for quote in &mut quotes {
         if quote.depth > outer_quotes {
-            quote.content_start = quote.range.start + super::super::markdown_quotes::prefix_with_limit(
-                &input.text[quote.range.clone()], outer_quotes).0;
+            quote.content_start = quote.range.start
+                + super::super::markdown_quotes::prefix_with_limit(
+                    &input.text[quote.range.clone()],
+                    outer_quotes,
+                )
+                .0;
         }
     }
     let stripped = super::super::markdown_quotes::strip(input, &quotes);
@@ -642,17 +731,25 @@ fn markdown_patches(
     } else {
         target.previous
     };
-    let reference_line = reference.map(|reference| line_for(&blocks[reference])).transpose()?;
+    let reference_line = reference
+        .map(|reference| line_for(&blocks[reference]))
+        .transpose()?;
     // An item can share its first line with an empty parent's marker
     // (`- - b`). Lifting it removes that outer marker rather than whitespace,
     // so its indentation runs through every column before its own marker.
-    let own_marker = contexts[start].as_ref().and_then(|context| context.marker.clone())
+    let own_marker = contexts[start]
+        .as_ref()
+        .and_then(|context| context.marker.clone())
         .filter(|marker| lines[start].start <= marker.start && marker.start <= lines[start].end)
         .map(|marker| marker.start - lines[start].start);
     let start_text = &input.text[lines[start].clone()];
     let start_leading = start_text.len() - start_text.trim_start_matches([' ', '\t']).len();
-    let shared_marker_prefix = own_marker.filter(|at| unindent && *at > start_leading
-        && super::super::markdown_blocks::marker_prefix_length(&start_text[start_leading..]).is_some());
+    let shared_marker_prefix = own_marker.filter(|at| {
+        unindent
+            && *at > start_leading
+            && super::super::markdown_blocks::marker_prefix_length(&start_text[start_leading..])
+                .is_some()
+    });
     let original_indent = match shared_marker_prefix {
         Some(at) => start_text[..at].bytes().fold(0usize, |column, byte| {
             column + if byte == b'\t' { 4 - column % 4 } else { 1 }
@@ -685,7 +782,9 @@ fn markdown_patches(
             })
         };
         physical_columns(quotes[reference_line].range.start..at)
-            - physical_columns(quotes[reference_line].range.start..quotes[reference_line].content_start)
+            - physical_columns(
+                quotes[reference_line].range.start..quotes[reference_line].content_start,
+            )
     };
     let delta = if unindent {
         original_indent.checked_sub(desired_indent)
@@ -735,9 +834,12 @@ fn markdown_patches(
         ordered_next = Some(ordinal.saturating_add(1));
     }
     let mut patches = Vec::new();
-    let empty_reference = |reference: usize| blocks[reference].range.is_empty()
-        && blocks[reference + 1..target.first].iter().any(|block|
-            level(block).is_none() && navigation_level(block).is_some());
+    let empty_reference = |reference: usize| {
+        blocks[reference].range.is_empty()
+            && blocks[reference + 1..target.first]
+                .iter()
+                .any(|block| level(block).is_none() && navigation_level(block).is_some())
+    };
     if let (false, Some(reference), Some(reference_line)) = (unindent, reference, reference_line) {
         if empty_reference(reference) {
             // A bare empty marker ends before surplus blank lines, so indentation
@@ -748,11 +850,18 @@ fn markdown_patches(
             let marker = super::super::markdown_blocks::marker_prefix_length(text)
                 .ok_or(DocumentError::AmbiguousProjection)?;
             if text[marker..].trim().is_empty() {
-                let body = if text.ends_with([' ', '\t']) { "<span></span>" } else { " <span></span>" };
+                let body = if text.ends_with([' ', '\t']) {
+                    "<span></span>"
+                } else {
+                    " <span></span>"
+                };
                 // Quote stripping removes source contributors at the next row's
                 // boundary. Address this physical row's ending directly rather
                 // than giving an empty cooked range that neighboring ownership.
-                let at = original.endings.get(reference_line).map(|ending| ending.source.start)
+                let at = original
+                    .endings
+                    .get(reference_line)
+                    .map(|ending| ending.source.start)
                     .ok_or(DocumentError::AmbiguousProjection)?;
                 patches.push(SourcePatch::primary(
                     at..at,
@@ -768,7 +877,10 @@ fn markdown_patches(
         }
         let (prefix, current) = match shared_marker_prefix.filter(|_| line_index == start) {
             Some(at) => (at, original_indent),
-            None => (text.len() - text.trim_start_matches([' ', '\t']).len(), columns(text)),
+            None => (
+                text.len() - text.trim_start_matches([' ', '\t']).len(),
+                columns(text),
+            ),
         };
         let next = if unindent {
             current.saturating_sub(delta)
@@ -776,14 +888,18 @@ fn markdown_patches(
             current + delta
         };
         let mut indentation = " ".repeat(next);
-        if !unindent && line_index == start && blocks[target.first].range.is_empty()
-            && line_index > 0 && !input.text[lines[line_index - 1].clone()].trim().is_empty()
+        if !unindent
+            && line_index == start
+            && blocks[target.first].range.is_empty()
+            && line_index > 0
+            && !input.text[lines[line_index - 1].clone()].trim().is_empty()
             && reference.is_some_and(|reference| !blocks[reference].range.is_empty())
         {
             // An empty nested bullet cannot interrupt its parent's paragraph
             // in GFM (and '-' may instead become a setext underline). A blank
             // source line makes the new empty child an actual list item.
-            let quote = &original.text[quotes[line_index].range.start..quotes[line_index].content_start];
+            let quote =
+                &original.text[quotes[line_index].range.start..quotes[line_index].content_start];
             indentation = format!("{}{quote}{indentation}", document.file_format().spelling());
         }
         patches.push(SourcePatch::primary(
@@ -835,22 +951,39 @@ fn markdown_patches(
         let next_indent = next.map_or(required, |index| columns(&input.text[lines[index].clone()]));
         let new_level = level(&blocks[target.first]).unwrap() - 1;
         if let Some(index) = next.filter(|&index| {
-            contexts[index].as_ref().is_some_and(|context| matches!(context.kind,
+            contexts[index].as_ref().is_some_and(|context| {
+                matches!(context.kind,
                 BlockKind::ListItem { level, ordered: true, ordinal, .. }
-                    if level > new_level && ordinal != 1))
-                && index > 0 && !input.text[lines[index - 1].clone()].trim().is_empty()
+                    if level > new_level && ordinal != 1)
+            }) && index > 0
+                && !input.text[lines[index - 1].clone()].trim().is_empty()
         }) {
             // A retained numbered sibling becomes a child of the lifted item.
             // Starting above one needs a separator to remain a list in GFM.
-            let at = converter.source_range(lines[index].start..lines[index].start).start;
-            let physical = document.state().source_hard_lines.line_at_offset(at)
+            let at = converter
+                .source_range(lines[index].start..lines[index].start)
+                .start;
+            let physical = document
+                .state()
+                .source_hard_lines
+                .line_at_offset(at)
                 .and_then(|line| document.state().source_hard_lines.get(line))
                 .ok_or(DocumentError::AmbiguousProjection)?;
-            let prefix = document.state().source.bytes_in(physical.start..at)
+            let prefix = document
+                .state()
+                .source
+                .bytes_in(physical.start..at)
                 .ok_or(DocumentError::AmbiguousProjection)?;
             let mut separator = prefix;
-            separator.extend(document.encoding().encode_fragment(document.file_format().spelling())?);
-            patches.push(SourcePatch::primary(physical.start..physical.start, separator));
+            separator.extend(
+                document
+                    .encoding()
+                    .encode_fragment(document.file_format().spelling())?,
+            );
+            patches.push(SourcePatch::primary(
+                physical.start..physical.start,
+                separator,
+            ));
         }
         if next.and_then(|index| contexts[index].as_ref()).is_some_and(|context|
             matches!(context.kind, BlockKind::ListItem { level, .. } if level > new_level))
@@ -880,16 +1013,34 @@ mod tests {
     #[test]
     fn front_matter_recognition_does_not_hide_quote_stripped_list_indentation() {
         let source = "> ---\n> - parent\n> - child\n> ---";
-        let mut document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
+        let mut document =
+            Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
+                .unwrap();
         let before = document.text().to_owned();
-        assert!(document.projection().blocks().iter().all(|block| !block.is_front_matter()));
+        assert!(document
+            .projection()
+            .blocks()
+            .iter()
+            .all(|block| !block.is_front_matter()));
         let at = before.find("child").unwrap();
         let transaction = document.prepare_list_indent(at..at, false).unwrap();
         document.commit_model_transaction(transaction).unwrap();
         assert_eq!(document.text(), before);
-        assert_eq!(document.source_bytes(), b"> ---\n> - parent\n>   - child\n> ---");
-        assert!(document.projection().blocks().iter().all(|block| !block.is_front_matter()));
-        let levels: Vec<_> = document.projection().blocks().iter().filter_map(Block::list_level).collect();
+        assert_eq!(
+            document.source_bytes(),
+            b"> ---\n> - parent\n>   - child\n> ---"
+        );
+        assert!(document
+            .projection()
+            .blocks()
+            .iter()
+            .all(|block| !block.is_front_matter()));
+        let levels: Vec<_> = document
+            .projection()
+            .blocks()
+            .iter()
+            .filter_map(Block::list_level)
+            .collect();
         assert_eq!(levels, [0, 1]);
         assert!(document.undo());
         assert_eq!(document.source_bytes(), source.as_bytes());

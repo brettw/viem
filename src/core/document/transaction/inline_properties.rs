@@ -111,16 +111,9 @@ impl Document {
                     .ok_or(DocumentError::AmbiguousProjection)?;
                 Ok(self.encoding().decode_region(&bytes, first)?)
             };
-            let before = scan(
-                full.start.saturating_sub(4096),
-                full.start
-            
-,
-            )?;
+            let before = scan(full.start.saturating_sub(4096), full.start)?;
             let after = scan(
-                full.end
-            
-,
+                full.end,
                 self.source_byte_len().min(full.end.saturating_add(4096)),
             )?;
             let opening = super::super::html::tokenize(&before.text)
@@ -333,11 +326,7 @@ impl Document {
         if edits.is_empty() && !patches.is_empty() {
             edits.push(TextEdit::new(range.start..range.start, ""));
         }
-        self.prepare_text_edits_with_patch_policy(
-            edits,
-            Some(patches),
-            true,
-        )
+        self.prepare_text_edits_with_patch_policy(edits, Some(patches), true)
     }
 
     pub(super) fn prepare_typing_inline_property(
@@ -498,7 +487,10 @@ impl Document {
         // scopes, where reverse-mapping its source offset is intentionally
         // ambiguous even though the selected visible boundary is known.
         let prepared = self.prepare_text_edits_with_patch_policy(
-            vec![TextEdit::new(range.start..range.start, "")], Some(patches), true)?;
+            vec![TextEdit::new(range.start..range.start, "")],
+            Some(patches),
+            true,
+        )?;
         if let PreparedPublication::State(candidate) = &prepared.publication {
             let spans = candidate.projection.style_spans_for_region(&range);
             let mut boundaries = BTreeSet::from([range.start, range.end]);
@@ -518,7 +510,7 @@ impl Document {
                     pair[0],
                     false,
                 )
-                .map_err(|_| DocumentError::VerificationFailed)?;
+                .map_err(|_| DocumentError::InternalInconsistency)?;
                 let mut new = crate::layout::DocumentLayoutStyles::semantic_character_at(
                     &candidate.projection,
                     pair[0],
@@ -548,7 +540,7 @@ impl Document {
                 return Err(DocumentError::VerificationFailed.into());
             }
         }
-    
+
         Ok(prepared)
     }
 }

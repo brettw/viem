@@ -110,11 +110,21 @@ pub(super) fn markdown_label_end(text: &str, start: usize, end: usize) -> Option
     // Brackets inside a grammar-recognized HTML tag or angle autolink do
     // not participate in the surrounding label's bracket balance.
     let source = format!("x {}", &text[start..end]);
-    let atoms: Vec<_> = pulldown_cmark::Parser::new(&source).into_offset_iter()
-        .filter_map(|(event, range)| (range.start >= 2 && matches!(event,
-            pulldown_cmark::Event::InlineHtml(_) | pulldown_cmark::Event::Start(pulldown_cmark::Tag::Link {
-                link_type: pulldown_cmark::LinkType::Autolink | pulldown_cmark::LinkType::Email, ..
-            }))).then(|| start + range.start - 2..start + range.end - 2))
+    let atoms: Vec<_> = pulldown_cmark::Parser::new(&source)
+        .into_offset_iter()
+        .filter_map(|(event, range)| {
+            (range.start >= 2
+                && matches!(
+                    event,
+                    pulldown_cmark::Event::InlineHtml(_)
+                        | pulldown_cmark::Event::Start(pulldown_cmark::Tag::Link {
+                            link_type: pulldown_cmark::LinkType::Autolink
+                                | pulldown_cmark::LinkType::Email,
+                            ..
+                        })
+                ))
+            .then(|| start + range.start - 2..start + range.end - 2)
+        })
         .collect();
     let mut atom = 0;
     let mut at = start + 1;
@@ -123,7 +133,9 @@ pub(super) fn markdown_label_end(text: &str, start: usize, end: usize) -> Option
         if at >= end {
             return None;
         }
-        while atom < atoms.len() && atoms[atom].end <= at { atom += 1; }
+        while atom < atoms.len() && atoms[atom].end <= at {
+            atom += 1;
+        }
         if let Some(range) = atoms.get(atom).filter(|range| range.start == at) {
             at = range.end;
             continue;
@@ -336,9 +348,7 @@ pub(super) fn style_html_links(
 ) {
     let ranges = html_links_from_tokens(input.text.len(), tokens)
         .into_iter()
-        .filter_map(|link| {
-            input.source_hull(&link.range)
-        })
+        .filter_map(|link| input.source_hull(&link.range))
         .collect::<Vec<_>>();
     if ranges.is_empty() {
         return;
@@ -423,7 +433,6 @@ pub(super) fn plain_label(source: &str) -> String {
 impl Document {
     pub(crate) fn link_typing_end(&self, link: &LinkSnapshot) -> Result<usize, DocumentError> {
         Ok(link.range.end)
-    
     }
     pub(crate) fn prepared_link_typing_caret(
         &self,
@@ -489,7 +498,7 @@ impl Document {
             .state()
             .source
             .bytes_in(start..end)
-            .ok_or(DocumentError::VerificationFailed)?;
+            .ok_or(DocumentError::InternalInconsistency)?;
         let decoded = self.encoding().decode_region(&bytes, start)?;
         let input = super::line_endings::normalize(&decoded, self.file_format());
         let source_range = |range: &Range<usize>| -> Option<Range<usize>> {
@@ -499,7 +508,11 @@ impl Document {
                 input
                     .unit(input.unit_partition_point(|unit| unit.normalized.end <= range.start))
                     .map(|unit| unit.source.start..unit.source.start)
-                    .or_else(|| input.last_unit().map(|unit| unit.source.end..unit.source.end))
+                    .or_else(|| {
+                        input
+                            .last_unit()
+                            .map(|unit| unit.source.end..unit.source.end)
+                    })
             } else {
                 None
             }
@@ -522,7 +535,8 @@ impl Document {
             let Some(label_source) = source_range(&link.label) else {
                 continue;
             };
-            let text = self.projection()
+            let text = self
+                .projection()
                 .text_tree()
                 .slice(span.range.clone())
                 .map_err(DocumentError::FormattedTextStorage)?;
@@ -544,8 +558,7 @@ impl Document {
         else {
             return Ok(None);
         };
-        let Some(unit) = input
-            .unit(input.unit_partition_point(|unit| unit.source.end <= raw))
+        let Some(unit) = input.unit(input.unit_partition_point(|unit| unit.source.end <= raw))
         else {
             return Ok(None);
         };
@@ -623,11 +636,22 @@ impl Document {
         // Reference destinations are already resolved in this exact projection.
         if point.document() == self.id() && point.revision() == self.revision() {
             self.text_point(point.offset())?;
-            if let Some(reference) = self.projection().inline_references_for_region(&(point.offset()..point.offset())).into_iter()
-                .find(|reference| reference.range.contains(&point.offset())) { return Ok(Some(reference.destination)); }
+            if let Some(reference) = self
+                .projection()
+                .inline_references_for_region(&(point.offset()..point.offset()))
+                .into_iter()
+                .find(|reference| reference.range.contains(&point.offset()))
+            {
+                return Ok(Some(reference.destination));
+            }
         }
-        if let Some(link) = self.link_snapshot_at(point)? { return Ok(Some(link.destination)); }
-        Ok(self.reference_context_at(point)?.filter(|reference| reference.definition_offset.is_some()).map(|reference| reference.destination))
+        if let Some(link) = self.link_snapshot_at(point)? {
+            return Ok(Some(link.destination));
+        }
+        Ok(self
+            .reference_context_at(point)?
+            .filter(|reference| reference.definition_offset.is_some())
+            .map(|reference| reference.destination))
     }
 
     /// Read only the bounded source owner selected by the link query. Titles
@@ -637,14 +661,21 @@ impl Document {
         if link.destination_source.is_none() {
             return Ok(String::new());
         }
-        let bytes = self.state().source.bytes_in(link.source.clone())
-            .ok_or(DocumentError::VerificationFailed)?;
+        let bytes = self
+            .state()
+            .source
+            .bytes_in(link.source.clone())
+            .ok_or(DocumentError::InternalInconsistency)?;
         let decoded = self.encoding().decode_region(&bytes, link.source.start)?;
         let input = super::line_endings::normalize(&decoded, self.file_format());
-        pulldown_cmark::Parser::new(&input.text).find_map(|event| match event {
-            pulldown_cmark::Event::Start(pulldown_cmark::Tag::Link { title, .. }) => Some(title.into_string()),
-            _ => None,
-        }).ok_or(DocumentError::VerificationFailed)
+        pulldown_cmark::Parser::new(&input.text)
+            .find_map(|event| match event {
+                pulldown_cmark::Event::Start(pulldown_cmark::Tag::Link { title, .. }) => {
+                    Some(title.into_string())
+                }
+                _ => None,
+            })
+            .ok_or(DocumentError::InternalInconsistency)
     }
 
     /// Author copied link metadata without rewriting its label or destination.
@@ -654,31 +685,51 @@ impl Document {
         range: Range<usize>,
         title: &str,
     ) -> Result<PreparedModelTransaction, ModelTransactionError> {
-        if self.format() != Format::Markdown || !self.is_modifiable() || self.is_read_only() || title.len() > MAX_LINK_QUERY_BYTES / 2 {
+        if self.format() != Format::Markdown
+            || !self.is_modifiable()
+            || self.is_read_only()
+            || title.len() > MAX_LINK_QUERY_BYTES / 2
+        {
             return Err(DocumentError::UnsupportedFormatting.into());
         }
-        let link = self.link_snapshot_at(self.text_point(range.start)?)?
+        let link = self
+            .link_snapshot_at(self.text_point(range.start)?)?
             .filter(|link| link.editable && link.range == range)
             .ok_or(DocumentError::UnsupportedFormatting)?;
         if self.link_title(&link)? == title {
             return self.prepare_reprojected_source_patches(Vec::new());
         }
-        let destination = link.destination_source.clone().ok_or(DocumentError::UnsupportedFormatting)?;
-        let escaped = escape_destination(title).replace('"', "&quot;")
-            .replace('\n', "&#10;").replace('\r', "&#13;");
+        let destination = link
+            .destination_source
+            .clone()
+            .ok_or(DocumentError::UnsupportedFormatting)?;
+        let escaped = escape_destination(title)
+            .replace('"', "&quot;")
+            .replace('\n', "&#10;")
+            .replace('\r', "&#13;");
         let escaped = super::projection::markdown_character_references(&escaped, self.encoding());
-        let suffix = if title.is_empty() { ")".to_owned() } else { format!(" \"{escaped}\")") };
+        let suffix = if title.is_empty() {
+            ")".to_owned()
+        } else {
+            format!(" \"{escaped}\")")
+        };
         let prepared = self.prepare_text_edits_with_patch_policy(
             vec![TextEdit::new(range.clone(), &link.text)],
-            Some(vec![SourcePatch::primary(destination.end..link.source.end,
-                self.encoding().encode_fragment(&suffix)?)]),
+            Some(vec![SourcePatch::primary(
+                destination.end..link.source.end,
+                self.encoding().encode_fragment(&suffix)?,
+            )]),
             true,
         )?;
         let candidate = self.prepared_candidate_document(&prepared)?;
-        let actual = candidate.link_snapshot_at(candidate.text_point(range.start)?)?
-            .filter(|actual| actual.range == range && actual.text == link.text
-                && actual.destination == link.destination)
-            .ok_or(DocumentError::VerificationFailed)?;
+        let actual = candidate
+            .link_snapshot_at(candidate.text_point(range.start)?)?
+            .filter(|actual| {
+                actual.range == range
+                    && actual.text == link.text
+                    && actual.destination == link.destination
+            })
+            .ok_or(DocumentError::InternalInconsistency)?;
         if candidate.link_title(&actual)? != title {
             return Err(DocumentError::VerificationFailed.into());
         }
@@ -689,12 +740,21 @@ impl Document {
 /// Recognize complete source constructs through the grammar, including the
 /// precedence of HTML, autolinks, code, and resolved reference links.
 pub(super) fn markdown_links_in(text: &str, range: Range<usize>) -> Vec<InlineLink> {
-    pulldown_cmark::Parser::new(&text[range.clone()]).into_offset_iter().filter_map(|(event, span)| {
-        if !matches!(event, pulldown_cmark::Event::Start(pulldown_cmark::Tag::Link {
-            link_type: pulldown_cmark::LinkType::Inline, ..
-        })) { return None; }
-        markdown_inline_at(text, range.start + span.start, range.start + span.end)
-    }).collect()
+    pulldown_cmark::Parser::new(&text[range.clone()])
+        .into_offset_iter()
+        .filter_map(|(event, span)| {
+            if !matches!(
+                event,
+                pulldown_cmark::Event::Start(pulldown_cmark::Tag::Link {
+                    link_type: pulldown_cmark::LinkType::Inline,
+                    ..
+                })
+            ) {
+                return None;
+            }
+            markdown_inline_at(text, range.start + span.start, range.start + span.end)
+        })
+        .collect()
 }
 
 /// Native link authoring is a document intention, independent of Vim grammar.
@@ -780,20 +840,29 @@ impl Document {
         if first >= last || last - first > MAX_LINK_QUERY_BYTES {
             return Ok(None);
         }
-        let bytes = self.state().source.bytes_in(first..last).ok_or(DocumentError::VerificationFailed)?;
+        let bytes = self
+            .state()
+            .source
+            .bytes_in(first..last)
+            .ok_or(DocumentError::InternalInconsistency)?;
         let decoded = self.encoding().decode_region(&bytes, first)?;
         let input = super::line_endings::normalize(&decoded, self.file_format());
         let source_range = |range: &Range<usize>| -> Option<Range<usize>> {
-            input.source_hull(range).or_else(|| range.is_empty().then(|| {
-                input.unit(input.unit_partition_point(|unit| unit.normalized.end <= range.start))
-                    .map_or(last..last, |unit| unit.source.start..unit.source.start)
-            }))
+            input.source_hull(range).or_else(|| {
+                range.is_empty().then(|| {
+                    input
+                        .unit(input.unit_partition_point(|unit| unit.normalized.end <= range.start))
+                        .map_or(last..last, |unit| unit.source.start..unit.source.start)
+                })
+            })
         };
         for link in markdown_links_in(&input.text, 0..input.text.len()) {
             if !link.label.is_empty() {
                 continue;
             }
-            let (Some(source), Some(label_source)) = (source_range(&link.range), source_range(&link.label)) else {
+            let (Some(source), Some(label_source)) =
+                (source_range(&link.range), source_range(&link.label))
+            else {
                 continue;
             };
             return Ok(Some(LinkSnapshot {
@@ -845,7 +914,11 @@ impl Document {
             return Ok(false);
         }
         let open = self.encoding().encode_fragment("<")?;
-        Ok(self.state().source.bytes_in(link.source.start..link.source.start + open.len()).as_deref()
+        Ok(self
+            .state()
+            .source
+            .bytes_in(link.source.start..link.source.start + open.len())
+            .as_deref()
             != Some(open.as_slice()))
     }
 
@@ -888,9 +961,14 @@ impl Document {
         // The URL itself is the plainest label: link text recognizes no
         // autolink. Escape it only when its punctuation would form syntax.
         let mut explicit = None;
-        for label in [link.text.clone(), escape_label(&link.text)].into_iter().skip(usize::from(!plain)) {
+        for label in [link.text.clone(), escape_label(&link.text)]
+            .into_iter()
+            .skip(usize::from(!plain))
+        {
             let replacement = self.encoding().encode_fragment(&format!(
-                "[{label}](<{}>)", escape_destination(&link.destination)))?;
+                "[{label}](<{}>)",
+                escape_destination(&link.destination)
+            ))?;
             let candidate = Document::from_bytes_with_file_format(
                 replacement.clone(),
                 self.encoding(),
@@ -908,7 +986,8 @@ impl Document {
             return Err(DocumentError::VerificationFailed.into());
         };
         let patch = SourcePatch::primary(link.source.clone(), replacement);
-        let prepared = self.prepare_text_edits_with_patch_policy(Vec::new(), Some(vec![patch]), true)?;
+        let prepared =
+            self.prepare_text_edits_with_patch_policy(Vec::new(), Some(vec![patch]), true)?;
         Ok((prepared, range))
     }
 
@@ -923,19 +1002,40 @@ impl Document {
         let mut patches = Vec::new();
         let mut seen = std::collections::BTreeSet::new();
         for edit in edits {
-            let Some(link) = self.link_at_boundary(edit.range.start, BoundaryAffinity::Downstream)?
-                .filter(|link| link.editable && link.destination_source.is_none()
-                    && link.range.start <= edit.range.start && edit.range.end <= link.range.end
-                    && edit.range != link.range)
-            else { continue; };
-            if !seen.insert(link.source.start) { continue; }
-            let Some(selected) = self.projection().source_range(edit.range.clone())
-                .filter(|source| link.source.start <= source.start && source.end <= link.source.end)
-            else { continue; };
-            let mut candidate = self.state().source.bytes_in(link.source.clone()).ok_or(DocumentError::AmbiguousProjection)?;
+            let Some(link) = self
+                .link_at_boundary(edit.range.start, BoundaryAffinity::Downstream)?
+                .filter(|link| {
+                    link.editable
+                        && link.destination_source.is_none()
+                        && link.range.start <= edit.range.start
+                        && edit.range.end <= link.range.end
+                        && edit.range != link.range
+                })
+            else {
+                continue;
+            };
+            if !seen.insert(link.source.start) {
+                continue;
+            }
+            let Some(selected) =
+                self.projection()
+                    .source_range(edit.range.clone())
+                    .filter(|source| {
+                        link.source.start <= source.start && source.end <= link.source.end
+                    })
+            else {
+                continue;
+            };
+            let mut candidate = self
+                .state()
+                .source
+                .bytes_in(link.source.clone())
+                .ok_or(DocumentError::AmbiguousProjection)?;
             let syntax = self.escape_markdown_source_text(selected.start, &edit.replacement)?;
-            candidate.splice(selected.start - link.source.start..selected.end - link.source.start,
-                self.encoding().encode_fragment(&syntax)?);
+            candidate.splice(
+                selected.start - link.source.start..selected.end - link.source.start,
+                self.encoding().encode_fragment(&syntax)?,
+            );
             let mut expected = link.text.clone();
             let local = edit.range.start - link.range.start..edit.range.end - link.range.start;
             // A label whose text does not span its displayed range cannot be
@@ -944,9 +1044,17 @@ impl Document {
                 return Err(DocumentError::AmbiguousProjection.into());
             }
             expected.replace_range(local, &edit.replacement);
-            let candidate = Document::from_bytes_with_file_format(candidate, self.encoding(), Format::Markdown, self.file_format())?;
-            if candidate.text() == expected { continue; }
-            let (canonical, _) = self.prepare_canonical_autolink(edit.range.clone(), BoundaryAffinity::Downstream)?;
+            let candidate = Document::from_bytes_with_file_format(
+                candidate,
+                self.encoding(),
+                Format::Markdown,
+                self.file_format(),
+            )?;
+            if candidate.text() == expected {
+                continue;
+            }
+            let (canonical, _) =
+                self.prepare_canonical_autolink(edit.range.clone(), BoundaryAffinity::Downstream)?;
             patches.extend_from_slice(canonical.summary().source_patches());
         }
         Ok(patches)
@@ -1158,7 +1266,8 @@ impl Document {
         &self,
         range: Range<usize>,
     ) -> Result<(PreparedModelTransaction, usize), ModelTransactionError> {
-        if !self.is_modifiable() || self.is_read_only()
+        if !self.is_modifiable()
+            || self.is_read_only()
             || !self.format().is_markdown()
             || range.is_empty()
             || range.len() > MAX_LINK_QUERY_BYTES / 2
@@ -1200,7 +1309,7 @@ impl Document {
         {
             return Err(DocumentError::VerificationFailed.into());
         }
-    
+
         Ok((prepared, caret))
     }
 
@@ -1272,14 +1381,20 @@ impl Document {
     }
 
     pub(super) fn html_link_opening(&self, destination: &str) -> Result<Vec<u8>, DocumentError> {
-        let escaped = destination.replace('&', "&amp;").replace('"', "&quot;")
-            .replace('<', "&lt;").replace('>', "&gt;");
-        Ok(self.encoding().encode_fragment(&format!(r#"<a href="{escaped}">"#))?)
+        let escaped = destination
+            .replace('&', "&amp;")
+            .replace('"', "&quot;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
+        Ok(self
+            .encoding()
+            .encode_fragment(&format!(r#"<a href="{escaped}">"#))?)
     }
 
     pub fn can_insert_link(&self, range: Range<usize>) -> bool {
         if !self.format().is_markdown()
-            || !self.is_modifiable() || self.is_read_only()
+            || !self.is_modifiable()
+            || self.is_read_only()
             || range.start > range.end
             || range.len() > MAX_LINK_QUERY_BYTES / 2
             || self.text_point(range.start).is_err()
@@ -1304,7 +1419,8 @@ impl Document {
             .blocks_for_region(&range)
             .iter()
             .any(|block| {
-                (block.markdown_html && !self.raw_table_prose(&range)
+                (block.markdown_html
+                    && !self.raw_table_prose(&range)
                     && !self.is_standalone_html_image_edge(&range, block))
                     || block.thematic_break
             })
@@ -1410,11 +1526,13 @@ impl Document {
             // An adjacent link is a new owner, not text inserted into the
             // existing label. Its outer source boundary includes the hidden
             // brackets/destination which an ordinary caret insertion omits.
-            if let Some(link) = self.link_at_boundary(range.start, BoundaryAffinity::Downstream)?
+            if let Some(link) = self
+                .link_at_boundary(range.start, BoundaryAffinity::Downstream)?
                 .filter(|link| link.editable && link.range.start == range.start)
             {
                 source_range = link.source.start..link.source.start;
-            } else if let Some(link) = self.link_at_boundary(range.start, BoundaryAffinity::Upstream)?
+            } else if let Some(link) = self
+                .link_at_boundary(range.start, BoundaryAffinity::Upstream)?
                 .filter(|link| link.editable && link.range.end == range.start)
             {
                 source_range = link.source.end..link.source.end;
@@ -1432,14 +1550,15 @@ impl Document {
             self.state()
                 .source
                 .bytes_in(label)
-                .ok_or(DocumentError::VerificationFailed)?
+                .ok_or(DocumentError::InternalInconsistency)?
         } else if let Some(link) = existing
             .as_ref()
             .filter(|link| link.destination_source.is_some() && !link.text.is_empty())
         {
             self.replacement_link_label(link, &text)?
         } else if raw_cell {
-            self.encoding().encode_fragment(&self.html_cell_literal(&text))?
+            self.encoding()
+                .encode_fragment(&self.html_cell_literal(&text))?
         } else {
             self.encoding().encode_fragment(&escape_label(&text))?
         };
@@ -1468,21 +1587,21 @@ impl Document {
                     self.state()
                         .source
                         .bytes_in(source_range.start..link.label_source.start)
-                        .ok_or(DocumentError::VerificationFailed)?,
+                        .ok_or(DocumentError::InternalInconsistency)?,
                 );
                 replacement.extend(label_bytes);
                 replacement.extend(
                     self.state()
                         .source
                         .bytes_in(link.label_source.end..dest.start)
-                        .ok_or(DocumentError::VerificationFailed)?,
+                        .ok_or(DocumentError::InternalInconsistency)?,
                 );
                 if destination == link.destination {
                     replacement.extend(
                         self.state()
                             .source
                             .bytes_in(dest.clone())
-                            .ok_or(DocumentError::VerificationFailed)?,
+                            .ok_or(DocumentError::InternalInconsistency)?,
                     );
                 } else {
                     replacement.extend(
@@ -1494,7 +1613,7 @@ impl Document {
                     self.state()
                         .source
                         .bytes_in(dest.end..source_range.end)
-                        .ok_or(DocumentError::VerificationFailed)?,
+                        .ok_or(DocumentError::InternalInconsistency)?,
                 );
             } else {
                 let label = self.encoding().decode_region(&label_bytes, 0)?.text;
@@ -1516,7 +1635,9 @@ impl Document {
         let mut link_source_start = source_range.start;
         if !raw_cell && existing.is_none() && text == old_text {
             if let Some((source, balanced, start)) = self.wrapped_inline_source(
-                &range, "[", &format!("](<{}>)", escape_destination(&destination)),
+                &range,
+                "[",
+                &format!("](<{}>)", escape_destination(&destination)),
             )? {
                 source_range = source;
                 replacement = balanced;
@@ -1536,7 +1657,9 @@ impl Document {
             true,
         )?;
         if authored {
-            link_source_start = prepared.summary().authored_source_start(&source_range, &replacement);
+            link_source_start = prepared
+                .summary()
+                .authored_source_start(&source_range, &replacement);
         }
         let candidate = self.prepared_candidate_document(&prepared)?;
         if candidate
@@ -1572,11 +1695,26 @@ impl Document {
     /// Run the existing semantic replacement policy on a bounded inline
     /// fragment. The wrapper keeps label punctuation in inline context and
     /// supplies a stable owner while the first character's styles are retained.
-    pub(super) fn reference_label_replacement(&self, range: Range<usize>, text: &str) -> Result<Vec<u8>, ModelTransactionError> {
-        let reference = self.projection().inline_references_for_region(&range).into_iter().find(|r| r.range == range)
+    pub(super) fn reference_label_replacement(
+        &self,
+        range: Range<usize>,
+        text: &str,
+    ) -> Result<Vec<u8>, ModelTransactionError> {
+        let reference = self
+            .projection()
+            .inline_references_for_region(&range)
+            .into_iter()
+            .find(|r| r.range == range)
             .ok_or(DocumentError::UnsupportedFormatting)?;
-        let link = LinkSnapshot { range, text: String::new(), destination: reference.destination,
-            source: reference.source, label_source: reference.label_source, destination_source: None, editable: true };
+        let link = LinkSnapshot {
+            range,
+            text: String::new(),
+            destination: reference.destination,
+            source: reference.source,
+            label_source: reference.label_source,
+            destination_source: None,
+            editable: true,
+        };
         self.replacement_link_label(&link, text)
     }
 
@@ -1590,7 +1728,7 @@ impl Document {
             self.state()
                 .source
                 .bytes_in(link.label_source.clone())
-                .ok_or(DocumentError::VerificationFailed)?,
+                .ok_or(DocumentError::InternalInconsistency)?,
         );
         bytes.extend(self.encoding().encode_fragment("](viem-label)")?);
         let mut fragment = Document::from_bytes_with_file_format(
@@ -1636,10 +1774,7 @@ impl Document {
         let mut slugs = std::collections::HashMap::<String, usize>::new();
         let mut index = 0;
         let mut decoded_bytes = 0usize;
-        while let Some((found, block)) = self
-            .projection()
-            .heading_after(index)
-        {
+        while let Some((found, block)) = self.projection().heading_after(index) {
             index = found + 1;
             let level = match block.kind {
                 BlockKind::Heading(level) => level,
@@ -1719,7 +1854,8 @@ impl Document {
     pub(crate) fn link_fragment_source_line(fragment: &str) -> Option<usize> {
         let ordinal = |digits: &str| {
             (!digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()))
-                .then(|| digits.parse::<usize>().ok()?.checked_sub(1)).flatten()
+                .then(|| digits.parse::<usize>().ok()?.checked_sub(1))
+                .flatten()
         };
         let digits = fragment.strip_prefix('L')?;
         if let Some((first, last)) = digits.split_once("-L") {
@@ -1734,7 +1870,10 @@ impl Document {
     /// heading blocks. Explicit navigation resolves its GitHub heading
     /// fragments from source with the same names as Preview, placing the
     /// caret at the start of the heading's first physical line.
-    pub fn find_markdown_source_fragment(&self, fragment: &str) -> Result<Option<usize>, DocumentError> {
+    pub fn find_markdown_source_fragment(
+        &self,
+        fragment: &str,
+    ) -> Result<Option<usize>, DocumentError> {
         use pulldown_cmark::{Event, Options, Tag, TagEnd};
         if fragment.is_empty() {
             return Ok(Some(0));
@@ -1743,14 +1882,18 @@ impl Document {
         let decoded = self.encoding().decode(&bytes)?;
         let input = super::line_endings::normalize(&decoded, self.file_format());
         let grammar = super::markdown_syntax::grammar_text(&input);
-        let parse_start = super::markdown_front_matter::recognize(&grammar)
-            .map_or(0, |front| front.range.end);
+        let parse_start =
+            super::markdown_front_matter::recognize(&grammar).map_or(0, |front| front.range.end);
         let mut slugs = std::collections::HashMap::<String, usize>::new();
         let mut heading: Option<(usize, String)> = None;
         let options = Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES;
-        for (event, range) in pulldown_cmark::Parser::new_ext(&grammar[parse_start..], options).into_offset_iter() {
+        for (event, range) in
+            pulldown_cmark::Parser::new_ext(&grammar[parse_start..], options).into_offset_iter()
+        {
             match event {
-                Event::Start(Tag::Heading { .. }) => heading = Some((range.start + parse_start, String::new())),
+                Event::Start(Tag::Heading { .. }) => {
+                    heading = Some((range.start + parse_start, String::new()))
+                }
                 Event::Text(value) | Event::Code(value) => {
                     if let Some((_, label)) = heading.as_mut() {
                         label.push_str(&value);
@@ -1762,11 +1905,15 @@ impl Document {
                     }
                 }
                 Event::End(TagEnd::Heading(_)) => {
-                    let Some((start, label)) = heading.take() else { continue };
+                    let Some((start, label)) = heading.take() else {
+                        continue;
+                    };
                     if unique_heading_slug(&label, &mut slugs) != fragment {
                         continue;
                     }
-                    let line = input.endings.partition_point(|ending| ending.normalized.start < start);
+                    let line = input
+                        .endings
+                        .partition_point(|ending| ending.normalized.start < start);
                     return self
                         .state()
                         .source_hard_lines
@@ -1817,7 +1964,9 @@ impl Document {
         let input_truncated = self.visit_link_headings(256 * 1024, |heading| {
             // Empty headings still participate in fragment numbering, but
             // offer no label to choose in the destination picker.
-            if heading.text.trim().is_empty() { return true; }
+            if heading.text.trim().is_empty() {
+                return true;
+            }
             retained = retained
                 .saturating_add(heading.text.len())
                 .saturating_add(heading.destination.len());
@@ -1835,7 +1984,10 @@ impl Document {
 
 /// GitHub's heading anchor: lowercase, spaces to hyphens, punctuation other
 /// than `-` and `_` removed, with `-1`, `-2`, ... for repeated names.
-fn unique_heading_slug(label: &str, slugs: &mut std::collections::HashMap<String, usize>) -> String {
+fn unique_heading_slug(
+    label: &str,
+    slugs: &mut std::collections::HashMap<String, usize>,
+) -> String {
     let base: String = label
         .trim()
         .to_lowercase()
@@ -1875,9 +2027,7 @@ pub(super) fn protect_unlinked_label(label: &str) -> String {
         if at < consumed || code.iter().any(|range| range.contains(&at)) {
             continue;
         }
-        if let Some((end, _)) =
-            super::markdown_syntax::autolink(&label, at, label.len())
-        {
+        if let Some((end, _)) = super::markdown_syntax::autolink(&label, at, label.len()) {
             links.push(at..end);
             consumed = end;
         }

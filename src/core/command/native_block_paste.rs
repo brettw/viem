@@ -99,7 +99,7 @@ impl CommandInterpreter {
                         document.history_status().current.node,
                         crate::document::HistoryRestoration::new(before_flush, after_flush),
                     )
-                    .map_err(|_| DocumentError::VerificationFailed)?;
+                    .map_err(|_| DocumentError::InternalInconsistency)?;
             }
 
             // The Normal cursor used to finish collection can floor at EOF.
@@ -117,8 +117,9 @@ impl CommandInterpreter {
             let before_paste = paste_positions.history_snapshot();
             let before_paste_revision = document.revision();
             let recording_suppressed = self.set_macro_recording_suppressed(true);
-            let (pasted, paste_map) = document
-                .capture_position_maps(|document| self.paste_platform_clipboard(document, None, key, None));
+            let (pasted, paste_map) = document.capture_position_maps(|document| {
+                self.paste_platform_clipboard(document, None, key, None)
+            });
             self.set_macro_recording_suppressed(recording_suppressed);
             let pasted = pasted?;
             if pasted.status != CommandStatus::Complete {
@@ -143,7 +144,7 @@ impl CommandInterpreter {
                         document.history_status().current.node,
                         crate::document::HistoryRestoration::new(before_paste, after_paste),
                     )
-                    .map_err(|_| DocumentError::VerificationFailed)?;
+                    .map_err(|_| DocumentError::InternalInconsistency)?;
             }
             flushed.merge(pasted);
             self.position_revision = Some(document.revision());

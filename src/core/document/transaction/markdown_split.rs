@@ -6,33 +6,60 @@ use crate::document::BlockKind;
 /// source spelling produced them. Only added logical boundaries split prose.
 /// A move, an undo or a change to the view is not an insertion.
 pub(super) fn verify_inserted_breaks(
-    document: &Document, prepared: &PreparedModelTransaction,
+    document: &Document,
+    prepared: &PreparedModelTransaction,
 ) -> Result<(), DocumentError> {
-    if !document.format().is_markdown() || !matches!(prepared.summary.kind, ModelChangeKind::TextEdits | ModelChangeKind::SemanticStyle) {
+    if !document.format().is_markdown()
+        || !matches!(
+            prepared.summary.kind,
+            ModelChangeKind::TextEdits | ModelChangeKind::SemanticStyle
+        )
+    {
         return Ok(());
     }
-    let PreparedPublication::State(state) = &prepared.publication else { return Ok(()) };
+    let PreparedPublication::State(state) = &prepared.publication else {
+        return Ok(());
+    };
     // Cheap rejection for the common single-character edit. Compound
     // edits can insert and delete breaks at different locations.
     let splices = prepared.summary.formatted_splices();
-    if splices.len() == 1 && state.projection.hard_line_count() <= document.projection().hard_line_count() {
+    if splices.len() == 1
+        && state.projection.hard_line_count() <= document.projection().hard_line_count()
+    {
         return Ok(());
     }
     let mut delta = 0isize;
     for (index, splice) in splices.iter().enumerate() {
         let old = splice.old_range();
-        let start = old.start.checked_add_signed(delta).ok_or(DocumentError::VerificationFailed)?;
+        let start = old
+            .start
+            .checked_add_signed(delta)
+            .ok_or(DocumentError::InternalInconsistency)?;
         let new = start..start + splice.inserted_len();
         delta += new.len() as isize - old.len() as isize;
         let breaks = |projection: &FormattedDocument, range: &Range<usize>| {
-            let line = |at| projection.hard_line_at_offset(at).ok_or(DocumentError::VerificationFailed);
+            let line = |at| {
+                projection
+                    .hard_line_at_offset(at)
+                    .ok_or(DocumentError::InternalInconsistency)
+            };
             Ok::<_, DocumentError>(line(range.end)? - line(range.start)?)
         };
-        if new.is_empty() || breaks(&state.projection, &new)? <= breaks(document.projection(), &old)? {
+        if new.is_empty()
+            || breaks(&state.projection, &new)? <= breaks(document.projection(), &old)?
+        {
             continue;
         }
-        let left = if index == 0 { 0 } else { splices[index - 1].old_range().end };
-        let right = splices.get(index + 1).map_or(document.projection().text_tree().byte_len(), |s| s.old_range().start);
+        let left = if index == 0 {
+            0
+        } else {
+            splices[index - 1].old_range().end
+        };
+        let right = splices
+            .get(index + 1)
+            .map_or(document.projection().text_tree().byte_len(), |s| {
+                s.old_range().start
+            });
         verify_retained_sides(document, prepared, &old, left..right)?;
     }
     Ok(())
@@ -47,7 +74,12 @@ pub(super) fn verify_survivors(
     prepared: &PreparedModelTransaction,
     range: &Range<usize>,
 ) -> Result<(), DocumentError> {
-    verify_retained_sides(document, prepared, range, 0..document.projection().text_tree().byte_len())
+    verify_retained_sides(
+        document,
+        prepared,
+        range,
+        0..document.projection().text_tree().byte_len(),
+    )
 }
 
 fn verify_retained_sides(
@@ -56,37 +88,76 @@ fn verify_retained_sides(
     range: &Range<usize>,
     bounds: Range<usize>,
 ) -> Result<(), DocumentError> {
-    let PreparedPublication::State(state) = &prepared.publication else { return Ok(()) };
+    let PreparedPublication::State(state) = &prepared.publication else {
+        return Ok(());
+    };
     let before = document.projection();
     let after = &state.projection;
     let mut candidate = None;
     for (at, left) in [(range.start, true), (range.end, false)] {
-        let Some(block) = crate::document::edit_boundary::paragraph_at(document, at)? else { continue };
-        if block.markdown_html || block.style.is_code_block() || block.thematic_break
-            || before.table_cell_at(at).is_some() { continue; }
-        let region = if left { block.range.start.max(bounds.start)..at } else { at..block.range.end.min(bounds.end) };
-        if region.is_empty() { continue; }
+        let Some(block) = crate::document::edit_boundary::paragraph_at(document, at)? else {
+            continue;
+        };
+        if block.markdown_html
+            || block.style.is_code_block()
+            || block.thematic_break
+            || before.table_cell_at(at).is_some()
+        {
+            continue;
+        }
+        let region = if left {
+            block.range.start.max(bounds.start)..at
+        } else {
+            at..block.range.end.min(bounds.end)
+        };
+        if region.is_empty() {
+            continue;
+        }
         // Map the outer edge inward. The split itself can have several
         // source-backed destinations (for example a newly inserted table).
         let edge = if left { region.start } else { region.end };
-        let mapped = prepared.text_position_map().map_text_point(
-            document.text_point(edge)?,
-            if left { Association::AfterInsertion } else { Association::BeforeInsertion },
-            if left { BoundaryAffinity::Downstream } else { BoundaryAffinity::Upstream },
-            DeletionRecovery::PreferFollowingThenPreceding,
-        ).map_err(|_| DocumentError::VerificationFailed)?.value().ok_or(DocumentError::VerificationFailed)?.offset();
-        let start = mapped.checked_sub(if left { 0 } else { region.len() })
-            .ok_or(DocumentError::VerificationFailed)?;
+        let mapped = prepared
+            .text_position_map()
+            .map_text_point(
+                document.text_point(edge)?,
+                if left {
+                    Association::AfterInsertion
+                } else {
+                    Association::BeforeInsertion
+                },
+                if left {
+                    BoundaryAffinity::Downstream
+                } else {
+                    BoundaryAffinity::Upstream
+                },
+                DeletionRecovery::PreferFollowingThenPreceding,
+            )
+            .map_err(|_| DocumentError::InternalInconsistency)?
+            .value()
+            .ok_or(DocumentError::InternalInconsistency)?
+            .offset();
+        let start = mapped
+            .checked_sub(if left { 0 } else { region.len() })
+            .ok_or(DocumentError::InternalInconsistency)?;
         // An item split deliberately creates a new sibling. Compare the
         // enclosing path, not snapshot-local container IDs or ordinals.
         // The list paragraph operation additionally verifies item identity.
-        let retained = after.blocks_for_region(&(start..start + region.len())).into_iter()
-            .find(|b| b.range.contains(&start)).ok_or(DocumentError::VerificationFailed)?;
+        let retained = after
+            .blocks_for_region(&(start..start + region.len()))
+            .into_iter()
+            .find(|b| b.range.contains(&start))
+            .ok_or(DocumentError::VerificationFailed)?;
         // A recognized fence converts prose to literal code. An ordered
         // marker beyond CommonMark's nine digits becomes literal text.
         if retained.style.is_code_block()
-            || matches!(block.kind, BlockKind::ListItem { ordered: true, ordinal: 999_999_999.., .. })
-                && retained.list_level().is_none()
+            || matches!(
+                block.kind,
+                BlockKind::ListItem {
+                    ordered: true,
+                    ordinal: 999_999_999..,
+                    ..
+                }
+            ) && retained.list_level().is_none()
         {
             continue;
         }
@@ -94,10 +165,15 @@ fn verify_retained_sides(
         // joins the selected paragraphs under their surviving owner.
         // The right tail inherits that owner, but keeps its inline style.
         let joined = !left && range.start < block.range.start;
-        if !joined && (retained.style != block.style
-            || retained.quote_depth != block.quote_depth || retained.list_level() != block.list_level()
-            || !retained.containers.iter().map(|m| &m.container.kind)
-                .eq(block.containers.iter().map(|m| &m.container.kind)))
+        if !joined
+            && (retained.style != block.style
+                || retained.quote_depth != block.quote_depth
+                || retained.list_level() != block.list_level()
+                || !retained
+                    .containers
+                    .iter()
+                    .map(|m| &m.container.kind)
+                    .eq(block.containers.iter().map(|m| &m.container.kind)))
         {
             return Err(DocumentError::VerificationFailed);
         }
@@ -114,15 +190,19 @@ fn verify_retained_sides(
             }).collect::<Vec<_>>()
         };
         let original = links(before, &region);
-        if original.is_empty() { continue; }
+        if original.is_empty() {
+            continue;
+        }
         let mut current = links(after, &to).into_iter();
         let new = match &candidate {
             Some(new) => new,
             None => candidate.insert(document.prepared_candidate_document(prepared)?),
         };
         for link in original {
-            if !current.any(|span| span == link) || document.link_at(document.text_point(region.start + link.start)?)?
-                != new.link_at(new.text_point(start + link.start)?)? {
+            if !current.any(|span| span == link)
+                || document.link_at(document.text_point(region.start + link.start)?)?
+                    != new.link_at(new.text_point(start + link.start)?)?
+            {
                 return Err(DocumentError::VerificationFailed);
             }
         }
@@ -151,53 +231,98 @@ enum ScopeStyle {
 /// nesting. Only crossed scopes are split, with complete selected delimiters
 /// carried into the wrapper and enclosing scopes left in place.
 impl Document {
-pub(crate) fn wrapped_inline_source(
-    &self,
-    range: &Range<usize>,
-    opening: &str,
-    closing: &str,
-) -> Result<Option<(Range<usize>, Vec<u8>, usize)>, ModelTransactionError> {
-    let document = self;
-    if document.format() != Format::Markdown || range.is_empty() {
-        return Ok(None);
+    pub(crate) fn wrapped_inline_source(
+        &self,
+        range: &Range<usize>,
+        opening: &str,
+        closing: &str,
+    ) -> Result<Option<(Range<usize>, Vec<u8>, usize)>, ModelTransactionError> {
+        let document = self;
+        if document.format() != Format::Markdown || range.is_empty() {
+            return Ok(None);
+        }
+        let projection = document.projection();
+        let Some(line) = projection
+            .hard_line_at_offset(range.start)
+            .and_then(|index| projection.hard_line_range(index))
+        else {
+            return Ok(None);
+        };
+        if range.end > line.end {
+            return Ok(None);
+        }
+        let Some(mut scopes) = inline_scopes(document, range, &line)? else {
+            return Ok(None);
+        };
+        scopes
+            .retain(|scope| scope.formatted.start < range.end && range.start < scope.formatted.end);
+        if !scopes.iter().any(|scope| {
+            (scope.formatted.start < range.start
+                && range.start < scope.formatted.end
+                && scope.formatted.end < range.end)
+                || (range.start < scope.formatted.start
+                    && scope.formatted.start < range.end
+                    && range.end < scope.formatted.end)
+                || range.start <= scope.formatted.start && scope.formatted.end <= range.end
+        }) {
+            return Ok(None);
+        }
+        scopes.sort_by_key(|scope| (scope.opening.start, std::cmp::Reverse(scope.closing.end)));
+        let mut source = projection
+            .source_range(range.clone())
+            .ok_or(DocumentError::AmbiguousProjection)?;
+        for scope in &scopes {
+            if range.start <= scope.formatted.start {
+                source.start = source.start.min(scope.opening.start);
+            }
+            if scope.formatted.end <= range.end {
+                source.end = source.end.max(scope.closing.end);
+            }
+        }
+        let left: Vec<_> = scopes
+            .iter()
+            .filter(|scope| {
+                scope.opening.end <= source.start
+                    && source.start <= scope.closing.start
+                    && scope.formatted.end < range.end
+            })
+            .collect();
+        let right: Vec<_> = scopes
+            .iter()
+            .filter(|scope| {
+                scope.opening.end <= source.end
+                    && source.end <= scope.closing.start
+                    && range.start < scope.formatted.start
+            })
+            .collect();
+        let mut syntax = String::new();
+        for scope in left.iter().rev() {
+            syntax.push_str(&scope.closing_marker);
+        }
+        let wrapper_source = source.start + document.encoding().encode_fragment(&syntax)?.len();
+        syntax.push_str(opening);
+        for scope in &left {
+            syntax.push_str(&scope.marker);
+        }
+        let mut replacement = document.encoding().encode_fragment(&syntax)?;
+        replacement.extend(
+            document
+                .state()
+                .source
+                .bytes_in(source.clone())
+                .ok_or(DocumentError::AmbiguousProjection)?,
+        );
+        syntax.clear();
+        for scope in right.iter().rev() {
+            syntax.push_str(&scope.closing_marker);
+        }
+        syntax.push_str(closing);
+        for scope in &right {
+            syntax.push_str(&scope.marker);
+        }
+        replacement.extend(document.encoding().encode_fragment(&syntax)?);
+        Ok(Some((source, replacement, wrapper_source)))
     }
-    let projection = document.projection();
-    let Some(line) = projection.hard_line_at_offset(range.start)
-        .and_then(|index| projection.hard_line_range(index)) else { return Ok(None); };
-    if range.end > line.end { return Ok(None); }
-    let Some(mut scopes) = inline_scopes(document, range, &line)? else { return Ok(None); };
-    scopes.retain(|scope| scope.formatted.start < range.end && range.start < scope.formatted.end);
-    if !scopes.iter().any(|scope|
-        (scope.formatted.start < range.start && range.start < scope.formatted.end && scope.formatted.end < range.end)
-        || (range.start < scope.formatted.start && scope.formatted.start < range.end && range.end < scope.formatted.end)
-        || range.start <= scope.formatted.start && scope.formatted.end <= range.end)
-    { return Ok(None); }
-    scopes.sort_by_key(|scope| (scope.opening.start, std::cmp::Reverse(scope.closing.end)));
-    let mut source = projection.source_range(range.clone()).ok_or(DocumentError::AmbiguousProjection)?;
-    for scope in &scopes {
-        if range.start <= scope.formatted.start { source.start = source.start.min(scope.opening.start); }
-        if scope.formatted.end <= range.end { source.end = source.end.max(scope.closing.end); }
-    }
-    let left: Vec<_> = scopes.iter().filter(|scope|
-        scope.opening.end <= source.start && source.start <= scope.closing.start
-        && scope.formatted.end < range.end).collect();
-    let right: Vec<_> = scopes.iter().filter(|scope|
-        scope.opening.end <= source.end && source.end <= scope.closing.start
-        && range.start < scope.formatted.start).collect();
-    let mut syntax = String::new();
-    for scope in left.iter().rev() { syntax.push_str(&scope.closing_marker); }
-    let wrapper_source = source.start + document.encoding().encode_fragment(&syntax)?.len();
-    syntax.push_str(opening);
-    for scope in &left { syntax.push_str(&scope.marker); }
-    let mut replacement = document.encoding().encode_fragment(&syntax)?;
-    replacement.extend(document.state().source.bytes_in(source.clone()).ok_or(DocumentError::AmbiguousProjection)?);
-    syntax.clear();
-    for scope in right.iter().rev() { syntax.push_str(&scope.closing_marker); }
-    syntax.push_str(closing);
-    for scope in &right { syntax.push_str(&scope.marker); }
-    replacement.extend(document.encoding().encode_fragment(&syntax)?);
-    Ok(Some((source, replacement, wrapper_source)))
-}
 }
 
 fn scope_style(application: &StyleApplication) -> Option<ScopeStyle> {
@@ -208,8 +333,11 @@ fn scope_style(application: &StyleApplication) -> Option<ScopeStyle> {
             (StyleProperty::CharacterUnderline, properties.underline),
             (StyleProperty::CharacterSuperscript, properties.superscript),
             (StyleProperty::CharacterSubscript, properties.subscript),
-        ].into_iter().find_map(|(property, enabled)|
-            (enabled == Some(true)).then_some(ScopeStyle::Character(property))),
+        ]
+        .into_iter()
+        .find_map(|(property, enabled)| {
+            (enabled == Some(true)).then_some(ScopeStyle::Character(property))
+        }),
         _ => None,
     }
 }
@@ -221,14 +349,21 @@ pub(super) fn patches(
 ) -> Result<Option<Vec<SourcePatch>>, ModelTransactionError> {
     if document.format().is_markdown() && replacement.contains('\n') {
         if let Some(block) = crate::document::edit_boundary::paragraph_at(document, range.start)?
-            .filter(|block| range.end < block.range.end && !block.markdown_html && !block.style.is_code_block()
-                && (block.heading_level().is_some() || block.list_level().is_some() || block.quote_depth > 0))
+            .filter(|block| {
+                range.end < block.range.end
+                    && !block.markdown_html
+                    && !block.style.is_code_block()
+                    && (block.heading_level().is_some()
+                        || block.list_level().is_some()
+                        || block.quote_depth > 0)
+            })
         {
             let prefix = document.markdown_continuation_prefix(&block, range.start)?;
             let mut separator = prose_separator(&block, true, &prefix);
             // A marker with no body cannot own an indented continuation
             // after a blank line. Materialize the empty left paragraph.
-            if range.start == block.range.start && block.list_level().is_some()
+            if range.start == block.range.start
+                && block.list_level().is_some()
                 && replacement.starts_with('\n')
             {
                 separator.insert_str(0, "<span></span>");
@@ -251,11 +386,23 @@ pub(super) fn hard_break_patches(
 /// A heading marker is part of the leaf, not its container. At the
 /// start it already follows the insertion site. At the end the new
 /// paragraph gets the following style. Only a split repeats the marker.
-pub(super) fn paragraph_separator(block: &crate::document::Block, at: usize, prefix: &str) -> String {
-    prose_separator(block, block.range.start < at && at < block.range.end, prefix)
+pub(super) fn paragraph_separator(
+    block: &crate::document::Block,
+    at: usize,
+    prefix: &str,
+) -> String {
+    prose_separator(
+        block,
+        block.range.start < at && at < block.range.end,
+        prefix,
+    )
 }
 
-pub(super) fn prose_separator(block: &crate::document::Block, resume_body: bool, prefix: &str) -> String {
+pub(super) fn prose_separator(
+    block: &crate::document::Block,
+    resume_body: bool,
+    prefix: &str,
+) -> String {
     let mut separator = format!("\n{}\n{prefix}", prefix.trim_end_matches([' ', '\t']));
     if let Some(level) = block.heading_level().filter(|_| resume_body) {
         separator.push_str(&"#".repeat(level as usize));
@@ -276,12 +423,17 @@ pub(super) fn separator_patches(
     // A complete source replacement (such as an empty paragraph's
     // placeholder) already owns the bytes on both sides of its body.
     if !range.is_empty() || source.is_empty() {
-        if let Some(patches) = patches_with_separator(document, range, "\n", separator, Some(source.start))? {
+        if let Some(patches) =
+            patches_with_separator(document, range, "\n", separator, Some(source.start))?
+        {
             return Ok(patches);
         }
     }
     let spelling = spell_logical_breaks(separator, document.file_format());
-    Ok(vec![SourcePatch::primary(source, document.encoding().encode_fragment(&spelling)?)])
+    Ok(vec![SourcePatch::primary(
+        source,
+        document.encoding().encode_fragment(&spelling)?,
+    )])
 }
 
 pub(super) fn patches_with_separator(
@@ -291,7 +443,14 @@ pub(super) fn patches_with_separator(
     separator: &str,
     insertion_source: Option<usize>,
 ) -> Result<Option<Vec<SourcePatch>>, ModelTransactionError> {
-    patches_with_scope_policy(document, range, replacement, separator, insertion_source, false)
+    patches_with_scope_policy(
+        document,
+        range,
+        replacement,
+        separator,
+        insertion_source,
+        false,
+    )
 }
 
 fn patches_with_scope_policy(
@@ -343,8 +502,12 @@ fn patches_with_scope_policy(
     // itself touches just one of its lines.
     if !hard_break && replacement.contains('\n') {
         if let Some(block) = crate::document::edit_boundary::paragraph_at(document, range.start)?
-            .filter(|block| !block.markdown_html && !block.style.is_code_block()
-                && block.range.start <= line.start && line.end <= block.range.end)
+            .filter(|block| {
+                !block.markdown_html
+                    && !block.style.is_code_block()
+                    && block.range.start <= line.start
+                    && line.end <= block.range.end
+            })
         {
             line = block.range;
         }
@@ -362,13 +525,24 @@ fn patches_with_scope_policy(
             return Ok(None);
         };
         if insertion_source.is_none() && replacement == "\n" {
-            if let Some(block) = crate::document::edit_boundary::paragraph_at(document, range.start)?
-                .filter(|b| !b.range.is_empty() && b.range.start == range.start)
+            if let Some(block) =
+                crate::document::edit_boundary::paragraph_at(document, range.start)?
+                    .filter(|b| !b.range.is_empty() && b.range.start == range.start)
             {
-                let outer = document.insertion_site(&block, range.start, BoundaryAffinity::Downstream, InsertionKind::Split)?;
+                let outer = document.insertion_site(
+                    &block,
+                    range.start,
+                    BoundaryAffinity::Downstream,
+                    InsertionKind::Split,
+                )?;
                 if outer < at {
-                    return Ok(Some(vec![SourcePatch::primary(outer..outer,
-                        document.encoding().encode_fragment(&spell_logical_breaks(separator, document.file_format()))?)]));
+                    return Ok(Some(vec![SourcePatch::primary(
+                        outer..outer,
+                        document.encoding().encode_fragment(&spell_logical_breaks(
+                            separator,
+                            document.file_format(),
+                        ))?,
+                    )]));
                 }
             }
         }
@@ -381,8 +555,12 @@ fn patches_with_scope_policy(
         // continuation prefix is outside the visible hull. Reuse the
         // existing prefix when replacing that ending with a paragraph.
         if insertion_source.is_none() && replacement.contains('\n') && range.end < line.end {
-            if let Some(next) = projection.source_boundary_downstream(range.end).filter(|&next| next > source.end) {
-                let (_, row) = document.physical_line_ranges(document.physical_line_index_at_source(next)?)?;
+            if let Some(next) = projection
+                .source_boundary_downstream(range.end)
+                .filter(|&next| next > source.end)
+            {
+                let (_, row) =
+                    document.physical_line_ranges(document.physical_line_index_at_source(next)?)?;
                 if source.end == row.start {
                     let bytes = document.source_bytes_in(source.end..next)?;
                     let gap = document.encoding().decode_region(&bytes, source.end)?.text;
@@ -430,7 +608,11 @@ fn patches_with_scope_policy(
         .collect::<Vec<_>>();
     let mut syntax = String::new();
     let mut supporting = Vec::new();
-    if replacement.starts_with('\n') && current.iter().any(|&index| scopes[index].marker.starts_with(['*', '_', '~'])) {
+    if replacement.starts_with('\n')
+        && current
+            .iter()
+            .any(|&index| scopes[index].marker.starts_with(['*', '_', '~']))
+    {
         // A source space immediately before a split remains visible.
         // Closing emphasis after whitespace cannot close the delimiter;
         // a folded ending also leaves it on a separate source row. Spell only
@@ -439,12 +621,24 @@ fn patches_with_scope_policy(
         if let Some(previous) = document.previous_grapheme_boundary(range.start) {
             let retained = previous..range.start;
             if projection.text_tree().slice(retained.clone()).as_deref() == Ok(" ") {
-                if let Some(span) = projection.source_range(retained).filter(|span| span.end <= source.start) {
-                    let bytes = document.state().source.bytes_in(span.clone()).ok_or(DocumentError::AmbiguousProjection)?;
+                if let Some(span) = projection
+                    .source_range(retained)
+                    .filter(|span| span.end <= source.start)
+                {
+                    let bytes = document
+                        .state()
+                        .source
+                        .bytes_in(span.clone())
+                        .ok_or(DocumentError::AmbiguousProjection)?;
                     let decoded = document.encoding().decode_region(&bytes, span.start)?;
                     let normalized = normalize(&decoded, document.file_format());
-                    if normalized.text == " " || normalized.text.contains('\n') && !normalized.endings.is_empty() {
-                        supporting.push(SourcePatch::primary(span, document.encoding().encode_fragment("&#32;")?));
+                    if normalized.text == " "
+                        || normalized.text.contains('\n') && !normalized.endings.is_empty()
+                    {
+                        supporting.push(SourcePatch::primary(
+                            span,
+                            document.encoding().encode_fragment("&#32;")?,
+                        ));
                     }
                 }
             }
@@ -480,11 +674,17 @@ fn patches_with_scope_policy(
             } else {
                 // A paragraph start strips leading whitespace, and a reopened
                 // delimiter before it would no longer open its scope.
-                let leading = if line_start { segment.len() - segment.trim_start_matches([' ', '\t']).len() } else { 0 };
+                let leading = if line_start {
+                    segment.len() - segment.trim_start_matches([' ', '\t']).len()
+                } else {
+                    0
+                };
                 for character in segment[..leading].chars() {
                     syntax.push_str(if character == ' ' { "&#32;" } else { "&#9;" });
                 }
-                syntax.push_str(&document.escape_markdown_source_text(source.start, &segment[leading..])?);
+                syntax.push_str(
+                    &document.escape_markdown_source_text(source.start, &segment[leading..])?,
+                );
             }
             line_start = false;
         }
@@ -516,11 +716,16 @@ fn patches_with_scope_policy(
 /// attributes. Keep these out of delimiter cleanup: an authored empty tag
 /// is source content, never a disposable emphasis delimiter.
 fn split_scopes(
-    document: &Document, range: &Range<usize>, line: &Range<usize>,
+    document: &Document,
+    range: &Range<usize>,
+    line: &Range<usize>,
 ) -> Result<Vec<Scope>, ModelTransactionError> {
     use crate::document::html;
     let Some(block) = crate::document::edit_boundary::paragraph_at(document, range.start)?
-        .filter(|block| range.end <= block.range.end) else { return Ok(Vec::new()); };
+        .filter(|block| range.end <= block.range.end)
+    else {
+        return Ok(Vec::new());
+    };
     let Some(syntax) = &block.syntax else {
         // Raw cells have their own fragment parser and source coordinates.
         if document.projection().table_cell_at(range.start).is_some() {
@@ -538,8 +743,13 @@ fn split_scopes(
     let start = range.start - block.range.start;
     let end = range.end - block.range.start;
     let first = syntax.pairs.partition_point(|pair| pair.max_end < start);
-    for pair in syntax.pairs[first..].iter().take_while(|pair| pair.text.start <= end) {
-        if pair.text.end < start { continue; }
+    for pair in syntax.pairs[first..]
+        .iter()
+        .take_while(|pair| pair.text.start <= end)
+    {
+        if pair.text.end < start {
+            continue;
+        }
         let formatted = block.range.start + pair.text.start..block.range.start + pair.text.end;
         let opening = body + pair.opening.start..body + pair.opening.end;
         let closing = body + pair.closing.start..body + pair.closing.end;
@@ -547,14 +757,18 @@ fn split_scopes(
         // Only an opener we actually duplicate needs attribute processing.
         // Its original side retains the unique identity of a named anchor.
         if formatted.start < range.start && marker.starts_with('<') {
-            if let Some(html::Token { kind: html::TokenKind::Tag(tag), .. }) =
-                html::tokenize(&marker).into_iter().next()
+            if let Some(html::Token {
+                kind: html::TokenKind::Tag(tag),
+                ..
+            }) = html::tokenize(&marker).into_iter().next()
             {
                 if tag.attribute("id").is_some() || tag.attribute("name").is_some() {
                     let raw = marker;
                     marker = format!("<{}", tag.name);
                     for (name, value) in &tag.attribute_ranges {
-                        if matches!(name.as_str(), "id" | "name") { continue; }
+                        if matches!(name.as_str(), "id" | "name") {
+                            continue;
+                        }
                         marker.push(' ');
                         marker.push_str(name);
                         if !value.is_empty() {
@@ -567,7 +781,13 @@ fn split_scopes(
             }
         }
         let closing_marker = spelling(&closing)?;
-        scopes.push(Scope { formatted, opening, closing, marker, closing_marker });
+        scopes.push(Scope {
+            formatted,
+            opening,
+            closing,
+            marker,
+            closing_marker,
+        });
     }
     Ok(scopes)
 }
@@ -645,7 +865,8 @@ fn inline_scopes(
         // recognize exact pairs in the physical source's container grammar.
         // The semantic span and exact source delimiters below must still
         // agree, so neither parse can invent an unrelated inline scope.
-        for inline in super::super::markdown_syntax::inlines(&input.text, 0..input.text.len(), "").into_values()
+        for inline in super::super::markdown_syntax::inlines(&input.text, 0..input.text.len(), "")
+            .into_values()
             .chain(super::super::markdown_syntax::source_inlines(&input.text).into_values())
         {
             use super::super::markdown_syntax::InlineKind;
@@ -749,9 +970,15 @@ fn inline_scopes(
                         ("<s>", "</s>"),
                         ("<strike>", "</strike>"),
                     ],
-                    ScopeStyle::Character(StyleProperty::CharacterUnderline) => &[("<ins>", "</ins>"), ("<u>", "</u>")],
-                    ScopeStyle::Character(StyleProperty::CharacterSuperscript) => &[("<sup>", "</sup>")],
-                    ScopeStyle::Character(StyleProperty::CharacterSubscript) => &[("<sub>", "</sub>")],
+                    ScopeStyle::Character(StyleProperty::CharacterUnderline) => {
+                        &[("<ins>", "</ins>"), ("<u>", "</u>")]
+                    }
+                    ScopeStyle::Character(StyleProperty::CharacterSuperscript) => {
+                        &[("<sup>", "</sup>")]
+                    }
+                    ScopeStyle::Character(StyleProperty::CharacterSubscript) => {
+                        &[("<sub>", "</sub>")]
+                    }
                     _ => &[],
                 };
                 for (open, close) in tags {
@@ -880,9 +1107,30 @@ fn link_scopes(document: &Document, line: &Range<usize>) -> Result<Vec<Scope>, D
         let closing = reference.label_source.end..reference.source.end;
         scopes.push(Scope {
             formatted: reference.range,
-            marker: document.encoding().decode_region(&document.state().source.bytes_in(opening.clone()).ok_or(DocumentError::AmbiguousProjection)?, opening.start)?.text,
-            closing_marker: document.encoding().decode_region(&document.state().source.bytes_in(closing.clone()).ok_or(DocumentError::AmbiguousProjection)?, closing.start)?.text,
-            opening, closing,
+            marker: document
+                .encoding()
+                .decode_region(
+                    &document
+                        .state()
+                        .source
+                        .bytes_in(opening.clone())
+                        .ok_or(DocumentError::AmbiguousProjection)?,
+                    opening.start,
+                )?
+                .text,
+            closing_marker: document
+                .encoding()
+                .decode_region(
+                    &document
+                        .state()
+                        .source
+                        .bytes_in(closing.clone())
+                        .ok_or(DocumentError::AmbiguousProjection)?,
+                    closing.start,
+                )?
+                .text,
+            opening,
+            closing,
         });
     }
     for link in super::super::links::markdown_links_in(&normalized.text, 0..normalized.text.len()) {
@@ -1068,8 +1316,14 @@ fn repair_flanking_pass(
         // continuation indentation. The two outer markers no longer form
         // a pair that flanking repair should rewrite.
         let ending = document.file_format().spelling();
-        let has_separator = body.split_once(ending).and_then(|(_, rest)| rest.rsplit_once(ending))
-            .is_some_and(|(between, _)| between.split(ending).any(|line| line.trim_matches([' ', '\t']).is_empty()));
+        let has_separator = body
+            .split_once(ending)
+            .and_then(|(_, rest)| rest.rsplit_once(ending))
+            .is_some_and(|(between, _)| {
+                between
+                    .split(ending)
+                    .any(|line| line.trim_matches([' ', '\t']).is_empty())
+            });
         if body.is_empty() || has_separator {
             continue;
         }
@@ -1087,18 +1341,30 @@ fn repair_flanking_pass(
             .line_at_offset(scope.closing.end)
             .unwrap();
         for edit in edits.iter().filter(|edit| !edit.replacement.contains('\n')) {
-            if !document.projection().text_tree().slice(edit.range.clone())
-                .is_ok_and(|text| text.contains('\n')) {
+            if !document
+                .projection()
+                .text_tree()
+                .slice(edit.range.clone())
+                .is_ok_and(|text| text.contains('\n'))
+            {
                 continue;
             }
             if let Some(source) = document.projection().source_range(edit.range.clone()) {
                 // Removing a paragraph boundary changes delimiter pairing
                 // across both old physical lines. Parsing either former line
                 // alone would certify a pair that the joined run consumes.
-                if let Some(index) = document.state().source_hard_lines.line_at_offset(source.start) {
+                if let Some(index) = document
+                    .state()
+                    .source_hard_lines
+                    .line_at_offset(source.start)
+                {
                     first = first.min(index);
                 }
-                if let Some(index) = document.state().source_hard_lines.line_at_offset(source.end) {
+                if let Some(index) = document
+                    .state()
+                    .source_hard_lines
+                    .line_at_offset(source.end)
+                {
                     last = last.max(index);
                 }
             }
@@ -1162,12 +1428,16 @@ fn repair_flanking_pass(
         // An indented list continuation can parse as literal code in
         // isolation. Test its exact pair with the paragraph's owner prefix
         // removed, only when the marker starts the retained leaf.
-        if document.projection().blocks_for_region(&scope.formatted).iter()
+        if document
+            .projection()
+            .blocks_for_region(&scope.formatted)
+            .iter()
             .any(|block| block.list_level().is_some() && block.range.start == scope.formatted.start)
             && input.text[..extent.start].ends_with([' ', '\t'])
         {
             let leaf = &input.text[extent.start..];
-            if super::super::markdown_syntax::inlines(leaf, 0..leaf.len(), "").get(&0)
+            if super::super::markdown_syntax::inlines(leaf, 0..leaf.len(), "")
+                .get(&0)
                 .is_some_and(|pair| same_role(&pair.kind) && pair.range.end == extent.len())
             {
                 continue;
@@ -1429,9 +1699,16 @@ mod tests {
             ("<span></span><br>", false),
         ] {
             let doc = Document::from_bytes(
-                format!("a{suffix}").into_bytes(), Encoding::Utf8, Format::Markdown,
-            ).unwrap();
-            assert_eq!(doc.markdown_inline_suffix(1).unwrap().is_some(), hidden, "{suffix}");
+                format!("a{suffix}").into_bytes(),
+                Encoding::Utf8,
+                Format::Markdown,
+            )
+            .unwrap();
+            assert_eq!(
+                doc.markdown_inline_suffix(1).unwrap().is_some(),
+                hidden,
+                "{suffix}"
+            );
         }
     }
 
@@ -1439,25 +1716,37 @@ mod tests {
     fn authored_and_reprojected_splits_cannot_drop_the_surviving_heading() {
         use ModelChangeKind::{SemanticStyle, TextEdits};
         for (authored, transient, kind) in [
-            (false, false, TextEdits), (true, false, TextEdits),
-            (false, false, SemanticStyle), (true, true, SemanticStyle),
+            (false, false, TextEdits),
+            (true, false, TextEdits),
+            (false, false, SemanticStyle),
+            (true, true, SemanticStyle),
             (false, true, TextEdits),
         ] {
             let source = b"> # abc";
-            let mut doc = Document::from_bytes(source.to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
-            if transient { doc = doc.scratch_document(); }
+            let mut doc =
+                Document::from_bytes(source.to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
+            if transient {
+                doc = doc.scratch_document();
+            }
             let revision = doc.revision();
             let patches = vec![SourcePatch::primary(5..5, b"\n>\n> ".to_vec())];
             let mut prepared = if authored {
                 doc.prepare_text_edits_with_patch_policy(
-                    vec![TextEdit::new(1..1, "\n")], Some(patches), true,
+                    vec![TextEdit::new(1..1, "\n")],
+                    Some(patches),
+                    true,
                 )
             } else {
                 doc.prepare_reprojected_source_patches(patches)
-            }.unwrap();
+            }
+            .unwrap();
             prepared.summary.kind = kind;
-            assert!(matches!(doc.commit_model_transaction(prepared),
-                Err(ModelTransactionError::Document(DocumentError::VerificationFailed))));
+            assert!(matches!(
+                doc.commit_model_transaction(prepared),
+                Err(ModelTransactionError::Document(
+                    DocumentError::VerificationFailed
+                ))
+            ));
             assert_eq!(doc.revision(), revision);
             assert_eq!(doc.source_bytes(), source);
         }
@@ -1465,12 +1754,14 @@ mod tests {
 
     #[test]
     fn survivor_positions_ignore_changes_in_other_paragraphs() {
-        let doc = Document::from_bytes(
-            b"**ab**\n\nz".to_vec(), Encoding::Utf8, Format::Markdown,
-        ).unwrap();
-        let prepared = doc.prepare_text_edits(vec![
-            TextEdit::new(1..1, "\n"), TextEdit::new(4..4, "extra"),
-        ]).unwrap();
+        let doc = Document::from_bytes(b"**ab**\n\nz".to_vec(), Encoding::Utf8, Format::Markdown)
+            .unwrap();
+        let prepared = doc
+            .prepare_text_edits(vec![
+                TextEdit::new(1..1, "\n"),
+                TextEdit::new(4..4, "extra"),
+            ])
+            .unwrap();
         verify_survivors(&doc, &prepared, &(1..1)).unwrap();
     }
 
@@ -1482,8 +1773,10 @@ mod tests {
             let padding = "unrelated <em>text</em> ".repeat(count);
             let doc = Document::from_bytes(
                 format!("{padding}<u>**ab**</u> {padding}").into_bytes(),
-                Encoding::Utf8, Format::Markdown,
-            ).unwrap();
+                Encoding::Utf8,
+                Format::Markdown,
+            )
+            .unwrap();
             let at = "unrelated text ".len() * count + 1;
             let (patches, work) = measure_document_work(|| patches(&doc, &(at..at), "\n"));
             let patches = patches.unwrap().unwrap();
@@ -1491,7 +1784,10 @@ mod tests {
             assert_eq!(patches[0].replacement, b"**</u>\n\n<u>**");
             assert_eq!(work.source_full_materializations, 0);
             assert_eq!(work.formatted_full_materialized_bytes, 0);
-            costs.push((work.source_range_materialized_bytes, work.source_decoded_bytes));
+            costs.push((
+                work.source_range_materialized_bytes,
+                work.source_decoded_bytes,
+            ));
         }
         assert_eq!(costs[0], costs[1]);
         assert!(costs[0].0 < 128, "{costs:?}");

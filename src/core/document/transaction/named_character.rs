@@ -182,12 +182,22 @@ fn code_run_patches(
         // have already been joined with their own delimiter widths.
         for edge in [group[0].text.start, group.last().unwrap().text.end] {
             let adjacent = if edge == group[0].text.start {
-                document.previous_grapheme_boundary(edge).map(|start| start..edge)
-            } else { document.next_grapheme_boundary(edge).map(|end| edge..end) };
-            if let Some(adjacent) = adjacent.filter(|range| &document.text()[range.clone()] == "`") {
+                document
+                    .previous_grapheme_boundary(edge)
+                    .map(|start| start..edge)
+            } else {
+                document.next_grapheme_boundary(edge).map(|end| edge..end)
+            };
+            if let Some(adjacent) = adjacent.filter(|range| &document.text()[range.clone()] == "`")
+            {
                 if let Some(source) = document.projection().source_range(adjacent) {
-                    if document.state().source.bytes_in(source.clone()) == Some(document.encoding().encode_fragment("`")?) {
-                        patches.push(SourcePatch::primary(source, document.encoding().encode_fragment("\\`")?));
+                    if document.state().source.bytes_in(source.clone())
+                        == Some(document.encoding().encode_fragment("`")?)
+                    {
+                        patches.push(SourcePatch::primary(
+                            source,
+                            document.encoding().encode_fragment("\\`")?,
+                        ));
                     }
                 }
             }
@@ -232,11 +242,12 @@ impl Document {
     ) -> Result<PreparedModelTransaction, ModelTransactionError> {
         self.validate_range(&range)?;
         self.validate_typing_named_style(&style)?;
-        if style.is_comment() { return self.prepare_comment_choice(range); }
+        if style.is_comment() {
+            return self.prepare_comment_choice(range);
+        }
         if range.is_empty() {
             return Ok(self.no_op_prepared());
         }
-
 
         let original_range = range.clone();
         let mut scratch = self.scratch_document();
@@ -274,8 +285,11 @@ impl Document {
         if self.format().is_markdown() {
             let mut retained_traits = Vec::new();
             for trait_style in [SemanticInlineStyle::Strong, SemanticInlineStyle::Emphasis] {
-                let mut remaining = scratch.projection().style_spans_for_region(&range)
-                    .iter().filter(|span| span.application == StyleApplication::Semantic(trait_style))
+                let mut remaining = scratch
+                    .projection()
+                    .style_spans_for_region(&range)
+                    .iter()
+                    .filter(|span| span.application == StyleApplication::Semantic(trait_style))
                     .count();
                 loop {
                     let Some(span) = scratch
@@ -340,13 +354,28 @@ impl Document {
             }
         }
         if self.format().is_markdown() {
-            let cleared = scratch.prepare_typing_markdown_application(range.clone(), None, false)?;
-            publish(&mut scratch, cleared, &mut range, &mut sources, &mut formatted)?;
-            for property in [StyleProperty::CharacterUnderline, StyleProperty::CharacterSuperscript,
-                StyleProperty::CharacterSubscript]
-            {
+            let cleared =
+                scratch.prepare_typing_markdown_application(range.clone(), None, false)?;
+            publish(
+                &mut scratch,
+                cleared,
+                &mut range,
+                &mut sources,
+                &mut formatted,
+            )?;
+            for property in [
+                StyleProperty::CharacterUnderline,
+                StyleProperty::CharacterSuperscript,
+                StyleProperty::CharacterSubscript,
+            ] {
                 let cleared = scratch.prepare_inline_property(range.clone(), property, false)?;
-                publish(&mut scratch, cleared, &mut range, &mut sources, &mut formatted)?;
+                publish(
+                    &mut scratch,
+                    cleared,
+                    &mut range,
+                    &mut sources,
+                    &mut formatted,
+                )?;
             }
         }
         let target = TextRange::new(
@@ -395,14 +424,14 @@ impl Document {
                         at,
                         false,
                     )
-                    .map_err(|_| DocumentError::VerificationFailed)?
+                    .map_err(|_| DocumentError::InternalInconsistency)?
                 };
                 let actual = crate::layout::DocumentLayoutStyles::semantic_character_at(
                     scratch.projection(),
                     at,
                     false,
                 )
-                .map_err(|_| DocumentError::VerificationFailed)?;
+                .map_err(|_| DocumentError::InternalInconsistency)?;
                 if expected != actual {
                     return Err(DocumentError::VerificationFailed.into());
                 }
@@ -459,12 +488,24 @@ impl Document {
                 }
                 continue;
             }
-            if self.projection().blocks_for_region(&fragment).iter().any(|block| block.markdown_html) {
-                let source = self.projection().source_range(fragment.clone()).ok_or(DocumentError::AmbiguousProjection)?;
-                patches.push(SourcePatch::primary(source.start..source.start,
-                    self.encoding().encode_fragment("<code>")?));
-                patches.push(SourcePatch::primary(source.end..source.end,
-                    self.encoding().encode_fragment("</code>")?));
+            if self
+                .projection()
+                .blocks_for_region(&fragment)
+                .iter()
+                .any(|block| block.markdown_html)
+            {
+                let source = self
+                    .projection()
+                    .source_range(fragment.clone())
+                    .ok_or(DocumentError::AmbiguousProjection)?;
+                patches.push(SourcePatch::primary(
+                    source.start..source.start,
+                    self.encoding().encode_fragment("<code>")?,
+                ));
+                patches.push(SourcePatch::primary(
+                    source.end..source.end,
+                    self.encoding().encode_fragment("</code>")?,
+                ));
                 continue;
             }
             // Split at hidden inline syntax as well as structural boundaries.
@@ -498,8 +539,14 @@ impl Document {
         if patches.is_empty() {
             return Ok(self.no_op_prepared());
         }
-        super::markdown_block_styles::preserve_retained_literals(self,
-            &[TextEdit::new(range.clone(), self.text()[range.clone()].to_owned())], &mut patches)?;
+        super::markdown_block_styles::preserve_retained_literals(
+            self,
+            &[TextEdit::new(
+                range.clone(),
+                self.text()[range.clone()].to_owned(),
+            )],
+            &mut patches,
+        )?;
         let prepared = self.prepare_source_only_patches(patches)?;
         if let PreparedPublication::State(candidate) = &prepared.publication {
             if !candidate

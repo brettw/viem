@@ -289,12 +289,12 @@ impl Document {
             .state()
             .source_hard_lines
             .get(source_index)
-            .ok_or(DocumentError::VerificationFailed)?;
+            .ok_or(DocumentError::InternalInconsistency)?;
         let bytes = self
             .state()
             .source
             .bytes_in(source_line.clone())
-            .ok_or(DocumentError::VerificationFailed)?;
+            .ok_or(DocumentError::InternalInconsistency)?;
         let decoded = self
             .state()
             .encoding
@@ -456,7 +456,7 @@ impl Document {
         let first = self
             .projection()
             .hard_line_at_offset(range.start)
-            .ok_or(DocumentError::VerificationFailed)?;
+            .ok_or(DocumentError::InternalInconsistency)?;
         let prefix = if level == 0 {
             String::new()
         } else {
@@ -483,7 +483,7 @@ impl Document {
             let line = self
                 .projection()
                 .hard_line_range(index)
-                .ok_or(DocumentError::VerificationFailed)?;
+                .ok_or(DocumentError::InternalInconsistency)?;
             if index != first && line.start >= range.end {
                 break;
             }
@@ -663,7 +663,7 @@ impl Document {
         let first = self
             .projection()
             .hard_line_at_offset(range.start)
-            .ok_or(DocumentError::VerificationFailed)?;
+            .ok_or(DocumentError::InternalInconsistency)?;
         let mut edits = Vec::new();
         let mut patches = if self.format().is_markdown() {
             markdown_block_styles::support_patches(
@@ -689,7 +689,7 @@ impl Document {
             let line = self
                 .projection()
                 .hard_line_range(index)
-                .ok_or(DocumentError::VerificationFailed)?;
+                .ok_or(DocumentError::InternalInconsistency)?;
             if index != first && line.start >= range.end {
                 break;
             }

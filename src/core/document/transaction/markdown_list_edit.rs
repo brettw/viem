@@ -678,7 +678,7 @@ impl Document {
             return self.prepare_text_edits(vec![TextEdit::new(at..at, "\n")]);
         }
         let block =
-            edit_boundary::paragraph_at(self, at)?.ok_or(DocumentError::VerificationFailed)?;
+            edit_boundary::paragraph_at(self, at)?.ok_or(DocumentError::InternalInconsistency)?;
         if block.markdown_html {
             return self.prepare_passive_html_break(at);
         }
@@ -872,11 +872,11 @@ impl Document {
         let upper = blocks
             .iter()
             .find(|b| b.range == (at..at))
-            .ok_or(DocumentError::VerificationFailed)?;
+            .ok_or(DocumentError::InternalInconsistency)?;
         let lower = blocks
             .iter()
             .find(|b| b.range.start == at + 1)
-            .ok_or(DocumentError::VerificationFailed)?;
+            .ok_or(DocumentError::InternalInconsistency)?;
         if upper.style != block.style
             || lower.style != block.style
             || !upper
@@ -1029,7 +1029,7 @@ impl Document {
             }
             if code || in_cell {
                 let payload = FormattedTextPayload::new(&self.hard_line_snapshot(), "\n", vec![0])
-                    .map_err(|_| DocumentError::VerificationFailed)?;
+                    .map_err(|_| DocumentError::InternalInconsistency)?;
                 return self.prepare_formatted_payload_edits(vec![FormattedPayloadEdit::new(
                     at..at,
                     payload,
@@ -1062,7 +1062,7 @@ impl Document {
         following_override: Option<StyleId>,
     ) -> Result<PreparedModelTransaction, ModelTransactionError> {
         let block =
-            edit_boundary::paragraph_at(self, at)?.ok_or(DocumentError::VerificationFailed)?;
+            edit_boundary::paragraph_at(self, at)?.ok_or(DocumentError::InternalInconsistency)?;
         if self.format() == Format::Markdown && block.markdown_html {
             return self.prepare_passive_html_break(at);
         }
@@ -1108,8 +1108,8 @@ impl Document {
         {
             return self.prepare_list_paragraph(at, BoundaryAffinity::Downstream);
         }
-        let origin =
-            edit_boundary::paragraph_at(self, origin)?.ok_or(DocumentError::VerificationFailed)?;
+        let origin = edit_boundary::paragraph_at(self, origin)?
+            .ok_or(DocumentError::InternalInconsistency)?;
         // Raw separator paragraphs acquire the generated item style when an
         // explicit empty body is materialized, without changing their owner.
         let materialized_style =
@@ -1216,7 +1216,7 @@ impl Document {
             .formatted_splices()
             .iter()
             .find(|splice| splice.old_range() == (at..at))
-            .ok_or(DocumentError::VerificationFailed)?
+            .ok_or(DocumentError::InternalInconsistency)?
             .inserted_len();
         let following = before + inserted;
         let split_splices = split.summary().formatted_splices().to_vec();
@@ -1267,7 +1267,7 @@ impl Document {
                 let start = range
                     .start
                     .checked_add_signed(delta)
-                    .ok_or(DocumentError::VerificationFailed)?;
+                    .ok_or(DocumentError::InternalInconsistency)?;
                 let replacement = scratch
                     .projection()
                     .text_tree()
@@ -1295,7 +1295,7 @@ impl Document {
                 .last()
                 .map_or(at, |edit| edit.range.end)
                 .checked_add_signed(delta)
-                .ok_or(DocumentError::VerificationFailed)?;
+                .ok_or(DocumentError::InternalInconsistency)?;
         let length = actual_projection.text_tree().byte_len();
         let around = changed.start.saturating_sub(1)..changed.end.saturating_add(1).min(length);
         let actual = actual_projection.blocks_for_region(&around);
@@ -1335,7 +1335,7 @@ impl Document {
             .blocks_for_region(&(at..at))
             .into_iter()
             .find(|block| block.range.start <= at && at <= block.range.end)
-            .ok_or(DocumentError::VerificationFailed)?;
+            .ok_or(DocumentError::InternalInconsistency)?;
         // An opening before a continuation belongs to the same item. A
         // heading is also a leaf inside the item. Its following paragraph
         // inherits the container while the heading stays on its own text.

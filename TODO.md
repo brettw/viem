@@ -23,19 +23,6 @@
 
 ## Error handling
 
-- **Separate lookups from verification on the remaining retry paths.** The two
-  typing retries in [typing.rs](src/core/document/transaction/typing.rs), and
-  the reparse and bracket-escape retries in
-  [text_edits.rs](src/core/document/transaction/text_edits.rs), retry on
-  `VerificationFailed`. They reach typing and list paths whose failed lookups
-  still report it (24 in
-  [markdown_list_edit.rs](src/core/document/transaction/markdown_list_edit.rs),
-  11 in [styles.rs](src/core/document/transaction/styles.rs), and others).
-  Convert those lookups to `InternalInconsistency` so the retries follow only
-  genuine verification mismatches.
-- **Finish the `VerificationFailed` sweep.** About 288 uses remain in other
-  edit paths (tables, lists, links, images, references, reflow, styles), about
-  110 of them failed `.ok_or`/`.map_err` lookups.
 - **Record why a candidate was rejected.** The candidate trace records only
   `CandidateOutcome::Rejected`. Record the error kind, as declines record their
   reason, so failures can be diagnosed and asserted in tests without temporary

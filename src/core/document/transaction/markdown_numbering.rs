@@ -13,7 +13,10 @@ pub(super) struct NumberingScope {
 impl NumberingScope {
     /// Renumber ordered runs touched by an edit of this text region.
     pub(super) fn for_range(range: Range<usize>) -> Self {
-        Self { range, continue_list: false }
+        Self {
+            range,
+            continue_list: false,
+        }
     }
 }
 
@@ -106,7 +109,9 @@ impl Document {
             return Ok(prepared);
         }
         let exits_empty_item = scope.continue_list
-            && self.list_enter_edit(range.start)?.is_some_and(|edit| edit.replacement.is_empty());
+            && self
+                .list_enter_edit(range.start)?
+                .is_some_and(|edit| edit.replacement.is_empty());
         let old_ids = old_local
             .iter()
             .map(|block| block.id)
@@ -120,8 +125,18 @@ impl Document {
         let old_window = self.projection().list_window(&range);
         let extent = match (old_window.blocks.first(), old_window.blocks.last()) {
             (Some(first), Some(last)) => {
-                map(first.range.start, Association::BeforeInsertion, BoundaryAffinity::Downstream)?.min(mapped.start)
-                    ..map(last.range.end, Association::AfterInsertion, BoundaryAffinity::Upstream)?.max(mapped.end)
+                map(
+                    first.range.start,
+                    Association::BeforeInsertion,
+                    BoundaryAffinity::Downstream,
+                )?
+                .min(mapped.start)
+                    ..map(
+                        last.range.end,
+                        Association::AfterInsertion,
+                        BoundaryAffinity::Upstream,
+                    )?
+                    .max(mapped.end)
             }
             _ => mapped.clone(),
         };
@@ -163,20 +178,27 @@ impl Document {
                     // while creating an empty one. Its deleted points recover
                     // to the following item, so retain the original semantic
                     // exit intention. DeleteLines and OpenLine never set it.
-                    if earlier_survivor && exits_empty_item && old_ids.contains(&item.paragraph_id) {
+                    if earlier_survivor && exits_empty_item && old_ids.contains(&item.paragraph_id)
+                    {
                         released_item = true;
                     }
                     continue;
                 };
                 match block.kind {
-                    BlockKind::ListItem { ordered: true, level, .. } if level == old.level => {
+                    BlockKind::ListItem {
+                        ordered: true,
+                        level,
+                        ..
+                    } if level == old.level => {
                         if released_item {
                             restarted_items.insert(item.paragraph_id);
                         }
                         earlier_survivor = true;
                         released_item = false;
                     }
-                    BlockKind::Paragraph if earlier_survivor && old_ids.contains(&item.paragraph_id) => {
+                    BlockKind::Paragraph
+                        if earlier_survivor && old_ids.contains(&item.paragraph_id) =>
+                    {
                         released_item = true;
                     }
                     _ => {}
@@ -277,11 +299,15 @@ impl Document {
             (kind, block.style.clone())
         };
         // Streamed comparisons retain no whole-store copy in either snapshot.
-        if !literal_overflow && scratch
-            .projection()
-            .block_items()
-            .map(|block| shape(&block))
-            .ne(renumbered_state.projection.block_items().map(|block| shape(&block)))
+        if !literal_overflow
+            && scratch
+                .projection()
+                .block_items()
+                .map(|block| shape(&block))
+                .ne(renumbered_state
+                    .projection
+                    .block_items()
+                    .map(|block| shape(&block)))
         {
             return Err(DocumentError::VerificationFailed.into());
         }
@@ -342,24 +368,28 @@ impl Document {
             // The first visible code character follows its fenced opener.
             // That hidden opening line, rather than the literal body, carries
             // the list item's marker and indentation width.
-            if let Some(previous) = state.source_hard_lines.line_at_offset(line.start)
+            if let Some(previous) = state
+                .source_hard_lines
+                .line_at_offset(line.start)
                 .and_then(|index| index.checked_sub(1))
                 .and_then(|index| state.source_hard_lines.get(index))
             {
-                let bytes = state.source.bytes_in(previous.clone())
+                let bytes = state
+                    .source
+                    .bytes_in(previous.clone())
                     .ok_or(DocumentError::AmbiguousProjection)?;
                 let opening = state.encoding.decode_region(&bytes, previous.start)?.text;
-                if ordered_marker_prefix(&opening, level).is_some_and(|(_, content)|
-                    super::super::projection::markdown_fence(&opening[content..]).is_some())
-                {
+                if ordered_marker_prefix(&opening, level).is_some_and(|(_, content)| {
+                    super::super::projection::markdown_fence(&opening[content..]).is_some()
+                }) {
                     line = previous;
                     text = opening;
                 }
             }
         }
         let quote = super::super::markdown_quotes::prefix(&text);
-        let (start, content) = ordered_marker_prefix(&text, level)
-            .ok_or(DocumentError::AmbiguousProjection)?;
+        let (start, content) =
+            ordered_marker_prefix(&text, level).ok_or(DocumentError::AmbiguousProjection)?;
         let digits = text[start..].bytes().take_while(u8::is_ascii_digit).count();
         if digits == 0 || !matches!(text.as_bytes().get(start + digits), Some(b'.' | b')')) {
             return Err(DocumentError::AmbiguousProjection);
@@ -413,7 +443,13 @@ impl Document {
                 .source_hard_lines
                 .line_at_offset(end.saturating_sub(1).max(line.start))
                 .ok_or(DocumentError::AmbiguousProjection)?;
-            Self::resize_list_indents(state, first_line + 1..=last_line, content_columns, delta, indents)?;
+            Self::resize_list_indents(
+                state,
+                first_line + 1..=last_line,
+                content_columns,
+                delta,
+                indents,
+            )?;
         }
         Ok(())
     }
@@ -436,8 +472,7 @@ impl Document {
                 .ok_or(DocumentError::AmbiguousProjection)?;
             let text = state.encoding.decode_region(&bytes, line.start)?.text;
             let quote = super::super::markdown_quotes::prefix(&text);
-            let indent =
-                text[quote..].len() - text[quote..].trim_start_matches([' ', '\t']).len();
+            let indent = text[quote..].len() - text[quote..].trim_start_matches([' ', '\t']).len();
             let old = &text[quote..quote + indent];
             let width = columns(old);
             if width < content_columns || text[quote..].trim().is_empty() {
@@ -464,7 +499,7 @@ impl Document {
             }
             let target = columns(&old)
                 .checked_add_signed(delta)
-                .ok_or(DocumentError::VerificationFailed)?;
+                .ok_or(DocumentError::InternalInconsistency)?;
             let prefix = resized_indent(&old, target);
             patches.push(SourcePatch::primary(
                 start..end,

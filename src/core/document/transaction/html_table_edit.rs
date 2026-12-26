@@ -124,7 +124,9 @@ impl MarkdownTable {
                 return false;
             }
             for cell in &row.cells[cols.clone()] {
-                let Some(h) = cell.html.as_deref() else { return false };
+                let Some(h) = cell.html.as_deref() else {
+                    return false;
+                };
                 if h.row < rows.start
                     || h.column < cols.start
                     || h.row + h.rowspan > rows.end
@@ -145,12 +147,17 @@ impl MarkdownTable {
         // no explicit header association would be redirected to the new cell.
         if let Some(owner) = id_owner.filter(|h| (h.row, h.column) != start) {
             let id = owner.id.as_deref().unwrap();
-            for cell in self.rows.iter().flat_map(|row| &row.cells).filter(|c| !c.missing) {
+            for cell in self
+                .rows
+                .iter()
+                .flat_map(|row| &row.cells)
+                .filter(|c| !c.missing)
+            {
                 let Some(h) = &cell.html else { continue };
                 if (h.row, h.column) != (owner.row, owner.column) && h.id.as_deref() == Some(id)
-                    || h.headers.as_deref().is_some_and(|list| {
-                        list.split_ascii_whitespace().any(|key| key == id)
-                    })
+                    || h.headers
+                        .as_deref()
+                        .is_some_and(|list| list.split_ascii_whitespace().any(|key| key == id))
                 {
                     return false;
                 }
@@ -200,7 +207,7 @@ fn set_attribute(opening: &mut String, key: &str, value: &str) -> ResultOf<()> {
     } else {
         let end = opening
             .strip_suffix('>')
-            .ok_or(DocumentError::VerificationFailed)?
+            .ok_or(DocumentError::InternalInconsistency)?
             .trim_end_matches('/')
             .len();
         opening.insert_str(end, &format!(" {key}=\"{value}\""));
@@ -211,7 +218,7 @@ fn set_attribute(opening: &mut String, key: &str, value: &str) -> ResultOf<()> {
 fn attribute_spelling(opening: &str, key: &str) -> ResultOf<Range<usize>> {
     let tag = parse_opening(opening)?;
     let mut values = tag.attribute_ranges.iter().filter(|(k, _)| k == key);
-    let (_, value) = values.next().ok_or(DocumentError::VerificationFailed)?;
+    let (_, value) = values.next().ok_or(DocumentError::InternalInconsistency)?;
     if values.next().is_some() || value.is_empty() {
         return Err(unsupported("The cell has an ambiguous HTML attribute."));
     }
@@ -219,7 +226,10 @@ fn attribute_spelling(opening: &str, key: &str) -> ResultOf<Range<usize>> {
         .trim_end_matches([' ', '\t', '\r', '\n', '\x0c', '='])
         .len();
     let start = name_end.saturating_sub(key.len());
-    if !opening.get(start..name_end).is_some_and(|s| s.eq_ignore_ascii_case(key)) {
+    if !opening
+        .get(start..name_end)
+        .is_some_and(|s| s.eq_ignore_ascii_case(key))
+    {
         return Err(DocumentError::VerificationFailed.into());
     }
     Ok(start..value.end)
@@ -306,7 +316,10 @@ impl Origin {
             text.replace_range(range, "");
         }
         if let Some(headers) = grid.updated_headers.get(&(self.row, self.col)) {
-            let value = headers.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;");
+            let value = headers
+                .replace('&', "&amp;")
+                .replace('"', "&quot;")
+                .replace('<', "&lt;");
             set_attribute(&mut text, "headers", &value)?;
         }
         Ok(text)
@@ -397,13 +410,16 @@ impl<'a> Grid<'a> {
             // a hidden href, destination or title belongs to that syntax.
             let range = &self.table.rows[r].cells[c].range;
             let projection = self.doc.projection();
-            let visible = projection.text_tree().slice(range.clone())
+            let visible = projection
+                .text_tree()
+                .slice(range.clone())
                 .map_err(DocumentError::FormattedTextStorage)?;
             let mut cursor = raw.start;
             let mut result = String::new();
             for (offset, _) in visible.match_indices('|') {
                 let at = range.start + offset;
-                let source = projection.source_range(at..at + 1)
+                let source = projection
+                    .source_range(at..at + 1)
                     .ok_or(DocumentError::AmbiguousProjection)?;
                 if source.start < cursor || source.end > raw.end {
                     return Err(DocumentError::AmbiguousProjection.into());
@@ -499,7 +515,7 @@ impl<'a> Grid<'a> {
             .cells
             .iter_mut()
             .find(|o| (o.row, o.col) == start)
-            .ok_or(DocumentError::VerificationFailed)?;
+            .ok_or(DocumentError::InternalInconsistency)?;
         head.width = cols.len();
         head.height = rows.len();
         head.body = Some(body);
@@ -515,7 +531,7 @@ impl<'a> Grid<'a> {
             .cells
             .iter()
             .position(|o| (o.row, o.col) == (r, c))
-            .ok_or(DocumentError::VerificationFailed)?;
+            .ok_or(DocumentError::InternalInconsistency)?;
         let mut next = Origin::empty(r, c, self.cells[idx].header);
         next.align = Some(self.table.authored_cell_alignment(r, c));
         let count = if horizontal {
@@ -630,7 +646,11 @@ impl<'a> Grid<'a> {
         if row_axis && self.table.html.is_some() && !self.rows.is_empty() {
             // The removed row may have been the only one defining trailing
             // columns. HTML has no separate column count to retain them.
-            self.cols = self.cells.iter().map(|o| o.col + o.width).max()
+            self.cols = self
+                .cells
+                .iter()
+                .map(|o| o.col + o.width)
+                .max()
                 .ok_or_else(|| unsupported("The remaining rows have no cells."))?;
         }
         let target = range.start.min((len - range.len()).saturating_sub(1));
@@ -658,7 +678,10 @@ impl<'a> Grid<'a> {
         // Surplus cells in a deleted row go with the row. Never drop
         // unprojected source from a row that will survive promotion.
         if self.rows.iter().flatten().any(|&r| {
-            self.table.source_rows[r + usize::from(r != 0)].source_cells.len() > self.table.columns.len()
+            self.table.source_rows[r + usize::from(r != 0)]
+                .source_cells
+                .len()
+                > self.table.columns.len()
         }) {
             return Err(unsupported("Promotion would discard extra source cells."));
         }
@@ -667,11 +690,15 @@ impl<'a> Grid<'a> {
             .table
             .source_rows
             .last()
-            .ok_or(DocumentError::VerificationFailed)?
+            .ok_or(DocumentError::InternalInconsistency)?
             .source_body
             .end;
         let mut in_head = self.rows.first() == Some(&Some(0));
-        let mut text = String::from(if in_head { "<table><thead>" } else { "<table><tbody>" });
+        let mut text = String::from(if in_head {
+            "<table><thead>"
+        } else {
+            "<table><tbody>"
+        });
         for r in 0..self.rows.len() {
             if in_head && self.rows[r].is_some_and(|i| i > 0) {
                 text.push_str("</thead><tbody>");
@@ -793,16 +820,27 @@ impl<'a> Grid<'a> {
         if !removed_headers.is_empty() {
             for o in &self.cells {
                 let Some((r, c)) = o.old else { continue };
-                let Some(h) = &self.table.rows[r].cells[c].html else { continue };
-                if h.id.as_deref().is_some_and(|id| removed_headers.contains(id)) {
+                let Some(h) = &self.table.rows[r].cells[c].html else {
+                    continue;
+                };
+                if h.id
+                    .as_deref()
+                    .is_some_and(|id| removed_headers.contains(id))
+                {
                     return Err(unsupported("The header ID is ambiguous."));
                 }
                 if let Some(ids) = h.headers.as_deref() {
-                    if ids.split_ascii_whitespace().any(|id| removed_headers.contains(id)) {
+                    if ids
+                        .split_ascii_whitespace()
+                        .any(|id| removed_headers.contains(id))
+                    {
                         // An explicit empty list suppresses inferred associations.
-                        let remaining = ids.split_ascii_whitespace()
-                            .filter(|id| !removed_headers.contains(id)).collect::<Vec<_>>();
-                        self.updated_headers.insert((o.row, o.col), remaining.join(" "));
+                        let remaining = ids
+                            .split_ascii_whitespace()
+                            .filter(|id| !removed_headers.contains(id))
+                            .collect::<Vec<_>>();
+                        self.updated_headers
+                            .insert((o.row, o.col), remaining.join(" "));
                     }
                 }
             }
@@ -818,12 +856,17 @@ impl<'a> Grid<'a> {
                 }
                 tr.push_str("</tr>");
                 let at = if self.new_body {
-                    let html = self.table.html.as_ref().ok_or(DocumentError::VerificationFailed)?;
+                    let html = self
+                        .table
+                        .html
+                        .as_ref()
+                        .ok_or(DocumentError::InternalInconsistency)?;
                     let offset = if let Some(end) = html.empty_body_end {
                         end
                     } else {
                         tr = format!("<tbody>{tr}</tbody>");
-                        html.footer_start.ok_or(DocumentError::VerificationFailed)?
+                        html.footer_start
+                            .ok_or(DocumentError::InternalInconsistency)?
                     };
                     let at = self.table.source_range.start + offset;
                     if let Some(prefix) = self.doc.html_row_prefix(at)? {
@@ -836,7 +879,11 @@ impl<'a> Grid<'a> {
                     let neighbor = &self.table.rows[if before { r } else { r - 1 }].source_range;
                     if let Some((lines, prefix)) = self.doc.html_row_lines(neighbor)? {
                         tr = format!("{prefix}{tr}{}", self.doc.file_format().spelling());
-                        if before { lines.start } else { lines.end }
+                        if before {
+                            lines.start
+                        } else {
+                            lines.end
+                        }
                     } else if before {
                         neighbor.start
                     } else {
@@ -857,7 +904,7 @@ impl<'a> Grid<'a> {
                 let meta = source
                     .html
                     .as_ref()
-                    .ok_or(DocumentError::VerificationFailed)?;
+                    .ok_or(DocumentError::InternalInconsistency)?;
                 if !pending.is_empty() {
                     add(meta.element.start..meta.element.start, &pending)?;
                     pending.clear();
@@ -870,8 +917,12 @@ impl<'a> Grid<'a> {
                     || self.updated_headers.contains_key(&(r, o.col))
                 {
                     let mut opening = o.opening(self)?;
-                    if let Some((_, donor)) = self.transferred_id.filter(|(at, _)| *at == (rr, cc)) {
-                        transfer_id(&mut opening, &self.doc.table_source_text(donor.opening.clone())?)?;
+                    if let Some((_, donor)) = self.transferred_id.filter(|(at, _)| *at == (rr, cc))
+                    {
+                        transfer_id(
+                            &mut opening,
+                            &self.doc.table_source_text(donor.opening.clone())?,
+                        )?;
                     }
                     if opening != self.doc.table_source_text(meta.opening.clone())? {
                         add(meta.opening.clone(), &opening)?;
@@ -899,7 +950,10 @@ impl<'a> Grid<'a> {
                         "Removing this row would discard its attributes.",
                     ));
                 }
-                add(self.doc.html_row_removal_range(row.source_range.clone())?, "")?;
+                add(
+                    self.doc.html_row_removal_range(row.source_range.clone())?,
+                    "",
+                )?;
                 continue;
             }
             for (c, cell) in row.cells.iter().enumerate() {
@@ -907,7 +961,7 @@ impl<'a> Grid<'a> {
                     let h = cell
                         .html
                         .as_ref()
-                        .ok_or(DocumentError::VerificationFailed)?;
+                        .ok_or(DocumentError::InternalInconsistency)?;
                     add(h.element.clone(), "")?;
                 }
             }
@@ -958,22 +1012,31 @@ impl<'a> Grid<'a> {
             .filter(|t| {
                 t.html.is_some() && t.rows.len() == self.rows.len() && t.columns.len() == self.cols
             })
-            .ok_or(DocumentError::VerificationFailed)?;
+            .ok_or(DocumentError::InternalInconsistency)?;
         let verify_inline = self.table.html.is_none() || !self.merged_content.is_empty();
-        let after = verify_inline.then(|| self.doc.prepared_candidate_document(&prepared)).transpose()?;
+        let after = verify_inline
+            .then(|| self.doc.prepared_candidate_document(&prepared))
+            .transpose()?;
         for o in &self.cells {
             let cell = &new.rows[o.row].cells[o.col];
             let h = cell
                 .html
                 .as_ref()
-                .ok_or(DocumentError::VerificationFailed)?;
-            if self.transferred_id.is_some_and(|(at, donor)| {
-                at == (o.row, o.col) && h.id != donor.id
-            }) {
+                .ok_or(DocumentError::InternalInconsistency)?;
+            if self
+                .transferred_id
+                .is_some_and(|(at, donor)| at == (o.row, o.col) && h.id != donor.id)
+            {
                 return Err(unsupported("Merging would change the cell ID."));
             }
-            if self.updated_headers.get(&(o.row, o.col)).is_some_and(|ids| h.headers.as_deref() != Some(ids.as_str())) {
-                return Err(unsupported("Removing this row would change header associations."));
+            if self
+                .updated_headers
+                .get(&(o.row, o.col))
+                .is_some_and(|ids| h.headers.as_deref() != Some(ids.as_str()))
+            {
+                return Err(unsupported(
+                    "Removing this row would change header associations.",
+                ));
             }
             if cell.missing || h.rowspan != o.height || h.colspan != o.width || h.header != o.header
             {
@@ -984,7 +1047,7 @@ impl<'a> Grid<'a> {
             let expected = if let Some(text) = &o.expected {
                 text.clone()
             } else {
-                let (r, c) = o.old.ok_or(DocumentError::VerificationFailed)?;
+                let (r, c) = o.old.ok_or(DocumentError::InternalInconsistency)?;
                 self.doc
                     .projection()
                     .text_tree()
@@ -1008,7 +1071,8 @@ impl<'a> Grid<'a> {
                     }
                 } else if let Some((r, c)) = o.old {
                     let old = &self.table.rows[r].cells[c].range;
-                    self.doc.verify_table_inline_content(old, after, cell.range.start)?;
+                    self.doc
+                        .verify_table_inline_content(old, after, cell.range.start)?;
                 }
             }
         }
@@ -1038,7 +1102,10 @@ impl Document {
     ) -> ResultOf<()> {
         let new = at..at + old.len();
         let relative = |range: &Range<usize>, base: usize| {
-            range.start.checked_sub(base).zip(range.end.checked_sub(base))
+            range
+                .start
+                .checked_sub(base)
+                .zip(range.end.checked_sub(base))
         };
         let spans = self.projection().style_spans_for_region(old);
         let actual = after.projection().style_spans_for_region(&new);
@@ -1055,8 +1122,11 @@ impl Document {
             if matches!(&before.application, StyleApplication::Automatic(id) if id.0 == "Link") {
                 let target = |doc: &Document, offset| -> ResultOf<_> {
                     let point = doc.text_point(offset)?;
-                    if let Some(reference) = doc.projection().inline_references_for_region(&(offset..offset))
-                        .into_iter().find(|r| r.range.contains(&offset))
+                    if let Some(reference) = doc
+                        .projection()
+                        .inline_references_for_region(&(offset..offset))
+                        .into_iter()
+                        .find(|r| r.range.contains(&offset))
                     {
                         return Ok((reference.destination, reference.title));
                     }
@@ -1070,15 +1140,34 @@ impl Document {
             }
         }
         let references = |projection: &FormattedDocument, body: &Range<usize>| {
-            projection.inline_references_for_region(body).into_iter().map(|r| {
-                (relative(&r.range, body.start), r.name, r.destination, r.title)
-            }).collect::<Vec<_>>()
+            projection
+                .inline_references_for_region(body)
+                .into_iter()
+                .map(|r| {
+                    (
+                        relative(&r.range, body.start),
+                        r.name,
+                        r.destination,
+                        r.title,
+                    )
+                })
+                .collect::<Vec<_>>()
         };
         let images = |projection: &FormattedDocument, body: &Range<usize>| {
-            projection.inline_images_for_region(body).into_iter().map(|image| {
-                (relative(&image.range, body.start), image.text, image.destination,
-                    image.title, image.width, image.height)
-            }).collect::<Vec<_>>()
+            projection
+                .inline_images_for_region(body)
+                .into_iter()
+                .map(|image| {
+                    (
+                        relative(&image.range, body.start),
+                        image.text,
+                        image.destination,
+                        image.title,
+                        image.width,
+                        image.height,
+                    )
+                })
+                .collect::<Vec<_>>()
         };
         if references(self.projection(), old) != references(after.projection(), &new)
             || images(self.projection(), old) != images(after.projection(), &new)
@@ -1113,9 +1202,14 @@ impl Document {
         let Some(prefix) = self.html_row_prefix(row.start)? else {
             return Ok(None);
         };
-        let end = self.physical_line_source_range(row.end.saturating_sub(1))?.end;
+        let end = self
+            .physical_line_source_range(row.end.saturating_sub(1))?
+            .end;
         let suffix = self.physical_source_text(row.end..end)?;
-        if !suffix.strip_suffix('\n').is_some_and(|s| s.trim_matches([' ', '\t']).is_empty()) {
+        if !suffix
+            .strip_suffix('\n')
+            .is_some_and(|s| s.trim_matches([' ', '\t']).is_empty())
+        {
             return Ok(None);
         }
         let start = self.physical_line_source_range(row.start)?.start;
@@ -1137,15 +1231,24 @@ impl Document {
         at: usize,
         id: u64,
     ) -> ResultOf<(PreparedModelTransaction, usize)> {
-        let table = self.projection().table_at(at)
+        let table = self
+            .projection()
+            .table_at(at)
             .filter(|t| t.id == id && !t.rows.is_empty())
             .ok_or_else(|| unsupported("The table changed."))?;
         let last = table.rows.len() - 1;
         let foot = table.rows[last].html.as_ref().is_some_and(|h| h.foot);
         let after = if foot {
-            table.rows.iter().rposition(|row| {
-                row.html.as_ref().is_some_and(|h| !h.head && !h.foot)
-            }).filter(|_| table.html.as_ref().is_none_or(|h| h.empty_body_end.is_none()))
+            table
+                .rows
+                .iter()
+                .rposition(|row| row.html.as_ref().is_some_and(|h| !h.head && !h.foot))
+                .filter(|_| {
+                    table
+                        .html
+                        .as_ref()
+                        .is_none_or(|h| h.empty_body_end.is_none())
+                })
         } else {
             Some(last)
         };
@@ -1153,12 +1256,16 @@ impl Document {
             return self.prepare_table_edit(
                 self.id(),
                 self.revision(),
-                TableEditIntent::InsertRow { table: id, row, after: true },
+                TableEditIntent::InsertRow {
+                    table: id,
+                    row,
+                    after: true,
+                },
             );
         }
-        let first_footer = table.rows.partition_point(|row| {
-            !row.html.as_ref().is_some_and(|h| h.foot)
-        });
+        let first_footer = table
+            .rows
+            .partition_point(|row| !row.html.as_ref().is_some_and(|h| h.foot));
         let mut grid = Grid::new(self, table)?;
         let target = grid.insert(true, first_footer, false)?;
         grid.new_body = true;
@@ -1229,7 +1336,7 @@ impl Document {
                     let new = state
                         .projection
                         .table_at(table.range.start)
-                        .ok_or(DocumentError::VerificationFailed)?;
+                        .ok_or(DocumentError::InternalInconsistency)?;
                     let caret = new.rows[row].cells[column].range.start;
                     return Ok((prepared, caret));
                 }
@@ -1382,29 +1489,48 @@ impl Document {
         }
         let markdown = meta.markdown_at(local.clone());
         let pre = block.is_some_and(|b| b.kind == crate::document::HtmlTableBlockKind::Code);
-        let in_code = markdown && !pre && match affinity.filter(|_| edit.range.is_empty()) {
-            Some(side) => self.is_code_at(edit.range.start, side)?,
-            None => self.projection().markdown_replacement_begins_in_code(&edit.range),
-        };
+        let in_code = markdown
+            && !pre
+            && match affinity.filter(|_| edit.range.is_empty()) {
+                Some(side) => self.is_code_at(edit.range.start, side)?,
+                None => self
+                    .projection()
+                    .markdown_replacement_begins_in_code(&edit.range),
+            };
         if markdown && !edit.replacement.contains('\n') {
             // An empty line between Markdown blocks is a separator, not an
             // editable paragraph. Keep the same empty owner Enter creates
             // when deletion clears just one of several paragraphs.
-            if edit.replacement.is_empty() && !local.is_empty() && meta.blocks.len() > 1
-                && block.is_some_and(|b| b.range == local
-                    && matches!(b.kind, crate::document::HtmlTableBlockKind::Paragraph
-                        | crate::document::HtmlTableBlockKind::Quote))
+            if edit.replacement.is_empty()
+                && !local.is_empty()
+                && meta.blocks.len() > 1
+                && block.is_some_and(|b| {
+                    b.range == local
+                        && matches!(
+                            b.kind,
+                            crate::document::HtmlTableBlockKind::Paragraph
+                                | crate::document::HtmlTableBlockKind::Quote
+                        )
+                })
             {
                 let runs = super::super::source_edit::visible_runs(self.projection(), &edit.range);
-                if let Some(source) = runs.ok().filter(|runs| runs.len() == 1)
+                if let Some(source) = runs
+                    .ok()
+                    .filter(|runs| runs.len() == 1)
                     .map(|mut runs| runs.remove(0).source)
-                    .filter(|s| cell.source_range.start <= s.start && s.end <= cell.source_range.end)
+                    .filter(|s| {
+                        cell.source_range.start <= s.start && s.end <= cell.source_range.end
+                    })
                 {
-                    let text = self.projection().text_tree().slice(edit.range.clone())
+                    let text = self
+                        .projection()
+                        .text_tree()
+                        .slice(edit.range.clone())
                         .map_err(DocumentError::FormattedTextStorage)?;
                     if self.table_source_text(source.clone())? == text {
                         return Ok(Some(vec![SourcePatch::primary(
-                            source, self.encoding().encode_fragment("<span></span>")?,
+                            source,
+                            self.encoding().encode_fragment("<span></span>")?,
                         )]));
                     }
                 }
