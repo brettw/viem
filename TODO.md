@@ -1,3 +1,7 @@
+# Instructions for this file
+
+As you complete items, remove them from this file (don’t keep them marked “done” or similar). This file lists only TODO items.
+
 # Complete Markdown table cell selection
 
 - **Turn text selections that cross cells into cell selections.** A pointer
