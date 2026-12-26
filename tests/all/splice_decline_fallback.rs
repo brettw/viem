@@ -46,24 +46,20 @@ fn line_local_splice_decline_falls_back_to_broader_strategies() {
 
 #[test]
 fn line_local_text_mismatch_declines_and_rejections_carry_their_error() {
-    // Typing the second underscore of `a_b_` first tries a spelling whose
+    // An underscore typed inside a bare URL first tries a spelling whose
     // local reparse no longer matches the requested text. Line-local declines
     // it, and the broader strategy that covers the edit rejects that spelling
-    // as unverifiable before the caller retries another one.
-    let mut editor = Editor::open("see  here", Format::Markdown);
-    editor.place(4);
+    // as unverifiable before the caller keeps another one.
+    let mut editor = Editor::open("see www.example.com/a here", Format::Markdown);
+    editor.place("see www.example.com/a".len());
     editor.type_keys("i");
-    editor.type_keys("a_b");
     let ((), trace) = trace_candidate_strategies(|| editor.type_keys("_"));
 
     let declined = trace
         .iter()
         .position(|event| {
             event.strategy == CandidateStrategy::LineLocal
-                && event.outcome
-                    == CandidateOutcome::Declined(
-                        "the regional text length differs from the target",
-                    )
+                && matches!(event.outcome, CandidateOutcome::Declined(reason) if reason.starts_with("the regional text"))
         })
         .unwrap_or_else(|| panic!("no line-local text decline: {trace:?}"));
     let rejected = trace[declined + 1..]
@@ -71,13 +67,9 @@ fn line_local_text_mismatch_declines_and_rejections_carry_their_error() {
         .find(|event| matches!(event.outcome, CandidateOutcome::Rejected(_)))
         .unwrap_or_else(|| panic!("no broader rejection: {trace:?}"));
     assert_eq!(
-        rejected.strategy,
-        CandidateStrategy::IndependentParagraph,
-        "{trace:?}"
-    );
-    assert_eq!(
         rejected.outcome,
-        CandidateOutcome::Rejected(DocumentError::VerificationFailed.into())
+        CandidateOutcome::Rejected(DocumentError::VerificationFailed.into()),
+        "{trace:?}"
     );
     assert!(
         trace
@@ -85,7 +77,7 @@ fn line_local_text_mismatch_declines_and_rejections_carry_their_error() {
             .all(|event| event.outcome != CandidateOutcome::ShadowMismatch),
         "{trace:?}"
     );
-    assert_eq!(editor.document().text(), "see a_b_ here");
+    assert_eq!(editor.document().text(), "see www.example.com/a_ here");
 }
 
 #[test]

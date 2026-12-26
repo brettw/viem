@@ -120,7 +120,12 @@ impl Document {
             } else {
                 caret..caret
             };
-            if index > 0 && matches!(scratch.validate_boundary(caret), Err(DocumentError::NotGraphemeBoundary(_))) {
+            if index > 0
+                && matches!(
+                    scratch.validate_boundary(caret),
+                    Err(DocumentError::NotGraphemeBoundary(_))
+                )
+            {
                 // The typed prefix combined with the following text, so the
                 // rest has no insertion boundary of its own; insert it whole.
                 return self
@@ -305,18 +310,24 @@ impl Document {
         // Literal input still protects what it typed, in the context of the
         // whole combined grapheme.
         let mut context = caret;
-        if matches!(scratch.validate_boundary(caret), Err(DocumentError::NotGraphemeBoundary(_))) {
+        if matches!(
+            scratch.validate_boundary(caret),
+            Err(DocumentError::NotGraphemeBoundary(_))
+        ) {
             if !literal {
                 return Ok((first, caret, start, None));
             }
-            context = scratch.projection().next_logical_grapheme_boundary(caret)
+            context = scratch
+                .projection()
+                .next_logical_grapheme_boundary(caret)
                 .map_err(|_| DocumentError::NotGraphemeBoundary(caret))?
                 .ok_or(DocumentError::NotGraphemeBoundary(caret))?;
         }
         let raw_cell = scratch.raw_table_prose(&(context..context));
         if scratch.is_code_at(context, BoundaryAffinity::Upstream)?
-            || !raw_cell && super::super::edit_boundary::paragraph_at(&scratch, context)?
-                .is_some_and(|block| block.markdown_html)
+            || !raw_cell
+                && super::super::edit_boundary::paragraph_at(&scratch, context)?
+                    .is_some_and(|block| block.markdown_html)
         {
             return Ok((first, caret, start, None));
         }
@@ -355,7 +366,9 @@ impl Document {
             let mut respelled = sources.clone();
             respelled.splice(backslash, &[]);
             match self.prepare_text_edits_with_patch_policy(
-                formatted.clone().formatted_edits(), Some(respelled.clone().source_patches()), true,
+                formatted.clone().formatted_edits(),
+                Some(respelled.clone().source_patches()),
+                true,
             ) {
                 Ok(prepared) => {
                     sources = respelled;
@@ -396,8 +409,11 @@ impl Document {
                 }
                 if matches!(ch, '-' | '+' | '#')
                     && scratch.line_has_content_before(start + index)?
-                    && !(ch == '#' && super::super::edit_boundary::paragraph_at(&scratch, start + index)?
-                        .is_some_and(|block| matches!(block.kind, super::super::BlockKind::Heading(_))))
+                    && !(ch == '#'
+                        && super::super::edit_boundary::paragraph_at(&scratch, start + index)?
+                            .is_some_and(|block| {
+                                matches!(block.kind, super::super::BlockKind::Heading(_))
+                            }))
                 {
                     continue;
                 }
@@ -480,36 +496,69 @@ impl Document {
         let text = self.projection().text_tree();
         let character = |range: Option<Range<usize>>| -> Result<bool, DocumentError> {
             let Some(range) = range else { return Ok(false) };
-            Ok(text.slice(range).map_err(DocumentError::FormattedTextStorage)?
-                .chars().next().is_some_and(char::is_alphanumeric))
+            Ok(text
+                .slice(range)
+                .map_err(DocumentError::FormattedTextStorage)?
+                .chars()
+                .next()
+                .is_some_and(char::is_alphanumeric))
         };
         let end = at + '_'.len_utf8();
-        Ok(character(self.previous_grapheme_boundary(at).map(|before| before..at))?
-            && character(self.next_grapheme_boundary(end).map(|after| end..after))?)
+        Ok(
+            character(self.previous_grapheme_boundary(at).map(|before| before..at))?
+                && character(self.next_grapheme_boundary(end).map(|after| end..after))?,
+        )
     }
 
     /// The backslash of an escaped `_` after a letter or digit, when `edit`
     /// inserts a letter or digit just after it and so makes it intraword.
     /// The insertion lies after that source, whose offsets it keeps.
-    fn word_underscore_escape(&self, edit: &FormattedPayloadEdit) -> Result<Option<Range<usize>>, DocumentError> {
+    fn word_underscore_escape(
+        &self,
+        edit: &FormattedPayloadEdit,
+    ) -> Result<Option<Range<usize>>, DocumentError> {
         let at = edit.range.start;
-        if !edit.range.is_empty() || !edit.payload.text().chars().next().is_some_and(char::is_alphanumeric) {
+        if !edit.range.is_empty()
+            || !edit
+                .payload
+                .text()
+                .chars()
+                .next()
+                .is_some_and(char::is_alphanumeric)
+        {
             return Ok(None);
         }
-        let Some(underscore) = self.previous_grapheme_boundary(at) else { return Ok(None) };
-        let Some(before) = self.previous_grapheme_boundary(underscore) else { return Ok(None) };
+        let Some(underscore) = self.previous_grapheme_boundary(at) else {
+            return Ok(None);
+        };
+        let Some(before) = self.previous_grapheme_boundary(underscore) else {
+            return Ok(None);
+        };
         let text = self.projection().text_tree();
-        if text.slice(underscore..at).map_err(DocumentError::FormattedTextStorage)? != "_"
-            || !text.slice(before..underscore).map_err(DocumentError::FormattedTextStorage)?
-                .chars().next().is_some_and(char::is_alphanumeric)
+        if text
+            .slice(underscore..at)
+            .map_err(DocumentError::FormattedTextStorage)?
+            != "_"
+            || !text
+                .slice(before..underscore)
+                .map_err(DocumentError::FormattedTextStorage)?
+                .chars()
+                .next()
+                .is_some_and(char::is_alphanumeric)
         {
             return Ok(None);
         }
         let escaped = self.encoding().encode_fragment("\\_")?;
         let backslash = self.encoding().encode_fragment("\\")?.len();
-        Ok(self.projection().provenance_for_region(&(underscore..at)).into_iter()
+        Ok(self
+            .projection()
+            .provenance_for_region(&(underscore..at))
+            .into_iter()
             .find(|span| span.formatted == (underscore..at))
-            .filter(|span| self.state().source.bytes_in(span.source.clone()).as_deref() == Some(escaped.as_slice()))
+            .filter(|span| {
+                self.state().source.bytes_in(span.source.clone()).as_deref()
+                    == Some(escaped.as_slice())
+            })
             .map(|span| span.source.start..span.source.start + backslash))
     }
 
@@ -552,14 +601,18 @@ impl Document {
             let raw = self.encoding().decode_region(&bytes, 0)?.text;
             // A space that would activate an ordered marker can be protected
             // by the ordinary edit translator until recognition runs.
-            let marker_space = ch == ' ' && raw == "&#32;" && index + 1 == visible.len()
-                && super::super::edit_boundary::paragraph_at(self, range.start)?.is_some_and(|block|
-                    block.range.start == range.start && block.list_level().is_none());
-            let ordinary_reference = (protected_content || ch.is_ascii_punctuation() || marker_space)
-                && raw.starts_with('&')
-                && raw.ends_with(';')
-                && raw.len() <= 16
-                && (protected_content || !protected_reference(&raw));
+            let marker_space = ch == ' '
+                && raw == "&#32;"
+                && index + 1 == visible.len()
+                && super::super::edit_boundary::paragraph_at(self, range.start)?.is_some_and(
+                    |block| block.range.start == range.start && block.list_level().is_none(),
+                );
+            let ordinary_reference =
+                (protected_content || ch.is_ascii_punctuation() || marker_space)
+                    && raw.starts_with('&')
+                    && raw.ends_with(';')
+                    && raw.len() <= 16
+                    && (protected_content || !protected_reference(&raw));
             if raw != ch.to_string()
                 && !(ch.is_ascii_punctuation() && raw == format!("\\{ch}"))
                 && !ordinary_reference
@@ -597,7 +650,10 @@ impl Document {
             .map_err(DocumentError::FormattedTextStorage)?;
         Ok(before.chars().any(|ch| {
             !ch.is_ascii_digit()
-                && !matches!(ch, ' ' | '\t' | '-' | '*' | '_' | '+' | '=' | '#' | '>' | ':' | '|' | '.' | ')')
+                && !matches!(
+                    ch,
+                    ' ' | '\t' | '-' | '*' | '_' | '+' | '=' | '#' | '>' | ':' | '|' | '.' | ')'
+                )
         }))
     }
 
@@ -646,19 +702,34 @@ impl Document {
             // A leading hyphen in an existing bullet's body is text. List
             // nesting is an explicit Tab action, not a side effect of typing.
             let literal_hyphen = marker == Some("-")
-                && super::super::edit_boundary::paragraph_at(self, start)?.is_some_and(|block|
+                && super::super::edit_boundary::paragraph_at(self, start)?.is_some_and(|block| {
                     block.range.start == start
-                        && matches!(block.kind, super::super::BlockKind::ListItem {
-                            ordered: false, item_start: true, ..
-                        }));
+                        && matches!(
+                            block.kind,
+                            super::super::BlockKind::ListItem {
+                                ordered: false,
+                                item_start: true,
+                                ..
+                            }
+                        )
+                });
             let bullet = matches!(marker, Some("-" | "*" | "+")) && !literal_hyphen;
             let quote = marker == Some(">");
             let task = matches!(marker, Some("[ ]" | "[x]" | "[X]"))
                 && self.can_set_task_list(start..start)
-                && self.checkbox_at(start, BoundaryAffinity::Downstream).is_none()
-                && super::super::edit_boundary::paragraph_at(self, start)?.is_some_and(|block|
+                && self
+                    .checkbox_at(start, BoundaryAffinity::Downstream)
+                    .is_none()
+                && super::super::edit_boundary::paragraph_at(self, start)?.is_some_and(|block| {
                     block.range.start == start
-                        && matches!(block.kind, super::super::BlockKind::ListItem { item_start: true, .. }));
+                        && matches!(
+                            block.kind,
+                            super::super::BlockKind::ListItem {
+                                item_start: true,
+                                ..
+                            }
+                        )
+                });
             let ordered = marker.is_some_and(|m| {
                 let digits = m
                     .strip_suffix('.')
@@ -694,10 +765,19 @@ impl Document {
             }
             if heading || bullet || quote || ordered || rule || task {
                 if let Some(patch) = self.markdown_literal_syntax(start..caret)? {
-                    let at = if let Some(block) = super::super::edit_boundary::paragraph_at(self, start)?
-                        .filter(|block| block.range.start == start) {
-                        self.insertion_site(&block, start, BoundaryAffinity::Downstream, super::InsertionKind::Prefix)?
-                    } else { patch.range.start };
+                    let at = if let Some(block) =
+                        super::super::edit_boundary::paragraph_at(self, start)?
+                            .filter(|block| block.range.start == start)
+                    {
+                        self.insertion_site(
+                            &block,
+                            start,
+                            BoundaryAffinity::Downstream,
+                            super::InsertionKind::Prefix,
+                        )?
+                    } else {
+                        patch.range.start
+                    };
                     let mut patches = vec![patch];
                     // A Markdown rule must occupy its line. A passive inline
                     // rule can share that line with retained markup.
@@ -711,8 +791,10 @@ impl Document {
                     } else if rule {
                         if let Some(suffix) = self.markdown_inline_suffix(patches[0].range.end)? {
                             patches[0].replacement.clear();
-                            patches.push(SourcePatch::primary(suffix.end..suffix.end,
-                                self.encoding().encode_fragment("<hr>")?));
+                            patches.push(SourcePatch::primary(
+                                suffix.end..suffix.end,
+                                self.encoding().encode_fragment("<hr>")?,
+                            ));
                         }
                     }
                     return Ok(Some(Recognition {
@@ -758,6 +840,15 @@ impl Document {
                 if run_end == body_end {
                     continue;
                 }
+                // An intraword `_` run can neither open nor close emphasis,
+                // so the parser would reject the conversion; skip that
+                // verification and keep the literal insertion.
+                if last == '_'
+                    && (prefix[..run_start].ends_with(char::is_alphanumeric)
+                        || self.underscore_is_intraword(closing.end - 1)?)
+                {
+                    return Ok(None);
+                }
                 let opening = start + run_start..start + run_end;
                 let Some(mut open_patch) = self.markdown_literal_syntax(opening.clone())? else {
                     continue;
@@ -767,9 +858,11 @@ impl Document {
                 };
                 if raw_cell {
                     let body = &prefix[run_end..body_end];
-                    if body.trim() != body || !self.raw_table_prose(&(opening.start..closing.end))
-                        || last == '_' && (prefix[..run_start].ends_with(char::is_alphanumeric)
-                            || self.underscore_is_intraword(closing.end - 1)?)
+                    if body.trim() != body
+                        || !self.raw_table_prose(&(opening.start..closing.end))
+                        || last == '_'
+                            && (prefix[..run_start].ends_with(char::is_alphanumeric)
+                                || self.underscore_is_intraword(closing.end - 1)?)
                     {
                         return Ok(None);
                     }
@@ -785,8 +878,9 @@ impl Document {
                     close_patch.replacement = self.encoding().encode_fragment(close)?;
                     let end = close_patch.range.end;
                     let patches = vec![open_patch, close_patch];
-                    let exit_source = rebase_source_boundary(end, &patches, Association::AfterInsertion)
-                        .map_err(|_| DocumentError::AmbiguousProjection)?;
+                    let exit_source =
+                        rebase_source_boundary(end, &patches, Association::AfterInsertion)
+                            .map_err(|_| DocumentError::AmbiguousProjection)?;
                     return Ok(Some(Recognition {
                         patches,
                         edits: vec![TextEdit::new(opening, ""), TextEdit::new(closing, "")],
@@ -810,7 +904,10 @@ impl Document {
                     let bold = has(StyleApplication::Semantic(SemanticInlineStyle::Strong));
                     let italic = has(StyleApplication::Semantic(SemanticInlineStyle::Emphasis));
                     let code = has(StyleApplication::Semantic(SemanticInlineStyle::Code));
-                    let strike = has(StyleApplication::direct(CharacterProperties { strikethrough: Some(true), ..Default::default() }));
+                    let strike = has(StyleApplication::direct(CharacterProperties {
+                        strikethrough: Some(true),
+                        ..Default::default()
+                    }));
                     let same = match last {
                         '*' | '_' => {
                             !code
@@ -1004,15 +1101,23 @@ impl Document {
             body_source.start
         };
         let marker_after_tags = at < body_source.start;
-        let visible = if marker_after_tags { at..at } else { body_source.clone() };
+        let visible = if marker_after_tags {
+            at..at
+        } else {
+            body_source.clone()
+        };
         let edges = match markdown_code_style::fence_edges(&normalized, visible) {
             Ok(edges) => edges,
             Err(DocumentError::UnsupportedFormatting) => return Ok(None),
             Err(error) => return Err(error),
         };
         let suffix = edges.suffix_start;
-        let language = self.projection().default_code_language(block.range.start).unwrap_or_default();
-        let (opening, body, closing) = edges.enclose(&body, delimiter, &language, first_prefix, &continued);
+        let language = self
+            .projection()
+            .default_code_language(block.range.start)
+            .unwrap_or_default();
+        let (opening, body, closing) =
+            edges.enclose(&body, delimiter, &language, first_prefix, &continued);
         let mut edits = Vec::new();
         if edges.prefix_end.is_some() {
             if marker.start == block.range.start {

@@ -29,10 +29,6 @@
 
 ## Performance
 
-- **Avoid running every strategy twice while typing.** In 59 traced keystrokes
-  (intraword underscores, autolinks) the speculative first spelling fails every
-  strategy before the retry succeeds. Have the spelling guard rule these out
-  first. Measure the cost before changing it.
 
 ## Structure
 
