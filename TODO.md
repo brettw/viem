@@ -23,10 +23,6 @@
 
 ## Error handling
 
-- **Record why a candidate was rejected.** The candidate trace records only
-  `CandidateOutcome::Rejected`. Record the error kind, as declines record their
-  reason, so failures can be diagnosed and asserted in tests without temporary
-  logging.
 - **Report the right error from the Markdown block-put fallback.** In
   [clipboard_fragment.rs](src/core/document/transaction/clipboard_fragment.rs),
   when the fallback after a failed rich linewise put also fails, its own error
@@ -38,15 +34,6 @@
 
 ## Tests
 
-- **Test the new declines directly.** Only the line-local "block count
-  changed" decline has a trace test
-  ([splice_decline_fallback.rs](tests/all/splice_decline_fallback.rs)). Add
-  candidate-trace tests for "the regional text differs from the target"
-  ([splice.rs](src/core/document/projection/splice.rs)) and "the paragraph's
-  source rows do not cover the edited source"
-  ([markdown_paragraph_projection.rs](src/core/document/transaction/markdown_paragraph_projection.rs)),
-  showing which strategy picks up the edit. The paragraph decline has not
-  appeared in a typed-key trace yet.
 - **Cover or remove the pipe-table row splice decline.** No input reaches it
   (13 table shapes, edits at every offset) in
   [markdown_table_projection.rs](src/core/document/transaction/markdown_table_projection.rs).

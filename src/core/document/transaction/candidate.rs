@@ -68,19 +68,21 @@ impl CandidateStrategy {
 }
 
 /// What one strategy concluded about one edit.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CandidateOutcome {
     Verified,
     /// The strategy could not prove locality; the reason is a short static
     /// description of the failed gate.
     Declined(&'static str),
-    Rejected,
+    /// The strategy's proof covered the edit and contradicted it, or it
+    /// failed; the error says which.
+    Rejected(ModelTransactionError),
     /// Shadow verification found that this verified regional candidate differs
     /// from complete reprojection of the same source.
     ShadowMismatch,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CandidateEvent {
     pub strategy: CandidateStrategy,
     pub outcome: CandidateOutcome,
@@ -224,12 +226,15 @@ impl<T> Attempt<T> {
 
     /// Record this final outcome of `strategy` in any active trace.
     pub(super) fn record(self, strategy: CandidateStrategy) -> Self {
+        if !tracing() {
+            return self;
+        }
         record(
             strategy,
             match &self {
                 Self::Verified(_) => CandidateOutcome::Verified,
                 Self::Declined(reason) => CandidateOutcome::Declined(reason),
-                Self::Rejected(_) => CandidateOutcome::Rejected,
+                Self::Rejected(error) => CandidateOutcome::Rejected(error.clone()),
             },
         );
         self
@@ -350,7 +355,7 @@ mod tests {
                 },
                 CandidateEvent {
                     strategy: CandidateStrategy::TableRow,
-                    outcome: CandidateOutcome::Rejected
+                    outcome: CandidateOutcome::Rejected(DocumentError::VerificationFailed.into())
                 },
             ]
         );
