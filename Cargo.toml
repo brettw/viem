@@ -11,6 +11,17 @@ crate-type = ["rlib", "staticlib", "cdylib"]
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(fuzzing)'] }
 
+# Lints whose suggested fixes would hurt readability here.
+[lints.clippy]
+# Phase helpers take the explicit state they read instead of bundling it.
+too_many_arguments = "allow"
+# Nested generic types are spelled out where they are used.
+type_complexity = "allow"
+# A one-element Vec<Range> is an intentional range list, not a range of values.
+single_range_in_vec_init = "allow"
+# Table-driven tests keep their case table even when it has one case.
+single_element_loop = "allow"
+
 [dependencies]
 serde = { version = "1.0", features = ["derive"] }
 # Clipboard style verification requires exact floating-point round trips.
