@@ -210,13 +210,13 @@ impl Document {
         // ones when an edit joins them across their separator.
         let first = &patches[0];
         let last = &patches[patches.len() - 1];
-        let point = or_decline!(self.visible_point_for_source(first.range.start, true), "edit start has no visible point");
-        let end_point = or_decline!(self.visible_point_for_source(last.range.end, false), "edit end has no visible point").max(point);
+        let point = self.visible_point_for_source(first.range.start, true)?;
+        let end_point = self.visible_point_for_source(last.range.end, false)?.max(point);
         let run = self.projection().blocks_for_region(&(point..end_point)).into_iter()
             .filter(|block| block.range.start <= end_point && point <= block.range.end)
             .collect::<Vec<_>>();
         let (run, guards) = if guarded {
-            let Some(band) = or_decline!(self.guarded_markdown_paragraphs(run), "guarded band lookup failed") else { return Ok(Regional::Declined("no guarded paragraph band")); };
+            let Some(band) = self.guarded_markdown_paragraphs(run)? else { return Ok(Regional::Declined("no guarded paragraph band")); };
             band
         } else { (run, Vec::new()) };
         let (Some(first_block), Some(last_block)) = (run.first(), run.last()) else { return Ok(Regional::Declined("no edited paragraphs")); };
@@ -245,8 +245,8 @@ impl Document {
                         member.container.kind != super::super::ContainerKind::CodeBlock))
                 || neighbor.containers.iter().any(|member|
                     member.container.kind == super::super::ContainerKind::Quote)
-        }) || or_decline!(markdown_html_edit::edit_changes_literal_html_grammar(
-                self, &[TextEdit::new(block_range.clone(), "")]), "literal HTML check failed"))
+        }) || markdown_html_edit::edit_changes_literal_html_grammar(
+                self, &[TextEdit::new(block_range.clone(), "")])?)
         { return Ok(Regional::Declined("a neighbor can absorb or own the edited paragraphs")); }
         // Both outer separators must be explicit paragraph boundaries before
         // and after the edit. Endings inserted into a single ending (after a
@@ -257,32 +257,36 @@ impl Document {
             .into_iter().flatten()
         {
             let Some(source) = self.projection().source_range(boundary..boundary + 1) else { return Ok(Regional::Declined("separator source not found")); };
-            if !or_decline!(markdown_block_styles::explicit_paragraph_separator(self, &source, &[]), "separator check failed")
-                || !or_decline!(markdown_block_styles::explicit_paragraph_separator(self, &source, patches), "separator check failed")
+            if !markdown_block_styles::explicit_paragraph_separator(self, &source, &[])?
+                || !markdown_block_styles::explicit_paragraph_separator(self, &source, patches)?
             {
                 return Ok(Regional::Declined("an outer separator is not explicit before and after the edit"));
             }
         }
-        let content = or_decline!(self.projection().source_range(block_range.clone()), "paragraph source not found");
+        let content = self.projection().source_range(block_range.clone())
+            .ok_or(DocumentError::AmbiguousProjection)?;
         let first_line = if block_range.start == 0 { 0 } else {
-            or_decline!(self.state().source_hard_lines.line_at_offset(content.start), "first source row not found")
+            self.state().source_hard_lines.line_at_offset(content.start)
+                .ok_or(DocumentError::AmbiguousProjection)?
         };
-        let last_line = or_decline!(self.state().source_hard_lines.line_at_offset(content.end.saturating_sub(1)), "last source row not found");
-        let trailing = or_decline!(self.state().source_hard_lines.get(last_line), "last source row not found");
+        let last_line = self.state().source_hard_lines.line_at_offset(content.end.saturating_sub(1))
+            .ok_or(DocumentError::AmbiguousProjection)?;
+        let trailing = self.state().source_hard_lines.get(last_line).ok_or(DocumentError::AmbiguousProjection)?;
         let start = if block_range.start == 0 { self.projection().source_content_start() } else {
-            or_decline!(self.state().source_hard_lines.get(first_line), "first source row not found").start
+            self.state().source_hard_lines.get(first_line).ok_or(DocumentError::AmbiguousProjection)?.start
         };
         let end = if block_range.end == self.projection().text_tree().byte_len() {
             self.source_byte_len()
         } else {
-            or_decline!(self.projection().source_range(block_range.end..block_range.end + 1), "following separator source not found").start
+            self.projection().source_range(block_range.end..block_range.end + 1)
+                .ok_or(DocumentError::AmbiguousProjection)?.start
         };
         let old_source = start..end;
         if old_source.len() > 32768 || patches.iter().any(|patch|
             patch.part != SourcePartId::PRIMARY || patch.range.start < start || patch.range.end > end)
         { return Ok(Regional::Declined("owner source exceeds the regional limit or the patches")); }
-        let source = or_decline!(apply_source_patches(&self.state().source, patches), "source patches do not apply");
-        let new_source = start..or_decline!(rebase_source_boundary(end, patches, Association::AfterInsertion), "paragraph end does not rebase");
+        let source = apply_source_patches(&self.state().source, patches)?;
+        let new_source = start..rebase_source_boundary(end, patches, Association::AfterInsertion)?;
         if new_source.len() > 65536 { return Ok(Regional::Declined("new owner source exceeds the regional limit")); }
         let revision = Revision(self.next_revision);
         let parse = |source: &super::super::source::SourceSnapshot, range: Range<usize>|
@@ -335,8 +339,8 @@ impl Document {
                 range.start == self.projection().source_content_start());
             Ok(Regional::Verified((projection, rows, bytes.len())))
         };
-        let (old_local, _, old_bytes) = proven!(or_decline!(parse(&self.state().source, old_source.clone()), "old band does not parse"));
-        let (regional, source_rows, new_bytes) = proven!(or_decline!(parse(&source, new_source.clone()), "new band does not parse"));
+        let (old_local, _, old_bytes) = proven!(parse(&self.state().source, old_source.clone())?);
+        let (regional, source_rows, new_bytes) = proven!(parse(&source, new_source.clone())?);
         // The splice's half-open contributor range deliberately retains an
         // endpoint caret. If a structural owner becomes wholly empty, that
         // old caret can conflict with the new owner's insertion boundary.
@@ -352,7 +356,8 @@ impl Document {
         }).collect::<Vec<_>>();
         // Standalone parsing must reproduce the owner's complete original
         // semantics. New list/code/HTML owners require their broader grammar.
-        if old_local.text() != or_decline!(self.projection().text_tree().slice(block_range.clone()), "old band text not found")
+        if old_local.text() != self.projection().text_tree().slice(block_range.clone())
+                .map_err(DocumentError::FormattedTextStorage)?
             || old_local.style_span_records() != local_styles
             || old_local.block_records().len() != run.len()
             || old_local.block_records().iter().zip(&run).any(|(local, block)|
@@ -374,17 +379,16 @@ impl Document {
                     let Some(start) = regional.text_tree().byte_len().checked_sub(guard.len()) else { return Ok(Regional::Declined("a guard paragraph changed")); };
                     start..regional.text_tree().byte_len()
                 };
-                if or_decline!(old_local.text_tree().slice(old.clone()), "guard text not found")
-                    != or_decline!(regional.text_tree().slice(new.clone()), "guard text not found")
+                if old_local.text_tree().slice(old.clone()).map_err(DocumentError::FormattedTextStorage)?
+                    != regional.text_tree().slice(new.clone()).map_err(DocumentError::FormattedTextStorage)?
                     || markdown_region_signature(&old_local, &old)
                         != markdown_region_signature(&regional, &new) {
                     return Ok(Regional::Declined("a guard paragraph changed"));
                 }
             }
         }
-        Ok(Regional::Verified(or_decline!(self.publish_regional_paragraph(old_local, regional, source_rows, patches,
-            expected, block_range, revision, old_source, new_source, source, first_line, last_line, end,
-            old_bytes + new_bytes), "regional paragraph cannot be published")))
+        self.publish_regional_paragraph(old_local, regional, source_rows, patches, expected, block_range,
+            revision, old_source, new_source, source, first_line, last_line, end, old_bytes + new_bytes)
     }
 
 
@@ -475,7 +479,7 @@ impl Document {
         let new_source = start..rebase_source_boundary(end, patches, Association::AfterInsertion)?;
         let revision = Revision(self.next_revision);
         let parse = |source: &super::super::source::SourceSnapshot, range: Range<usize>|
-            -> Result<(FormattedDocument, Vec<Range<usize>>, usize), ModelTransactionError> {
+            -> Result<Regional<(FormattedDocument, Vec<Range<usize>>, usize)>, ModelTransactionError> {
             let bytes = source.bytes_in(range.clone()).ok_or(DocumentError::VerificationFailed)?;
             let decoded = self.encoding().decode_region(&bytes, range.start)?;
             let normalized = normalize(&decoded, self.file_format());
@@ -484,7 +488,7 @@ impl Document {
             // depend on source outside this complete list and stays excluded.
             if normalized.text.replace("<span>", "").replace("</span>", "").contains('<')
                 || super::super::markdown_syntax::source_needs_reference_context(&normalized.text)
-            { return Err(DocumentError::UnsupportedFormatting.into()); }
+            { return Ok(Regional::Declined("list source has HTML or needs reference definitions")); }
             let mut rows = Vec::new();
             let mut cursor = range.start;
             for ending in &normalized.endings {
@@ -498,10 +502,10 @@ impl Document {
             rows.push(cursor..trailing_end.max(range.end));
             let projection = super::super::projection::project_band(&normalized, self.format(), revision, range.start, range.end,
                 range.start == self.projection().source_content_start());
-            Ok((projection, rows, bytes.len()))
+            Ok(Regional::Verified((projection, rows, bytes.len())))
         };
-        let (old_local, _, old_bytes) = parse(&self.state().source, old_source.clone())?;
-        let (regional, source_rows, new_bytes) = parse(&source, new_source.clone())?;
+        let (old_local, _, old_bytes) = proven!(parse(&self.state().source, old_source.clone())?);
+        let (regional, source_rows, new_bytes) = proven!(parse(&source, new_source.clone())?);
         let inherited_styles = self.projection().style_spans_for_region(&block_range);
         if inherited_styles.iter().any(|span|
             span.range.start < block_range.start || block_range.end < span.range.end)
@@ -590,7 +594,7 @@ impl Document {
         if item_kinds(&old_local) != item_kinds(&regional) { return Ok(Regional::Declined("list item kinds changed")); }
         self.publish_regional_paragraph(old_local, regional, source_rows, patches, Some((expected_edits, target_text)), block_range,
             revision, old_source, new_source, source, first_line, last_line, end, old_bytes + new_bytes)
-            .map(|(prepared, old, new)| Regional::Verified(ListParagraphReprojection::Candidate(prepared, old, new)))
+            .map(|published| published.map(|(prepared, old, new)| ListParagraphReprojection::Candidate(prepared, old, new)))
     }
 
     /// Publish a verified regional paragraph or list reprojection: translate
@@ -613,7 +617,7 @@ impl Document {
         last_line: usize,
         end: usize,
         parsed_bytes: usize,
-    ) -> Result<(PreparedModelTransaction, Range<usize>, Range<usize>), ModelTransactionError> {
+    ) -> Result<Regional<(PreparedModelTransaction, Range<usize>, Range<usize>)>, ModelTransactionError> {
         let edits = source_backed_reprojection_edits_with_patches(&old_local, &regional, patches)
             .into_iter().map(|edit| TextEdit::new(
                 edit.range.start + block_range.start..edit.range.end + block_range.start,
@@ -629,10 +633,13 @@ impl Document {
         let projected_bytes = regional.text_tree().byte_len();
         let projected_lines = regional.hard_line_count();
         let mut next_id = self.next_projected_block_id;
-        let (projection, range_work) = splice_line_local_projection(self.projection(), regional, revision,
+        let (projection, range_work) = match splice_line_local_projection(self.projection(), regional, revision,
             first_hard..last_hard + 1, block_range.clone(), old_source, new_source,
-            target_text, source.len(), false, true, &edits, patches, None, &mut next_id)
-            .map_err(super::super::splice_document_error)?;
+            target_text, source.len(), false, true, &edits, patches, None, &mut next_id) {
+            Ok(value) => value,
+            Err(SpliceError::Declined(reason)) => return Ok(Regional::Declined(reason)),
+            Err(SpliceError::Identity(error)) => return Err(super::super::block_identity_document_error(error).into()),
+        };
         let (source_hard_lines, source_work) = self.state().source_hard_lines
             .replace_ranges_with_stats(first_line..if end == self.source_byte_len() {
                 self.state().source_hard_lines.len()
@@ -645,12 +652,12 @@ impl Document {
         let formatted_splices = edits.iter().map(|edit| Splice::new(edit.range.clone(), edit.replacement.len()))
             .collect::<Result<Vec<_>, _>>()?;
         let state = self.state().successor(revision, source, projection, source_hard_lines);
-        Ok((self.prepared(revision, ModelChangeSummary {
+        Ok(Regional::Verified((self.prepared(revision, ModelChangeSummary {
             kind: ModelChangeKind::TextEdits, source_patches: patches.to_vec(), formatted_splices,
             projection_work: ProjectionWorkStatistics::regional(parsed_bytes,
                 projected_bytes, projected_lines, text_work, range_work, source_work),
             style_change: None, conversion_warnings: Vec::new(),
-        }, map, None, next_id, PreparedPublication::State(state)), block_range, new_formatted))
+        }, map, None, next_id, PreparedPublication::State(state)), block_range, new_formatted)))
     }
 
 }

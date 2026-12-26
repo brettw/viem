@@ -185,6 +185,13 @@ impl<T> Regional<T> {
             Self::Declined(_) => None,
         }
     }
+
+    pub(super) fn map<U>(self, f: impl FnOnce(T) -> U) -> Regional<U> {
+        match self {
+            Self::Verified(value) => Regional::Verified(f(value)),
+            Self::Declined(reason) => Regional::Declined(reason),
+        }
+    }
 }
 
 /// Unwrap a verified [`Regional`] value, or return its decline from the
@@ -198,35 +205,6 @@ macro_rules! proven {
     };
 }
 pub(super) use proven;
-
-/// A failed lookup or computation that a strategy treats as a decline.
-pub(super) trait Declinable<T> {
-    fn succeeded(self) -> Option<T>;
-}
-
-impl<T, E> Declinable<T> for Result<T, E> {
-    fn succeeded(self) -> Option<T> {
-        self.ok()
-    }
-}
-
-impl<T> Declinable<T> for Option<T> {
-    fn succeeded(self) -> Option<T> {
-        self
-    }
-}
-
-/// Unwrap a successful result or present value, or decline the enclosing
-/// strategy with `reason`.
-macro_rules! or_decline {
-    ($result:expr, $reason:expr) => {
-        match Declinable::succeeded($result) {
-            Some(value) => value,
-            None => return Ok(Regional::Declined($reason)),
-        }
-    };
-}
-pub(super) use or_decline;
 
 /// The explicit result of one strategy attempt.
 pub(super) enum Attempt<T> {
@@ -374,20 +352,14 @@ mod tests {
         assert!(matches!(strategy(true), Ok(Regional::Verified(2))));
         assert!(matches!(strategy(false), Ok(Regional::Declined("gate"))));
         let _ = Attempt::regional(strategy(false)).record(CandidateStrategy::LineLocal);
-        fn failing(fail: bool) -> Result<Regional<u8>, ModelTransactionError> {
-            let value = or_decline!(if fail { Err(()) } else { Ok(1) }, "failed");
-            let value = or_decline!((value > 0).then_some(value), "missing");
-            Ok(Regional::Verified(value))
-        }
-        assert!(matches!(failing(false), Ok(Regional::Verified(1))));
         let ((), events) = trace_candidate_strategies(|| {
-            let _ = Attempt::regional(failing(true)).record(CandidateStrategy::IndependentParagraph);
+            let _ = Attempt::regional(strategy(false)).record(CandidateStrategy::TableRow);
         });
         assert_eq!(
             events,
             vec![CandidateEvent {
-                strategy: CandidateStrategy::IndependentParagraph,
-                outcome: CandidateOutcome::Declined("failed"),
+                strategy: CandidateStrategy::TableRow,
+                outcome: CandidateOutcome::Declined("gate"),
             }]
         );
     }

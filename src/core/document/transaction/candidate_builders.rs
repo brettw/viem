@@ -348,7 +348,7 @@ impl Document {
                     markdown_paragraph_projection::ListParagraphReprojection::TextMismatch,
                 )) => Attempt::Rejected(DocumentError::VerificationFailed.into()),
                 Ok(Regional::Declined(reason)) => Attempt::Declined(reason),
-                Err(_) => Attempt::Declined("list owner reprojection failed"),
+                Err(error) => Attempt::Rejected(error),
             };
         let regional = match list {
             Attempt::Verified(parts) => Some((Strategy::ListParagraph, parts)),
@@ -1126,8 +1126,8 @@ impl Document {
         ) {
             Ok(value) => value,
             Err(SpliceError::Declined(reason)) => return Ok(Regional::Declined(reason)),
-            Err(SpliceError::Identity(_)) => {
-                return Ok(Regional::Declined("structured splice failed"))
+            Err(SpliceError::Identity(error)) => {
+                return Err(super::super::block_identity_document_error(error).into())
             }
         };
 
