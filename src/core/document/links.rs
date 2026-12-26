@@ -1780,10 +1780,7 @@ impl Document {
                 BlockKind::Heading(level) => level,
                 _ => block
                     .style
-                    .0
-                    .strip_prefix("Heading")
-                    .and_then(|level| level.parse::<u8>().ok())
-                    .filter(|level| (1..=6).contains(level))
+                    .heading_level()
                     .ok_or(DocumentError::AmbiguousProjection)?,
             };
             let source_start = self

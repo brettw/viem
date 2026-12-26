@@ -18,7 +18,7 @@ impl Document {
                     block.range == edit.range
                         && (matches!(block.kind, super::super::BlockKind::Heading(_))
                             || matches!(block.kind, super::super::BlockKind::ListItem { .. })
-                                && block.style.0.starts_with("Heading"))
+                                && block.style.is_heading())
                 })
         {
             return Ok(None);
@@ -82,29 +82,52 @@ impl Document {
         // HTML rules retain their entire tag as an empty formatted contributor;
         // Markdown rules retain only a caret seed. Their projected block owner
         // also records whether replacement prose needs literal HTML spelling.
-        if let Some(source) = self.projection().provenance_touching(&edit.range).into_iter()
+        if let Some(source) = self
+            .projection()
+            .provenance_touching(&edit.range)
+            .into_iter()
             .find(|span| span.formatted == edit.range && !span.source.is_empty())
             .map(|span| span.source)
         {
-            let html_block = self.projection().blocks_for_region(&edit.range).iter()
-                .any(|block| block.thematic_break && block.markdown_html && block.range == edit.range);
+            let html_block = self
+                .projection()
+                .blocks_for_region(&edit.range)
+                .iter()
+                .any(|block| {
+                    block.thematic_break && block.markdown_html && block.range == edit.range
+                });
             let mut replacement = String::new();
             if html_block {
                 for text in edit.replacement.split('\n') {
                     replacement.push_str("<p>");
-                    replacement.push_str(&super::markdown_html_edit::literal_html(text, self.encoding()));
+                    replacement.push_str(&super::markdown_html_edit::literal_html(
+                        text,
+                        self.encoding(),
+                    ));
                     replacement.push_str("</p>");
                 }
             } else {
                 let ending = self.file_format().spelling();
-                if edit.range.start > 0 { replacement.push_str(ending); replacement.push_str(ending); }
+                if edit.range.start > 0 {
+                    replacement.push_str(ending);
+                    replacement.push_str(ending);
+                }
                 for (index, text) in edit.replacement.split('\n').enumerate() {
-                    if index > 0 { replacement.push_str(ending); replacement.push_str(ending); }
+                    if index > 0 {
+                        replacement.push_str(ending);
+                        replacement.push_str(ending);
+                    }
                     replacement.push_str(&self.escape_markdown_source_text(source.start, text)?);
                 }
-                if edit.range.end < self.text().len() { replacement.push_str(ending); replacement.push_str(ending); }
+                if edit.range.end < self.text().len() {
+                    replacement.push_str(ending);
+                    replacement.push_str(ending);
+                }
             }
-            return Ok(Some(vec![SourcePatch::primary(source, self.encoding().encode_fragment(&replacement)?)]));
+            return Ok(Some(vec![SourcePatch::primary(
+                source,
+                self.encoding().encode_fragment(&replacement)?,
+            )]));
         }
         let at = self
             .projection()
@@ -237,7 +260,8 @@ impl Document {
         }
         let caret = prepared.insertion_caret;
         scratch.commit_model_transaction(prepared)?;
-        let mut result = self.prepare_text_edits_with_patches(edits, Some(composition.source_patches()))?;
+        let mut result =
+            self.prepare_text_edits_with_patches(edits, Some(composition.source_patches()))?;
         result.insertion_caret = caret;
         Ok(result)
     }
@@ -252,7 +276,9 @@ impl Document {
         }
         let mut patches = self.markdown_autolink_support(edits)?;
         patches.extend(self.unclosed_comment_boundary_support(edits)?);
-        patches.extend(markdown_block_styles::carriage_return_row_support(self, edits)?);
+        patches.extend(markdown_block_styles::carriage_return_row_support(
+            self, edits,
+        )?);
         let mut seen = std::collections::BTreeSet::new();
         // Bounded reads: the flat document text would be materialized and
         // then retained by this state for as long as history keeps it.
@@ -263,15 +289,25 @@ impl Document {
             if !edit.range.is_empty() {
                 let tables = self.projection().tables();
                 self.require_editable_tables(
-                    tables.partition_point_end(edit.range.start)..tables.partition_point_start(edit.range.end),
+                    tables.partition_point_end(edit.range.start)
+                        ..tables.partition_point_start(edit.range.end),
                 )?;
             }
             if !edit.replacement.contains('\n')
-                && !text.slice(edit.range.clone()).map_err(DocumentError::FormattedTextStorage)?.contains('\n')
-                && !self.projection().blocks_for_region(&edit.range).iter().any(|block|
-                    matches!(block.kind, super::super::BlockKind::Heading(_))
-                        && !block.range.is_empty() && edit.range.start <= block.range.start
-                        && block.range.end <= edit.range.end)
+                && !text
+                    .slice(edit.range.clone())
+                    .map_err(DocumentError::FormattedTextStorage)?
+                    .contains('\n')
+                && !self
+                    .projection()
+                    .blocks_for_region(&edit.range)
+                    .iter()
+                    .any(|block| {
+                        matches!(block.kind, super::super::BlockKind::Heading(_))
+                            && !block.range.is_empty()
+                            && edit.range.start <= block.range.start
+                            && block.range.end <= edit.range.end
+                    })
             {
                 continue;
             }
@@ -281,9 +317,13 @@ impl Document {
                 // Whole-row removal retires selected owners. Unlike a join,
                 // it must not normalize a surviving rule or Setext heading
                 // merely because that owner touches the selected boundary.
-                if selected_rows.is_some_and(|rows| !(if block.range.is_empty() {
-                    rows.contains(&block.range.start) || *rows == block.range
-                } else { rows.start < block.range.end && block.range.start < rows.end })) {
+                if selected_rows.is_some_and(|rows| {
+                    !(if block.range.is_empty() {
+                        rows.contains(&block.range.start) || *rows == block.range
+                    } else {
+                        rows.start < block.range.end && block.range.start < rows.end
+                    })
+                }) {
                     continue;
                 }
                 if !seen.insert(block.id) {
@@ -331,7 +371,10 @@ impl Document {
                     continue;
                 }
                 patches.extend(markdown_block_styles::support_patches(
-                    self, &block.range, true, false,
+                    self,
+                    &block.range,
+                    true,
+                    false,
                 )?);
                 let end = normalized
                     .endings
@@ -384,7 +427,11 @@ impl Document {
     ) -> Result<(), ModelTransactionError> {
         let mut targets = Vec::new();
         for edit in edits {
-            let count = edit.replacement.bytes().take_while(|b| matches!(b, b' ' | b'\t')).count();
+            let count = edit
+                .replacement
+                .bytes()
+                .take_while(|b| matches!(b, b' ' | b'\t'))
+                .count();
             if count == 0 {
                 continue;
             }
@@ -395,7 +442,7 @@ impl Document {
                 .find(|block| {
                     (matches!(block.kind, super::super::BlockKind::Heading(_))
                         || matches!(block.kind, super::super::BlockKind::ListItem { .. })
-                            && block.style.0.starts_with("Heading"))
+                            && block.style.is_heading())
                         && block.range.start == edit.range.start
                 })
             {
@@ -431,16 +478,28 @@ impl Document {
             let mut body = 0;
             loop {
                 body += super::super::markdown_quotes::prefix(&text[body..]);
-                let Some(marker) = super::super::markdown_blocks::marker_prefix_length(&text[body..]) else {
+                let Some(marker) =
+                    super::super::markdown_blocks::marker_prefix_length(&text[body..])
+                else {
                     break;
                 };
                 body += marker;
             }
             let indent = text[body..].bytes().take_while(|b| *b == b' ').count();
-            let hashes = text[body + indent..].bytes().take_while(|b| *b == b'#').count();
+            let hashes = text[body + indent..]
+                .bytes()
+                .take_while(|b| *b == b'#')
+                .count();
             let heading = (1..=6).contains(&hashes);
-            let prefix = if heading { body + indent + hashes } else { body };
-            let spaces = text[prefix..].bytes().take_while(|b| matches!(b, b' ' | b'\t')).count();
+            let prefix = if heading {
+                body + indent + hashes
+            } else {
+                body
+            };
+            let spaces = text[prefix..]
+                .bytes()
+                .take_while(|b| matches!(b, b' ' | b'\t'))
+                .count();
             let required = usize::from(heading);
             if spaces <= required {
                 continue;
@@ -458,8 +517,12 @@ impl Document {
                     .len();
             support.push((
                 start..end,
-                self.encoding().encode_fragment(&text[prefix + spaces - count..prefix + spaces]
-                    .bytes().map(|b| if b == b' ' { "&#32;" } else { "&#9;" }).collect::<String>())?,
+                self.encoding().encode_fragment(
+                    &text[prefix + spaces - count..prefix + spaces]
+                        .bytes()
+                        .map(|b| if b == b' ' { "&#32;" } else { "&#9;" })
+                        .collect::<String>(),
+                )?,
             ));
         }
         let mut composition = PatchComposition::new(self.source_byte_len());
@@ -489,15 +552,27 @@ impl Document {
             // Joining at the end of a definition can make newly authored
             // whitespace part of its literal spelling as well.
             let region = edit.range.start.saturating_sub(1)
-                ..self.next_grapheme_boundary(edit.range.end).unwrap_or(edit.range.end);
+                ..self
+                    .next_grapheme_boundary(edit.range.end)
+                    .unwrap_or(edit.range.end);
             for span in self.projection().style_spans_for_region(&region) {
                 if span.application != StyleApplication::Automatic("Markdown reference".into()) {
                     continue;
                 }
-                if self.projection().inline_references_for_region(&span.range).iter().any(|r| r.range == span.range) { continue; }
+                if self
+                    .projection()
+                    .inline_references_for_region(&span.range)
+                    .iter()
+                    .any(|r| r.range == span.range)
+                {
+                    continue;
+                }
                 if let Some(source) = self.projection().source_range(span.range.clone()) {
-                    if self.text()[span.range.clone()].trim_start().starts_with('[')
-                        && self.text()[span.range].contains("]:") {
+                    if self.text()[span.range.clone()]
+                        .trim_start()
+                        .starts_with('[')
+                        && self.text()[span.range].contains("]:")
+                    {
                         definitions.push(source.clone());
                     }
                     references.push(source);
@@ -508,14 +583,28 @@ impl Document {
         let space = self.encoding().encode_fragment(" ")?;
         let mut targets = Vec::new();
         for (index, patch) in patches.iter().enumerate() {
-            if !references.iter().any(|range| range.start <= patch.range.start && patch.range.start <= range.end) {
+            if !references
+                .iter()
+                .any(|range| range.start <= patch.range.start && patch.range.start <= range.end)
+            {
                 continue;
             }
-            let authored = self.encoding().decode_region(&patch.replacement, patch.range.start)?.text;
-            let literal = if patch.replacement == entity { " ".to_owned() } else { authored };
+            let authored = self
+                .encoding()
+                .decode_region(&patch.replacement, patch.range.start)?
+                .text;
+            let literal = if patch.replacement == entity {
+                " ".to_owned()
+            } else {
+                authored
+            };
             if !literal.is_empty() && literal.chars().all(|ch| matches!(ch, ' ' | '\t')) {
-                let protected = self.encoding().encode_fragment(&literal.chars()
-                    .map(|ch| if ch == ' ' { "&#32;" } else { "&#9;" }).collect::<String>())?;
+                let protected = self.encoding().encode_fragment(
+                    &literal
+                        .chars()
+                        .map(|ch| if ch == ' ' { "&#32;" } else { "&#9;" })
+                        .collect::<String>(),
+                )?;
                 targets.push((index, literal, protected));
             }
         }
@@ -525,36 +614,61 @@ impl Document {
         let mut ordered = patches.clone();
         validate_source_patches(&mut ordered)?;
         let candidate = apply_source_patches(&self.state().source, &ordered)?;
-        let input = normalize(&self.encoding().decode(&candidate.bytes())?, self.file_format());
+        let input = normalize(
+            &self.encoding().decode(&candidate.bytes())?,
+            self.file_format(),
+        );
         let projected = super::super::projection::project(
-            &input, Format::Markdown, self.revision(), 0, candidate.len());
+            &input,
+            Format::Markdown,
+            self.revision(),
+            0,
+            candidate.len(),
+        );
         let mapper = super::super::rich_text::Builder::new(&input, self.revision());
-        let (_, candidate_definitions) = super::super::markdown_syntax::definitions(&input.text, super::super::markdown_syntax::ParseContext::Document);
-        let candidate_definitions = candidate_definitions.into_iter()
-            .map(|range| mapper.source_range(range)).collect::<Vec<_>>();
+        let (_, candidate_definitions) = super::super::markdown_syntax::definitions(
+            &input.text,
+            super::super::markdown_syntax::ParseContext::Document,
+        );
+        let candidate_definitions = candidate_definitions
+            .into_iter()
+            .map(|range| mapper.source_range(range))
+            .collect::<Vec<_>>();
         let mut protect = Vec::new();
         let mut retired = Vec::new();
         for (index, literal_text, protected) in targets {
             let patch = &patches[index];
-            let start = rebase_source_boundary(patch.range.start, &ordered, Association::BeforeInsertion)?;
+            let start =
+                rebase_source_boundary(patch.range.start, &ordered, Association::BeforeInsertion)?;
             let range = start..start + patch.replacement.len();
             if patch.replacement == entity {
                 // Definition text is deliberately literal. An entity is
                 // needed only after its edited definition has become prose.
-                let literal = candidate_definitions.iter().any(|definition|
-                    definition.start <= range.start && range.end <= definition.end);
+                let literal = candidate_definitions.iter().any(|definition| {
+                    definition.start <= range.start && range.end <= definition.end
+                });
                 if !literal {
                     continue;
                 }
-                if definitions.iter().any(|definition| definition.start <= patch.range.start
-                    && patch.range.end <= definition.end) {
+                if definitions.iter().any(|definition| {
+                    definition.start <= patch.range.start && patch.range.end <= definition.end
+                }) {
                     patches[index].replacement = space.clone();
                     continue;
                 }
-            } else if projected.provenance_contained_in_source(&range).iter().any(|span| {
-                span.source.start <= range.start && range.end <= span.source.end
-                    && projected.text_tree().slice(span.formatted.clone()).as_deref() == Ok(literal_text.as_str())
-            }) {
+            } else if projected
+                .provenance_contained_in_source(&range)
+                .iter()
+                .any(|span| {
+                    span.source.start <= range.start
+                        && range.end <= span.source.end
+                        && projected
+                            .text_tree()
+                            .slice(span.formatted.clone())
+                            .as_deref()
+                            == Ok(literal_text.as_str())
+                })
+            {
                 continue;
             }
             protect.push((index, protected));
@@ -562,19 +676,32 @@ impl Document {
             // whose trailing space is trivia. Retire that one definition so
             // the protected space has ordinary prose entity semantics.
             for definition in &definitions {
-                let at = rebase_source_boundary(definition.start, &ordered, Association::BeforeInsertion)?;
-                if candidate_definitions.iter().any(|candidate| candidate.start <= at && at < candidate.end)
-                    && !ordered.iter().any(|patch| patch.range.start <= definition.start
-                        && definition.start < patch.range.end) {
+                let at = rebase_source_boundary(
+                    definition.start,
+                    &ordered,
+                    Association::BeforeInsertion,
+                )?;
+                if candidate_definitions
+                    .iter()
+                    .any(|candidate| candidate.start <= at && at < candidate.end)
+                    && !ordered.iter().any(|patch| {
+                        patch.range.start <= definition.start && definition.start < patch.range.end
+                    })
+                {
                     retired.push(definition.start);
                 }
             }
         }
-        for (index, replacement) in protect { patches[index].replacement = replacement; }
+        for (index, replacement) in protect {
+            patches[index].replacement = replacement;
+        }
         retired.sort_unstable();
         retired.dedup();
         for at in retired {
-            patches.push(SourcePatch::primary(at..at, self.encoding().encode_fragment("\\")?));
+            patches.push(SourcePatch::primary(
+                at..at,
+                self.encoding().encode_fragment("\\")?,
+            ));
         }
         Ok(())
     }

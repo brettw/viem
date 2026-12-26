@@ -243,12 +243,7 @@ impl Block {
         if let BlockKind::Heading(level) = self.kind {
             return Some(level);
         }
-        self.style
-            .0
-            .strip_prefix("Heading")?
-            .parse()
-            .ok()
-            .filter(|n| (1..=6).contains(n))
+        self.style.heading_level()
     }
 
     /// Enter splits a nonempty Markdown heading before its first character.

@@ -19,12 +19,7 @@ fn heading(block: &Block) -> Option<u8> {
     if let BlockKind::Heading(level) = block.kind {
         Some(level)
     } else {
-        block
-            .style
-            .0
-            .strip_prefix("Heading")
-            .and_then(|s| s.parse().ok())
-            .filter(|n| (1..=6).contains(n))
+        block.style.heading_level()
     }
 }
 pub(in crate::document) fn numbering(blocks: &[Block]) -> BTreeMap<ContainerIdentity, (bool, u64)> {
@@ -132,14 +127,19 @@ fn markdown(
         }
 
         // An alert's hidden marker opens its top-level quote.
-        if let Some(kind) = path.first().filter(|member| member.starts_here
-            && member.container.kind == ContainerKind::Quote).and_then(|member| member.container.alert) {
+        if let Some(kind) = path
+            .first()
+            .filter(|member| member.starts_here && member.container.kind == ContainerKind::Quote)
+            .and_then(|member| member.container.alert)
+        {
             output.push_str(&format!("> [!{}]\n", kind.marker_name()));
         }
         let opening = prefix(path, numbers, true);
         let continuation = prefix(path, numbers, false);
         output.push_str(&opening);
-        if let Some(checked) = block.task_checkbox { output.push_str(if checked { "[x] " } else { "[ ] " }); }
+        if let Some(checked) = block.task_checkbox {
+            output.push_str(if checked { "[x] " } else { "[ ] " });
+        }
         output.line_prefix = MarkdownLinePrefix::Empty;
         if path
             .iter()

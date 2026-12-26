@@ -1,13 +1,17 @@
 mod defaults;
-pub(super) mod variants;
 mod parent_candidates;
+pub(super) mod variants;
 pub use variants::ThemeVariant;
 /// Undo a tentative map insertion: put back the replaced value, or remove
 /// the key if the insertion added it.
 fn restore_entry<V>(map: &mut BTreeMap<StyleId, V>, id: &StyleId, old: Option<V>) {
     match old {
-        Some(old) => { map.insert(id.clone(), old); }
-        None => { map.remove(id); }
+        Some(old) => {
+            map.insert(id.clone(), old);
+        }
+        None => {
+            map.remove(id);
+        }
     }
 }
 
@@ -56,6 +60,18 @@ impl StyleId {
         Self(format!("Heading{level}"))
     }
 
+    /// The Markdown heading level (1–6) of a heading paragraph style.
+    pub fn heading_level(&self) -> Option<u8> {
+        self.0
+            .strip_prefix("Heading")
+            .and_then(|level| level.parse::<u8>().ok())
+            .filter(|level| (1..=6).contains(level))
+    }
+
+    pub fn is_heading(&self) -> bool {
+        self.heading_level().is_some()
+    }
+
     pub fn is_code_block(&self) -> bool {
         self.0 == Self::CODE_BLOCK
     }
@@ -75,9 +91,18 @@ impl StyleId {
     /// Markdown can author only these paragraph treatments; other definitions
     /// configure projection appearance without introducing new source syntax.
     pub(crate) fn supports_markdown_paragraph_assignment(&self) -> bool {
-        matches!(self.0.as_str(), "Paragraph" | "Block quote" | "Code Block"
-            | "Heading1" | "Heading2" | "Heading3" | "Heading4" | "Heading5" | "Heading6")
-            || super::AlertKind::from_style(self).is_some()
+        matches!(
+            self.0.as_str(),
+            "Paragraph"
+                | "Block quote"
+                | "Code Block"
+                | "Heading1"
+                | "Heading2"
+                | "Heading3"
+                | "Heading4"
+                | "Heading5"
+                | "Heading6"
+        ) || super::AlertKind::from_style(self).is_some()
     }
 
     /// Presentation-only character overlay used for search matches.
@@ -145,7 +170,8 @@ impl StyleId {
     }
 
     pub fn is_internal(&self) -> bool {
-        self.builtin_block_display_name().is_some() || self.internal_character_display_name().is_some()
+        self.builtin_block_display_name().is_some()
+            || self.internal_character_display_name().is_some()
     }
 
     /// Reserved identities apply only in their own namespace. A character
@@ -239,7 +265,15 @@ pub enum BlockRole {
 
 impl BlockRole {
     pub const fn is_container(self) -> bool {
-        matches!(self, Self::Quote | Self::CodeBlock | Self::List | Self::ListItem | Self::Table | Self::Container)
+        matches!(
+            self,
+            Self::Quote
+                | Self::CodeBlock
+                | Self::List
+                | Self::ListItem
+                | Self::Table
+                | Self::Container
+        )
     }
 }
 
@@ -291,13 +325,17 @@ impl From<FontSize> for StoredFontSize {
     }
 }
 impl From<f32> for FontSize {
-    fn from(value: f32) -> Self { Self::Points(value) }
+    fn from(value: f32) -> Self {
+        Self::Points(value)
+    }
 }
 impl FontSize {
     pub fn resolve(self, underlying_points: f32) -> f32 {
         match self {
             Self::Points(value) => value,
-            Self::Percentage(value) => (f64::from(underlying_points) * f64::from(value) / 100.0) as f32,
+            Self::Percentage(value) => {
+                (f64::from(underlying_points) * f64::from(value) / 100.0) as f32
+            }
         }
     }
     pub fn is_valid(self) -> bool {
@@ -358,16 +396,28 @@ impl CharacterProperties {
     pub(super) fn owned_heap_bytes(&self) -> usize {
         self.font_families.as_ref().map_or(0, |families| {
             families.capacity() * std::mem::size_of::<String>()
-                + families.iter().map(|name| name.capacity() + 16).sum::<usize>()
-        }) + self.font_face.as_ref().map_or(0, |value| value.capacity() + 16)
-            + self.language.as_ref().map_or(0, |value| value.capacity() + 16)
+                + families
+                    .iter()
+                    .map(|name| name.capacity() + 16)
+                    .sum::<usize>()
+        }) + self
+            .font_face
+            .as_ref()
+            .map_or(0, |value| value.capacity() + 16)
+            + self
+                .language
+                .as_ref()
+                .map_or(0, |value| value.capacity() + 16)
             + self.font_axes.as_ref().map_or(0, |axes| {
                 style_map_heap_bytes(axes.len(), std::mem::size_of::<(String, f32)>())
                     + axes.keys().map(|tag| tag.capacity() + 16).sum::<usize>()
             })
             + self.open_type_features.as_ref().map_or(0, |features| {
                 style_map_heap_bytes(features.len(), std::mem::size_of::<(String, u32)>())
-                    + features.keys().map(|name| name.capacity() + 16).sum::<usize>()
+                    + features
+                        .keys()
+                        .map(|name| name.capacity() + 16)
+                        .sum::<usize>()
             })
     }
 }
@@ -517,7 +567,10 @@ impl StyleDefinitionEdit {
             Self::InsertBlock { .. }
                 | Self::UpdateBlock(_)
                 | Self::DeleteBlock(_)
-                | Self::SetParent { namespace: StyleNamespace::Block, .. }
+                | Self::SetParent {
+                    namespace: StyleNamespace::Block,
+                    ..
+                }
                 | Self::UpdateMetadata {
                     namespace: StyleNamespace::Block,
                     ..
@@ -570,34 +623,59 @@ pub struct StyleSheet {
 // Maps do not expose node capacities. Charge a conservative estimate for their
 // partially occupied nodes; strings and property payloads are added separately.
 fn style_map_heap_bytes(len: usize, item_size: usize) -> usize {
-    if len == 0 { 0 } else { (3 * len + 11) * item_size + (len + 1) * 128 }
+    if len == 0 {
+        0
+    } else {
+        (3 * len + 11) * item_size + (len + 1) * 128
+    }
 }
 
 impl StyleSheet {
     pub(super) fn owned_heap_bytes(&self) -> usize {
-        fn id(value: &StyleId) -> usize { value.0.capacity() + 16 }
+        fn id(value: &StyleId) -> usize {
+            value.0.capacity() + 16
+        }
         fn character(value: &CharacterStyle) -> usize {
-            id(&value.id) + value.based_on.as_ref().map_or(0, id) + value.properties.owned_heap_bytes()
+            id(&value.id)
+                + value.based_on.as_ref().map_or(0, id)
+                + value.properties.owned_heap_bytes()
         }
         fn block(value: &BlockStyle) -> usize {
-            id(&value.id) + value.based_on.as_ref().map_or(0, id)
-                + value.next_paragraph_style.as_ref().map_or(0, id) + value.character.owned_heap_bytes()
+            id(&value.id)
+                + value.based_on.as_ref().map_or(0, id)
+                + value.next_paragraph_style.as_ref().map_or(0, id)
+                + value.character.owned_heap_bytes()
         }
         let mut bytes = id(&self.base_paragraph) + self.variants.owned_heap_bytes();
         for map in [&self.block_styles, &self.default_blocks] {
             bytes += style_map_heap_bytes(map.len(), std::mem::size_of::<(StyleId, BlockStyle)>())
-                + map.iter().map(|(key, value)| id(key) + block(value)).sum::<usize>();
+                + map
+                    .iter()
+                    .map(|(key, value)| id(key) + block(value))
+                    .sum::<usize>();
         }
         for map in [&self.character_styles, &self.default_characters] {
-            bytes += style_map_heap_bytes(map.len(), std::mem::size_of::<(StyleId, CharacterStyle)>())
-                + map.iter().map(|(key, value)| id(key) + character(value)).sum::<usize>();
+            bytes +=
+                style_map_heap_bytes(map.len(), std::mem::size_of::<(StyleId, CharacterStyle)>())
+                    + map
+                        .iter()
+                        .map(|(key, value)| id(key) + character(value))
+                        .sum::<usize>();
         }
         for map in [&self.block_metadata, &self.character_metadata] {
-            bytes += style_map_heap_bytes(map.len(), std::mem::size_of::<(StyleId, StyleDefinitionMetadata)>())
-                + map.iter().map(|(key, value)| id(key) + value.display_name.capacity() + 16).sum::<usize>();
+            bytes += style_map_heap_bytes(
+                map.len(),
+                std::mem::size_of::<(StyleId, StyleDefinitionMetadata)>(),
+            ) + map
+                .iter()
+                .map(|(key, value)| id(key) + value.display_name.capacity() + 16)
+                .sum::<usize>();
         }
-        for set in [&self.deleted_configuration_blocks, &self.deleted_configuration_characters,
-                    &self.implicit_characters] {
+        for set in [
+            &self.deleted_configuration_blocks,
+            &self.deleted_configuration_characters,
+            &self.implicit_characters,
+        ] {
             bytes += style_map_heap_bytes(set.len(), std::mem::size_of::<StyleId>())
                 + set.iter().map(id).sum::<usize>();
         }
@@ -667,7 +745,10 @@ impl StyleSheet {
             },
         );
         let mut block_metadata = BTreeMap::new();
-        block_metadata.insert(paragraph.clone(), StyleDefinitionMetadata::generated("Base Paragraph"));
+        block_metadata.insert(
+            paragraph.clone(),
+            StyleDefinitionMetadata::generated("Base Paragraph"),
+        );
         let character_styles = BTreeMap::new();
         let character_metadata = BTreeMap::new();
         let mut sheet = Self {
@@ -760,27 +841,66 @@ impl Default for StyleSheet {
                     margin_right: Some(32.0),
                     padding_left: Some(16.0),
                     border_left_width: Some(2.0),
-                    border_left_color: Some(Color { red: 0.72, green: 0.72, blue: 0.72, alpha: 1.0 }),
+                    border_left_color: Some(Color {
+                        red: 0.72,
+                        green: 0.72,
+                        blue: 0.72,
+                        alpha: 1.0,
+                    }),
                     ..Default::default()
                 },
             },
         );
-        for (name, role) in [("Bulleted List", BlockRole::List), ("Numbered List", BlockRole::List), ("List item", BlockRole::ListItem)] {
-            block_styles.insert(name.into(), BlockStyle {
-                id: name.into(), based_on: Some(paragraph.clone()), next_paragraph_style: None,
-                role, character: CharacterProperties::default(), block: BlockProperties {
-                    padding_left: (role == BlockRole::List).then_some(32.0), ..Default::default()
+        for (name, role) in [
+            ("Bulleted List", BlockRole::List),
+            ("Numbered List", BlockRole::List),
+            ("List item", BlockRole::ListItem),
+        ] {
+            block_styles.insert(
+                name.into(),
+                BlockStyle {
+                    id: name.into(),
+                    based_on: Some(paragraph.clone()),
+                    next_paragraph_style: None,
+                    role,
+                    character: CharacterProperties::default(),
+                    block: BlockProperties {
+                        padding_left: (role == BlockRole::List).then_some(32.0),
+                        ..Default::default()
+                    },
                 },
-            });
+            );
         }
-        for (name, parent, role) in [("Table cell", "Paragraph", BlockRole::Paragraph), ("Table header", "Table cell", BlockRole::Paragraph), ("Table", "Paragraph", BlockRole::Table)] {
+        for (name, parent, role) in [
+            ("Table cell", "Paragraph", BlockRole::Paragraph),
+            ("Table header", "Table cell", BlockRole::Paragraph),
+            ("Table", "Paragraph", BlockRole::Table),
+        ] {
             let cell = name == "Table cell";
-            block_styles.insert(name.into(), BlockStyle {
-                id: name.into(), based_on: Some(parent.into()), next_paragraph_style: None, role,
-                character: CharacterProperties { bold: (name == "Table header").then_some(true), ..Default::default() },
-                block: BlockProperties { padding_left: cell.then_some(10.0), padding_right: cell.then_some(10.0), padding_top: cell.then_some(6.0), padding_bottom: cell.then_some(6.0),
-                    border_left_width: cell.then_some(1.0), border_right_width: cell.then_some(1.0), border_top_width: cell.then_some(1.0), border_bottom_width: cell.then_some(1.0), ..Default::default() },
-            });
+            block_styles.insert(
+                name.into(),
+                BlockStyle {
+                    id: name.into(),
+                    based_on: Some(parent.into()),
+                    next_paragraph_style: None,
+                    role,
+                    character: CharacterProperties {
+                        bold: (name == "Table header").then_some(true),
+                        ..Default::default()
+                    },
+                    block: BlockProperties {
+                        padding_left: cell.then_some(10.0),
+                        padding_right: cell.then_some(10.0),
+                        padding_top: cell.then_some(6.0),
+                        padding_bottom: cell.then_some(6.0),
+                        border_left_width: cell.then_some(1.0),
+                        border_right_width: cell.then_some(1.0),
+                        border_top_width: cell.then_some(1.0),
+                        border_bottom_width: cell.then_some(1.0),
+                        ..Default::default()
+                    },
+                },
+            );
         }
         let character_styles = &mut sheet.character_styles;
         let code_properties = CharacterProperties {
@@ -832,7 +952,14 @@ impl Default for StyleSheet {
             "Block quote".into(),
             StyleDefinitionMetadata::generated("Block quote"),
         );
-        for name in ["Bulleted List", "Numbered List", "List item", "Table", "Table cell", "Table header"] {
+        for name in [
+            "Bulleted List",
+            "Numbered List",
+            "List item",
+            "Table",
+            "Table cell",
+            "Table header",
+        ] {
             block_metadata.insert(name.into(), StyleDefinitionMetadata::generated(name));
         }
         let character_metadata = &mut sheet.character_metadata;
@@ -1247,7 +1374,6 @@ pub(crate) const PARAGRAPH_STYLE_PROPERTIES: [StyleProperty; 23] = [
     StyleProperty::BlockBorderLeftWidth,
     StyleProperty::BlockBorderLeftColor,
     StyleProperty::BlockBackground,
-
     StyleProperty::BlockMarginTop,
     StyleProperty::BlockMarginBottom,
     StyleProperty::ParagraphLineSpacing,
@@ -1432,15 +1558,24 @@ impl ResolvedParagraphStyle {
 impl StyleSheet {
     fn install_incremental_match_style(&mut self) {
         let id = StyleId::incremental_match();
-        self.character_styles.insert(id.clone(), CharacterStyle {
-            id: id.clone(),
-            based_on: None,
-            properties: CharacterProperties {
-                background: Some(Color { red: 1.0, green: 0.86, blue: 0.0, alpha: 0.40 }),
-                ..Default::default()
+        self.character_styles.insert(
+            id.clone(),
+            CharacterStyle {
+                id: id.clone(),
+                based_on: None,
+                properties: CharacterProperties {
+                    background: Some(Color {
+                        red: 1.0,
+                        green: 0.86,
+                        blue: 0.0,
+                        alpha: 0.40,
+                    }),
+                    ..Default::default()
+                },
             },
-        });
-        self.character_metadata.insert(id, StyleDefinitionMetadata::generated("Incremental match"));
+        );
+        self.character_metadata
+            .insert(id, StyleDefinitionMetadata::generated("Incremental match"));
     }
 
     /// Sparse presentation declarations, including saved user defaults, with
@@ -1452,7 +1587,11 @@ impl StyleSheet {
     /// Sparse declarations of a diff text overlay (Added text or Removed
     /// text), or none when this sheet has no diff styles.
     pub fn diff_text_properties(&self, added: bool) -> Result<CharacterProperties, StyleError> {
-        let id = if added { StyleId::diff_added_text() } else { StyleId::diff_removed_text() };
+        let id = if added {
+            StyleId::diff_added_text()
+        } else {
+            StyleId::diff_removed_text()
+        };
         if self.character_styles.contains_key(&id) {
             self.named_character_declarations(Some(&id))
         } else {
@@ -1502,10 +1641,14 @@ impl StyleSheet {
         }
     }
     pub(crate) fn retain_internal_styles(&mut self, previous: &Self) {
-        for style in previous.block_styles().filter(|style| style.id.is_internal_in(StyleNamespace::Block)) {
+        for style in previous
+            .block_styles()
+            .filter(|style| style.id.is_internal_in(StyleNamespace::Block))
+        {
             self.block_styles.insert(style.id.clone(), style.clone());
             if let Some(metadata) = previous.block_style_metadata(&style.id) {
-                self.block_metadata.insert(style.id.clone(), metadata.clone());
+                self.block_metadata
+                    .insert(style.id.clone(), metadata.clone());
             }
         }
         for style in previous
@@ -1555,7 +1698,8 @@ impl StyleSheet {
         let mut chain = Vec::new();
         let mut current = Some(id);
         while let Some(id) = current {
-            let style = self.character_style(id)
+            let style = self
+                .character_style(id)
                 .ok_or_else(|| StyleError::UnknownStyle(id.clone()))?;
             chain.push(&style.properties);
             current = style.based_on.as_ref();
@@ -1571,34 +1715,89 @@ impl StyleSheet {
     /// Literal formats retain their adapter-specific defaults.
     pub(crate) fn for_format(format: super::Format) -> Self {
         if !format.is_markdown() {
-            return if format == super::Format::Code { code::default_sheet() } else { Self::plain_text() };
+            return if format == super::Format::Code {
+                code::default_sheet()
+            } else {
+                Self::plain_text()
+            };
         }
         let mut sheet = Self::default();
         if format.is_markdown() {
-            sheet.block_styles.insert("Image".into(), BlockStyle {
-                id: "Image".into(), based_on: Some(sheet.base_paragraph.clone()),
-                next_paragraph_style: Some(sheet.base_paragraph.clone()), role: BlockRole::Paragraph,
-                character: CharacterProperties::default(), block: BlockProperties::default(),
-            });
-            sheet.block_metadata.insert("Image".into(), StyleDefinitionMetadata::generated("Image"));
-            sheet.character_styles.insert("Link".into(), CharacterStyle {
-                id: "Link".into(), based_on: None,
-                properties: CharacterProperties {
-                    foreground: Some(Color { red: 0.0, green: 0.0, blue: 1.0, alpha: 1.0 }),
-                    underline: Some(true), ..Default::default()
+            sheet.block_styles.insert(
+                "Image".into(),
+                BlockStyle {
+                    id: "Image".into(),
+                    based_on: Some(sheet.base_paragraph.clone()),
+                    next_paragraph_style: Some(sheet.base_paragraph.clone()),
+                    role: BlockRole::Paragraph,
+                    character: CharacterProperties::default(),
+                    block: BlockProperties::default(),
                 },
-            });
-            sheet.character_metadata.insert("Link".into(), StyleDefinitionMetadata::generated("Link"));
+            );
+            sheet
+                .block_metadata
+                .insert("Image".into(), StyleDefinitionMetadata::generated("Image"));
+            sheet.character_styles.insert(
+                "Link".into(),
+                CharacterStyle {
+                    id: "Link".into(),
+                    based_on: None,
+                    properties: CharacterProperties {
+                        foreground: Some(Color {
+                            red: 0.0,
+                            green: 0.0,
+                            blue: 1.0,
+                            alpha: 1.0,
+                        }),
+                        underline: Some(true),
+                        ..Default::default()
+                    },
+                },
+            );
+            sheet
+                .character_metadata
+                .insert("Link".into(), StyleDefinitionMetadata::generated("Link"));
             let paragraph = sheet.block_styles.get_mut(&sheet.base_paragraph).unwrap();
             paragraph.block.margin_top = Some(7.0);
             paragraph.block.margin_bottom = Some(7.0);
             if format.is_markdown() {
                 for (name, properties) in [
-                    ("Markdown reference", CharacterProperties { foreground: Some(Color { red: 0.65, green: 0.45, blue: 0.82, alpha: 1.0 }), ..Default::default() }),
-                    ("Comment", CharacterProperties { foreground: Some(Color { red: 0.45, green: 0.48, blue: 0.51, alpha: 1.0 }), ..Default::default() }),
+                    (
+                        "Markdown reference",
+                        CharacterProperties {
+                            foreground: Some(Color {
+                                red: 0.65,
+                                green: 0.45,
+                                blue: 0.82,
+                                alpha: 1.0,
+                            }),
+                            ..Default::default()
+                        },
+                    ),
+                    (
+                        "Comment",
+                        CharacterProperties {
+                            foreground: Some(Color {
+                                red: 0.45,
+                                green: 0.48,
+                                blue: 0.51,
+                                alpha: 1.0,
+                            }),
+                            ..Default::default()
+                        },
+                    ),
                 ] {
-                    sheet.character_styles.insert(name.into(), CharacterStyle { id: name.into(), based_on: None, properties });
-                    sheet.character_metadata.insert(name.into(), StyleDefinitionMetadata::generated(name));
+                    sheet.character_styles.insert(
+                        name.into(),
+                        CharacterStyle {
+                            id: name.into(),
+                            based_on: None,
+                            properties,
+                        },
+                    );
+                    sheet
+                        .character_metadata
+                        .insert(name.into(), StyleDefinitionMetadata::generated(name));
                 }
                 sheet
                     .block_styles
@@ -1609,11 +1808,21 @@ impl StyleSheet {
                 // GitHub alerts present as quotes; each kind's title and
                 // icon use its resolved text color, inherited by default.
                 for kind in super::AlertKind::ALL {
-                    sheet.block_styles.insert(kind.style_id(), BlockStyle {
-                        id: kind.style_id(), based_on: Some("Block quote".into()), next_paragraph_style: None,
-                        role: BlockRole::Quote, character: CharacterProperties::default(), block: BlockProperties::default(),
-                    });
-                    sheet.block_metadata.insert(kind.style_id(), StyleDefinitionMetadata::generated(kind.title()));
+                    sheet.block_styles.insert(
+                        kind.style_id(),
+                        BlockStyle {
+                            id: kind.style_id(),
+                            based_on: Some("Block quote".into()),
+                            next_paragraph_style: None,
+                            role: BlockRole::Quote,
+                            character: CharacterProperties::default(),
+                            block: BlockProperties::default(),
+                        },
+                    );
+                    sheet.block_metadata.insert(
+                        kind.style_id(),
+                        StyleDefinitionMetadata::generated(kind.title()),
+                    );
                 }
             }
         }
@@ -1623,43 +1832,121 @@ impl StyleSheet {
     /// Editable presentation definitions with fixed identity and relationships.
     /// Native chrome consumes them independently of source assignments.
     fn install_chrome_styles(&mut self) {
-        let foreground = Color { red: 0.68, green: 0.78, blue: 0.91, alpha: 1.0 };
-        let background = Color { red: 0.02, green: 0.055, blue: 0.12, alpha: 1.0 };
+        let foreground = Color {
+            red: 0.68,
+            green: 0.78,
+            blue: 0.91,
+            alpha: 1.0,
+        };
+        let background = Color {
+            red: 0.02,
+            green: 0.055,
+            blue: 0.12,
+            alpha: 1.0,
+        };
         let zero_box = BlockProperties {
-            margin_top: Some(0.0), margin_right: Some(0.0), margin_bottom: Some(0.0), margin_left: Some(0.0),
-            padding_top: Some(0.0), padding_right: Some(0.0), padding_bottom: Some(0.0), padding_left: Some(0.0),
-            border_top_width: Some(0.0), border_right_width: Some(0.0), border_bottom_width: Some(0.0), border_left_width: Some(0.0),
+            margin_top: Some(0.0),
+            margin_right: Some(0.0),
+            margin_bottom: Some(0.0),
+            margin_left: Some(0.0),
+            padding_top: Some(0.0),
+            padding_right: Some(0.0),
+            padding_bottom: Some(0.0),
+            padding_left: Some(0.0),
+            border_top_width: Some(0.0),
+            border_right_width: Some(0.0),
+            border_bottom_width: Some(0.0),
+            border_left_width: Some(0.0),
             ..Default::default()
         };
         let character = CharacterProperties {
-            font_families: Some(vec!["system-ui".into()]), font_face: Some(String::new()), font_axes: Some(BTreeMap::new()),
-            size: Some(11.0.into()), weight: Some(400), slant: Some(FontSlant::Upright), bold: Some(false),
-            underline: Some(false), strikethrough: Some(false), superscript: Some(false), subscript: Some(false),
-            letter_spacing: Some(0.0), open_type_features: Some(BTreeMap::new()),
+            font_families: Some(vec!["system-ui".into()]),
+            font_face: Some(String::new()),
+            font_axes: Some(BTreeMap::new()),
+            size: Some(11.0.into()),
+            weight: Some(400),
+            slant: Some(FontSlant::Upright),
+            bold: Some(false),
+            underline: Some(false),
+            strikethrough: Some(false),
+            superscript: Some(false),
+            subscript: Some(false),
+            letter_spacing: Some(0.0),
+            open_type_features: Some(BTreeMap::new()),
             ..Default::default()
         };
         let definitions = [
-            BlockStyle { id: "Builtin line number".into(), based_on: Some(self.base_paragraph.clone()),
-                next_paragraph_style: None, role: BlockRole::Paragraph, character: character.clone(),
-                block: BlockProperties { padding_left: Some(4.0), padding_right: Some(4.0), border_right_width: Some(1.0),
-                    alignment: Some(ParagraphAlignment::End), ..zero_box.clone() } },
-            BlockStyle { id: "Builtin current line number".into(), based_on: Some("Builtin line number".into()),
-                next_paragraph_style: None, role: BlockRole::Paragraph, character: CharacterProperties::default(), block: BlockProperties::default() },
-            BlockStyle { id: "Status bar".into(), based_on: Some(self.base_paragraph.clone()),
-                next_paragraph_style: None, role: BlockRole::Container,
-                character: CharacterProperties { foreground: Some(foreground), ..character },
-                block: BlockProperties { background: Some(background), padding_left: Some(10.5), padding_right: Some(10.5),
-                    padding_top: Some(5.0), padding_bottom: Some(5.0), border_top_width: Some(1.0),
-                    border_top_color: Some(foreground), ..zero_box.clone() } },
-            BlockStyle { id: "Status bar command".into(), based_on: Some("Status bar".into()),
-                next_paragraph_style: None, role: BlockRole::Container,
-                character: CharacterProperties { foreground: Some(background), ..Default::default() },
-                block: BlockProperties { background: Some(foreground), border_top_width: Some(0.0), border_right_width: Some(0.0),
-                    border_bottom_width: Some(0.0), border_left_width: Some(0.0), ..Default::default() } },
+            BlockStyle {
+                id: "Builtin line number".into(),
+                based_on: Some(self.base_paragraph.clone()),
+                next_paragraph_style: None,
+                role: BlockRole::Paragraph,
+                character: character.clone(),
+                block: BlockProperties {
+                    padding_left: Some(4.0),
+                    padding_right: Some(4.0),
+                    border_right_width: Some(1.0),
+                    alignment: Some(ParagraphAlignment::End),
+                    ..zero_box.clone()
+                },
+            },
+            BlockStyle {
+                id: "Builtin current line number".into(),
+                based_on: Some("Builtin line number".into()),
+                next_paragraph_style: None,
+                role: BlockRole::Paragraph,
+                character: CharacterProperties::default(),
+                block: BlockProperties::default(),
+            },
+            BlockStyle {
+                id: "Status bar".into(),
+                based_on: Some(self.base_paragraph.clone()),
+                next_paragraph_style: None,
+                role: BlockRole::Container,
+                character: CharacterProperties {
+                    foreground: Some(foreground),
+                    ..character
+                },
+                block: BlockProperties {
+                    background: Some(background),
+                    padding_left: Some(10.5),
+                    padding_right: Some(10.5),
+                    padding_top: Some(5.0),
+                    padding_bottom: Some(5.0),
+                    border_top_width: Some(1.0),
+                    border_top_color: Some(foreground),
+                    ..zero_box.clone()
+                },
+            },
+            BlockStyle {
+                id: "Status bar command".into(),
+                based_on: Some("Status bar".into()),
+                next_paragraph_style: None,
+                role: BlockRole::Container,
+                character: CharacterProperties {
+                    foreground: Some(background),
+                    ..Default::default()
+                },
+                block: BlockProperties {
+                    background: Some(foreground),
+                    border_top_width: Some(0.0),
+                    border_right_width: Some(0.0),
+                    border_bottom_width: Some(0.0),
+                    border_left_width: Some(0.0),
+                    ..Default::default()
+                },
+            },
         ];
         for style in definitions {
-            self.block_metadata.insert(style.id.clone(), StyleDefinitionMetadata::generated(
-                style.id.builtin_block_display_name().expect("chrome identities have fixed display metadata")));
+            self.block_metadata.insert(
+                style.id.clone(),
+                StyleDefinitionMetadata::generated(
+                    style
+                        .id
+                        .builtin_block_display_name()
+                        .expect("chrome identities have fixed display metadata"),
+                ),
+            );
             self.block_styles.insert(style.id.clone(), style);
         }
     }
@@ -1672,13 +1959,18 @@ impl StyleSheet {
             "Builtin current line number" => true,
             _ => return None,
         };
-        let parent = if current { StyleId::from("Builtin line number") } else { self.base_paragraph.clone() };
+        let parent = if current {
+            StyleId::from("Builtin line number")
+        } else {
+            self.base_paragraph.clone()
+        };
         let metadata = self.block_style_metadata(&style.id)?;
-        (style.role == BlockRole::Paragraph && style.based_on.as_ref() == Some(&parent)
+        (style.role == BlockRole::Paragraph
+            && style.based_on.as_ref() == Some(&parent)
             && style.next_paragraph_style.is_none()
             && metadata.origin == StyleDefinitionOrigin::GeneratedConfiguration
             && Some(metadata.display_name.as_str()) == style.id.builtin_block_display_name())
-            .then_some(current)
+        .then_some(current)
     }
 
     pub fn block_style_count(&self) -> usize {
@@ -1742,13 +2034,21 @@ impl StyleSheet {
                 origin: metadata.origin,
             });
         }
-        if matches!(edit, StyleDefinitionFieldEdit::SetParent(_) | StyleDefinitionFieldEdit::SetParentVariant(_)) {
+        if matches!(
+            edit,
+            StyleDefinitionFieldEdit::SetParent(_) | StyleDefinitionFieldEdit::SetParentVariant(_)
+        ) {
             let (parent, variant) = match edit {
                 StyleDefinitionFieldEdit::SetParent(parent) => (parent.clone(), None),
                 StyleDefinitionFieldEdit::SetParentVariant(variant) => (None, Some(*variant)),
                 _ => unreachable!(),
             };
-            return Ok(StyleDefinitionEdit::SetParent { namespace, id: id.clone(), parent, variant });
+            return Ok(StyleDefinitionEdit::SetParent {
+                namespace,
+                id: id.clone(),
+                parent,
+                variant,
+            });
         }
         if let StyleDefinitionFieldEdit::SetDisplayName(display_name) = edit {
             let metadata = StyleDefinitionMetadata {
@@ -1830,11 +2130,20 @@ impl StyleSheet {
         has_assignment: bool,
         required_origin: StyleDefinitionOrigin,
     ) -> Result<bool, StyleError> {
-        if edit.style_id().is_internal_in(if edit.is_block() { StyleNamespace::Block } else { StyleNamespace::Character }) {
+        if edit.style_id().is_internal_in(if edit.is_block() {
+            StyleNamespace::Block
+        } else {
+            StyleNamespace::Character
+        }) {
             let allowed = match edit {
                 StyleDefinitionEdit::SetParent { .. } => true,
-                StyleDefinitionEdit::UpdateBlock(style) => self.block_style(&style.id)
-                    .is_some_and(|old| old.based_on == style.based_on && old.role == style.role && old.next_paragraph_style == style.next_paragraph_style),
+                StyleDefinitionEdit::UpdateBlock(style) => {
+                    self.block_style(&style.id).is_some_and(|old| {
+                        old.based_on == style.based_on
+                            && old.role == style.role
+                            && old.next_paragraph_style == style.next_paragraph_style
+                    })
+                }
                 StyleDefinitionEdit::UpdateCharacter(style) => self
                     .character_style(&style.id)
                     .is_some_and(|old| old.based_on == style.based_on),
@@ -1875,7 +2184,8 @@ impl StyleSheet {
                     .origin,
                 id,
             ),
-            StyleDefinitionEdit::UpdateMetadata { namespace, id, .. } | StyleDefinitionEdit::SetParent { namespace, id, .. } => (
+            StyleDefinitionEdit::UpdateMetadata { namespace, id, .. }
+            | StyleDefinitionEdit::SetParent { namespace, id, .. } => (
                 match namespace {
                     StyleNamespace::Block => self.block_style_metadata(id),
                     StyleNamespace::Character => self.character_style_metadata(id),
@@ -1893,9 +2203,12 @@ impl StyleSheet {
         }
         let mut candidate = self.clone();
         let changed = match edit {
-            StyleDefinitionEdit::SetParent { namespace, id, parent, variant } => {
-                candidate.set_variant_parent(*namespace, id, parent.clone(), *variant)?
-            }
+            StyleDefinitionEdit::SetParent {
+                namespace,
+                id,
+                parent,
+                variant,
+            } => candidate.set_variant_parent(*namespace, id, parent.clone(), *variant)?,
             StyleDefinitionEdit::InsertBlock { style, metadata } => {
                 if candidate.block_styles.contains_key(&style.id) {
                     return Err(StyleError::StyleAlreadyExists(style.id.clone()));
@@ -1957,10 +2270,18 @@ impl StyleSheet {
                     return Err(StyleError::InvalidDefinitionMetadata(id.clone()));
                 }
                 validate_definition_metadata(*namespace, id, metadata)?;
-                if candidate.has_variant_dependents(*namespace, id) && candidate.metadata(*namespace, id).is_some_and(|old| old.display_name != metadata.display_name) {
+                if candidate.has_variant_dependents(*namespace, id)
+                    && candidate
+                        .metadata(*namespace, id)
+                        .is_some_and(|old| old.display_name != metadata.display_name)
+                {
                     return Err(StyleError::StyleInUse(id.clone()));
                 }
-                if candidate.parent_variant(*namespace, id).is_some() && candidate.metadata(*namespace, id).is_some_and(|old| old.display_name != metadata.display_name) {
+                if candidate.parent_variant(*namespace, id).is_some()
+                    && candidate
+                        .metadata(*namespace, id)
+                        .is_some_and(|old| old.display_name != metadata.display_name)
+                {
                     return Err(StyleError::InapplicableStyleRelationship(id.clone()));
                 }
                 let current = match namespace {
@@ -1983,17 +2304,36 @@ impl StyleSheet {
         // those attempts, keeping ordinary declaration edits usable even when
         // a loaded theme contains a cycle and resolves through builtin defaults.
         let relationship = match edit {
-            StyleDefinitionEdit::InsertBlock { style, .. } => Some((StyleNamespace::Block, &style.id)),
-            StyleDefinitionEdit::InsertCharacter { style, .. } => Some((StyleNamespace::Character, &style.id)),
-            StyleDefinitionEdit::UpdateBlock(style) if self.block_styles[&style.id].based_on != style.based_on => Some((StyleNamespace::Block, &style.id)),
-            StyleDefinitionEdit::UpdateCharacter(style) if self.character_styles[&style.id].based_on != style.based_on => Some((StyleNamespace::Character, &style.id)),
+            StyleDefinitionEdit::InsertBlock { style, .. } => {
+                Some((StyleNamespace::Block, &style.id))
+            }
+            StyleDefinitionEdit::InsertCharacter { style, .. } => {
+                Some((StyleNamespace::Character, &style.id))
+            }
+            StyleDefinitionEdit::UpdateBlock(style)
+                if self.block_styles[&style.id].based_on != style.based_on =>
+            {
+                Some((StyleNamespace::Block, &style.id))
+            }
+            StyleDefinitionEdit::UpdateCharacter(style)
+                if self.character_styles[&style.id].based_on != style.based_on =>
+            {
+                Some((StyleNamespace::Character, &style.id))
+            }
             _ => None,
         };
         if let Some((namespace, id)) = relationship {
-            if candidate.variants.parents.remove(&(namespace, id.clone())).is_some() {
+            if candidate
+                .variants
+                .parents
+                .remove(&(namespace, id.clone()))
+                .is_some()
+            {
                 candidate.variants.authored.insert((namespace, id.clone()));
             }
-            if candidate.variants.context.is_some() { candidate.variant_chain(namespace, id)?; }
+            if candidate.variants.context.is_some() {
+                candidate.variant_chain(namespace, id)?;
+            }
         }
         candidate.revision = revision;
         *self = candidate;
@@ -2117,14 +2457,20 @@ impl StyleSheet {
         }
 
         if self.variants.context.is_some() {
-            for (namespace, dependents) in [(StyleNamespace::Block, &mut block_dependents), (StyleNamespace::Character, &mut character_dependents)] {
+            for (namespace, dependents) in [
+                (StyleNamespace::Block, &mut block_dependents),
+                (StyleNamespace::Character, &mut character_dependents),
+            ] {
                 let descendants = dependents.keys().cloned().collect::<Vec<_>>();
                 for descendant in descendants {
                     if let Ok(chain) = self.variant_chain(namespace, &descendant) {
                         for (sheet, id) in chain {
                             if std::ptr::eq(sheet, self) {
-                                let list = dependents.get_mut(&id).expect("current contributor exists");
-                                if !list.contains(&descendant) { list.push(descendant.clone()); }
+                                let list =
+                                    dependents.get_mut(&id).expect("current contributor exists");
+                                if !list.contains(&descendant) {
+                                    list.push(descendant.clone());
+                                }
                             }
                         }
                     }
@@ -2199,7 +2545,8 @@ impl StyleSheet {
         if id == &self.base_paragraph {
             return Err(StyleError::CannotRemoveBaseStyle(id.clone()));
         }
-        if has_content_assignment || self.has_variant_dependents(StyleNamespace::Block, id)
+        if has_content_assignment
+            || self.has_variant_dependents(StyleNamespace::Block, id)
             || self.block_styles.values().any(|style| {
                 &style.id != id
                     && (style.based_on.as_ref() == Some(id)
@@ -2222,7 +2569,8 @@ impl StyleSheet {
         id: &StyleId,
         has_content_assignment: bool,
     ) -> Result<(), StyleError> {
-        if has_content_assignment || self.has_variant_dependents(StyleNamespace::Character, id)
+        if has_content_assignment
+            || self.has_variant_dependents(StyleNamespace::Character, id)
             || self
                 .character_styles
                 .values()
@@ -2337,7 +2685,9 @@ impl StyleSheet {
             .block_styles
             .get(current)
             .ok_or_else(|| StyleError::UnknownStyle(current.clone()))?;
-        if style.role == BlockRole::CodeBlock { return Ok(&self.base_paragraph); }
+        if style.role == BlockRole::CodeBlock {
+            return Ok(&self.base_paragraph);
+        }
         if style.role != BlockRole::Paragraph {
             return Err(StyleError::IncompatibleBlockRole {
                 style: style.id.clone(),
@@ -2383,8 +2733,13 @@ impl StyleSheet {
 
     /// Base Paragraph appearance without source-authored or named overrides.
     pub fn default_paragraph_style(&self) -> Result<ResolvedParagraphStyle, StyleError> {
-        self.resolve_paragraph_style(&self.base_paragraph, &self.base_paragraph, None,
-            &BlockProperties::default(), &CharacterProperties::default())
+        self.resolve_paragraph_style(
+            &self.base_paragraph,
+            &self.base_paragraph,
+            None,
+            &BlockProperties::default(),
+            &CharacterProperties::default(),
+        )
     }
 
     /// The unscaled unit for native pane height commands, independent of text,
@@ -2407,17 +2762,30 @@ impl StyleSheet {
     #[allow(clippy::too_many_arguments)]
     #[allow(clippy::too_many_arguments)]
     pub fn resolve_assigned_paragraph_style(
-        &self, document: &DocumentStyleAssignment, paragraph_style: &StyleId,
-        direct_paragraph: &BlockProperties, paragraph_default_character: &CharacterProperties,
-        character_style: Option<&StyleId>, direct_character: &CharacterProperties,
+        &self,
+        document: &DocumentStyleAssignment,
+        paragraph_style: &StyleId,
+        direct_paragraph: &BlockProperties,
+        paragraph_default_character: &CharacterProperties,
+        character_style: Option<&StyleId>,
+        direct_character: &CharacterProperties,
     ) -> Result<ResolvedParagraphStyle, StyleError> {
-        self.resolve_assigned_paragraph_style_in_container(document, paragraph_style, direct_paragraph,
-            &CharacterProperties::default(), paragraph_default_character, character_style, direct_character)
+        self.resolve_assigned_paragraph_style_in_container(
+            document,
+            paragraph_style,
+            direct_paragraph,
+            &CharacterProperties::default(),
+            paragraph_default_character,
+            character_style,
+            direct_character,
+        )
     }
 
     fn inherits_document_base(&self, style: &BlockStyle) -> bool {
-        style.id == self.base_paragraph && self.document_chain(&self.base_paragraph).is_ok_and(|chain|
-            chain.into_iter().any(|base| std::ptr::eq(base, style)))
+        style.id == self.base_paragraph
+            && self
+                .document_chain(&self.base_paragraph)
+                .is_ok_and(|chain| chain.into_iter().any(|base| std::ptr::eq(base, style)))
     }
 
     pub fn resolve_assigned_paragraph_style_in_container(
@@ -2445,8 +2813,17 @@ impl StyleSheet {
         )?;
         validate_block_property_values(paragraph_style, direct_paragraph)?;
         let document_chain = self.document_chain(&document.style)?;
-        let role = self.block_style(paragraph_style).ok_or_else(|| StyleError::UnknownStyle(paragraph_style.clone()))?.role;
-        if role == BlockRole::Document { return Err(StyleError::IncompatibleBlockRole { style: paragraph_style.clone(), role, parent_role: BlockRole::Paragraph }); }
+        let role = self
+            .block_style(paragraph_style)
+            .ok_or_else(|| StyleError::UnknownStyle(paragraph_style.clone()))?
+            .role;
+        if role == BlockRole::Document {
+            return Err(StyleError::IncompatibleBlockRole {
+                style: paragraph_style.clone(),
+                role,
+                parent_role: BlockRole::Paragraph,
+            });
+        }
         let paragraph_chain = self.block_chain(paragraph_style, role)?;
         let mut resolved = ResolvedParagraphStyle::default();
 
@@ -2460,9 +2837,13 @@ impl StyleSheet {
             if let Some(size) = style.character.size {
                 parent_font_size = size.resolve(parent_font_size);
             }
-            if style.role == BlockRole::Document { continue; }
+            if style.role == BlockRole::Document {
+                continue;
+            }
             if role.is_container() && style.id == self.base_paragraph {
-                if !self.inherits_document_base(style) { apply_character_properties(&mut resolved.character, &style.character); }
+                if !self.inherits_document_base(style) {
+                    apply_character_properties(&mut resolved.character, &style.character);
+                }
                 continue;
             }
             apply_paragraph_properties(&mut resolved, &style.block);
@@ -2480,12 +2861,16 @@ impl StyleSheet {
             for style in self.character_chain(id)? {
                 apply_character_properties(&mut resolved.character, &style.properties);
                 if let Some(FontSize::Percentage(percent)) = style.properties.size {
-                    resolved.character.size = FontSize::Percentage(percent).resolve(underlying_size);
+                    resolved.character.size =
+                        FontSize::Percentage(percent).resolve(underlying_size);
                 }
             }
         }
         apply_character_properties(&mut resolved.character, direct_character);
-        validate_resolved_font_size(&resolved.character, character_style.unwrap_or(paragraph_style))?;
+        validate_resolved_font_size(
+            &resolved.character,
+            character_style.unwrap_or(paragraph_style),
+        )?;
         Ok(resolved)
     }
 
@@ -2495,12 +2880,24 @@ impl StyleSheet {
     #[allow(clippy::too_many_arguments)]
     #[allow(clippy::too_many_arguments)]
     pub fn resolve_assigned_paragraph_style_with_contributions(
-        &self, document: &DocumentStyleAssignment, paragraph_style: &StyleId,
-        direct_paragraph: &BlockProperties, paragraph_default_character: &CharacterProperties,
-        character_style: Option<&StyleId>, direct_character: &CharacterProperties,
+        &self,
+        document: &DocumentStyleAssignment,
+        paragraph_style: &StyleId,
+        direct_paragraph: &BlockProperties,
+        paragraph_default_character: &CharacterProperties,
+        character_style: Option<&StyleId>,
+        direct_character: &CharacterProperties,
     ) -> Result<ResolvedStyle<ResolvedParagraphStyle>, StyleError> {
-        self.resolve_assigned_paragraph_style_in_container_with_contributions(document, paragraph_style, direct_paragraph,
-            &CharacterProperties::default(), paragraph_default_character, character_style, direct_character, None)
+        self.resolve_assigned_paragraph_style_in_container_with_contributions(
+            document,
+            paragraph_style,
+            direct_paragraph,
+            &CharacterProperties::default(),
+            paragraph_default_character,
+            character_style,
+            direct_character,
+            None,
+        )
     }
 
     pub fn resolve_assigned_paragraph_style_in_container_with_contributions(
@@ -2530,14 +2927,29 @@ impl StyleSheet {
         validate_block_property_values(paragraph_style, direct_paragraph)?;
 
         let document_chain = self.document_chain(&document.style)?;
-        let role = self.block_style(paragraph_style).ok_or_else(|| StyleError::UnknownStyle(paragraph_style.clone()))?.role;
-        if role == BlockRole::Document { return Err(StyleError::IncompatibleBlockRole { style: paragraph_style.clone(), role, parent_role: BlockRole::Paragraph }); }
+        let role = self
+            .block_style(paragraph_style)
+            .ok_or_else(|| StyleError::UnknownStyle(paragraph_style.clone()))?
+            .role;
+        if role == BlockRole::Document {
+            return Err(StyleError::IncompatibleBlockRole {
+                style: paragraph_style.clone(),
+                role,
+                parent_role: BlockRole::Paragraph,
+            });
+        }
         let mut paragraph_chain = self.block_chain(paragraph_style, role)?;
         if let Some(underlay) = line_number_underlay {
             // Replace the common paragraph ancestry once. The normal and
             // current gutter declarations then cascade over the changed line.
-            if let Some(first_number) = paragraph_chain.iter().position(|s| s.id.0 == "Builtin line number") {
-                paragraph_chain.splice(..first_number, self.block_chain(underlay, BlockRole::Paragraph)?);
+            if let Some(first_number) = paragraph_chain
+                .iter()
+                .position(|s| s.id.0 == "Builtin line number")
+            {
+                paragraph_chain.splice(
+                    ..first_number,
+                    self.block_chain(underlay, BlockRole::Paragraph)?,
+                );
             }
         }
         let mut value = ResolvedParagraphStyle::default();
@@ -2567,17 +2979,27 @@ impl StyleSheet {
             StyleContributionOrigin::DirectDocumentCharacter,
         );
         apply_character_properties(&mut value.character, container_character);
-        record_character_winners(&mut contributions, container_character, StyleContributionOrigin::DirectParagraphCharacter);
+        record_character_winners(
+            &mut contributions,
+            container_character,
+            StyleContributionOrigin::DirectParagraphCharacter,
+        );
         let mut parent_font_size = DEFAULT_FONT_SIZE;
         for style in paragraph_chain {
             if let Some(size) = style.character.size {
                 parent_font_size = size.resolve(parent_font_size);
             }
-            if style.role == BlockRole::Document { continue; }
+            if style.role == BlockRole::Document {
+                continue;
+            }
             if role.is_container() && style.id == self.base_paragraph {
                 if !self.inherits_document_base(style) {
                     apply_character_properties(&mut value.character, &style.character);
-                    record_character_winners(&mut contributions, &style.character, StyleContributionOrigin::BlockStyle(style.id.clone()));
+                    record_character_winners(
+                        &mut contributions,
+                        &style.character,
+                        StyleContributionOrigin::BlockStyle(style.id.clone()),
+                    );
                 }
                 continue;
             }
@@ -2599,8 +3021,11 @@ impl StyleSheet {
                 if matches!(style.character.size, Some(FontSize::Percentage(_))) {
                     value.character.size = parent_font_size;
                 }
-                record_character_winners(&mut contributions, &style.character,
-                    StyleContributionOrigin::BlockStyle(style.id.clone()));
+                record_character_winners(
+                    &mut contributions,
+                    &style.character,
+                    StyleContributionOrigin::BlockStyle(style.id.clone()),
+                );
             }
         }
         apply_paragraph_properties(&mut value, direct_paragraph);
@@ -2648,27 +3073,69 @@ impl StyleSheet {
         })
     }
 
-    pub fn resolve_container_style(&self, id: &StyleId) -> Result<ResolvedParagraphStyle, StyleError> {
-        self.resolve_assigned_container_style(&DocumentStyleAssignment::new(self.base_paragraph.clone()),
-            id, &BlockProperties::default(), &CharacterProperties::default())
+    pub fn resolve_container_style(
+        &self,
+        id: &StyleId,
+    ) -> Result<ResolvedParagraphStyle, StyleError> {
+        self.resolve_assigned_container_style(
+            &DocumentStyleAssignment::new(self.base_paragraph.clone()),
+            id,
+            &BlockProperties::default(),
+            &CharacterProperties::default(),
+        )
     }
 
-    pub fn resolve_assigned_container_style(&self, document: &DocumentStyleAssignment, id: &StyleId,
-        direct: &BlockProperties, character: &CharacterProperties) -> Result<ResolvedParagraphStyle, StyleError> {
-        let role = self.block_style(id).ok_or_else(|| StyleError::UnknownStyle(id.clone()))?.role;
-        if !role.is_container() { return Err(StyleError::IncompatibleBlockRole { style: id.clone(), role, parent_role: BlockRole::Quote }); }
-        self.resolve_assigned_paragraph_style(document, id, direct, character, None, &CharacterProperties::default())
+    pub fn resolve_assigned_container_style(
+        &self,
+        document: &DocumentStyleAssignment,
+        id: &StyleId,
+        direct: &BlockProperties,
+        character: &CharacterProperties,
+    ) -> Result<ResolvedParagraphStyle, StyleError> {
+        let role = self
+            .block_style(id)
+            .ok_or_else(|| StyleError::UnknownStyle(id.clone()))?
+            .role;
+        if !role.is_container() {
+            return Err(StyleError::IncompatibleBlockRole {
+                style: id.clone(),
+                role,
+                parent_role: BlockRole::Quote,
+            });
+        }
+        self.resolve_assigned_paragraph_style(
+            document,
+            id,
+            direct,
+            character,
+            None,
+            &CharacterProperties::default(),
+        )
     }
 
     /// Container text defaults compose down the document tree; box declarations do not.
     /// Base Paragraph is omitted because it already supplies the document's text defaults.
-    pub fn container_character_declarations(&self, id: &StyleId, direct: &CharacterProperties)
-        -> Result<CharacterProperties, StyleError> {
-        let role = self.block_style(id).ok_or_else(|| StyleError::UnknownStyle(id.clone()))?.role;
-        if !role.is_container() { return Err(StyleError::IncompatibleBlockRole { style: id.clone(), role, parent_role: BlockRole::Quote }); }
+    pub fn container_character_declarations(
+        &self,
+        id: &StyleId,
+        direct: &CharacterProperties,
+    ) -> Result<CharacterProperties, StyleError> {
+        let role = self
+            .block_style(id)
+            .ok_or_else(|| StyleError::UnknownStyle(id.clone()))?
+            .role;
+        if !role.is_container() {
+            return Err(StyleError::IncompatibleBlockRole {
+                style: id.clone(),
+                role,
+                parent_role: BlockRole::Quote,
+            });
+        }
         let mut result = CharacterProperties::default();
         for style in self.block_chain(id, role)? {
-            if !self.inherits_document_base(style) { result.overlay(&style.character); }
+            if !self.inherits_document_base(style) {
+                result.overlay(&style.character);
+            }
         }
         result.overlay(direct);
         Ok(result)
@@ -2676,13 +3143,27 @@ impl StyleSheet {
 
     /// CSS-inherited paragraph text defaults provided by one container style.
     /// Box geometry never participates in document-parent inheritance.
-    pub fn container_paragraph_declarations(&self, id: &StyleId, direct: &BlockProperties)
-        -> Result<BlockProperties, StyleError> {
-        let role = self.block_style(id).ok_or_else(|| StyleError::UnknownStyle(id.clone()))?.role;
-        if !role.is_container() { return Err(StyleError::IncompatibleBlockRole { style: id.clone(), role, parent_role: BlockRole::Quote }); }
+    pub fn container_paragraph_declarations(
+        &self,
+        id: &StyleId,
+        direct: &BlockProperties,
+    ) -> Result<BlockProperties, StyleError> {
+        let role = self
+            .block_style(id)
+            .ok_or_else(|| StyleError::UnknownStyle(id.clone()))?
+            .role;
+        if !role.is_container() {
+            return Err(StyleError::IncompatibleBlockRole {
+                style: id.clone(),
+                role,
+                parent_role: BlockRole::Quote,
+            });
+        }
         let mut result = BlockProperties::default();
         for style in self.block_chain(id, role)? {
-            if !self.inherits_document_base(style) { result.merge_declarations(&style.block); }
+            if !self.inherits_document_base(style) {
+                result.merge_declarations(&style.block);
+            }
         }
         result.merge_declarations(direct);
         result.clear_box();
@@ -2691,10 +3172,17 @@ impl StyleSheet {
         Ok(result)
     }
 
-    pub fn apply_container_paragraph_defaults(&self, paragraph_style: &StyleId,
-        direct: &BlockProperties, inherited: &BlockProperties, resolved: &mut ResolvedParagraphStyle)
-        -> Result<(), StyleError> {
-        let role = self.block_style(paragraph_style).ok_or_else(|| StyleError::UnknownStyle(paragraph_style.clone()))?.role;
+    pub fn apply_container_paragraph_defaults(
+        &self,
+        paragraph_style: &StyleId,
+        direct: &BlockProperties,
+        inherited: &BlockProperties,
+        resolved: &mut ResolvedParagraphStyle,
+    ) -> Result<(), StyleError> {
+        let role = self
+            .block_style(paragraph_style)
+            .ok_or_else(|| StyleError::UnknownStyle(paragraph_style.clone()))?
+            .role;
         let chain = self.block_chain(paragraph_style, role)?;
         macro_rules! inherit { ($($field:ident),*) => {$(
             if direct.$field.is_none() && !chain.iter().any(|style| !self.inherits_document_base(style) && style.block.$field.is_some()) {
@@ -2706,7 +3194,12 @@ impl StyleSheet {
     }
 
     fn validate_block_parent(&self, style: &BlockStyle) -> Result<(), StyleError> {
-        if self.parent_variant(StyleNamespace::Block, &style.id).is_some() { return Ok(()); }
+        if self
+            .parent_variant(StyleNamespace::Block, &style.id)
+            .is_some()
+        {
+            return Ok(());
+        }
         let parent_id = style
             .based_on
             .as_ref()
@@ -2732,9 +3225,7 @@ impl StyleSheet {
             if matches!(style.character.size, Some(FontSize::Percentage(_))) {
                 return Err(invalid_style_value(&style.id, StyleProperty::CharacterSize));
             }
-            if style.role != BlockRole::Paragraph
-                || style.based_on.is_some()
-            {
+            if style.role != BlockRole::Paragraph || style.based_on.is_some() {
                 return Err(StyleError::InvalidBaseStyleDefinition(style.id));
             }
             validate_character_properties(&style.id, &style.character)?;
@@ -2757,7 +3248,10 @@ impl StyleSheet {
     }
 
     fn replace_character_style(&mut self, style: CharacterStyle) -> Result<(), StyleError> {
-        let metadata = self.character_metadata.get(&style.id).cloned()
+        let metadata = self
+            .character_metadata
+            .get(&style.id)
+            .cloned()
             .ok_or_else(|| StyleError::InvalidDefinitionMetadata(style.id.clone()))?;
         self.insert_character_style(style, metadata)
     }
@@ -2776,7 +3270,10 @@ impl StyleSheet {
             });
         }
         if next.is_internal_in(StyleNamespace::Block) {
-            return Err(StyleError::InvalidNextParagraphStyle { style: style.id.clone(), next: next.clone() });
+            return Err(StyleError::InvalidNextParagraphStyle {
+                style: style.id.clone(),
+                next: next.clone(),
+            });
         }
         if next == &style.id {
             return Ok(());
@@ -2796,7 +3293,14 @@ impl StyleSheet {
     }
 
     fn document_chain(&self, id: &StyleId) -> Result<Vec<&BlockStyle>, StyleError> {
-        self.block_chain(id, if id == &self.base_paragraph { BlockRole::Paragraph } else { BlockRole::Document })
+        self.block_chain(
+            id,
+            if id == &self.base_paragraph {
+                BlockRole::Paragraph
+            } else {
+                BlockRole::Document
+            },
+        )
     }
 
     fn block_chain(
@@ -2855,8 +3359,12 @@ impl StyleSheet {
     }
 
     fn character_chain(&self, id: &StyleId) -> Result<Vec<&CharacterStyle>, StyleError> {
-        if id.0.is_empty() { return Ok(Vec::new()); }
-        if self.variants.context.is_some() { return self.variant_character_chain(id); }
+        if id.0.is_empty() {
+            return Ok(Vec::new());
+        }
+        if self.variants.context.is_some() {
+            return self.variant_character_chain(id);
+        }
         if !self.character_styles.contains_key(id) {
             return Err(StyleError::UnknownStyle(id.clone()));
         }
@@ -2887,7 +3395,9 @@ impl StyleSheet {
             self.validate_next_paragraph_style(style)?;
             let mut size = DEFAULT_FONT_SIZE;
             for parent in self.block_chain(&style.id, style.role)? {
-                if let Some(value) = parent.character.size { size = value.resolve(size); }
+                if let Some(value) = parent.character.size {
+                    size = value.resolve(size);
+                }
                 if !size.is_finite() || size <= 0.0 {
                     return Err(invalid_style_value(&style.id, StyleProperty::CharacterSize));
                 }
@@ -2912,10 +3422,21 @@ impl StyleSheet {
     }
 }
 
-fn definition_block_property(role: BlockRole, property: StyleProperty) -> Result<StyleProperty, ()> {
-    let canvas = matches!(property, StyleProperty::CanvasBackground | StyleProperty::CanvasPaddingTop
-        | StyleProperty::CanvasPaddingRight | StyleProperty::CanvasPaddingBottom | StyleProperty::CanvasPaddingLeft);
-    if canvas != (role == BlockRole::Document) { return Err(()); }
+fn definition_block_property(
+    role: BlockRole,
+    property: StyleProperty,
+) -> Result<StyleProperty, ()> {
+    let canvas = matches!(
+        property,
+        StyleProperty::CanvasBackground
+            | StyleProperty::CanvasPaddingTop
+            | StyleProperty::CanvasPaddingRight
+            | StyleProperty::CanvasPaddingBottom
+            | StyleProperty::CanvasPaddingLeft
+    );
+    if canvas != (role == BlockRole::Document) {
+        return Err(());
+    }
     Ok(match property {
         StyleProperty::CanvasBackground => StyleProperty::BlockBackground,
         StyleProperty::CanvasPaddingTop => StyleProperty::BlockPaddingTop,
@@ -2935,16 +3456,25 @@ fn apply_block_field_edit(
             if is_character_property(*property) {
                 set_character_property(&style.id, &mut style.character, *property, value)
             } else {
-                set_block_property(&style.id, &mut style.block, definition_block_property(style.role, *property)
-                    .map_err(|_| inapplicable_style_property(&style.id, *property))?, value)
+                set_block_property(
+                    &style.id,
+                    &mut style.block,
+                    definition_block_property(style.role, *property)
+                        .map_err(|_| inapplicable_style_property(&style.id, *property))?,
+                    value,
+                )
             }
         }
         StyleDefinitionFieldEdit::ClearDeclaration(property) => {
             if is_character_property(*property) {
                 clear_character_property(&style.id, &mut style.character, *property)
             } else {
-                clear_block_property(&style.id, &mut style.block, definition_block_property(style.role, *property)
-                    .map_err(|_| inapplicable_style_property(&style.id, *property))?)
+                clear_block_property(
+                    &style.id,
+                    &mut style.block,
+                    definition_block_property(style.role, *property)
+                        .map_err(|_| inapplicable_style_property(&style.id, *property))?,
+                )
             }
         }
         StyleDefinitionFieldEdit::SetParent(parent) => {
@@ -2955,7 +3485,8 @@ fn apply_block_field_edit(
             style.next_paragraph_style.clone_from(next);
             Ok(())
         }
-        StyleDefinitionFieldEdit::SetDisplayName(_) | StyleDefinitionFieldEdit::SetParentVariant(_) => {
+        StyleDefinitionFieldEdit::SetDisplayName(_)
+        | StyleDefinitionFieldEdit::SetParentVariant(_) => {
             Err(StyleError::InapplicableStyleRelationship(style.id.clone()))
         }
     }
@@ -2979,7 +3510,8 @@ fn apply_character_field_edit(
         StyleDefinitionFieldEdit::SetNextParagraphStyle(_) => {
             Err(StyleError::InapplicableStyleRelationship(style.id.clone()))
         }
-        StyleDefinitionFieldEdit::SetDisplayName(_) | StyleDefinitionFieldEdit::SetParentVariant(_) => {
+        StyleDefinitionFieldEdit::SetDisplayName(_)
+        | StyleDefinitionFieldEdit::SetParentVariant(_) => {
             Err(StyleError::InapplicableStyleRelationship(style.id.clone()))
         }
     }
@@ -3111,7 +3643,8 @@ pub(super) fn set_character_property(
     property: StyleProperty,
     value: &StylePropertyValue,
 ) -> Result<(), StyleError> {
-    if let (StyleProperty::CharacterSize, StylePropertyValue::Percentage(value)) = (property, value) {
+    if let (StyleProperty::CharacterSize, StylePropertyValue::Percentage(value)) = (property, value)
+    {
         if !(10..=1000).contains(value) {
             return Err(invalid_style_value(style, property));
         }
@@ -3120,8 +3653,12 @@ pub(super) fn set_character_property(
     } else {
         set_character_property_value(style, properties, property, value)?;
         if *value == StylePropertyValue::Boolean(true) {
-            if property == StyleProperty::CharacterSuperscript { properties.subscript = Some(false); }
-            if property == StyleProperty::CharacterSubscript { properties.superscript = Some(false); }
+            if property == StyleProperty::CharacterSuperscript {
+                properties.subscript = Some(false);
+            }
+            if property == StyleProperty::CharacterSubscript {
+                properties.superscript = Some(false);
+            }
         }
         Ok(())
     }
@@ -3174,7 +3711,9 @@ pub(super) fn validate_character_properties(
                 .all(|tag| tag.len() == 4 && tag.bytes().all(|byte| (0x20..=0x7e).contains(&byte)))
         });
     let valid = font_families_valid
-        && properties.font_face.as_ref().map_or(true, |name| name.len() <= 1024 && !name.chars().any(char::is_control))
+        && properties.font_face.as_ref().map_or(true, |name| {
+            name.len() <= 1024 && !name.chars().any(char::is_control)
+        })
         && language_valid
         && features_valid
         && properties.font_axes.as_ref().map_or(true, |axes| {
@@ -3185,9 +3724,7 @@ pub(super) fn validate_character_properties(
                         && value.is_finite()
                 })
         })
-        && properties
-            .size
-            .map_or(true, FontSize::is_valid)
+        && properties.size.map_or(true, FontSize::is_valid)
         && properties
             .weight
             .map_or(true, |weight| (1..=1000).contains(&weight))
@@ -3195,8 +3732,7 @@ pub(super) fn validate_character_properties(
         && properties.background.map_or(true, valid_color)
         && properties
             .letter_spacing
-            .map_or(true, |value| value.is_finite())
-;
+            .map_or(true, |value| value.is_finite());
     if valid {
         Ok(())
     } else {
@@ -3211,11 +3747,15 @@ fn validate_definition_metadata(
 ) -> Result<(), StyleError> {
     let invalid_internal = id.is_internal_in(namespace)
         && (metadata.origin != StyleDefinitionOrigin::GeneratedConfiguration
-            || metadata.display_name != match namespace {
-                StyleNamespace::Character => id.internal_character_display_name().unwrap(),
-                StyleNamespace::Block => id.builtin_block_display_name().unwrap(),
-            });
-    if metadata.display_name.trim().is_empty() || metadata.display_name.contains('\0') || invalid_internal {
+            || metadata.display_name
+                != match namespace {
+                    StyleNamespace::Character => id.internal_character_display_name().unwrap(),
+                    StyleNamespace::Block => id.builtin_block_display_name().unwrap(),
+                });
+    if metadata.display_name.trim().is_empty()
+        || metadata.display_name.contains('\0')
+        || invalid_internal
+    {
         Err(StyleError::InvalidDefinitionMetadata(id.clone()))
     } else {
         Ok(())
@@ -3225,8 +3765,7 @@ fn validate_definition_metadata(
 fn validate_block_properties(style: &BlockStyle) -> Result<(), StyleError> {
     let block = &style.block;
     let paragraph_declared = declares_paragraph_properties(block);
-    if style.role == BlockRole::Document && paragraph_declared
-    {
+    if style.role == BlockRole::Document && paragraph_declared {
         return Err(StyleError::InapplicableBlockProperties {
             style: style.id.clone(),
             role: style.role,
@@ -3263,8 +3802,28 @@ pub(super) fn validate_block_property_values(
             value.is_finite() && value >= 0.0
         }
     });
-    let box_valid = [block.padding_top,block.padding_right,block.padding_bottom,block.padding_left,block.border_top_width,block.border_right_width,block.border_bottom_width,block.border_left_width].into_iter().flatten().all(|v| v.is_finite() && v >= 0.0)
-        && [block.border_top_color,block.border_right_color,block.border_bottom_color,block.border_left_color].into_iter().flatten().all(valid_color);
+    let box_valid = [
+        block.padding_top,
+        block.padding_right,
+        block.padding_bottom,
+        block.padding_left,
+        block.border_top_width,
+        block.border_right_width,
+        block.border_bottom_width,
+        block.border_left_width,
+    ]
+    .into_iter()
+    .flatten()
+    .all(|v| v.is_finite() && v >= 0.0)
+        && [
+            block.border_top_color,
+            block.border_right_color,
+            block.border_bottom_color,
+            block.border_left_color,
+        ]
+        .into_iter()
+        .flatten()
+        .all(valid_color);
     if finite && spacing_valid && box_valid {
         Ok(())
     } else {
@@ -3442,28 +4001,62 @@ fn record_paragraph_winners(
     properties: &BlockProperties,
     origin: StyleContributionOrigin,
 ) {
-    if properties.margin_right.is_some() { record_winner(contributions, StyleProperty::BlockMarginRight, &origin); }
-    if properties.margin_left.is_some() { record_winner(contributions, StyleProperty::BlockMarginLeft, &origin); }
-    if properties.padding_top.is_some() { record_winner(contributions, StyleProperty::BlockPaddingTop, &origin); }
-    if properties.padding_right.is_some() { record_winner(contributions, StyleProperty::BlockPaddingRight, &origin); }
-    if properties.padding_bottom.is_some() { record_winner(contributions, StyleProperty::BlockPaddingBottom, &origin); }
-    if properties.padding_left.is_some() { record_winner(contributions, StyleProperty::BlockPaddingLeft, &origin); }
-    if properties.border_top_width.is_some() { record_winner(contributions, StyleProperty::BlockBorderTopWidth, &origin); }
-    if properties.border_top_color.is_some() { record_winner(contributions, StyleProperty::BlockBorderTopColor, &origin); }
-    if properties.border_right_width.is_some() { record_winner(contributions, StyleProperty::BlockBorderRightWidth, &origin); }
-    if properties.border_right_color.is_some() { record_winner(contributions, StyleProperty::BlockBorderRightColor, &origin); }
-    if properties.border_bottom_width.is_some() { record_winner(contributions, StyleProperty::BlockBorderBottomWidth, &origin); }
-    if properties.border_bottom_color.is_some() { record_winner(contributions, StyleProperty::BlockBorderBottomColor, &origin); }
-    if properties.border_left_width.is_some() { record_winner(contributions, StyleProperty::BlockBorderLeftWidth, &origin); }
-    if properties.border_left_color.is_some() { record_winner(contributions, StyleProperty::BlockBorderLeftColor, &origin); }
-    if properties.background.is_some() { record_winner(contributions, StyleProperty::BlockBackground, &origin); }
-
-    if properties.margin_top.is_some() {
+    if properties.margin_right.is_some() {
+        record_winner(contributions, StyleProperty::BlockMarginRight, &origin);
+    }
+    if properties.margin_left.is_some() {
+        record_winner(contributions, StyleProperty::BlockMarginLeft, &origin);
+    }
+    if properties.padding_top.is_some() {
+        record_winner(contributions, StyleProperty::BlockPaddingTop, &origin);
+    }
+    if properties.padding_right.is_some() {
+        record_winner(contributions, StyleProperty::BlockPaddingRight, &origin);
+    }
+    if properties.padding_bottom.is_some() {
+        record_winner(contributions, StyleProperty::BlockPaddingBottom, &origin);
+    }
+    if properties.padding_left.is_some() {
+        record_winner(contributions, StyleProperty::BlockPaddingLeft, &origin);
+    }
+    if properties.border_top_width.is_some() {
+        record_winner(contributions, StyleProperty::BlockBorderTopWidth, &origin);
+    }
+    if properties.border_top_color.is_some() {
+        record_winner(contributions, StyleProperty::BlockBorderTopColor, &origin);
+    }
+    if properties.border_right_width.is_some() {
+        record_winner(contributions, StyleProperty::BlockBorderRightWidth, &origin);
+    }
+    if properties.border_right_color.is_some() {
+        record_winner(contributions, StyleProperty::BlockBorderRightColor, &origin);
+    }
+    if properties.border_bottom_width.is_some() {
         record_winner(
             contributions,
-            StyleProperty::BlockMarginTop,
+            StyleProperty::BlockBorderBottomWidth,
             &origin,
         );
+    }
+    if properties.border_bottom_color.is_some() {
+        record_winner(
+            contributions,
+            StyleProperty::BlockBorderBottomColor,
+            &origin,
+        );
+    }
+    if properties.border_left_width.is_some() {
+        record_winner(contributions, StyleProperty::BlockBorderLeftWidth, &origin);
+    }
+    if properties.border_left_color.is_some() {
+        record_winner(contributions, StyleProperty::BlockBorderLeftColor, &origin);
+    }
+    if properties.background.is_some() {
+        record_winner(contributions, StyleProperty::BlockBackground, &origin);
+    }
+
+    if properties.margin_top.is_some() {
+        record_winner(contributions, StyleProperty::BlockMarginTop, &origin);
     }
     if properties.margin_bottom.is_some() {
         record_winner(contributions, StyleProperty::BlockMarginBottom, &origin);
@@ -3504,9 +4097,15 @@ fn record_paragraph_winners(
     }
 }
 
-fn validate_resolved_font_size(style: &ResolvedCharacterStyle, id: &StyleId) -> Result<(), StyleError> {
-    if style.size.is_finite() && style.size > 0.0 { Ok(()) }
-    else { Err(invalid_style_value(id, StyleProperty::CharacterSize)) }
+fn validate_resolved_font_size(
+    style: &ResolvedCharacterStyle,
+    id: &StyleId,
+) -> Result<(), StyleError> {
+    if style.size.is_finite() && style.size > 0.0 {
+        Ok(())
+    } else {
+        Err(invalid_style_value(id, StyleProperty::CharacterSize))
+    }
 }
 
 fn apply_character_properties(
@@ -3560,11 +4159,15 @@ fn apply_character_properties(
     }
     if let Some(value) = properties.superscript {
         resolved.superscript = value;
-        if value { resolved.subscript = false; }
+        if value {
+            resolved.subscript = false;
+        }
     }
     if let Some(value) = properties.subscript {
         resolved.subscript = value;
-        if value { resolved.superscript = false; }
+        if value {
+            resolved.superscript = false;
+        }
     }
     if let Some(value) = properties.language.as_ref() {
         resolved.language = Some(value.clone());
@@ -3600,21 +4203,51 @@ fn apply_document_properties(resolved: &mut ResolvedDocumentStyle, properties: &
 }
 
 fn apply_paragraph_properties(resolved: &mut ResolvedParagraphStyle, properties: &BlockProperties) {
-    if let Some(value) = properties.margin_right { resolved.margin_right = value; }
-    if let Some(value) = properties.margin_left { resolved.margin_left = value; }
-    if let Some(value) = properties.padding_top { resolved.padding_top = value; }
-    if let Some(value) = properties.padding_right { resolved.padding_right = value; }
-    if let Some(value) = properties.padding_bottom { resolved.padding_bottom = value; }
-    if let Some(value) = properties.padding_left { resolved.padding_left = value; }
-    if let Some(value) = properties.border_top_width { resolved.border_top_width = value; }
-    if let Some(value) = properties.border_top_color { resolved.border_top_color = Some(value); }
-    if let Some(value) = properties.border_right_width { resolved.border_right_width = value; }
-    if let Some(value) = properties.border_right_color { resolved.border_right_color = Some(value); }
-    if let Some(value) = properties.border_bottom_width { resolved.border_bottom_width = value; }
-    if let Some(value) = properties.border_bottom_color { resolved.border_bottom_color = Some(value); }
-    if let Some(value) = properties.border_left_width { resolved.border_left_width = value; }
-    if let Some(value) = properties.border_left_color { resolved.border_left_color = Some(value); }
-    if let Some(value) = properties.background { resolved.background = Some(value); }
+    if let Some(value) = properties.margin_right {
+        resolved.margin_right = value;
+    }
+    if let Some(value) = properties.margin_left {
+        resolved.margin_left = value;
+    }
+    if let Some(value) = properties.padding_top {
+        resolved.padding_top = value;
+    }
+    if let Some(value) = properties.padding_right {
+        resolved.padding_right = value;
+    }
+    if let Some(value) = properties.padding_bottom {
+        resolved.padding_bottom = value;
+    }
+    if let Some(value) = properties.padding_left {
+        resolved.padding_left = value;
+    }
+    if let Some(value) = properties.border_top_width {
+        resolved.border_top_width = value;
+    }
+    if let Some(value) = properties.border_top_color {
+        resolved.border_top_color = Some(value);
+    }
+    if let Some(value) = properties.border_right_width {
+        resolved.border_right_width = value;
+    }
+    if let Some(value) = properties.border_right_color {
+        resolved.border_right_color = Some(value);
+    }
+    if let Some(value) = properties.border_bottom_width {
+        resolved.border_bottom_width = value;
+    }
+    if let Some(value) = properties.border_bottom_color {
+        resolved.border_bottom_color = Some(value);
+    }
+    if let Some(value) = properties.border_left_width {
+        resolved.border_left_width = value;
+    }
+    if let Some(value) = properties.border_left_color {
+        resolved.border_left_color = Some(value);
+    }
+    if let Some(value) = properties.background {
+        resolved.background = Some(value);
+    }
 
     if let Some(value) = properties.margin_top {
         resolved.margin_top = value;
@@ -3669,7 +4302,9 @@ impl StyleApplication {
         match self {
             Self::Named(id) | Self::Automatic(id) => id.0.capacity() + 16,
 
-            Self::Direct(properties) => std::mem::size_of::<CharacterProperties>() + 16 + properties.owned_heap_bytes(),
+            Self::Direct(properties) => {
+                std::mem::size_of::<CharacterProperties>() + 16 + properties.owned_heap_bytes()
+            }
             _ => 0,
         }
     }
@@ -3708,34 +4343,72 @@ mod tests {
 
     #[test]
     fn generated_and_emergency_fonts_follow_the_host_platform() {
-        let expected = if cfg!(target_os = "macos") { "SF Pro" }
-            else if cfg!(target_os = "windows") { "Segoe UI" } else { "system-ui" };
+        let expected = if cfg!(target_os = "macos") {
+            "SF Pro"
+        } else if cfg!(target_os = "windows") {
+            "Segoe UI"
+        } else {
+            "system-ui"
+        };
         assert_eq!(DEFAULT_FONT_FAMILY, expected);
-        for format in [crate::document::Format::PlainText, crate::document::Format::Markdown,
-] {
+        for format in [
+            crate::document::Format::PlainText,
+            crate::document::Format::Markdown,
+        ] {
             let sheet = StyleSheet::for_format(format);
-            assert_eq!(sheet.block_style(&sheet.base_paragraph).unwrap().character.font_families,
-                Some(vec![expected.to_owned()]), "{format:?}");
+            assert_eq!(
+                sheet
+                    .block_style(&sheet.base_paragraph)
+                    .unwrap()
+                    .character
+                    .font_families,
+                Some(vec![expected.to_owned()]),
+                "{format:?}"
+            );
         }
         assert_eq!(ResolvedCharacterStyle::default().font_families, [expected]);
-        assert_eq!(crate::layout::ResolvedTextStyle::default().font_families, [expected]);
+        assert_eq!(
+            crate::layout::ResolvedTextStyle::default().font_families,
+            [expected]
+        );
         let code = code::default_sheet();
-        assert_eq!(code.block_style(&code.base_paragraph).unwrap().character.font_families,
-            Some(vec!["monospace".into()]));
+        assert_eq!(
+            code.block_style(&code.base_paragraph)
+                .unwrap()
+                .character
+                .font_families,
+            Some(vec!["monospace".into()])
+        );
     }
 
     #[test]
     fn pane_line_units_use_base_size_and_spacing_without_font_metrics() {
-        for format in [crate::document::Format::PlainText, crate::document::Format::Code,
-            crate::document::Format::Markdown] {
+        for format in [
+            crate::document::Format::PlainText,
+            crate::document::Format::Code,
+            crate::document::Format::Markdown,
+        ] {
             let mut sheet = StyleSheet::for_format(format);
             let base = sheet.block_styles.get_mut(&sheet.base_paragraph).unwrap();
             base.character.size = Some(FontSize::Points(20.0));
-            for (spacing, expected) in [(LineSpacing::Normal, 20.0),
-                (LineSpacing::Multiplier(1.5), 30.0), (LineSpacing::AtLeast(12.0), 20.0),
-                (LineSpacing::AtLeast(24.0), 24.0), (LineSpacing::Exact(12.0), 12.0)] {
-                sheet.block_styles.get_mut(&sheet.base_paragraph).unwrap().block.line_spacing = Some(spacing);
-                assert_eq!(sheet.default_line_height().unwrap(), expected, "{format:?}: {spacing:?}");
+            for (spacing, expected) in [
+                (LineSpacing::Normal, 20.0),
+                (LineSpacing::Multiplier(1.5), 30.0),
+                (LineSpacing::AtLeast(12.0), 20.0),
+                (LineSpacing::AtLeast(24.0), 24.0),
+                (LineSpacing::Exact(12.0), 12.0),
+            ] {
+                sheet
+                    .block_styles
+                    .get_mut(&sheet.base_paragraph)
+                    .unwrap()
+                    .block
+                    .line_spacing = Some(spacing);
+                assert_eq!(
+                    sheet.default_line_height().unwrap(),
+                    expected,
+                    "{format:?}: {spacing:?}"
+                );
             }
         }
     }
@@ -3746,17 +4419,45 @@ mod tests {
         let paragraph = sheet.block_style(&sheet.base_paragraph).unwrap();
         assert_eq!(paragraph.based_on, None);
         assert_eq!(paragraph.character.size, Some(14.0.into()));
-        assert_eq!(paragraph.character.font_families, Some(vec![DEFAULT_FONT_FAMILY.into()]));
-        assert_eq!(sheet.block_style_metadata(&sheet.base_paragraph).unwrap().display_name, "Base Paragraph");
+        assert_eq!(
+            paragraph.character.font_families,
+            Some(vec![DEFAULT_FONT_FAMILY.into()])
+        );
+        assert_eq!(
+            sheet
+                .block_style_metadata(&sheet.base_paragraph)
+                .unwrap()
+                .display_name,
+            "Base Paragraph"
+        );
         assert!(sheet.block_style(&"Document".into()).is_none());
         assert!(sheet.character_style(&"Character".into()).is_none());
-        assert_eq!(sheet.character_style(&"Code".into()).unwrap().based_on, None);
+        assert_eq!(
+            sheet.character_style(&"Code".into()).unwrap().based_on,
+            None
+        );
         assert!(paragraph.block.padding_top.is_none());
         let assignment = DocumentStyleAssignment::new(sheet.base_paragraph.clone());
-        let plain = sheet.resolve_assigned_paragraph_style(&assignment, &sheet.base_paragraph,
-            &Default::default(), &Default::default(), Some(&"Code".into()), &Default::default()).unwrap();
-        let heading = sheet.resolve_assigned_paragraph_style(&assignment, &"Heading1".into(),
-            &Default::default(), &Default::default(), Some(&"Code".into()), &Default::default()).unwrap();
+        let plain = sheet
+            .resolve_assigned_paragraph_style(
+                &assignment,
+                &sheet.base_paragraph,
+                &Default::default(),
+                &Default::default(),
+                Some(&"Code".into()),
+                &Default::default(),
+            )
+            .unwrap();
+        let heading = sheet
+            .resolve_assigned_paragraph_style(
+                &assignment,
+                &"Heading1".into(),
+                &Default::default(),
+                &Default::default(),
+                Some(&"Code".into()),
+                &Default::default(),
+            )
+            .unwrap();
         assert_eq!(plain.character.size, 14.0);
         assert_eq!(heading.character.size, 24.0);
         assert_eq!(heading.character.font_families, vec!["monospace"]);
@@ -4067,7 +4768,10 @@ mod tests {
 
         let cyclic = paragraph_style("First", &second_id);
         assert_eq!(
-            sheet.insert_block_style(cyclic, StyleDefinitionMetadata::generated("Rejected block rename")),
+            sheet.insert_block_style(
+                cyclic,
+                StyleDefinitionMetadata::generated("Rejected block rename")
+            ),
             Err(StyleError::InheritanceCycle(first_id.clone()))
         );
         assert_eq!(sheet.revision, revision);
@@ -4075,17 +4779,37 @@ mod tests {
             sheet.block_styles[&first_id].based_on.as_ref(),
             Some(&sheet.base_paragraph)
         );
-        assert_eq!(sheet, before, "failed replacement restores metadata as well as the definition and revision");
+        assert_eq!(
+            sheet, before,
+            "failed replacement restores metadata as well as the definition and revision"
+        );
 
         let parent_id = StyleId::from("Character parent");
         let child_id = StyleId::from("Character child");
-        sheet.insert_character_style(character_style(&parent_id.0, &"".into(), Default::default()), generated()).unwrap();
-        sheet.insert_character_style(character_style(&child_id.0, &parent_id, Default::default()), generated()).unwrap();
+        sheet
+            .insert_character_style(
+                character_style(&parent_id.0, &"".into(), Default::default()),
+                generated(),
+            )
+            .unwrap();
+        sheet
+            .insert_character_style(
+                character_style(&child_id.0, &parent_id, Default::default()),
+                generated(),
+            )
+            .unwrap();
         let before = sheet.clone();
-        assert!(matches!(sheet.insert_character_style(
-            character_style(&parent_id.0, &child_id, Default::default()),
-            StyleDefinitionMetadata::generated("Rejected character rename")), Err(StyleError::InheritanceCycle(_))));
-        assert_eq!(sheet, before, "failed character replacement restores metadata and revision");
+        assert!(matches!(
+            sheet.insert_character_style(
+                character_style(&parent_id.0, &child_id, Default::default()),
+                StyleDefinitionMetadata::generated("Rejected character rename")
+            ),
+            Err(StyleError::InheritanceCycle(_))
+        ));
+        assert_eq!(
+            sheet, before,
+            "failed character replacement restores metadata and revision"
+        );
     }
 
     #[test]
@@ -4271,7 +4995,8 @@ mod tests {
                 &direct_character,
             )
             .unwrap();
-        assert_eq!(traced.contributions().len(),
+        assert_eq!(
+            traced.contributions().len(),
             CANVAS_STYLE_PROPERTIES.len() + CHARACTER_STYLE_PROPERTIES.len()
         );
         assert_eq!(traced.value.padding_left, 12.0);
@@ -4382,7 +5107,10 @@ mod tests {
             )
             .unwrap();
         assert_eq!(traced.value, ordinary);
-        assert_eq!(traced.contributions().len(), PARAGRAPH_STYLE_PROPERTIES.len() + CHARACTER_STYLE_PROPERTIES.len());
+        assert_eq!(
+            traced.contributions().len(),
+            PARAGRAPH_STYLE_PROPERTIES.len() + CHARACTER_STYLE_PROPERTIES.len()
+        );
         assert_eq!(
             traced
                 .contribution(StyleProperty::BlockMarginTop)
@@ -4415,9 +5143,7 @@ mod tests {
             .contribution(StyleProperty::CharacterWeight)
             .unwrap()
             .dependencies;
-        assert!(
-            weight_dependencies.contains(&StyleDependency::Block(sheet.base_paragraph.clone()))
-        );
+        assert!(weight_dependencies.contains(&StyleDependency::Block(sheet.base_paragraph.clone())));
         assert!(weight_dependencies.contains(&StyleDependency::Character(emphasis_id)));
         assert_eq!(
             traced
@@ -4574,7 +5300,8 @@ mod tests {
                         next_paragraph_style: None,
                         role: BlockRole::Paragraph,
                         character: CharacterProperties {
-                            size: (bits & 1 != 0).then_some(FontSize::Points(10.0 + (bits % 18) as f32)),
+                            size: (bits & 1 != 0)
+                                .then_some(FontSize::Points(10.0 + (bits % 18) as f32)),
                             weight: (bits & 2 != 0).then_some(300 + (bits % 6) as u16 * 100),
                             underline: (bits & 4 != 0).then_some(bits & 8 != 0),
                             ..CharacterProperties::default()
@@ -4647,7 +5374,10 @@ mod tests {
                 )
                 .unwrap();
             assert_eq!(traced.value, ordinary);
-            assert_eq!(traced.contributions().len(), PARAGRAPH_STYLE_PROPERTIES.len() + CHARACTER_STYLE_PROPERTIES.len());
+            assert_eq!(
+                traced.contributions().len(),
+                PARAGRAPH_STYLE_PROPERTIES.len() + CHARACTER_STYLE_PROPERTIES.len()
+            );
             assert!(traced
                 .contributions()
                 .all(|(_, contribution)| !contribution.dependencies.is_empty()));
@@ -4698,33 +5428,73 @@ mod block_box_tests {
     #[test]
     fn container_boxes_have_typed_roles_and_sparse_inherited_sides() {
         let mut sheet = StyleSheet::default();
-        let color = Color { red: 0.6, green: 0.2, blue: 0.7, alpha: 0.5 };
+        let color = Color {
+            red: 0.6,
+            green: 0.2,
+            blue: 0.7,
+            alpha: 0.5,
+        };
         let mut quote = sheet.block_style(&"Block quote".into()).unwrap().clone();
         quote.block.margin_top = Some(-3.0);
         quote.block.padding_right = Some(11.0);
         quote.block.border_top_width = Some(2.5);
         quote.block.border_top_color = Some(color);
         quote.block.background = Some(color);
-        sheet.insert_block_style(quote, StyleDefinitionMetadata::generated("Block quote")).unwrap();
-        sheet.insert_block_style(BlockStyle {
-            id: "Pull quote".into(), based_on: Some("Block quote".into()), next_paragraph_style: None,
-            role: BlockRole::Quote, character: CharacterProperties::default(),
-            block: BlockProperties { padding_right: Some(4.0), border_top_width: Some(0.0), ..Default::default() },
-        }, StyleDefinitionMetadata::generated("Pull quote")).unwrap();
+        sheet
+            .insert_block_style(quote, StyleDefinitionMetadata::generated("Block quote"))
+            .unwrap();
+        sheet
+            .insert_block_style(
+                BlockStyle {
+                    id: "Pull quote".into(),
+                    based_on: Some("Block quote".into()),
+                    next_paragraph_style: None,
+                    role: BlockRole::Quote,
+                    character: CharacterProperties::default(),
+                    block: BlockProperties {
+                        padding_right: Some(4.0),
+                        border_top_width: Some(0.0),
+                        ..Default::default()
+                    },
+                },
+                StyleDefinitionMetadata::generated("Pull quote"),
+            )
+            .unwrap();
         let resolved = sheet.resolve_container_style(&"Pull quote".into()).unwrap();
         assert_eq!(resolved.margin_top, -3.0);
         assert_eq!(resolved.padding_right, 4.0);
         assert_eq!(resolved.border_top_width, 0.0);
         assert_eq!(resolved.border_top_color, Some(color));
         assert_eq!(resolved.background, Some(color));
-        assert_eq!(resolved.margin_left + resolved.border_left_width + resolved.padding_left, 32.0);
-        assert_eq!(sheet.block_style(&"Code Block".into()).unwrap().role, BlockRole::CodeBlock);
-        assert_eq!(sheet.block_style(&"Bulleted List".into()).unwrap().role, BlockRole::List);
-        assert_eq!(sheet.block_style(&"List item".into()).unwrap().role, BlockRole::ListItem);
-        assert!(sheet.insert_block_style(BlockStyle {
-            id: "Bad kind".into(), based_on: Some("Block quote".into()), next_paragraph_style: None,
-            role: BlockRole::CodeBlock, character: CharacterProperties::default(), block: BlockProperties::default(),
-        }, StyleDefinitionMetadata::generated("Bad kind")).is_err());
+        assert_eq!(
+            resolved.margin_left + resolved.border_left_width + resolved.padding_left,
+            32.0
+        );
+        assert_eq!(
+            sheet.block_style(&"Code Block".into()).unwrap().role,
+            BlockRole::CodeBlock
+        );
+        assert_eq!(
+            sheet.block_style(&"Bulleted List".into()).unwrap().role,
+            BlockRole::List
+        );
+        assert_eq!(
+            sheet.block_style(&"List item".into()).unwrap().role,
+            BlockRole::ListItem
+        );
+        assert!(sheet
+            .insert_block_style(
+                BlockStyle {
+                    id: "Bad kind".into(),
+                    based_on: Some("Block quote".into()),
+                    next_paragraph_style: None,
+                    role: BlockRole::CodeBlock,
+                    character: CharacterProperties::default(),
+                    block: BlockProperties::default(),
+                },
+                StyleDefinitionMetadata::generated("Bad kind")
+            )
+            .is_err());
     }
 
     #[test]
@@ -4732,52 +5502,144 @@ mod block_box_tests {
         let mut sheet = StyleSheet::default();
         let id = StyleId::from("Heading1");
         for (property, value) in [
-            (StyleProperty::BlockPaddingBottom, StylePropertyValue::Float(9.0)),
-            (StyleProperty::BlockMarginLeft, StylePropertyValue::Float(-5.0)),
-            (StyleProperty::BlockBorderRightWidth, StylePropertyValue::Float(2.0)),
+            (
+                StyleProperty::BlockPaddingBottom,
+                StylePropertyValue::Float(9.0),
+            ),
+            (
+                StyleProperty::BlockMarginLeft,
+                StylePropertyValue::Float(-5.0),
+            ),
+            (
+                StyleProperty::BlockBorderRightWidth,
+                StylePropertyValue::Float(2.0),
+            ),
         ] {
-            let edit = sheet.prepare_generated_field_edit(StyleNamespace::Block, &id,
-                &StyleDefinitionFieldEdit::SetDeclaration { property, value }).unwrap();
-            sheet.apply_configuration_edit(&edit, StyleSheetRevision(sheet.revision.0 + 1), false).unwrap();
+            let edit = sheet
+                .prepare_generated_field_edit(
+                    StyleNamespace::Block,
+                    &id,
+                    &StyleDefinitionFieldEdit::SetDeclaration { property, value },
+                )
+                .unwrap();
+            sheet
+                .apply_configuration_edit(&edit, StyleSheetRevision(sheet.revision.0 + 1), false)
+                .unwrap();
         }
-        let resolved = sheet.resolve_assigned_paragraph_style_with_contributions(
-            &DocumentStyleAssignment::new(sheet.base_paragraph.clone()), &id, &BlockProperties::default(),
-            &CharacterProperties::default(), None, &CharacterProperties::default()).unwrap();
+        let resolved = sheet
+            .resolve_assigned_paragraph_style_with_contributions(
+                &DocumentStyleAssignment::new(sheet.base_paragraph.clone()),
+                &id,
+                &BlockProperties::default(),
+                &CharacterProperties::default(),
+                None,
+                &CharacterProperties::default(),
+            )
+            .unwrap();
         assert_eq!(resolved.value.padding_bottom, 9.0);
-        assert_eq!(resolved.contribution(StyleProperty::BlockPaddingBottom).unwrap().winner,
-            StyleContributionOrigin::BlockStyle(id.clone()));
-        let invalid = sheet.prepare_generated_field_edit(StyleNamespace::Block, &id,
-            &StyleDefinitionFieldEdit::SetDeclaration { property: StyleProperty::BlockPaddingBottom, value: StylePropertyValue::Float(-1.0) }).unwrap();
-        assert!(sheet.apply_configuration_edit(&invalid, StyleSheetRevision(sheet.revision.0 + 1), false).is_err());
-        let clear = sheet.prepare_generated_field_edit(StyleNamespace::Block, &id,
-            &StyleDefinitionFieldEdit::ClearDeclaration(StyleProperty::BlockPaddingBottom)).unwrap();
-        sheet.apply_configuration_edit(&clear, StyleSheetRevision(sheet.revision.0 + 1), false).unwrap();
+        assert_eq!(
+            resolved
+                .contribution(StyleProperty::BlockPaddingBottom)
+                .unwrap()
+                .winner,
+            StyleContributionOrigin::BlockStyle(id.clone())
+        );
+        let invalid = sheet
+            .prepare_generated_field_edit(
+                StyleNamespace::Block,
+                &id,
+                &StyleDefinitionFieldEdit::SetDeclaration {
+                    property: StyleProperty::BlockPaddingBottom,
+                    value: StylePropertyValue::Float(-1.0),
+                },
+            )
+            .unwrap();
+        assert!(sheet
+            .apply_configuration_edit(&invalid, StyleSheetRevision(sheet.revision.0 + 1), false)
+            .is_err());
+        let clear = sheet
+            .prepare_generated_field_edit(
+                StyleNamespace::Block,
+                &id,
+                &StyleDefinitionFieldEdit::ClearDeclaration(StyleProperty::BlockPaddingBottom),
+            )
+            .unwrap();
+        sheet
+            .apply_configuration_edit(&clear, StyleSheetRevision(sheet.revision.0 + 1), false)
+            .unwrap();
         assert_eq!(sheet.block_style(&id).unwrap().block.padding_bottom, None);
-        assert!(sheet.prepare_generated_field_edit(StyleNamespace::Character, &"Code".into(),
-            &StyleDefinitionFieldEdit::SetDeclaration { property: StyleProperty::BlockPaddingBottom, value: StylePropertyValue::Float(1.0) }).is_err());
-        assert_eq!(StyleProperty::BlockBorderLeftWidth.invalidation_effect(), StyleInvalidationEffect::ParagraphLayout);
-        assert_eq!(StyleProperty::BlockBorderLeftColor.invalidation_effect(), StyleInvalidationEffect::Paint);
-        assert_eq!(StyleProperty::BlockBackground.invalidation_effect(), StyleInvalidationEffect::Paint);
+        assert!(sheet
+            .prepare_generated_field_edit(
+                StyleNamespace::Character,
+                &"Code".into(),
+                &StyleDefinitionFieldEdit::SetDeclaration {
+                    property: StyleProperty::BlockPaddingBottom,
+                    value: StylePropertyValue::Float(1.0)
+                }
+            )
+            .is_err());
+        assert_eq!(
+            StyleProperty::BlockBorderLeftWidth.invalidation_effect(),
+            StyleInvalidationEffect::ParagraphLayout
+        );
+        assert_eq!(
+            StyleProperty::BlockBorderLeftColor.invalidation_effect(),
+            StyleInvalidationEffect::Paint
+        );
+        assert_eq!(
+            StyleProperty::BlockBackground.invalidation_effect(),
+            StyleInvalidationEffect::Paint
+        );
     }
 
     #[test]
     fn container_text_defaults_compose_without_inheriting_its_box_into_paragraphs() {
         let mut sheet = StyleSheet::default();
-        let blue = Color { red: 0.0, green: 0.0, blue: 1.0, alpha: 1.0 };
+        let blue = Color {
+            red: 0.0,
+            green: 0.0,
+            blue: 1.0,
+            alpha: 1.0,
+        };
         let mut quote = sheet.block_style(&"Block quote".into()).unwrap().clone();
         quote.character.foreground = Some(blue);
         quote.character.size = Some(18.0.into());
         quote.block.padding_top = Some(20.0);
-        sheet.insert_block_style(quote, StyleDefinitionMetadata::generated("Block quote")).unwrap();
-        let context = sheet.container_character_declarations(&"Block quote".into(), &CharacterProperties::default()).unwrap();
+        sheet
+            .insert_block_style(quote, StyleDefinitionMetadata::generated("Block quote"))
+            .unwrap();
+        let context = sheet
+            .container_character_declarations(
+                &"Block quote".into(),
+                &CharacterProperties::default(),
+            )
+            .unwrap();
         let document = DocumentStyleAssignment::new(sheet.base_paragraph.clone());
-        let paragraph = sheet.resolve_assigned_paragraph_style_in_container(&document, &sheet.base_paragraph,
-            &BlockProperties::default(), &context, &CharacterProperties::default(), None, &CharacterProperties::default()).unwrap();
+        let paragraph = sheet
+            .resolve_assigned_paragraph_style_in_container(
+                &document,
+                &sheet.base_paragraph,
+                &BlockProperties::default(),
+                &context,
+                &CharacterProperties::default(),
+                None,
+                &CharacterProperties::default(),
+            )
+            .unwrap();
         assert_eq!(paragraph.character.foreground, blue);
         assert_eq!(paragraph.character.size, 18.0);
         assert_eq!(paragraph.padding_top, 0.0);
-        let heading = sheet.resolve_assigned_paragraph_style_in_container(&document, &"Heading1".into(),
-            &BlockProperties::default(), &context, &CharacterProperties::default(), None, &CharacterProperties::default()).unwrap();
+        let heading = sheet
+            .resolve_assigned_paragraph_style_in_container(
+                &document,
+                &"Heading1".into(),
+                &BlockProperties::default(),
+                &context,
+                &CharacterProperties::default(),
+                None,
+                &CharacterProperties::default(),
+            )
+            .unwrap();
         assert_eq!(heading.character.foreground, blue);
         assert_eq!(heading.character.size, 24.0);
     }
@@ -4852,9 +5714,30 @@ mod variable_font_tests {
         assert!(resolved.font_face.is_empty());
         assert!(resolved.font_axes.is_empty());
         assert_eq!(resolved.base_weight, 400);
-        let traced = sheet.resolve_document_style_with_contributions(&sheet.base_paragraph, &BlockProperties::default(), &CharacterProperties { font_families: Some(vec!["Other Font".into()]), ..Default::default() }).unwrap();
-        assert_eq!(traced.contribution(StyleProperty::CharacterFontAxes).unwrap().winner, StyleContributionOrigin::DirectDocumentCharacter);
-        assert_eq!(traced.contribution(StyleProperty::CharacterWeight).unwrap().winner, StyleContributionOrigin::DirectDocumentCharacter);
+        let traced = sheet
+            .resolve_document_style_with_contributions(
+                &sheet.base_paragraph,
+                &BlockProperties::default(),
+                &CharacterProperties {
+                    font_families: Some(vec!["Other Font".into()]),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            traced
+                .contribution(StyleProperty::CharacterFontAxes)
+                .unwrap()
+                .winner,
+            StyleContributionOrigin::DirectDocumentCharacter
+        );
+        assert_eq!(
+            traced
+                .contribution(StyleProperty::CharacterWeight)
+                .unwrap()
+                .winner,
+            StyleContributionOrigin::DirectDocumentCharacter
+        );
     }
     #[test]
     fn clearing_face_preserves_independent_size_and_emphasis() {
@@ -4896,8 +5779,13 @@ mod variable_font_tests {
         let mut resolved = ResolvedCharacterStyle::default();
         let before = resolved.clone();
         resolved.font_face = "Condensed".into();
-        assert!(resolved.changed_properties(&before).contains(&StyleProperty::CharacterFontFace));
-        assert_eq!(StyleProperty::CharacterFontFace.invalidation_effect(), StyleInvalidationEffect::Shaping);
+        assert!(resolved
+            .changed_properties(&before)
+            .contains(&StyleProperty::CharacterFontFace));
+        assert_eq!(
+            StyleProperty::CharacterFontFace.invalidation_effect(),
+            StyleInvalidationEffect::Shaping
+        );
         resolved.font_axes.insert("wdth".into(), 75.0);
         assert!(before
             .changed_properties(&resolved)
@@ -4924,13 +5812,39 @@ mod chrome_tests {
         let normal = StyleId::from("Builtin line number");
         let current = StyleId::from("Builtin current line number");
         sheet.block_styles.get_mut(&added).unwrap().character.size = Some(FontSize::Points(20.0));
-        sheet.block_styles.get_mut(&normal).unwrap().character.size = Some(FontSize::Percentage(50));
-        sheet.block_styles.get_mut(&current).unwrap().block.background = Some(Color { red: 0., green: 0., blue: 0., alpha: 0. });
-        let resolve = |id, underlay| sheet.resolve_assigned_paragraph_style_in_container_with_contributions(
-            &DocumentStyleAssignment::new(sheet.base_paragraph.clone()), id, &Default::default(),
-            &Default::default(), &Default::default(), None, &Default::default(), Some(underlay)).unwrap().value;
+        sheet.block_styles.get_mut(&normal).unwrap().character.size =
+            Some(FontSize::Percentage(50));
+        sheet
+            .block_styles
+            .get_mut(&current)
+            .unwrap()
+            .block
+            .background = Some(Color {
+            red: 0.,
+            green: 0.,
+            blue: 0.,
+            alpha: 0.,
+        });
+        let resolve = |id, underlay| {
+            sheet
+                .resolve_assigned_paragraph_style_in_container_with_contributions(
+                    &DocumentStyleAssignment::new(sheet.base_paragraph.clone()),
+                    id,
+                    &Default::default(),
+                    &Default::default(),
+                    &Default::default(),
+                    None,
+                    &Default::default(),
+                    Some(underlay),
+                )
+                .unwrap()
+                .value
+        };
         for diff in [&added, &removed] {
-            assert_eq!(resolve(&normal, diff).background, sheet.block_style(diff).unwrap().block.background);
+            assert_eq!(
+                resolve(&normal, diff).background,
+                sheet.block_style(diff).unwrap().block.background
+            );
             assert_eq!(resolve(&current, diff).background.unwrap().alpha, 0.);
         }
         assert_eq!(resolve(&normal, &added).character.size, 10.);
@@ -4939,26 +5853,59 @@ mod chrome_tests {
 
     #[test]
     fn chrome_styles_are_available_in_every_format_with_fixed_sparse_inheritance() {
-        for format in [super::super::Format::PlainText, super::super::Format::Code,
-            super::super::Format::Markdown] {
+        for format in [
+            super::super::Format::PlainText,
+            super::super::Format::Code,
+            super::super::Format::Markdown,
+        ] {
             let sheet = StyleSheet::for_format(format);
-            let line = sheet.resolve_paragraph_style(&sheet.base_paragraph, &"Builtin line number".into(), None,
-                &BlockProperties::default(), &CharacterProperties::default()).unwrap();
-            let current = sheet.resolve_paragraph_style(&sheet.base_paragraph, &"Builtin current line number".into(), None,
-                &BlockProperties::default(), &CharacterProperties::default()).unwrap();
+            let line = sheet
+                .resolve_paragraph_style(
+                    &sheet.base_paragraph,
+                    &"Builtin line number".into(),
+                    None,
+                    &BlockProperties::default(),
+                    &CharacterProperties::default(),
+                )
+                .unwrap();
+            let current = sheet
+                .resolve_paragraph_style(
+                    &sheet.base_paragraph,
+                    &"Builtin current line number".into(),
+                    None,
+                    &BlockProperties::default(),
+                    &CharacterProperties::default(),
+                )
+                .unwrap();
             assert_eq!(line, current);
             assert_eq!(line.character.font_families, vec!["system-ui".to_owned()]);
             assert_eq!(line.character.size, 11.0);
             assert_eq!(line.border_right_width, 1.0);
 
-            assert_eq!(sheet.block_style_metadata(&"Builtin line number".into()).unwrap().display_name, "Line number");
-            assert_eq!(sheet.block_style_metadata(&"Builtin current line number".into()).unwrap().display_name, "Current line number");
-            let style = sheet.block_style(&"Builtin current line number".into()).unwrap();
+            assert_eq!(
+                sheet
+                    .block_style_metadata(&"Builtin line number".into())
+                    .unwrap()
+                    .display_name,
+                "Line number"
+            );
+            assert_eq!(
+                sheet
+                    .block_style_metadata(&"Builtin current line number".into())
+                    .unwrap()
+                    .display_name,
+                "Current line number"
+            );
+            let style = sheet
+                .block_style(&"Builtin current line number".into())
+                .unwrap();
             assert_eq!(style.character, CharacterProperties::default());
             assert_eq!(style.block, BlockProperties::default());
             assert_eq!(style.based_on, Some("Builtin line number".into()));
             let bar = sheet.resolve_container_style(&"Status bar".into()).unwrap();
-            let command = sheet.resolve_container_style(&"Status bar command".into()).unwrap();
+            let command = sheet
+                .resolve_container_style(&"Status bar command".into())
+                .unwrap();
             assert_eq!(bar.character.size, 11.0);
             assert_eq!(bar.character.font_families, command.character.font_families);
             assert_eq!(bar.character.size, command.character.size);
@@ -4971,17 +5918,30 @@ mod chrome_tests {
     #[test]
     fn saved_gutter_declarations_load_with_their_display_names() {
         let sheet = StyleSheet::plain_text();
-        let mut saved: serde_json::Value = serde_json::from_slice(&sheet.default_configuration_json(
-            &DocumentStyleAssignment::new(sheet.base_paragraph.clone())).unwrap()).unwrap();
+        let mut saved: serde_json::Value = serde_json::from_slice(
+            &sheet
+                .default_configuration_json(&DocumentStyleAssignment::new(
+                    sheet.base_paragraph.clone(),
+                ))
+                .unwrap(),
+        )
+        .unwrap();
         for entry in saved["block_styles"].as_array_mut().unwrap() {
-            if matches!(entry["id"].as_str(), Some("Builtin line number" | "Builtin current line number")) {
+            if matches!(
+                entry["id"].as_str(),
+                Some("Builtin line number" | "Builtin current line number")
+            ) {
                 entry["character"] = serde_json::json!({"size":19,"bold":true});
                 entry["block"] = serde_json::json!({"padding_left":7,"border_right_width":2});
             }
         }
-        for format in [crate::document::Format::PlainText, crate::document::Format::Markdown] {
+        for format in [
+            crate::document::Format::PlainText,
+            crate::document::Format::Markdown,
+        ] {
             let (loaded, diagnostics) = StyleSheet::for_format(format)
-                .with_default_json(&serde_json::to_vec(&saved).unwrap()).unwrap();
+                .with_default_json(&serde_json::to_vec(&saved).unwrap())
+                .unwrap();
             assert!(diagnostics.is_empty(), "{format:?}: {diagnostics:?}");
             for id in ["Builtin line number", "Builtin current line number"] {
                 let id: StyleId = id.into();
@@ -4990,7 +5950,10 @@ mod chrome_tests {
                 assert_eq!(style.character.bold, Some(true));
                 assert_eq!(style.block.padding_left, Some(7.0));
                 assert_eq!(style.block.border_right_width, Some(2.0));
-                assert_eq!(loaded.block_style_metadata(&id).unwrap().display_name, id.builtin_block_display_name().unwrap());
+                assert_eq!(
+                    loaded.block_style_metadata(&id).unwrap().display_name,
+                    id.builtin_block_display_name().unwrap()
+                );
                 assert!(loaded.builtin_line_number_kind(style).is_some());
             }
         }
@@ -5001,7 +5964,10 @@ mod chrome_tests {
             let style = loaded.block_style(&id).unwrap();
             assert_eq!(style.character.size, Some(FontSize::Points(19.0)));
             assert_eq!(style.block.padding_left, Some(7.0));
-            assert_eq!(loaded.block_style_metadata(&id).unwrap().display_name, id.builtin_block_display_name().unwrap());
+            assert_eq!(
+                loaded.block_style_metadata(&id).unwrap().display_name,
+                id.builtin_block_display_name().unwrap()
+            );
         }
     }
 
@@ -5011,11 +5977,35 @@ mod chrome_tests {
         let id: StyleId = "Status bar".into();
         let mut edited = sheet.block_style(&id).unwrap().clone();
         edited.character.size = Some(19.0.into());
-        assert!(sheet.apply_configuration_edit(&StyleDefinitionEdit::UpdateBlock(edited.clone()), StyleSheetRevision(2), false).unwrap());
-        assert_eq!(sheet.resolve_container_style(&"Status bar command".into()).unwrap().character.size, 19.0);
+        assert!(sheet
+            .apply_configuration_edit(
+                &StyleDefinitionEdit::UpdateBlock(edited.clone()),
+                StyleSheetRevision(2),
+                false
+            )
+            .unwrap());
+        assert_eq!(
+            sheet
+                .resolve_container_style(&"Status bar command".into())
+                .unwrap()
+                .character
+                .size,
+            19.0
+        );
         edited.based_on = Some("Status bar command".into());
-        assert!(sheet.apply_configuration_edit(&StyleDefinitionEdit::UpdateBlock(edited), StyleSheetRevision(3), false).is_err());
-        assert!(sheet.apply_configuration_edit(&StyleDefinitionEdit::DeleteBlock(id), StyleSheetRevision(3), false).is_err());
+        assert!(sheet
+            .apply_configuration_edit(
+                &StyleDefinitionEdit::UpdateBlock(edited),
+                StyleSheetRevision(3),
+                false
+            )
+            .is_err());
+        assert!(sheet
+            .apply_configuration_edit(
+                &StyleDefinitionEdit::DeleteBlock(id),
+                StyleSheetRevision(3),
+                false
+            )
+            .is_err());
     }
-
 }

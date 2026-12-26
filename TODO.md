@@ -39,9 +39,6 @@
   is the per-row context lookup and paragraph block construction, which share
   about 15 mutable locals; splitting them needs a row-state struct rather than
   a pure extraction.
-- **Add `StyleId::heading_level()`** ([style.rs](src/core/document/style.rs))
-  for the ~15 places outside projection that test `starts_with("Heading")` or
-  strip that prefix.
 - **Drop `FormattedDocument`'s lazy flat-text copy** once its ~44 `.text()`
   callers use the tree. Measure the benefit first.
 - **Move the remaining `#[path]` modules into folders:**

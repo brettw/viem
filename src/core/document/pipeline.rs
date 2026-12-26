@@ -101,7 +101,10 @@ pub enum PipelineEditIntent {
     AssignCharacterStyle {
         style: StyleId,
     },
-    SetInlineProperty { property: super::StyleProperty, enabled: bool },
+    SetInlineProperty {
+        property: super::StyleProperty,
+        enabled: bool,
+    },
     SetStrikethrough {
         enabled: bool,
     },
@@ -566,7 +569,13 @@ impl TransformationPipelineSnapshot {
             | PipelineEditIntent::ConfigureDocumentDefaultCharacter => {
                 StageEditDisposition::PassThrough
             }
-            PipelineEditIntent::SetInlineProperty { property: super::StyleProperty::CharacterUnderline | super::StyleProperty::CharacterSuperscript | super::StyleProperty::CharacterSubscript, .. }
+            PipelineEditIntent::SetInlineProperty {
+                property:
+                    super::StyleProperty::CharacterUnderline
+                    | super::StyleProperty::CharacterSuperscript
+                    | super::StyleProperty::CharacterSubscript,
+                ..
+            }
             | PipelineEditIntent::SetSemanticInlineStyle { .. }
             | PipelineEditIntent::SetStrikethrough { .. } => {
                 if self.configuration.format.is_markdown() {
@@ -580,11 +589,7 @@ impl TransformationPipelineSnapshot {
             PipelineEditIntent::AssignBlockStyle { style }
                 if self.configuration.format.is_markdown()
                     && (matches!(style.0.as_str(), "Paragraph" | "Block quote" | "Code Block")
-                        || style
-                            .0
-                            .strip_prefix("Heading")
-                            .and_then(|level| level.parse::<u8>().ok())
-                            .is_some_and(|level| (1..=6).contains(&level))) =>
+                        || style.is_heading()) =>
             {
                 StageEditDisposition::Translated
             }
@@ -1051,11 +1056,7 @@ mod strikethrough_capability_tests {
 
     #[test]
     fn strikethrough_is_advertised_only_for_markdown() {
-        for format in [
-            Format::Markdown,
-            Format::PlainText,
-            Format::Code,
-        ] {
+        for format in [Format::Markdown, Format::PlainText, Format::Code] {
             let document = Document::from_bytes(b"word".to_vec(), Encoding::Utf8, format).unwrap();
             let pipeline = document.transformation_pipeline_snapshot();
             let range = TextRange::new(

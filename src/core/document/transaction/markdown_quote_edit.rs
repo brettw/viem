@@ -1,7 +1,8 @@
 //! Native quote assignment changes only physical quote prefixes. The quoted
 //! body keeps its existing heading/list/code and inline syntax.
 use super::{
-    structural_style, Document, DocumentError, ModelTransactionError, PreparedModelTransaction, SourcePatch, TextEdit,
+    structural_style, Document, DocumentError, ModelTransactionError, PreparedModelTransaction,
+    SourcePatch, TextEdit,
 };
 use crate::document::{BlockKind, BoundaryAffinity, ContainerKind, Format};
 use std::collections::{BTreeMap, BTreeSet};
@@ -18,9 +19,8 @@ impl Document {
         {
             return Ok(None);
         }
-        let Some((_, range, separator)) = self.markdown_quote_enter_syntax(
-            edit.range.start, edit.replacement.ends_with('\n'),
-        )?
+        let Some((_, range, separator)) =
+            self.markdown_quote_enter_syntax(edit.range.start, edit.replacement.ends_with('\n'))?
         else {
             return Ok(None);
         };
@@ -175,7 +175,9 @@ impl Document {
         let code_prefix = if code {
             crate::document::markdown_code::fenced_source(self, &block)?
                 .map(|fence| fence.body_prefix)
-        } else { None };
+        } else {
+            None
+        };
         let continuation_prefix = code_prefix.as_deref().unwrap_or(prefix);
         let list_kind = (!code).then_some(&block.kind);
         let logical = if let Some(BlockKind::ListItem {
@@ -204,28 +206,47 @@ impl Document {
             // Code lines continue the fence body with one ending; a prose
             // paragraph separator would add a quote-only row.
             format!("\n{continuation_prefix}")
-        } else if opening_before && at == block.range.start && block.containers.iter().any(|member|
-            member.starts_here && (member.container.alert.is_some()
-                || (member.container.kind == ContainerKind::Quote && at > 0
-                    && self.markdown_source_separator_count(at - 1..at).is_ok_and(|endings| endings < 2))))
+        } else if opening_before
+            && at == block.range.start
+            && block.containers.iter().any(|member| {
+                member.starts_here
+                    && (member.container.alert.is_some()
+                        || (member.container.kind == ContainerKind::Quote
+                            && at > 0
+                            && self
+                                .markdown_source_separator_count(at - 1..at)
+                                .is_ok_and(|endings| endings < 2)))
+            })
         {
             // The hidden alert marker absorbs the first blank line after it,
             // as does the line a quote interrupts. An empty paragraph before
             // the first body then needs a separator on each side. Its own
             // line keeps the prefix for later typing.
             let blank = prefix.trim_end_matches([' ', '\t']);
-            let syntax = format!("{blank}\n{prefix}\n{blank}\n").replace('\n', self.file_format().spelling());
-            return Ok(Some((TextEdit::new(at..at, "\n"), line.start..line.start, syntax)));
+            let syntax = format!("{blank}\n{prefix}\n{blank}\n")
+                .replace('\n', self.file_format().spelling());
+            return Ok(Some((
+                TextEdit::new(at..at, "\n"),
+                line.start..line.start,
+                syntax,
+            )));
         } else {
-            super::markdown_split::prose_separator(&block, at < block.range.end
-                && (at > block.range.start || !opening_before), continuation_prefix)
+            super::markdown_split::prose_separator(
+                &block,
+                at < block.range.end && (at > block.range.start || !opening_before),
+                continuation_prefix,
+            )
         };
         let edit = TextEdit::new(at..at, "\n");
         let source_at = if !code && at == block.range.start && !block.range.is_empty() {
             // A complete new paragraph goes before the heading marker.
             // When input joins the retained text, start inside its body
             // so the marker cannot become literal in the middle of a word.
-            let kind = if opening_before { super::InsertionKind::Block } else { super::InsertionKind::Inline };
+            let kind = if opening_before {
+                super::InsertionKind::Block
+            } else {
+                super::InsertionKind::Inline
+            };
             self.insertion_site(&block, at, BoundaryAffinity::Downstream, kind)?
         } else {
             crate::document::source_edit::insertion_point(self.projection(), at, None)
@@ -242,15 +263,22 @@ impl Document {
         let Some((edit, source_range, syntax)) = self.markdown_quote_enter_syntax(at, true)? else {
             return Ok(None);
         };
-        let mut patches = if source_range.is_empty() && edit.replacement == "\n"
+        let mut patches = if source_range.is_empty()
+            && edit.replacement == "\n"
             && crate::document::edit_boundary::paragraph_at(self, at)?
                 .is_some_and(|block| !block.style.is_code_block() && !block.range.is_empty())
         {
             super::markdown_split::separator_patches(
-                self, &edit.range, source_range, &syntax.replace(self.file_format().spelling(), "\n"),
+                self,
+                &edit.range,
+                source_range,
+                &syntax.replace(self.file_format().spelling(), "\n"),
             )?
         } else {
-            vec![SourcePatch::primary(source_range, self.encoding().encode_fragment(&syntax)?)]
+            vec![SourcePatch::primary(
+                source_range,
+                self.encoding().encode_fragment(&syntax)?,
+            )]
         };
         self.preserve_markdown_edit_boundaries(
             std::slice::from_ref(&edit),
@@ -272,8 +300,9 @@ impl Document {
         if !quote {
             let patches = self.unquoted_alert_marker_patches(&range)?;
             if !patches.is_empty() {
-                return self.prepare_markdown_supporting_patches(patches, |document|
-                    document.prepare_markdown_quote_style_raw(range.clone(), false));
+                return self.prepare_markdown_supporting_patches(patches, |document| {
+                    document.prepare_markdown_quote_style_raw(range.clone(), false)
+                });
             }
         }
         self.prepare_markdown_quote_style_raw(range, quote)
@@ -283,24 +312,35 @@ impl Document {
     /// paragraph. Without its prefix it would become the empty boundary after
     /// the previous line's ending, which is not a line, and the caret's
     /// paragraph would vanish. Its own ending keeps that empty paragraph.
-    fn unquoted_terminal_line_patch(&self, last: usize) -> Result<Option<SourcePatch>, DocumentError> {
+    fn unquoted_terminal_line_patch(
+        &self,
+        last: usize,
+    ) -> Result<Option<SourcePatch>, DocumentError> {
         let index = &self.state().source_hard_lines;
         if last == 0 || last + 1 != index.len() {
             return Ok(None);
         }
         let line = index.get(last).ok_or(DocumentError::AmbiguousProjection)?;
-        let bytes = self.state().source.bytes_in(line.clone())
+        let bytes = self
+            .state()
+            .source
+            .bytes_in(line.clone())
             .ok_or(DocumentError::AmbiguousProjection)?;
         let decoded = self.encoding().decode_region(&bytes, line.start)?;
-        let body = &decoded.text[crate::document::markdown_quotes::container_prefix(&decoded.text)..];
+        let body =
+            &decoded.text[crate::document::markdown_quotes::container_prefix(&decoded.text)..];
         // A nested quote's line keeps its outer prefix, so it remains a line.
-        if !body.trim_matches([' ', '\t']).is_empty() || body.contains(['\n', '\r'])
+        if !body.trim_matches([' ', '\t']).is_empty()
+            || body.contains(['\n', '\r'])
             || decoded.text.matches('>').count() > 1
         {
             return Ok(None);
         }
-        Ok(Some(SourcePatch::primary(line.end..line.end,
-            self.encoding().encode_fragment(self.file_format().spelling())?)))
+        Ok(Some(SourcePatch::primary(
+            line.end..line.end,
+            self.encoding()
+                .encode_fragment(self.file_format().spelling())?,
+        )))
     }
 
     pub(super) fn prepare_markdown_quote_style_raw(
@@ -314,14 +354,22 @@ impl Document {
             // first leaf becomes a quote, so a formerly hidden task marker
             // would become literal text. Outer quotes around top-level items
             // keep their task ownership and their authored marker spelling.
-            let patches = structural_style::selected_blocks(self, &range).iter()
-                .filter(|block| block.task_checkbox.is_some() && block.quote_depth == 0
-                    && matches!(block.kind, BlockKind::ListItem { level: 1.., .. }))
+            let patches = structural_style::selected_blocks(self, &range)
+                .iter()
+                .filter(|block| {
+                    block.task_checkbox.is_some()
+                        && block.quote_depth == 0
+                        && matches!(block.kind, BlockKind::ListItem { level: 1.., .. })
+                })
                 .map(|block| self.remove_checkbox_source_patches(block))
-                .collect::<Result<Vec<_>, _>>()?.into_iter().flatten().collect::<Vec<_>>();
+                .collect::<Result<Vec<_>, _>>()?
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>();
             if !patches.is_empty() {
-                return self.prepare_markdown_supporting_patches(patches, |document|
-                    document.prepare_markdown_quote_style_raw(range.clone(), quote));
+                return self.prepare_markdown_supporting_patches(patches, |document| {
+                    document.prepare_markdown_quote_style_raw(range.clone(), quote)
+                });
             }
         }
         let blocks = self.projection().blocks_for_region(&range);
@@ -349,7 +397,9 @@ impl Document {
             // zero-width provenance is outside this half-open block query,
             // but that row still belongs to the quote, before the closing fence.
             let empty_terminal_body = !block.range.is_empty()
-                && self.projection().hard_breaks_for_region(&(block.range.end - 1..block.range.end))
+                && self
+                    .projection()
+                    .hard_breaks_for_region(&(block.range.end - 1..block.range.end))
                     .contains(&(block.range.end - 1));
             let index = &self.state().source_hard_lines;
             let mut first = index
@@ -374,15 +424,24 @@ impl Document {
                     .bytes_in(before.clone())
                     .ok_or(DocumentError::AmbiguousProjection)?;
                 let decoded = self.encoding().decode_region(&bytes, before.start)?;
-                let opening_prefix = crate::document::markdown_quotes::container_prefix(&decoded.text);
+                let opening_prefix =
+                    crate::document::markdown_quotes::container_prefix(&decoded.text);
                 let body = &decoded.text[opening_prefix..];
                 if let Some((delimiter, length)) = crate::document::projection::markdown_fence(body)
                 {
                     first -= 1;
-                    let list_columns = matches!(block.kind, BlockKind::ListItem { .. }).then(|| {
-                        decoded.text[..opening_prefix].chars().fold(0usize, |columns, ch|
-                            if ch == '\t' { columns + 4 - columns % 4 } else { columns + 1 })
-                    });
+                    let list_columns =
+                        matches!(block.kind, BlockKind::ListItem { .. }).then(|| {
+                            decoded.text[..opening_prefix]
+                                .chars()
+                                .fold(0usize, |columns, ch| {
+                                    if ch == '\t' {
+                                        columns + 4 - columns % 4
+                                    } else {
+                                        columns + 1
+                                    }
+                                })
+                        });
                     if let Some(after) = index.get(last + 1) {
                         let bytes = self
                             .state()
@@ -398,60 +457,99 @@ impl Document {
                         }
                     }
                     if let Some(columns) = list_columns {
-                        for line in first..=last { code_list_prefixes.insert(line, (first, opening_prefix, columns)); }
+                        for line in first..=last {
+                            code_list_prefixes.insert(line, (first, opening_prefix, columns));
+                        }
                     }
                 }
             }
             // A Setext underline belongs to the heading even though its
             // bytes have no visible provenance. Move its container prefix
             // with the heading body so it cannot become a separate rule.
-            if block.style.0.starts_with("Heading") {
+            if block.style.is_heading() {
                 let opening = index.get(first).ok_or(DocumentError::AmbiguousProjection)?;
-                let bytes = self.state().source.bytes_in(opening.clone())
+                let bytes = self
+                    .state()
+                    .source
+                    .bytes_in(opening.clone())
                     .ok_or(DocumentError::AmbiguousProjection)?;
                 let decoded = self.encoding().decode_region(&bytes, opening.start)?;
-                let body = &decoded.text[crate::document::markdown_quotes::container_prefix(&decoded.text)..];
+                let body = &decoded.text
+                    [crate::document::markdown_quotes::container_prefix(&decoded.text)..];
                 if !body.starts_with('#') {
                     if let Some(underline) = index.get(last + 1) {
-                        let bytes = self.state().source.bytes_in(underline.clone())
+                        let bytes = self
+                            .state()
+                            .source
+                            .bytes_in(underline.clone())
                             .ok_or(DocumentError::AmbiguousProjection)?;
                         let decoded = self.encoding().decode_region(&bytes, underline.start)?;
-                        let body = decoded.text[crate::document::markdown_quotes::prefix(&decoded.text)..].trim();
-                        if !body.is_empty() && (body.bytes().all(|byte| byte == b'=')
-                            || body.bytes().all(|byte| byte == b'-')) {
+                        let body = decoded.text
+                            [crate::document::markdown_quotes::prefix(&decoded.text)..]
+                            .trim();
+                        if !body.is_empty()
+                            && (body.bytes().all(|byte| byte == b'=')
+                                || body.bytes().all(|byte| byte == b'-'))
+                        {
                             last += 1;
                         }
                     }
                 }
             }
-            if quote && self.format() == Format::Markdown && block.style.0 == "Paragraph"
-                && range.end <= block.range.end {
+            if quote
+                && self.format() == Format::Markdown
+                && block.style.0 == "Paragraph"
+                && range.end <= block.range.end
+            {
                 if let Some(following) = block.range.end.checked_add(1) {
-                    if let Some(table) = self.projection().table_at(following)
-                        .filter(|table| table.range.start == following) {
-                        if let Some(next) = index.get(last + 1)
-                            .filter(|next| next.start == table.source_range.start) {
+                    if let Some(table) = self
+                        .projection()
+                        .table_at(following)
+                        .filter(|table| table.range.start == following)
+                    {
+                        if let Some(next) = index
+                            .get(last + 1)
+                            .filter(|next| next.start == table.source_range.start)
+                        {
                             // An unquoted table header can lazily continue the
                             // new quote paragraph. Keep the already separate
                             // table outside it with one supporting separator.
-                            patches.push(SourcePatch::primary(next.start..next.start,
-                                self.encoding().encode_fragment(self.file_format().spelling())?));
+                            patches.push(SourcePatch::primary(
+                                next.start..next.start,
+                                self.encoding()
+                                    .encode_fragment(self.file_format().spelling())?,
+                            ));
                         }
                     }
                 }
             }
-            if quote && matches!(block.kind, BlockKind::ListItem { level: 1.., .. })
-                && !code_list_prefixes.contains_key(&first) {
+            if quote
+                && matches!(block.kind, BlockKind::ListItem { level: 1.., .. })
+                && !code_list_prefixes.contains_key(&first)
+            {
                 let row = index.get(first).ok_or(DocumentError::AmbiguousProjection)?;
-                let bytes = self.state().source.bytes_in(row.clone()).ok_or(DocumentError::AmbiguousProjection)?;
+                let bytes = self
+                    .state()
+                    .source
+                    .bytes_in(row.clone())
+                    .ok_or(DocumentError::AmbiguousProjection)?;
                 let decoded = self.encoding().decode_region(&bytes, row.start)?;
                 let prefix = crate::document::markdown_quotes::container_prefix(&decoded.text);
-                let columns = decoded.text[..prefix].chars().fold(0usize, |column, ch|
-                    if ch == '\t' { column + 4 - column % 4 } else { column + 1 });
-                for line in first..=last { code_list_prefixes.insert(line, (first, prefix, columns)); }
+                let columns = decoded.text[..prefix].chars().fold(0usize, |column, ch| {
+                    if ch == '\t' {
+                        column + 4 - column % 4
+                    } else {
+                        column + 1
+                    }
+                });
+                for line in first..=last {
+                    code_list_prefixes.insert(line, (first, prefix, columns));
+                }
             }
             if !quote {
-                for line in first..=last { quote_depths.insert(line, block.quote_depth.max(1)); }
+                for line in first..=last {
+                    quote_depths.insert(line, block.quote_depth.max(1));
+                }
             }
             lines.extend(first..=last);
         }
@@ -474,30 +572,49 @@ impl Document {
             let separator = decoded.text[crate::document::markdown_quotes::prefix(&decoded.text)..]
                 .trim()
                 .is_empty();
-            if quote && !lines.contains(&index) && separator && !decoded.text.contains('>')
+            if quote
+                && !lines.contains(&index)
+                && separator
+                && !decoded.text.contains('>')
                 && !code_list_prefixes.contains_key(&(index - 1))
                 && !code_list_prefixes.contains_key(&(index + 1))
             {
                 // Blank lines between selected blocks join them in one
                 // quote. Nested list content keeps its own separators.
-                patches.push(SourcePatch::primary(line.start..line.start, self.encoding().encode_fragment(">")?));
+                patches.push(SourcePatch::primary(
+                    line.start..line.start,
+                    self.encoding().encode_fragment(">")?,
+                ));
             } else if quote && lines.contains(&index) {
-                let (offset, padding) = if let Some(&(opening, opening_prefix, columns)) = code_list_prefixes.get(&index) {
-                    if index == opening { (opening_prefix, 0) } else {
+                let (offset, padding) = if let Some(&(opening, opening_prefix, columns)) =
+                    code_list_prefixes.get(&index)
+                {
+                    if index == opening {
+                        (opening_prefix, 0)
+                    } else {
                         let mut width = 0;
                         let mut bytes = 0;
                         for ch in decoded.text.chars() {
-                            if width >= columns || !matches!(ch, ' ' | '\t') { break; }
+                            if width >= columns || !matches!(ch, ' ' | '\t') {
+                                break;
+                            }
                             width += if ch == '\t' { 4 - width % 4 } else { 1 };
                             bytes += ch.len_utf8();
                         }
                         (bytes, columns.saturating_sub(width))
                     }
-                } else { (0, 0) };
-                let source_offset = line.start + self.encoding().encode_fragment(&decoded.text[..offset])?.len();
+                } else {
+                    (0, 0)
+                };
+                let source_offset = line.start
+                    + self
+                        .encoding()
+                        .encode_fragment(&decoded.text[..offset])?
+                        .len();
                 patches.push(SourcePatch::primary(
                     source_offset..source_offset,
-                    self.encoding().encode_fragment(&format!("{}> ", " ".repeat(padding)))?,
+                    self.encoding()
+                        .encode_fragment(&format!("{}> ", " ".repeat(padding)))?,
                 ));
             } else if !quote && (lines.contains(&index) || separator) {
                 // The quote may be inside a list, after its marker. Its
@@ -505,13 +622,26 @@ impl Document {
                 // code body text can contain further literal `>` markers.
                 let prefix = crate::document::markdown_quotes::container_prefix(&decoded.text);
                 let quote_text = &decoded.text[..prefix];
-                let depth = quote_depths.range(..=index).next_back()
-                    .map(|(_, depth)| *depth).unwrap_or(1);
+                let depth = quote_depths
+                    .range(..=index)
+                    .next_back()
+                    .map(|(_, depth)| *depth)
+                    .unwrap_or(1);
                 if let Some((marker, _)) = quote_text.match_indices('>').nth(depth - 1) {
-                    let end = marker + 1 + usize::from(quote_text.as_bytes().get(marker + 1)
-                        .is_some_and(|byte| matches!(byte, b' ' | b'\t')));
-                    let start = decoded.source_boundary(marker).ok_or(DocumentError::AmbiguousProjection)?;
-                    let end = decoded.source_boundary(end).ok_or(DocumentError::AmbiguousProjection)?;
+                    let end = marker
+                        + 1
+                        + usize::from(
+                            quote_text
+                                .as_bytes()
+                                .get(marker + 1)
+                                .is_some_and(|byte| matches!(byte, b' ' | b'\t')),
+                        );
+                    let start = decoded
+                        .source_boundary(marker)
+                        .ok_or(DocumentError::AmbiguousProjection)?;
+                    let end = decoded
+                        .source_boundary(end)
+                        .ok_or(DocumentError::AmbiguousProjection)?;
                     patches.push(SourcePatch::primary(start..end, Vec::new()));
                 }
             }

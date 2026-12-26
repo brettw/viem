@@ -1133,9 +1133,7 @@ fn preserve_split_heading_closings(
         for block in projection
             .blocks_for_region(&edit.range)
             .into_iter()
-            .filter(|block| {
-                block.style.0.starts_with("Heading") && edit.range.end <= block.range.end
-            })
+            .filter(|block| block.style.is_heading() && edit.range.end <= block.range.end)
         {
             let Some(body) = projection.source_range(block.range.clone()) else {
                 continue;

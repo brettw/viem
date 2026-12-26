@@ -14,19 +14,31 @@ pub(super) fn replacement_insertion(
     if document.projection().text_tree().byte_len() == 0 && !text.contains('\n') {
         if let Some(prefix) = inherited.paragraph.markdown_prefix.as_ref() {
             let current = document.projection().blocks_for_region(&(at..at));
-            let retained_owner = current.iter().any(|block| block.quote_depth > 0
-                || matches!(block.kind, super::super::BlockKind::ListItem { .. } | super::super::BlockKind::Heading(_)));
+            let retained_owner = current.iter().any(|block| {
+                block.quote_depth > 0
+                    || matches!(
+                        block.kind,
+                        super::super::BlockKind::ListItem { .. }
+                            | super::super::BlockKind::Heading(_)
+                    )
+            });
             if !retained_owner {
                 // A whole-document replacement removed its original owner.
                 // Restore its ordered container prefix before inserting the
                 // body, preserving list/quote nesting and heading treatment.
-                let source = document.projection().source_insertion_point(at, true)
+                let source = document
+                    .projection()
+                    .source_insertion_point(at, true)
                     .ok_or(DocumentError::AmbiguousProjection)?;
                 let mut body = document.escape_markdown_source_text(source, text)?;
-                if inherited.paragraph.style.0.starts_with("Heading") {
+                if inherited.paragraph.style.is_heading() {
                     let end = body.trim_end_matches([' ', '\t']).len();
-                    let tail = body[end..].chars().map(|ch| if ch == ' ' { "&#32;" } else { "&#9;" }).collect::<String>();
-                    body.truncate(end); body.push_str(&tail);
+                    let tail = body[end..]
+                        .chars()
+                        .map(|ch| if ch == ' ' { "&#32;" } else { "&#9;" })
+                        .collect::<String>();
+                    body.truncate(end);
+                    body.push_str(&tail);
                 }
                 let syntax = format!("{prefix}{body}");
                 return Ok(Some(super::super::replacement_context::Insertion {
@@ -38,7 +50,10 @@ pub(super) fn replacement_insertion(
     }
     if inherited.paragraph.style.is_code_block()
         && document.projection().text_tree().byte_len() == 0
-        && !document.projection().blocks_for_region(&(at..at)).iter()
+        && !document
+            .projection()
+            .blocks_for_region(&(at..at))
+            .iter()
             .any(|block| block.style.is_code_block())
     {
         // Whole-document replacement cleared the original fence. Recreate
@@ -66,8 +81,12 @@ pub(super) fn replacement_insertion(
                 .join(newline),
         }));
     }
-    if inherited.paragraph.quote_depth > 0 && document.projection().text_tree().byte_len() == 0
-        && !document.projection().blocks_for_region(&(at..at)).iter()
+    if inherited.paragraph.quote_depth > 0
+        && document.projection().text_tree().byte_len() == 0
+        && !document
+            .projection()
+            .blocks_for_region(&(at..at))
+            .iter()
             .any(|block| block.quote_depth >= inherited.paragraph.quote_depth)
     {
         let source = document.source_byte_len();
@@ -89,9 +108,12 @@ pub(super) fn replacement_insertion(
     // A table separator has no character context. Changing the suffix of
     // a linked cell (including its last line after a <br>) leaves the
     // insertion inside the retained label, just like a suffix at EOF.
-    let at_cell_end = document.projection().table_cell_at(at)
+    let at_cell_end = document
+        .projection()
+        .table_cell_at(at)
         .is_some_and(|(_, _, cell)| !cell.range.is_empty() && at == cell.range.end);
-    let downstream = affinity == BoundaryAffinity::Downstream && !at_cell_end
+    let downstream = affinity == BoundaryAffinity::Downstream
+        && !at_cell_end
         && at < document.projection().text_tree().byte_len();
     let source = document
         .projection()
@@ -154,7 +176,13 @@ fn scopes(text: &str, at: usize) -> Vec<Scope> {
             let valid = !marker.is_empty()
                 && (uniform(b'*') || uniform(b'_') || strike && uniform(b'~'))
                 && text[inline.inner.end..inline.range.end] == *marker;
-            valid.then(|| Scope { range: inline.range, marker: marker.to_owned(), bold, italic, strike })
+            valid.then(|| Scope {
+                range: inline.range,
+                marker: marker.to_owned(),
+                bold,
+                italic,
+                strike,
+            })
         })
         .collect();
     result.sort_by_key(|scope| (scope.range.start, std::cmp::Reverse(scope.range.end)));
@@ -172,7 +200,9 @@ pub(super) fn insertion(
         || text.is_empty()
         || document.projection().text_tree().byte_len() == 0
         || text.contains('\n')
-        || desired.bold != Some(false) && desired.slant != Some(crate::document::FontSlant::Upright) && desired.strikethrough != Some(false)
+        || desired.bold != Some(false)
+            && desired.slant != Some(crate::document::FontSlant::Upright)
+            && desired.strikethrough != Some(false)
     {
         return Ok(None);
     }

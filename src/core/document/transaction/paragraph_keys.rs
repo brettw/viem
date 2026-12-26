@@ -6,11 +6,23 @@ impl Document {
     /// A newly opened final line needs its own terminator when the source did
     /// not have one. Otherwise Escape/reopen would turn that authored empty
     /// line into the preceding line's final delimiter.
-    pub(crate) fn literal_terminal_break_cursor(&self, at: usize, prefix_len: usize) -> Option<usize> {
+    pub(crate) fn literal_terminal_break_cursor(
+        &self,
+        at: usize,
+        prefix_len: usize,
+    ) -> Option<usize> {
         if !self.format().is_literal() || at != self.projection().text_tree().byte_len() {
             return None;
         }
-        if at > 0 && self.hard_line_snapshot().line_at_offset(at).ok()?.content_range().start == at {
+        if at > 0
+            && self
+                .hard_line_snapshot()
+                .line_at_offset(at)
+                .ok()?
+                .content_range()
+                .start
+                == at
+        {
             return None;
         }
         at.checked_add(1)?.checked_add(prefix_len)
@@ -21,8 +33,11 @@ impl Document {
         at: usize,
         prefix: &str,
     ) -> Result<Option<(PreparedModelTransaction, usize)>, ModelTransactionError> {
-        let Some(cursor) = self.literal_terminal_break_cursor(at, prefix.len()) else { return Ok(None); };
-        let prepared = self.prepare_text_edits(vec![TextEdit::new(at..at, format!("\n{prefix}\n"))])?;
+        let Some(cursor) = self.literal_terminal_break_cursor(at, prefix.len()) else {
+            return Ok(None);
+        };
+        let prepared =
+            self.prepare_text_edits(vec![TextEdit::new(at..at, format!("\n{prefix}\n"))])?;
         self.prepared_text_point(&prepared, cursor)?;
         Ok(Some((prepared, cursor)))
     }
@@ -35,7 +50,12 @@ impl Document {
         at: usize,
     ) -> Result<Option<PreparedModelTransaction>, ModelTransactionError> {
         if self.format() != Format::Markdown
-            || self.projection().text_tree().slice(at..at.saturating_add(1)).as_deref() != Ok(" ")
+            || self
+                .projection()
+                .text_tree()
+                .slice(at..at.saturating_add(1))
+                .as_deref()
+                != Ok(" ")
             || self.projection().table_cell_at(at).is_some()
         {
             return Ok(None);
@@ -44,26 +64,44 @@ impl Document {
         let Some(source) = self.projection().source_range(range.clone()) else {
             return Ok(None);
         };
-        let bytes = self.state().source.bytes_in(source.clone())
+        let bytes = self
+            .state()
+            .source
+            .bytes_in(source.clone())
             .ok_or(DocumentError::AmbiguousProjection)?;
         let decoded = self.encoding().decode_region(&bytes, source.start)?;
         if normalize(&decoded, self.file_format()).endings.is_empty()
-            || self.projection().style_spans_for_region(&range).iter().any(|span|
-                span.application == StyleApplication::Semantic(SemanticInlineStyle::Code))
+            || self
+                .projection()
+                .style_spans_for_region(&range)
+                .iter()
+                .any(|span| {
+                    span.application == StyleApplication::Semantic(SemanticInlineStyle::Code)
+                })
         {
             return Ok(None);
         }
-        if self.projection().blocks_for_region(&range).iter().any(|block|
-            block.kind == super::super::BlockKind::Paragraph && block.quote_depth == 0
-                && block.containers.is_empty() && !block.markdown_html)
+        if self
+            .projection()
+            .blocks_for_region(&range)
+            .iter()
+            .any(|block| {
+                block.kind == super::super::BlockKind::Paragraph
+                    && block.quote_depth == 0
+                    && block.containers.is_empty()
+                    && !block.markdown_html
+            })
         {
             // Ordinary prose has no container continuation policy. Express the
             // replacement directly so projection work stays paragraph-local.
-            return self.prepare_text_edits(vec![TextEdit::new(range, "\n")]).map(Some);
+            return self
+                .prepare_text_edits(vec![TextEdit::new(range, "\n")])
+                .map(Some);
         }
         let mut scratch = self.scratch_document();
         let mut sources = replacement::PatchComposition::new(self.source_byte_len());
-        let mut formatted = replacement::PatchComposition::new(self.projection().text_tree().byte_len());
+        let mut formatted =
+            replacement::PatchComposition::new(self.projection().text_tree().byte_len());
         let deletion = scratch.prepare_text_edits(vec![TextEdit::new(range, "")])?;
         formatted.record_formatted(&deletion)?;
         for patch in deletion.summary.source_patches.iter().rev() {
@@ -77,13 +115,16 @@ impl Document {
         }
         scratch.commit_model_transaction(split)?;
         let prepared = self.prepare_text_edits_with_patches(
-            formatted.formatted_edits(), Some(sources.source_patches()),
+            formatted.formatted_edits(),
+            Some(sources.source_patches()),
         )?;
         let PreparedPublication::State(candidate) = &prepared.publication else {
             return Err(DocumentError::VerificationFailed.into());
         };
         if candidate.projection.text() != scratch.text()
-            || !candidate.projection.has_same_hard_line_structure(scratch.projection())
+            || !candidate
+                .projection
+                .has_same_hard_line_structure(scratch.projection())
             || candidate.projection.style_spans() != scratch.projection().style_spans()
         {
             return Err(DocumentError::VerificationFailed.into());
@@ -139,7 +180,13 @@ impl Document {
             }
             // An empty quoted list item leaves its list one level at a time
             // before the quote itself is removed.
-            if matches!(block.kind, super::super::BlockKind::ListItem { item_start: true, .. }) {
+            if matches!(
+                block.kind,
+                super::super::BlockKind::ListItem {
+                    item_start: true,
+                    ..
+                }
+            ) {
                 return Ok(None);
             }
         } else if at != block.range.start {
@@ -212,47 +259,77 @@ impl Document {
             }
             return self.prepare_text_edits(vec![TextEdit::new(at..at, "\n")]);
         }
-        if self.projection().table_cell_at(at).is_some() {return self.prepare_text_edits(vec![TextEdit::new(at..at,"\n")]);}
+        if self.projection().table_cell_at(at).is_some() {
+            return self.prepare_text_edits(vec![TextEdit::new(at..at, "\n")]);
+        }
         let block = super::super::edit_boundary::paragraph_at(self, at)?
             .ok_or(DocumentError::AmbiguousProjection)?;
-        if let Some(comment) = self.projection().style_spans_for_region(&(at..at)).into_iter().find(|span|
+        if let Some(comment) = self
+            .projection()
+            .style_spans_for_region(&(at..at))
+            .into_iter()
+            .find(|span| {
                 span.application == StyleApplication::Automatic("Comment".into())
-                    && span.range.start < at && at < span.range.end)
+                    && span.range.start < at
+                    && at < span.range.end
+            })
         {
             let text = self.projection().text_tree();
             let has_opener = comment.range.len() >= 4
-                && text.slice(comment.range.start..comment.range.start + 4).as_deref() == Ok("<!--");
+                && text
+                    .slice(comment.range.start..comment.range.start + 4)
+                    .as_deref()
+                    == Ok("<!--");
             let has_closer = comment.range.len() >= 3
-                && text.slice(comment.range.end - 3..comment.range.end).as_deref() == Ok("-->");
-            let body = comment.range.start + 4..comment.range.end
-                - if has_closer { 3 } else { 0 };
+                && text
+                    .slice(comment.range.end - 3..comment.range.end)
+                    .as_deref()
+                    == Ok("-->");
+            let body = comment.range.start + 4..comment.range.end - if has_closer { 3 } else { 0 };
             // Comment bodies retain literal source newlines. Splitting an
             // opener or closer instead retires that exact comment syntax;
             // protect its retained literal characters before inserting <br>.
-            let patches = if has_opener
-                && body.start <= at && at <= body.end {
+            let patches = if has_opener && body.start <= at && at <= body.end {
                 let continuation = if block.list_level().is_some() {
                     self.markdown_list_continuation_context(at)?.2
                 } else if block.quote_depth > 0 {
                     let first = self.markdown_body_start(&block)?;
                     let row = self.physical_line_at_source(first)?;
                     let bytes = self.source_bytes_in(row.content_range.start..first)?;
-                    let decoded = self.encoding().decode_region(&bytes, row.content_range.start)?;
+                    let decoded = self
+                        .encoding()
+                        .decode_region(&bytes, row.content_range.start)?;
                     decoded.text[..super::super::markdown_quotes::prefix(&decoded.text)].to_owned()
-                } else { String::new() };
+                } else {
+                    String::new()
+                };
                 let syntax = format!("{}{continuation}", self.file_format().spelling());
                 if let Some(patch) = self.comment_tab_break_patch(at, &syntax)? {
                     vec![patch]
                 } else {
-                    let source = self.insertion_site(&block, at, BoundaryAffinity::Downstream, InsertionKind::HardBreak)?;
-                    vec![SourcePatch::primary(source..source, self.encoding().encode_fragment(&syntax)?)]
+                    let source = self.insertion_site(
+                        &block,
+                        at,
+                        BoundaryAffinity::Downstream,
+                        InsertionKind::HardBreak,
+                    )?;
+                    vec![SourcePatch::primary(
+                        source..source,
+                        self.encoding().encode_fragment(&syntax)?,
+                    )]
                 }
             } else {
-                let source = self.insertion_site(&block, at, BoundaryAffinity::Downstream, InsertionKind::HardBreak)?;
+                let source = self.insertion_site(
+                    &block,
+                    at,
+                    BoundaryAffinity::Downstream,
+                    InsertionKind::HardBreak,
+                )?;
                 self.hard_break_comment_patches(comment.range.clone(), &block, at, source)?
             };
             let prepared = self.prepare_text_edits_with_patches(
-                vec![TextEdit::new(at..at, "\n")], Some(patches),
+                vec![TextEdit::new(at..at, "\n")],
+                Some(patches),
             )?;
             return self.verify_hard_break_paragraph(prepared, &block);
         }
@@ -260,18 +337,29 @@ impl Document {
             // An empty overlap query excludes a span's edges. Include both
             // neighboring sides so comment starts and ends remain reachable.
             let nearby = at.saturating_sub(1)..at.saturating_add(1).min(self.text().len());
-            if let Some(comment) = self.projection().style_spans_for_region(&nearby).iter().find(|span|
-                span.application == StyleApplication::Automatic("Comment".into())
-                    && (span.range.start == at || span.range.end == at))
+            if let Some(comment) = self
+                .projection()
+                .style_spans_for_region(&nearby)
+                .iter()
+                .find(|span| {
+                    span.application == StyleApplication::Automatic("Comment".into())
+                        && (span.range.start == at || span.range.end == at)
+                })
             {
                 // A break beside a block comment must join its existing
                 // literal lines in the same paragraph. Retire that opener
                 // locally, protecting the comment's existing hard breaks.
-                let side = if at == comment.range.start { BoundaryAffinity::Downstream } else { BoundaryAffinity::Upstream };
+                let side = if at == comment.range.start {
+                    BoundaryAffinity::Downstream
+                } else {
+                    BoundaryAffinity::Upstream
+                };
                 let source = self.insertion_site(&block, at, side, InsertionKind::HardBreak)?;
-                let patches = self.hard_break_comment_patches(comment.range.clone(), &block, at, source)?;
+                let patches =
+                    self.hard_break_comment_patches(comment.range.clone(), &block, at, source)?;
                 let prepared = self.prepare_text_edits_with_patches(
-                    vec![TextEdit::new(at..at, "\n")], Some(patches),
+                    vec![TextEdit::new(at..at, "\n")],
+                    Some(patches),
                 )?;
                 return self.verify_hard_break_paragraph(prepared, &block);
             }
@@ -305,11 +393,18 @@ impl Document {
         let source_at = self.insertion_site(&block, at, affinity, InsertionKind::HardBreak)?;
         let before_folded_ending = at < block.range.end
             && self.projection().text_tree().slice(at..at + 1).as_deref() == Ok(" ")
-            && self.projection().source_range(at..at + 1).is_some_and(|range| {
-                self.state().source.bytes_in(range.clone())
-                    .and_then(|bytes| self.encoding().decode_region(&bytes, range.start).ok())
-                    .is_some_and(|decoded| !normalize(&decoded, self.file_format()).endings.is_empty())
-            });
+            && self
+                .projection()
+                .source_range(at..at + 1)
+                .is_some_and(|range| {
+                    self.state()
+                        .source
+                        .bytes_in(range.clone())
+                        .and_then(|bytes| self.encoding().decode_region(&bytes, range.start).ok())
+                        .is_some_and(|decoded| {
+                            !normalize(&decoded, self.file_format()).endings.is_empty()
+                        })
+                });
         let delimiter_edge = self.projection().style_spans_touching(&(at..at)).into_iter().any(|span|
             (span.range.start == at || span.range.end == at)
                 && (matches!(span.application, StyleApplication::Semantic(SemanticInlineStyle::Strong | SemanticInlineStyle::Emphasis))
@@ -337,29 +432,45 @@ impl Document {
             format!("\\\n{}", self.markdown_list_continuation_context(at)?.2)
         } else {
             let start = self.markdown_body_start(&block)?;
-            let (_, line) = self.physical_line_ranges(self.physical_line_index_at_source(start)?)?;
+            let (_, line) =
+                self.physical_line_ranges(self.physical_line_index_at_source(start)?)?;
             let bytes = self.source_bytes_in(line.start..start)?;
             let prefix = self.encoding().decode_region(&bytes, line.start)?.text;
-            format!("\\\n{}", &prefix[..super::super::markdown_quotes::prefix(&prefix)])
+            format!(
+                "\\\n{}",
+                &prefix[..super::super::markdown_quotes::prefix(&prefix)]
+            )
         };
         if inline_html && block.range.is_empty() {
-            if let Some(line) = self.state().source_hard_lines.line_at_offset(source_at)
-                .and_then(|index| self.state().source_hard_lines.get(index)) {
-                let bytes = self.state().source.bytes_in(line.start..source_at)
+            if let Some(line) = self
+                .state()
+                .source_hard_lines
+                .line_at_offset(source_at)
+                .and_then(|index| self.state().source_hard_lines.get(index))
+            {
+                let bytes = self
+                    .state()
+                    .source
+                    .bytes_in(line.start..source_at)
                     .ok_or(DocumentError::AmbiguousProjection)?;
                 let prefix = self.encoding().decode_region(&bytes, line.start)?.text;
                 if !prefix.ends_with([' ', '\t'])
-                    && (block.style.0.starts_with("Heading")
-                        || matches!(block.kind, super::super::BlockKind::ListItem { .. })) {
+                    && (block.style.is_heading()
+                        || matches!(block.kind, super::super::BlockKind::ListItem { .. }))
+                {
                     syntax.insert(0, ' ');
                 }
-                if block.style.0.starts_with("Heading") {
+                if block.style.is_heading() {
                     // An empty ATX body's separator can also precede its
                     // closing hashes. Keep those hashes closing syntax after
                     // inserting the break, just as ordinary text insertion does.
                     let hash = self.encoding().encode_fragment("#")?;
-                    if self.state().source.bytes_in(source_at..(source_at + hash.len()).min(line.end))
-                        .is_some_and(|bytes| bytes == hash) {
+                    if self
+                        .state()
+                        .source
+                        .bytes_in(source_at..(source_at + hash.len()).min(line.end))
+                        .is_some_and(|bytes| bytes == hash)
+                    {
                         syntax.push(' ');
                     }
                 }
@@ -386,38 +497,68 @@ impl Document {
                 .encode_fragment(&spell_logical_breaks(&syntax, self.file_format()))?,
         )]);
         self.preserve_edited_reference_content(&[TextEdit::new(at..at, "\n")], &mut patches)?;
-        markdown_block_styles::preserve_split_boundaries(self, std::iter::once(&(at..at)), &mut patches)?;
+        markdown_block_styles::preserve_split_boundaries(
+            self,
+            std::iter::once(&(at..at)),
+            &mut patches,
+        )?;
         let prepared =
             self.prepare_text_edits_with_patches(vec![TextEdit::new(at..at, "\n")], Some(patches))?;
         self.verify_hard_break_paragraph(prepared, &block)
     }
 
-    fn comment_tab_break_patch(&self, at: usize, syntax: &str) -> Result<Option<SourcePatch>, DocumentError> {
+    fn comment_tab_break_patch(
+        &self,
+        at: usize,
+        syntax: &str,
+    ) -> Result<Option<SourcePatch>, DocumentError> {
         let tab = self.encoding().encode_fragment("\t")?;
         for span in self.projection().provenance_touching(&(at..at)) {
             if !(span.formatted.start <= at && at < span.formatted.end)
                 || span.formatted.len() > 3
-                || self.source_bytes_in(span.source.clone())? != tab {
+                || self.source_bytes_in(span.source.clone())? != tab
+            {
                 continue;
             }
-            let visible = self.projection().text_tree().slice(span.formatted.clone())
+            let visible = self
+                .projection()
+                .text_tree()
+                .slice(span.formatted.clone())
                 .map_err(DocumentError::FormattedTextStorage)?;
-            if visible.is_empty() || !visible.bytes().all(|byte| byte == b' ') { continue; }
+            if visible.is_empty() || !visible.bytes().all(|byte| byte == b' ') {
+                continue;
+            }
             let line = self.physical_line_at_source(span.source.start)?;
             let bytes = self.source_bytes_in(line.content_range.start..span.source.start)?;
-            let prefix = self.encoding().decode_region(&bytes, line.content_range.start)?.text;
+            let prefix = self
+                .encoding()
+                .decode_region(&bytes, line.content_range.start)?
+                .text;
             let quote = super::super::markdown_quotes::prefix(&prefix);
             let mut columns = 0usize;
             for byte in prefix[quote..].bytes() {
                 columns += if byte == b'\t' { 4 - columns % 4 } else { 1 };
             }
-            let Some(owned) = (4 - columns % 4).checked_sub(visible.len()).filter(|owned| *owned > 0) else { continue; };
+            let Some(owned) = (4 - columns % 4)
+                .checked_sub(visible.len())
+                .filter(|owned| *owned > 0)
+            else {
+                continue;
+            };
             // The same tab contributes hidden item indentation and visible
             // spaces. Moving it after a new prefix would change its tab stop;
             // rewrite that single contributor with its retained literal spaces.
             let offset = at - span.formatted.start;
-            let replacement = format!("{}{}{syntax}{}", " ".repeat(owned), &visible[..offset], &visible[offset..]);
-            return Ok(Some(SourcePatch::primary(span.source, self.encoding().encode_fragment(&replacement)?)));
+            let replacement = format!(
+                "{}{}{syntax}{}",
+                " ".repeat(owned),
+                &visible[..offset],
+                &visible[offset..]
+            );
+            return Ok(Some(SourcePatch::primary(
+                span.source,
+                self.encoding().encode_fragment(&replacement)?,
+            )));
         }
         Ok(None)
     }
@@ -431,40 +572,69 @@ impl Document {
     ) -> Result<Vec<SourcePatch>, DocumentError> {
         if !block.markdown_html {
             let mut patches = self.literal_comment_support(range)?;
-            patches.push(SourcePatch::primary(source..source, self.encoding().encode_fragment("<br>")?));
+            patches.push(SourcePatch::primary(
+                source..source,
+                self.encoding().encode_fragment("<br>")?,
+            ));
             return Ok(patches);
         }
         // Retiring a comment inside passive HTML uses entities, not Markdown
         // escapes. If the comment itself supplied the HTML paragraph, retain
         // that paragraph's existing style with the smallest explicit owner.
         let wrap = range == block.range;
-        let text = self.projection().text_tree().slice(range.clone())
+        let text = self
+            .projection()
+            .text_tree()
+            .slice(range.clone())
             .map_err(DocumentError::FormattedTextStorage)?;
         let mut patches = Vec::new();
         for (offset, ch) in text.char_indices() {
             let literal = match ch {
-                '<' => "&lt;", '&' => "&amp;", '\\' => "&#92;",
-                ' ' => "&#32;", '\t' => "&#9;", '\n' => "<br>", '\r' => "&#13;",
+                '<' => "&lt;",
+                '&' => "&amp;",
+                '\\' => "&#92;",
+                ' ' => "&#32;",
+                '\t' => "&#9;",
+                '\n' => "<br>",
+                '\r' => "&#13;",
                 _ => continue,
             };
             let character = range.start + offset;
-            let source = self.projection().source_range(character..character + ch.len_utf8())
+            let source = self
+                .projection()
+                .source_range(character..character + ch.len_utf8())
                 .ok_or(DocumentError::AmbiguousProjection)?;
             let syntax = if wrap && offset == 0 {
-                format!("<p>{}{literal}", if at == range.start { "<br>" } else { "" })
-            } else { literal.to_owned() };
-            patches.push(SourcePatch::primary(source, self.encoding().encode_fragment(&syntax)?));
+                format!(
+                    "<p>{}{literal}",
+                    if at == range.start { "<br>" } else { "" }
+                )
+            } else {
+                literal.to_owned()
+            };
+            patches.push(SourcePatch::primary(
+                source,
+                self.encoding().encode_fragment(&syntax)?,
+            ));
         }
         if wrap {
-            let end = self.projection().source_insertion_point(range.end, false)
+            let end = self
+                .projection()
+                .source_insertion_point(range.end, false)
                 .ok_or(DocumentError::AmbiguousProjection)?;
             let closing = if at == range.end { "<br></p>" } else { "</p>" };
-            patches.push(SourcePatch::primary(end..end, self.encoding().encode_fragment(closing)?));
+            patches.push(SourcePatch::primary(
+                end..end,
+                self.encoding().encode_fragment(closing)?,
+            ));
         }
         // At a wrapped paragraph edge the break belongs inside its new owner,
         // and shares that supporting patch rather than a competing insertion.
         if !wrap || range.start < at && at < range.end {
-            patches.push(SourcePatch::primary(source..source, self.encoding().encode_fragment("<br>")?));
+            patches.push(SourcePatch::primary(
+                source..source,
+                self.encoding().encode_fragment("<br>")?,
+            ));
         }
         Ok(patches)
     }
@@ -502,13 +672,17 @@ impl Document {
             let materialized_list_body = block.range.is_empty()
                 && block.kind == super::super::BlockKind::Paragraph
                 && target.quote_depth == block.quote_depth
-                && target.containers.iter().map(|member| &member.container)
+                && target
+                    .containers
+                    .iter()
+                    .map(|member| &member.container)
                     .eq(block.containers.iter().map(|member| &member.container))
                 && matches!(target.kind, super::super::BlockKind::ListItem {
                     ordered, level, item_start: false, ..
                 } if block.list_level() == Some(level)
                     && target.style == self.projection().style_sheet().list_style_id(ordered, level));
-            if (!materialized_list_body && (target.style != block.style || target.kind != block.kind))
+            if (!materialized_list_body
+                && (target.style != block.style || target.kind != block.kind))
                 || target.direct_paragraph != block.direct_paragraph
                 || target.direct_default_character != block.direct_default_character
             {
@@ -528,13 +702,22 @@ mod tests {
         let source = format!("{}tail", "line\n".repeat(100_000));
         let mut document = Document::new(source.clone());
         let (result, work) = crate::document::measure_document_work(|| {
-            let (prepared, cursor) = document.prepare_literal_terminal_break(source.len(), "").unwrap().unwrap();
+            let (prepared, cursor) = document
+                .prepare_literal_terminal_break(source.len(), "")
+                .unwrap()
+                .unwrap();
             document.commit_model_transaction(prepared).unwrap();
             cursor
         });
         assert_eq!(result, source.len() + 1);
         assert_eq!(document.addressable_hard_line_count(), 100_002);
-        assert_eq!(document.hard_line_snapshot().slice_utf8(source.len()..source.len() + 2).unwrap(), "\n\n");
+        assert_eq!(
+            document
+                .hard_line_snapshot()
+                .slice_utf8(source.len()..source.len() + 2)
+                .unwrap(),
+            "\n\n"
+        );
         assert_eq!(work.source_full_materializations, 0, "{work:?}");
         assert_eq!(work.formatted_full_materialized_bytes, 0, "{work:?}");
         assert!(work.source_range_materialized_bytes < 4096, "{work:?}");

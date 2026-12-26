@@ -417,7 +417,7 @@ impl Document {
         if style == self.projection().style_sheet().base_paragraph
             && !structural_style::selected_blocks(self, &range)
                 .iter()
-                .any(|block| block.style.0.starts_with("Heading"))
+                .any(|block| block.style.is_heading())
         {
             if let Some(prepared) = self.prepare_markdown_list_as_prose(&range)? {
                 return Ok(prepared);
@@ -447,10 +447,7 @@ impl Document {
             0
         } else {
             style
-                .0
-                .strip_prefix("Heading")
-                .and_then(|level| level.parse::<u8>().ok())
-                .filter(|level| (1..=6).contains(level))
+                .heading_level()
                 .ok_or(DocumentError::UnsupportedFormatting)?
         };
         let first = self
@@ -512,7 +509,7 @@ impl Document {
                 .projection()
                 .blocks_for_region(&line)
                 .iter()
-                .any(|block| block.style.0.starts_with("Heading"))
+                .any(|block| block.style.is_heading())
             {
                 let indent = body.bytes().take_while(|byte| *byte == b' ').count();
                 let hashes = body[indent..]

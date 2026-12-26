@@ -36,11 +36,7 @@ impl From<DocumentStyleError> for HtmlExportError {
 pub struct HtmlExport {
     projection: FormattedDocument,
     format: Format,
-    source: Option<(
-        super::source::SourceSnapshot,
-        Encoding,
-        FileFormat,
-    )>,
+    source: Option<(super::source::SourceSnapshot, Encoding, FileFormat)>,
     syntax: Option<(SyntaxService, SyntaxInputSnapshot)>,
     tabstop: u32,
 }
@@ -207,7 +203,7 @@ fn export_links(
                 super::markdown_syntax::autolink(&input.text, at, input.text.len())
             {
                 candidates.push(InlineLink {
-                destination_range: None,
+                    destination_range: None,
                     range: at..end,
                     label: at..end,
                     destination,
@@ -401,13 +397,19 @@ fn render_projection(
         let mut previous: &[ContainerLayoutStyle] = &[];
         // A caption is projected as a paragraph before the grid. Write it
         // once in its semantic position, even if a footer moved in Preview.
-        let captions: BTreeSet<_> = document.tables().iter()
+        let captions: BTreeSet<_> = document
+            .tables()
+            .iter()
             .filter_map(|table| table.caption_range().map(|r| r.start))
             .collect();
         for (block, paragraph) in document.blocks().iter().zip(&styles.paragraphs) {
-            if captions.contains(&block.range.start) { continue; }
+            if captions.contains(&block.range.start) {
+                continue;
+            }
             let table = document.table_at(block.range.start);
-            if table.is_some_and(|table|block.range.start != table.range.start) {continue;}
+            if table.is_some_and(|table| block.range.start != table.range.start) {
+                continue;
+            }
             let path = paragraph.containers.as_ref();
             let common = previous
                 .iter()
@@ -435,14 +437,24 @@ fn render_projection(
                         extra.push_str(&format!(" value=\"{ordinal}\""));
                     }
                 }
-                let alert = container.style.alert.as_ref().filter(|_| container.kind == ContainerKind::Quote);
+                let alert = container
+                    .style
+                    .alert
+                    .as_ref()
+                    .filter(|_| container.kind == ContainerKind::Quote);
                 if let Some(alert) = alert {
-                    extra.push_str(&format!(" class=\"markdown-alert markdown-alert-{}\"",
-                        alert.kind.marker_name().to_ascii_lowercase()));
+                    extra.push_str(&format!(
+                        " class=\"markdown-alert markdown-alert-{}\"",
+                        alert.kind.marker_name().to_ascii_lowercase()
+                    ));
                 }
                 let mut css = super::html_styles::block_css(&box_properties(&container.style));
-                if block.task_checkbox.is_some() && container.kind == ContainerKind::ListItem
-                    && path.iter().rev().find(|owner| owner.kind == ContainerKind::ListItem)
+                if block.task_checkbox.is_some()
+                    && container.kind == ContainerKind::ListItem
+                    && path
+                        .iter()
+                        .rev()
+                        .find(|owner| owner.kind == ContainerKind::ListItem)
                         .is_some_and(|owner| owner.id == container.id)
                 {
                     css.push_str("list-style-type:none; ");
@@ -468,8 +480,11 @@ fn render_projection(
                 if let Some(alert) = alert {
                     // Shown as a Heading 4 inside the alert, as Preview draws it.
                     let css = super::html::character_css(&character(&alert.style, &alert.paint));
-                    output.push_str(&format!("<p class=\"markdown-alert-title\"{}>{}</p>\n",
-                        attribute(&format!("{css}; margin:0 0 0.5em")), alert.kind.title()));
+                    output.push_str(&format!(
+                        "<p class=\"markdown-alert-title\"{}>{}</p>\n",
+                        attribute(&format!("{css}; margin:0 0 0.5em")),
+                        alert.kind.title()
+                    ));
                 }
             }
             if let Some(table) = table {
@@ -479,12 +494,7 @@ fn render_projection(
             }
             let heading = match block.kind {
                 BlockKind::Heading(level) => Some(level),
-                _ => block
-                    .style
-                    .0
-                    .strip_prefix("Heading")
-                    .and_then(|n| n.parse::<u8>().ok())
-                    .filter(|n| (1..=6).contains(n)),
+                _ => block.style.heading_level(),
             };
             let code = block.style.is_code_block()
                 || path.iter().any(|c| c.kind == ContainerKind::CodeBlock);
@@ -846,16 +856,25 @@ fn write_runs(
         boundaries.insert(link.range.end.min(range.end));
     }
     let images = document.inline_images_for_region(&range);
-    for image in &images { boundaries.insert(image.range.start); boundaries.insert(image.range.end); }
+    for image in &images {
+        boundaries.insert(image.range.start);
+        boundaries.insert(image.range.end);
+    }
     let boundaries = boundaries.into_iter().collect::<Vec<_>>();
     for pair in boundaries.windows(2) {
         if pair[0] == pair[1] {
             continue;
         }
-        if let Some(image)=images.iter().find(|image|image.range.start==pair[0] && image.range.end==pair[1]) {
+        if let Some(image) = images
+            .iter()
+            .find(|image| image.range.start == pair[0] && image.range.end == pair[1])
+        {
             // Export remains passive: an image location is explicit text, never
             // an <img src> that could make an external reader fetch resources.
-            output.push_str(&escape(&format!("![{}]({})",image.text,image.destination)));
+            output.push_str(&escape(&format!(
+                "![{}]({})",
+                image.text, image.destination
+            )));
             continue;
         }
         let shape = styles
@@ -1123,7 +1142,12 @@ mod tests {
         let output = html(&open(source, Format::PlainText));
         let decoded = Encoding::Utf8.decode(output.as_bytes()).unwrap();
         let input = super::super::line_endings::normalize(&decoded, FileFormat::Unix);
-        let reopened = super::super::html::project_fragment(&input, super::super::Revision(0), 0, output.len());
+        let reopened = super::super::html::project_fragment(
+            &input,
+            super::super::Revision(0),
+            0,
+            output.len(),
+        );
         assert_eq!(reopened.text(), source);
     }
 
