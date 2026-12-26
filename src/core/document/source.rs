@@ -432,7 +432,7 @@ fn shared_source_edge(
     reverse: bool,
     stats: &mut SourceDiffStats,
 ) -> usize {
-    fn expand<'a>(stack: &mut Vec<(&'a Node, usize)>, reverse: bool) -> bool {
+    fn expand(stack: &mut Vec<(&Node, usize)>, reverse: bool) -> bool {
         let Some(View::Branch(left, right)) = stack.last().map(|(node, _)| node.view()) else {
             return false;
         };

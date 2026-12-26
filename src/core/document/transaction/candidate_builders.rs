@@ -2566,8 +2566,8 @@ impl Document {
                     .ok_or(DocumentError::InternalInconsistency)?;
                 for bytes in [&old, &patch.replacement] {
                     let decoded = self.encoding().decode_region(bytes, patch.range.start)?;
-                    if !normalize(&decoded, self.file_format()).endings.is_empty() {
-                        if !fills_empty_item
+                    if !normalize(&decoded, self.file_format()).endings.is_empty()
+                        && !fills_empty_item
                             && !retained_separator.is_some_and(|separator| {
                                 separator.start < patch.range.start
                                     && patch.range.end <= separator.end
@@ -2577,7 +2577,6 @@ impl Document {
                                 "patch changes line endings outside a retained separator",
                             ));
                         }
-                    }
                 }
             }
         }

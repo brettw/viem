@@ -10070,40 +10070,37 @@ impl CommandInterpreter {
     ) -> Result<CommandOutput, DocumentError> {
         // Selection-changing grammar/motions share the immutable dispatcher;
         // this fallback owns edits and their pending-state-specific behavior.
-        match self.pending {
-            Pending::G { count, .. } => {
-                self.pending = Pending::None;
-                return Ok(match key {
-                    Key::Char('j' | 'k' | '0' | '^' | '$' | 'm') => layout_required("visual-row motion"),
-                    Key::Char('~') => {
-                        return self.apply_visual_operator(document, Operator::ToggleCase, count)
-                    }
-                    Key::Char('u') => {
-                        return self.apply_visual_operator(document, Operator::Lowercase, count)
-                    }
-                    Key::Char('U') => {
-                        return self.apply_visual_operator(document, Operator::Uppercase, count)
-                    }
-                    Key::Char('?') => {
-                        return self.apply_visual_operator(document, Operator::Rot13, count)
-                    }
-                    Key::Char('q') => {
-                        return self.apply_visual_operator(document, Operator::Format, count)
-                    }
-                    Key::Char('w') => {
-                        return self.apply_visual_operator(
-                            document,
-                            Operator::FormatKeepCursor,
-                            count,
-                        )
-                    }
-                    Key::Char('J') => return self.visual_join(document, false),
-                    Key::Ctrl('a' | 'A') => return self.visual_number_change(document, count, false, true),
-                    Key::Ctrl('x' | 'X') => return self.visual_number_change(document, count, true, true),
-                    _ => CommandOutput::unsupported(format!("visual g{key:?}")),
-                });
-            }
-            _ => {}
+        if let Pending::G { count, .. } = self.pending {
+            self.pending = Pending::None;
+            return Ok(match key {
+                Key::Char('j' | 'k' | '0' | '^' | '$' | 'm') => layout_required("visual-row motion"),
+                Key::Char('~') => {
+                    return self.apply_visual_operator(document, Operator::ToggleCase, count)
+                }
+                Key::Char('u') => {
+                    return self.apply_visual_operator(document, Operator::Lowercase, count)
+                }
+                Key::Char('U') => {
+                    return self.apply_visual_operator(document, Operator::Uppercase, count)
+                }
+                Key::Char('?') => {
+                    return self.apply_visual_operator(document, Operator::Rot13, count)
+                }
+                Key::Char('q') => {
+                    return self.apply_visual_operator(document, Operator::Format, count)
+                }
+                Key::Char('w') => {
+                    return self.apply_visual_operator(
+                        document,
+                        Operator::FormatKeepCursor,
+                        count,
+                    )
+                }
+                Key::Char('J') => return self.visual_join(document, false),
+                Key::Ctrl('a' | 'A') => return self.visual_number_change(document, count, false, true),
+                Key::Ctrl('x' | 'X') => return self.visual_number_change(document, count, true, true),
+                _ => CommandOutput::unsupported(format!("visual g{key:?}")),
+            });
         }
         if (key == Key::Char('v') && self.mode == Mode::VisualCharacter)
             || (key == Key::Char('V') && self.mode == Mode::VisualLine)

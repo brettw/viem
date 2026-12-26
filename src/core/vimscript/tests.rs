@@ -83,7 +83,7 @@ impl ScriptHost for MemoryHost {
     fn set_register(&mut self, name: char, value: &Value, append: bool) -> Result<(), VimError> {
         let value = if append {
             let mut text = self.registers.get(&name).map(|v| v.to_bytes().unwrap_or_default()).unwrap_or_default();
-            text.extend(value.to_bytes().map_err(|e| e)?);
+            text.extend(value.to_bytes()?);
             Value::String(text.into())
         } else {
             value.clone()

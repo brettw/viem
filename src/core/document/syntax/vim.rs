@@ -770,12 +770,11 @@ impl VimSession {
             if job.probes.is_none() {
                 fuel -= 1;
                 self.finish_frames(&mut job);
-                if job.position == 0 || byte(&job.input, job.position - 1) == Some(b'\n') {
-                    if job.guard.is_empty() {
+                if (job.position == 0 || byte(&job.input, job.position - 1) == Some(b'\n'))
+                    && job.guard.is_empty() {
                         result.stats.evaluated_lines += 1;
                         self.checkpoint(&mut job, budget);
                     }
-                }
                 match self.probes(&job, budget) {
                     Ok(p) => job.probes = Some(p),
                     Err(e) => {
@@ -1231,8 +1230,8 @@ impl VimSession {
             regions: j.frames.iter().filter_map(|f| f.region.clone()).collect(),
             next: j.next.clone(),
         };
-        if self.dirty.as_ref().is_some_and(|r| j.position > r.end) {
-            if self
+        if self.dirty.as_ref().is_some_and(|r| j.position > r.end)
+            && self
                 .checkpoints
                 .exact(j.position)
                 .is_some_and(|old| old.valid_at(&j.input, j.position) && old.same_state(&restart))
@@ -1254,7 +1253,6 @@ impl VimSession {
                     }
                 }
             }
-        }
         if j.position >= j.request.start.saturating_sub(8192)
             || j.position.saturating_sub(j.last_checkpoint) >= 4096
         {

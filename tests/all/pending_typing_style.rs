@@ -303,9 +303,7 @@ fn typing_can_disable_existing_style_and_continue_inherited_run() {
 #[test]
 fn combined_bold_italic_repeats_and_is_one_insert_undo() {
     for format in [Format::Markdown] {
-        let source = match format {
-            _ => "x",
-        };
+        let source = "x";
         let (mut core, view) = fixture(format, source);
         core.handle(view, key(Key::Char('i'))).unwrap();
         toggle(&mut core, view, SemanticInlineStyle::Strong, true);

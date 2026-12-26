@@ -603,6 +603,7 @@ impl Default for ViemUtf8Slice {
 /// validated Viem fragment JSON image. Each target may occur at most once.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
+#[derive(Default)]
 pub struct ViemClipboardTurnEntry {
     pub flags: u32,
     pub target: u32,
@@ -617,17 +618,6 @@ pub struct ViemCommandTurnContext {
     pub clipboard_count: u64,
 }
 
-impl Default for ViemClipboardTurnEntry {
-    fn default() -> Self {
-        Self {
-            flags: 0,
-            target: 0,
-            generation: 0,
-            plain_text: ViemUtf8Slice::default(),
-            fragment_json: ViemUtf8Slice::default(),
-        }
-    }
-}
 
 impl Default for ViemCommandTurnContext {
     fn default() -> Self {
@@ -1454,21 +1444,13 @@ pub struct ViemStyleProperty {
 /// family or four-byte OpenType tag according to `kind`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
+#[derive(Default)]
 pub struct ViemStyleEditValueItem {
     pub kind: u32,
     pub text: ViemUtf8Slice,
     pub unsigned_value: u32,
 }
 
-impl Default for ViemStyleEditValueItem {
-    fn default() -> Self {
-        Self {
-            kind: 0,
-            text: ViemUtf8Slice::default(),
-            unsigned_value: 0,
-        }
-    }
-}
 
 /// Caller-owned typed value for one style field edit.
 #[repr(C)]
@@ -1500,6 +1482,7 @@ impl Default for ViemStyleEditValue {
 /// Exact-revision request to edit one field of an existing editable style.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
+#[derive(Default)]
 pub struct ViemStyleEdit {
     pub flags: u32,
     pub identity: ViemStyleSheetIdentity,
@@ -1510,19 +1493,6 @@ pub struct ViemStyleEdit {
     pub value: ViemStyleEditValue,
 }
 
-impl Default for ViemStyleEdit {
-    fn default() -> Self {
-        Self {
-            flags: 0,
-            identity: ViemStyleSheetIdentity::default(),
-            namespace: 0,
-            operation: 0,
-            property: 0,
-            style_id: ViemUtf8Slice::default(),
-            value: ViemStyleEditValue::default(),
-        }
-    }
-}
 
 /// Immutable capability for one explicit live style-edit group. `token` is a
 /// process-wide non-reused identifier; all remaining identity fields are part
@@ -1530,6 +1500,7 @@ impl Default for ViemStyleEdit {
 /// intentionally do not advance as grouped edits commit newer snapshots.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Default)]
 pub struct ViemStyleEditGroup {
     pub flags: u32,
     pub token: u64,
@@ -1539,18 +1510,6 @@ pub struct ViemStyleEditGroup {
     pub begin_style_sheet_revision: u64,
 }
 
-impl Default for ViemStyleEditGroup {
-    fn default() -> Self {
-        Self {
-            flags: 0,
-            token: 0,
-            view_id: 0,
-            document_id: 0,
-            begin_document_revision: 0,
-            begin_style_sheet_revision: 0,
-        }
-    }
-}
 
 impl ViemStyleEditGroup {
     fn from_core(group: StyleEditGroup) -> Self {
@@ -2123,19 +2082,12 @@ impl Default for ViemSetFileFormat {
 /// written successfully by a native document frontend.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Default)]
 pub struct ViemMarkSaved {
     pub document_id: u64,
     pub document_revision: u64,
 }
 
-impl Default for ViemMarkSaved {
-    fn default() -> Self {
-        Self {
-            document_id: 0,
-            document_revision: 0,
-        }
-    }
-}
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -10364,12 +10316,10 @@ pub unsafe extern "C" fn viem_core_view_list_indent_capabilities(
                 logical_selection_identity_to_ffi(&current)?,
             )?;
             let (indent, unindent) = core.document().list_indent_capabilities(current.range());
-            Ok(u32::from(indent) * VIEM_LIST_CAN_INDENT
-                | u32::from(unindent) * VIEM_LIST_CAN_UNINDENT
-                | u32::from(
+            Ok((u32::from(indent) * VIEM_LIST_CAN_INDENT) | (u32::from(unindent) * VIEM_LIST_CAN_UNINDENT) | (u32::from(
                     core.can_insert_list_paragraph(ViewId(view))
                         .map_err(core_status)?,
-                ) * VIEM_LIST_CAN_INSERT_PARAGRAPH)
+                ) * VIEM_LIST_CAN_INSERT_PARAGRAPH))
         })?;
         unsafe { out_flags.write(flags) };
         Ok(())

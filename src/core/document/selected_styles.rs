@@ -205,16 +205,12 @@ impl FormattedDocument {
             } else {
                 has_non_quote = true;
             }
-            match block
+            if let Some(member) = block
                 .and_then(|block| block.containers.first())
-                .filter(|member| member.container.kind == super::ContainerKind::Quote)
-            {
-                Some(member) => match member.container.alert {
-                    Some(kind) => alerts |= 1 << (kind.ordinal() - 1),
-                    None => has_plain_quote = true,
-                },
-                None => {}
-            }
+                .filter(|member| member.container.kind == super::ContainerKind::Quote) { match member.container.alert {
+                Some(kind) => alerts |= 1 << (kind.ordinal() - 1),
+                None => has_plain_quote = true,
+            } }
             let list_owner = block.and_then(|block| self.list_item_first_block(block));
             match list_owner
                 .as_ref()

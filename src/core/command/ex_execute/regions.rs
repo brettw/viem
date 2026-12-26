@@ -574,7 +574,7 @@ fn prepare_join(
     Ok(())
 }
 
-fn destination<'a>(addresses: &'a ResolvedExAddresses) -> Option<&'a ResolvedExLine> {
+fn destination(addresses: &ResolvedExAddresses) -> Option<&ResolvedExLine> {
     addresses
         .destination
         .as_ref()

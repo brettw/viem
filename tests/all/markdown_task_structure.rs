@@ -182,7 +182,7 @@ fn task_list_controls_in_continuations_target_the_whole_owning_item() {
     document.set_list_style(at..at, None).unwrap();
     assert_eq!(document.text(), text);
     assert!(String::from_utf8(document.source_bytes()).unwrap().contains("- [x] child"));
-    assert_eq!(states(&document).into_iter().filter_map(|state| state).collect::<Vec<_>>(), [true]);
+    assert_eq!(states(&document).into_iter().flatten().collect::<Vec<_>>(), [true]);
     assert_roundtrip(&mut document, source, &text);
 }
 

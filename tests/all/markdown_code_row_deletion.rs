@@ -171,7 +171,7 @@ fn deleting_bottom_code_rows_keeps_following_paragraph_outside() {
             if let Some(expected) = retained {
                 let actual = core.document().projection().blocks().iter().find(|block| block.range.start == original_owner.range.start);
                 if !actual.is_some_and(|block| block.style == original_owner.style && block.code_language == original_owner.code_language
-                    && &core.document().text()[block.range.clone()] == expected) {
+                    && core.document().text()[block.range.clone()] == expected) {
                     failures.push(format!("retained code changed: {form} {body:?} width={width} {command}: expected {expected:?}, got {actual:?}; source={:?}", String::from_utf8_lossy(&after)));
                 }
                 // Include wrapped rows and empty retained code owners. Source

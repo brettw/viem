@@ -1036,11 +1036,7 @@ impl Runtime {
                 let from_body = !cond.in_catch;
                 let pending = match std::mem::replace(&mut action, Unwind::Finish) {
                     Unwind::Exception(exception) => {
-                        if from_body {
-                            cond.caught = false;
-                        } else {
-                            cond.caught = true;
-                        }
+                        cond.caught = !from_body;
                         Pending::Exception(exception)
                     }
                     Unwind::Return(value) => Pending::Return(value),

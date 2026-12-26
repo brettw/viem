@@ -676,7 +676,7 @@ impl Document {
             // Whitespace support is applied before removing structural scopes,
             // so no intermediate paragraph loses an exposed boundary space.
             // These edits are already normalized against the complete batch.
-            let patches = scratch.structural_text_patches(&edit)?.map(|patches| patches);
+            let patches = scratch.structural_text_patches(&edit)?;
             let prepared = scratch.prepare_text_edits_with_patches(vec![edit], patches)?;
             for patch in prepared.summary.source_patches.iter().rev() {
                 sources.splice(patch.range(), patch.replacement());

@@ -643,7 +643,7 @@ impl<P: TextMeasurementProvider> ScriptHost for CoreScriptHost<'_, P> {
                 self.dispatch(rt, ScriptAction::SetCursor { line, column, want: None })?;
                 Ok(Value::Number(0))
             })(),
-            "winsaveview" => (|| {
+            "winsaveview" => {
                 let document = &self.core.document;
                 let commands = self.commands();
                 let line = commands.script_cursor_line(document);
@@ -658,7 +658,7 @@ impl<P: TextMeasurementProvider> ScriptHost for CoreScriptHost<'_, P> {
                     ("leftcol".into(), 0.into()),
                     ("skipcol".into(), 0.into()),
                 ])))
-            })(),
+            },
             "setline" | "append" | "setbufline" | "appendbufline" | "deletebufline" => (|| {
                 if self.textlock() {
                     return Err(Fail::Error(VimError::new(565, "Not allowed to change text or change window")));

@@ -254,7 +254,7 @@ impl ScriptState {
     pub(crate) fn track_scope(&self, dict: &Dict) -> Result<(), super::VimError> {
         const MAX_SCOPES: usize = 100_000;
         let mut scopes = lock(&self.0.cyclic_scopes);
-        if scopes.contains_key(&dict.id()) {scopes.insert(dict.id(), dict.downgrade()); return Ok(());}
+        if let std::collections::btree_map::Entry::Occupied(mut e) = scopes.entry(dict.id()) {e.insert(dict.downgrade()); return Ok(());}
         if scopes.len() >= MAX_SCOPES {
             scopes.retain(|_, scope|scope.strong_count() != 0);
             if scopes.len() >= MAX_SCOPES {return Err(super::VimError::new(342, "Script scope budget exhausted"));}

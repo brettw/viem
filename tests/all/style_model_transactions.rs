@@ -528,7 +528,7 @@ fn persisted_style_capabilities_are_explicit_for_plain_and_markdown() {
         ] {
             if format != Format::PlainText
                 && (matches!(&intent, PipelineEditIntent::AssignBlockStyle { style } if style.0 == "Paragraph")
-                    || matches!(&intent, PipelineEditIntent::AssignCharacterStyle { style } if style.0 == ""))
+                    || matches!(&intent, PipelineEditIntent::AssignCharacterStyle { style } if style.0.is_empty()))
             {
                 assert_eq!(
                     pipeline.capabilities(range, &intent).unwrap().decision,

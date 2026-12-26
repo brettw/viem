@@ -32,14 +32,12 @@ pub(super) fn rich_text_patches(
     } else {
         String::new()
     };
-    if edit.range.is_empty() {
-        if document.projection().text_tree().byte_len() != 0 {
+    if edit.range.is_empty()
+        && document.projection().text_tree().byte_len() != 0 {
             let at = insertion_point(document.projection(), edit.range.start, affinity)
                 .ok_or(DocumentError::AmbiguousProjection)?;
             runs = vec![at..at];
         }
-
-    }
     let source_at = plan.as_ref().map_or(runs[0].start, |plan| plan.insertion);
     let syntax = document.escape_markdown_source_text(source_at, &edit.replacement)?;
     let replacement = document.encoding().encode_fragment(&syntax)?;

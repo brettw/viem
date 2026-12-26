@@ -598,8 +598,8 @@ impl<'a> Loader<'a> {
                 let mut ends = Vec::new();
                 let mut skip = None;
                 for (kind, p, offsets, matchgroup, excludenl) in patterns {
-                    if kind == "end" || kind == "skip" {
-                        if !external_references(&p)?.is_empty() {
+                    if (kind == "end" || kind == "skip")
+                        && !external_references(&p)?.is_empty() {
                             // expanded only using captured literal text at runtime
                             validate_external_template(
                                 &p,
@@ -627,7 +627,6 @@ impl<'a> Loader<'a> {
                             }
                             continue;
                         }
-                    }
                     let compiled = VimPattern::compile_with_keyword(
                         &p,
                         self.case_ignore,

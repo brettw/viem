@@ -607,7 +607,7 @@ fn raw_mapping_keys(keys: &[Key], spelling: &str) -> Vec<u8> {
             _ => return spelling.as_bytes().to_vec(),
         };
         if modifiers != 0 {
-            let vim_modifiers = (modifiers & 7) << 1 | (modifiers & 8 != 0) as u8 * 0x80;
+            let vim_modifiers = ((modifiers & 7) << 1) | ((modifiers & 8 != 0) as u8 * 0x80);
             bytes.extend([0x80, 252, vim_modifiers]);
         }
         if let Some((second, third)) = code { bytes.extend([0x80, second, third]); }

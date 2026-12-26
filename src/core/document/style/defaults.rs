@@ -272,9 +272,8 @@ fn repair_default_graph(
     // keeps a long chain ending in a missing parent bounded during recovery.
     for style in sheet.character_styles.values() {
         if let Some(parent) = &style.based_on {
-            if !sheet.character_styles.contains_key(parent) {
-                if discard_character_dependency(sheet, &style.id, characters, &format!("missing parent {:?}", parent.0), diagnostics) { return true; }
-            }
+            if !sheet.character_styles.contains_key(parent)
+                && discard_character_dependency(sheet, &style.id, characters, &format!("missing parent {:?}", parent.0), diagnostics) { return true; }
         }
     }
     for style in sheet.block_styles.values() {
@@ -316,11 +315,8 @@ fn repair_default_graph(
         }
     }
     for style in sheet.character_styles.values() {
-        match sheet.character_chain(&style.id) {
-            Err(StyleError::InheritanceCycle(id)) => {
-                if discard_character_dependency(sheet, &id, characters, "inheritance cycle", diagnostics) { return true; }
-            }
-            _ => {}
+        if let Err(StyleError::InheritanceCycle(id)) = sheet.character_chain(&style.id) {
+            if discard_character_dependency(sheet, &id, characters, "inheritance cycle", diagnostics) { return true; }
         }
     }
     false

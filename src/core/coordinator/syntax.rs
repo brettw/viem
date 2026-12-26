@@ -75,6 +75,7 @@ pub struct CodeLanguagePolicy {
 /// The buffer's one Code style layer: its syntax service, publication state
 /// and progress. Every Code view of the buffer, including a diff's live
 /// side, shares it; nothing outside the styling path reads its fields.
+#[derive(Default)]
 pub(super) struct CodeLayer {
     pub(super) service: SyntaxService,
     pub(super) published: Option<(SyntaxInputIdentity, u64)>,
@@ -92,19 +93,6 @@ pub(super) struct CodeLayer {
     implicit_limited: bool,
 }
 
-impl Default for CodeLayer {
-    fn default() -> Self {
-        Self {
-            service: Default::default(),
-            published: None,
-            input_changed: None,
-            complete_progress: None,
-            pending_complete: None,
-            referenced_names: Vec::new(),
-            implicit_limited: false,
-        }
-    }
-}
 
 impl CodeLayer {
     /// Publish only finished, adjacent offscreen chunks together. A viewport

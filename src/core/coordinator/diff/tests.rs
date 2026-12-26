@@ -303,7 +303,7 @@ fn corresponding_tops_follow_lines_through_the_diff() {
 }
 
 fn lines(count: usize, edit: impl Fn(usize) -> Option<String>) -> String {
-    (0..count).filter_map(|line| edit(line)).map(|line| line + "\n").collect()
+    (0..count).filter_map(edit).map(|line| line + "\n").collect()
 }
 
 #[test]
@@ -1107,7 +1107,7 @@ fn typing_beside_collapsed_context_reflows_it_incrementally_like_a_fresh_diff() 
     assert_eq!(new.layout(new_view).unwrap().elided().runs(), expected);
     assert_eq!(base.layout(base_view).unwrap().elided().runs(), expected);
     let (mut fresh_base, fresh_base_view) = core(&lines(40, |line| Some(format!("line {line}"))));
-    let (mut fresh_new, fresh_new_view) = core(&String::from_utf8(new.document().source_bytes().to_vec()).unwrap());
+    let (mut fresh_new, fresh_new_view) = core(core::str::from_utf8(&new.document().source_bytes()).unwrap());
     let mut fresh = DiffSession::new(fresh_base.document(), fresh_new.document(), true);
     fresh.set_collapsed(true);
     fresh.sync(&mut fresh_base, fresh_base_view, &mut fresh_new, fresh_new_view).unwrap();

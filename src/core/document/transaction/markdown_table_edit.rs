@@ -481,7 +481,6 @@ impl Document {
             | TableEditIntent::ReplaceCells {
                 rows,
                 columns,
-                text: _,
                 ..
             }
             | TableEditIntent::SetCellsSemanticStyle { rows, columns, .. }

@@ -720,6 +720,10 @@ mod tests {
         assert!(!document.is_dirty());
     }
 }
+#[allow(
+    clippy::derivable_impls,
+    reason = "test builds pin each core's Code sheet"
+)]
 impl Default for MarkdownCodeSyntax {
     fn default() -> Self {
         Self {

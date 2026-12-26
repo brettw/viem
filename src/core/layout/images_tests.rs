@@ -38,7 +38,7 @@ impl TextMeasurementProvider for Images {
     }
 }
 fn document(source: &str) -> Document { Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap() }
-fn image<'a>(snapshot: &'a LayoutSnapshot, at: usize) -> &'a PositionedCluster {
+fn image(snapshot: &LayoutSnapshot, at: usize) -> &PositionedCluster {
     snapshot.rows.iter().flat_map(|row| &row.clusters).find(|c| c.text_range == (at..at+3)).unwrap()
 }
 fn region(document: &Document, view: &mut ViewLayout, engine: &mut LayoutEngine<Images>, id:u64, lines:std::ops::Range<usize>) -> LayoutJobCandidate {

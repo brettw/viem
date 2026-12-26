@@ -1479,7 +1479,7 @@ fn byte_offset_for_utf16(
 }
 
 fn shared_edge_bytes(a: &FormattedTextTree, b: &FormattedTextTree, reverse: bool, stats:&mut FormattedTextDiffStats) -> usize {
-    fn expand<'a>(stack: &mut Vec<(&'a Node, usize)>, reverse: bool) -> bool {
+    fn expand(stack: &mut Vec<(&Node, usize)>, reverse: bool) -> bool {
         let Some((node, _)) = stack.last() else { return false; };
         let View::Branch(lhs, rhs) = node.view() else { return false; };
         stack.pop();

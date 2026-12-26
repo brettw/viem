@@ -200,7 +200,7 @@ fn installed_vim_resolves_the_same_gui_colors() {
             let flag = |bit: u16| if resolved.flags & bit != 0 { "1" } else { "" };
             let actual = [fields[0].to_owned(), hex(resolved.foreground), hex(resolved.background),
                 flag(flags::BOLD).into(), flag(flags::ITALIC).into(), flag(flags::REVERSE).into(), flag(flags::UNDERLINE).into()].join(" ");
-            if actual.to_ascii_lowercase() != line.to_ascii_lowercase() {
+            if !actual.eq_ignore_ascii_case(line) {
                 failures.push(format!("{name}: viem `{actual}` vim `{line}`"));
             }
         }

@@ -455,11 +455,10 @@ impl StyleSheet {
                     .get(id)
                     .and_then(|s| s.based_on.as_ref()),
             };
-            if parent.is_some() || old_variant.is_none() {
-                if parent.as_ref() != existing {
+            if (parent.is_some() || old_variant.is_none())
+                && parent.as_ref() != existing {
                     return Err(StyleError::InvalidDefinitionMetadata(id.clone()));
                 }
-            }
         }
         let local = match ns {
             StyleNamespace::Block => {

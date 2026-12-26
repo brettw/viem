@@ -410,9 +410,7 @@ fn statements(lines: Vec<super::state::SourceLine>) -> Vec<super::state::SourceL
         }
         if source.windows(3).any(|s| s == b"=<<") {
             heredoc = source
-                .split(u8::is_ascii_whitespace)
-                .filter(|s| !s.is_empty())
-                .next_back()
+                .split(u8::is_ascii_whitespace).rfind(|s| !s.is_empty())
                 .map(|s| s.to_vec());
             result.push(line);
             continue;

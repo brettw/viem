@@ -100,7 +100,7 @@ fn indented_csharp_call_breaks_after_member_access_and_before_the_string() {
     assert_eq!(rows[0], "        Environment.");
     assert_eq!(rows[1], "GetEnvironmentVariable(");
     assert!(rows[2].starts_with("\"VIEM_"));
-    assert!(!rows.iter().any(|row| *row == "\""));
+    assert!(!rows.contains(&"\""));
 }
 
 #[test]
