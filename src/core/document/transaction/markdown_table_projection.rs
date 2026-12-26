@@ -521,7 +521,7 @@ impl Document {
             &mut next_id,
         );
         let (mut projection, mut range_work) = match splice {
-            Err(SpliceError::Declined(reason)) if html => return Ok(Regional::Declined(reason)),
+            Err(SpliceError::Declined(reason)) => return Ok(Regional::Declined(reason)),
             Err(SpliceError::Identity(super::super::BlockIdentityError::InvalidProjection)) if html => {
                 return Ok(Regional::Declined("HTML row splice failed"))
             }

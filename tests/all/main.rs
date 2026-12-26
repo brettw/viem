@@ -270,3 +270,5 @@ mod comment_style;
 
 mod markdown_tasks;
 mod markdown_task_structure;
+
+mod splice_decline_fallback;

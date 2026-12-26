@@ -325,13 +325,7 @@ impl Document {
                     source_patches,
                     authored_syntax,
                 );
-                attempt!(
-                    Strategy::LineLocal,
-                    match built {
-                        Ok(candidate) => Attempt::Verified(candidate),
-                        Err(error) => Attempt::Rejected(error),
-                    }
-                );
+                attempt!(Strategy::LineLocal, Attempt::regional(built));
             }
             Attempt::Rejected(error) => return Err(error),
             declined => {
@@ -528,7 +522,7 @@ impl Document {
         edits: &[TextEdit],
         source_patches: &[SourcePatch],
         authored_syntax: bool,
-    ) -> Result<TextEditCandidate, ModelTransactionError> {
+    ) -> Result<Regional<TextEditCandidate>, ModelTransactionError> {
         let new_source_end = rebase_source_boundary(
             region.old_source.end,
             source_patches,
@@ -622,7 +616,7 @@ impl Document {
             region.old_formatted.start..new_formatted_end,
         ));
         let mut next_projected_block_id = self.next_projected_block_id;
-        let (projection, splice_work) = splice_line_local_projection(
+        let (projection, splice_work) = match splice_line_local_projection(
             if self.format().is_code() {
                 &self.state().projection
             } else {
@@ -642,8 +636,13 @@ impl Document {
             source_patches,
             retained_separator,
             &mut next_projected_block_id,
-        )
-        .map_err(super::super::splice_document_error)?;
+        ) {
+            Ok(value) => value,
+            Err(SpliceError::Declined(reason)) => return Ok(Regional::Declined(reason)),
+            Err(SpliceError::Identity(error)) => {
+                return Err(super::super::block_identity_document_error(error).into())
+            }
+        };
         if !self.format().is_literal()
             && projection.hard_line_count() != self.projection().hard_line_count()
         {
@@ -669,7 +668,7 @@ impl Document {
             return Err(DocumentError::VerificationFailed.into());
         }
 
-        return Ok(TextEditCandidate {
+        return Ok(Regional::Verified(TextEditCandidate {
             state: self.state().successor(revision, source.clone(), projection, source_hard_lines),
             work: ProjectionWorkStatistics::regional(
                 regional_bytes.len(),
@@ -682,7 +681,7 @@ impl Document {
             block_ids_already_reconciled: true,
             next_projected_block_id,
             reprojected_region,
-        });
+        }));
     }
 
 
