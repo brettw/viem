@@ -23,20 +23,36 @@ impl Document {
     /// A request to leave the table whose last row holds `at`, and the caret
     /// in the new paragraph after it. With `remove_empty_row` the row must be
     /// an empty body row, which the exit removes.
-    pub(crate) fn table_exit_request(&self, at: usize, remove_empty_row: bool) -> Option<(ModelRequest, usize)> {
-        let exit = self.table_exit(at, remove_empty_row).ok()??;
-        Some((ModelRequest::ExitTable {
-            document: self.id(), revision: self.revision(), at, remove_empty_row,
-        }, exit.cursor()))
+    pub(crate) fn table_exit_request(
+        &self,
+        at: usize,
+        remove_empty_row: bool,
+    ) -> Option<(ModelRequest, usize)> {
+        let exit = self.queried_table_exit(at, remove_empty_row)?;
+        Some((
+            ModelRequest::ExitTable {
+                document: self.id(),
+                revision: self.revision(),
+                at,
+                remove_empty_row,
+            },
+            exit.cursor(),
+        ))
     }
 
     /// Whether `at` is on the last row of a table with nothing after it in
     /// the document, where moving down has nowhere else to go.
     pub(crate) fn is_on_final_table_row(&self, at: usize) -> bool {
         self.format() == Format::Markdown
-            && self.projection().table_at(at).and_then(|table| table.rows.last().map(|row| (table, row)))
-                .is_some_and(|(table, row)| row.range.start <= at && at <= row.range.end
-                    && table.range.end == self.projection().text_tree().byte_len())
+            && self
+                .projection()
+                .table_at(at)
+                .and_then(|table| table.rows.last().map(|row| (table, row)))
+                .is_some_and(|(table, row)| {
+                    row.range.start <= at
+                        && at <= row.range.end
+                        && table.range.end == self.projection().text_tree().byte_len()
+                })
     }
 
     /// A visible comment on the closing table line moves the structural
@@ -46,21 +62,47 @@ impl Document {
         if let Some(table) = projection.table_at(at) {
             return table.range.end == at;
         }
-        if projection.tables().is_empty() || projection.text_tree().byte_chunk_at(at).first() != Some(&b'\n') {
+        if projection.tables().is_empty()
+            || projection.text_tree().byte_chunk_at(at).first() != Some(&b'\n')
+        {
             return false;
         }
-        projection.blocks_for_region(&(at..at)).iter()
+        projection
+            .blocks_for_region(&(at..at))
+            .iter()
             .find(|block| block.markdown_html && block.range.end == at)
             .and_then(|block| block.range.start.checked_sub(1))
-            .and_then(|end| projection.table_at(end).filter(|table| table.html.is_some() && table.range.end == end))
-            .and_then(|table| self.table_exit(table.range.end, false).ok().flatten())
+            .and_then(|end| {
+                projection
+                    .table_at(end)
+                    .filter(|table| table.html.is_some() && table.range.end == end)
+            })
+            .and_then(|table| self.queried_table_exit(table.range.end, false))
             .is_some_and(|exit| exit.break_at == at)
     }
 
-    pub(super) fn prepare_table_exit(&self, at: usize, remove_empty_row: bool) -> Result<PreparedModelTransaction, ModelTransactionError> {
-        let exit = self.table_exit(at, remove_empty_row)?.ok_or(DocumentError::UnsupportedFormatting)?;
-        let nested = self.projection().table_at(at)
-            .is_some_and(|root| root.at_offset(at, None).is_some_and(|inner| inner.id != root.id));
+    /// The table exit for an availability query, which cannot report an
+    /// error. `table_exit` fails only when its own lookups disagree with
+    /// the projection, so debug builds stop there instead of hiding it.
+    fn queried_table_exit(&self, at: usize, remove_empty_row: bool) -> Option<TableExit> {
+        self.table_exit(at, remove_empty_row)
+            .inspect_err(|error| debug_assert!(false, "table exit query at {at} failed: {error:?}"))
+            .ok()
+            .flatten()
+    }
+
+    pub(super) fn prepare_table_exit(
+        &self,
+        at: usize,
+        remove_empty_row: bool,
+    ) -> Result<PreparedModelTransaction, ModelTransactionError> {
+        let exit = self
+            .table_exit(at, remove_empty_row)?
+            .ok_or(DocumentError::UnsupportedFormatting)?;
+        let nested = self.projection().table_at(at).is_some_and(|root| {
+            root.at_offset(at, None)
+                .is_some_and(|inner| inner.id != root.id)
+        });
         let separator = self.encoding().encode_fragment(&exit.separator)?;
         let cursor = exit.cursor();
         let mut patches = Vec::new();
@@ -103,16 +145,22 @@ impl Document {
             self.prepared_text_point(&prepared, cursor)?;
             return Ok(prepared);
         }
-        let table = projection.table_at(exit.tail.start).filter(|table| table.range.end == exit.tail.start);
+        let table = projection
+            .table_at(exit.tail.start)
+            .filter(|table| table.range.end == exit.tail.start);
         let blocks = projection.blocks_for_region(&(exit.tail.start..cursor));
-        let cell = blocks.iter().find(|block| block.range.end == exit.tail.start);
+        let cell = blocks
+            .iter()
+            .find(|block| block.range.end == exit.tail.start);
         let paragraph = blocks.iter().find(|block| block.range == (cursor..cursor));
         if !table.is_some_and(|table| table.rows.len() == exit.rows)
             || projection.table_at(cursor).is_some()
-            || !cell.zip(paragraph).is_some_and(|(cell, paragraph)| !paragraph.style.is_code_block()
-                && paragraph.quote_depth == cell.quote_depth
-                && paragraph.list_level() == cell.list_level()
-                && paragraph.list_item_owner() == cell.list_item_owner())
+            || !cell.zip(paragraph).is_some_and(|(cell, paragraph)| {
+                !paragraph.style.is_code_block()
+                    && paragraph.quote_depth == cell.quote_depth
+                    && paragraph.list_level() == cell.list_level()
+                    && paragraph.list_item_owner() == cell.list_item_owner()
+            })
         {
             return Err(DocumentError::VerificationFailed.into());
         }
@@ -120,19 +168,39 @@ impl Document {
         Ok(prepared)
     }
 
-    fn table_exit(&self, at: usize, remove_empty_row: bool) -> Result<Option<TableExit>, DocumentError> {
-        if self.format() != Format::Markdown { return Ok(None); }
-        let Some(root) = self.projection().table_at(at) else { return Ok(None) };
-        let Some((table, true)) = root.at_offset_with_editability(at, None) else { return Ok(None) };
-        let Some(row) = table.rows.last() else { return Ok(None) };
-        if at < row.range.start || at > row.range.end { return Ok(None); }
-        if remove_empty_row && (table.rows.len() < 2 || row.cells.iter().any(|cell| !cell.range.is_empty())) {
+    fn table_exit(
+        &self,
+        at: usize,
+        remove_empty_row: bool,
+    ) -> Result<Option<TableExit>, DocumentError> {
+        if self.format() != Format::Markdown {
             return Ok(None);
         }
-        let Some(cell) = super::super::edit_boundary::paragraph_at(self, row.range.start)? else { return Ok(None) };
+        let Some(root) = self.projection().table_at(at) else {
+            return Ok(None);
+        };
+        let Some((table, true)) = root.at_offset_with_editability(at, None) else {
+            return Ok(None);
+        };
+        let Some(row) = table.rows.last() else {
+            return Ok(None);
+        };
+        if at < row.range.start || at > row.range.end {
+            return Ok(None);
+        }
+        if remove_empty_row
+            && (table.rows.len() < 2 || row.cells.iter().any(|cell| !cell.range.is_empty()))
+        {
+            return Ok(None);
+        }
+        let Some(cell) = super::super::edit_boundary::paragraph_at(self, row.range.start)? else {
+            return Ok(None);
+        };
         let lines = &self.state().source_hard_lines;
         // A table without body rows ends with its delimiter row.
-        let Some(last) = table.source_rows.last() else { return Ok(None) };
+        let Some(last) = table.source_rows.last() else {
+            return Ok(None);
+        };
         let html = table.html.is_some();
         if table.html.as_ref().is_some_and(|h| !h.editable)
             || remove_empty_row
@@ -163,9 +231,17 @@ impl Document {
                 remove_row,
             }));
         }
-        let position = if html {exit_at.saturating_sub(1)} else {last.source_range.start};
-        let Some(index) = lines.line_at_offset(position) else { return Ok(None) };
-        let Some((line, content, terminated)) = self.table_row_line(index) else { return Ok(None) };
+        let position = if html {
+            exit_at.saturating_sub(1)
+        } else {
+            last.source_range.start
+        };
+        let Some(index) = lines.line_at_offset(position) else {
+            return Ok(None);
+        };
+        let Some((line, content, terminated)) = self.table_row_line(index) else {
+            return Ok(None);
+        };
         let prefix = &content[..self.markdown_container_prefix_len(&content)];
         // A list item keeps its whole continuation indent; outside lists,
         // only quote markers carry over to the new paragraph.
@@ -180,28 +256,38 @@ impl Document {
             // new paragraph.
             ending.repeat(if terminated { 2 } else { 3 })
         } else {
-            format!("{ending}{}{ending}{continuation}<span></span>", continuation.trim_end_matches([' ', '\t']))
+            format!(
+                "{ending}{}{ending}{continuation}<span></span>",
+                continuation.trim_end_matches([' ', '\t'])
+            )
         };
-        let encoded = |text: &str| self.encoding().encode_fragment(text).map(|bytes| bytes.len());
+        let encoded = |text: &str| {
+            self.encoding()
+                .encode_fragment(text)
+                .map(|bytes| bytes.len())
+        };
         let end = line.start + encoded(&content)?;
         if html {
             // A row and its closing table tag can share a physical line.
             // Delete only the row, and insert the exit after the entire grid.
-            let break_at = if line.start + encoded(content.trim_end_matches([' ', '\t']))? == exit_at {
-                table.range.end
-            } else {
-                let suffix = self.physical_source_text(exit_at..end)?;
-                let Some(last) = super::super::html::table_line_comment_end(&suffix) else {
-                    return Ok(None);
+            let break_at =
+                if line.start + encoded(content.trim_end_matches([' ', '\t']))? == exit_at {
+                    table.range.end
+                } else {
+                    let suffix = self.physical_source_text(exit_at..end)?;
+                    let Some(last) = super::super::html::table_line_comment_end(&suffix) else {
+                        return Ok(None);
+                    };
+                    let point = exit_at + encoded(&suffix[..last])?;
+                    let mapped = self
+                        .projection()
+                        .map_source_boundary(self.revision(), point, BoundaryAffinity::Upstream)
+                        .map_err(|_| DocumentError::AmbiguousProjection)?;
+                    if mapped.formatted_offset <= table.range.end {
+                        return Ok(None);
+                    }
+                    mapped.formatted_offset
                 };
-                let point = exit_at + encoded(&suffix[..last])?;
-                let mapped = self.projection().map_source_boundary(self.revision(), point, BoundaryAffinity::Upstream)
-                    .map_err(|_| DocumentError::AmbiguousProjection)?;
-                if mapped.formatted_offset <= table.range.end {
-                    return Ok(None);
-                }
-                mapped.formatted_offset
-            };
             return Ok(Some(TableExit {
                 break_at,
                 tail: if remove_empty_row {
@@ -216,9 +302,16 @@ impl Document {
             }));
         }
         let (tail, start) = if remove_empty_row {
-            let Some(previous) = index.checked_sub(1).and_then(|index| self.table_row_line(index))
-                else { return Ok(None) };
-            (row.range.start - 1..table.range.end, previous.0.start + encoded(&previous.1)?)
+            let Some(previous) = index
+                .checked_sub(1)
+                .and_then(|index| self.table_row_line(index))
+            else {
+                return Ok(None);
+            };
+            (
+                row.range.start - 1..table.range.end,
+                previous.0.start + encoded(&previous.1)?,
+            )
         } else {
             (table.range.end..table.range.end, end)
         };
@@ -243,7 +336,9 @@ impl Document {
         // are content.
         let content = match self.file_format() {
             FileFormat::Unix => text.strip_suffix('\n'),
-            FileFormat::Dos => text.strip_suffix("\r\n").or_else(|| text.strip_suffix('\n')),
+            FileFormat::Dos => text
+                .strip_suffix("\r\n")
+                .or_else(|| text.strip_suffix('\n')),
             FileFormat::Mac => text.strip_suffix('\r'),
         };
         Some((line, content.unwrap_or(text).to_owned(), content.is_some()))

@@ -1190,13 +1190,20 @@ impl Document {
                     .pipeline()
                     .is_ok_and(|(format, _, _)| format == Format::Markdown)
             {
-                if let Ok(Some(put)) = self.prepare_markdown_block_put(
+                match self.prepare_markdown_block_put(
                     origin,
                     before,
                     &export.source_text,
                     &export.source_plain_text,
                 ) {
-                    return Ok(Some(put));
+                    Ok(Some(put)) => return Ok(Some(put)),
+                    Ok(None) => {}
+                    // This plain-Markdown formulation also not applying
+                    // leaves the rich put's error as the explanation.
+                    Err(error)
+                        if paste_formulation_rejected(&error)
+                            || spelling_did_not_verify(&error) => {}
+                    Err(error) => return Err(error),
                 }
             }
         }

@@ -23,14 +23,6 @@
 
 ## Error handling
 
-- **Report the right error from the Markdown block-put fallback.** In
-  [clipboard_fragment.rs](src/core/document/transaction/clipboard_fragment.rs),
-  when the fallback after a failed rich linewise put also fails, its own error
-  is dropped and the first attempt's is reported.
-- **Trace internal failures in table availability checks.**
-  `table_exit_request` and `is_on_final_table_row` in
-  [markdown_table_exit.rs](src/core/document/transaction/markdown_table_exit.rs)
-  turn any internal error into "not available" with no trace.
 
 ## Tests
 
