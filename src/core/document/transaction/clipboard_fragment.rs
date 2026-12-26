@@ -800,10 +800,11 @@ impl Document {
             for affinity in [None, Some(BoundaryAffinity::Upstream), Some(BoundaryAffinity::Downstream)] {
                 let mut edit = FormattedPayloadEdit::new(range.clone(), payload.clone());
                 edit.boundary_affinity = affinity;
-                if let Ok(prepared) = self.prepare_formatted_payload_edits(vec![edit])
-                    .and_then(|prepared| verify_styles(prepared, &export, range.clone(), whole, self))
-                {
-                    return Ok(Some(prepared));
+                match self.prepare_formatted_payload_edits(vec![edit])
+                    .and_then(|prepared| verify_styles(prepared, &export, range.clone(), whole, self)) {
+                    Ok(prepared) => return Ok(Some(prepared)),
+                    Err(error) if paste_formulation_rejected(&error) => {}
+                    Err(error) => return Err(error),
                 }
             }
             if simple_inline && export.source_bytes.is_empty() && !export.source_plain_text.is_empty() {
@@ -962,10 +963,11 @@ impl Document {
         if simple_inline || self.format() == Format::Markdown
             && !export.requires_source_semantics && !export.inline_links.is_empty()
         {
-            if let Ok(prepared) = self.prepare_normalized_clipboard_fragment(range.clone(), &export)
-                .and_then(|prepared| verify_styles(prepared, &export, range, whole, self))
-            {
-                return Ok(Some(prepared));
+            match self.prepare_normalized_clipboard_fragment(range.clone(), &export)
+                .and_then(|prepared| verify_styles(prepared, &export, range, whole, self)) {
+                Ok(prepared) => return Ok(Some(prepared)),
+                Err(error) if paste_formulation_rejected(&error) => {}
+                Err(error) => return Err(error),
             }
         }
         Err(error)

@@ -300,10 +300,12 @@ impl Document {
             Ok(SourcePatch::primary(range,
                 self.encoding().encode_fragment(&edit.replacement)?))
         }).collect::<Result<Vec<_>, DocumentError>>()?;
-        if let Ok(prepared) = self.prepare_text_edits_with_patches(
+        match self.prepare_text_edits_with_patches(
             edits.to_vec(), Some(literal_patches),
         ) {
-            return Ok(Some(prepared));
+            Ok(prepared) => return Ok(Some(prepared)),
+            Err(error) if spelling_did_not_verify(&error) => {}
+            Err(error) => return Err(error),
         }
         let mut patches = base;
         for (range, html) in regions {
@@ -614,10 +616,10 @@ impl Document {
                 Ok(patches)
             })();
             if let Ok(patches) = patches {
-                if let Ok(prepared) =
-                    self.prepare_text_edits_with_patches(edits.to_vec(), Some(patches.clone()))
-                {
-                    return Ok(Some(prepared));
+                match self.prepare_text_edits_with_patches(edits.to_vec(), Some(patches.clone())) {
+                    Ok(prepared) => return Ok(Some(prepared)),
+                    Err(error) if spelling_did_not_verify(&error) => {}
+                    Err(error) => return Err(error),
                 }
                 if edits.len() == 1
                     && edits[0].replacement.is_empty()
@@ -635,10 +637,10 @@ impl Document {
                             let mut retained = patches.clone();
                             retained[first].replacement =
                                 self.encoding().encode_fragment(syntax)?;
-                            if let Ok(prepared) =
-                                self.prepare_text_edits_with_patches(edits.to_vec(), Some(retained))
-                            {
-                                return Ok(Some(prepared));
+                            match self.prepare_text_edits_with_patches(edits.to_vec(), Some(retained)) {
+                                Ok(prepared) => return Ok(Some(prepared)),
+                                Err(error) if spelling_did_not_verify(&error) => {}
+                                Err(error) => return Err(error),
                             }
                         }
                     }
@@ -657,8 +659,10 @@ impl Document {
                 if let Some(patches) = super::super::markdown_code::join_following_into_pre(self, code, following, &edit.range, &edit.replacement)? {
                     let patches = patches.into_iter().map(|(range, syntax)| Ok(SourcePatch::primary(range, self.encoding().encode_fragment(&syntax)?)))
                         .collect::<Result<Vec<_>, DocumentError>>()?;
-                    if let Ok(prepared) = self.prepare_text_edits_with_patches(edits.to_vec(), Some(patches)) {
-                        return Ok(Some(prepared));
+                    match self.prepare_text_edits_with_patches(edits.to_vec(), Some(patches)) {
+                        Ok(prepared) => return Ok(Some(prepared)),
+                        Err(error) if spelling_did_not_verify(&error) => {}
+                        Err(error) => return Err(error),
                     }
                 }
             }

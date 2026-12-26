@@ -1142,10 +1142,10 @@ impl Document {
             // text-edit preparation. An edit that route cannot verify, such as
             // a delimiter typed into a fenced list item, keeps the complete
             // reparse below as its reference behavior.
-            if let Ok(prepared) =
-                self.prepare_text_edits_with_patches(logical_edits.to_vec(), Some(patches))
-            {
-                return Ok(Some(prepared));
+            match self.prepare_text_edits_with_patches(logical_edits.to_vec(), Some(patches)) {
+                Ok(prepared) => return Ok(Some(prepared)),
+                Err(error) if spelling_did_not_verify(&error) => {}
+                Err(error) => return Err(error),
             }
         }
         Ok(None)

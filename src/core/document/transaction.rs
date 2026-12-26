@@ -233,3 +233,20 @@ mod prepared_cursor_tests {
         );
     }
 }
+
+/// Whether an alternative source spelling failed only because its result
+/// did not verify, so a caller may try another spelling.
+fn spelling_did_not_verify(error: &ModelTransactionError) -> bool {
+    matches!(error, ModelTransactionError::Document(DocumentError::VerificationFailed))
+}
+
+/// Whether a paste formulation failed because its payload cannot reproject
+/// or its styles were not reproduced, so a caller may try another one.
+fn paste_formulation_rejected(error: &ModelTransactionError) -> bool {
+    matches!(
+        error,
+        ModelTransactionError::Document(
+            DocumentError::FormattedPayloadCannotReproject | DocumentError::UnsupportedFormatting
+        )
+    )
+}
