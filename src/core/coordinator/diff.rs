@@ -1511,5 +1511,4 @@ impl<P: TextMeasurementProvider> Core<P> {
 }
 
 #[cfg(test)]
-#[path = "diff_tests.rs"]
 mod tests;

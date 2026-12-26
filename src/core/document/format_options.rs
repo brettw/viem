@@ -2,7 +2,6 @@
 use super::syntax::vim::{VimPattern, VimRegexLimits};
 use unicode_segmentation::UnicodeSegmentation;
 
-#[path = "comment_profiles.rs"]
 mod language_profiles;
 pub use language_profiles::default_comments;
 

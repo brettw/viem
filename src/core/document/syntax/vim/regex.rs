@@ -7,14 +7,10 @@ use regex_automata::{
 };
 use std::sync::Arc;
 
-#[path = "regex/keyword.rs"]
 mod keyword;
 #[cfg(test)]
-#[path = "regex/tests.rs"]
 mod tests;
-#[path = "regex/translate.rs"]
 mod translate;
-#[path = "regex/vm.rs"]
 mod vm;
 pub use keyword::VimKeyword;
 

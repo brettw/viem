@@ -801,7 +801,7 @@ Widths use portable Unicode source columns, independent of fonts, zoom and windo
 size, including Markdown prefixes and syntax. Reflow keeps unbreakable words,
 list markers, hanging indents and comment leaders, is one undo unit that leaves
 registers alone, preserves untouched bytes and line endings, and stays local.
-Comment defaults come from Vim 9.2's ftplugins (`comment_profiles.rs`).
+Comment defaults come from Vim 9.2's ftplugins (`format_options/language_profiles.rs`).
 
 ## Input, selection and clipboard
 

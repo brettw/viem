@@ -364,8 +364,8 @@ enum EVPrelayoutFixtures {
     static func rust(targetBytes: Int) throws -> String {
         var checkout = URL(fileURLWithPath: #filePath)
         for _ in 0..<5 { checkout.deleteLastPathComponent() }
-        let sources = ["src/core/layout/tables.rs", "src/core/layout/height_index.rs", "src/core/coordinator/search.rs",
-                       "src/core/layout/unwrapped.rs"]
+        let sources = ["src/core/layout/engine/tables.rs", "src/core/layout/height_index.rs", "src/core/coordinator/search.rs",
+                       "src/core/layout/engine/unwrapped.rs"]
         var output = ""
         for path in sources where output.utf8.count < targetBytes {
             output += try String(contentsOf: checkout.appendingPathComponent(path), encoding: .utf8)

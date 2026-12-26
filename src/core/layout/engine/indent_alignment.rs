@@ -233,7 +233,6 @@ impl IndentSnapshot {
 }
 
 #[cfg(test)]
-#[path = "indent_snapshot_tests.rs"]
 mod snapshot_tests;
 
 /// Return the line's index summary from a fresh scan of its ASCII indent,

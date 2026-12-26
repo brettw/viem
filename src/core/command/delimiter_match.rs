@@ -292,5 +292,4 @@ pub(super) fn matching_delimiter(lines: &HardLineSnapshot, at: usize, rules: Mat
 }
 
 #[cfg(test)]
-#[path = "delimiter_match_tests.rs"]
 mod tests;

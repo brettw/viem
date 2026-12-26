@@ -3,7 +3,6 @@
 use super::*;
 
 #[cfg(test)]
-#[path = "review_tests.rs"]
 mod review_tests;
 
 impl Loader<'_> {

@@ -542,5 +542,4 @@ pub(super) fn marker_plan(
 }
 
 #[cfg(test)]
-#[path = "whitespace_tests.rs"]
 mod tests;

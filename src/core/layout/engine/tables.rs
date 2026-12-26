@@ -1,12 +1,8 @@
 //! Content-sized table geometry. Source alignment changes advances only; rich
 //! tables retain one presentation band per row and independent cell caret stops.
-#[path = "tables_bidi.rs"]
 mod bidi;
-#[path = "tables_progress.rs"]
 mod progress;
-#[path = "tables_sizing.rs"]
 mod sizing;
-#[path = "tables_html.rs"]
 mod html;
 use sizing::Track;
 use super::*;

@@ -8,7 +8,6 @@
 //! Substitution uses the versioned portable Regex v2 language and semantic
 //! hard-line assertions. Replacement captures retain their formatted content.
 
-#[path = "ex_regions.rs"]
 mod regions;
 pub use super::ex_addresses::{ExLineDomain, ResolvedExAddresses, ResolvedExLine, ResolvedExRange};
 

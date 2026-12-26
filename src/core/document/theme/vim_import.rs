@@ -485,5 +485,4 @@ pub fn unique_theme_name(stem: &str, existing: &[&str]) -> String {
 }
 
 #[cfg(test)]
-#[path = "vim_import_tests.rs"]
 mod tests;

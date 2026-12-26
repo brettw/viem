@@ -48,11 +48,6 @@
   after linewise deletion (it needs a tree-based grapheme floor that matches
   UAX #29 on flat text), identity reconciliation of complete candidates
   (`install_reconciled_block_ids`) and `:%s` verification (two copies).
-- **Move the remaining `#[path]` modules into folders:**
-  [layout/engine.rs](src/core/layout/engine.rs) (7),
-  [layout/tables.rs](src/core/layout/tables.rs) (4),
-  [syntax/vim/regex.rs](src/core/document/syntax/vim/regex.rs) (4) and about 11
-  single ones.
 - **Tidy the repo root:** `eraseme.cc` and `cmds.txt` are committed there.
 - **Reduce clippy warnings** (659 crate-wide).
 

@@ -26,28 +26,21 @@ use std::ops::Range;
 use std::sync::Arc;
 use unicode_segmentation::UnicodeSegmentation;
 
-#[path = "tables.rs"]
 pub(super) mod tables;
-#[path = "unwrapped.rs"]
 mod unwrapped;
 pub use tables::{TableCellGeometry, TableGeometry};
 use unwrapped::{HorizontalMaterialization, UnwrappedSummaryCache};
-#[path = "indent_alignment.rs"]
 pub(crate) mod indent_alignment;
-#[path = "whitespace_geometry.rs"]
 mod whitespace_geometry;
 use whitespace_geometry::attach_whitespace_units;
 
 #[cfg(test)]
-#[path = "code_wrap_tests.rs"]
 mod code_wrap_tests;
 
 #[cfg(test)]
-#[path = "adjacent_regions_tests.rs"]
 mod adjacent_regions_tests;
 
 #[cfg(test)]
-#[path = "scroll_extent_tests.rs"]
 mod scroll_extent_tests;
 
 pub(super) const MAX_SHAPE_FRAGMENT_BYTES: usize = 4096;

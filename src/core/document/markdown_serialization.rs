@@ -5,7 +5,6 @@ use super::{
 };
 use std::{collections::BTreeSet, ops::Range};
 use unicode_segmentation::UnicodeSegmentation;
-#[path = "markdown_serialization_containers.rs"]
 pub(super) mod containers;
 
 struct MarkdownWriter {

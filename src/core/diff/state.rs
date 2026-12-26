@@ -687,5 +687,4 @@ fn pair_lines(
 }
 
 #[cfg(test)]
-#[path = "state_tests.rs"]
 mod tests;

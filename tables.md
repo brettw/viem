@@ -446,8 +446,8 @@ the simplest inputs. Separate these responsibilities in the core.
 
 ### Bounded layout
 
-Extend [table layout](src/core/layout/tables.rs) and its
-[progressive measurement](src/core/layout/tables_progress.rs). Separate
+Extend [table layout](src/core/layout/engine/tables.rs) and its
+[progressive measurement](src/core/layout/engine/tables/progress.rs). Separate
 intrinsic measurements from per-view width allocation and wrapped heights.
 
 - Reuse valid shaping across resizes. Invalidate changed dependencies

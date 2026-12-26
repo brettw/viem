@@ -3,7 +3,6 @@ use super::Encoding;
 use std::fmt;
 use std::ops::Range;
 
-#[path = "logical_units.rs"]
 mod logical_units;
 pub(crate) use logical_units::{LogicalUnits, Units};
 
