@@ -233,7 +233,7 @@ impl CommandInterpreter {
                         active_row: last, active_column: table.columns.len() - 1,
                     };
                     self.table_cells = extent.including_spans(table).ok()
-                        .map(|expanded| tables::TableCellSelection::new(table, &expanded));
+                        .map(|expanded| tables::TableCellSelection::new(table, &expanded, &extent));
                 }
             }
         }
@@ -578,6 +578,9 @@ impl CommandInterpreter {
                     document.restore_edit_group_depth(group_depth);
                 }
                 output.merge(next);
+                if shifted && self.promote_cross_cell_selection(document) {
+                    output.mode_changed = true;
+                }
                 return Ok(Some(output));
             }
             return Ok(None);

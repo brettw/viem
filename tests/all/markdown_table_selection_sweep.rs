@@ -102,7 +102,8 @@ fn exercise(source: &str, anchor: usize, active: usize, input: InputEvent) {
         assert_eq!(fresh.text(), text, "{label}");
     } else {
         let mut expected = source.to_owned();
-        let mut target = 3 * selection.anchor_row + selection.anchor_column;
+        // Expansion changes the selected slots, never the replacement cell.
+        let mut target = anchor;
         if source == SPANS {
             target = [0, 1, 1, 0, 4, 5][target];
         }

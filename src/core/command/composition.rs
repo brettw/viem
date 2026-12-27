@@ -307,14 +307,17 @@ impl CompositionSession {
                 });
             }
         }
-        if let Some(selection) = commands.table_selection(document) {
-            let (mut prepared, caret_offset) = document.prepare_table_edit(
-                document.id(), document.revision(), crate::document::TableEditIntent::ReplaceCells {
-                    table: selection.table, rows: selection.rows(), columns: selection.columns(),
-                    text: assisted.marked_text.clone(), anchor_row: selection.anchor_row,
-                    anchor_column: selection.anchor_column,
-                },
-            ).map_err(composition_model_error)?;
+        // Whole-table selections use the ordinary text target set at Begin.
+        if let Some(selection) = commands.table_selection(document).filter(|selection| {
+            document.projection().table_by_id(selection.table)
+                .is_some_and(|table| !selection.covers_table(table))
+        }) {
+            let intent = commands
+                .replace_cells_intent(document, &selection, assisted.marked_text.clone())
+                .map_err(CompositionError::Document)?;
+            let (mut prepared, caret_offset) = document
+                .prepare_table_edit(document.id(), document.revision(), intent)
+                .map_err(composition_model_error)?;
             document.attach_prepared_source_map(&mut prepared).map_err(composition_model_error)?;
             return Ok(CompositionCommitRequest {
                 document_id: self.target.document_id,

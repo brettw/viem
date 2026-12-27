@@ -512,6 +512,16 @@ line within one cell and a physical source line are distinct.
   intersected span in full. Preserve anchor, direction and active cell.
   Cover each origin once. A rectangle stays in one grid. Crossing into a
   nested grid from its parent includes the containing cell as a unit.
+- A Shift-click or Shift-extended keyboard selection from one cell into
+  another of the same grid becomes the rectangle of those cells and keeps
+  its Visual, Select or native policy. Shift+Arrow then moves the active
+  cell, stepping past whole spans; Shift+Home and Shift+End reach the
+  row's edges; the table's edge leaves the rectangle unchanged. With Vim
+  selection behavior, `c` and `s` clear the cells as `d` does and insert
+  in the first. `r`, `~`, `u`, `U`, `g~`, `gu`, `gU` and `g?` edit the
+  text of every selected origin in one transaction, keeping cell lines.
+  Markdown cannot indent table content, so `<` and `>` end the selection
+  without an edit, as unavailable Preview shifts do.
 - Keep [pipe-table command behavior](tests/all/markdown_table_commands.rs).
   With Visual line meaning, `dd` on a soft line removes its text without
   adding a newline or deleting a neighbor. Follow the
@@ -565,7 +575,7 @@ covered slots to their owner. Preserve ordinary rectangular selections on
 right-click as well as full rows and columns. A header control, gutter,
 caption or hole supplies no cell content. Keep nested targets in their
 own grid. Keyboard context menus use the selection or caret cell.
-Use the same rules for [keyboard cell selections](TODO.md) and native
+Use the same rules for keyboard cell selections and native
 accessibility actions. Dismissing the menu leaves selection and caret intact.
 
 #### Merge cells

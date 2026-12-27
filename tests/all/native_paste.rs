@@ -745,7 +745,7 @@ fn copied_markdown_fragments_paste_inside_inline_contexts() {
         ("*it*", 0..1, 1), ("a*b*c", 0..1, 1), ("`a\nb`", 0..1, 1),
         ("**bold**", 0..4, 4), ("- [ ] task", 1..3, 0), ("**bold**", 0..1, 1),
         ("a**b**c", 0..1, 1), ("a\n***\nb", 0..1, 3), ("- > quote in list", 5..8, 0),
-        ("| **bold** | _it_ |\n| --- | --- |\n| a | b |", 0..9, 8)] {
+        ("| **bold** | _it_ |\n| --- | --- |\n| a | b |", 0..4, 8)] {
         let mut core = Core::new(Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap());
         let view = core.add_view(MockTextMeasurementProvider::new(), 600., 300.);
         core_key(&mut core, view, Key::Char('i'));

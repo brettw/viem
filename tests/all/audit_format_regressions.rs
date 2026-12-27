@@ -20,8 +20,11 @@ fn verify(
     let result = core.document().source_bytes();
     let reopened = Document::from_bytes(result.clone(), Encoding::Utf8, Format::Markdown).unwrap();
     assert_eq!(reopened.text(), core.document().text());
-    core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(Key::Escape)))
-        .unwrap();
+    // A selection of table cells returns to Insert, so leave that as well.
+    for _ in 0..2 {
+        core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(Key::Escape)))
+            .unwrap();
+    }
     core.handle_with_layout(view, CoreEvent::Input(InputEvent::key('u')))
         .unwrap();
     assert_eq!(core.document().source_bytes(), source.as_bytes());

@@ -1190,11 +1190,12 @@ fn selection_reaching_into_a_table_from_outside_selects_the_whole_table() {
             assert_eq!(selection.range(), expected, "{source:?}: {anchor} -> {active}");
             assert_eq!(selection.active(), active, "the caret stays where it was placed");
         }
-        // A selection within one table keeps its exact cell-local extent.
+        // A selection from one cell into another of the same table selects cells.
         let last = text[..table.end].rfind('y').unwrap();
         place(&mut core, view, inside, false);
         place(&mut core, view, last, true);
-        assert_eq!(core.list_selection_identity(view).unwrap().range(), inside..last, "{source:?}");
+        let cells = core.table_selection(view).unwrap().unwrap();
+        assert_eq!((cells.rows(), cells.columns()), (0..2, 1..2), "{source:?}");
     }
     // Deleting or replacing such a selection removes the text and the table.
     let source = "before\n\n| A | B |\n| - | - |\n| x | y |\n\nafter";

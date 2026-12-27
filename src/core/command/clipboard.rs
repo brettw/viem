@@ -158,14 +158,7 @@ impl super::CommandInterpreter {
                     .prepare_table_edit(
                         document.id(),
                         document.revision(),
-                        crate::document::TableEditIntent::ReplaceCells {
-                            table: extent.table,
-                            rows: extent.rows(),
-                            columns: extent.columns(),
-                            text: value.text.clone(),
-                            anchor_row: extent.anchor_row,
-                            anchor_column: extent.anchor_column,
-                        },
+                        self.replace_cells_intent(document, &extent, value.text.clone())?,
                     )
                     .map_err(command_document_error)?;
                 document

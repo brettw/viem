@@ -2773,6 +2773,64 @@ fn benign_status(r: &Res) -> bool {
     }
 }
 
+/// A partial rectangle clears each selected origin and puts new text only
+/// in its anchor. A whole grid is replaced as a single text selection.
+fn expected_selection_text(
+    h: &H,
+    range: std::ops::Range<usize>,
+    anchor: usize,
+    replacement: &str,
+) -> String {
+    use viem_core::document::MarkdownTable;
+
+    fn find_grid(grid: &MarkdownTable, id: u64) -> Option<&MarkdownTable> {
+        if grid.id == id {
+            return Some(grid);
+        }
+        grid.rows
+            .iter()
+            .flat_map(|row| &row.cells)
+            .filter_map(|cell| cell.nested.as_deref())
+            .flatten()
+            .find_map(|child| find_grid(child, id))
+    }
+
+    let mut expected = h.text().to_owned();
+    if let Some(selection) = h.core.table_selection(h.view).unwrap() {
+        let table = h
+            .core
+            .document()
+            .projection()
+            .tables()
+            .iter()
+            .find_map(|grid| find_grid(grid, selection.table))
+            .expect("selected grid");
+        if selection.rows().len() != table.rows.len()
+            || selection.columns().len() != table.columns.len()
+        {
+            for r in selection.rows().rev() {
+                for c in selection.columns().rev() {
+                    let cell = &table.rows[r].cells[c];
+                    if table.html.is_some() && cell.missing {
+                        continue;
+                    }
+                    // Use the original pointer position, even when a span
+                    // extended the selection beyond the starting cell.
+                    let text = if (cell.range.start..=cell.range.end).contains(&anchor) {
+                        replacement
+                    } else {
+                        ""
+                    };
+                    expected.replace_range(cell.range.clone(), text);
+                }
+            }
+            return expected;
+        }
+    }
+    expected.replace_range(range, replacement);
+    expected
+}
+
 fn probe_selection(seed: &Seed, sink: &Sink, max_pairs: usize) {
     let Ok(base) = H::open(seed, probe_width(), H_) else {
         return;
@@ -2920,6 +2978,14 @@ fn probe_selection(seed: &Seed, sink: &Sink, max_pairs: usize) {
                     h.mode(),
                     op_label(op)
                 );
+                let replacement = match op.as_slice() {
+                    [Act::Key { key }] if key == "BS" || key == "Del" => Some(""),
+                    [Act::Text { text }] if text == "x" => Some("x"),
+                    [Act::Compose { text, commit: true }] if text == "é" => Some("é"),
+                    _ => None,
+                };
+                let expected =
+                    replacement.map(|text| expected_selection_text(&h, selected, a, text));
                 let results = h.acts(op);
                 let mut failed = false;
                 for r in &results {
@@ -2960,49 +3026,26 @@ fn probe_selection(seed: &Seed, sink: &Sink, max_pairs: usize) {
                 if failed {
                     continue;
                 }
-                // Deleting a nonempty selection must remove its text.
-                if matches!(op.as_slice(), [Act::Key { key }] if key == "BS" || key == "Del") {
-                    let (s, e) = (start.min(end), start.max(end));
-                    let mut expected = before_text.clone();
-                    expected.replace_range(s..e, "");
-                    if h.text() != expected && h.text() == before_text {
-                        sink.add(finding(
-                            &h,
-                            "selection_delete_noop",
-                            &op_label(op),
-                            ctx.clone(),
-                            String::new(),
-                        ));
-                    } else if h.text() != expected {
-                        sink.add(finding(
-                            &h,
-                            "selection_delete_mismatch",
-                            &op_label(op),
-                            ctx.clone(),
-                            format!("expected {expected:?} got {:?}", h.text()),
-                        ));
-                    }
-                }
-                let replacement = match op.as_slice() {
-                    [Act::Text { text }] if text == "x" => Some("x"),
-                    [Act::Compose { text, commit: true }] if text == "é" => Some("é"),
-                    _ => None,
-                };
-                if let Some(replacement) = replacement {
-                    let (s, e) = (start.min(end), start.max(end));
-                    let mut expected = before_text.clone();
-                    expected.replace_range(s..e, replacement);
-                    if h.text() != expected {
-                        sink.add(finding(
-                            &h,
-                            "selection_replace_mismatch",
-                            &op_label(op),
-                            ctx.clone(),
-                            format!("expected {expected:?} got {:?}", h.text()),
-                        ));
-                    }
+                if let Some(expected) = expected.filter(|text| h.text() != text) {
+                    let kind = match replacement {
+                        Some("") if h.text() == before_text => "selection_delete_noop",
+                        Some("") => "selection_delete_mismatch",
+                        _ => "selection_replace_mismatch",
+                    };
+                    sink.add(finding(
+                        &h,
+                        kind,
+                        &op_label(op),
+                        ctx.clone(),
+                        format!("expected {expected:?} got {:?}", h.text()),
+                    ));
                 }
                 let _ = h.act(&Act::Key { key: "Esc".into() });
+                // Dismissing a cell selection can resume Insert. Leave it
+                // before sending the Normal-mode undo key.
+                if matches!(h.mode(), Mode::Insert | Mode::Replace) {
+                    let _ = h.act(&Act::Key { key: "Esc".into() });
+                }
                 let after = h.bytes();
                 if after != before_bytes {
                     let r = undo_until(&mut h, &before_bytes, undo_units(op));

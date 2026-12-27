@@ -5393,6 +5393,10 @@ impl<P: TextMeasurementProvider> Core<P> {
                 commands.begin_pointer_gesture(&self.document);
             }
         }
+        // Shift-click from one cell into another selects cells, as a drag does.
+        if extend_selection && !keep_pointer_viewport {
+            commands.promote_cross_cell_selection(&self.document);
+        }
 
         // A gutter gesture already names an exact displayed row. Its complete
         // logical end may lie far outside horizontal materialization; selecting
@@ -9679,24 +9683,21 @@ impl<P: TextMeasurementProvider> Core<P> {
                 {
                     return Err(CoreError::Composition(CompositionError::AlreadyActive));
                 }
-                // A rectangle is not its source/text hull. The transient IME
-                // overlay belongs to the anchor cell; commit still consumes
-                // the exact semantic rectangle retained by the controller.
+                // A whole grid is replaced as text. For a partial rectangle
+                // only the anchor cell hosts the transient IME overlay.
                 let target = if let Some(selection) = self.table_selection(view_id)? {
                     CompositionSession::begin(&self.document, target)?;
                     let table = self
                         .document
                         .projection()
-                        .tables()
-                        .iter()
-                        .find(|table| table.id == selection.table)
-                        .expect("validated table selection");
-                    CompositionTarget::at_offsets(
-                        &self.document,
-                        table.rows[selection.anchor_row].cells[selection.anchor_column]
-                            .range
-                            .clone(),
-                    )?
+                        .table_by_id(selection.table)
+                        .ok_or(CoreError::StaleLogicalSelection)?;
+                    let range = if selection.covers_table(table) {
+                        table.range.clone()
+                    } else {
+                        self.table_endpoint_ranges(view_id, &selection, table)?.0
+                    };
+                    CompositionTarget::at_offsets(&self.document, range)?
                 } else {
                     target
                 };

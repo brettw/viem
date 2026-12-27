@@ -19,6 +19,30 @@ pub enum TableSelectionAction {
 }
 
 impl<P: TextMeasurementProvider> Core<P> {
+    /// Resolve the two authored cell ranges independently of the expanded
+    /// rectangle. A slot covered by a merged cell shares its origin's text.
+    pub(super) fn table_endpoint_ranges(
+        &self,
+        view: ViewId,
+        extent: &TableSelectionExtent,
+        table: &crate::document::MarkdownTable,
+    ) -> Result<(std::ops::Range<usize>, std::ops::Range<usize>), CoreError> {
+        let endpoints = self.views[&view]
+            .commands
+            .table_selection_endpoints(&self.document, extent)?;
+        let range = |row: usize, column: usize| {
+            let cell = &table.rows[row].cells[column];
+            let origin = cell.html.as_ref().map_or(cell, |span| {
+                &table.rows[span.row].cells[span.column]
+            });
+            origin.range.clone()
+        };
+        Ok((
+            range(endpoints.anchor_row, endpoints.anchor_column),
+            range(endpoints.active_row, endpoints.active_column),
+        ))
+    }
+
     /// Capture one bounded visible-table width refinement. The native scheduler
     /// computes this immutable request off the buffer's serial owner, then asks
     /// again after installation until every visible table has exact widths.
@@ -527,12 +551,7 @@ impl<P: TextMeasurementProvider> Core<P> {
             .projection()
             .table_by_id(extent.table)
             .expect("validated selection");
-        let anchor = table.rows[extent.anchor_row].cells[extent.anchor_column]
-            .range
-            .start;
-        let active = table.rows[extent.active_row].cells[extent.active_column]
-            .range
-            .start;
+        let (anchor, active) = self.table_endpoint_ranges(view, &extent, table)?;
         let first = table.rows[extent.rows().start].cells[extent.columns().start]
             .range
             .start;
@@ -544,8 +563,8 @@ impl<P: TextMeasurementProvider> Core<P> {
             document: self.document.id(),
             revision: self.document.revision(),
             kind: LogicalSelectionKind::Cells,
-            anchor,
-            active,
+            anchor: anchor.start,
+            active: active.start,
             active_affinity: BoundaryAffinity::Downstream,
             range: first..last,
         }))

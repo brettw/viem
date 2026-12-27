@@ -7,6 +7,11 @@ pub(crate) struct TableCellSelection {
     pub table: u64,
     anchor: CellCorner,
     active: CellCorner,
+    /// The corners as named before the rectangle grew over merged cells.
+    /// Extending from the keyboard moves these, so that leaving a merged
+    /// cell shrinks the rectangle back to the cells it was started from.
+    requested_anchor: CellCorner,
+    requested_active: CellCorner,
 }
 
 /// A covered slot has no independent text position or block identity. Keep
@@ -21,6 +26,7 @@ impl TableCellSelection {
     pub(super) fn new(
         table: &crate::document::MarkdownTable,
         extent: &TableSelectionExtent,
+        requested: &TableSelectionExtent,
     ) -> Self {
         let corner = |r: usize, c: usize| {
             let cell = &table.rows[r].cells[c];
@@ -47,6 +53,8 @@ impl TableCellSelection {
             table: table.id,
             anchor: corner(extent.anchor_row, extent.anchor_column),
             active: corner(extent.active_row, extent.active_column),
+            requested_anchor: corner(requested.anchor_row, requested.anchor_column),
+            requested_active: corner(requested.active_row, requested.active_column),
         }
     }
 }
@@ -65,6 +73,12 @@ impl TableSelectionExtent {
     }
     pub fn columns(&self) -> Range<usize> {
         self.anchor_column.min(self.active_column)..self.anchor_column.max(self.active_column) + 1
+    }
+
+    pub(crate) fn covers_table(&self, table: &crate::document::MarkdownTable) -> bool {
+        self.table == table.id
+            && self.rows() == (0..table.rows.len())
+            && self.columns() == (0..table.columns.len())
     }
 
     /// Extend each edge over intersecting spans, including spans reached by
@@ -126,6 +140,55 @@ impl TableSelectionExtent {
 
 impl CommandInterpreter {
     pub fn table_selection(&self, document: &Document) -> Option<TableSelectionExtent> {
+        self.locate_table_selection(document, false)
+    }
+
+    /// The selection's corners as last requested, before merged cells
+    /// widened the rectangle.
+    fn requested_table_selection(&self, document: &Document) -> Option<TableSelectionExtent> {
+        self.locate_table_selection(document, true)
+    }
+
+    /// The expanded corners describe coverage. The cells the user started
+    /// and ended on determine placement, even when neither is a corner.
+    pub(crate) fn table_selection_endpoints(
+        &self,
+        document: &Document,
+        extent: &TableSelectionExtent,
+    ) -> Result<TableSelectionExtent, DocumentError> {
+        self.requested_table_selection(document)
+            .filter(|requested| {
+                requested.table == extent.table
+                    && extent.rows().contains(&requested.anchor_row)
+                    && extent.columns().contains(&requested.anchor_column)
+                    && extent.rows().contains(&requested.active_row)
+                    && extent.columns().contains(&requested.active_column)
+            })
+            .ok_or(DocumentError::UnsupportedFormatting)
+    }
+
+    pub(super) fn replace_cells_intent(
+        &self,
+        document: &Document,
+        extent: &TableSelectionExtent,
+        text: String,
+    ) -> Result<TableEditIntent, DocumentError> {
+        let requested = self.table_selection_endpoints(document, extent)?;
+        Ok(TableEditIntent::ReplaceCells {
+            table: extent.table,
+            rows: extent.rows(),
+            columns: extent.columns(),
+            text,
+            anchor_row: requested.anchor_row,
+            anchor_column: requested.anchor_column,
+        })
+    }
+
+    fn locate_table_selection(
+        &self,
+        document: &Document,
+        requested: bool,
+    ) -> Option<TableSelectionExtent> {
         let selected = self.table_cells.as_ref()?;
         if document.format() != Format::Markdown {
             return None;
@@ -180,8 +243,13 @@ impl CommandInterpreter {
                     .then_some((row, column))
             }
         };
-        let (anchor_row, anchor_column) = locate(selected.anchor, self.visual_anchor?)?;
-        let (active_row, active_column) = locate(selected.active, self.cursor)?;
+        let (anchor, active) = if requested {
+            (selected.requested_anchor, selected.requested_active)
+        } else {
+            (selected.anchor, selected.active)
+        };
+        let (anchor_row, anchor_column) = locate(anchor, self.visual_anchor?)?;
+        let (active_row, active_column) = locate(active, self.cursor)?;
         Some(TableSelectionExtent {
             table: table.id,
             anchor_row,
@@ -210,6 +278,7 @@ impl CommandInterpreter {
         {
             return Err(DocumentError::UnsupportedFormatting);
         }
+        let requested = extent;
         let extent = extent.including_spans(table)?;
         let cell = |row: usize, column: usize| table.rows.get(row).and_then(|value| value.cells.get(column))
             .ok_or(DocumentError::UnsupportedFormatting);
@@ -218,7 +287,7 @@ impl CommandInterpreter {
         // A rectangle of every cell selects the table itself, whichever pair
         // of opposite corners named it. Name it by its first and last cells
         // so that its offsets span exactly the table's text.
-        if extent.rows() == (0..table.rows.len()) && extent.columns() == (0..table.columns.len()) {
+        if extent.covers_table(table) {
             let (first, last) = (cell(0, 0)?, cell(table.rows.len() - 1, table.columns.len() - 1)?);
             (anchor, active) = if active.range.start < anchor.range.start { (last, first) } else { (first, last) };
         }
@@ -230,7 +299,7 @@ impl CommandInterpreter {
         self.clear_pending();
         self.retire_typing_context();
         self.invalidate_replace_restoration();
-        self.table_cells = Some(TableCellSelection::new(table, &extent));
+        self.table_cells = Some(TableCellSelection::new(table, &extent, requested));
         if table.single_origin(extent.rows(), extent.columns()) {
             anchor = cell(extent.rows().start, extent.columns().start)?;
             active = anchor;
@@ -254,6 +323,296 @@ impl CommandInterpreter {
         self.visual_block = None;
         self.desired_x = None;
         Ok(())
+    }
+
+    /// Select cells without changing the selection's keyboard policy or the
+    /// mode it returns to, unlike a pointer gesture over the table.
+    fn reselect_table_cells(
+        &mut self,
+        document: &Document,
+        extent: &TableSelectionExtent,
+    ) -> Result<(), DocumentError> {
+        let (behavior, return_mode) = (self.selection_behavior, self.selection_return_mode);
+        self.select_table_cells(document, extent)?;
+        self.selection_behavior = behavior;
+        self.selection_return_mode = return_mode;
+        Ok(())
+    }
+
+    /// A character selection whose ends lie in different cells of one grid
+    /// selects the rectangle of those cells, as a pointer drag across cells
+    /// does. Text edits cannot cross cell boundaries, so the text selection
+    /// could only be copied. Returns whether the selection became cells.
+    pub(crate) fn promote_cross_cell_selection(&mut self, document: &Document) -> bool {
+        if self.table_cells.is_some()
+            || self.mode != Mode::VisualCharacter
+            || document.format() != Format::Markdown
+        {
+            return false;
+        }
+        let (Some(anchor), active) = (self.visual_anchor, self.cursor) else {
+            return false;
+        };
+        let projection = document.projection();
+        let Some(mut grid) = projection.table_at(anchor) else {
+            return false;
+        };
+        if projection.table_at(active).is_none_or(|table| table.id != grid.id) {
+            return false;
+        }
+        let extent = loop {
+            let (
+                Some((anchor_row, anchor_column, cell)),
+                Some((mut active_row, mut active_column, target)),
+            ) = (table_slot(grid, anchor), table_slot(grid, active))
+            else {
+                return false;
+            };
+            if (anchor_row, anchor_column) != (active_row, active_column) {
+                // A text offset names the merged cell's origin. Keep the slot
+                // aligned with the anchor so reversing the first Shift+Arrow
+                // returns to the same row or column.
+                if let Some(span) = &target.html {
+                    if (span.row..span.row + span.rowspan).contains(&anchor_row) {
+                        active_row = anchor_row;
+                    }
+                    if (span.column..span.column + span.colspan).contains(&anchor_column) {
+                        active_column = anchor_column;
+                    }
+                }
+                break TableSelectionExtent {
+                    table: grid.id,
+                    anchor_row,
+                    anchor_column,
+                    active_row,
+                    active_column,
+                };
+            }
+            // Both ends share a cell. They may still lie in different cells
+            // of a grid nested in it.
+            let (low, high) = (anchor.min(active), anchor.max(active));
+            let Some(child) = cell.nested.as_deref().and_then(|children| {
+                children
+                    .iter()
+                    .find(|child| child.range.start <= low && high <= child.range.end)
+            }) else {
+                return false;
+            };
+            grid = child;
+        };
+        self.reselect_table_cells(document, &extent).is_ok()
+    }
+
+    /// Shift+Arrow moves the active corner one cell at a time, past every
+    /// slot a merged cell covers, and Shift+Home/End move it to the row's
+    /// edges. At the table's edge the rectangle stays as it is.
+    fn extend_table_selection(
+        &mut self,
+        document: &Document,
+        extent: &TableSelectionExtent,
+        key: NavigationKey,
+    ) -> Result<CommandOutput, DocumentError> {
+        let table = document
+            .projection()
+            .table_by_id(extent.table)
+            .ok_or(DocumentError::UnsupportedFormatting)?;
+        let (rows, columns) = (table.rows.len(), table.columns.len());
+        let current = extent.including_spans(table)?;
+        let mut next = self.table_selection_endpoints(document, extent)?;
+        loop {
+            let (row, column) = (next.active_row, next.active_column);
+            let target = match key {
+                NavigationKey::Left => column.checked_sub(1).map(|column| (row, column)),
+                NavigationKey::Right => (column + 1 < columns).then_some((row, column + 1)),
+                NavigationKey::Up => row.checked_sub(1).map(|row| (row, column)),
+                NavigationKey::Down => (row + 1 < rows).then_some((row + 1, column)),
+                NavigationKey::Home => (column > 0).then_some((row, 0)),
+                NavigationKey::End => (column + 1 < columns).then_some((row, columns - 1)),
+                _ => None,
+            };
+            let Some((row, column)) = target else {
+                return Ok(CommandOutput::complete());
+            };
+            (next.active_row, next.active_column) = (row, column);
+            let expanded = next.including_spans(table)?;
+            if expanded.rows() != current.rows() || expanded.columns() != current.columns() {
+                break;
+            }
+        }
+        self.reselect_table_cells(document, &next)?;
+        Ok(CommandOutput {
+            cursor_moved: true,
+            ..CommandOutput::complete()
+        })
+    }
+
+    /// Apply `edit` as one table change from command input. An edit that
+    /// enters Insert opens its undo unit first, as the change operator does,
+    /// so the edit and the typing that follows are one unit whose
+    /// restoration starts before the edit. Opening the unit afterward would
+    /// make typing a separate unit that restores a pre-edit state. `edit`
+    /// returns the new caret.
+    fn commit_table_change(
+        &mut self,
+        document: &mut Document,
+        insert: bool,
+        edit: impl FnOnce(&mut Document) -> Result<usize, DocumentError>,
+    ) -> Result<usize, DocumentError> {
+        let depth = document.edit_group_depth();
+        if insert {
+            document.begin_edit_group();
+        }
+        let caret = match edit(document) {
+            Ok(caret) => caret,
+            Err(error) => {
+                document.restore_edit_group_depth(depth);
+                return Err(error);
+            }
+        };
+        self.finish_native_table_edit(document, caret, insert);
+        if insert {
+            // Entering Insert nests another level in the unit opened above.
+            document.restore_edit_group_depth(depth.max(1));
+        }
+        Ok(caret)
+    }
+
+    /// Change the case of, or replace, every grapheme in the selected cells
+    /// as Visual `~`, `u`, `U`, `g?` and `r` do, keeping line breaks within
+    /// cells and every cell boundary. One transaction edits all cells.
+    fn transform_table_cells(
+        &mut self,
+        document: &mut Document,
+        extent: &TableSelectionExtent,
+        transform: CellTransform,
+    ) -> Result<CommandOutput, DocumentError> {
+        self.count = None;
+        self.requested_register = None;
+        let table = document
+            .projection()
+            .table_by_id(extent.table)
+            .ok_or(DocumentError::UnsupportedFormatting)?;
+        let caret = table.rows[extent.rows().start].cells[extent.columns().start]
+            .range
+            .start;
+        let mut ranges = Vec::new();
+        for row in extent.rows() {
+            for column in extent.columns() {
+                let cell = &table.rows[row].cells[column];
+                if is_origin(cell, row, column) {
+                    cell_text_ranges(cell, &mut ranges);
+                }
+            }
+        }
+        let lines = document.hard_line_snapshot();
+        let mut edits = Vec::new();
+        for range in ranges {
+            let text = lines
+                .slice_utf8(range.clone())
+                .map_err(DocumentError::FormattedTextStorage)?;
+            // One edit per grapheme, as Visual case operators make, so that
+            // no edit spans an inline formatting boundary.
+            for (offset, grapheme) in text.grapheme_indices(true) {
+                let replacement = match &transform {
+                    CellTransform::Case(operator) => change_case(grapheme, *operator),
+                    CellTransform::Replace(_) if grapheme == "\n" => continue,
+                    CellTransform::Replace(replacement) => replacement.clone(),
+                };
+                if replacement != grapheme {
+                    let at = range.start + offset;
+                    edits.push(TextEdit::new(at..at + grapheme.len(), replacement));
+                }
+            }
+        }
+        let changed = !edits.is_empty();
+        let insert = self.selection_return_mode == Mode::Insert;
+        self.commit_table_change(document, insert, |document| {
+            if changed {
+                document.apply_edits(edits)?;
+            }
+            Ok(caret)
+        })?;
+        Ok(CommandOutput {
+            document_changed: changed,
+            cursor_moved: true,
+            mode_changed: true,
+            ..CommandOutput::complete()
+        })
+    }
+
+    /// `<` and `>` shift the selected cells' content as Preview shifts any
+    /// other selection. Markdown cannot represent indentation or list items
+    /// in a table, so this ends the selection without changing the table.
+    fn shift_table_cells(
+        &mut self,
+        document: &mut Document,
+        extent: &TableSelectionExtent,
+        operator: Operator,
+    ) -> Result<CommandOutput, DocumentError> {
+        let count = self.count.take().unwrap_or(1).max(1);
+        self.requested_register = None;
+        let table = document
+            .projection()
+            .table_by_id(extent.table)
+            .ok_or(DocumentError::UnsupportedFormatting)?;
+        let first = table.rows[extent.rows().start].cells[extent.columns().start]
+            .range
+            .start;
+        let last = table.rows[extent.rows().end - 1].cells[extent.columns().end - 1]
+            .range
+            .end;
+        let output = self.apply_preview_list_shift(document, first..last, operator, count)?;
+        if output.status != CommandStatus::Complete {
+            return Ok(output);
+        }
+        let insert = self.selection_return_mode == Mode::Insert;
+        self.commit_table_change(document, insert, |_| Ok(first))?;
+        Ok(CommandOutput {
+            cursor_moved: true,
+            mode_changed: true,
+            ..output
+        })
+    }
+
+    /// Finish `r{char}` or `g{operator}` begun over a cell selection.
+    fn finish_table_cell_pending(
+        &mut self,
+        document: &mut Document,
+        extent: &TableSelectionExtent,
+        pending: Pending,
+        event: &InputEvent,
+    ) -> Result<CommandOutput, DocumentError> {
+        let transform = match (pending, event) {
+            (_, InputEvent::Key(Key::Escape | Key::Ctrl('['))) => {
+                self.count = None;
+                self.requested_register = None;
+                return Ok(CommandOutput::complete());
+            }
+            (Pending::ReplaceVisual, InputEvent::Key(Key::Char(character)))
+                if !character.is_control() =>
+            {
+                Some(CellTransform::Replace(character.to_string()))
+            }
+            // As Visual `r` does, accept one extended grapheme, such as a
+            // decomposed accented letter or a flag.
+            (Pending::ReplaceVisual, InputEvent::Text(text)) => one_extended_grapheme(text)
+                .filter(|grapheme| !grapheme.chars().any(char::is_control))
+                .map(|grapheme| CellTransform::Replace(grapheme.to_owned())),
+            (Pending::G { .. }, InputEvent::Key(Key::Char(operation @ ('~' | 'u' | 'U' | '?')))) => {
+                Some(CellTransform::Case(case_operator(*operation)))
+            }
+            _ => None,
+        };
+        match transform {
+            Some(transform) => self.transform_table_cells(document, extent, transform),
+            None => {
+                self.count = None;
+                self.requested_register = None;
+                Ok(CommandOutput::unsupported(
+                    "This command is unavailable for a cell selection.",
+                ))
+            }
+        }
     }
 
     pub(crate) fn retire_invalid_table_selection(&mut self, document: &Document) {
@@ -291,7 +650,7 @@ impl CommandInterpreter {
         let Some(table) = document.projection().table_by_id(extent.table) else {
             return false;
         };
-        if extent.rows() != (0..table.rows.len()) || extent.columns() != (0..table.columns.len()) {
+        if !extent.covers_table(table) {
             return false;
         }
         // The rectangle's offsets already span the table in its direction.
@@ -300,37 +659,20 @@ impl CommandInterpreter {
     }
 
     /// Commit one table edit from command input and place the caret after it.
-    /// An edit that enters Insert opens its undo unit first, as the change
-    /// operator does, so the edit and the typing that follows are one unit
-    /// whose restoration starts before the edit. Opening the unit afterward
-    /// would make typing a separate unit that restores a pre-edit state.
     fn commit_table_edit(
         &mut self,
         document: &mut Document,
         intent: TableEditIntent,
         insert: bool,
     ) -> Result<usize, DocumentError> {
-        let depth = document.edit_group_depth();
-        if insert {
-            document.begin_edit_group();
-        }
-        let committed = document
-            .prepare_table_edit(document.id(), document.revision(), intent)
-            .and_then(|(prepared, caret)| document.commit_model_transaction(prepared).map(|_| caret))
-            .map_err(command_document_error);
-        let caret = match committed {
-            Ok(caret) => caret,
-            Err(error) => {
-                document.restore_edit_group_depth(depth);
-                return Err(error);
-            }
-        };
-        self.finish_native_table_edit(document, caret, insert);
-        if insert {
-            // Entering Insert nests another level in the unit opened above.
-            document.restore_edit_group_depth(depth.max(1));
-        }
-        Ok(caret)
+        self.commit_table_change(document, insert, |document| {
+            document
+                .prepare_table_edit(document.id(), document.revision(), intent)
+                .and_then(|(prepared, caret)| {
+                    document.commit_model_transaction(prepared).map(|_| caret)
+                })
+                .map_err(command_document_error)
+        })
     }
 
     pub(crate) fn finish_native_table_edit(
@@ -487,14 +829,38 @@ impl CommandInterpreter {
         let line_delete = InputEvent::key('d');
         let event = if self.mode == Mode::VisualLine && self.selection_behavior == SelectionBehavior::Visual
             && matches!(event, InputEvent::Key(Key::Backspace | Key::Delete)) { &line_delete } else { event };
+        if self.table_cells.is_some()
+            && matches!(self.pending, Pending::ReplaceVisual | Pending::G { .. })
+            && !self.literal_input_pending()
+            && !self.register_pending
+        {
+            if let Some(extent) = self.table_selection(document) {
+                let pending = std::mem::replace(&mut self.pending, Pending::None);
+                return self
+                    .finish_table_cell_pending(document, &extent, pending, event)
+                    .map(Some);
+            }
+        }
         if self.literal_input_pending() || self.register_pending || self.pending != Pending::None {
             return Ok(None);
         }
         if let Some(extent) = self.table_selection(document) {
             if matches!(event, InputEvent::Key(Key::Escape | Key::Ctrl('['))) {
+                let return_mode = self.selection_return_mode;
                 self.table_cells = None;
                 self.visual_anchor = None;
-                self.mode = self.selection_return_mode;
+                self.mode = Mode::Normal;
+                // Starting the selection ended the insertion session, so
+                // returning to Insert begins a new one, as leaving a native
+                // selection does, and later typing is its own undo unit.
+                if matches!(return_mode, Mode::Insert | Mode::Replace) {
+                    let placement = if return_mode == Mode::Replace {
+                        InsertPlacement::Replace
+                    } else {
+                        InsertPlacement::Before
+                    };
+                    self.enter_insert(document, placement, 1);
+                }
                 return Ok(Some(CommandOutput {
                     mode_changed: true,
                     ..CommandOutput::complete()
@@ -504,6 +870,19 @@ impl CommandInterpreter {
             // Let the ordinary prefix parser retain its register and Ctrl-O grammar.
             if matches!(event, InputEvent::Key(Key::Ctrl('o'))) {
                 return Ok(None);
+            }
+            if let InputEvent::Key(Key::ModifiedNavigation {
+                key:
+                    key @ (NavigationKey::Left
+                    | NavigationKey::Right
+                    | NavigationKey::Up
+                    | NavigationKey::Down
+                    | NavigationKey::Home
+                    | NavigationKey::End),
+                modifiers: 1,
+            }) = event
+            {
+                return self.extend_table_selection(document, &extent, *key).map(Some);
             }
             if self.select_visual_once
                 || self.selection_behavior == SelectionBehavior::Visual
@@ -522,7 +901,38 @@ impl CommandInterpreter {
                         return Ok(Some(self.push_count(*digit)));
                     }
                 }
-                if let InputEvent::Key(Key::Char(operation @ ('d' | 'x' | 'y' | 'p' | 'P'))) = event
+                // Visual Backspace and Delete delete the selection, as `d`.
+                let event = if matches!(event, InputEvent::Key(Key::Backspace | Key::Delete)) {
+                    &line_delete
+                } else {
+                    event
+                };
+                match event {
+                    InputEvent::Key(Key::Char('r')) => {
+                        self.pending = Pending::ReplaceVisual;
+                        return Ok(Some(CommandOutput::pending()));
+                    }
+                    InputEvent::Key(Key::Char('g')) => {
+                        self.pending = Pending::G {
+                            count: self.count.unwrap_or(1),
+                            count_explicit: self.count.is_some(),
+                            register: self.requested_register,
+                        };
+                        return Ok(Some(CommandOutput::pending()));
+                    }
+                    InputEvent::Key(Key::Char(operation @ ('~' | 'u' | 'U'))) => {
+                        let transform = CellTransform::Case(case_operator(*operation));
+                        return self.transform_table_cells(document, &extent, transform).map(Some);
+                    }
+                    InputEvent::Key(Key::Char(operation @ ('<' | '>'))) => {
+                        let operator = if *operation == '>' { Operator::Indent } else { Operator::Outdent };
+                        return self.shift_table_cells(document, &extent, operator).map(Some);
+                    }
+                    _ => {}
+                }
+                if let InputEvent::Key(Key::Char(
+                    operation @ ('d' | 'x' | 'y' | 'p' | 'P' | 'c' | 's'),
+                )) = event
                 {
                     let requested = self.requested_register;
                     if matches!(operation, 'p' | 'P') {
@@ -549,14 +959,7 @@ impl CommandInterpreter {
                             || matches!(self.selection_return_mode, Mode::Insert | Mode::Replace);
                         self.commit_table_edit(
                             document,
-                            TableEditIntent::ReplaceCells {
-                                table: extent.table,
-                                rows: extent.rows(),
-                                columns: extent.columns(),
-                                text: value.text.clone(),
-                                anchor_row: extent.anchor_row,
-                                anchor_column: extent.anchor_column,
-                            },
+                            self.replace_cells_intent(document, &extent, value.text.clone())?,
                             insert,
                         )?;
                         self.delete_register(None, replaced, DeletionClass::Large);
@@ -591,7 +994,11 @@ impl CommandInterpreter {
                         self.requested_register = None;
                         return Ok(Some(CommandOutput::complete()));
                     }
-                    let insert = self.selection_return_mode == Mode::Insert;
+                    // `c` and `s` clear the cells as `d` does and type into
+                    // the first, where deletion leaves the caret.
+                    let insert = matches!(operation, 'c' | 's')
+                        || self.selection_return_mode == Mode::Insert;
+                    self.count = None;
                     self.commit_table_edit(
                         document,
                         TableEditIntent::ClearCells {
@@ -626,35 +1033,19 @@ impl CommandInterpreter {
                 if self.select_whole_table_text(document, &extent) {
                     return Ok(None);
                 }
-                let intent = match replacement.as_ref() {
-                    Some(text) => TableEditIntent::ReplaceCells {
-                        table: extent.table,
-                        rows: extent.rows(),
-                        columns: extent.columns(),
-                        text: text.clone(),
-                        anchor_row: extent.anchor_row,
-                        anchor_column: extent.anchor_column,
-                    },
+                let insert = replacement.is_some() || self.is_native_selection();
+                let intent = match replacement {
+                    Some(text) => self.replace_cells_intent(document, &extent, text)?,
                     None => TableEditIntent::ClearCells {
                         table: extent.table,
                         rows: extent.rows(),
                         columns: extent.columns(),
                     },
                 };
-                let insert = replacement.is_some() || self.is_native_selection();
                 self.commit_table_edit(document, intent, insert)?;
                 return Ok(Some(CommandOutput {
                     document_changed: true,
                     cursor_moved: true,
-                    mode_changed: true,
-                    ..CommandOutput::complete()
-                }));
-            }
-            if matches!(event, InputEvent::Key(Key::Escape | Key::Ctrl('['))) {
-                self.table_cells = None;
-                self.visual_anchor = None;
-                self.mode = self.selection_return_mode;
-                return Ok(Some(CommandOutput {
                     mode_changed: true,
                     ..CommandOutput::complete()
                 }));
@@ -885,4 +1276,69 @@ impl CommandInterpreter {
         }
         Ok(None)
     }
+}
+
+#[derive(Clone)]
+enum CellTransform {
+    Case(Operator),
+    Replace(String),
+}
+
+fn case_operator(operation: char) -> Operator {
+    match operation {
+        '~' => Operator::ToggleCase,
+        'u' => Operator::Lowercase,
+        'U' => Operator::Uppercase,
+        _ => Operator::Rot13,
+    }
+}
+
+/// The slot of the cell containing `offset`. A merged cell names its origin.
+fn table_slot(
+    grid: &crate::document::MarkdownTable,
+    offset: usize,
+) -> Option<(usize, usize, &crate::document::MarkdownTableCell)> {
+    let (row, cell) = grid.cell_at(offset)?;
+    let (r, c) = match &cell.html {
+        Some(origin) => (origin.row, origin.column),
+        None => (
+            grid.rows
+                .partition_point(|candidate| candidate.range.start < row.range.start),
+            row.cells
+                .partition_point(|candidate| candidate.range.start < cell.range.start),
+        ),
+    };
+    Some((r, c, cell))
+}
+
+/// Whether the slot at `row`, `column` holds its cell's text rather than
+/// being covered by a merged cell or missing from an HTML row.
+fn is_origin(cell: &crate::document::MarkdownTableCell, row: usize, column: usize) -> bool {
+    !cell.missing
+        && cell
+            .html
+            .as_ref()
+            .is_none_or(|origin| (origin.row, origin.column) == (row, column))
+}
+
+/// The cell's own text ranges and those of every cell in its nested grids,
+/// excluding the separators between nested cells.
+fn cell_text_ranges(cell: &crate::document::MarkdownTableCell, ranges: &mut Vec<Range<usize>>) {
+    let Some(children) = cell.nested.as_deref() else {
+        ranges.push(cell.range.clone());
+        return;
+    };
+    let mut at = cell.range.start;
+    for grid in children {
+        ranges.push(at..grid.range.start.max(at));
+        for (r, row) in grid.rows.iter().enumerate() {
+            for (c, inner) in row.cells.iter().enumerate() {
+                if is_origin(inner, r, c) {
+                    cell_text_ranges(inner, ranges);
+                }
+            }
+        }
+        at = grid.range.end;
+    }
+    ranges.push(at..cell.range.end.max(at));
 }
