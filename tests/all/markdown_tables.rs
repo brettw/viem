@@ -1678,3 +1678,28 @@ fn html_grid_caption_without_cells_and_unclosed_neighbor_stay_in_order() {
     assert_eq!(d.projection().tables().len(), 2);
     assert!(!d.projection().tables()[0].html.as_ref().unwrap().editable);
 }
+
+#[test]
+fn table_insertion_that_a_comment_absorbs_fails_verification() {
+    // Inside an HTML comment the proposed table syntax stays comment text,
+    // so the candidate does not reproduce the requested table. That is a
+    // verification failure, not an internal inconsistency.
+    let source = "<!-- note -->";
+    let document = doc(source, Format::Markdown);
+    assert!(document.can_insert_table(5..5));
+    for intent in [
+        TableEditIntent::Insert { range: 5..5, columns: 2, body_rows: 1 },
+        TableEditIntent::InsertHeaderless { range: 5..5, columns: 2, body_rows: 1 },
+    ] {
+        let error = document
+            .prepare_table_edit(document.id(), document.revision(), intent.clone())
+            .err()
+            .unwrap_or_else(|| panic!("{intent:?} succeeded"));
+        assert_eq!(
+            error,
+            viem_core::document::DocumentError::VerificationFailed.into(),
+            "{intent:?}"
+        );
+    }
+    assert_eq!(document.source_bytes(), source.as_bytes());
+}

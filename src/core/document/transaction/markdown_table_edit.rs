@@ -1297,7 +1297,7 @@ impl Document {
                         .first()
                         .is_some_and(|row| header_source <= row.source_body.end)
             })
-            .ok_or(DocumentError::InternalInconsistency)?;
+            .ok_or(DocumentError::VerificationFailed)?;
         if table.columns.len() != columns
             || table.rows.len() != body_rows + usize::from(include_header)
             || table.html.is_some() == include_header

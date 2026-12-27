@@ -25,6 +25,16 @@ struct Recognition {
     exit_source: Option<usize>,
 }
 
+/// What typed Markdown syntax becomes.
+enum Recognized {
+    /// A conversion for the parser to verify.
+    Conversion(Recognition),
+    /// A construct the parser is proven to reject. The typed text stays the
+    /// plain insertion, exactly as when verification fails, with no pending
+    /// escapes.
+    Rejected,
+}
+
 impl Document {
     pub(crate) fn markdown_pending_code_delimiter(
         &self,
@@ -384,7 +394,12 @@ impl Document {
         } else {
             first
         };
-        let Some(recognition) = scratch.recognize_markdown(caret, &input)? else {
+        let recognition = match scratch.recognize_markdown(caret, &input)? {
+            Some(Recognized::Conversion(recognition)) => Some(recognition),
+            Some(Recognized::Rejected) => return Ok((first, caret, start, None)),
+            None => None,
+        };
+        let Some(recognition) = recognition else {
             // In raw HTML the markers already mean literal text.
             if raw_cell {
                 return Ok((first, caret, start, None));
@@ -488,6 +503,45 @@ impl Document {
             )) => Ok((first, caret, start, None)),
             Err(error) => Err(error),
         }
+    }
+
+    /// Whether the visible grapheme just before (or after) formatted `at` is
+    /// a letter or digit whose literal source spelling touches `source`.
+    fn literal_alphanumeric_beside(
+        &self,
+        at: usize,
+        source: usize,
+        before: bool,
+    ) -> Result<bool, DocumentError> {
+        let neighbor = if before {
+            self.previous_grapheme_boundary(at).map(|start| start..at)
+        } else {
+            self.next_grapheme_boundary(at).map(|end| at..end)
+        };
+        let Some(neighbor) = neighbor else {
+            return Ok(false);
+        };
+        let text = self
+            .projection()
+            .text_tree()
+            .slice(neighbor.clone())
+            .map_err(DocumentError::FormattedTextStorage)?;
+        let alphanumeric = if before {
+            text.chars().next_back()
+        } else {
+            text.chars().next()
+        };
+        if !alphanumeric.is_some_and(char::is_alphanumeric) {
+            return Ok(false);
+        }
+        let Some(spelled) = self.projection().source_range(neighbor) else {
+            return Ok(false);
+        };
+        if (if before { spelled.end } else { spelled.start }) != source {
+            return Ok(false);
+        }
+        Ok(self.state().source.bytes_in(spelled).as_deref()
+            == Some(self.encoding().encode_fragment(&text)?.as_slice()))
     }
 
     /// Whether the `_` at `at` lies between letters or digits, where Markdown
@@ -661,7 +715,7 @@ impl Document {
         &self,
         caret: usize,
         input: &str,
-    ) -> Result<Option<Recognition>, DocumentError> {
+    ) -> Result<Option<Recognized>, DocumentError> {
         if self.format() != Format::Markdown
             || !input.ends_with([' ', '*', '_', '~', '`', ')', '-', '>'])
         {
@@ -692,7 +746,7 @@ impl Document {
             if let Some(fence) =
                 self.recognize_markdown_fence(caret, prefix.chars().next_back().unwrap())?
             {
-                return Ok(Some(fence));
+                return Ok(Some(Recognized::Conversion(fence)));
             }
         }
         if !in_table && start == line.start {
@@ -753,12 +807,12 @@ impl Document {
                     if whole && ((bullet || ordered) && same_list || quoted) {
                         if let Some(mut patch) = self.markdown_literal_syntax(start..caret)? {
                             patch.replacement.clear();
-                            return Ok(Some(Recognition {
+                            return Ok(Some(Recognized::Conversion(Recognition {
                                 patches: vec![patch],
                                 edits: vec![TextEdit::new(start..caret, "")],
                                 caret: start,
                                 exit_source: None,
-                            }));
+                            })));
                         }
                     }
                 }
@@ -797,12 +851,12 @@ impl Document {
                             ));
                         }
                     }
-                    return Ok(Some(Recognition {
+                    return Ok(Some(Recognized::Conversion(Recognition {
                         patches,
                         edits: vec![TextEdit::new(start..caret, "")],
                         caret: start,
                         exit_source: None,
-                    }));
+                    })));
                 }
             }
         }
@@ -840,15 +894,6 @@ impl Document {
                 if run_end == body_end {
                     continue;
                 }
-                // An intraword `_` run can neither open nor close emphasis,
-                // so the parser would reject the conversion; skip that
-                // verification and keep the literal insertion.
-                if last == '_'
-                    && (prefix[..run_start].ends_with(char::is_alphanumeric)
-                        || self.underscore_is_intraword(closing.end - 1)?)
-                {
-                    return Ok(None);
-                }
                 let opening = start + run_start..start + run_end;
                 let Some(mut open_patch) = self.markdown_literal_syntax(opening.clone())? else {
                     continue;
@@ -856,6 +901,25 @@ impl Document {
                 let Some(mut close_patch) = self.markdown_literal_syntax(closing.clone())? else {
                     return Ok(None);
                 };
+                // A `_` run after a literal letter or digit in source cannot
+                // open emphasis, and one before a literal letter or digit
+                // cannot close it, so the parser would reject the conversion.
+                // Visible neighbors are not enough: hidden syntax such as
+                // `**` may separate them from the run in source.
+                if !raw_cell
+                    && last == '_'
+                    && (self.literal_alphanumeric_beside(
+                        opening.start,
+                        open_patch.range.start,
+                        true,
+                    )? || self.literal_alphanumeric_beside(
+                        closing.end,
+                        close_patch.range.end,
+                        false,
+                    )?)
+                {
+                    return Ok(Some(Recognized::Rejected));
+                }
                 if raw_cell {
                     let body = &prefix[run_end..body_end];
                     if body.trim() != body
@@ -881,12 +945,12 @@ impl Document {
                     let exit_source =
                         rebase_source_boundary(end, &patches, Association::AfterInsertion)
                             .map_err(|_| DocumentError::AmbiguousProjection)?;
-                    return Ok(Some(Recognition {
+                    return Ok(Some(Recognized::Conversion(Recognition {
                         patches,
                         edits: vec![TextEdit::new(opening, ""), TextEdit::new(closing, "")],
                         caret: caret - width * 2,
                         exit_source: Some(exit_source),
-                    }));
+                    })));
                 }
                 // Touching delimiter runs are not always separate spans in
                 // CommonMark. Join an identical, certified preceding scope
@@ -962,12 +1026,12 @@ impl Document {
                 let exit_source =
                     rebase_source_boundary(end, &patches, Association::AfterInsertion)
                         .map_err(|_| DocumentError::AmbiguousProjection)?;
-                return Ok(Some(Recognition {
+                return Ok(Some(Recognized::Conversion(Recognition {
                     patches,
                     edits: vec![TextEdit::new(opening, ""), TextEdit::new(closing, "")],
                     caret: caret - width * 2,
                     exit_source: Some(exit_source),
-                }));
+                })));
             }
         } else if last == ')' {
             if let Some(close) = prefix.rfind("](") {
@@ -998,7 +1062,7 @@ impl Document {
                                 Association::AfterInsertion,
                             )
                             .map_err(|_| DocumentError::AmbiguousProjection)?;
-                            return Ok(Some(Recognition {
+                            return Ok(Some(Recognized::Conversion(Recognition {
                                 patches: vec![a, b],
                                 edits: vec![
                                     TextEdit::new(opening, ""),
@@ -1006,7 +1070,7 @@ impl Document {
                                 ],
                                 caret: caret - closing.len() - 1,
                                 exit_source: Some(exit_source),
-                            }));
+                            })));
                         }
                     }
                 }

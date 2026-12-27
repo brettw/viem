@@ -321,3 +321,47 @@ fn empty_row_enter_exits_after_the_closing_paragraph() {
     undo(&mut core, view);
     assert_eq!(source(&core), original);
 }
+
+#[test]
+fn table_exits_preserve_invalid_source_bytes() {
+    // Invalid bytes decode to U+FFFD, whose encoding is longer than the byte
+    // it stands for. Exit points come from the physical source line, never
+    // from re-encoding its decoded text.
+    let cases: [(&[u8], &[InputEvent], &[u8]); 3] = [
+        (
+            b"\xef\xbb\xbf<table><tr><td>a\xff</td></tr></table>",
+            &[InputEvent::key('o')],
+            b"\xef\xbb\xbf<table><tr><td>a\xff</td></tr></table>\n\nx\n",
+        ),
+        (
+            b"<table><tr><td>A</td></tr></table> <!-- \xff -->\n",
+            &[InputEvent::key('o')],
+            b"<table><tr><td>A</td></tr></table> <!-- \xff -->\n\nx\n",
+        ),
+        (
+            b"| a |\n| - |\n| c\xff |\n|  |\n",
+            &[InputEvent::key('i'), InputEvent::Key(Key::Enter)],
+            b"| a |\n| - |\n| c\xff |\n\nx\n",
+        ),
+    ];
+    for (original, keys, expected) in cases {
+        let document = Document::from_bytes_detect_encoding(original.to_vec(), Format::Markdown).unwrap();
+        let rows = &document.projection().tables()[0].rows;
+        let row = rows.last().unwrap().range.start;
+        let mut core = Core::new(document);
+        let view = core.add_view(MockTextMeasurementProvider::new(), 600., 400.);
+        core.handle_with_layout(view, CoreEvent::PlaceCursor {
+            document_revision: core.document().revision(),
+            text_offset: row,
+            affinity: BoundaryAffinity::Downstream,
+            extend_selection: false,
+        }).unwrap();
+        press(&mut core, view, keys.iter().cloned());
+        press(&mut core, view, [InputEvent::text("x"), InputEvent::Key(Key::Escape)]);
+        assert_eq!(core.document().source_bytes(), expected, "{original:?}");
+        undo(&mut core, view);
+        assert_eq!(core.document().source_bytes(), original, "{original:?}");
+        core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Redo)).unwrap();
+        assert_eq!(core.document().source_bytes(), expected, "{original:?}");
+    }
+}

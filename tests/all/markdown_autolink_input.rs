@@ -819,6 +819,47 @@ fn typed_intraword_underscores_skip_emphasis_verification() {
 }
 
 #[test]
+fn typed_underscore_emphasis_beside_hidden_syntax_still_converts() {
+    // Visible neighbors do not show what touches an underscore in source:
+    // hidden delimiters, link syntax or references separate it from the
+    // visible letter, so the parser still decides.
+    for (source, expected) in [
+        ("**a** here", "**a**_b_ here"),
+        ("_a_ here", "_ab_ here"),
+        ("a&#98; here", "a&#98;_b_ here"),
+    ] {
+        let mut editor = Editor::open(source, Format::Markdown);
+        editor.place_at(" here");
+        editor.type_keys("i");
+        typed(&mut editor, "_b_");
+        assert_eq!(editor.source(), expected, "{source:?}");
+        assert_reopens_as_displayed(editor.document(), source);
+    }
+    for (source, expected) in [
+        ("a [foo](url)", "a _b_[foo](url)"),
+        ("a _foo_", "a _b_<em>foo</em>"),
+    ] {
+        let mut editor = Editor::open(source, Format::Markdown);
+        editor.place(1);
+        editor.type_keys("a");
+        typed(&mut editor, "_b_");
+        assert_eq!(editor.source(), expected, "{source:?}");
+        assert_reopens_as_displayed(editor.document(), source);
+    }
+}
+
+#[test]
+fn typed_underscore_after_an_intraword_opener_stays_unescaped() {
+    // The opening `_` of `a_b_` touches a literal letter in source, so it
+    // cannot open emphasis. The closing one keeps the plain spelling that a
+    // failed conversion leaves, without pending protection.
+    let mut editor = between_spaces("see  here");
+    typed(&mut editor, "a_b_");
+    assert_eq!(editor.source(), "see a_b_ here");
+    assert_eq!(editor.document().text(), "see a_b_ here");
+}
+
+#[test]
 fn table_cell_whitespace_typed_before_text_is_plain() {
     for source in [
         "| a | b |\n| - | - |\n| x | y |",

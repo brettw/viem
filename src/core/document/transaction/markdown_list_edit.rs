@@ -872,11 +872,11 @@ impl Document {
         let upper = blocks
             .iter()
             .find(|b| b.range == (at..at))
-            .ok_or(DocumentError::InternalInconsistency)?;
+            .ok_or(DocumentError::VerificationFailed)?;
         let lower = blocks
             .iter()
             .find(|b| b.range.start == at + 1)
-            .ok_or(DocumentError::InternalInconsistency)?;
+            .ok_or(DocumentError::VerificationFailed)?;
         if upper.style != block.style
             || lower.style != block.style
             || !upper
@@ -1216,7 +1216,7 @@ impl Document {
             .formatted_splices()
             .iter()
             .find(|splice| splice.old_range() == (at..at))
-            .ok_or(DocumentError::InternalInconsistency)?
+            .ok_or(DocumentError::VerificationFailed)?
             .inserted_len();
         let following = before + inserted;
         let split_splices = split.summary().formatted_splices().to_vec();

@@ -729,7 +729,7 @@ impl Document {
                     && actual.text == link.text
                     && actual.destination == link.destination
             })
-            .ok_or(DocumentError::InternalInconsistency)?;
+            .ok_or(DocumentError::VerificationFailed)?;
         if candidate.link_title(&actual)? != title {
             return Err(DocumentError::VerificationFailed.into());
         }

@@ -1012,7 +1012,7 @@ impl<'a> Grid<'a> {
             .filter(|t| {
                 t.html.is_some() && t.rows.len() == self.rows.len() && t.columns.len() == self.cols
             })
-            .ok_or(DocumentError::InternalInconsistency)?;
+            .ok_or(DocumentError::VerificationFailed)?;
         let verify_inline = self.table.html.is_none() || !self.merged_content.is_empty();
         let after = verify_inline
             .then(|| self.doc.prepared_candidate_document(&prepared))
@@ -1022,7 +1022,7 @@ impl<'a> Grid<'a> {
             let h = cell
                 .html
                 .as_ref()
-                .ok_or(DocumentError::InternalInconsistency)?;
+                .ok_or(DocumentError::VerificationFailed)?;
             if self
                 .transferred_id
                 .is_some_and(|(at, donor)| at == (o.row, o.col) && h.id != donor.id)
@@ -1336,7 +1336,7 @@ impl Document {
                     let new = state
                         .projection
                         .table_at(table.range.start)
-                        .ok_or(DocumentError::InternalInconsistency)?;
+                        .ok_or(DocumentError::VerificationFailed)?;
                     let caret = new.rows[row].cells[column].range.start;
                     return Ok((prepared, caret));
                 }

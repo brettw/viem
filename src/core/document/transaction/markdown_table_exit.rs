@@ -239,7 +239,7 @@ impl Document {
         let Some(index) = lines.line_at_offset(position) else {
             return Ok(None);
         };
-        let Some((line, content, terminated)) = self.table_row_line(index) else {
+        let Some((content_source, content, terminated)) = self.table_row_line(index)? else {
             return Ok(None);
         };
         let prefix = &content[..self.markdown_container_prefix_len(&content)];
@@ -266,28 +266,35 @@ impl Document {
                 .encode_fragment(text)
                 .map(|bytes| bytes.len())
         };
-        let end = line.start + encoded(&content)?;
+        // Source offsets come from the physical line, never from re-encoding
+        // decoded text: invalid bytes decode to U+FFFD, whose encoding has a
+        // different length.
+        let end = content_source.end;
         if html {
             // A row and its closing table tag can share a physical line.
             // Delete only the row, and insert the exit after the entire grid.
-            let break_at =
-                if line.start + encoded(content.trim_end_matches([' ', '\t']))? == exit_at {
-                    table.range.end
-                } else {
-                    let suffix = self.physical_source_text(exit_at..end)?;
-                    let Some(last) = super::super::html::table_line_comment_end(&suffix) else {
-                        return Ok(None);
-                    };
-                    let point = exit_at + encoded(&suffix[..last])?;
-                    let mapped = self
-                        .projection()
-                        .map_source_boundary(self.revision(), point, BoundaryAffinity::Upstream)
-                        .map_err(|_| DocumentError::AmbiguousProjection)?;
-                    if mapped.formatted_offset <= table.range.end {
-                        return Ok(None);
-                    }
-                    mapped.formatted_offset
+            let trailing = content.len() - content.trim_end_matches([' ', '\t']).len();
+            let break_at = if end - encoded(&content[content.len() - trailing..])? == exit_at {
+                table.range.end
+            } else {
+                let bytes = self.source_bytes_in(exit_at..end)?;
+                let suffix = super::super::line_endings::normalize_literal(
+                    &self.encoding().decode_region(&bytes, exit_at)?,
+                    self.file_format(),
+                );
+                let Some(last) = super::super::html::table_line_comment_end(&suffix.text) else {
+                    return Ok(None);
                 };
+                let point = suffix.source_at(last);
+                let mapped = self
+                    .projection()
+                    .map_source_boundary(self.revision(), point, BoundaryAffinity::Upstream)
+                    .map_err(|_| DocumentError::AmbiguousProjection)?;
+                if mapped.formatted_offset <= table.range.end {
+                    return Ok(None);
+                }
+                mapped.formatted_offset
+            };
             return Ok(Some(TableExit {
                 break_at,
                 tail: if remove_empty_row {
@@ -302,16 +309,13 @@ impl Document {
             }));
         }
         let (tail, start) = if remove_empty_row {
-            let Some(previous) = index
-                .checked_sub(1)
-                .and_then(|index| self.table_row_line(index))
-            else {
+            let Some(previous) = index.checked_sub(1) else {
                 return Ok(None);
             };
-            (
-                row.range.start - 1..table.range.end,
-                previous.0.start + encoded(&previous.1)?,
-            )
+            let Some((previous, _, _)) = self.table_row_line(previous)? else {
+                return Ok(None);
+            };
+            (row.range.start - 1..table.range.end, previous.end)
         } else {
             (table.range.end..table.range.end, end)
         };
@@ -325,22 +329,27 @@ impl Document {
         }))
     }
 
-    /// A physical source line's range, its decoded text without the line
-    /// ending, and whether it had one.
-    fn table_row_line(&self, index: usize) -> Option<(Range<usize>, String, bool)> {
-        let line = self.state().source_hard_lines.get(index)?;
-        let bytes = self.state().source.bytes_in(line.clone())?;
-        let decoded = self.encoding().decode_region(&bytes, line.start).ok()?;
-        let text = decoded.text.as_str();
+    /// A physical source line's content range without its ending, the
+    /// decoded content, and whether the line had an ending.
+    fn table_row_line(
+        &self,
+        index: usize,
+    ) -> Result<Option<(Range<usize>, String, bool)>, DocumentError> {
+        if index >= self.state().source_hard_lines.len() {
+            return Ok(None);
+        }
         // Only this file format's delimiter ends the line; other CR/LF bytes
         // are content.
-        let content = match self.file_format() {
-            FileFormat::Unix => text.strip_suffix('\n'),
-            FileFormat::Dos => text
-                .strip_suffix("\r\n")
-                .or_else(|| text.strip_suffix('\n')),
-            FileFormat::Mac => text.strip_suffix('\r'),
+        let (line, content) = self.physical_line_ranges(index)?;
+        let bytes = self.source_bytes_in(content.clone())?;
+        // A line that does not decode as a whole has no exit to offer.
+        let Ok(decoded) = self.encoding().decode_region(&bytes, content.start) else {
+            return Ok(None);
         };
-        Some((line, content.unwrap_or(text).to_owned(), content.is_some()))
+        Ok(Some((
+            content.clone(),
+            decoded.text,
+            content.end < line.end,
+        )))
     }
 }
