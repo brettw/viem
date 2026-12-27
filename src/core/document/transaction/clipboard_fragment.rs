@@ -1106,7 +1106,8 @@ impl Document {
                     let prepared = self.prepare_artifact_replacement(
                         patches.remove(0).replacement,
                         CandidateVerification {
-                            expected_text: text.to_owned(),
+                            expected_text: FormattedTextTree::try_from_text(text)
+                                .map_err(DocumentError::FormattedTextStorage)?,
                             expected_hard_breaks: Some(&export.hard_breaks),
                             mismatch_error: DocumentError::VerificationFailed,
                         },

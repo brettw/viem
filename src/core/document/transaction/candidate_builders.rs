@@ -19,7 +19,7 @@ struct LocalLineEdit<'a> {
 }
 
 pub(super) struct CandidateVerification<'a> {
-    pub(super) expected_text: String,
+    pub(super) expected_text: FormattedTextTree,
     pub(super) expected_hard_breaks: Option<&'a [usize]>,
     pub(super) mismatch_error: DocumentError,
 }
@@ -70,7 +70,7 @@ impl Document {
             evidence,
             revision,
         )?;
-        if candidate.projection.text() != expected_text {
+        if !candidate.projection.text_tree().content_eq(&expected_text) {
             return Err(mismatch_error.into());
         }
         let unchanged_text = candidate
@@ -840,7 +840,7 @@ impl Document {
             self.state().file_format_origin,
             revision,
             CandidateVerification {
-                expected_text: target_text.flatten(),
+                expected_text: target_text.clone(),
                 expected_hard_breaks: expected_hard_breaks.as_deref(),
                 mismatch_error: DocumentError::VerificationFailed,
             },

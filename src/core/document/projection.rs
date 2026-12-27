@@ -59,8 +59,8 @@ pub struct FormattedDocument {
     table_lines: Option<OrderedRangeStore<HardLine>>,
     /// Canonical persistent formatted-text representation.
     text: FormattedTextTree,
-    /// Lazily materialized compatibility view. Regional candidates can remain
-    /// wholly tree-backed until a legacy caller explicitly requests `text()`.
+    /// Lazily materialized compatibility view. Every snapshot stays wholly
+    /// tree-backed until a legacy caller explicitly requests `text()`.
     flat_text: Arc<OnceLock<Arc<str>>>,
     comment_context_cache: super::comment_context::SharedCommentContextCache,
     block_fingerprints: BlockFingerprintCache,
@@ -449,10 +449,15 @@ impl FormattedDocument {
         // checked rejects malformed paragraph separators in release builds.
         let hard_lines = seed_hard_lines_from_current_blocks(&blocks, flat_text.as_ref())
             .expect("private projectors emit a valid current-adapter hard-line partition");
+        // A tree built from one small buffer shares it, so the compatibility
+        // view costs nothing. Large text is copied into bounded buffers, and
+        // retaining the construction string would double the snapshot.
         let compatibility_text = Arc::new(OnceLock::new());
-        compatibility_text
-            .set(flat_text)
-            .expect("a fresh compatibility cell is empty");
+        if flat_text.len() <= super::FORMATTED_TEXT_BUFFER_BYTES {
+            compatibility_text
+                .set(flat_text)
+                .expect("a fresh compatibility cell is empty");
+        }
         Self {
             revision,
             text,

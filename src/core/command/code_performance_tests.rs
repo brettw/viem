@@ -93,7 +93,9 @@ fn normal_cursor_floors_stale_byte_ordinals_without_flattening() {
     for offset in (0..64).chain([text.len(), text.len() + 1, usize::MAX]) {
         let expected = if offset >= text.len() {
             text.len() - 2 // final visible `x`, before the file terminator
-        } else { normalize_normal_cursor(&text, &lines, offset) };
+        } else {
+            normalize_normal_cursor_snapshot(&lines, text::floor_grapheme_boundary(&text, offset))
+        };
         assert_eq!(
             normalize_normal_cursor_document(&document, &lines, offset),
             expected,
@@ -101,6 +103,103 @@ fn normal_cursor_floors_stale_byte_ordinals_without_flattening() {
         );
     }
     assert!(!document.projection().compatibility_text_is_materialized());
+}
+
+#[test]
+fn normal_cursor_floor_matches_flat_grapheme_segmentation_without_flattening() {
+    // Combining marks, ZWJ emoji, regional-indicator pairs and a literal CR
+    // before a hard break all straddle the tree's chunk-local lookups.
+    let text = "a\u{301}\u{302}b 👩\u{200d}👩\u{200d}👧 🇯🇵🇺🇸🇫\r\nx\n".repeat(512);
+    let document =
+        Document::from_bytes(text.as_bytes().to_vec(), Encoding::Utf8, Format::PlainText).unwrap();
+    let lines = document.hard_line_snapshot();
+    let logical = lines.text_length();
+    let flat = document.projection().text_tree().slice(0..logical).unwrap();
+    for offset in (0..200).chain(logical - 200..=logical + 1) {
+        // EOF is its own boundary, but flat grapheme starts never include it.
+        let floor = if offset >= logical {
+            logical
+        } else {
+            text::floor_grapheme_boundary(&flat, offset)
+        };
+        assert_eq!(
+            lines.floor_text_grapheme_boundary(offset),
+            floor,
+            "byte {offset}"
+        );
+        assert_eq!(
+            normalize_normal_cursor(&lines, offset),
+            normalize_normal_cursor_snapshot(&lines, floor),
+            "byte {offset}",
+        );
+    }
+    assert!(!document.projection().compatibility_text_is_materialized());
+}
+
+#[test]
+fn line_helpers_match_flat_line_segmentation_across_leaf_edges() {
+    use unicode_segmentation::UnicodeSegmentation;
+    // Each line puts a multi-scalar cluster across a 4 KiB leaf edge; the
+    // last ends in a literal CR that UAX #29 joins with the following LF.
+    let lines_text = [
+        format!("{}👩\u{200d}👧", "a".repeat(4092)),
+        format!("{}  \u{3000}e\u{301} 🇯🇵🇺🇸 x \t", " ".repeat(4090)),
+        format!("  y{}👩\u{200d}👩\u{200d}👦\r", "b".repeat(4093)),
+        String::new(),
+        " \t ".to_owned(),
+    ];
+    let text = lines_text.join("\n");
+    let document =
+        Document::from_bytes(text.as_bytes().to_vec(), Encoding::Utf8, Format::PlainText).unwrap();
+    let lines = document.hard_line_snapshot();
+    let mut start = 0;
+    for line in &lines_text {
+        let starts: Vec<_> = line
+            .grapheme_indices(true)
+            .map(|(at, g)| (start + at, g))
+            .collect();
+        let blank = |grapheme: &str| grapheme.chars().all(char::is_whitespace);
+        assert_eq!(
+            first_non_blank(&lines, start),
+            starts
+                .iter()
+                .find(|(_, g)| !blank(g))
+                .map_or(start, |(at, _)| *at)
+        );
+        assert_eq!(
+            last_non_blank(&lines, start),
+            starts
+                .iter()
+                .rev()
+                .find(|(_, g)| !blank(g))
+                .map_or(start, |(at, _)| *at)
+        );
+        assert_eq!(
+            last_grapheme_on_line(&lines, start),
+            starts.last().map_or(start, |(at, _)| *at)
+        );
+        for (column, (at, _)) in starts.iter().enumerate() {
+            assert_eq!(grapheme_column(&lines, *at), column, "{start}+{column}");
+            assert_eq!(position_at_column(&lines, start, column), *at);
+        }
+        assert_eq!(
+            position_at_column(&lines, start, starts.len() + 3),
+            starts.last().map_or(start, |(at, _)| *at)
+        );
+        start += line.len() + 1;
+    }
+    assert!(!document.projection().compatibility_text_is_materialized());
+}
+
+#[test]
+fn delete_to_line_end_removes_a_joined_emoji_split_across_leaves() {
+    let text = format!("{}👩\u{200d}👧\nnext\n", "a".repeat(4092));
+    let mut document =
+        Document::from_bytes(text.into_bytes(), Encoding::Utf8, Format::Code).unwrap();
+    let mut commands = CommandInterpreter::new();
+    assert!(commands.set_cursor(&document, 0));
+    event(&mut commands, &mut document, InputEvent::key('D'));
+    assert_eq!(document.source_bytes(), b"\nnext\n");
 }
 
 #[test]

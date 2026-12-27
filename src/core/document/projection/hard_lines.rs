@@ -461,6 +461,49 @@ impl HardLineSnapshot {
         .flatten()
     }
 
+    /// Floor a byte ordinal to the nearest preceding extended-grapheme start
+    /// of the plain formatted text, exactly as UAX #29 segments the flat
+    /// string: hard breaks are not forced boundaries here. Offsets past the
+    /// end floor to the end. Work is local to the grapheme around `offset`.
+    pub fn floor_text_grapheme_boundary(&self, offset: usize) -> usize {
+        let tree = &self.text_tree;
+        let mut offset = offset.min(tree.byte_len());
+        while !tree.is_char_boundary(offset).unwrap_or(true) {
+            offset -= 1;
+        }
+        if tree.is_grapheme_boundary(offset).unwrap_or(true) {
+            return offset;
+        }
+        tree.previous_grapheme_boundary(offset)
+            .ok()
+            .flatten()
+            .unwrap_or(0)
+    }
+
+    /// The extended-grapheme boundary after the grapheme starting at
+    /// `offset`, as UAX #29 segments the flat text (see
+    /// [`Self::floor_text_grapheme_boundary`]). EOF stays at EOF.
+    pub fn next_text_grapheme_boundary(&self, offset: usize) -> usize {
+        let offset = offset.min(self.text_tree.byte_len());
+        self.text_tree
+            .next_grapheme_boundary(offset)
+            .ok()
+            .flatten()
+            .unwrap_or(offset)
+    }
+
+    /// The nearest extended-grapheme start before the scalar boundary
+    /// `offset`, as UAX #29 segments the flat text, or `None` at the start.
+    /// `offset` itself need not be a grapheme boundary, so a line's content
+    /// end finds its last grapheme even when a literal CR joins its LF.
+    pub fn previous_text_grapheme_boundary(&self, offset: usize) -> Option<usize> {
+        let offset = offset.min(self.text_tree.byte_len());
+        self.text_tree
+            .previous_grapheme_boundary(offset)
+            .ok()
+            .flatten()
+    }
+
     /// Return the logical item beginning at a legal non-EOF boundary.
     pub fn grapheme_range_at(&self, offset: usize) -> Option<Range<usize>> {
         if offset >= self.text_length() || !self.is_grapheme_boundary(offset) {

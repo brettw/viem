@@ -11017,7 +11017,6 @@ impl CommandInterpreter {
                 exclusive_motion_extent_snapshot(document, &lines, origin, destination)
             });
         }
-        let text = document.text();
         let characterwise = |destination: usize, inclusive: bool| {
             let (start, mut end) = if destination < origin {
                 (destination, origin)
@@ -11025,7 +11024,7 @@ impl CommandInterpreter {
                 (origin, destination)
             };
             if inclusive {
-                end = advance_graphemes(text, end, 1);
+                end = lines.next_text_grapheme_boundary(end);
             }
             MotionExtent {
                 range: start..end,
@@ -11041,7 +11040,7 @@ impl CommandInterpreter {
             }
             OperatorMotion::Down | OperatorMotion::Up => {
                 let amount = directional_count(count, motion == OperatorMotion::Down);
-                let destination = move_vertical(text, &lines, origin, amount);
+                let destination = move_vertical(&lines, origin, amount);
                 let first = line_start(&lines, origin.min(destination));
                 let last = line_start(&lines, origin.max(destination));
                 Some(MotionExtent {
@@ -11050,12 +11049,12 @@ impl CommandInterpreter {
                 })
             }
             OperatorMotion::FirstNonBlank => {
-                Some(characterwise(first_non_blank(text, &lines, origin), false))
+                Some(characterwise(first_non_blank(&lines, origin), false))
             }
             OperatorMotion::LineEnd => {
                 let mut destination = origin;
                 for index in 0..count {
-                    destination = last_grapheme_on_line(text, &lines, destination);
+                    destination = last_grapheme_on_line(&lines, destination);
                     if index + 1 < count {
                         let Some(next) = next_line_start(&lines, destination) else {
                             break;
@@ -11066,12 +11065,7 @@ impl CommandInterpreter {
                 Some(characterwise(destination, true))
             }
             OperatorMotion::Column => Some(characterwise(
-                position_at_column(
-                    text,
-                    &lines,
-                    line_start(&lines, origin),
-                    count.saturating_sub(1),
-                ),
+                position_at_column(&lines, line_start(&lines, origin), count.saturating_sub(1)),
                 false,
             )),
             OperatorMotion::WordForward(_)
@@ -11088,7 +11082,7 @@ impl CommandInterpreter {
                     };
                     target = next;
                 }
-                Some(characterwise(last_non_blank(text, &lines, target), true))
+                Some(characterwise(last_non_blank(&lines, target), true))
             }
             OperatorMotion::Sentence(_)
             | OperatorMotion::MatchPair
@@ -11099,7 +11093,7 @@ impl CommandInterpreter {
                 unreachable!("snapshot motions returned before materializing text")
             }
             OperatorMotion::Paragraph(forward) => Some(exclusive_motion_extent(
-                text,
+                document.text(),
                 &lines,
                 origin,
                 text::move_document_paragraph(document, origin, forward, count),
@@ -11239,7 +11233,7 @@ impl CommandInterpreter {
                 self.cursor = if extent.kind != MotionKind::Linewise {
                     extent.range.start
                 } else {
-                    yank_cursor_after_motion(document.text(), &lines, old_cursor, &extent)
+                    yank_cursor_after_motion(&lines, old_cursor, &extent)
                 };
                 Ok(CommandOutput {
                     cursor_moved: self.cursor != old_cursor,
@@ -11984,7 +11978,7 @@ impl CommandInterpreter {
         let start = range.start.min(text.len());
         let end = range.end.min(text.len()).max(start);
         let (low, high) = if start == end {
-            let point = normalize_normal_cursor(text, &lines, start);
+            let point = normalize_normal_cursor(&lines, start);
             (point, point)
         } else if prior.mode == Mode::VisualLine {
             let low = line_start(&lines, start);
@@ -11992,10 +11986,10 @@ impl CommandInterpreter {
             (low, line_start(&lines, final_item))
         } else {
             (
-                normalize_normal_cursor(text, &lines, start),
+                normalize_normal_cursor(&lines, start),
                 previous_grapheme_boundary(text, end)
-                    .map(|offset| normalize_normal_cursor(text, &lines, offset))
-                    .unwrap_or_else(|| normalize_normal_cursor(text, &lines, start)),
+                    .map(|offset| normalize_normal_cursor(&lines, offset))
+                    .unwrap_or_else(|| normalize_normal_cursor(&lines, start)),
             )
         };
         let (anchor, active) = if prior.anchor <= prior.active {
@@ -15876,12 +15870,7 @@ impl CommandInterpreter {
                     .expect("a clamped Visual line target exists")
                     .content_range()
                     .start;
-                position_at_column(
-                    document.text(),
-                    &lines,
-                    target_start,
-                    grapheme_column(document.text(), &lines, origin),
-                )
+                position_at_column(&lines, target_start, grapheme_column(&lines, origin))
             }
             _ => origin,
         };
@@ -15928,7 +15917,7 @@ impl CommandInterpreter {
                     return CommandOutput::count_error(CountError::Overflow);
                 };
                 if to_line_end {
-                    last_grapheme_on_line(text, &lines, origin)
+                    last_grapheme_on_line(&lines, origin)
                 } else {
                     advance_graphemes(text, origin, total.saturating_sub(1))
                 }
@@ -15952,7 +15941,7 @@ impl CommandInterpreter {
                     .line(target_index)
                     .expect("a clamped counted Visual line exists");
                 if to_line_end {
-                    last_grapheme_on_line(text, &lines, target.content_range().start)
+                    last_grapheme_on_line(&lines, target.content_range().start)
                 } else {
                     advance_graphemes(
                         text,
@@ -15978,12 +15967,7 @@ impl CommandInterpreter {
                     .expect("a clamped counted Visual line exists")
                     .content_range()
                     .start;
-                position_at_column(
-                    text,
-                    &lines,
-                    target_start,
-                    grapheme_column(text, &lines, origin),
-                )
+                position_at_column(&lines, target_start, grapheme_column(&lines, origin))
             }
         };
 
@@ -18063,7 +18047,7 @@ fn byte_offset_target(document: &Document, count: usize) -> usize {
         Some(offset) if offset < lines.text_length() => offset,
         _ => {
             let last = nth_line_start(&lines, document.addressable_hard_line_count());
-            last_grapheme_on_line(document.text(), &lines, last)
+            last_grapheme_on_line(&lines, last)
         }
     }
 }
@@ -18620,7 +18604,7 @@ fn normal_offset_for_visual(
     {
         previous_grapheme_boundary(text, position.text_offset).unwrap_or(position.text_offset)
     } else {
-        normalize_normal_cursor(text, lines, position.text_offset)
+        normalize_normal_cursor(lines, position.text_offset)
     }
 }
 
@@ -18804,9 +18788,9 @@ fn operator_mark_extent(
     linewise: bool,
 ) -> (MotionExtent, usize) {
     let destination = if linewise {
-        first_non_blank(text, lines, marked)
+        first_non_blank(lines, marked)
     } else {
-        normalize_normal_cursor(text, lines, marked)
+        normalize_normal_cursor(lines, marked)
     };
     if linewise {
         let first = line_start(lines, origin.min(destination));
@@ -18837,7 +18821,7 @@ fn exclusive_motion_extent(
     destination: usize,
 ) -> MotionExtent {
     if destination < origin && origin == line_start(lines, origin) {
-        if destination <= first_non_blank(text, lines, destination) {
+        if destination <= first_non_blank(lines, destination) {
             return MotionExtent {
                 range: line_start(lines, destination)..origin,
                 kind: MotionKind::Linewise,
@@ -18849,7 +18833,7 @@ fn exclusive_motion_extent(
         };
     }
     if destination > origin && destination == line_start(lines, destination) {
-        if origin <= first_non_blank(text, lines, origin) {
+        if origin <= first_non_blank(lines, origin) {
             return MotionExtent {
                 range: line_start(lines, origin)..destination,
                 kind: MotionKind::Linewise,
@@ -19444,7 +19428,6 @@ fn register_value(
 }
 
 fn yank_cursor_after_motion(
-    text: &str,
     lines: &HardLineSnapshot,
     origin: usize,
     extent: &MotionExtent,
@@ -19462,12 +19445,7 @@ fn yank_cursor_after_motion(
 
     // A backward linewise motion lands on the destination line while
     // preserving the origin's logical column, clamped for a shorter line.
-    position_at_column(
-        text,
-        lines,
-        extent.range.start,
-        grapheme_column(text, lines, origin),
-    )
+    position_at_column(lines, extent.range.start, grapheme_column(lines, origin))
 }
 
 fn ordinary_deletion_class(lines: &HardLineSnapshot, extent: &MotionExtent) -> DeletionClass {
@@ -27235,11 +27213,7 @@ mod tests {
             .unwrap();
         assert_eq!(active_line.index(), 5);
         assert_eq!(
-            grapheme_column(
-                document.text(),
-                &document.hard_line_snapshot(),
-                commands.cursor()
-            ),
+            grapheme_column(&document.hard_line_snapshot(), commands.cursor()),
             1
         );
     }

@@ -1033,8 +1033,7 @@ impl CommandInterpreter {
             document.visible_point_for_source(source, !matches!(key, Key::Char('$') | Key::End))?;
         let before = self.cursor;
         self.typing_style = Default::default();
-        self.cursor =
-            normalize_normal_cursor(document.text(), &document.hard_line_snapshot(), point);
+        self.cursor = normalize_normal_cursor(&document.hard_line_snapshot(), point);
         self.boundary_affinity = if matches!(key, Key::Char('$') | Key::End) {
             BoundaryAffinity::Upstream
         } else {
@@ -1704,7 +1703,7 @@ impl CommandInterpreter {
                 self.cursor = cursor_after_linewise_deletion(document, self.cursor);
                 self.physical_cursor = None;
             }
-            self.cursor = normalize_normal_cursor(document.text(), &lines, self.cursor);
+            self.cursor = normalize_normal_cursor(&lines, self.cursor);
             if let Some(at) = physical_change_at {
                 if document.source_insertion_requires_materialization(at)? {
                     self.remember_physical_cursor(document, at.offset());
@@ -1874,7 +1873,6 @@ impl CommandInterpreter {
             .slice_utf8(content.clone())
             .map_err(DocumentError::FormattedTextStorage)?;
         self.cursor = normalize_normal_cursor(
-            document.text(),
             &snapshot,
             content.start + crate::document::leading_whitespace_len(&text),
         );
@@ -2104,11 +2102,7 @@ impl CommandInterpreter {
         };
         self.cursor = document.visible_point_for_source(source, true)?;
         if !matches!(self.mode, Mode::Insert | Mode::Replace) {
-            self.cursor = normalize_normal_cursor(
-                document.text(),
-                &document.hard_line_snapshot(),
-                self.cursor,
-            );
+            self.cursor = normalize_normal_cursor(&document.hard_line_snapshot(), self.cursor);
         }
         self.visual_position = None;
         self.remember_physical_cursor(document, source);

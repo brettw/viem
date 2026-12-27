@@ -30,7 +30,7 @@ impl FormattedDocument {
             .map(|edit| (edit.range.clone(), edit.replacement.as_str()))
             .collect();
         let persistent = previous.text.splice_prevalidated_batch(&edits)?;
-        if persistent.flatten() != self.text() {
+        if !persistent.content_eq(&self.text) {
             return Err(FormattedTextError::ResultTextMismatch);
         }
         let first_change = edits.iter().map(|(range, _)| range.start).min();
@@ -184,7 +184,7 @@ impl FormattedDocument {
         &mut self,
         previous: &Self,
     ) -> Result<(), FormattedTextError> {
-        if self.text() != previous.text() {
+        if !self.text.content_eq(&previous.text) {
             return Err(FormattedTextError::ResultTextMismatch);
         }
         self.text = previous.text.clone();
@@ -212,7 +212,7 @@ impl FormattedDocument {
         &mut self,
         paragraphs: Vec<Block>,
     ) -> Result<(), BlockIdentityError> {
-        validate_block_partition(self.text(), &paragraphs)?;
+        validate_block_partition(&self.text, &paragraphs)?;
         self.blocks = OrderedRangeStore::new(paragraphs);
         Ok(())
     }
@@ -221,7 +221,7 @@ impl FormattedDocument {
         self.comment_context_cache = super::super::comment_context::fresh_cache();
         let line_blocks = blocks_for_hard_line_ranges(&ranges);
         self.hard_lines = OrderedRangeStore::new(
-            seed_hard_lines_from_current_blocks(&line_blocks, self.text())
+            seed_hard_lines_from_current_blocks(&line_blocks, &self.text)
                 .expect("regional rich edits preserve a valid hard-line partition"),
         );
     }
@@ -231,7 +231,7 @@ impl FormattedDocument {
         previous: Option<&Self>,
     ) -> Result<(), BlockIdentityError> {
         let blocks = self.blocks.to_vec();
-        let hard_lines = seed_hard_lines_from_current_blocks(&blocks, self.text())?;
+        let hard_lines = seed_hard_lines_from_current_blocks(&blocks, &self.text)?;
         self.hard_lines = OrderedRangeStore::new(hard_lines);
         if let Some(previous) = previous {
             self.hard_lines.reuse_equal_chunks(&previous.hard_lines);
@@ -316,30 +316,29 @@ impl FormattedDocument {
                 "Paragraph".into(),
                 None,
             );
-            let target = if let Some(witness) =
-                block_identity_witness(previous.text(), &block, &mappings)?
-            {
-                let mapped = map_surviving_byte(witness, &mappings)?;
-                block_index_for_witness(
-                    self.text(),
-                    &line_blocks,
-                    mapped,
-                    witness_side(previous.text(), &block, witness),
-                )?
-            } else if let Some(mapped) =
-                deleted_empty_join_boundary(previous.text(), &block, &mappings)
-            {
-                block_index_for_witness(
-                    self.text(),
-                    &line_blocks,
-                    mapped,
-                    BlockWitnessSide::PrecedingBreak,
-                )?
-            } else if old_lines.len() == 1 {
-                0
-            } else {
-                continue;
-            };
+            let target =
+                if let Some(witness) = block_identity_witness(&previous.text, &block, &mappings)? {
+                    let mapped = map_surviving_byte(witness, &mappings)?;
+                    block_index_for_witness(
+                        &self.text,
+                        &line_blocks,
+                        mapped,
+                        witness_side(&previous.text, &block, witness),
+                    )?
+                } else if let Some(mapped) =
+                    deleted_empty_join_boundary(&previous.text, &block, &mappings)
+                {
+                    block_index_for_witness(
+                        &self.text,
+                        &line_blocks,
+                        mapped,
+                        BlockWitnessSide::PrecedingBreak,
+                    )?
+                } else if old_lines.len() == 1 {
+                    0
+                } else {
+                    continue;
+                };
             if line_blocks[target].id == 0 {
                 line_blocks[target].id = old.id;
             }
@@ -360,14 +359,14 @@ impl FormattedDocument {
         next_id: u64,
     ) -> Result<u64, BlockIdentityError> {
         let mut blocks = self.blocks.to_vec();
-        validate_block_partition(self.text(), &blocks)?;
+        validate_block_partition(&self.text, &blocks)?;
         let next_id = allocate_unassigned_block_ids(&mut blocks, next_id)?;
         super::super::containers::reconcile(&mut blocks, &[], false);
         self.blocks = OrderedRangeStore::new(blocks);
         let next_id = self.install_table_ids(next_id, None, &[])?;
         let next_id = self.assign_initial_hard_line_ids(next_id)?;
-        // Initial validation used the construction string. Literal snapshots
-        // publish only bounded text buffers; a legacy flat read remains lazy.
+        // Literal snapshots publish only bounded text buffers, even when a
+        // small construction string could have been shared.
         if self.literal_encoding.is_some() {
             self.flat_text = Arc::new(OnceLock::new());
         }
@@ -384,7 +383,7 @@ impl FormattedDocument {
     ) -> Result<(), BlockIdentityError> {
         let mut blocks = self.blocks.to_vec();
         let previous_blocks = previous.blocks.to_vec();
-        if self.text() != previous.text()
+        if !self.text.content_eq(&previous.text)
             || blocks.len() != previous_blocks.len()
             || blocks
                 .iter()
@@ -450,8 +449,8 @@ impl FormattedDocument {
         }
         let previous_blocks = previous.blocks.to_vec();
         let mut blocks = self.blocks.to_vec();
-        validate_block_partition(previous.text(), &previous_blocks)?;
-        validate_block_partition(self.text(), &blocks)?;
+        validate_block_partition(&previous.text, &previous_blocks)?;
+        validate_block_partition(&self.text, &blocks)?;
         if next_id == 0
             || previous_blocks
                 .iter()
@@ -464,23 +463,22 @@ impl FormattedDocument {
         for block in &mut blocks {
             block.id = 0;
         }
-        let new_text = self.text().to_owned();
 
         for old in &previous_blocks {
-            inherit_split_direct_assignments(&new_text, &mut blocks, old, &edit_mappings)?;
-            let witness = block_identity_witness(previous.text(), old, &edit_mappings)?;
+            inherit_split_direct_assignments(&self.text, &mut blocks, old, &edit_mappings)?;
+            let witness = block_identity_witness(&previous.text, old, &edit_mappings)?;
             let target = if let Some(old_offset) = witness {
                 let mapped_offset = map_surviving_byte(old_offset, &edit_mappings)?;
-                let side = witness_side(previous.text(), old, old_offset);
-                block_index_for_witness(self.text(), &blocks, mapped_offset, side)?
+                let side = witness_side(&previous.text, old, old_offset);
+                block_index_for_witness(&self.text, &blocks, mapped_offset, side)?
             } else if let Some(mapped_break) =
-                deleted_empty_join_boundary(previous.text(), old, &edit_mappings)
+                deleted_empty_join_boundary(&previous.text, old, &edit_mappings)
             {
                 // Removing the separator after an empty block is still a
                 // join. Preserve the first block's ID even though that block
                 // has no content byte to serve as a witness.
                 block_index_for_witness(
-                    self.text(),
+                    &self.text,
                     &blocks,
                     mapped_break,
                     BlockWitnessSide::PrecedingBreak,
@@ -595,8 +593,8 @@ impl FormattedDocument {
             && (previous_blocks.len() != previous.hard_lines.len()
                 || blocks.len() != self.hard_lines.len())
         {
-            validate_block_partition(previous.text(), &previous_blocks)?;
-            validate_block_partition(self.text(), &blocks)?;
+            validate_block_partition(&previous.text, &previous_blocks)?;
+            validate_block_partition(&self.text, &blocks)?;
             let old_lines = previous.hard_lines.to_vec();
             if next_id == 0
                 || old_lines
@@ -672,8 +670,8 @@ impl FormattedDocument {
         {
             return Err(BlockIdentityError::InvalidProjection);
         }
-        validate_block_partition(previous.text(), &previous_blocks)?;
-        validate_block_partition(self.text(), &blocks)?;
+        validate_block_partition(&previous.text, &previous_blocks)?;
+        validate_block_partition(&self.text, &blocks)?;
         if next_id == 0
             || previous_blocks
                 .iter()
@@ -833,7 +831,7 @@ pub(super) fn allocate_unassigned_block_ids(
 /// must provide their own explicit hard-line records.
 pub(super) fn seed_hard_lines_from_current_blocks(
     blocks: &[Block],
-    text: &str,
+    text: &(impl PartitionText + ?Sized),
 ) -> Result<Vec<HardLine>, BlockIdentityError> {
     validate_block_partition(text, blocks)?;
     Ok(blocks
@@ -846,8 +844,66 @@ pub(super) fn seed_hard_lines_from_current_blocks(
         .collect())
 }
 
+/// Byte-level reads that block partitions need, from either a construction
+/// string or a published text tree, so validation never flattens a snapshot.
+pub(super) trait PartitionText {
+    fn len(&self) -> usize;
+    fn is_char_boundary(&self, offset: usize) -> bool;
+    /// The byte at `offset`, or `None` at or past the end.
+    fn byte_at(&self, offset: usize) -> Option<u8>;
+}
+
+impl PartitionText for str {
+    fn len(&self) -> usize {
+        str::len(self)
+    }
+
+    fn is_char_boundary(&self, offset: usize) -> bool {
+        str::is_char_boundary(self, offset)
+    }
+
+    fn byte_at(&self, offset: usize) -> Option<u8> {
+        self.as_bytes().get(offset).copied()
+    }
+}
+
+impl PartitionText for FormattedTextTree {
+    fn len(&self) -> usize {
+        self.byte_len()
+    }
+
+    fn is_char_boundary(&self, offset: usize) -> bool {
+        FormattedTextTree::is_char_boundary(self, offset).unwrap_or(false)
+    }
+
+    fn byte_at(&self, offset: usize) -> Option<u8> {
+        if offset >= self.byte_len() {
+            return None;
+        }
+        self.byte_chunk_at(offset).first().copied()
+    }
+}
+
+/// Whether a replacement's formatted range contains U+000A, reading only the
+/// tree leaves it covers.
+fn contains_newline(text: &FormattedTextTree, range: Range<usize>) -> bool {
+    let mut at = range.start;
+    while at < range.end.min(text.byte_len()) {
+        let chunk = text.byte_chunk_at(at);
+        let length = chunk.len().min(range.end - at);
+        if length == 0 {
+            return false;
+        }
+        if chunk[..length].contains(&b'\n') {
+            return true;
+        }
+        at += length;
+    }
+    false
+}
+
 pub(super) fn validate_block_partition(
-    text: &str,
+    text: &(impl PartitionText + ?Sized),
     blocks: &[Block],
 ) -> Result<(), BlockIdentityError> {
     if blocks.is_empty() {
@@ -869,7 +925,7 @@ pub(super) fn validate_block_partition(
             }
             expected_start = block.range.end;
         } else {
-            if text.as_bytes()[block.range.end] != b'\n' {
+            if text.byte_at(block.range.end) != Some(b'\n') {
                 return Err(BlockIdentityError::InvalidProjection);
             }
             expected_start = block
@@ -936,7 +992,7 @@ pub(super) fn build_edit_mappings(
 /// distinct source-derived semantics (for example, Markdown Heading followed
 /// by Paragraph).
 fn inherit_split_direct_assignments(
-    new_text: &str,
+    new_text: &FormattedTextTree,
     new_blocks: &mut [Block],
     old: &Block,
     edits: &[EditMapping],
@@ -952,7 +1008,7 @@ fn inherit_split_direct_assignments(
     let split_inside_old = local_edits.iter().any(|edit| {
         old.range.start <= edit.old.start
             && edit.old.end <= old.range.end
-            && new_text.as_bytes()[edit.new.clone()].contains(&b'\n')
+            && contains_newline(new_text, edit.new.clone())
     });
     if !split_inside_old {
         return Ok(());
@@ -976,7 +1032,7 @@ fn inherit_split_direct_assignments(
     {
         mapped_end = mapped_end.max(edit.new.end);
     }
-    if mapped_start > mapped_end || mapped_end > new_text.len() {
+    if mapped_start > mapped_end || mapped_end > new_text.byte_len() {
         return Err(BlockIdentityError::InvalidProjection);
     }
 
@@ -1020,21 +1076,21 @@ pub(super) fn map_old_boundary_before(
 }
 
 fn block_identity_witness(
-    text: &str,
+    text: &FormattedTextTree,
     block: &Block,
     edits: &[EditMapping],
 ) -> Result<Option<usize>, BlockIdentityError> {
     if let Some(content) = first_surviving_byte(&block.range, edits) {
         return Ok(Some(content));
     }
-    let delimiter = if block.range.end < text.len() && text.as_bytes()[block.range.end] == b'\n' {
+    let delimiter = if text.byte_at(block.range.end) == Some(b'\n') {
         block.range.end
             ..block
                 .range
                 .end
                 .checked_add(1)
                 .ok_or(BlockIdentityError::InvalidProjection)?
-    } else if block.range.start > 0 && text.as_bytes()[block.range.start - 1] == b'\n' {
+    } else if block.range.start > 0 && text.byte_at(block.range.start - 1) == Some(b'\n') {
         block.range.start - 1..block.range.start
     } else {
         block.range.start..block.range.start
@@ -1066,11 +1122,12 @@ pub(super) fn first_surviving_byte(extent: &Range<usize>, edits: &[EditMapping])
     Some(cursor)
 }
 
-fn deleted_empty_join_boundary(text: &str, block: &Block, edits: &[EditMapping]) -> Option<usize> {
-    if !block.range.is_empty()
-        || block.range.end >= text.len()
-        || text.as_bytes()[block.range.end] != b'\n'
-    {
+fn deleted_empty_join_boundary(
+    text: &FormattedTextTree,
+    block: &Block,
+    edits: &[EditMapping],
+) -> Option<usize> {
+    if !block.range.is_empty() || text.byte_at(block.range.end) != Some(b'\n') {
         return None;
     }
     edits
@@ -1101,13 +1158,13 @@ pub(super) fn map_surviving_byte(
         .ok_or(BlockIdentityError::InvalidProjection)
 }
 
-fn witness_side(text: &str, block: &Block, offset: usize) -> BlockWitnessSide {
-    if offset == block.range.end && offset < text.len() && text.as_bytes()[offset] == b'\n' {
+fn witness_side(text: &FormattedTextTree, block: &Block, offset: usize) -> BlockWitnessSide {
+    if offset == block.range.end && text.byte_at(offset) == Some(b'\n') {
         BlockWitnessSide::PrecedingBreak
     } else if offset
         .checked_add(1)
         .is_some_and(|after| after == block.range.start)
-        && text.as_bytes().get(offset) == Some(&b'\n')
+        && text.byte_at(offset) == Some(b'\n')
     {
         BlockWitnessSide::FollowingBreak
     } else {
@@ -1116,7 +1173,7 @@ fn witness_side(text: &str, block: &Block, offset: usize) -> BlockWitnessSide {
 }
 
 fn block_index_for_witness(
-    text: &str,
+    text: &FormattedTextTree,
     blocks: &[Block],
     mapped_offset: usize,
     side: BlockWitnessSide,
@@ -1127,7 +1184,7 @@ fn block_index_for_witness(
             .checked_add(1)
             .ok_or(BlockIdentityError::InvalidProjection)?,
     };
-    if probe > text.len() {
+    if probe > text.byte_len() {
         return Err(BlockIdentityError::InvalidProjection);
     }
     blocks

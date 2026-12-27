@@ -118,78 +118,111 @@ pub(crate) fn nth_line_start(lines: &HardLineSnapshot, one_based: usize) -> usiz
         .start
 }
 
-pub(crate) fn grapheme_column(text: &str, lines: &HardLineSnapshot, offset: usize) -> usize {
-    let start = line_start(lines, offset);
-    text[start..offset.min(line_end(lines, offset))]
-        .graphemes(true)
-        .count()
-}
+// Line-local scans read grapheme by grapheme from the snapshot's text tree,
+// so they neither flatten the document nor copy a whole (possibly huge) line.
+// Boundaries follow UAX #29 on the plain text, clipped to the line content,
+// exactly as segmenting that line's slice of the flat text would.
 
-pub(crate) fn position_at_column(
-    text: &str,
-    lines: &HardLineSnapshot,
-    line: usize,
-    column: usize,
-) -> usize {
-    let end = line_end(lines, line);
-    let mut result = line;
-    for (seen, (relative, _)) in text[line..end].grapheme_indices(true).enumerate() {
-        if seen == column {
-            return line + relative;
-        }
-        result = line + relative;
-    }
-    if line == end {
-        line
+fn next_in_line(lines: &HardLineSnapshot, at: usize, end: usize) -> usize {
+    let next = lines.next_text_grapheme_boundary(at);
+    if next <= at {
+        end
     } else {
-        last_grapheme_start(text, line, end).unwrap_or(result)
+        next.min(end)
     }
 }
 
-pub(crate) fn first_non_blank(text: &str, lines: &HardLineSnapshot, offset: usize) -> usize {
-    let start = line_start(lines, offset);
-    let end = line_end(lines, offset);
-    text[start..end]
-        .grapheme_indices(true)
-        .find(|(_, grapheme)| !grapheme.chars().all(char::is_whitespace))
-        .map_or(start, |(relative, _)| start + relative)
+fn previous_in_line(lines: &HardLineSnapshot, at: usize, start: usize) -> usize {
+    lines
+        .previous_text_grapheme_boundary(at)
+        .filter(|previous| *previous >= start)
+        .unwrap_or(start)
 }
 
-pub(crate) fn last_grapheme_on_line(text: &str, lines: &HardLineSnapshot, offset: usize) -> usize {
-    let start = line_start(lines, offset);
-    let end = line_end(lines, offset);
-    last_grapheme_start(text, start, end).unwrap_or(start)
-}
-
-pub(crate) fn last_non_blank(text: &str, lines: &HardLineSnapshot, offset: usize) -> usize {
-    let start = line_start(lines, offset);
-    let end = line_end(lines, offset);
-    text[start..end]
-        .grapheme_indices(true)
-        .rfind(|(_, grapheme)| !grapheme.chars().all(char::is_whitespace))
-        .map_or(start, |(relative, _)| start + relative)
-}
-
-fn last_grapheme_start(text: &str, start: usize, end: usize) -> Option<usize> {
-    text[start..end]
-        .grapheme_indices(true)
-        .next_back()
-        .map(|(relative, _)| start + relative)
-}
-
-pub(crate) fn normalize_normal_cursor(
-    text: &str,
-    lines: &HardLineSnapshot,
-    offset: usize,
-) -> usize {
-    // EOF is a boundary in its own right, including the sole boundary of a
-    // terminal empty paragraph. Grapheme starts do not contain that boundary.
-    let offset = if offset >= text.len() {
-        text.len()
-    } else {
-        floor_grapheme_boundary(text, offset)
+fn char_at(lines: &HardLineSnapshot, at: usize) -> Option<char> {
+    let chunk = lines.byte_chunk_at(at);
+    let width = match *chunk.first()? {
+        0x00..=0x7f => 1,
+        0xc0..=0xdf => 2,
+        0xe0..=0xef => 3,
+        _ => 4,
     };
-    normalize_normal_cursor_snapshot(lines, offset)
+    std::str::from_utf8(chunk.get(..width)?)
+        .ok()?
+        .chars()
+        .next()
+}
+
+fn is_blank(lines: &HardLineSnapshot, range: Range<usize>) -> bool {
+    let mut at = range.start;
+    while at < range.end {
+        match char_at(lines, at) {
+            Some(character) if character.is_whitespace() => at += character.len_utf8(),
+            _ => return false,
+        }
+    }
+    true
+}
+
+pub(crate) fn grapheme_column(lines: &HardLineSnapshot, offset: usize) -> usize {
+    let (start, end) = (line_start(lines, offset), line_end(lines, offset));
+    let target = offset.clamp(start, end);
+    let (mut at, mut column) = (start, 0);
+    while at < target {
+        column += 1;
+        at = next_in_line(lines, at, end);
+    }
+    column
+}
+
+pub(crate) fn position_at_column(lines: &HardLineSnapshot, line: usize, column: usize) -> usize {
+    let (mut at, end) = (line_start(lines, line), line_end(lines, line));
+    for _ in 0..column {
+        let next = next_in_line(lines, at, end);
+        if next >= end {
+            break;
+        }
+        at = next;
+    }
+    at
+}
+
+pub(crate) fn first_non_blank(lines: &HardLineSnapshot, offset: usize) -> usize {
+    let (start, end) = (line_start(lines, offset), line_end(lines, offset));
+    let mut at = start;
+    while at < end {
+        let next = next_in_line(lines, at, end);
+        if !is_blank(lines, at..next) {
+            return at;
+        }
+        at = next;
+    }
+    start
+}
+
+pub(crate) fn last_grapheme_on_line(lines: &HardLineSnapshot, offset: usize) -> usize {
+    let (start, end) = (line_start(lines, offset), line_end(lines, offset));
+    previous_in_line(lines, end, start)
+}
+
+pub(crate) fn last_non_blank(lines: &HardLineSnapshot, offset: usize) -> usize {
+    let (start, end) = (line_start(lines, offset), line_end(lines, offset));
+    let mut at = end;
+    while at > start {
+        let previous = previous_in_line(lines, at, start);
+        if !is_blank(lines, previous..at) {
+            return previous;
+        }
+        at = previous;
+    }
+    start
+}
+
+/// Normalize a possibly stale byte ordinal to a Normal-mode cursor. EOF is a
+/// boundary in its own right, including the sole boundary of a terminal empty
+/// paragraph; other offsets floor to a grapheme start of the plain text.
+pub(crate) fn normalize_normal_cursor(lines: &HardLineSnapshot, offset: usize) -> usize {
+    normalize_normal_cursor_snapshot(lines, lines.floor_text_grapheme_boundary(offset))
 }
 
 /// Normalize an already validated logical boundary without materializing the
@@ -307,13 +340,8 @@ pub(crate) fn move_arrow_horizontal(
     position
 }
 
-pub(crate) fn move_vertical(
-    text: &str,
-    lines: &HardLineSnapshot,
-    offset: usize,
-    amount: isize,
-) -> usize {
-    let column = grapheme_column(text, lines, offset);
+pub(crate) fn move_vertical(lines: &HardLineSnapshot, offset: usize, amount: isize) -> usize {
+    let column = grapheme_column(lines, offset);
     let mut line = line_start(lines, offset);
     if amount > 0 {
         for _ in 0..amount as usize {
@@ -330,7 +358,7 @@ pub(crate) fn move_vertical(
             line = previous;
         }
     }
-    position_at_column(text, lines, line, column)
+    position_at_column(lines, line, column)
 }
 
 fn graphemes(text: &str) -> Vec<(usize, usize, WordClass)> {
@@ -875,7 +903,7 @@ mod tests {
 
     fn move_vertical(text: &str, offset: usize, amount: isize) -> usize {
         let document = Document::new(text);
-        super::move_vertical(text, &document.hard_line_snapshot(), offset, amount)
+        super::move_vertical(&document.hard_line_snapshot(), offset, amount)
     }
 
     #[test]
@@ -921,10 +949,10 @@ mod tests {
         )
         .unwrap();
         let lines = document.hard_line_snapshot();
-        assert_eq!(super::move_vertical(document.text(), &lines, 0, 1), 2);
+        assert_eq!(super::move_vertical(&lines, 0, 1), 2);
         assert_eq!(super::move_horizontal(&lines, 2, 1), 3);
         assert_eq!(super::move_horizontal(&lines, 3, 1), 4);
-        assert_eq!(super::last_grapheme_on_line(document.text(), &lines, 2), 4);
+        assert_eq!(super::last_grapheme_on_line(&lines, 2), 4);
     }
 
     #[test]

@@ -20,7 +20,7 @@ use unicode_segmentation::{GraphemeCursor, GraphemeIncomplete};
 /// can always honor this bound.
 pub const FORMATTED_TEXT_LEAF_BYTES: usize = 4 * 1024;
 /// Separate backing chunks cap storage pinned by a surviving sliced leaf.
-const FORMATTED_TEXT_BUFFER_BYTES: usize = 64 * 1024;
+pub(crate) const FORMATTED_TEXT_BUFFER_BYTES: usize = 64 * 1024;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct FormattedTextDiffStats {
@@ -818,25 +818,36 @@ impl FormattedTextTree {
 
         let root = self.root.as_ref().expect("interior offset has a root");
         let (leaf, chunk_start) = leaf_at_or_after(root, offset, 0);
-        let chunk = leaf.text();
         let mut cursor = GraphemeCursor::new(offset, self.byte_len(), true);
+        match cursor.is_boundary(leaf.text(), chunk_start) {
+            Ok(boundary) => return Ok(boundary),
+            Err(GraphemeIncomplete::PreContext(_)) => {}
+            Err(_) => return Err(FormattedTextError::UnicodeBoundaryResolutionFailed),
+        }
+        // The decision depends on text before this leaf. `GraphemeCursor`
+        // misjudges some rules when that context arrives as a separate chunk
+        // (an emoji ZWJ sequence split after its joiner, for example), so
+        // segment one contiguous window instead, widening it until the
+        // cursor no longer asks for earlier text.
+        let after = self
+            .next_char_boundary(offset)?
+            .ok_or(FormattedTextError::UnicodeBoundaryResolutionFailed)?;
+        let mut reach = 64usize;
         loop {
-            match cursor.is_boundary(chunk, chunk_start) {
+            let mut start = offset.saturating_sub(reach);
+            while !self.is_char_boundary(start)? {
+                start -= 1;
+            }
+            let window = self.slice(start..after)?;
+            let mut cursor = GraphemeCursor::new(offset, self.byte_len(), true);
+            match cursor.is_boundary(&window, start) {
                 Ok(boundary) => return Ok(boundary),
-                Err(GraphemeIncomplete::PreContext(context_end)) => {
-                    let Some((context_leaf, context_start, prefix_len)) =
-                        context_before(root, context_end, 0)
-                    else {
-                        return Err(FormattedTextError::UnicodeBoundaryResolutionFailed);
-                    };
-                    let context = &context_leaf.text()[..prefix_len];
-                    cursor.provide_context(context, context_start);
+                Err(GraphemeIncomplete::PreContext(_)) if start > 0 => {
+                    reach = reach
+                        .checked_mul(2)
+                        .ok_or(FormattedTextError::ArithmeticOverflow)?;
                 }
-                Err(
-                    GraphemeIncomplete::PrevChunk
-                    | GraphemeIncomplete::NextChunk
-                    | GraphemeIncomplete::InvalidOffset,
-                ) => return Err(FormattedTextError::UnicodeBoundaryResolutionFailed),
+                Err(_) => return Err(FormattedTextError::UnicodeBoundaryResolutionFailed),
             }
         }
     }
@@ -1630,23 +1641,6 @@ fn leaf_before_or_at(node: &Node, offset: usize, start: usize) -> (&Leaf, usize)
     }
 }
 
-fn context_before(node: &Node, end: usize, start: usize) -> Option<(&Leaf, usize, usize)> {
-    if end == 0 || end > start + node.aggregate().bytes {
-        return None;
-    }
-    match node.view() {
-        View::Leaf(leaf) => Some((leaf, start, end - start)),
-        View::Branch(lhs, rhs) => {
-            let right_start = start + lhs.aggregate().bytes;
-            if end <= right_start {
-                context_before(lhs, end, start)
-            } else {
-                context_before(rhs, end, right_start)
-            }
-        }
-    }
-}
-
 fn collect_leaf_info(node: &Node, start: usize, output: &mut Vec<FormattedLeafInfo>) {
     match node.view() {
         View::Leaf(leaf) => output.push(FormattedLeafInfo {
@@ -2145,6 +2139,40 @@ mod tests {
         assert!(!tree.is_grapheme_boundary(combining_boundary).unwrap());
         for (offset, _) in text.grapheme_indices(true).take(64) {
             assert!(tree.is_grapheme_boundary(offset).unwrap());
+        }
+    }
+
+    #[test]
+    fn grapheme_boundaries_match_flat_text_when_a_cluster_straddles_a_leaf() {
+        // Shift each cluster across the first leaf edge so that every split
+        // point, including just after an emoji's joiner, lands there.
+        for cluster in [
+            "👩\u{200d}👧",
+            "👩\u{200d}👩\u{200d}👦",
+            "🇯🇵🇺🇸",
+            "e\u{301}\u{302}",
+            "\r\n",
+        ] {
+            for shift in 1..=cluster.len() + 4 {
+                let Some(fill) = FORMATTED_TEXT_LEAF_BYTES.checked_sub(shift) else {
+                    continue;
+                };
+                let text = format!("{}{cluster}{cluster}{}", "a".repeat(fill), "x".repeat(16));
+                let tree = FormattedTextTree::try_from_text(text.as_str()).unwrap();
+                assert!(tree.leaf_count() > 1);
+                let expected: Vec<_> = text.grapheme_indices(true).map(|(at, _)| at).collect();
+                for offset in fill - 1..=text.len() {
+                    if !text.is_char_boundary(offset) {
+                        continue;
+                    }
+                    let flat = offset == text.len() || expected.contains(&offset);
+                    assert_eq!(
+                        tree.is_grapheme_boundary(offset).unwrap(),
+                        flat,
+                        "{cluster:?} shifted {shift}, byte {offset}"
+                    );
+                }
+            }
         }
     }
 

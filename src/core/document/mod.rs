@@ -28,7 +28,7 @@ pub use external_change::{
 };
 mod edit_boundary;
 mod formatted_text;
-pub(crate) use formatted_text::FormattedTextSnapshotIdentity;
+pub(crate) use formatted_text::{FormattedTextSnapshotIdentity, FORMATTED_TEXT_BUFFER_BYTES};
 mod history;
 mod history_memory;
 mod history_source;

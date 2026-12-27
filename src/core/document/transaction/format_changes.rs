@@ -346,7 +346,7 @@ impl Document {
             FileFormatOrigin::Forced,
             after_revision,
             CandidateVerification {
-                expected_text: self.text().to_owned(),
+                expected_text: self.projection().text_tree().clone(),
                 expected_hard_breaks: None,
                 mismatch_error: DocumentError::LineEndingConversionWouldReinterpretContent,
             },

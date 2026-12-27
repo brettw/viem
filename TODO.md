@@ -7,14 +7,12 @@ As you complete items, remove them from this file (don’t keep them marked “d
 ## Structure
 
 - **Drop `FormattedDocument`'s lazy flat-text copy** once its callers use the
-  tree. Measured on a 456 KB Markdown document: flattening costs ~25 µs per
-  342 KB, so the cost is memory, not time. Each materializing edit keeps a
-  second copy of the formatted text (342 KB) in that history snapshot. After
-  `text_len()` replaced `.text().len()`, `cw` and typing no longer copy, and
-  `dd` copies once instead of twice. Still copying: `normalize_normal_cursor`
-  after linewise deletion (it needs a tree-based grapheme floor that matches
-  UAX #29 on flat text), identity reconciliation of complete candidates
-  (`install_reconciled_block_ids`) and `:%s` verification (two copies).
+  tree. Flattening is cheap (~25 µs per 342 KB); the cost is memory, because a
+  snapshot that has been flattened keeps that second copy in history. New
+  snapshots no longer start with one, and `dd`, `D`, `dj`, `cw`, `x`, `p`,
+  `u`, `j`/`k` and `:%s` don't create one. Hundreds of `text()` callers
+  remain, mostly in `command` (paragraph motions, Visual put and text objects,
+  for example).
 - **Reduce the remaining clippy warnings** (125, from 679). The mechanical
   ones are fixed, and four readability lints are allowed in `Cargo.toml`. The
   rest need judgment: `needless_update` in test fixtures (22, not

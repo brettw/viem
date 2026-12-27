@@ -995,6 +995,8 @@ mod document_mode;
 mod markdown_code;
 pub use background_work::BackgroundWorkStatus;
 #[cfg(test)]
+mod flat_text_tests;
+#[cfg(test)]
 mod presentation_tests;
 pub use document_mode::{DocumentMode, DocumentModeState};
 mod whitespace;

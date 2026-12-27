@@ -55,7 +55,7 @@ impl FormattedDocument {
             .collect::<Option<Vec<_>>>()?;
         // A row must own complete blocks. Otherwise reject this local
         // candidate so the caller reprojects the ordinary edit instead.
-        validate_block_partition(&text, &blocks).ok()?;
+        validate_block_partition(text.as_str(), &blocks).ok()?;
         let mut projection = Self::from_parts(
             self.revision,
             text,
