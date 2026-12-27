@@ -100,17 +100,15 @@ fn targets(
         .collect::<Vec<_>>();
     let end = (last + 1..blocks.len())
         .find(|index| {
-            navigation_level(&blocks[*index]).is_none_or(|level| {
-                level < base || level == base && item_start(&blocks[*index])
-            })
+            navigation_level(&blocks[*index])
+                .is_none_or(|level| level < base || level == base && item_start(&blocks[*index]))
         })
         .unwrap_or(blocks.len());
     let previous = (0..first)
         .rev()
         .find(|index| {
-            navigation_level(&blocks[*index]).is_none_or(|level| {
-                level < base || level == base && item_start(&blocks[*index])
-            })
+            navigation_level(&blocks[*index])
+                .is_none_or(|level| level < base || level == base && item_start(&blocks[*index]))
         })
         .filter(|index| {
             level(&blocks[*index]) == Some(base)

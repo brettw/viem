@@ -665,8 +665,20 @@ fn small_metadata_edit_does_not_materialize_or_reproject_large_prose_suffix() {
 fn ex_rule_transfers_preserve_thematic_rules_without_creating_metadata() {
     for (source, at, command, expected_source, expected_text) in [
         ("a\n\n---\n\nb", 2, "t0", "***\n\na\n\n---\n\nb", "\na\n\nb"),
-        ("a\n\n---\n\nb\n\n---\n\nc", 2, "m0", "***\n\na\n\nb\n\n---\n\nc", "\na\nb\n\nc"),
-        ("a\n\n---\n\nb\n\n---\n\nc", 0, "m$", "***\n\nb\n\n---\n\nc\n\na", "\nb\n\nc\na"),
+        (
+            "a\n\n---\n\nb\n\n---\n\nc",
+            2,
+            "m0",
+            "***\n\na\n\nb\n\n---\n\nc",
+            "\na\nb\n\nc",
+        ),
+        (
+            "a\n\n---\n\nb\n\n---\n\nc",
+            0,
+            "m$",
+            "***\n\nb\n\n---\n\nc\n\na",
+            "\nb\n\nc\na",
+        ),
         ("---\n\na", 0, "t$", "***\n\na\n\n---", "\na\n"),
         // A lone leading rule needs no supporting syntax change.
         ("a\n\n---\n\nb", 2, "m0", "---\n\na\n\nb", "\na\nb"),
@@ -676,39 +688,85 @@ fn ex_rule_transfers_preserve_thematic_rules_without_creating_metadata() {
             let expected_source = format!("\u{feff}{expected_source}");
             let original = encode(&source, encoding);
             let document = Document::from_bytes_with_file_format(
-                original.clone(), encoding, Format::Markdown, FileFormat::Unix,
-            ).unwrap();
+                original.clone(),
+                encoding,
+                Format::Markdown,
+                FileFormat::Unix,
+            )
+            .unwrap();
             let mut core = Core::new(document);
             let view = core.add_view(MockTextMeasurementProvider::new(), 700., 400.);
             // Numeric Ex addresses name physical source rows. Select the
             // visible thematic-rule row and use the contextual current address.
-            core.handle(view, CoreEvent::PlaceCursor {
-                document_revision: core.document().revision(),
-                text_offset: at,
-                affinity: BoundaryAffinity::Downstream,
-                extend_selection: false,
-            }).unwrap();
+            core.handle(
+                view,
+                CoreEvent::PlaceCursor {
+                    document_revision: core.document().revision(),
+                    text_offset: at,
+                    affinity: BoundaryAffinity::Downstream,
+                    extend_selection: false,
+                },
+            )
+            .unwrap();
             for key in std::iter::once(Key::Char(':'))
-                .chain(command.chars().map(Key::Char)).chain(std::iter::once(Key::Enter))
+                .chain(command.chars().map(Key::Char))
+                .chain(std::iter::once(Key::Enter))
             {
-                let outcome = core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(key))).unwrap();
+                let outcome = core
+                    .handle_with_layout(view, CoreEvent::Input(InputEvent::Key(key)))
+                    .unwrap();
                 if let Some(result) = outcome.command {
-                    assert!(matches!(result.status, CommandStatus::Complete | CommandStatus::Pending),
-                        "{source:?}, :{command}, {encoding:?}: {:?}", result.status);
+                    assert!(
+                        matches!(
+                            result.status,
+                            CommandStatus::Complete | CommandStatus::Pending
+                        ),
+                        "{source:?}, :{command}, {encoding:?}: {:?}",
+                        result.status
+                    );
                 }
             }
-            assert_eq!(core.document().text(), expected_text, "{source:?}, :{command}");
+            assert_eq!(
+                core.document().text(),
+                expected_text,
+                "{source:?}, :{command}"
+            );
             let saved = encode(&expected_source, encoding);
-            assert_eq!(core.document().source_bytes(), saved, "{source:?}, :{command}");
-            assert!(core.document().projection().blocks().iter().all(|block| !block.is_front_matter()));
+            assert_eq!(
+                core.document().source_bytes(),
+                saved,
+                "{source:?}, :{command}"
+            );
+            assert!(core
+                .document()
+                .projection()
+                .blocks()
+                .iter()
+                .all(|block| !block.is_front_matter()));
             let reopened = Document::from_bytes_with_file_format(
-                saved.clone(), encoding, Format::Markdown, FileFormat::Unix,
-            ).unwrap();
+                saved.clone(),
+                encoding,
+                Format::Markdown,
+                FileFormat::Unix,
+            )
+            .unwrap();
             assert_eq!(reopened.text(), expected_text);
-            assert!(reopened.projection().blocks().iter().all(|block| !block.is_front_matter()));
-            core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo)).unwrap();
+            assert!(reopened
+                .projection()
+                .blocks()
+                .iter()
+                .all(|block| !block.is_front_matter()));
+            core.handle(
+                view,
+                CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo),
+            )
+            .unwrap();
             assert_eq!(core.document().source_bytes(), original);
-            core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Redo)).unwrap();
+            core.handle(
+                view,
+                CoreEvent::NavigateHistory(HistoryNavigationRequest::Redo),
+            )
+            .unwrap();
             assert_eq!(core.document().source_bytes(), saved);
         }
     }

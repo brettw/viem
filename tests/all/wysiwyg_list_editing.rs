@@ -20,8 +20,14 @@ fn keys(core: &mut Core<MockTextMeasurementProvider>, view: ViewId, input: &str)
 
 fn fixtures() -> [(Format, &'static str); 2] {
     [
-        (Format::Markdown, "- First words continue onto several wrapped rows with more prose.\n- Second item."),
-        (Format::Markdown, "9) First words continue onto several wrapped rows with more prose.\n1) Second item."),
+        (
+            Format::Markdown,
+            "- First words continue onto several wrapped rows with more prose.\n- Second item.",
+        ),
+        (
+            Format::Markdown,
+            "9) First words continue onto several wrapped rows with more prose.\n1) Second item.",
+        ),
     ]
 }
 
@@ -126,9 +132,7 @@ fn wrapped_list_operators_and_registers_contain_body_text_only() {
         );
         keys(&mut core, view, "0d$");
         let remaining = &before[end..];
-        let expected = {
-            remaining.to_owned()
-        };
+        let expected = { remaining.to_owned() };
         assert_eq!(core.document().text(), expected, "{format:?}");
         assert!(!core
             .document()
@@ -158,9 +162,7 @@ fn wrapped_list_operators_and_registers_contain_body_text_only() {
 
 #[test]
 fn unicode_list_body_end_deletes_one_whole_grapheme() {
-    for (format, source) in [
-        (Format::Markdown, "- café 👩🏽‍💻"),
-    ] {
+    for (format, source) in [(Format::Markdown, "- café 👩🏽‍💻")] {
         let doc = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, format).unwrap();
         let mut core = Core::new(doc);
         let view = core.add_view(MockTextMeasurementProvider::new(), 900., 600.);
@@ -182,22 +184,46 @@ fn unicode_list_body_end_deletes_one_whole_grapheme() {
     }
 }
 
-
 fn assert_list_reopens(document: &Document) {
     use std::collections::HashMap;
     let shape = |document: &Document| {
         let mut owners = HashMap::new();
-        document.projection().blocks().iter().map(|block| {
-            let path = block.containers.iter().map(|member| {
-                let next = owners.len();
-                let owner = *owners.entry(member.container.id).or_insert(next);
-                (owner, member.container.kind, member.starts_here, member.ends_here)
-            }).collect::<Vec<_>>();
-            (block.range.clone(), block.kind.clone(), block.style.clone(), block.list_loose, path)
-        }).collect::<Vec<_>>()
+        document
+            .projection()
+            .blocks()
+            .iter()
+            .map(|block| {
+                let path = block
+                    .containers
+                    .iter()
+                    .map(|member| {
+                        let next = owners.len();
+                        let owner = *owners.entry(member.container.id).or_insert(next);
+                        (
+                            owner,
+                            member.container.kind,
+                            member.starts_here,
+                            member.ends_here,
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                (
+                    block.range.clone(),
+                    block.kind.clone(),
+                    block.style.clone(),
+                    block.list_loose,
+                    path,
+                )
+            })
+            .collect::<Vec<_>>()
     };
-    let reopened = Document::from_bytes_with_file_format(document.source_bytes(), document.encoding(),
-        document.format(), document.file_format()).unwrap();
+    let reopened = Document::from_bytes_with_file_format(
+        document.source_bytes(),
+        document.encoding(),
+        document.format(),
+        document.file_format(),
+    )
+    .unwrap();
     assert_eq!(document.text(), reopened.text());
     assert_eq!(shape(document), shape(&reopened));
 }
@@ -205,12 +231,24 @@ fn assert_list_reopens(document: &Document) {
 #[test]
 fn surplus_empty_paragraphs_keep_their_list_item_ownership() {
     use viem_core::document::BlockKind;
-    for source in ["- a\n\n\n\n- b", "1. a\n\n\n\n2. b\n3. c", "> - a\n>\n>\n>\n> - b"] {
-        let document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
+    for source in [
+        "- a\n\n\n\n- b",
+        "1. a\n\n\n\n2. b\n3. c",
+        "> - a\n>\n>\n>\n> - b",
+    ] {
+        let document =
+            Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
+                .unwrap();
         let blocks = document.projection().blocks();
         let empty = blocks.iter().find(|block| block.range.is_empty()).unwrap();
         if source.starts_with('>') {
-            assert!(matches!(empty.kind, BlockKind::ListItem { item_start: false, .. }));
+            assert!(matches!(
+                empty.kind,
+                BlockKind::ListItem {
+                    item_start: false,
+                    ..
+                }
+            ));
         } else {
             assert_eq!(empty.kind, BlockKind::Paragraph);
         }
@@ -219,9 +257,19 @@ fn surplus_empty_paragraphs_keep_their_list_item_ownership() {
         assert_eq!(lists[0].items[0].paragraph_ids, [blocks[0].id, empty.id]);
         assert_eq!(document.source_bytes(), source.as_bytes());
     }
-    for source in ["- a\n\n\n\n+ b", "- a\n\n&nbsp;\n\n- b", "- a\n\nprose\n\n- b"] {
-        let document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
-        assert_eq!(document.projection().list_structure().lists.len(), 2, "{source:?}");
+    for source in [
+        "- a\n\n\n\n+ b",
+        "- a\n\n&nbsp;\n\n- b",
+        "- a\n\nprose\n\n- b",
+    ] {
+        let document =
+            Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
+                .unwrap();
+        assert_eq!(
+            document.projection().list_structure().lists.len(),
+            2,
+            "{source:?}"
+        );
     }
 }
 
@@ -229,44 +277,100 @@ fn surplus_empty_paragraphs_keep_their_list_item_ownership() {
 fn insert_tab_crosses_owned_empty_paragraphs_and_keeps_undo() {
     use viem_core::document::HistoryNavigationRequest;
     for source in [
-        "- a\n\n\n\n- b", "- a\n- b\n\n\n\n- c",
-        "1. a\n\n\n\n2. b\n3. c", "- parent\n  - a\n\n\n\n  - b",
+        "- a\n\n\n\n- b",
+        "- a\n- b\n\n\n\n- c",
+        "1. a\n\n\n\n2. b\n3. c",
+        "- parent\n  - a\n\n\n\n  - b",
         "- parent\n\n  8. a\n\n\n\n  9. b",
         "> - a\n>\n>\n>\n> - b",
     ] {
-        let mut core = Core::new(Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap());
+        let mut core = Core::new(
+            Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
+                .unwrap(),
+        );
         let view = core.add_view(MockTextMeasurementProvider::new(), 600., 400.);
         let at = core.document().text().find('b').unwrap();
         keys(&mut core, view, "i");
-        core.handle(view, CoreEvent::PlaceCursor { document_revision: core.document().revision(),
-            text_offset: at, affinity: BoundaryAffinity::Downstream, extend_selection: false }).unwrap();
-        assert!(core.document().list_indent_capabilities(at..at).0, "{source:?}");
+        core.handle(
+            view,
+            CoreEvent::PlaceCursor {
+                document_revision: core.document().revision(),
+                text_offset: at,
+                affinity: BoundaryAffinity::Downstream,
+                extend_selection: false,
+            },
+        )
+        .unwrap();
+        assert!(
+            core.document().list_indent_capabilities(at..at).0,
+            "{source:?}"
+        );
         let before = core.document().text().to_owned();
-        core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Tab))).unwrap_or_else(|error| panic!("{source:?}: {error:?}"));
+        core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Tab)))
+            .unwrap_or_else(|error| panic!("{source:?}: {error:?}"));
         let nested = core.document().source_bytes();
         assert_ne!(nested, source.as_bytes(), "{source:?}");
         assert_eq!(core.document().text(), before);
-        assert!(core.document().projection().blocks().iter().any(|block| block.range.is_empty()));
+        assert!(core
+            .document()
+            .projection()
+            .blocks()
+            .iter()
+            .any(|block| block.range.is_empty()));
         assert_list_reopens(core.document());
-        core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape))).unwrap();
-        core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo)).unwrap();
+        core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape)))
+            .unwrap();
+        core.handle(
+            view,
+            CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo),
+        )
+        .unwrap();
         assert_eq!(core.document().source_bytes(), source.as_bytes());
-        core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Redo)).unwrap();
+        core.handle(
+            view,
+            CoreEvent::NavigateHistory(HistoryNavigationRequest::Redo),
+        )
+        .unwrap();
         assert_eq!(core.document().source_bytes(), nested);
         keys(&mut core, view, "i");
-        core.handle(view, CoreEvent::PlaceCursor { document_revision: core.document().revision(),
-            text_offset: at, affinity: BoundaryAffinity::Downstream, extend_selection: false }).unwrap();
+        core.handle(
+            view,
+            CoreEvent::PlaceCursor {
+                document_revision: core.document().revision(),
+                text_offset: at,
+                affinity: BoundaryAffinity::Downstream,
+                extend_selection: false,
+            },
+        )
+        .unwrap();
         core.handle(view, CoreEvent::Input(InputEvent::Key(Key::BackTab)))
             .unwrap_or_else(|error| panic!("{source:?}: {error:?}"));
-        core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape))).unwrap();
+        core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape)))
+            .unwrap();
         assert_eq!(core.document().text(), before);
-        assert_eq!(core.document().source_bytes(), source.as_bytes(), "{source:?}");
+        assert_eq!(
+            core.document().source_bytes(),
+            source.as_bytes(),
+            "{source:?}"
+        );
         assert_list_reopens(core.document());
-        core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo)).unwrap();
+        core.handle(
+            view,
+            CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo),
+        )
+        .unwrap();
         assert_eq!(core.document().source_bytes(), nested);
-        core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo)).unwrap();
+        core.handle(
+            view,
+            CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo),
+        )
+        .unwrap();
         assert_eq!(core.document().source_bytes(), source.as_bytes());
-        core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Redo)).unwrap();
+        core.handle(
+            view,
+            CoreEvent::NavigateHistory(HistoryNavigationRequest::Redo),
+        )
+        .unwrap();
         assert_eq!(core.document().source_bytes(), nested);
     }
 }
@@ -278,10 +382,19 @@ fn deleting_a_list_row_preserves_an_unselected_empty_edge_paragraph() {
         ("1. a\n\n\n\n2. b\n3. c", "\n\n1. b\n2. c"),
         ("- a\n\n\n\n- b\n- c", "\n\n- b\n- c"),
     ] {
-        let mut core = Core::new(Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap());
+        let mut core = Core::new(
+            Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
+                .unwrap(),
+        );
         let view = core.add_view(MockTextMeasurementProvider::new(), 600., 400.);
-        let empty_id = core.document().projection().blocks().iter()
-            .find(|block| block.range.is_empty()).unwrap().id;
+        let empty_id = core
+            .document()
+            .projection()
+            .blocks()
+            .iter()
+            .find(|block| block.range.is_empty())
+            .unwrap()
+            .id;
         keys(&mut core, view, "\"add");
         assert_eq!(core.document().text(), "\nb\nc");
         assert_eq!(core.document().source_bytes(), expected.as_bytes());
@@ -289,11 +402,26 @@ fn deleting_a_list_row_preserves_an_unselected_empty_edge_paragraph() {
         assert!(first.range.is_empty());
         assert_eq!(first.kind, BlockKind::Paragraph);
         assert_eq!(first.id, empty_id);
-        assert_eq!(core.command_state(view).unwrap().register('a').unwrap().text, "a\n");
+        assert_eq!(
+            core.command_state(view)
+                .unwrap()
+                .register('a')
+                .unwrap()
+                .text,
+            "a\n"
+        );
         assert_list_reopens(core.document());
-        core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo)).unwrap();
+        core.handle(
+            view,
+            CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo),
+        )
+        .unwrap();
         assert_eq!(core.document().source_bytes(), source.as_bytes());
-        core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Redo)).unwrap();
+        core.handle(
+            view,
+            CoreEvent::NavigateHistory(HistoryNavigationRequest::Redo),
+        )
+        .unwrap();
         assert_eq!(core.document().source_bytes(), expected.as_bytes());
         keys(&mut core, view, "ggdd");
         assert_eq!(core.document().text(), "b\nc");
@@ -305,15 +433,25 @@ fn deleting_a_list_row_preserves_an_unselected_empty_edge_paragraph() {
 fn deleting_a_list_row_after_an_implicit_boundary_retains_the_following_empty() {
     use viem_core::document::{FileFormat, HistoryNavigationRequest};
     for (source, expected) in [
-        ("- parent\n  1. a\n\n\n\n  2. b\n  3. c", "- parent\n\n\n\n  1. b\n  2. c"),
+        (
+            "- parent\n  1. a\n\n\n\n  2. b\n  3. c",
+            "- parent\n\n\n\n  1. b\n  2. c",
+        ),
         ("- before\n- a\n\n\n\n- b", "- before\n\n\n\n- b"),
         ("- before\n- a\n\n\n\n\n\n- b", "- before\n\n\n\n\n\n- b"),
         ("before\n\n1. a\n\n\n\n2. b", "before\n\n\n\n1. b"),
     ] {
-        for (encoding, file_format) in [(Encoding::Utf8, FileFormat::Unix),
-            (Encoding::Utf8, FileFormat::Dos), (Encoding::Utf16Le, FileFormat::Dos)] {
+        for (encoding, file_format) in [
+            (Encoding::Utf8, FileFormat::Unix),
+            (Encoding::Utf8, FileFormat::Dos),
+            (Encoding::Utf16Le, FileFormat::Dos),
+        ] {
             let encode = |text: &str| {
-                let ending = if file_format == FileFormat::Dos { "\r\n" } else { "\n" };
+                let ending = if file_format == FileFormat::Dos {
+                    "\r\n"
+                } else {
+                    "\n"
+                };
                 let text = text.replace('\n', ending);
                 match encoding {
                     Encoding::Utf16Le => text.encode_utf16().flat_map(u16::to_le_bytes).collect(),
@@ -322,22 +460,56 @@ fn deleting_a_list_row_after_an_implicit_boundary_retains_the_following_empty() 
             };
             let source = encode(source);
             let expected = encode(expected);
-            let mut core = Core::new(Document::from_bytes_with_file_format(source.clone(), encoding,
-                Format::Markdown, file_format).unwrap());
+            let mut core = Core::new(
+                Document::from_bytes_with_file_format(
+                    source.clone(),
+                    encoding,
+                    Format::Markdown,
+                    file_format,
+                )
+                .unwrap(),
+            );
             let view = core.add_view(MockTextMeasurementProvider::new(), 600., 400.);
             let at = core.document().text().find("\na\n").unwrap() + 1;
             let before = core.document().text().to_owned();
             let text = format!("{}{}", &before[..at], &before[at + 2..]);
-            core.handle(view, CoreEvent::PlaceCursor { document_revision: core.document().revision(),
-                text_offset: at, affinity: BoundaryAffinity::Downstream, extend_selection: false }).unwrap();
+            core.handle(
+                view,
+                CoreEvent::PlaceCursor {
+                    document_revision: core.document().revision(),
+                    text_offset: at,
+                    affinity: BoundaryAffinity::Downstream,
+                    extend_selection: false,
+                },
+            )
+            .unwrap();
             keys(&mut core, view, "\"add");
             assert_eq!(core.document().text(), text, "{encoding:?} {file_format:?}");
-            assert_eq!(core.document().source_bytes(), expected, "{encoding:?} {file_format:?}");
-            assert_eq!(core.command_state(view).unwrap().register('a').unwrap().text, "a\n");
+            assert_eq!(
+                core.document().source_bytes(),
+                expected,
+                "{encoding:?} {file_format:?}"
+            );
+            assert_eq!(
+                core.command_state(view)
+                    .unwrap()
+                    .register('a')
+                    .unwrap()
+                    .text,
+                "a\n"
+            );
             assert_list_reopens(core.document());
-            core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo)).unwrap();
+            core.handle(
+                view,
+                CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo),
+            )
+            .unwrap();
             assert_eq!(core.document().source_bytes(), source);
-            core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Redo)).unwrap();
+            core.handle(
+                view,
+                CoreEvent::NavigateHistory(HistoryNavigationRequest::Redo),
+            )
+            .unwrap();
             assert_eq!(core.document().source_bytes(), expected);
         }
     }
@@ -348,21 +520,37 @@ fn numbered_items_with_empty_continuations_survive_marker_width_changes() {
     use viem_core::document::HistoryNavigationRequest;
     for (source, expected, opening) in [
         ("9. a\n10. b\n\n\n\n11. c", "9. b\n\n\n\n10. c", false),
-        ("9. a\n9. b\n\n\n\n9. c", "9. a\n10. x\n11. b\n\n\n\n12. c", true),
+        (
+            "9. a\n9. b\n\n\n\n9. c",
+            "9. a\n10. x\n11. b\n\n\n\n12. c",
+            true,
+        ),
     ] {
-        let mut core = Core::new(Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap());
+        let mut core = Core::new(
+            Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
+                .unwrap(),
+        );
         let view = core.add_view(MockTextMeasurementProvider::new(), 600., 400.);
         if opening {
             keys(&mut core, view, "ox");
-            core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape))).unwrap();
+            core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape)))
+                .unwrap();
         } else {
             keys(&mut core, view, "dd");
         }
         assert_eq!(core.document().source_bytes(), expected.as_bytes());
         assert_list_reopens(core.document());
-        core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo)).unwrap();
+        core.handle(
+            view,
+            CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo),
+        )
+        .unwrap();
         assert_eq!(core.document().source_bytes(), source.as_bytes());
-        core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Redo)).unwrap();
+        core.handle(
+            view,
+            CoreEvent::NavigateHistory(HistoryNavigationRequest::Redo),
+        )
+        .unwrap();
         assert_eq!(core.document().source_bytes(), expected.as_bytes());
     }
 }
@@ -371,21 +559,55 @@ fn numbered_items_with_empty_continuations_survive_marker_width_changes() {
 fn list_owned_separators_after_empty_items_do_not_split_numbered_runs() {
     use viem_core::document::{BlockKind, ContainerKind};
     let source = "8. first\n\n   <span></span>\n9. \n\n\n\n10. last\n11. tail";
-    let document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
-    let gap = document.projection().blocks().iter().find(|block|
-        block.kind == BlockKind::Paragraph && block.range.is_empty()
-            && block.containers.iter().any(|member| matches!(member.container.kind, ContainerKind::List { .. }))
-            && !block.containers.iter().any(|member| member.container.kind == ContainerKind::ListItem)
-    ).unwrap();
+    let document =
+        Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
+    let gap = document
+        .projection()
+        .blocks()
+        .iter()
+        .find(|block| {
+            block.kind == BlockKind::Paragraph
+                && block.range.is_empty()
+                && block
+                    .containers
+                    .iter()
+                    .any(|member| matches!(member.container.kind, ContainerKind::List { .. }))
+                && !block
+                    .containers
+                    .iter()
+                    .any(|member| member.container.kind == ContainerKind::ListItem)
+        })
+        .unwrap();
     let structure = document.projection().list_structure();
     assert_eq!(structure.lists.len(), 1);
-    assert_eq!(structure.lists[0].items.iter().map(|item| item.ordinal).collect::<Vec<_>>(), [8, 9, 10, 11]);
-    assert!(structure.lists[0].items.iter().all(|item| !item.paragraph_ids.contains(&gap.id)));
+    assert_eq!(
+        structure.lists[0]
+            .items
+            .iter()
+            .map(|item| item.ordinal)
+            .collect::<Vec<_>>(),
+        [8, 9, 10, 11]
+    );
+    assert!(structure.lists[0]
+        .items
+        .iter()
+        .all(|item| !item.paragraph_ids.contains(&gap.id)));
     assert_eq!(document.source_bytes(), source.as_bytes());
 }
 
-fn encoded_list_fixture(text: &str, encoding: Encoding, file_format: viem_core::document::FileFormat) -> Vec<u8> {
-    let text = text.replace('\n', if file_format == viem_core::document::FileFormat::Dos { "\r\n" } else { "\n" });
+fn encoded_list_fixture(
+    text: &str,
+    encoding: Encoding,
+    file_format: viem_core::document::FileFormat,
+) -> Vec<u8> {
+    let text = text.replace(
+        '\n',
+        if file_format == viem_core::document::FileFormat::Dos {
+            "\r\n"
+        } else {
+            "\n"
+        },
+    );
     match encoding {
         Encoding::Utf16Le => text.encode_utf16().flat_map(u16::to_le_bytes).collect(),
         _ => text.into_bytes(),
@@ -400,23 +622,57 @@ fn emptying_list_body_after_prose_preserves_the_implicit_paragraph_boundary() {
         ("text\n- list right after text", "text\n\n- "),
     ] {
         for command in ["D", "dip", "d}", "v$d"] {
-            for (encoding, file_format) in [(Encoding::Utf8, FileFormat::Unix),
-                (Encoding::Utf8, FileFormat::Dos), (Encoding::Utf16Le, FileFormat::Dos)] {
+            for (encoding, file_format) in [
+                (Encoding::Utf8, FileFormat::Unix),
+                (Encoding::Utf8, FileFormat::Dos),
+                (Encoding::Utf16Le, FileFormat::Dos),
+            ] {
                 let original = encoded_list_fixture(source, encoding, file_format);
                 let expected = encoded_list_fixture(expected, encoding, file_format);
-                let mut core = Core::new(Document::from_bytes_with_file_format(original.clone(), encoding,
-                    Format::Markdown, file_format).unwrap());
+                let mut core = Core::new(
+                    Document::from_bytes_with_file_format(
+                        original.clone(),
+                        encoding,
+                        Format::Markdown,
+                        file_format,
+                    )
+                    .unwrap(),
+                );
                 let view = core.add_view(MockTextMeasurementProvider::new(), 600., 2000.);
-                core.handle(view, CoreEvent::PlaceCursor { document_revision: core.document().revision(),
-                    text_offset: 5, affinity: BoundaryAffinity::Downstream, extend_selection: false }).unwrap();
+                core.handle(
+                    view,
+                    CoreEvent::PlaceCursor {
+                        document_revision: core.document().revision(),
+                        text_offset: 5,
+                        affinity: BoundaryAffinity::Downstream,
+                        extend_selection: false,
+                    },
+                )
+                .unwrap();
                 keys(&mut core, view, command);
-                assert_eq!(core.document().text(), "text\n", "{source:?} {command} {encoding:?} {file_format:?}");
-                assert_eq!(core.document().source_bytes(), expected, "{source:?} {command} {encoding:?} {file_format:?}");
+                assert_eq!(
+                    core.document().text(),
+                    "text\n",
+                    "{source:?} {command} {encoding:?} {file_format:?}"
+                );
+                assert_eq!(
+                    core.document().source_bytes(),
+                    expected,
+                    "{source:?} {command} {encoding:?} {file_format:?}"
+                );
                 assert_list_reopens(core.document());
-                core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo)).unwrap();
+                core.handle(
+                    view,
+                    CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo),
+                )
+                .unwrap();
                 assert_eq!(core.document().source_bytes(), original);
                 assert_list_reopens(core.document());
-                core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Redo)).unwrap();
+                core.handle(
+                    view,
+                    CoreEvent::NavigateHistory(HistoryNavigationRequest::Redo),
+                )
+                .unwrap();
                 assert_eq!(core.document().source_bytes(), expected);
                 assert_list_reopens(core.document());
             }
@@ -433,28 +689,71 @@ fn selected_list_body_deletion_after_prose_reopens_in_both_directions() {
     ] {
         for key in [Key::Backspace, Key::Delete] {
             for reverse in [false, true] {
-                for (encoding, file_format) in [(Encoding::Utf8, FileFormat::Unix),
-                    (Encoding::Utf8, FileFormat::Dos), (Encoding::Utf16Le, FileFormat::Dos)] {
+                for (encoding, file_format) in [
+                    (Encoding::Utf8, FileFormat::Unix),
+                    (Encoding::Utf8, FileFormat::Dos),
+                    (Encoding::Utf16Le, FileFormat::Dos),
+                ] {
                     let original = encoded_list_fixture(source, encoding, file_format);
                     let expected = encoded_list_fixture(expected, encoding, file_format);
-                    let mut core = Core::new(Document::from_bytes_with_file_format(original.clone(), encoding,
-                        Format::Markdown, file_format).unwrap());
+                    let mut core = Core::new(
+                        Document::from_bytes_with_file_format(
+                            original.clone(),
+                            encoding,
+                            Format::Markdown,
+                            file_format,
+                        )
+                        .unwrap(),
+                    );
                     let view = core.add_view(MockTextMeasurementProvider::new(), 600., 2000.);
                     let end = core.document().text().len();
                     let (anchor, caret) = if reverse { (end, 5) } else { (5, end) };
-                    core.handle(view, CoreEvent::BeginPointerGesture { document_revision: core.document().revision(),
-                        text_offset: anchor, affinity: BoundaryAffinity::Downstream }).unwrap();
-                    core.handle(view, CoreEvent::PlaceCursor { document_revision: core.document().revision(),
-                        text_offset: caret, affinity: BoundaryAffinity::Downstream, extend_selection: true }).unwrap();
-                    core.handle(view, CoreEvent::Input(InputEvent::Key(key))).unwrap();
-                    assert_eq!(core.document().text(), "text\n", "{source:?} {key:?} reverse={reverse} {encoding:?} {file_format:?}");
-                    assert_eq!(core.document().source_bytes(), expected, "{source:?} {key:?} reverse={reverse} {encoding:?} {file_format:?}");
+                    core.handle(
+                        view,
+                        CoreEvent::BeginPointerGesture {
+                            document_revision: core.document().revision(),
+                            text_offset: anchor,
+                            affinity: BoundaryAffinity::Downstream,
+                        },
+                    )
+                    .unwrap();
+                    core.handle(
+                        view,
+                        CoreEvent::PlaceCursor {
+                            document_revision: core.document().revision(),
+                            text_offset: caret,
+                            affinity: BoundaryAffinity::Downstream,
+                            extend_selection: true,
+                        },
+                    )
+                    .unwrap();
+                    core.handle(view, CoreEvent::Input(InputEvent::Key(key)))
+                        .unwrap();
+                    assert_eq!(
+                        core.document().text(),
+                        "text\n",
+                        "{source:?} {key:?} reverse={reverse} {encoding:?} {file_format:?}"
+                    );
+                    assert_eq!(
+                        core.document().source_bytes(),
+                        expected,
+                        "{source:?} {key:?} reverse={reverse} {encoding:?} {file_format:?}"
+                    );
                     assert_list_reopens(core.document());
-                    core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape))).unwrap();
-                    core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo)).unwrap();
+                    core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape)))
+                        .unwrap();
+                    core.handle(
+                        view,
+                        CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo),
+                    )
+                    .unwrap();
                     assert_eq!(core.document().source_bytes(), original);
                     assert_list_reopens(core.document());
-                    core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Redo)).unwrap();
+                    core.handle(
+                        view,
+                        CoreEvent::NavigateHistory(HistoryNavigationRequest::Redo),
+                    )
+                    .unwrap();
                     assert_eq!(core.document().source_bytes(), expected);
                     assert_list_reopens(core.document());
                 }
@@ -472,26 +771,51 @@ fn empty_list_boundary_repair_keeps_unrelated_suffix_work_bounded() {
         let suffix = "unrelated paragraph stays byte identical.\n\n".repeat(paragraphs);
         let original = format!("text\n- body\n\n{suffix}");
         let expected = format!("text\n\n- \n\n{suffix}");
-        let mut document = Document::from_bytes(original.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
+        let mut document = Document::from_bytes(
+            original.as_bytes().to_vec(),
+            Encoding::Utf8,
+            Format::Markdown,
+        )
+        .unwrap();
         let mut commands = CommandInterpreter::new();
         assert!(commands.set_cursor(&document, 5));
-        let (result, work) = measure_document_work(|| commands.handle(&mut document, InputEvent::key('D')));
+        let (result, work) =
+            measure_document_work(|| commands.handle(&mut document, InputEvent::key('D')));
         assert!(matches!(result.unwrap().status, CommandStatus::Complete));
         assert_eq!(work.full_projection_candidates, 0, "{paragraphs}: {work:?}");
-        assert_eq!(work.source_full_materializations, 0, "{paragraphs}: {work:?}");
-        assert_eq!(work.formatted_full_materialized_bytes, 0, "{paragraphs}: {work:?}");
-        assert_eq!(work.formatted_compatibility_materialized_bytes, 0, "{paragraphs}: {work:?}");
+        assert_eq!(
+            work.source_full_materializations, 0,
+            "{paragraphs}: {work:?}"
+        );
+        assert_eq!(
+            work.formatted_full_materialized_bytes, 0,
+            "{paragraphs}: {work:?}"
+        );
+        assert_eq!(
+            work.formatted_compatibility_materialized_bytes, 0,
+            "{paragraphs}: {work:?}"
+        );
         assert!(work.source_decoded_bytes < 4096, "{paragraphs}: {work:?}");
-        assert!(work.projection_persistent_nodes_copied < 256, "{paragraphs}: {work:?}");
+        assert!(
+            work.projection_persistent_nodes_copied < 256,
+            "{paragraphs}: {work:?}"
+        );
         if let Some(before) = decoded_work {
-            assert_eq!(work.source_decoded_bytes, before, "unrelated suffix must not widen decoding");
+            assert_eq!(
+                work.source_decoded_bytes, before,
+                "unrelated suffix must not widen decoding"
+            );
         }
         decoded_work = Some(work.source_decoded_bytes);
         assert_eq!(document.source_bytes(), expected.as_bytes());
         assert_list_reopens(&document);
-        commands.handle(&mut document, InputEvent::key('u')).unwrap();
+        commands
+            .handle(&mut document, InputEvent::key('u'))
+            .unwrap();
         assert_eq!(document.source_bytes(), original.as_bytes());
-        commands.handle(&mut document, InputEvent::Key(Key::Ctrl('r'))).unwrap();
+        commands
+            .handle(&mut document, InputEvent::Key(Key::Ctrl('r')))
+            .unwrap();
         assert_eq!(document.source_bytes(), expected.as_bytes());
         assert_list_reopens(&document);
     }
@@ -503,15 +827,50 @@ fn enter_on_empty_items_leaves_one_level_at_a_time() {
     // Each Enter on the empty item: a nested item lifts one level, a top-level
     // item leaves its list, and a quoted paragraph then leaves its quote.
     for (source, steps) in [
-        ("- a\n  - b\n  - \n\nafter", ["- a\n  - b\n- \n\nafter", "- a\n  - b\n\n<span></span>\n\nafter", "- a\n  - b\n\n<span></span>\n\n\n\nafter"]),
-        ("- a\n  - b\n    - c\n    - \n\nafter", ["- a\n  - b\n    - c\n  - \n\nafter", "- a\n  - b\n    - c\n- \n\nafter", "- a\n  - b\n    - c\n\n<span></span>\n\nafter"]),
-        ("1. a\n   1. b\n   2. \n2. d", ["1. a\n   1. b\n2. \n3. d", "1. a\n   1. b\n\n<span></span>\n\n1. d", "1. a\n   1. b\n\n<span></span>\n\n\n\n1. d"]),
-        ("> - a\n>   - b\n>   - ", ["> - a\n>   - b\n> - ", "> - a\n>   - b\n\n> <span></span>", "> - a\n>   - b\n\n<span></span>"]),
+        (
+            "- a\n  - b\n  - \n\nafter",
+            [
+                "- a\n  - b\n- \n\nafter",
+                "- a\n  - b\n\n<span></span>\n\nafter",
+                "- a\n  - b\n\n<span></span>\n\n\n\nafter",
+            ],
+        ),
+        (
+            "- a\n  - b\n    - c\n    - \n\nafter",
+            [
+                "- a\n  - b\n    - c\n  - \n\nafter",
+                "- a\n  - b\n    - c\n- \n\nafter",
+                "- a\n  - b\n    - c\n\n<span></span>\n\nafter",
+            ],
+        ),
+        (
+            "1. a\n   1. b\n   2. \n2. d",
+            [
+                "1. a\n   1. b\n2. \n3. d",
+                "1. a\n   1. b\n\n<span></span>\n\n1. d",
+                "1. a\n   1. b\n\n<span></span>\n\n\n\n1. d",
+            ],
+        ),
+        (
+            "> - a\n>   - b\n>   - ",
+            [
+                "> - a\n>   - b\n> - ",
+                "> - a\n>   - b\n\n> <span></span>",
+                "> - a\n>   - b\n\n<span></span>",
+            ],
+        ),
     ] {
         let mut editor = Editor::open(source, Format::Markdown);
         editor.type_keys("i");
-        let at = editor.document().projection().blocks().iter()
-            .find(|block| block.range.is_empty()).unwrap().range.start;
+        let at = editor
+            .document()
+            .projection()
+            .blocks()
+            .iter()
+            .find(|block| block.range.is_empty())
+            .unwrap()
+            .range
+            .start;
         editor.place(at);
         let mut before = source.to_owned();
         for expected in steps {

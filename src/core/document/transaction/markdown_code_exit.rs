@@ -3,28 +3,54 @@
 use super::*;
 
 impl Document {
-    fn code_block_exit_tail(&self, at: usize, blank_lines: Option<usize>) -> Result<Option<(super::super::Block, Range<usize>)>, DocumentError> {
-        if self.format() != Format::Markdown { return Ok(None); }
-        let Some(block) = super::super::edit_boundary::paragraph_at(self, at)? else { return Ok(None) };
-        if at != block.range.end || block.markdown_html
-            || !super::super::edit_boundary::is_code_paragraph(self, &block)? {
+    fn code_block_exit_tail(
+        &self,
+        at: usize,
+        blank_lines: Option<usize>,
+    ) -> Result<Option<(super::super::Block, Range<usize>)>, DocumentError> {
+        if self.format() != Format::Markdown {
+            return Ok(None);
+        }
+        let Some(block) = super::super::edit_boundary::paragraph_at(self, at)? else {
+            return Ok(None);
+        };
+        if at != block.range.end
+            || block.markdown_html
+            || !super::super::edit_boundary::is_code_paragraph(self, &block)?
+        {
             return Ok(None);
         }
         let lines = self.hard_line_snapshot();
-        let current = lines.line_at_offset(at).map_err(|_| DocumentError::AmbiguousProjection)?;
+        let current = lines
+            .line_at_offset(at)
+            .map_err(|_| DocumentError::AmbiguousProjection)?;
         let mut first_blank = at;
         for distance in 0..blank_lines.unwrap_or(block.code_kind.exit_blank_lines()) {
-            let Some(line) = current.index().checked_sub(distance).and_then(|index| lines.line(index))
-                else { return Ok(None) };
+            let Some(line) = current
+                .index()
+                .checked_sub(distance)
+                .and_then(|index| lines.line(index))
+            else {
+                return Ok(None);
+            };
             let range = line.content_range();
-            if range.start < block.range.start { return Ok(None); }
+            if range.start < block.range.start {
+                return Ok(None);
+            }
             first_blank = range.start;
             let mut offset = range.start;
             while offset < range.end {
                 let bytes = self.projection().text_tree().byte_chunk_at(offset);
                 let length = bytes.len().min(range.end - offset);
-                if length == 0 { return Err(DocumentError::AmbiguousProjection); }
-                if !bytes[..length].iter().all(|byte| matches!(byte, b' ' | b'\t')) { return Ok(None); }
+                if length == 0 {
+                    return Err(DocumentError::AmbiguousProjection);
+                }
+                if !bytes[..length]
+                    .iter()
+                    .all(|byte| matches!(byte, b' ' | b'\t'))
+                {
+                    return Ok(None);
+                }
                 offset += length;
             }
         }
@@ -34,14 +60,26 @@ impl Document {
         Ok(Some((block, tail)))
     }
 
-    pub(crate) fn code_block_exit_request(&self, at: usize) -> Result<Option<ModelRequest>, DocumentError> {
-        Ok(self.code_block_exit_tail(at, None)?.map(|_| ModelRequest::ExitCodeBlock {
-            document: self.id(), revision: self.revision(), at,
-        }))
+    pub(crate) fn code_block_exit_request(
+        &self,
+        at: usize,
+    ) -> Result<Option<ModelRequest>, DocumentError> {
+        Ok(self
+            .code_block_exit_tail(at, None)?
+            .map(|_| ModelRequest::ExitCodeBlock {
+                document: self.id(),
+                revision: self.revision(),
+                at,
+            }))
     }
 
-    pub(super) fn prepare_code_block_exit(&self, at: usize) -> Result<PreparedModelTransaction, ModelTransactionError> {
-        let exit = self.code_block_exit_tail(at, None)?.ok_or(DocumentError::UnsupportedFormatting)?;
+    pub(super) fn prepare_code_block_exit(
+        &self,
+        at: usize,
+    ) -> Result<PreparedModelTransaction, ModelTransactionError> {
+        let exit = self
+            .code_block_exit_tail(at, None)?
+            .ok_or(DocumentError::UnsupportedFormatting)?;
         self.prepare_code_block_exit_tail(exit)
     }
 
@@ -55,7 +93,9 @@ impl Document {
         if !range.is_empty() {
             return Ok(None);
         }
-        let Some(exit) = self.code_block_exit_tail(range.start, Some(1))? else { return Ok(None) };
+        let Some(exit) = self.code_block_exit_tail(range.start, Some(1))? else {
+            return Ok(None);
+        };
         if exit.1.start <= exit.0.range.start {
             return Ok(None);
         }
@@ -68,18 +108,24 @@ impl Document {
     ) -> Result<PreparedModelTransaction, ModelTransactionError> {
         let fence = super::super::markdown_code::fenced_source(self, &block)?
             .ok_or(DocumentError::UnsupportedFormatting)?;
-        let source_tail = self.projection().source_range(tail.clone())
+        let source_tail = self
+            .projection()
+            .source_range(tail.clone())
             .ok_or(DocumentError::AmbiguousProjection)?;
         let ending = self.file_format().spelling();
         let continuation = if block.list_level().is_some() {
             fence.body_prefix.clone()
         } else {
-            fence.body_prefix[..super::super::markdown_quotes::prefix(&fence.body_prefix)].to_owned()
+            fence.body_prefix[..super::super::markdown_quotes::prefix(&fence.body_prefix)]
+                .to_owned()
         };
         let separator = if continuation.is_empty() {
             ending.repeat(2)
         } else {
-            format!("{ending}{}{ending}{continuation}<span></span>", continuation.trim_end_matches([' ', '\t']))
+            format!(
+                "{ending}{}{ending}{continuation}<span></span>",
+                continuation.trim_end_matches([' ', '\t'])
+            )
         };
         let (after, syntax) = if let Some(end) = fence.closing_content_end {
             (end, separator)
@@ -87,7 +133,10 @@ impl Document {
             // An unclosed fence at EOF gains only its missing closer. Keep the
             // original marker kind and width and the retained body bytes.
             let marker = (fence.delimiter as char).to_string().repeat(fence.width);
-            (fence.body.end, format!("{ending}{}{marker}{separator}", fence.body_prefix))
+            (
+                fence.body.end,
+                format!("{ending}{}{marker}{separator}", fence.body_prefix),
+            )
         };
         let patches = vec![
             SourcePatch::primary(source_tail, Vec::new()),
@@ -99,15 +148,28 @@ impl Document {
         let PreparedPublication::State(candidate) = &prepared.publication else {
             return Err(DocumentError::VerificationFailed.into());
         };
-        let blocks = candidate.projection.blocks_for_region(&(tail.start..cursor));
-        let retained = blocks.iter().find(|b| b.range.start == block.range.start && b.range.end == tail.start);
+        let blocks = candidate
+            .projection
+            .blocks_for_region(&(tail.start..cursor));
+        let retained = blocks
+            .iter()
+            .find(|b| b.range.start == block.range.start && b.range.end == tail.start);
         let paragraph = blocks.iter().find(|b| b.range == (cursor..cursor));
-        if !retained.is_some_and(|b| b.style == block.style && b.code_language == block.code_language
-            && b.code_kind == block.code_kind && b.quote_depth == block.quote_depth && b.list_level() == block.list_level())
-            || !paragraph.is_some_and(|b| !b.style.is_code_block() && b.quote_depth == block.quote_depth
+        if !retained.is_some_and(|b| {
+            b.style == block.style
+                && b.code_language == block.code_language
+                && b.code_kind == block.code_kind
+                && b.quote_depth == block.quote_depth
+                && b.list_level() == block.list_level()
+        }) || !paragraph.is_some_and(|b| {
+            !b.style.is_code_block()
+                && b.quote_depth == block.quote_depth
                 && b.list_level() == block.list_level()
                 && b.list_item_owner() == retained.and_then(|retained| retained.list_item_owner())
-                && b.containers.iter().all(|member| member.container.kind != super::super::ContainerKind::CodeBlock)) {
+                && b.containers
+                    .iter()
+                    .all(|member| member.container.kind != super::super::ContainerKind::CodeBlock)
+        }) {
             return Err(DocumentError::VerificationFailed.into());
         }
         self.prepared_text_point(&prepared, cursor)?;
@@ -121,9 +183,18 @@ impl Document {
         tail: Range<usize>,
         patches: Vec<SourcePatch>,
     ) -> Result<PreparedModelTransaction, ModelTransactionError> {
-        if !(tail.len() == 1 && self.projection().text_tree().byte_chunk_at(tail.start).first() == Some(&b'\n')) {
+        if !(tail.len() == 1
+            && self
+                .projection()
+                .text_tree()
+                .byte_chunk_at(tail.start)
+                .first()
+                == Some(&b'\n'))
+        {
             return self.prepare_text_edits_with_patch_policy(
-                vec![TextEdit::new(tail, "\n")], Some(patches), true,
+                vec![TextEdit::new(tail, "\n")],
+                Some(patches),
+                true,
             );
         }
         // A single internal break becomes a paragraph boundary. Its flat
@@ -136,14 +207,23 @@ impl Document {
         let old = self.projection().text_tree();
         let new = candidate.projection.text_tree();
         if let Some((before, after)) = old.changed_extent(new) {
-            if old.slice(before).map_err(DocumentError::FormattedTextStorage)?
-                != new.slice(after).map_err(DocumentError::FormattedTextStorage)? {
+            if old
+                .slice(before)
+                .map_err(DocumentError::FormattedTextStorage)?
+                != new
+                    .slice(after)
+                    .map_err(DocumentError::FormattedTextStorage)?
+            {
                 return Err(DocumentError::VerificationFailed.into());
             }
         }
         prepared.text_position_map = PositionMap::for_text_snapshots(
-            self.id(), self.revision(), candidate.revision,
-            self.projection(), &candidate.projection, Vec::new(),
+            self.id(),
+            self.revision(),
+            candidate.revision,
+            self.projection(),
+            &candidate.projection,
+            Vec::new(),
         )?;
         prepared.summary.formatted_splices.clear();
         Ok(prepared)

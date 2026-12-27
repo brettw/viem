@@ -79,24 +79,47 @@ impl TextObjectKind {
 }
 
 pub(super) fn resolve_document_text_object(
-    document: &crate::document::Document, cursor: usize, object: TextObject, count: usize, keywords: &super::options::KeywordSet,
+    document: &crate::document::Document,
+    cursor: usize,
+    object: TextObject,
+    count: usize,
+    keywords: &super::options::KeywordSet,
     rules: MatchRules,
 ) -> Result<Range<usize>, TextObjectError> {
     if object.kind != TextObjectKind::Paragraph || !document.format().is_markdown() {
-        return resolve_text_object_with_keywords(document.text(), &document.hard_line_snapshot(), cursor, object, count,
-            Some(keywords), rules);
+        return resolve_text_object_with_keywords(
+            document.text(),
+            &document.hard_line_snapshot(),
+            cursor,
+            object,
+            count,
+            Some(keywords),
+            rules,
+        );
     }
-    if count == 0 { return Err(TextObjectError::ZeroCount); }
+    if count == 0 {
+        return Err(TextObjectError::ZeroCount);
+    }
     validate_cursor(document.text(), cursor)?;
     let lines = document.hard_line_snapshot();
-    let mut range = document.paragraph_range_at(cursor).map_err(|_| TextObjectError::NotFound)?;
+    let mut range = document
+        .paragraph_range_at(cursor)
+        .map_err(|_| TextObjectError::NotFound)?;
     for _ in 1..count {
-        let at = lines.next_grapheme_boundary(range.end).ok_or(TextObjectError::NotFound)?;
-        range.end = document.paragraph_range_at(at).map_err(|_| TextObjectError::NotFound)?.end;
+        let at = lines
+            .next_grapheme_boundary(range.end)
+            .ok_or(TextObjectError::NotFound)?;
+        range.end = document
+            .paragraph_range_at(at)
+            .map_err(|_| TextObjectError::NotFound)?
+            .end;
     }
     if object.scope == TextObjectScope::Around {
-        if let Some(after) = lines.next_grapheme_boundary(range.end) { range.end = after; }
-        else if let Some(before) = lines.previous_grapheme_boundary(range.start) { range.start = before; }
+        if let Some(after) = lines.next_grapheme_boundary(range.end) {
+            range.end = after;
+        } else if let Some(before) = lines.previous_grapheme_boundary(range.start) {
+            range.start = before;
+        }
     }
     Ok(range)
 }
@@ -110,12 +133,25 @@ pub fn resolve_text_object(
     object: TextObject,
     count: usize,
 ) -> Result<Range<usize>, TextObjectError> {
-    resolve_text_object_with_keywords(text, lines, cursor, object, count, None, MatchRules::default())
+    resolve_text_object_with_keywords(
+        text,
+        lines,
+        cursor,
+        object,
+        count,
+        None,
+        MatchRules::default(),
+    )
 }
 
 fn resolve_text_object_with_keywords(
-    text: &str, lines: &HardLineSnapshot, cursor: usize, object: TextObject, count: usize,
-    keywords: Option<&super::options::KeywordSet>, rules: MatchRules,
+    text: &str,
+    lines: &HardLineSnapshot,
+    cursor: usize,
+    object: TextObject,
+    count: usize,
+    keywords: Option<&super::options::KeywordSet>,
+    rules: MatchRules,
 ) -> Result<Range<usize>, TextObjectError> {
     if count == 0 {
         return Err(TextObjectError::ZeroCount);
@@ -123,26 +159,49 @@ fn resolve_text_object_with_keywords(
     validate_cursor(text, cursor)?;
     let range = match object.kind {
         TextObjectKind::Word | TextObjectKind::BigWord => {
-            let line = lines.line_at_offset(cursor).ok().map(|line| line.content_range());
-            let on_space = text[cursor..].graphemes(true).next().is_none_or(|g| g.chars().all(char::is_whitespace));
+            let line = lines
+                .line_at_offset(cursor)
+                .ok()
+                .map(|line| line.content_range());
+            let on_space = text[cursor..]
+                .graphemes(true)
+                .next()
+                .is_none_or(|g| g.chars().all(char::is_whitespace));
             if count == 1 && on_space {
                 line.and_then(|line| {
-                    if line.is_empty() { Some(line) } else {
-                        resolve_word(&text[line.clone()], cursor.min(line.end) - line.start,
-                            object.scope, count, object.kind == TextObjectKind::BigWord, keywords)
-                            .map(|range| range.start + line.start..range.end + line.start)
+                    if line.is_empty() {
+                        Some(line)
+                    } else {
+                        resolve_word(
+                            &text[line.clone()],
+                            cursor.min(line.end) - line.start,
+                            object.scope,
+                            count,
+                            object.kind == TextObjectKind::BigWord,
+                            keywords,
+                        )
+                        .map(|range| range.start + line.start..range.end + line.start)
                     }
                 })
             } else {
-                resolve_word(text, cursor, object.scope, count, object.kind == TextObjectKind::BigWord, keywords)
+                resolve_word(
+                    text,
+                    cursor,
+                    object.scope,
+                    count,
+                    object.kind == TextObjectKind::BigWord,
+                    keywords,
+                )
             }
-        },
+        }
         TextObjectKind::Sentence => resolve_sentence(text, lines, cursor, object.scope, count),
         TextObjectKind::Paragraph => resolve_paragraph(text, lines, cursor, object.scope, count),
         TextObjectKind::Quote(kind) => {
             resolve_quote(text, lines, cursor, object.scope, count, kind)
         }
-        TextObjectKind::Pair(kind) => resolve_pair(text, lines, cursor, object.scope, count, kind, rules),
+        TextObjectKind::Pair(kind) => {
+            resolve_pair(text, lines, cursor, object.scope, count, kind, rules)
+        }
         TextObjectKind::Tag => resolve_tag_block(text, cursor, object.scope, count),
     }
     .ok_or(TextObjectError::NotFound)?;
@@ -183,10 +242,21 @@ enum WordClass {
     Punctuation,
 }
 
-fn word_class(grapheme: &str, big: bool, keywords: Option<&super::options::KeywordSet>) -> WordClass {
+fn word_class(
+    grapheme: &str,
+    big: bool,
+    keywords: Option<&super::options::KeywordSet>,
+) -> WordClass {
     if grapheme.chars().all(char::is_whitespace) {
         WordClass::Space
-    } else if big || grapheme.chars().next().is_some_and(|ch| keywords.map_or_else(|| ch.is_alphanumeric() || ch == '_', |keywords| keywords.contains(ch))) {
+    } else if big
+        || grapheme.chars().next().is_some_and(|ch| {
+            keywords.map_or_else(
+                || ch.is_alphanumeric() || ch == '_',
+                |keywords| keywords.contains(ch),
+            )
+        })
+    {
         WordClass::Keyword
     } else {
         WordClass::Punctuation
@@ -197,8 +267,14 @@ fn word_class(grapheme: &str, big: bool, keywords: Option<&super::options::Keywo
 /// or hard line. A line's trailing boundary selects its final word.
 pub(super) fn pointer_word_range(lines: &HardLineSnapshot, offset: usize) -> Option<Range<usize>> {
     let line = lines.line_at_offset(offset).ok()?.content_range();
-    if line.is_empty() { return Some(line); }
-    let at = if offset == line.end { lines.previous_grapheme_boundary(offset)? } else { offset };
+    if line.is_empty() {
+        return Some(line);
+    }
+    let at = if offset == line.end {
+        lines.previous_grapheme_boundary(offset)?
+    } else {
+        offset
+    };
     let class_at = |at| {
         let range = lines.grapheme_range_at(at)?;
         Some(word_class(&lines.slice_utf8(range).ok()?, false, None))
@@ -207,7 +283,9 @@ pub(super) fn pointer_word_range(lines: &HardLineSnapshot, offset: usize) -> Opt
     let mut start = at;
     while start > line.start {
         let previous = lines.previous_grapheme_boundary(start)?;
-        if class_at(previous)? != class { break; }
+        if class_at(previous)? != class {
+            break;
+        }
         start = previous;
     }
     let mut end = lines.next_grapheme_boundary(at)?;
@@ -402,8 +480,11 @@ fn paragraph_spans(text: &str, hard_lines: &HardLineSnapshot) -> Vec<ParagraphSp
         .map(|(index, content)| {
             let before_start = index
                 .checked_sub(1)
-                .map(|previous| hard_lines.next_grapheme_boundary(raw[previous].end)
-                    .unwrap_or(raw[previous].end))
+                .map(|previous| {
+                    hard_lines
+                        .next_grapheme_boundary(raw[previous].end)
+                        .unwrap_or(raw[previous].end)
+                })
                 .unwrap_or(content.start);
             let after_end = raw
                 .get(index + 1)
@@ -628,22 +709,34 @@ fn scan_tags(text: &str) -> Vec<Tag> {
     while let Some(relative) = text[at..].find('<') {
         let open = at + relative;
         at = open + 1;
-        let Some(close) = text[at..].find('>').map(|relative| at + relative) else { break };
+        let Some(close) = text[at..].find('>').map(|relative| at + relative) else {
+            break;
+        };
         if bytes.get(at) == Some(&b'/') {
             let name = &text[at + 1..close];
             if !name.is_empty() && !name.contains('<') {
-                tags.push(Tag { range: open..close + 1, name: name.to_ascii_lowercase(), end: true });
+                tags.push(Tag {
+                    range: open..close + 1,
+                    name: name.to_ascii_lowercase(),
+                    end: true,
+                });
             }
             continue;
         }
         let name_end = text[at..close]
-            .find(|character: char| character.is_whitespace() || matches!(character, '/' | '!' | '<'))
+            .find(|character: char| {
+                character.is_whitespace() || matches!(character, '/' | '!' | '<')
+            })
             .map_or(close, |relative| at + relative);
         let name = &text[at..name_end];
         let self_closing = text[..close].ends_with('/');
         let separated = name_end == close || text[name_end..].starts_with(char::is_whitespace);
         if !name.is_empty() && separated && !self_closing && !text[name_end..close].contains('<') {
-            tags.push(Tag { range: open..close + 1, name: name.to_ascii_lowercase(), end: false });
+            tags.push(Tag {
+                range: open..close + 1,
+                name: name.to_ascii_lowercase(),
+                end: false,
+            });
         }
     }
     tags
@@ -653,7 +746,12 @@ fn scan_tags(text: &str) -> Vec<Tag> {
 /// Vim's backward `searchpair()`, any end tag closes any start tag here.
 fn unclosed_start_before(tags: &[Tag], at: usize) -> Option<usize> {
     let mut depth = 0usize;
-    for (index, tag) in tags.iter().enumerate().rev().filter(|(_, tag)| tag.range.start < at) {
+    for (index, tag) in tags
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, tag)| tag.range.start < at)
+    {
         if tag.end {
             depth += 1;
         } else if depth == 0 {
@@ -669,7 +767,12 @@ fn unclosed_start_before(tags: &[Tag], at: usize) -> Option<usize> {
 fn matching_end_tag(tags: &[Tag], start: usize) -> Option<usize> {
     let name = &tags[start].name;
     let mut depth = 0usize;
-    for (index, tag) in tags.iter().enumerate().skip(start + 1).filter(|(_, tag)| &tag.name == name) {
+    for (index, tag) in tags
+        .iter()
+        .enumerate()
+        .skip(start + 1)
+        .filter(|(_, tag)| &tag.name == name)
+    {
         if !tag.end {
             depth += 1;
         } else if depth == 0 {
@@ -684,18 +787,32 @@ fn matching_end_tag(tags: &[Tag], start: usize) -> Option<usize> {
 /// Vim's `current_tagblock()` without a Visual selection: the [count]th
 /// enclosing tag block. A start tag without a matching end tag, such as
 /// `<br>`, is skipped in favor of the next enclosing one.
-fn resolve_tag_block(text: &str, cursor: usize, scope: TextObjectScope, count: usize) -> Option<Range<usize>> {
+fn resolve_tag_block(
+    text: &str,
+    cursor: usize,
+    scope: TextObjectScope,
+    count: usize,
+) -> Option<Range<usize>> {
     let tags = scan_tags(text);
     let mut cursor = cursor;
     // Leading indentation selects the block that starts after it.
     let line_start = text[..cursor].rfind('\n').map_or(0, |at| at + 1);
-    if text[line_start..cursor].chars().all(|character| matches!(character, ' ' | '\t')) {
+    if text[line_start..cursor]
+        .chars()
+        .all(|character| matches!(character, ' ' | '\t'))
+    {
         cursor += text[cursor..].len() - text[cursor..].trim_start_matches([' ', '\t']).len();
     }
     // The end of the previous block must not fall before the cursor's
     // preceding character, Vim's inclusive `old_end`.
-    let mut old_end = text[..cursor].char_indices().next_back().map_or(0, |(at, _)| at);
-    if let Some(tag) = tags.iter().find(|tag| tag.range.start <= cursor && cursor < tag.range.end) {
+    let mut old_end = text[..cursor]
+        .char_indices()
+        .next_back()
+        .map_or(0, |(at, _)| at);
+    if let Some(tag) = tags
+        .iter()
+        .find(|tag| tag.range.start <= cursor && cursor < tag.range.end)
+    {
         if tag.end {
             // On an end tag, select the block it closes.
             cursor = tag.range.start.saturating_sub(1);
@@ -704,33 +821,56 @@ fn resolve_tag_block(text: &str, cursor: usize, scope: TextObjectScope, count: u
             cursor = tag.range.end - 1;
         }
     }
-    tag_block(&tags, cursor + usize::from(cursor < text.len()), old_end, scope, count)
+    tag_block(
+        &tags,
+        cursor + usize::from(cursor < text.len()),
+        old_end,
+        scope,
+        count,
+    )
 }
 
 /// Visual `it`/`at` over the selection `low..=high`, Vim's Visual branch of
 /// `current_tagblock()`: the block must enclose the selection, and an inner
 /// block that is already selected grows to include its tags.
 pub(super) fn resolve_visual_tag_block(
-    text: &str, low: usize, high: usize, scope: TextObjectScope, count: usize,
+    text: &str,
+    low: usize,
+    high: usize,
+    scope: TextObjectScope,
+    count: usize,
 ) -> Result<Range<usize>, TextObjectError> {
     let tags = scan_tags(text);
     let mut range = tag_block(&tags, low, high, scope, count).ok_or(TextObjectError::NotFound)?;
-    let last = text[..range.end].char_indices().next_back().map_or(range.start, |(at, _)| at);
+    let last = text[..range.end]
+        .char_indices()
+        .next_back()
+        .map_or(range.start, |(at, _)| at);
     if scope == TextObjectScope::Inner && range.start == low && last == high {
-        range = tag_block(&tags, low, high, TextObjectScope::Around, count).ok_or(TextObjectError::NotFound)?;
+        range = tag_block(&tags, low, high, TextObjectScope::Around, count)
+            .ok_or(TextObjectError::NotFound)?;
     }
     validate_result(text, range)
 }
 
 /// Search outward from `from` for the [count]th unclosed start tag whose
 /// matching end tag starts at or after `old_end`.
-fn tag_block(tags: &[Tag], from: usize, old_end: usize, scope: TextObjectScope, count: usize) -> Option<Range<usize>> {
+fn tag_block(
+    tags: &[Tag],
+    from: usize,
+    old_end: usize,
+    scope: TextObjectScope,
+    count: usize,
+) -> Option<Range<usize>> {
     let mut count = count.max(1);
     let mut from = from;
     loop {
         let mut start = None;
         for _ in 0..count {
-            let found = unclosed_start_before(tags, start.map_or(from, |index: usize| tags[index].range.start))?;
+            let found = unclosed_start_before(
+                tags,
+                start.map_or(from, |index: usize| tags[index].range.start),
+            )?;
             start = Some(found);
         }
         let start = start?;
@@ -780,9 +920,21 @@ fn resolve_pair(
     } else {
         return None;
     };
-    let close_start = find_delimiter(lines, pair.open.start,
-        DelimiterSearch { target: close, nested: open, forward: true, escaped: false }, rules)?;
-    let pair = DelimiterPair { open: pair.open.clone(), close: close_start..close_start + close.len_utf8() };
+    let close_start = find_delimiter(
+        lines,
+        pair.open.start,
+        DelimiterSearch {
+            target: close,
+            nested: open,
+            forward: true,
+            escaped: false,
+        },
+        rules,
+    )?;
+    let pair = DelimiterPair {
+        open: pair.open.clone(),
+        close: close_start..close_start + close.len_utf8(),
+    };
     match scope {
         // Keep the empty half-open interior representable.  Operator-pending
         // yank can observe it even though Vim rejects a fresh Visual `vi(`;

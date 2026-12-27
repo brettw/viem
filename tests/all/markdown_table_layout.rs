@@ -1,38 +1,84 @@
+use viem_core::command::{CommandStatus, InputEvent, Key};
 use viem_core::document::{Encoding, Format};
 use viem_core::layout::{LayoutEngine, LayoutPoint, MockTextMeasurementProvider, ViewLayout};
 use viem_core::Document;
-use viem_core::command::{CommandStatus, InputEvent, Key};
 
-fn audit_key(core: &mut viem_core::Core<MockTextMeasurementProvider>, view: viem_core::ViewId, key: Key) {
-    let outcome = core.handle_with_layout(view, viem_core::CoreEvent::Input(InputEvent::Key(key)))
+fn audit_key(
+    core: &mut viem_core::Core<MockTextMeasurementProvider>,
+    view: viem_core::ViewId,
+    key: Key,
+) {
+    let outcome = core
+        .handle_with_layout(view, viem_core::CoreEvent::Input(InputEvent::Key(key)))
         .unwrap_or_else(|error| panic!("{key:?}: {error:?}"));
     if let Some(command) = outcome.command {
-        assert!(matches!(command.status, CommandStatus::Complete | CommandStatus::Pending)
-            || (key == Key::Escape && matches!(command.status, CommandStatus::Cancelled)),
-            "{key:?}: {:?}", command.status);
+        assert!(
+            matches!(
+                command.status,
+                CommandStatus::Complete | CommandStatus::Pending
+            ) || (key == Key::Escape && matches!(command.status, CommandStatus::Cancelled)),
+            "{key:?}: {:?}",
+            command.status
+        );
     }
 }
 
-fn audit_place(core: &mut viem_core::Core<MockTextMeasurementProvider>, view: viem_core::ViewId, at: usize) {
-    core.handle(view, viem_core::CoreEvent::PlaceCursor {
-        document_revision: core.document().revision(), text_offset: at,
-        affinity: viem_core::document::BoundaryAffinity::Downstream, extend_selection: false,
-    }).unwrap();
+fn audit_place(
+    core: &mut viem_core::Core<MockTextMeasurementProvider>,
+    view: viem_core::ViewId,
+    at: usize,
+) {
+    core.handle(
+        view,
+        viem_core::CoreEvent::PlaceCursor {
+            document_revision: core.document().revision(),
+            text_offset: at,
+            affinity: viem_core::document::BoundaryAffinity::Downstream,
+            extend_selection: false,
+        },
+    )
+    .unwrap();
 }
 
 fn audit_caret(core: &viem_core::Core<MockTextMeasurementProvider>, view: viem_core::ViewId) {
     let commands = core.command_state(view).unwrap();
     let snapshot = core.layout(view).unwrap().snapshot().unwrap();
-    snapshot.logical_endpoint_geometry(commands.cursor(), commands.boundary_affinity())
-        .or_else(|_| snapshot.logical_endpoint_geometry(commands.cursor(), viem_core::document::BoundaryAffinity::Upstream))
-        .unwrap_or_else(|error| panic!("caret {}: {error:?}; text {:?}; rows {:?}", commands.cursor(), core.document().text(),
-            snapshot.rows.iter().map(|row| (&row.text_range, row.table_cell.as_ref().map(|cell| (cell.row,cell.column)))).collect::<Vec<_>>()));
+    snapshot
+        .logical_endpoint_geometry(commands.cursor(), commands.boundary_affinity())
+        .or_else(|_| {
+            snapshot.logical_endpoint_geometry(
+                commands.cursor(),
+                viem_core::document::BoundaryAffinity::Upstream,
+            )
+        })
+        .unwrap_or_else(|error| {
+            panic!(
+                "caret {}: {error:?}; text {:?}; rows {:?}",
+                commands.cursor(),
+                core.document().text(),
+                snapshot
+                    .rows
+                    .iter()
+                    .map(|row| (
+                        &row.text_range,
+                        row.table_cell.as_ref().map(|cell| (cell.row, cell.column))
+                    ))
+                    .collect::<Vec<_>>()
+            )
+        });
 }
 
 #[test]
 fn audit_ligature_interiors_support_vertical_and_row_edge_motion() {
     for format in [Format::PlainText, Format::Markdown, Format::Code] {
-        for key in [Key::Down, Key::Up, Key::Home, Key::End, Key::Char('j'), Key::Char('k')] {
+        for key in [
+            Key::Down,
+            Key::Up,
+            Key::Home,
+            Key::End,
+            Key::Char('j'),
+            Key::Char('k'),
+        ] {
             let mut core = viem_core::Core::new(document("office\nnext line here", format));
             let view = core.add_view(MockTextMeasurementProvider::new(), 300., 200.);
             audit_place(&mut core, view, 2);
@@ -44,23 +90,36 @@ fn audit_ligature_interiors_support_vertical_and_row_edge_motion() {
 
 #[test]
 fn audit_narrow_table_resize_scroll_and_zoom_remain_editable() {
-    for source in ["| a | b | c |\n| :-: | --- | ---: |\n| 1 | 2 | 3 |", "- | a | b |\n  | - | - |\n  | 1 | 2 |"] {
+    for source in [
+        "| a | b | c |\n| :-: | --- | ---: |\n| 1 | 2 | 3 |",
+        "- | a | b |\n  | - | - |\n  | 1 | 2 |",
+    ] {
         let mut core = viem_core::Core::new(document(source, Format::Markdown));
         let view = core.add_view(MockTextMeasurementProvider::new(), 700., 900.);
-        for (width, height) in [(120.,200.), (40.,30.), (300.,200.)] {
-            core.handle(view, viem_core::CoreEvent::Resize { width, height }).unwrap();
+        for (width, height) in [(120., 200.), (40., 30.), (300., 200.)] {
+            core.handle(view, viem_core::CoreEvent::Resize { width, height })
+                .unwrap();
             assert!(core.layout(view).unwrap().snapshot().is_some());
             audit_key(&mut core, view, Key::SelectAll);
             core.handle(view, viem_core::CoreEvent::SetScale(0.5))
                 .unwrap_or_else(|error| panic!("{source:?}, {width} x {height}: {error:?}"));
             audit_caret(&core, view);
             audit_key(&mut core, view, Key::Escape);
-            core.handle(view, viem_core::CoreEvent::SetScale(1.)).unwrap();
-            core.handle(view, viem_core::CoreEvent::SetViewportOrigin {left: 0., top: Some(f32::MAX)}).unwrap();
+            core.handle(view, viem_core::CoreEvent::SetScale(1.))
+                .unwrap();
+            core.handle(
+                view,
+                viem_core::CoreEvent::SetViewportOrigin {
+                    left: 0.,
+                    top: Some(f32::MAX),
+                },
+            )
+            .unwrap();
         }
         audit_key(&mut core, view, Key::SelectAll);
         for scale in [0.5, 2., 1.] {
-            core.handle(view, viem_core::CoreEvent::SetScale(scale)).unwrap();
+            core.handle(view, viem_core::CoreEvent::SetScale(scale))
+                .unwrap();
             audit_caret(&core, view);
         }
     }
@@ -77,12 +136,19 @@ fn audit_wide_table_moves_between_rows_and_keeps_every_cell_caret() {
             audit_key(&mut core, view, Key::Right);
             audit_caret(&core, view);
         }
-        let at = core.document().projection().tables()[0].rows[0].cells[5].range.start;
-        let below = core.document().projection().tables()[0].rows[1].cells[5].range.clone();
+        let at = core.document().projection().tables()[0].rows[0].cells[5]
+            .range
+            .start;
+        let below = core.document().projection().tables()[0].rows[1].cells[5]
+            .range
+            .clone();
         audit_place(&mut core, view, at);
         audit_key(&mut core, view, Key::Down);
         let cursor = core.command_state(view).unwrap().cursor();
-        assert!(below.start <= cursor && cursor <= below.end, "{width}: {cursor} outside {below:?}");
+        assert!(
+            below.start <= cursor && cursor <= below.end,
+            "{width}: {cursor} outside {below:?}"
+        );
         audit_caret(&core, view);
     }
 }
@@ -104,8 +170,10 @@ fn audit_empty_table_word_motion_always_has_geometry() {
     for source in ["| | |\n|-|-|\n| | |", "| a | b |\n| - | - |\n|  |  |"] {
         let mut core = viem_core::Core::new(document(source, Format::Markdown));
         let view = core.add_view(MockTextMeasurementProvider::new(), 700., 400.);
-        for (at, key) in [(1,Key::WordRight),(5,Key::WordLeft)] {
-            if at > core.document().text().len() { continue; }
+        for (at, key) in [(1, Key::WordRight), (5, Key::WordLeft)] {
+            if at > core.document().text().len() {
+                continue;
+            }
             audit_place(&mut core, view, at);
             audit_key(&mut core, view, key);
             audit_caret(&core, view);
@@ -121,7 +189,8 @@ fn audit_markdown_demo_table_navigation_keeps_current_caret_geometry() {
         for width in [120., 700.] {
             let mut core = viem_core::Core::new(document(source, Format::Markdown));
             let view = core.add_view(MockTextMeasurementProvider::new(), width, 300.);
-            core.handle(view, viem_core::CoreEvent::SetLineMode(line_mode)).unwrap();
+            core.handle(view, viem_core::CoreEvent::SetLineMode(line_mode))
+                .unwrap();
             let text = core.document().text();
             let mut offsets = Vec::new();
             for table in core.document().projection().tables() {
@@ -129,8 +198,14 @@ fn audit_markdown_demo_table_navigation_keeps_current_caret_geometry() {
                     for cell in &row.cells {
                         offsets.push(cell.range.start);
                         offsets.push(cell.range.end);
-                        offsets.extend(unicode_segmentation::UnicodeSegmentation::grapheme_indices(&text[cell.range.clone()], true)
-                            .step_by(7).map(|(offset, _)| cell.range.start + offset));
+                        offsets.extend(
+                            unicode_segmentation::UnicodeSegmentation::grapheme_indices(
+                                &text[cell.range.clone()],
+                                true,
+                            )
+                            .step_by(7)
+                            .map(|(offset, _)| cell.range.start + offset),
+                        );
                     }
                 }
             }
@@ -138,9 +213,17 @@ fn audit_markdown_demo_table_navigation_keeps_current_caret_geometry() {
             offsets.dedup();
             assert!(offsets.len() > 50, "demo must exercise its current tables");
             for at in offsets {
-                for key in [Key::Left, Key::Right, Key::WordLeft, Key::WordRight,
-                    Key::Char('b'), Key::Char('e'), Key::Char('w'),
-                    Key::Char('{'), Key::Char('}')] {
+                for key in [
+                    Key::Left,
+                    Key::Right,
+                    Key::WordLeft,
+                    Key::WordRight,
+                    Key::Char('b'),
+                    Key::Char('e'),
+                    Key::Char('w'),
+                    Key::Char('{'),
+                    Key::Char('}'),
+                ] {
                     audit_place(&mut core, view, at);
                     audit_key(&mut core, view, key);
                     audit_caret(&core, view);
@@ -158,7 +241,11 @@ fn audit_multiline_rtl_table_block_delete_has_exact_layout() {
     let view = core.add_view(MockTextMeasurementProvider::new(), 700., 400.);
     audit_key(&mut core, view, Key::Char('a'));
     audit_key(&mut core, view, Key::Enter);
-    core.handle_with_layout(view, viem_core::CoreEvent::Input(InputEvent::text("العربية"))).unwrap();
+    core.handle_with_layout(
+        view,
+        viem_core::CoreEvent::Input(InputEvent::text("العربية")),
+    )
+    .unwrap();
     audit_key(&mut core, view, Key::Escape);
     audit_key(&mut core, view, Key::Ctrl('v'));
     audit_key(&mut core, view, Key::Char('d'));
@@ -167,9 +254,13 @@ fn audit_multiline_rtl_table_block_delete_has_exact_layout() {
 
 #[test]
 fn audit_block_edit_and_resize_keep_large_table_materialization_bounded() {
-    let source = format!("para\n\n|{}\n|{}\n|{}\n\n{}",
-        " header |".repeat(1000), " --- |".repeat(1000), " value |".repeat(1000),
-        "unrelated paragraph\n\n".repeat(2000));
+    let source = format!(
+        "para\n\n|{}\n|{}\n|{}\n\n{}",
+        " header |".repeat(1000),
+        " --- |".repeat(1000),
+        " value |".repeat(1000),
+        "unrelated paragraph\n\n".repeat(2000)
+    );
     let mut core = viem_core::Core::new(document(&source, Format::Markdown));
     let view = core.add_view(MockTextMeasurementProvider::new(), 120., 200.);
     audit_key(&mut core, view, Key::Ctrl('v'));
@@ -177,11 +268,24 @@ fn audit_block_edit_and_resize_keep_large_table_materialization_bounded() {
     let after_edit = core.document().source_bytes();
     assert_eq!(&after_edit, &source.as_bytes()[1..]);
     for width in [40., 300., 120.] {
-        core.handle(view, viem_core::CoreEvent::Resize {width, height: 200.}).unwrap();
+        core.handle(
+            view,
+            viem_core::CoreEvent::Resize {
+                width,
+                height: 200.,
+            },
+        )
+        .unwrap();
         audit_caret(&core, view);
         let snapshot = core.layout(view).unwrap().snapshot().unwrap();
-        assert!(snapshot.table_cells().len() < 100, "shaped unrelated table columns");
-        assert!(snapshot.coverage.hard_lines().len() < 100, "laid out unrelated suffix");
+        assert!(
+            snapshot.table_cells().len() < 100,
+            "shaped unrelated table columns"
+        );
+        assert!(
+            snapshot.coverage.hard_lines().len() < 100,
+            "laid out unrelated suffix"
+        );
     }
     assert_eq!(core.document().source_bytes(), after_edit);
     audit_key(&mut core, view, Key::Char('u'));
@@ -190,14 +294,20 @@ fn audit_block_edit_and_resize_keep_large_table_materialization_bounded() {
 
 #[test]
 fn audit_short_viewports_keep_styled_caret_geometry_after_escape() {
-    for (format, source) in [(Format::Markdown, "**`code in bold`**"),
-        ] {
+    for (format, source) in [(Format::Markdown, "**`code in bold`**")] {
         let mut core = viem_core::Core::new(document(source, format));
         let view = core.add_view(MockTextMeasurementProvider::new(), 120., 30.);
         audit_key(&mut core, view, Key::Char('i'));
         audit_key(&mut core, view, Key::Escape);
         audit_caret(&core, view);
-        core.handle(view, viem_core::CoreEvent::Resize {width: 300., height: 200.}).unwrap();
+        core.handle(
+            view,
+            viem_core::CoreEvent::Resize {
+                width: 300.,
+                height: 200.,
+            },
+        )
+        .unwrap();
         audit_caret(&core, view);
     }
 }
@@ -207,27 +317,62 @@ fn audit_narrow_nested_table_insert_and_row_delete_recover_on_resize() {
     use viem_core::document::TableEditIntent;
     let mut core = viem_core::Core::new(document(">> nested", Format::Markdown));
     let view = core.add_view(MockTextMeasurementProvider::new(), 700., 900.);
-    core.handle_with_layout(view, viem_core::CoreEvent::TableEdit {
-        document: core.document().id(), revision: core.document().revision(),
-        intent: TableEditIntent::Insert {range: 0..0, columns: 2, body_rows: 1},
-    }).unwrap();
-    core.handle(view, viem_core::CoreEvent::Resize {width: 40., height: 900.}).unwrap();
+    core.handle_with_layout(
+        view,
+        viem_core::CoreEvent::TableEdit {
+            document: core.document().id(),
+            revision: core.document().revision(),
+            intent: TableEditIntent::Insert {
+                range: 0..0,
+                columns: 2,
+                body_rows: 1,
+            },
+        },
+    )
+    .unwrap();
+    core.handle(
+        view,
+        viem_core::CoreEvent::Resize {
+            width: 40.,
+            height: 900.,
+        },
+    )
+    .unwrap();
     assert!(core.layout(view).unwrap().snapshot().is_some());
 
-    let mut core = viem_core::Core::new(document("- | a | b |\n  | - | - |\n  | 1 | 2 |", Format::Markdown));
+    let mut core = viem_core::Core::new(document(
+        "- | a | b |\n  | - | - |\n  | 1 | 2 |",
+        Format::Markdown,
+    ));
     let view = core.add_view(MockTextMeasurementProvider::new(), 40., 30.);
     let table = core.document().projection().tables()[0].id;
-    core.handle_with_layout(view, viem_core::CoreEvent::TableEdit {
-        document: core.document().id(), revision: core.document().revision(),
-        intent: TableEditIntent::DeleteRows { table, rows: 0..1 },
-    }).unwrap();
+    core.handle_with_layout(
+        view,
+        viem_core::CoreEvent::TableEdit {
+            document: core.document().id(),
+            revision: core.document().revision(),
+            intent: TableEditIntent::DeleteRows { table, rows: 0..1 },
+        },
+    )
+    .unwrap();
     assert_eq!(core.document().text(), "1\n2");
     let grid = &core.document().projection().tables()[0];
     assert!(grid.html.is_some());
-    assert_eq!(core.command_state(view).unwrap().cursor(), grid.rows[0].cells[0].range.start);
-    core.handle(view, viem_core::CoreEvent::SetViewportOrigin {left: 0., top: Some(f32::MAX)}).unwrap();
-    for (width,height) in [(40.,30.),(300.,200.)] {
-        core.handle(view, viem_core::CoreEvent::Resize {width,height}).unwrap();
+    assert_eq!(
+        core.command_state(view).unwrap().cursor(),
+        grid.rows[0].cells[0].range.start
+    );
+    core.handle(
+        view,
+        viem_core::CoreEvent::SetViewportOrigin {
+            left: 0.,
+            top: Some(f32::MAX),
+        },
+    )
+    .unwrap();
+    for (width, height) in [(40., 30.), (300., 200.)] {
+        core.handle(view, viem_core::CoreEvent::Resize { width, height })
+            .unwrap();
         let snapshot = core.layout(view).unwrap().snapshot().unwrap();
         let cells = snapshot.table_cells();
         assert!(!cells.is_empty());
@@ -262,21 +407,52 @@ fn typing_in_an_auto_sized_cell_never_wraps_while_the_grid_fits() {
                 let snapshot = core.layout(view).unwrap().snapshot().unwrap();
                 let target = &core.document().projection().tables()[0].rows[row].cells[1];
                 assert_eq!(&core.document().text()[target.range.clone()], &phrase[..=i]);
-                let lines: Vec<_> = snapshot.rows.iter().filter(|line| {
-                    line.table_cell.as_ref().is_some_and(|cell| cell.row == row && cell.column == 1)
-                }).collect();
-                assert_eq!(lines.len(), 1, "row={row} scale={scale} prefix={:?} grid={} cell lines={:?}",
-                    &phrase[..=i], snapshot.tables()[0].rect.width, lines.iter().map(|line|
-                        (&line.text_range, line.width, line.paragraph_content_width)).collect::<Vec<_>>());
+                let lines: Vec<_> = snapshot
+                    .rows
+                    .iter()
+                    .filter(|line| {
+                        line.table_cell
+                            .as_ref()
+                            .is_some_and(|cell| cell.row == row && cell.column == 1)
+                    })
+                    .collect();
+                assert_eq!(
+                    lines.len(),
+                    1,
+                    "row={row} scale={scale} prefix={:?} grid={} cell lines={:?}",
+                    &phrase[..=i],
+                    snapshot.tables()[0].rect.width,
+                    lines
+                        .iter()
+                        .map(|line| (&line.text_range, line.width, line.paragraph_content_width))
+                        .collect::<Vec<_>>()
+                );
                 audit_caret(&core, view);
             }
             for width in [220., 1400.] {
-                core.handle(view, CoreEvent::Resize { width, height: 600. }).unwrap();
+                core.handle(
+                    view,
+                    CoreEvent::Resize {
+                        width,
+                        height: 600.,
+                    },
+                )
+                .unwrap();
                 let snapshot = core.layout(view).unwrap().snapshot().unwrap();
-                let lines = snapshot.rows.iter().filter(|line| {
-                    line.table_cell.as_ref().is_some_and(|cell| cell.row == row && cell.column == 1)
-                }).count();
-                assert_eq!(lines > 1, width == 220., "width={width} scale={scale} row={row}");
+                let lines = snapshot
+                    .rows
+                    .iter()
+                    .filter(|line| {
+                        line.table_cell
+                            .as_ref()
+                            .is_some_and(|cell| cell.row == row && cell.column == 1)
+                    })
+                    .count();
+                assert_eq!(
+                    lines > 1,
+                    width == 220.,
+                    "width={width} scale={scale} row={row}"
+                );
                 audit_caret(&core, view);
             }
         }
@@ -315,7 +491,8 @@ fn rich_cells_share_columns_and_rows_without_wrapping() {
 
 #[test]
 fn cells_wrap_independently_and_keep_their_shared_edges_across_resizes() {
-    let source = "| H | each word here must be wrapped |\n| - | - |\n| A | some short words<br>next |";
+    let source =
+        "| H | each word here must be wrapped |\n| - | - |\n| A | some short words<br>next |";
     let document = document(source, Format::Markdown);
     let mut engine = LayoutEngine::new(MockTextMeasurementProvider::new());
     for (width, wrapped) in [(164., true), (1000., false), (164., true)] {
@@ -327,13 +504,25 @@ fn cells_wrap_independently_and_keep_their_shared_edges_across_resizes() {
         assert_eq!(cells[1].rect.x, cells[3].rect.x);
         assert_eq!(cells[1].rect.width, cells[3].rect.width);
         for (index, cell) in cells.iter().enumerate() {
-            let lines: Vec<_> = snapshot.rows.iter()
-                .filter(|line| line.table_cell.as_ref().is_some_and(|c| c.cell_id == cell.cell_id))
+            let lines: Vec<_> = snapshot
+                .rows
+                .iter()
+                .filter(|line| {
+                    line.table_cell
+                        .as_ref()
+                        .is_some_and(|c| c.cell_id == cell.cell_id)
+                })
                 .collect();
             let forced = if index == 3 { 2 } else { 1 };
             assert_eq!(lines.len() > forced, wrapped && index % 2 == 1);
-            assert_eq!(lines.iter().filter(|l| l.wrapped_from_previous).count(), lines.len() - forced);
-            assert_eq!(lines.iter().filter(|l| l.wraps_to_next).count(), lines.len() - forced);
+            assert_eq!(
+                lines.iter().filter(|l| l.wrapped_from_previous).count(),
+                lines.len() - forced
+            );
+            assert_eq!(
+                lines.iter().filter(|l| l.wraps_to_next).count(),
+                lines.len() - forced
+            );
             for line in lines {
                 assert!(line.width <= line.paragraph_content_width + 0.01);
             }
@@ -351,8 +540,18 @@ fn an_unbreakable_value_overflows_without_preventing_other_columns_from_wrapping
     engine.relayout(&document, &mut view).unwrap();
     let snapshot = view.snapshot().unwrap();
     assert!(snapshot.content_width > view.width());
-    assert_eq!(snapshot.rows.iter().filter(|line| line.table_cell.as_ref().is_some_and(|c| c.column == 0)).count(), 1);
-    assert!(snapshot.rows.iter().any(|line| line.wraps_to_next && line.table_cell.as_ref().is_some_and(|c| c.column == 1)));
+    assert_eq!(
+        snapshot
+            .rows
+            .iter()
+            .filter(|line| line.table_cell.as_ref().is_some_and(|c| c.column == 0))
+            .count(),
+        1
+    );
+    assert!(snapshot
+        .rows
+        .iter()
+        .any(|line| line.wraps_to_next && line.table_cell.as_ref().is_some_and(|c| c.column == 1)));
 }
 
 use viem_core::layout::{
@@ -696,7 +895,8 @@ fn giant_cells_discover_width_in_bounded_worker_slices_and_keep_native_glyphs_bo
             let document = document(&source, format);
             let mut core = viem_core::Core::new(document);
             let view = core.add_view(MockTextMeasurementProvider::new(), 600., 200.);
-            core.handle(view, viem_core::CoreEvent::SetWrap(false)).unwrap();
+            core.handle(view, viem_core::CoreEvent::SetWrap(false))
+                .unwrap();
             let first = core.layout(view).unwrap().snapshot().unwrap();
             assert!(first.has_provisional_table_widths());
             assert!(
@@ -1160,13 +1360,19 @@ fn a_wide_html_row_refines_hidden_cells_with_a_bounded_foreground_cost() {
             LayoutCancellationToken::new(),
         )
         .unwrap();
-        let job = compute_layout_job(&mut engine, &request, LayoutExecutionContext::WorkerPool).unwrap();
+        let job =
+            compute_layout_job(&mut engine, &request, LayoutExecutionContext::WorkerPool).unwrap();
         let snapshot = job.regional_snapshot();
         let work = snapshot.work_statistics().table_measured_cells();
-        assert!(work <= DISCOVERY_TEST_LIMIT, "pass {id} measured {work} cells");
+        assert!(
+            work <= DISCOVERY_TEST_LIMIT,
+            "pass {id} measured {work} cells"
+        );
         let rows = snapshot.lines()[0].rows();
         assert!(rows.len() < 16);
-        assert!(rows.iter().all(|row| row.table_cell.as_ref().unwrap().column != 170));
+        assert!(rows
+            .iter()
+            .all(|row| row.table_cell.as_ref().unwrap().column != 170));
         heights.push(rows[0].table_cell.as_ref().unwrap().rect.height);
         if id == 6 {
             assert!(work < 16, "settled pass still measured {work} cells");
@@ -1362,12 +1568,19 @@ fn physical_dd_cannot_delete_a_tags_only_table_opener() {
     let source = "<table>\n<tr><td>one</td></tr>\n</table><!-- note -->";
     let mut core = Core::new(document(source, Format::Markdown));
     let view = core.add_view(MockTextMeasurementProvider::new(), 400., 300.);
-    core.handle(view, CoreEvent::SetLineMode(LineMode::PhysicalSource)).unwrap();
+    core.handle(view, CoreEvent::SetLineMode(LineMode::PhysicalSource))
+        .unwrap();
     audit_key(&mut core, view, Key::DocumentStart);
     assert_eq!(core.current_physical_source_line(view).unwrap(), 1);
     audit_key(&mut core, view, Key::Char('d'));
     let result = core.handle_with_layout(view, CoreEvent::Input(InputEvent::key('d')));
-    assert!(result.is_err() || !matches!(result.unwrap().command.unwrap().status, CommandStatus::Complete));
+    assert!(
+        result.is_err()
+            || !matches!(
+                result.unwrap().command.unwrap().status,
+                CommandStatus::Complete
+            )
+    );
     assert_eq!(core.document().source_bytes(), source.as_bytes());
     assert!(!core.document().is_dirty());
 }
@@ -1377,21 +1590,38 @@ fn physical_html_row_deletion_keeps_tags_and_rejects_cross_cell_lines() {
     use viem_core::{command::LineMode, Core, CoreEvent};
     for ex in [false, true] {
         for other in ["", "<td>other</td>"] {
-            let source = format!("<table>\n<tr><td>one</td>{other}</tr>\n<tr><td>two</td></tr>\n</table>");
+            let source =
+                format!("<table>\n<tr><td>one</td>{other}</tr>\n<tr><td>two</td></tr>\n</table>");
             let mut core = Core::new(document(&source, Format::Markdown));
             let view = core.add_view(MockTextMeasurementProvider::new(), 200., 300.);
-            core.handle(view, CoreEvent::SetLineMode(LineMode::PhysicalSource)).unwrap();
+            core.handle(view, CoreEvent::SetLineMode(LineMode::PhysicalSource))
+                .unwrap();
             audit_place(&mut core, view, 1);
-            let (keys, last) = if ex { (":2d", Key::Enter) } else { ("d", Key::Char('d')) };
-            for key in keys.chars() { audit_key(&mut core, view, Key::Char(key)); }
+            let (keys, last) = if ex {
+                (":2d", Key::Enter)
+            } else {
+                ("d", Key::Char('d'))
+            };
+            for key in keys.chars() {
+                audit_key(&mut core, view, Key::Char(key));
+            }
             let result = core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(last)));
             if other.is_empty() {
-                assert_eq!(core.document().source_bytes(), source.replace("one", "").as_bytes(),
-                    "{keys} {:?}", result.map(|out| out.command.map(|c| c.status)));
+                assert_eq!(
+                    core.document().source_bytes(),
+                    source.replace("one", "").as_bytes(),
+                    "{keys} {:?}",
+                    result.map(|out| out.command.map(|c| c.status))
+                );
                 audit_key(&mut core, view, Key::Char('u'));
             } else {
-                assert!(result.is_err() || !matches!(result.unwrap().command.unwrap().status,
-                    CommandStatus::Complete));
+                assert!(
+                    result.is_err()
+                        || !matches!(
+                            result.unwrap().command.unwrap().status,
+                            CommandStatus::Complete
+                        )
+                );
             }
             assert_eq!(core.document().source_bytes(), source.as_bytes());
         }

@@ -310,8 +310,16 @@ fn an_edit_exposing_leading_feff_content_adds_a_bom_in_the_same_undoable_edit() 
     for format in [Format::Markdown, Format::PlainText, Format::Code] {
         for encoding in [Encoding::Utf8, Encoding::Utf16Le, Encoding::Utf16Be] {
             // A Markdown paragraph owns its separating blank line.
-            let lines = if format.is_markdown() { "a\n\n\u{feff}b" } else { "a\n\u{feff}b" };
-            let range = if format.is_markdown() { ":1,2d\n" } else { ":1d\n" };
+            let lines = if format.is_markdown() {
+                "a\n\n\u{feff}b"
+            } else {
+                "a\n\u{feff}b"
+            };
+            let range = if format.is_markdown() {
+                ":1,2d\n"
+            } else {
+                ":1d\n"
+            };
             for (text, keys, expected) in [
                 ("a\u{feff}b", "x", "\u{feff}b"),
                 (lines, "dd", "\u{feff}b"),
@@ -324,19 +332,39 @@ fn an_edit_exposing_leading_feff_content_adds_a_bom_in_the_same_undoable_edit() 
                     _ => text.as_bytes().to_vec(),
                 };
                 let mut editor = Editor::open("", format);
-                editor.core = viem_core::Core::new(Document::from_bytes(bytes.clone(), encoding, format).unwrap());
-                editor.view = editor.core.add_view(viem_core::layout::MockTextMeasurementProvider::new(), 600., 400.);
+                editor.core = viem_core::Core::new(
+                    Document::from_bytes(bytes.clone(), encoding, format).unwrap(),
+                );
+                editor.view = editor.core.add_view(
+                    viem_core::layout::MockTextMeasurementProvider::new(),
+                    600.,
+                    400.,
+                );
                 for key in keys.chars() {
-                    let event = if key == '\n' { InputEvent::Key(Key::Enter) } else { InputEvent::key(key) };
-                    editor.core.handle(editor.view, CoreEvent::Input(event)).unwrap();
+                    let event = if key == '\n' {
+                        InputEvent::Key(Key::Enter)
+                    } else {
+                        InputEvent::key(key)
+                    };
+                    editor
+                        .core
+                        .handle(editor.view, CoreEvent::Input(event))
+                        .unwrap();
                 }
                 let context = format!("{format:?} {encoding:?} {text:?} {keys:?}");
                 let document = editor.core.document();
                 assert_eq!(document.text(), expected, "{context}");
                 assert!(document.has_bom(), "{context}");
-                let reopened = Document::from_bytes(document.source_bytes(), encoding, format).unwrap();
+                let reopened =
+                    Document::from_bytes(document.source_bytes(), encoding, format).unwrap();
                 assert_eq!(reopened.text(), expected, "{context}");
-                editor.core.handle(editor.view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo)).unwrap();
+                editor
+                    .core
+                    .handle(
+                        editor.view,
+                        CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo),
+                    )
+                    .unwrap();
                 assert_eq!(editor.core.document().source_bytes(), bytes, "{context}");
                 assert!(!editor.core.document().has_bom(), "{context}");
             }
@@ -352,8 +380,20 @@ fn physical_source_edits_inside_the_byte_order_mark_are_rejected_without_changes
     for format in [Format::Markdown, Format::PlainText, Format::Code] {
         for (encoding, bytes) in [
             (Encoding::Utf8, b"\xef\xbb\xbfa\nb".to_vec()),
-            (Encoding::Utf16Le, [0xff, 0xfe].into_iter().chain("a\nb".encode_utf16().flat_map(u16::to_le_bytes)).collect()),
-            (Encoding::Utf16Be, [0xfe, 0xff].into_iter().chain("a\nb".encode_utf16().flat_map(u16::to_be_bytes)).collect()),
+            (
+                Encoding::Utf16Le,
+                [0xff, 0xfe]
+                    .into_iter()
+                    .chain("a\nb".encode_utf16().flat_map(u16::to_le_bytes))
+                    .collect(),
+            ),
+            (
+                Encoding::Utf16Be,
+                [0xfe, 0xff]
+                    .into_iter()
+                    .chain("a\nb".encode_utf16().flat_map(u16::to_be_bytes))
+                    .collect(),
+            ),
         ] {
             let bom = if encoding == Encoding::Utf8 { 3 } else { 2 };
             let mut document = Document::from_bytes(bytes.clone(), encoding, format).unwrap();
@@ -361,23 +401,40 @@ fn physical_source_edits_inside_the_byte_order_mark_are_rejected_without_changes
                 let context = format!("{format:?} {encoding:?} {range:?}");
                 let revision = document.revision();
                 let replaced = document.apply_model_request(ModelRequest::ReplacePhysicalSource {
-                    document: document.id(), revision, range: range.clone(), replacement: " ".into(),
+                    document: document.id(),
+                    revision,
+                    range: range.clone(),
+                    replacement: " ".into(),
                 });
-                let patched = document.apply_model_request(ModelRequest::ApplyPhysicalSourcePatches {
-                    document: document.id(), revision,
-                    patches: vec![SourcePatch::primary(range.clone(), b" ".to_vec())],
-                });
+                let patched =
+                    document.apply_model_request(ModelRequest::ApplyPhysicalSourcePatches {
+                        document: document.id(),
+                        revision,
+                        patches: vec![SourcePatch::primary(range.clone(), b" ".to_vec())],
+                    });
                 for result in [replaced.map(|_| ()), patched.map(|_| ())] {
-                    assert!(matches!(result, Err(ModelTransactionError::Document(DocumentError::InvalidRange { .. }))),
-                        "{context}: {result:?}");
+                    assert!(
+                        matches!(
+                            result,
+                            Err(ModelTransactionError::Document(
+                                DocumentError::InvalidRange { .. }
+                            ))
+                        ),
+                        "{context}: {result:?}"
+                    );
                 }
                 assert_eq!(document.source_bytes(), bytes, "{context}");
                 assert_eq!(document.revision(), revision, "{context}");
             }
             // The first content boundary after the mark still accepts edits.
-            document.apply_model_request(ModelRequest::ReplacePhysicalSource {
-                document: document.id(), revision: document.revision(), range: bom..bom, replacement: "x".into(),
-            }).unwrap();
+            document
+                .apply_model_request(ModelRequest::ReplacePhysicalSource {
+                    document: document.id(),
+                    revision: document.revision(),
+                    range: bom..bom,
+                    replacement: "x".into(),
+                })
+                .unwrap();
             assert!(document.has_bom(), "{format:?} {encoding:?}");
             assert!(document.text().starts_with("xa"), "{format:?} {encoding:?}");
         }

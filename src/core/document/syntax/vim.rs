@@ -79,21 +79,30 @@ impl VimSetupReads {
         if self.exhausted_reads && previous.identity() != next.identity() {
             return false;
         }
-        if self.line_count.is_some_and(|count| count != setup_line_count(next)) {
+        if self
+            .line_count
+            .is_some_and(|count| count != setup_line_count(next))
+        {
             return false;
         }
         if let Some(end) = self.search_end {
-            if previous.text_tree().changed_extent(next.text_tree())
-                .is_some_and(|(changed, _)| changed.start <= end) {
+            if previous
+                .text_tree()
+                .changed_extent(next.text_tree())
+                .is_some_and(|(changed, _)| changed.start <= end)
+            {
                 return false;
             }
         }
-        self.lines.iter().all(|(&line, expected)| {
-            setup_line(next, line) == *expected
-        })
+        self.lines
+            .iter()
+            .all(|(&line, expected)| setup_line(next, line) == *expected)
     }
     pub(crate) fn retained_bytes(&self) -> usize {
-        self.lines.values().map(|line| line.as_ref().unwrap_or_else(|error| error).capacity() + 64).sum::<usize>()
+        self.lines
+            .values()
+            .map(|line| line.as_ref().unwrap_or_else(|error| error).capacity() + 64)
+            .sum::<usize>()
             + self.search_results.capacity() * std::mem::size_of::<usize>()
     }
 }
@@ -106,8 +115,14 @@ fn setup_line(input: &SyntaxInputSnapshot, line: usize) -> Result<String, String
     if line == 0 || line > setup_line_count(input) {
         return Ok(String::new());
     }
-    let start = input.text_tree().hard_line_start(line - 1).map_err(|e| e.to_string())?;
-    let end = input.text_tree().hard_line_end(line - 1).map_err(|e| e.to_string())?;
+    let start = input
+        .text_tree()
+        .hard_line_start(line - 1)
+        .map_err(|e| e.to_string())?;
+    let end = input
+        .text_tree()
+        .hard_line_end(line - 1)
+        .map_err(|e| e.to_string())?;
     if end - start > 64 * 1024 {
         return Err("syntax setup line byte budget exceeded".into());
     }
@@ -175,14 +190,18 @@ pub fn evaluate_colorscheme(
 
 impl VimProgram {
     fn intern_group_name(&mut self, name: &str) -> String {
-        self.group_names.entry(name.to_ascii_lowercase())
-            .or_insert_with(|| name.to_owned()).clone()
+        self.group_names
+            .entry(name.to_ascii_lowercase())
+            .or_insert_with(|| name.to_owned())
+            .clone()
     }
     fn intern_cluster_name(&mut self, name: &str) -> String {
         self.intern_group_name(&format!("@{name}"))[1..].to_owned()
     }
     fn canonical_group_name<'a>(&'a self, name: &'a str) -> &'a str {
-        self.group_names.get(&name.to_ascii_lowercase()).map_or(name, String::as_str)
+        self.group_names
+            .get(&name.to_ascii_lowercase())
+            .map_or(name, String::as_str)
     }
     pub fn compile(
         name: &str,
@@ -223,7 +242,14 @@ impl VimProgram {
         cancelled: &std::sync::atomic::AtomicBool,
     ) -> (Result<Arc<Self>, Vec<VimDiagnostic>>, VimSetupReads) {
         let mut reads = VimSetupReads::default();
-        let result = loader::directory_with_reads(root.as_ref(), language, limits, context, Some(cancelled), &mut reads);
+        let result = loader::directory_with_reads(
+            root.as_ref(),
+            language,
+            limits,
+            context,
+            Some(cancelled),
+            &mut reads,
+        );
         (result, reads)
     }
     pub fn rule_count(&self) -> usize {
@@ -591,22 +617,45 @@ impl VimSession {
         }
     }
     pub(crate) fn retained_bytes(&self) -> usize {
-        let cached = self.cache.iter().map(|cache| cache.bytes
-            + cache.runs.capacity().saturating_sub(cache.runs.len()) * std::mem::size_of::<SyntaxRun>()).sum::<usize>();
+        let cached = self
+            .cache
+            .iter()
+            .map(|cache| {
+                cache.bytes
+                    + cache.runs.capacity().saturating_sub(cache.runs.len())
+                        * std::mem::size_of::<SyntaxRun>()
+            })
+            .sum::<usize>();
         let pending = self.job.as_ref().map_or(0, |job| {
             job.run_bytes
-                + job.runs.capacity().saturating_sub(job.runs.len()) * std::mem::size_of::<SyntaxRun>()
+                + job.runs.capacity().saturating_sub(job.runs.len())
+                    * std::mem::size_of::<SyntaxRun>()
                 + job.frames.capacity() * std::mem::size_of::<Frame>()
-                + job.frames.iter().filter_map(|frame| frame.region.as_ref()).map(|region| region.memory_usage()).sum::<usize>()
+                + job
+                    .frames
+                    .iter()
+                    .filter_map(|frame| frame.region.as_ref())
+                    .map(|region| region.memory_usage())
+                    .sum::<usize>()
                 + job.guard.capacity() * std::mem::size_of::<usize>()
                 + job.probes.as_ref().map_or(0, |probes| {
                     probes.items.capacity() * std::mem::size_of::<Probe>()
-                        + probes.active.as_ref().map_or(0, VimRegexContinuation::retained_bytes)
-                        + probes.oneline.as_ref().and_then(|check| check.active.as_ref()).map_or(0, VimRegexContinuation::retained_bytes)
+                        + probes
+                            .active
+                            .as_ref()
+                            .map_or(0, VimRegexContinuation::retained_bytes)
+                        + probes
+                            .oneline
+                            .as_ref()
+                            .and_then(|check| check.active.as_ref())
+                            .map_or(0, VimRegexContinuation::retained_bytes)
                 })
         });
-        self.program.retained_bytes.saturating_add(self.checkpoints.memory_usage())
-            .saturating_add(cached).saturating_add(pending)
+        self.program
+            .retained_bytes
+            .saturating_add(self.checkpoints.memory_usage())
+            .saturating_add(cached)
+            .saturating_add(pending)
     }
 
     /// Abandon private in-flight work after a scheduler's aggregate repair
@@ -771,10 +820,11 @@ impl VimSession {
                 fuel -= 1;
                 self.finish_frames(&mut job);
                 if (job.position == 0 || byte(&job.input, job.position - 1) == Some(b'\n'))
-                    && job.guard.is_empty() {
-                        result.stats.evaluated_lines += 1;
-                        self.checkpoint(&mut job, budget);
-                    }
+                    && job.guard.is_empty()
+                {
+                    result.stats.evaluated_lines += 1;
+                    self.checkpoint(&mut job, budget);
+                }
                 match self.probes(&job, budget) {
                     Ok(p) => job.probes = Some(p),
                     Err(e) => {
@@ -824,11 +874,7 @@ impl VimSession {
                     if fuel == 0 {
                         break;
                     }
-                    let start = leading_context_start(
-                        &job.input,
-                        job.position,
-                        probe.offsets.lc,
-                    );
+                    let start = leading_context_start(&job.input, job.position, probe.offsets.lc);
                     if !probe.pattern.allows_start(&job.input, start) {
                         // Dispatch already charges leading-context work. A
                         // proven impossible anchor needs only this bounded
@@ -1235,24 +1281,24 @@ impl VimSession {
                 .checkpoints
                 .exact(j.position)
                 .is_some_and(|old| old.valid_at(&j.input, j.position) && old.same_state(&restart))
-            {
-                self.dirty = None;
-                if j.position < j.request.start {
-                    let input = j.input.clone();
-                    let next = self.begin(
-                        &input,
-                        j.request.clone(),
-                        VimBudget {
-                            allow_provisional: false,
-                            ..budget
-                        },
-                    );
-                    if next.position > j.position {
-                        *j = next;
-                        return;
-                    }
+        {
+            self.dirty = None;
+            if j.position < j.request.start {
+                let input = j.input.clone();
+                let next = self.begin(
+                    &input,
+                    j.request.clone(),
+                    VimBudget {
+                        allow_provisional: false,
+                        ..budget
+                    },
+                );
+                if next.position > j.position {
+                    *j = next;
+                    return;
                 }
             }
+        }
         if j.position >= j.request.start.saturating_sub(8192)
             || j.position.saturating_sub(j.last_checkpoint) >= 4096
         {
@@ -1306,7 +1352,9 @@ impl VimSession {
         let blocked = j.frames.last().is_some_and(|f| {
             f.start_group.is_some() && j.position < f.start_end
                 || f.end_group.is_some()
-                    && f.closing.as_ref().is_some_and(|closing| j.position >= closing.start)
+                    && f.closing
+                        .as_ref()
+                        .is_some_and(|closing| j.position >= closing.start)
         });
         if !blocked {
             let mut keywords = Vec::new();
@@ -1707,7 +1755,10 @@ impl VimSession {
             return;
         }
         if let Some(last) = j.runs.last_mut() {
-            if last.range.end == range.start && last.name.as_str() == name && &*last.origin == origin.as_str() {
+            if last.range.end == range.start
+                && last.name.as_str() == name
+                && &*last.origin == origin.as_str()
+            {
                 last.range.end = range.end;
                 return;
             }
@@ -1801,11 +1852,7 @@ fn region_offset(
     shift_offset(input, at, o.delta)
 }
 
-fn shift_offset(
-    input: &SyntaxInputSnapshot,
-    mut at: usize,
-    delta: isize,
-) -> Result<usize, String> {
+fn shift_offset(input: &SyntaxInputSnapshot, mut at: usize, delta: isize) -> Result<usize, String> {
     if delta.unsigned_abs() > 1025 {
         return Err("offset work budget exceeded".into());
     }

@@ -24,7 +24,12 @@ pub(crate) struct MemoryHost {
 impl MemoryHost {
     pub(crate) fn new() -> Self {
         let mut host = Self::default();
-        for (name, value) in [("ignorecase", Value::Number(0)), ("tabstop", Value::Number(8)), ("shiftwidth", Value::Number(8)), ("encoding", Value::str("utf-8"))] {
+        for (name, value) in [
+            ("ignorecase", Value::Number(0)),
+            ("tabstop", Value::Number(8)),
+            ("shiftwidth", Value::Number(8)),
+            ("encoding", Value::str("utf-8")),
+        ] {
             host.options.insert(name.into(), value);
         }
         host
@@ -52,7 +57,10 @@ impl ScriptHost for MemoryHost {
             Some("set") | Some("setlocal") | Some("setglobal") => {
                 for word in command.argument.split_whitespace() {
                     if let Some((name, value)) = word.split_once('=') {
-                        let value = value.parse::<i64>().map(Value::Number).unwrap_or_else(|_| Value::str(value));
+                        let value = value
+                            .parse::<i64>()
+                            .map(Value::Number)
+                            .unwrap_or_else(|_| Value::str(value));
                         self.options.insert(Self::canonical(name), value);
                     } else if let Some(name) = word.strip_prefix("no") {
                         self.options.insert(Self::canonical(name), Value::Number(0));
@@ -62,15 +70,27 @@ impl ScriptHost for MemoryHost {
                 }
                 Ok(())
             }
-            Some("normal") | Some("nohlsearch") | Some("map") | Some("nnoremap") | Some("highlight") | Some("syntax") | Some("filetype") => Ok(()),
-            Some(name) => Err(Fail::Error(VimError::plain(format!("not supported in tests: {name}")))),
+            Some("normal") | Some("nohlsearch") | Some("map") | Some("nnoremap")
+            | Some("highlight") | Some("syntax") | Some("filetype") => Ok(()),
+            Some(name) => Err(Fail::Error(VimError::plain(format!(
+                "not supported in tests: {name}"
+            )))),
             None => Ok(()),
         }
     }
     fn get_option(&mut self, name: &str, _scope: OptionScope) -> Result<Value, VimError> {
-        self.options.get(&Self::canonical(name)).cloned().ok_or_else(|| VimError::new(113, format!("Unknown option: {name}")))
+        self.options
+            .get(&Self::canonical(name))
+            .cloned()
+            .ok_or_else(|| VimError::new(113, format!("Unknown option: {name}")))
     }
-    fn set_option(&mut self, _rt: &mut Runtime, name: &str, _scope: OptionScope, value: &Value) -> EvalResult<()> {
+    fn set_option(
+        &mut self,
+        _rt: &mut Runtime,
+        name: &str,
+        _scope: OptionScope,
+        value: &Value,
+    ) -> EvalResult<()> {
         self.options.insert(Self::canonical(name), value.clone());
         Ok(())
     }
@@ -78,11 +98,19 @@ impl ScriptHost for MemoryHost {
         self.options.contains_key(&Self::canonical(name))
     }
     fn get_register(&mut self, name: char) -> Result<Value, VimError> {
-        Ok(self.registers.get(&name).cloned().unwrap_or_else(|| Value::str("")))
+        Ok(self
+            .registers
+            .get(&name)
+            .cloned()
+            .unwrap_or_else(|| Value::str("")))
     }
     fn set_register(&mut self, name: char, value: &Value, append: bool) -> Result<(), VimError> {
         let value = if append {
-            let mut text = self.registers.get(&name).map(|v| v.to_bytes().unwrap_or_default()).unwrap_or_default();
+            let mut text = self
+                .registers
+                .get(&name)
+                .map(|v| v.to_bytes().unwrap_or_default())
+                .unwrap_or_default();
             text.extend(value.to_bytes()?);
             Value::String(text.into())
         } else {
@@ -91,7 +119,12 @@ impl ScriptHost for MemoryHost {
         self.registers.insert(name, value);
         Ok(())
     }
-    fn call_function(&mut self, _rt: &mut Runtime, _name: &str, _args: &[Value]) -> Option<EvalResult<Value>> {
+    fn call_function(
+        &mut self,
+        _rt: &mut Runtime,
+        _name: &str,
+        _args: &[Value],
+    ) -> Option<EvalResult<Value>> {
         None
     }
     fn has_function(&self, _name: &str) -> bool {
@@ -101,7 +134,10 @@ impl ScriptHost for MemoryHost {
         None
     }
     fn command_exists(&self, name: &str) -> bool {
-        matches!(name, "set" | "setlocal" | "normal" | "nohlsearch" | "substitute")
+        matches!(
+            name,
+            "set" | "setlocal" | "normal" | "nohlsearch" | "substitute"
+        )
     }
     fn message(&mut self, message: Message) {
         match message {
@@ -126,7 +162,11 @@ impl ScriptHost for MemoryHost {
         }
     }
     fn ignorecase(&self) -> bool {
-        self.options.get("ignorecase").and_then(|v| v.to_number().ok()).unwrap_or(0) != 0
+        self.options
+            .get("ignorecase")
+            .and_then(|v| v.to_number().ok())
+            .unwrap_or(0)
+            != 0
     }
     fn read_file(&mut self, path: &str) -> Result<Vec<u8>, VimError> {
         match self.files.get(path) {
@@ -135,7 +175,8 @@ impl ScriptHost for MemoryHost {
         }
     }
     fn should_suspend(&mut self) -> bool {
-        self.suspend_after.is_some_and(|limit| self.executed >= limit)
+        self.suspend_after
+            .is_some_and(|limit| self.executed >= limit)
     }
 }
 
@@ -185,7 +226,12 @@ pub(crate) fn normalize_vim_output(text: &str) -> String {
         }
         if let Some(rest) = line.strip_prefix("line") {
             let trimmed = rest.trim_start();
-            if trimmed.ends_with(':') && trimmed[..trimmed.len() - 1].chars().all(|c| c.is_ascii_digit()) && !trimmed[..trimmed.len() - 1].is_empty() {
+            if trimmed.ends_with(':')
+                && trimmed[..trimmed.len() - 1]
+                    .chars()
+                    .all(|c| c.is_ascii_digit())
+                && !trimmed[..trimmed.len() - 1].is_empty()
+            {
                 out.push(format!("line {trimmed}"));
                 continue;
             }
@@ -202,7 +248,11 @@ fn fixture_directory() -> std::path::PathBuf {
 #[test]
 fn fixtures_match_vim_output() {
     let directory = fixture_directory();
-    let mut entries: Vec<_> = std::fs::read_dir(&directory).expect("fixture directory").flatten().map(|entry| entry.path()).collect();
+    let mut entries: Vec<_> = std::fs::read_dir(&directory)
+        .expect("fixture directory")
+        .flatten()
+        .map(|entry| entry.path())
+        .collect();
     entries.sort();
     let mut checked = 0;
     let mut failures = Vec::new();
@@ -217,16 +267,27 @@ fn fixtures_match_vim_output() {
         }
         let script = std::fs::read_to_string(&path).unwrap();
         let expected_path = path.with_extension("out");
-        let expected = std::fs::read_to_string(&expected_path).unwrap_or_else(|_| panic!("missing {}", expected_path.display()));
+        let expected = std::fs::read_to_string(&expected_path)
+            .unwrap_or_else(|_| panic!("missing {}", expected_path.display()));
         let actual = normalize_vim_output(&run_script(&script));
         let expected = normalize_vim_output(&expected);
         if actual.trim_end() != expected.trim_end() {
-            failures.push(format!("{}\n--- expected\n{}\n--- actual\n{}", path.display(), expected.trim_end(), actual.trim_end()));
+            failures.push(format!(
+                "{}\n--- expected\n{}\n--- actual\n{}",
+                path.display(),
+                expected.trim_end(),
+                actual.trim_end()
+            ));
         }
         checked += 1;
     }
     assert!(checked > 0, "no fixtures found");
-    assert!(failures.is_empty(), "{} of {checked} fixtures differ:\n\n{}", failures.len(), failures.join("\n\n"));
+    assert!(
+        failures.is_empty(),
+        "{} of {checked} fixtures differ:\n\n{}",
+        failures.len(),
+        failures.join("\n\n")
+    );
     if let Some(path) = std::env::var_os("VIEM_DEBUG_SCRIPT") {
         let script = std::fs::read_to_string(path).expect("read VIEM_DEBUG_SCRIPT");
         println!("{}", run_script(&script));
@@ -253,23 +314,33 @@ fn statement_level_calls_suspend_and_resume() {
 #[test]
 fn sourced_scripts_preserve_scopes_finish_and_source_event_order() {
     let mut host = MemoryHost::new();
-    host.files.insert("middle.vim".into(), br#"let s:value = 'middle'
+    host.files.insert(
+        "middle.vim".into(),
+        br#"let s:value = 'middle'
 function! s:Get()
   return s:value
 endfunction
 let g:Middle = function('s:Get')
 source inner.vim
 let s:value .= '-after'
-"#.to_vec());
-    host.files.insert("inner.vim".into(), br#"let s:value = 'inner'
+"#
+        .to_vec(),
+    );
+    host.files.insert(
+        "inner.vim".into(),
+        br#"let s:value = 'inner'
 function! s:Get()
   return s:value
 endfunction
 let g:Inner = function('s:Get')
 finish
 let s:value = 'wrong'
-"#.to_vec());
-    let runtime = run_with(&mut host, r#"let g:events = []
+"#
+        .to_vec(),
+    );
+    let runtime = run_with(
+        &mut host,
+        r#"let g:events = []
 augroup SourceFixture
   autocmd!
   autocmd SourcePre *.vim call add(g:events, expand('<afile>:t') .. ':pre')
@@ -278,7 +349,8 @@ augroup END
 source middle.vim
 echo g:Middle() g:Inner()
 echo g:events
-"#);
+"#,
+    );
     assert!(runtime.errors.is_empty(), "{:?}", runtime.errors);
     assert_eq!(host.output, "\nmiddle-after inner\n['middle.vim:pre', 'inner.vim:pre', 'inner.vim:post', 'middle.vim:post']");
 }
@@ -288,21 +360,50 @@ fn builtin_generated_container_limits_and_extreme_ranges() {
     use super::value::Blob;
     let mut rt = Runtime::new(ScriptState::new());
     let mut host = MemoryHost::new();
-    let mut call = |name: &str, args| super::builtins::call(&mut rt, &mut host, name, args).unwrap();
-    for value in [Value::Blob(Blob::new(vec![0])), Value::str("x"), Value::list(vec![1.into()])] {
-        assert!(matches!(call("repeat", vec![value, i64::MAX.into()]), Err(Fail::Interrupt(_))));
+    let mut call =
+        |name: &str, args| super::builtins::call(&mut rt, &mut host, name, args).unwrap();
+    for value in [
+        Value::Blob(Blob::new(vec![0])),
+        Value::str("x"),
+        Value::list(vec![1.into()]),
+    ] {
+        assert!(matches!(
+            call("repeat", vec![value, i64::MAX.into()]),
+            Err(Fail::Interrupt(_))
+        ));
     }
-    assert!(matches!(call("range", vec![i64::MIN.into(), i64::MAX.into()]), Err(Fail::Interrupt(_))));
-    assert!(matches!(call("range", vec![i64::MIN.into()]), Err(Fail::Error(_))));
-    assert!(matches!(call("range", vec![1_000_001.into()]), Err(Fail::Interrupt(_))));
+    assert!(matches!(
+        call("range", vec![i64::MIN.into(), i64::MAX.into()]),
+        Err(Fail::Interrupt(_))
+    ));
+    assert!(matches!(
+        call("range", vec![i64::MIN.into()]),
+        Err(Fail::Error(_))
+    ));
+    assert!(matches!(
+        call("range", vec![1_000_001.into()]),
+        Err(Fail::Interrupt(_))
+    ));
     for (args, expected) in [
-        (vec![i64::MAX.into(), i64::MAX.into()], format!("[{}]", i64::MAX)),
-        (vec![i64::MIN.into(), i64::MIN.into(), (-1).into()], format!("[{}]", i64::MIN)),
-        (vec![0.into(), i64::MIN.into(), i64::MIN.into()], format!("[0, {}]", i64::MIN)),
+        (
+            vec![i64::MAX.into(), i64::MAX.into()],
+            format!("[{}]", i64::MAX),
+        ),
+        (
+            vec![i64::MIN.into(), i64::MIN.into(), (-1).into()],
+            format!("[{}]", i64::MIN),
+        ),
+        (
+            vec![0.into(), i64::MIN.into(), i64::MIN.into()],
+            format!("[0, {}]", i64::MIN),
+        ),
         (vec![0.into()], "[]".to_string()),
         (vec![1.into(), 0.into(), 2.into()], "[]".to_string()),
     ] {
-        assert_eq!(String::from_utf8(call("range", args).unwrap().string_bytes()).unwrap(), expected);
+        assert_eq!(
+            String::from_utf8(call("range", args).unwrap().string_bytes()).unwrap(),
+            expected
+        );
     }
 }
 
@@ -316,10 +417,18 @@ fn typename_rejects_excessive_nesting_without_overflowing() {
         levels.push(List::new(vec![Value::List(levels.last().unwrap().clone())]));
     }
     let deepest = Value::List(levels.last().unwrap().clone());
-    assert!(matches!(super::builtins::call(&mut rt, &mut host, "typename", vec![deepest]).unwrap(), Err(Fail::Interrupt(_))));
+    assert!(matches!(
+        super::builtins::call(&mut rt, &mut host, "typename", vec![deepest]).unwrap(),
+        Err(Fail::Interrupt(_))
+    ));
     let accepted = Value::List(levels[998].clone());
-    let name = super::builtins::call(&mut rt, &mut host, "typename", vec![accepted]).unwrap().unwrap();
-    assert_eq!(name.to_text().unwrap(), format!("{}number{}", "list<".repeat(999), ">".repeat(999)));
+    let name = super::builtins::call(&mut rt, &mut host, "typename", vec![accepted])
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        name.to_text().unwrap(),
+        format!("{}number{}", "list<".repeat(999), ">".repeat(999))
+    );
     // Unlink the chain so dropping it does not recurse once per level.
     for list in &levels {
         list.data().items.clear();
@@ -333,7 +442,16 @@ fn flatten_limits_reject_cycles_and_depth_without_mutation() {
     let mut host = MemoryHost::new();
     let cyclic = List::new(vec![1.into()]);
     cyclic.push(Value::List(cyclic.clone()));
-    assert!(matches!(super::builtins::call(&mut rt, &mut host, "flatten", vec![Value::List(cyclic.clone())]).unwrap(), Err(Fail::Interrupt(_))));
+    assert!(matches!(
+        super::builtins::call(
+            &mut rt,
+            &mut host,
+            "flatten",
+            vec![Value::List(cyclic.clone())]
+        )
+        .unwrap(),
+        Err(Fail::Interrupt(_))
+    ));
     assert_eq!(cyclic.len(), 2);
     assert!(matches!(cyclic.get(1), Some(Value::List(child)) if child.ptr_eq(&cyclic)));
     // Break the intentional cycle so the test does not leak its Arc.
@@ -343,7 +461,16 @@ fn flatten_limits_reject_cycles_and_depth_without_mutation() {
     for _ in 0..300 {
         levels.push(List::new(vec![Value::List(levels.last().unwrap().clone())]));
     }
-    assert!(matches!(super::builtins::call(&mut rt, &mut host, "flattennew", vec![Value::List(levels.last().unwrap().clone())]).unwrap(), Err(Fail::Interrupt(_))));
+    assert!(matches!(
+        super::builtins::call(
+            &mut rt,
+            &mut host,
+            "flattennew",
+            vec![Value::List(levels.last().unwrap().clone())]
+        )
+        .unwrap(),
+        Err(Fail::Interrupt(_))
+    ));
     for list in &levels {
         assert_eq!(list.len(), 1);
         list.data().items.clear();
@@ -351,8 +478,13 @@ fn flatten_limits_reject_cycles_and_depth_without_mutation() {
 
     let child = Value::list(vec![1.into(), 2.into()]);
     let shared = Value::list(vec![child.clone(), child]);
-    let flat = super::builtins::call(&mut rt, &mut host, "flattennew", vec![shared]).unwrap().unwrap();
+    let flat = super::builtins::call(&mut rt, &mut host, "flattennew", vec![shared])
+        .unwrap()
+        .unwrap();
     assert_eq!(flat.string_bytes(), b"[1, 2, 1, 2]");
     rt.set_fuel(1);
-    assert!(matches!(super::builtins::call(&mut rt, &mut host, "flatten", vec![flat]).unwrap(), Err(Fail::Interrupt(_))));
+    assert!(matches!(
+        super::builtins::call(&mut rt, &mut host, "flatten", vec![flat]).unwrap(),
+        Err(Fail::Interrupt(_))
+    ));
 }

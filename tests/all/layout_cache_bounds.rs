@@ -7,16 +7,27 @@ use viem_core::layout::{
 use viem_core::Document;
 
 fn candidate(
-    document: &Document, view: &mut ViewLayout,
-    engine: &mut LayoutEngine<MockTextMeasurementProvider>, job: u64,
+    document: &Document,
+    view: &mut ViewLayout,
+    engine: &mut LayoutEngine<MockTextMeasurementProvider>,
+    job: u64,
     lines: std::ops::Range<usize>,
-) -> (viem_core::layout::LayoutJobCaptureStatistics, viem_core::layout::LayoutJobCandidate) {
+) -> (
+    viem_core::layout::LayoutJobCaptureStatistics,
+    viem_core::layout::LayoutJobCandidate,
+) {
     let requirements = inspect_layout_provider(engine);
     let height = view.height();
-    let request = prepare_layout_job(document, view, requirements, LayoutJobId(job),
+    let request = prepare_layout_job(
+        document,
+        view,
+        requirements,
+        LayoutJobId(job),
         LayoutJobPriority::NewlyExposedRows,
         LayoutJobRegion::Viewport(ViewportLayoutRegion::new(lines, 0.0, height).unwrap()),
-        LayoutCancellationToken::new()).unwrap();
+        LayoutCancellationToken::new(),
+    )
+    .unwrap();
     let statistics = request.capture_statistics();
     let result = compute_layout_job(engine, &request, LayoutExecutionContext::WorkerPool).unwrap();
     (statistics, result)
@@ -27,8 +38,12 @@ fn large_markdown_pages_reuse_only_requested_wrapped_lines() {
     let source = (0..2_000).map(|line| format!(
         "Paragraph {line}: **office** and *words* in a long paragraph that wraps over several visual rows.\n\n"
     )).collect::<String>();
-    let document = Document::from_bytes(source.into_bytes(), viem_core::Encoding::Utf8,
-        viem_core::Format::Markdown).unwrap();
+    let document = Document::from_bytes(
+        source.into_bytes(),
+        viem_core::Encoding::Utf8,
+        viem_core::Format::Markdown,
+    )
+    .unwrap();
     let mut view = ViewLayout::new(180.0, 64.0);
     let mut engine = LayoutEngine::new(MockTextMeasurementProvider::new());
     install_viewport(&document, &mut view, &mut engine, 1, 0..8);
@@ -39,29 +54,64 @@ fn large_markdown_pages_reuse_only_requested_wrapped_lines() {
     assert_eq!(capture.retained_regional_cache_lines(), 2);
     assert!(capture.retained_positioned_rows() > 2);
     assert_eq!(capture.retained_height_index_nodes(), 0);
-    assert_eq!(reused.regional_snapshot().work_statistics().wrapped_cluster_count(), 0);
-    assert_eq!(reused.regional_snapshot().work_statistics().positioned_cluster_count(), 0);
+    assert_eq!(
+        reused
+            .regional_snapshot()
+            .work_statistics()
+            .wrapped_cluster_count(),
+        0
+    );
+    assert_eq!(
+        reused
+            .regional_snapshot()
+            .work_statistics()
+            .positioned_cluster_count(),
+        0
+    );
     assert_eq!(engine.provider().request_calls(), calls);
 
     let mut fresh_view = ViewLayout::new(180.0, 64.0);
     let mut fresh_engine = LayoutEngine::new(MockTextMeasurementProvider::new());
     let (_, fresh) = candidate(&document, &mut fresh_view, &mut fresh_engine, 1, 2..4);
-    for (cached, recomputed) in reused.regional_snapshot().lines().iter().zip(fresh.regional_snapshot().lines()) {
+    for (cached, recomputed) in reused
+        .regional_snapshot()
+        .lines()
+        .iter()
+        .zip(fresh.regional_snapshot().lines())
+    {
         assert_eq!(cached.height(), recomputed.height());
         assert_eq!(cached.rows(), recomputed.rows());
     }
     let (overlap, mixed) = candidate(&document, &mut view, &mut engine, 3, 4..10);
     assert_eq!(overlap.retained_regional_cache_lines(), 4);
-    assert!(mixed.regional_snapshot().work_statistics().positioned_cluster_count() > 0);
+    assert!(
+        mixed
+            .regional_snapshot()
+            .work_statistics()
+            .positioned_cluster_count()
+            > 0
+    );
     let (_, fully_recomputed) = candidate(&document, &mut fresh_view, &mut fresh_engine, 2, 4..10);
-    assert!(mixed.regional_snapshot().work_statistics().positioned_cluster_count()
-        < fully_recomputed.regional_snapshot().work_statistics().positioned_cluster_count());
+    assert!(
+        mixed
+            .regional_snapshot()
+            .work_statistics()
+            .positioned_cluster_count()
+            < fully_recomputed
+                .regional_snapshot()
+                .work_statistics()
+                .positioned_cluster_count()
+    );
 }
 
 #[test]
 fn paragraph_geometry_cache_rejects_changed_dependencies() {
-    use viem_core::layout::{MetricsGeneration, MeasurementEnvironmentId, RenderRunPolicy, RenderRunOwner, RenderRunThreading};
-    let mut document = Document::new("office and wrapped words\nsecond paragraph with words\nthird");
+    use viem_core::layout::{
+        MeasurementEnvironmentId, MetricsGeneration, RenderRunOwner, RenderRunPolicy,
+        RenderRunThreading,
+    };
+    let mut document =
+        Document::new("office and wrapped words\nsecond paragraph with words\nthird");
     let mut view = ViewLayout::new(150.0, 64.0);
     let mut engine = LayoutEngine::new(MockTextMeasurementProvider::new());
     for change in 0..6 {
@@ -70,19 +120,40 @@ fn paragraph_geometry_cache_rejects_changed_dependencies() {
         let (capture, _) = candidate(&document, &mut view, &mut engine, job + 1, 0..2);
         assert_eq!(capture.retained_regional_cache_lines(), 2);
         match change {
-            0 => { view.resize(80.0, 64.0); }
-            1 => { view.set_scale(1.5).unwrap(); }
-            2 => engine.provider_mut().set_metrics_generation(MetricsGeneration(2)),
-            3 => engine.provider_mut().set_measurement_environment_id(MeasurementEnvironmentId(2)),
-            4 => { document.insert(0, "new ").unwrap(); }
-            5 => engine.provider_mut().set_render_run_policy(RenderRunPolicy {
-                owner: RenderRunOwner(9), threading: RenderRunThreading::AnyThread,
-            }),
+            0 => {
+                view.resize(80.0, 64.0);
+            }
+            1 => {
+                view.set_scale(1.5).unwrap();
+            }
+            2 => engine
+                .provider_mut()
+                .set_metrics_generation(MetricsGeneration(2)),
+            3 => engine
+                .provider_mut()
+                .set_measurement_environment_id(MeasurementEnvironmentId(2)),
+            4 => {
+                document.insert(0, "new ").unwrap();
+            }
+            5 => engine
+                .provider_mut()
+                .set_render_run_policy(RenderRunPolicy {
+                    owner: RenderRunOwner(9),
+                    threading: RenderRunThreading::AnyThread,
+                }),
             _ => unreachable!(),
         }
         let (capture, recomputed) = candidate(&document, &mut view, &mut engine, job + 2, 0..2);
-        if change != 5 { assert_eq!(capture.retained_regional_cache_lines(), 0); }
-        assert!(recomputed.regional_snapshot().work_statistics().positioned_cluster_count() > 0);
+        if change != 5 {
+            assert_eq!(capture.retained_regional_cache_lines(), 0);
+        }
+        assert!(
+            recomputed
+                .regional_snapshot()
+                .work_statistics()
+                .positioned_cluster_count()
+                > 0
+        );
     }
 }
 
@@ -222,7 +293,10 @@ fn background_request_capture_excludes_viewport_cache_and_height_state() {
     assert_eq!(view.height_index_statistics().hard_line_count(), 2_000);
     // Empty the line cache: the capture below must not depend on retained lines.
     let limits = view.regional_cache_limits();
-    view.set_regional_cache_limits(RegionalLayoutCacheLimits { max_hard_lines: 0, ..limits });
+    view.set_regional_cache_limits(RegionalLayoutCacheLimits {
+        max_hard_lines: 0,
+        ..limits
+    });
     view.set_regional_cache_limits(limits);
 
     let worker = LayoutEngine::new(MockTextMeasurementProvider::new());
@@ -255,7 +329,11 @@ fn background_request_capture_excludes_viewport_cache_and_height_state() {
 #[test]
 fn oversized_words_in_large_documents_preserve_regional_work_and_resize_invalidation() {
     let line = "prefix extraordinarilylongunbreakableword suffix";
-    let document = Document::new(std::iter::repeat_n(line, 20_000).collect::<Vec<_>>().join("\n"));
+    let document = Document::new(
+        std::iter::repeat_n(line, 20_000)
+            .collect::<Vec<_>>()
+            .join("\n"),
+    );
     let source = document.source_bytes();
     let revision = document.revision();
     let mut view = ViewLayout::new(90.0, 64.0);
@@ -267,11 +345,20 @@ fn oversized_words_in_large_documents_preserve_regional_work_and_resize_invalida
     };
     view.set_regional_cache_limits(limits);
     for (job, first) in (0..20_000).step_by(211).enumerate() {
-        install_viewport(&document, &mut view, &mut engine, job as u64 + 1, first..first + 2);
+        install_viewport(
+            &document,
+            &mut view,
+            &mut engine,
+            job as u64 + 1,
+            first..first + 2,
+        );
         let snapshot = view.snapshot().unwrap();
         assert_eq!(snapshot.rows.len(), 6);
         for rows in snapshot.rows.as_chunks::<3>().0 {
-            assert_eq!(rows[1].text_range.len(), "extraordinarilylongunbreakableword ".len());
+            assert_eq!(
+                rows[1].text_range.len(),
+                "extraordinarilylongunbreakableword ".len()
+            );
             assert!(rows[1].width > snapshot.usable_width);
         }
         assert!(view.regional_cache_statistics().hard_line_count() <= limits.max_hard_lines);
@@ -285,7 +372,11 @@ fn oversized_words_in_large_documents_preserve_regional_work_and_resize_invalida
     assert_eq!(view.regional_cache_statistics().hard_line_count(), 0);
     install_viewport(&document, &mut view, &mut engine, 500, coverage.clone());
     assert_eq!(view.snapshot().unwrap().rows.len(), 2);
-    assert_eq!(engine.provider().request_calls(), calls, "resize reuses shaping");
+    assert_eq!(
+        engine.provider().request_calls(),
+        calls,
+        "resize reuses shaping"
+    );
     view.resize(90.0, 64.0);
     install_viewport(&document, &mut view, &mut engine, 501, coverage);
     assert_eq!(view.snapshot().unwrap().rows.len(), 6);
@@ -297,7 +388,10 @@ fn oversized_words_in_large_documents_preserve_regional_work_and_resize_invalida
 #[test]
 fn repeated_cluster_geometry_cache_matches_fresh_after_resize_edit_and_metrics_change() {
     use viem_core::layout::MetricsGeneration;
-    let line = format!("{} office AV العربية a\u{301} 👩‍💻\n", "漢字仮名文章編集表示速度測定。".repeat(60));
+    let line = format!(
+        "{} office AV العربية a\u{301} 👩‍💻\n",
+        "漢字仮名文章編集表示速度測定。".repeat(60)
+    );
     let mut document = Document::new(line.repeat(500));
     assert!(document.projection().text_tree().byte_len() > 1_000_000);
     let mut engine = LayoutEngine::new(MockTextMeasurementProvider::new());
@@ -311,20 +405,37 @@ fn repeated_cluster_geometry_cache_matches_fresh_after_resize_edit_and_metrics_c
             document.insert(at, "字").unwrap();
         }
         if step == 2 {
-            engine.provider_mut().set_metrics_generation(MetricsGeneration(2));
+            engine
+                .provider_mut()
+                .set_metrics_generation(MetricsGeneration(2));
         }
         let (_, cached) = candidate(&document, &mut view, &mut engine, step + 2, 250..252);
         if step == 0 {
-            assert_eq!(engine.provider().request_calls(), calls, "resizing expands cached geometry");
+            assert_eq!(
+                engine.provider().request_calls(),
+                calls,
+                "resizing expands cached geometry"
+            );
         }
         let mut fresh_engine = LayoutEngine::new(MockTextMeasurementProvider::new());
         if step >= 2 {
-            fresh_engine.provider_mut().set_metrics_generation(MetricsGeneration(2));
+            fresh_engine
+                .provider_mut()
+                .set_metrics_generation(MetricsGeneration(2));
         }
         let mut fresh_view = ViewLayout::new(view.width(), view.height());
         let (_, fresh) = candidate(&document, &mut fresh_view, &mut fresh_engine, 1, 250..252);
-        for (actual, expected) in cached.regional_snapshot().lines().iter().zip(fresh.regional_snapshot().lines()) {
-            assert_eq!(actual.rows(), expected.rows(), "step {step}: cached glyph handles, geometry and carets");
+        for (actual, expected) in cached
+            .regional_snapshot()
+            .lines()
+            .iter()
+            .zip(fresh.regional_snapshot().lines())
+        {
+            assert_eq!(
+                actual.rows(),
+                expected.rows(),
+                "step {step}: cached glyph handles, geometry and carets"
+            );
         }
     }
     engine.clear_caches();

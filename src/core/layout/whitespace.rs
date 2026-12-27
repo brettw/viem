@@ -358,8 +358,11 @@ pub(super) fn marker_plan(
     viewport: LayoutRect,
     wrap: bool,
 ) -> Vec<WhitespaceMarker> {
-    if config.format.is_markdown() || !config.options.visible_whitespace.enabled
-        || viewport.width <= 0.0 || viewport.height <= 0.0 {
+    if config.format.is_markdown()
+        || !config.options.visible_whitespace.enabled
+        || viewport.width <= 0.0
+        || viewport.height <= 0.0
+    {
         return Vec::new();
     }
     let Ok(chars) = ListChars::parse(&config.options.visible_whitespace.listchars) else {
@@ -399,8 +402,15 @@ pub(super) fn marker_plan(
                         }
                         .unwrap_or(&fallback_tab),
                     ),
-                    ' ' if trailing => chars.get("trail")
-                        .or_else(|| if multiple { chars.get("multispace") } else { None })
+                    ' ' if trailing => chars
+                        .get("trail")
+                        .or_else(|| {
+                            if multiple {
+                                chars.get("multispace")
+                            } else {
+                                None
+                            }
+                        })
                         .or_else(|| chars.get("space")),
                     ' ' if leading => (if multiple {
                         chars.get("leadmultispace")

@@ -19,25 +19,69 @@ pub fn snapshot() -> Arc<StyleSheet> {
 /// private namespace, preserving document definitions, geometry and source.
 pub(crate) fn markdown_sheet(document: &StyleSheet, code: &StyleSheet) -> Arc<StyleSheet> {
     let mut sheet = document.clone();
-    sheet.character_styles.retain(|id, _| !id.0.starts_with("__code/"));
-    sheet.character_metadata.retain(|id, _| !id.0.starts_with("__code/"));
+    sheet
+        .character_styles
+        .retain(|id, _| !id.0.starts_with("__code/"));
+    sheet
+        .character_metadata
+        .retain(|id, _| !id.0.starts_with("__code/"));
     let id = |value: &StyleId| StyleId(format!("__code/{}", value.0));
     let base = StyleId("__code/Base".into());
-    let properties = code.block_style(&code.base_paragraph).map(|style| style.character.clone()).unwrap_or_default();
-    sheet.character_styles.insert(base.clone(), CharacterStyle { id: base.clone(), based_on: None, properties });
-    sheet.character_metadata.insert(base.clone(), StyleDefinitionMetadata { display_name: "ViemCodeBase".into(), origin: StyleDefinitionOrigin::SyntheticReadOnly });
-    for style in code.character_styles().filter(|style| !style.id.is_internal_in(StyleNamespace::Character)) {
+    let properties = code
+        .block_style(&code.base_paragraph)
+        .map(|style| style.character.clone())
+        .unwrap_or_default();
+    sheet.character_styles.insert(
+        base.clone(),
+        CharacterStyle {
+            id: base.clone(),
+            based_on: None,
+            properties,
+        },
+    );
+    sheet.character_metadata.insert(
+        base.clone(),
+        StyleDefinitionMetadata {
+            display_name: "ViemCodeBase".into(),
+            origin: StyleDefinitionOrigin::SyntheticReadOnly,
+        },
+    );
+    for style in code
+        .character_styles()
+        .filter(|style| !style.id.is_internal_in(StyleNamespace::Character))
+    {
         let mapped = id(&style.id);
-        sheet.character_styles.insert(mapped.clone(), CharacterStyle { id: mapped.clone(),
-            based_on: Some(style.based_on.as_ref().map(&id).unwrap_or_else(|| base.clone())), properties: style.properties.clone() });
+        sheet.character_styles.insert(
+            mapped.clone(),
+            CharacterStyle {
+                id: mapped.clone(),
+                based_on: Some(
+                    style
+                        .based_on
+                        .as_ref()
+                        .map(&id)
+                        .unwrap_or_else(|| base.clone()),
+                ),
+                properties: style.properties.clone(),
+            },
+        );
         if let Some(metadata) = code.character_style_metadata(&style.id) {
-            sheet.character_metadata.insert(mapped, StyleDefinitionMetadata { display_name: metadata.display_name.clone(), origin: StyleDefinitionOrigin::SyntheticReadOnly });
+            sheet.character_metadata.insert(
+                mapped,
+                StyleDefinitionMetadata {
+                    display_name: metadata.display_name.clone(),
+                    origin: StyleDefinitionOrigin::SyntheticReadOnly,
+                },
+            );
         }
     }
     // The overlay revision includes both authorities. It never enters saved configuration.
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1 << 63);
-    if let Ok(revision) = NEXT.fetch_update(std::sync::atomic::Ordering::Relaxed,
-        std::sync::atomic::Ordering::Relaxed, |value| value.checked_add(1)) {
+    if let Ok(revision) = NEXT.fetch_update(
+        std::sync::atomic::Ordering::Relaxed,
+        std::sync::atomic::Ordering::Relaxed,
+        |value| value.checked_add(1),
+    ) {
         sheet.revision = StyleSheetRevision(revision);
     }
     Arc::new(sheet)
@@ -208,8 +252,8 @@ pub fn default_sheet() -> StyleSheet {
         }
         for name in canonical {
             let id = StyleId(format!("syntax:{name}"));
-            let parent = (name != *root)
-                .then(|| StyleId(format!("syntax:{}", default_parent(&name, root))));
+            let parent =
+                (name != *root).then(|| StyleId(format!("syntax:{}", default_parent(&name, root))));
             sheet.character_styles.insert(
                 id.clone(),
                 CharacterStyle {
@@ -251,7 +295,10 @@ pub fn default_sheet() -> StyleSheet {
     // Neovim's markup captures, used by the JSX queries for text inside
     // elements such as `<h1>` or `<em>`. They carry typographic meaning
     // rather than a color.
-    let bold = CharacterProperties { bold: Some(true), ..Default::default() };
+    let bold = CharacterProperties {
+        bold: Some(true),
+        ..Default::default()
+    };
     let markup: [(&str, CharacterProperties); 16] = [
         ("Markup", Default::default()),
         ("Markup.heading", bold.clone()),
@@ -262,19 +309,54 @@ pub fn default_sheet() -> StyleSheet {
         ("Markup.heading.5", Default::default()),
         ("Markup.heading.6", Default::default()),
         ("Markup.strong", bold),
-        ("Markup.italic", CharacterProperties { slant: Some(FontSlant::Italic), ..Default::default() }),
-        ("Markup.underline", CharacterProperties { underline: Some(true), ..Default::default() }),
-        ("Markup.strikethrough", CharacterProperties { strikethrough: Some(true), ..Default::default() }),
+        (
+            "Markup.italic",
+            CharacterProperties {
+                slant: Some(FontSlant::Italic),
+                ..Default::default()
+            },
+        ),
+        (
+            "Markup.underline",
+            CharacterProperties {
+                underline: Some(true),
+                ..Default::default()
+            },
+        ),
+        (
+            "Markup.strikethrough",
+            CharacterProperties {
+                strikethrough: Some(true),
+                ..Default::default()
+            },
+        ),
         ("Markup.raw", Default::default()),
         ("Markup.link", Default::default()),
         ("Markup.link.label", Default::default()),
-        ("Markup.link.url", CharacterProperties { underline: Some(true), ..Default::default() }),
+        (
+            "Markup.link.url",
+            CharacterProperties {
+                underline: Some(true),
+                ..Default::default()
+            },
+        ),
     ];
     for (name, properties) in markup {
         let id = StyleId(format!("syntax:{name}"));
-        let based_on = name.rsplit_once('.').map(|(parent, _)| StyleId(format!("syntax:{parent}")));
-        sheet.character_styles.insert(id.clone(), CharacterStyle { id: id.clone(), based_on, properties });
-        sheet.character_metadata.insert(id, StyleDefinitionMetadata::generated(name));
+        let based_on = name
+            .rsplit_once('.')
+            .map(|(parent, _)| StyleId(format!("syntax:{parent}")));
+        sheet.character_styles.insert(
+            id.clone(),
+            CharacterStyle {
+                id: id.clone(),
+                based_on,
+                properties,
+            },
+        );
+        sheet
+            .character_metadata
+            .insert(id, StyleDefinitionMetadata::generated(name));
     }
     install_diff_styles(&mut sheet);
     sheet
@@ -285,9 +367,19 @@ pub fn default_sheet() -> StyleSheet {
 /// separate from the Vim `Diff*` and `Added`/`Removed` syntax styles.
 fn diff_color(added: bool, alpha: f32) -> Color {
     if added {
-        Color { red: 46. / 255., green: 160. / 255., blue: 67. / 255., alpha }
+        Color {
+            red: 46. / 255.,
+            green: 160. / 255.,
+            blue: 67. / 255.,
+            alpha,
+        }
     } else {
-        Color { red: 248. / 255., green: 81. / 255., blue: 73. / 255., alpha }
+        Color {
+            red: 248. / 255.,
+            green: 81. / 255.,
+            blue: 73. / 255.,
+            alpha,
+        }
     }
 }
 
@@ -295,52 +387,98 @@ fn diff_color(added: bool, alpha: f32) -> Color {
 /// from the current Code stylesheet; the built-in default when the style
 /// declares none, so scrollbar marks stay visible.
 pub fn diff_line_background(added: bool) -> Color {
-    let id = if added { StyleId::diff_added_line() } else { StyleId::diff_removed_line() };
-    snapshot().block_style(&id).and_then(|style| style.block.background).unwrap_or_else(|| diff_color(added, 0.15))
+    let id = if added {
+        StyleId::diff_added_line()
+    } else {
+        StyleId::diff_removed_line()
+    };
+    snapshot()
+        .block_style(&id)
+        .and_then(|style| style.block.background)
+        .unwrap_or_else(|| diff_color(added, 0.15))
 }
 
 fn install_diff_styles(sheet: &mut StyleSheet) {
     let green = |alpha| diff_color(true, alpha);
     let red = |alpha| diff_color(false, alpha);
-    for (id, color) in [(StyleId::diff_added_line(), green(0.15)), (StyleId::diff_removed_line(), red(0.15))] {
-        let name = id.builtin_block_display_name().expect("diff line styles have fixed display names");
-        sheet.block_metadata.insert(id.clone(), StyleDefinitionMetadata::generated(name));
-        sheet.block_styles.insert(id.clone(), BlockStyle {
+    for (id, color) in [
+        (StyleId::diff_added_line(), green(0.15)),
+        (StyleId::diff_removed_line(), red(0.15)),
+    ] {
+        let name = id
+            .builtin_block_display_name()
+            .expect("diff line styles have fixed display names");
+        sheet
+            .block_metadata
+            .insert(id.clone(), StyleDefinitionMetadata::generated(name));
+        sheet.block_styles.insert(
+            id.clone(),
+            BlockStyle {
+                id,
+                based_on: Some(sheet.base_paragraph.clone()),
+                next_paragraph_style: None,
+                role: BlockRole::Paragraph,
+                character: CharacterProperties::default(),
+                block: BlockProperties {
+                    background: Some(color),
+                    ..Default::default()
+                },
+            },
+        );
+    }
+    let id = StyleId::diff_collapsed_context();
+    let tint = |alpha| Color {
+        red: 0.5,
+        green: 0.5,
+        blue: 0.55,
+        alpha,
+    };
+    sheet.block_metadata.insert(
+        id.clone(),
+        StyleDefinitionMetadata::generated(
+            id.builtin_block_display_name()
+                .expect("the collapsed context style has a fixed display name"),
+        ),
+    );
+    sheet.block_styles.insert(
+        id.clone(),
+        BlockStyle {
             id,
             based_on: Some(sheet.base_paragraph.clone()),
             next_paragraph_style: None,
             role: BlockRole::Paragraph,
             character: CharacterProperties::default(),
-            block: BlockProperties { background: Some(color), ..Default::default() },
-        });
-    }
-    let id = StyleId::diff_collapsed_context();
-    let tint = |alpha| Color { red: 0.5, green: 0.5, blue: 0.55, alpha };
-    sheet.block_metadata.insert(id.clone(), StyleDefinitionMetadata::generated(
-        id.builtin_block_display_name().expect("the collapsed context style has a fixed display name")));
-    sheet.block_styles.insert(id.clone(), BlockStyle {
-        id,
-        based_on: Some(sheet.base_paragraph.clone()),
-        next_paragraph_style: None,
-        role: BlockRole::Paragraph,
-        character: CharacterProperties::default(),
-        block: BlockProperties {
-            background: Some(tint(0.10)),
-            border_top_width: Some(1.0),
-            border_top_color: Some(tint(0.45)),
-            border_bottom_width: Some(1.0),
-            border_bottom_color: Some(tint(0.45)),
-            ..Default::default()
+            block: BlockProperties {
+                background: Some(tint(0.10)),
+                border_top_width: Some(1.0),
+                border_top_color: Some(tint(0.45)),
+                border_bottom_width: Some(1.0),
+                border_bottom_color: Some(tint(0.45)),
+                ..Default::default()
+            },
         },
-    });
-    for (id, color) in [(StyleId::diff_added_text(), green(0.40)), (StyleId::diff_removed_text(), red(0.40))] {
-        let name = id.internal_character_display_name().expect("diff text styles have fixed display names");
-        sheet.character_metadata.insert(id.clone(), StyleDefinitionMetadata::generated(name));
-        sheet.character_styles.insert(id.clone(), CharacterStyle {
-            id,
-            based_on: None,
-            properties: CharacterProperties { background: Some(color), ..Default::default() },
-        });
+    );
+    for (id, color) in [
+        (StyleId::diff_added_text(), green(0.40)),
+        (StyleId::diff_removed_text(), red(0.40)),
+    ] {
+        let name = id
+            .internal_character_display_name()
+            .expect("diff text styles have fixed display names");
+        sheet
+            .character_metadata
+            .insert(id.clone(), StyleDefinitionMetadata::generated(name));
+        sheet.character_styles.insert(
+            id.clone(),
+            CharacterStyle {
+                id,
+                based_on: None,
+                properties: CharacterProperties {
+                    background: Some(color),
+                    ..Default::default()
+                },
+            },
+        );
     }
 }
 
@@ -413,7 +551,10 @@ pub fn materialize<'a>(names: impl IntoIterator<Item = &'a str> + Clone) -> Mate
     };
     let mut next = guard.as_ref().clone();
     let limited = generate_implicit(&mut next, names);
-    let mut result = Materialized { sheet: None, limited };
+    let mut result = Materialized {
+        sheet: None,
+        limited,
+    };
     if next.implicit_characters == guard.implicit_characters {
         return result;
     }
@@ -425,7 +566,10 @@ pub fn materialize<'a>(names: impl IntoIterator<Item = &'a str> + Clone) -> Mate
 }
 
 /// Names, and their dotted ancestors, that have no definition.
-fn missing_names<'a>(sheet: &StyleSheet, names: impl IntoIterator<Item = &'a str>) -> BTreeSet<String> {
+fn missing_names<'a>(
+    sheet: &StyleSheet,
+    names: impl IntoIterator<Item = &'a str>,
+) -> BTreeSet<String> {
     let defined = sheet
         .character_metadata
         .values()
@@ -518,16 +662,35 @@ struct File {
 
 fn validate(sheet: &StyleSheet) -> Result<(), String> {
     let internal = StyleId::incremental_match();
-    if !sheet.character_styles.get(&internal).is_some_and(|style| style.based_on.is_none())
-        || !sheet.character_metadata.get(&internal).is_some_and(|metadata| metadata.display_name == "Incremental match")
+    if !sheet
+        .character_styles
+        .get(&internal)
+        .is_some_and(|style| style.based_on.is_none())
+        || !sheet
+            .character_metadata
+            .get(&internal)
+            .is_some_and(|metadata| metadata.display_name == "Incremental match")
     {
-        return Err("The internal Incremental match style is required and cannot be renamed or reparented".into());
+        return Err(
+            "The internal Incremental match style is required and cannot be renamed or reparented"
+                .into(),
+        );
     }
     let builtins = StyleSheet::plain_text();
-    for expected in builtins.block_styles().filter(|style| style.id.is_internal_in(StyleNamespace::Block)) {
-        if !sheet.block_style(&expected.id).is_some_and(|style| style.role == expected.role
-            && (style.based_on == expected.based_on || sheet.parent_variant(StyleNamespace::Block, &style.id).is_some()) && style.next_paragraph_style.is_none())
-            || sheet.block_style_metadata(&expected.id) != builtins.block_style_metadata(&expected.id) {
+    for expected in builtins
+        .block_styles()
+        .filter(|style| style.id.is_internal_in(StyleNamespace::Block))
+    {
+        if !sheet.block_style(&expected.id).is_some_and(|style| {
+            style.role == expected.role
+                && (style.based_on == expected.based_on
+                    || sheet
+                        .parent_variant(StyleNamespace::Block, &style.id)
+                        .is_some())
+                && style.next_paragraph_style.is_none()
+        }) || sheet.block_style_metadata(&expected.id)
+            != builtins.block_style_metadata(&expected.id)
+        {
             return Err("Internal chrome styles cannot be removed or reparented".into());
         }
     }
@@ -551,19 +714,28 @@ fn validate(sheet: &StyleSheet) -> Result<(), String> {
         if metadata.display_name.trim().is_empty() || !names.insert(&metadata.display_name) {
             return Err("Code style names must be nonempty and unique".into());
         }
-        validate_definition_metadata(StyleNamespace::Character, id, metadata).map_err(|e| format!("{e:?}"))?;
+        validate_definition_metadata(StyleNamespace::Character, id, metadata)
+            .map_err(|e| format!("{e:?}"))?;
         validate_character_properties(id, &sheet.character_styles[id].properties)
             .map_err(|e| format!("{e:?}"))?;
     }
     if !sheet.block_styles.contains_key(&sheet.base_paragraph)
-        || sheet.block_styles.keys().any(|id| id != &sheet.base_paragraph && !id.is_internal_in(StyleNamespace::Block)) {
+        || sheet
+            .block_styles
+            .keys()
+            .any(|id| id != &sheet.base_paragraph && !id.is_internal_in(StyleNamespace::Block))
+    {
         return Err("Code Base Paragraph is required".into());
     }
-    if matches!(sheet.block_styles[&sheet.base_paragraph].character.size, Some(FontSize::Percentage(_))) {
+    if matches!(
+        sheet.block_styles[&sheet.base_paragraph].character.size,
+        Some(FontSize::Percentage(_))
+    ) {
         return Err("Code Base Paragraph font size must use points".into());
     }
     if sheet.block_styles[&sheet.base_paragraph].role != BlockRole::Paragraph
-        || sheet.block_styles[&sheet.base_paragraph].based_on.is_some() {
+        || sheet.block_styles[&sheet.base_paragraph].based_on.is_some()
+    {
         return Err("Invalid Code base relationships".into());
     }
     Ok(())
@@ -578,7 +750,10 @@ pub fn export_snapshot(sheet: &StyleSheet) -> Result<Vec<u8>, String> {
         !sheet.implicit_characters.contains(&s.id)
             && (defaults.character_styles.get(&s.id) != Some(*s)
                 || defaults.character_metadata.get(&s.id) != sheet.character_metadata.get(&s.id)
-                || sheet.variants.authored.contains(&(StyleNamespace::Character, s.id.clone())))
+                || sheet
+                    .variants
+                    .authored
+                    .contains(&(StyleNamespace::Character, s.id.clone())))
     };
     // An edited definition may be based on an implicit one. Persist that
     // ancestry too, so the saved sheet never names a missing parent.
@@ -589,7 +764,10 @@ pub fn export_snapshot(sheet: &StyleSheet) -> Result<Vec<u8>, String> {
             if !required.insert(id.clone()) {
                 break;
             }
-            parent = sheet.character_styles.get(id).and_then(|s| s.based_on.as_ref());
+            parent = sheet
+                .character_styles
+                .get(id)
+                .and_then(|s| s.based_on.as_ref());
         }
     }
     let suppressed_character_ids = defaults
@@ -606,7 +784,10 @@ pub fn export_snapshot(sheet: &StyleSheet) -> Result<Vec<u8>, String> {
             .filter(|s| {
                 defaults.block_styles.get(&s.id) != Some(s)
                     || defaults.block_metadata.get(&s.id) != sheet.block_metadata.get(&s.id)
-                    || sheet.variants.authored.contains(&(StyleNamespace::Block, s.id.clone()))
+                    || sheet
+                        .variants
+                        .authored
+                        .contains(&(StyleNamespace::Block, s.id.clone()))
             })
             .map(|s| BlockEntry {
                 name: sheet.block_metadata[&s.id].display_name.clone(),
@@ -624,11 +805,18 @@ pub fn export_snapshot(sheet: &StyleSheet) -> Result<Vec<u8>, String> {
             .collect(),
         suppressed_character_ids,
     };
-    serde_json::to_vec_pretty(&sheet.export_variant_parents(serde_json::to_value(file).map_err(|e| e.to_string())?)).map_err(|e| e.to_string())
+    serde_json::to_vec_pretty(
+        &sheet.export_variant_parents(serde_json::to_value(file).map_err(|e| e.to_string())?),
+    )
+    .map_err(|e| e.to_string())
 }
 
 pub fn parse_json(bytes: &[u8]) -> Result<StyleSheet, String> {
-    let (raw, context) = if bytes.is_empty() { (Vec::new(), None) } else { variants::unpack(bytes)? };
+    let (raw, context) = if bytes.is_empty() {
+        (Vec::new(), None)
+    } else {
+        variants::unpack(bytes)?
+    };
     let bytes = raw.as_slice();
     if bytes.len() > 4 * 1024 * 1024 {
         return Err("Code stylesheet exceeds 4 MiB".into());
@@ -646,9 +834,19 @@ pub fn parse_json(bytes: &[u8]) -> Result<StyleSheet, String> {
         // A suppressed diff root must not leave its generated alias with a
         // missing parent. Authored alias relationships below still replace
         // this fallback unchanged.
-        for (alias, root) in [("Added", "DiffAdd"), ("Removed", "DiffDelete"), ("Changed", "DiffChange")] {
-            if !sheet.character_styles.contains_key(&StyleId(format!("syntax:{root}"))) {
-                if let Some(alias) = sheet.character_styles.get_mut(&StyleId(format!("syntax:{alias}"))) {
+        for (alias, root) in [
+            ("Added", "DiffAdd"),
+            ("Removed", "DiffDelete"),
+            ("Changed", "DiffChange"),
+        ] {
+            if !sheet
+                .character_styles
+                .contains_key(&StyleId(format!("syntax:{root}")))
+            {
+                if let Some(alias) = sheet
+                    .character_styles
+                    .get_mut(&StyleId(format!("syntax:{alias}")))
+                {
                     alias.based_on = None;
                 }
             }
@@ -679,12 +877,13 @@ pub fn parse_json(bytes: &[u8]) -> Result<StyleSheet, String> {
                 .insert(entry.style.id.clone(), entry.style);
         }
     }
-    if !bytes.is_empty() { sheet.load_variant_parents(bytes)?; }
+    if !bytes.is_empty() {
+        sheet.load_variant_parents(bytes)?;
+    }
     sheet.attach_variant_context(context);
     validate(&sheet)?;
     Ok(sheet)
 }
-
 
 pub fn replace_json(bytes: &[u8]) -> Result<Arc<StyleSheet>, String> {
     let mut sheet = parse_json(bytes)?;
@@ -731,21 +930,43 @@ mod tests {
         let mut sheet = default_sheet();
         assert!(resolve_syntax_name(&sheet, "Line number").is_none());
         assert!(resolve_syntax_name(&sheet, "Current line number").is_none());
-        assert!(!generate_implicit(&mut sheet, ["Line number", "Current line number"]));
+        assert!(!generate_implicit(
+            &mut sheet,
+            ["Line number", "Current line number"]
+        ));
         for name in ["Line number", "Current line number"] {
             let id = resolve_syntax_name(&sheet, name).unwrap().clone();
             assert!(sheet.is_implicit_character(&id));
             assert!(!id.is_internal_in(StyleNamespace::Character));
             let mut style = sheet.character_style(&id).unwrap().clone();
             style.properties.size = Some(FontSize::Points(19.0));
-            sheet.apply_configuration_edit(&StyleDefinitionEdit::UpdateCharacter(style),
-                StyleSheetRevision(sheet.revision.0 + 1), false).unwrap();
-            let content = sheet.resolve_paragraph_style(&sheet.base_paragraph, &sheet.base_paragraph, Some(&id),
-                &BlockProperties::default(), &CharacterProperties::default()).unwrap();
+            sheet
+                .apply_configuration_edit(
+                    &StyleDefinitionEdit::UpdateCharacter(style),
+                    StyleSheetRevision(sheet.revision.0 + 1),
+                    false,
+                )
+                .unwrap();
+            let content = sheet
+                .resolve_paragraph_style(
+                    &sheet.base_paragraph,
+                    &sheet.base_paragraph,
+                    Some(&id),
+                    &BlockProperties::default(),
+                    &CharacterProperties::default(),
+                )
+                .unwrap();
             assert_eq!(content.character.size, 19.0);
         }
-        let gutter = sheet.resolve_paragraph_style(&sheet.base_paragraph, &"Builtin line number".into(), None,
-            &BlockProperties::default(), &CharacterProperties::default()).unwrap();
+        let gutter = sheet
+            .resolve_paragraph_style(
+                &sheet.base_paragraph,
+                &"Builtin line number".into(),
+                None,
+                &BlockProperties::default(),
+                &CharacterProperties::default(),
+            )
+            .unwrap();
         assert_eq!(gutter.character.size, 11.0);
         validate(&sheet).unwrap();
     }
@@ -761,7 +982,12 @@ mod tests {
         assert!(resolve_syntax_name(&sheet, "Unknown.root").is_none());
         assert!(!generate_implicit(
             &mut sheet,
-            ["Keyword.directive.define", "Keyword.directive", "Unknown.root", "Keyword"]
+            [
+                "Keyword.directive.define",
+                "Keyword.directive",
+                "Unknown.root",
+                "Keyword"
+            ]
         ));
         let keyword = resolve_name(&sheet, "Keyword").unwrap().clone();
         let directive = named(&sheet, "Keyword.directive");
@@ -770,13 +996,19 @@ mod tests {
         assert_eq!(directive.based_on.as_ref(), Some(&keyword));
         assert_eq!(define.based_on.as_ref(), Some(&directive.id));
         assert_eq!(unknown.based_on, None, "an undotted name is a root");
-        assert_eq!(named(&sheet, "Unknown.root").based_on.as_ref(), Some(&unknown.id));
+        assert_eq!(
+            named(&sheet, "Unknown.root").based_on.as_ref(),
+            Some(&unknown.id)
+        );
         for style in [directive, define, unknown] {
             assert!(sheet.is_implicit_character(&style.id));
             assert_eq!(style.properties, CharacterProperties::default());
             assert!(style.id.0.starts_with(IMPLICIT_ID_PREFIX));
         }
-        assert!(!sheet.is_implicit_character(&keyword), "existing definitions are untouched");
+        assert!(
+            !sheet.is_implicit_character(&keyword),
+            "existing definitions are untouched"
+        );
         assert_eq!(validate(&sheet), Ok(()));
         let before = sheet.clone();
         assert!(!generate_implicit(&mut sheet, ["Keyword.directive.define"]));
@@ -793,23 +1025,33 @@ mod tests {
         let mut define = named(&sheet, "Keyword.directive.define").clone();
         define.properties.bold = Some(true);
         let id = define.id.clone();
-        sheet.apply_configuration_edit(
-            &StyleDefinitionEdit::UpdateCharacter(define),
-            StyleSheetRevision(sheet.revision.0 + 1),
-            false,
-        )
-        .unwrap();
+        sheet
+            .apply_configuration_edit(
+                &StyleDefinitionEdit::UpdateCharacter(define),
+                StyleSheetRevision(sheet.revision.0 + 1),
+                false,
+            )
+            .unwrap();
         sheet.implicit_characters.remove(&id);
         let reloaded = parse_json(&export_snapshot(&sheet).unwrap()).unwrap();
-        assert_eq!(named(&reloaded, "Keyword.directive.define").properties.bold, Some(true));
+        assert_eq!(
+            named(&reloaded, "Keyword.directive.define").properties.bold,
+            Some(true)
+        );
         assert!(resolve_name(&reloaded, "Keyword.directive").is_some());
         assert!(resolve_name(&reloaded, "Variable.member").is_none());
         assert!(reloaded.implicit_characters.is_empty());
         // A saved definition (including its declaration-free parent) remains
         // ordinary through a later save and cold load without syntax discovery.
         let cold = parse_json(&export_snapshot(&reloaded).unwrap()).unwrap();
-        assert_eq!(named(&cold, "Keyword.directive.define"), named(&reloaded, "Keyword.directive.define"));
-        assert_eq!(named(&cold, "Keyword.directive"), named(&reloaded, "Keyword.directive"));
+        assert_eq!(
+            named(&cold, "Keyword.directive.define"),
+            named(&reloaded, "Keyword.directive.define")
+        );
+        assert_eq!(
+            named(&cold, "Keyword.directive"),
+            named(&reloaded, "Keyword.directive")
+        );
         assert!(cold.implicit_characters.is_empty());
     }
 
@@ -821,13 +1063,21 @@ mod tests {
         sheet.character_metadata.remove(&comment);
         generate_implicit(&mut sheet, ["Comment"]);
         let regenerated = named(&sheet, "Comment");
-        assert_ne!(regenerated.id, comment, "a deleted built-in stays suppressed");
+        assert_ne!(
+            regenerated.id, comment,
+            "a deleted built-in stays suppressed"
+        );
         assert_eq!(regenerated.properties, CharacterProperties::default());
         let exported = String::from_utf8(export_snapshot(&sheet).unwrap()).unwrap();
-        assert!(exported.contains(&comment.0), "suppression is still persisted: {exported}");
+        assert!(
+            exported.contains(&comment.0),
+            "suppression is still persisted: {exported}"
+        );
         // Renaming ends the association; the name gets a new definition.
         let first = regenerated.id.clone();
-        sheet.character_metadata.insert(first.clone(), StyleDefinitionMetadata::generated("Renamed"));
+        sheet
+            .character_metadata
+            .insert(first.clone(), StyleDefinitionMetadata::generated("Renamed"));
         sheet.implicit_characters.remove(&first);
         generate_implicit(&mut sheet, ["Comment"]);
         let second = named(&sheet, "Comment").id.clone();
@@ -858,13 +1108,17 @@ mod tests {
         let names = (0..MAX_IMPLICIT_DEFINITIONS + 5)
             .map(|n| format!("Generated{n}"))
             .collect::<Vec<_>>();
-        assert!(generate_implicit(&mut sheet, names.iter().map(String::as_str)));
+        assert!(generate_implicit(
+            &mut sheet,
+            names.iter().map(String::as_str)
+        ));
         assert_eq!(sheet.implicit_characters.len(), MAX_IMPLICIT_DEFINITIONS);
         assert_eq!(validate(&sheet), Ok(()));
     }
 
     #[test]
-    fn every_bundled_highlight_capture_has_an_appearance_and_non_code_paragraph_semantics_are_rejected() {
+    fn every_bundled_highlight_capture_has_an_appearance_and_non_code_paragraph_semantics_are_rejected(
+    ) {
         let sheet = default_sheet();
         for language in [
             "c",
@@ -1004,8 +1258,15 @@ pub fn edit(
             .ok_or("Style generation exhausted")?,
     );
     if let StyleDefinitionEdit::DeleteCharacter(id) = &edit {
-        let parent = next.character_styles.get(id).and_then(|s| s.based_on.clone());
-        for child in next.character_styles.values_mut().filter(|s| s.based_on.as_ref() == Some(id)) {
+        let parent = next
+            .character_styles
+            .get(id)
+            .and_then(|s| s.based_on.clone());
+        for child in next
+            .character_styles
+            .values_mut()
+            .filter(|s| s.based_on.as_ref() == Some(id))
+        {
             child.based_on = parent.clone();
         }
     }

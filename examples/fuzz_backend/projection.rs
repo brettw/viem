@@ -1,14 +1,14 @@
 //! Source-preserving projection oracle. Trace offsets belong to the snapshot
 //! produced by the preceding action; replay never generates a new random choice.
 use crate::support::{Recorder, Rng, RunStats};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use unicode_segmentation::UnicodeSegmentation;
 use viem_core::document::{
     Document, DocumentError, Encoding, FileFormat, Format, ModelRequest, ModelTransactionError,
     SemanticInlineStyle, StyleApplication, StyleSpan, StyleTransactionError, TextEdit,
 };
 use viem_core::layout::DocumentLayoutStyles;
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -380,10 +380,16 @@ fn expected_rejection(error: &ModelTransactionError) -> bool {
 // A fresh document has independent identities. Canonicalize first appearances
 // while retaining shared-owner relationships across all paragraphs.
 fn canonical_container_id(
-    identities: &mut std::collections::BTreeMap<viem_core::document::ContainerIdentity, viem_core::document::ContainerIdentity>,
+    identities: &mut std::collections::BTreeMap<
+        viem_core::document::ContainerIdentity,
+        viem_core::document::ContainerIdentity,
+    >,
     id: viem_core::document::ContainerIdentity,
 ) -> viem_core::document::ContainerIdentity {
-    let next = viem_core::document::ContainerIdentity { anchor: 0, slot: identities.len().try_into().unwrap() };
+    let next = viem_core::document::ContainerIdentity {
+        anchor: 0,
+        slot: identities.len().try_into().unwrap(),
+    };
     *identities.entry(id).or_insert(next)
 }
 
@@ -845,5 +851,4 @@ mod tests {
             .unwrap_err()
             .contains("exact history restoration"));
     }
-
 }

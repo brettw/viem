@@ -5,7 +5,10 @@ use crate::layout::*;
 // These tests isolate whitespace widths and continuation margins from the
 // separate anchor-alignment feature, which the application enables by default.
 fn independent_indents() -> WhitespacePresentationOptions {
-    WhitespacePresentationOptions { align_indents_to_previous_line: false, ..Default::default() }
+    WhitespacePresentationOptions {
+        align_indents_to_previous_line: false,
+        ..Default::default()
+    }
 }
 
 fn fixture(
@@ -77,7 +80,8 @@ fn code_wraps_punctuation_runs_but_keeps_quotes_with_string_contents() {
         ("a;;b", vec![2, 3]),
         ("a();b", vec![2, 4]),
     ] {
-        let breaks = line_break_opportunities(text, 0, WrapBreakState::new(true), &control).unwrap();
+        let breaks =
+            line_break_opportunities(text, 0, WrapBreakState::new(true), &control).unwrap();
         let mut expected: BTreeSet<_> = interior.into_iter().collect();
         expected.insert(text.len());
         assert_eq!(breaks, expected, "{text:?}");
@@ -93,10 +97,17 @@ fn code_wraps_punctuation_runs_but_keeps_quotes_with_string_contents() {
 
 #[test]
 fn indented_csharp_call_breaks_after_member_access_and_before_the_string() {
-    let text = "        Environment.GetEnvironmentVariable(\"VIEM_TEST_DISABLE_PRELAYOUT\") != \"1\";";
+    let text =
+        "        Environment.GetEnvironmentVariable(\"VIEM_TEST_DISABLE_PRELAYOUT\") != \"1\";";
     let (document, mut engine, mut view) = fixture(text, Format::Code, 80.0);
     engine.relayout(&document, &mut view).unwrap();
-    let rows: Vec<_> = view.snapshot().unwrap().rows.iter().map(|row| &text[row.text_range.clone()]).collect();
+    let rows: Vec<_> = view
+        .snapshot()
+        .unwrap()
+        .rows
+        .iter()
+        .map(|row| &text[row.text_range.clone()])
+        .collect();
     assert_eq!(rows[0], "        Environment.");
     assert_eq!(rows[1], "GetEnvironmentVariable(");
     assert!(rows[2].starts_with("\"VIEM_"));
@@ -111,12 +122,14 @@ fn switching_code_wrap_policy_invalidates_rows_but_reuses_shaping() {
     let original_generation = view.configuration_generation();
     let calls = engine.provider().request_calls();
     assert_eq!(view.snapshot().unwrap().rows.len(), 1);
-    view.set_whitespace_presentation(independent_indents(), Format::Code, 4).unwrap();
+    view.set_whitespace_presentation(independent_indents(), Format::Code, 4)
+        .unwrap();
     assert_ne!(view.configuration_generation(), original_generation);
     engine.relayout(&document, &mut view).unwrap();
     assert_eq!(view.snapshot().unwrap().rows.len(), 4);
     assert_eq!(engine.provider().request_calls(), calls);
-    view.set_whitespace_presentation(independent_indents(), Format::PlainText, 4).unwrap();
+    view.set_whitespace_presentation(independent_indents(), Format::PlainText, 4)
+        .unwrap();
     engine.relayout(&document, &mut view).unwrap();
     assert_eq!(view.snapshot().unwrap().rows.len(), 1);
 }
@@ -328,10 +341,7 @@ fn continuation_margin_has_no_text_whitespace_markers_or_extra_caret_stops() {
 #[test]
 fn wrapped_indent_does_not_change_other_formats_or_unwrapped_code_geometry() {
     let text = "  aa bb cc dd ee ff gg hh ii jj kk ll mm nn";
-    for (format, wrapped) in [
-        (Format::PlainText, true),
-        (Format::Code, false),
-    ] {
+    for (format, wrapped) in [(Format::PlainText, true), (Format::Code, false)] {
         let (document, mut engine, mut view) = fixture(text, format, 120.0);
         view.set_wrap(wrapped);
         engine.relayout(&document, &mut view).unwrap();
@@ -440,12 +450,18 @@ fn giant_indented_code_word_streams_through_its_first_punctuation_break() {
             |checkpoint| ViewportLayoutRegion::resume_long_line(checkpoint, 0.0, 160.0).unwrap(),
         );
         let request = prepare_layout_job(
-            &document, &mut view, requirements, LayoutJobId(job),
-            LayoutJobPriority::ChangedVisibleRows, LayoutJobRegion::Viewport(region),
+            &document,
+            &mut view,
+            requirements,
+            LayoutJobId(job),
+            LayoutJobPriority::ChangedVisibleRows,
+            LayoutJobRegion::Viewport(region),
             LayoutCancellationToken::new(),
-        ).unwrap();
+        )
+        .unwrap();
         assert!(request.captured_text_len() < 4096);
-        let result = compute_layout_job(&mut engine, &request, LayoutExecutionContext::WorkerPool).unwrap();
+        let result =
+            compute_layout_job(&mut engine, &request, LayoutExecutionContext::WorkerPool).unwrap();
         let line = &result.regional_snapshot().lines()[0];
         if job == 1 {
             assert_eq!(line.rows().len(), 1);
@@ -459,7 +475,15 @@ fn giant_indented_code_word_streams_through_its_first_punctuation_break() {
     assert!(checkpoint.is_none());
     assert!(!document.projection().compatibility_text_is_materialized());
     engine.relayout(&document, &mut view).unwrap();
-    assert_eq!(ranges, view.snapshot().unwrap().rows.iter().map(|row| row.text_range.clone()).collect::<Vec<_>>());
+    assert_eq!(
+        ranges,
+        view.snapshot()
+            .unwrap()
+            .rows
+            .iter()
+            .map(|row| row.text_range.clone())
+            .collect::<Vec<_>>()
+    );
 }
 
 #[test]
@@ -540,7 +564,9 @@ fn changing_wrapped_indent_or_code_policy_rejects_previous_long_line_checkpoints
         compute_layout_job(&mut engine, &request, LayoutExecutionContext::WorkerPool).unwrap();
     let checkpoint = result.next_long_line_checkpoint().unwrap().clone();
     let mut plain_view = view.clone();
-    plain_view.set_whitespace_presentation(independent_indents(), Format::PlainText, 4).unwrap();
+    plain_view
+        .set_whitespace_presentation(independent_indents(), Format::PlainText, 4)
+        .unwrap();
     let result = prepare_layout_job(
         &document,
         &mut plain_view,
@@ -552,7 +578,10 @@ fn changing_wrapped_indent_or_code_policy_rejects_previous_long_line_checkpoints
         ),
         LayoutCancellationToken::new(),
     );
-    assert!(matches!(result, Err(LayoutJobError::InvalidLongLineCheckpoint(_))));
+    assert!(matches!(
+        result,
+        Err(LayoutJobError::InvalidLongLineCheckpoint(_))
+    ));
     view.set_whitespace_presentation(
         WhitespacePresentationOptions {
             code_wrapped_line_indent: 8,

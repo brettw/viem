@@ -174,7 +174,9 @@ pub unsafe extern "C" fn viem_core_view_copy_whitespace_markers(
                     .whitespace_presentation()
                     .visible_whitespace
                     .enabled;
-            let align_indents = layout.whitespace_presentation().align_indents_to_previous_line;
+            let align_indents = layout
+                .whitespace_presentation()
+                .align_indents_to_previous_line;
             serde_json::to_vec(&serde_json::json!({"alignIndentsToPreviousLine": align_indents, "style": style, "markers": values, "enabled": enabled, "applicable": applicable}))
                 .map_err(|_| ViemStatus::InvalidArgument)
         })?;

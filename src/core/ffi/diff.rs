@@ -195,7 +195,9 @@ pub unsafe extern "C" fn viem_diff_session_create(
     ffi_boundary(|| {
         typed_pointer_region(out_session, 1)?;
         unsafe { out_session.write(0) };
-        let allowed = VIEM_DIFF_SESSION_ALIGNED | VIEM_DIFF_SESSION_COLLAPSED | VIEM_DIFF_SESSION_PRESERVE_LIVE_CARET;
+        let allowed = VIEM_DIFF_SESSION_ALIGNED
+            | VIEM_DIFF_SESSION_COLLAPSED
+            | VIEM_DIFF_SESSION_PRESERVE_LIVE_CARET;
         if flags & !allowed != 0 || base_core == new_core {
             return Err(ViemStatus::InvalidArgument);
         }
@@ -209,11 +211,13 @@ pub unsafe extern "C" fn viem_diff_session_create(
             return Err(ViemStatus::UnsupportedOperation);
         }
         let mut session = base_document.with_lineage_focus(literal, |base_document| {
-            new_document.with_lineage_focus(literal, |new_document| crate::coordinator::DiffSession::new(
-                base_document,
-                new_document,
-                flags & VIEM_DIFF_SESSION_ALIGNED != 0,
-            ))
+            new_document.with_lineage_focus(literal, |new_document| {
+                crate::coordinator::DiffSession::new(
+                    base_document,
+                    new_document,
+                    flags & VIEM_DIFF_SESSION_ALIGNED != 0,
+                )
+            })
         });
         session.set_collapsed(flags & VIEM_DIFF_SESSION_COLLAPSED != 0);
         if flags & VIEM_DIFF_SESSION_PRESERVE_LIVE_CARET != 0 {
@@ -231,7 +235,10 @@ pub unsafe extern "C" fn viem_diff_session_create(
 #[no_mangle]
 pub extern "C" fn viem_diff_session_destroy(session: ViemDiffSessionHandle) -> ViemStatus {
     ffi_boundary(|| {
-        let removed = lock()?.sessions.remove(&session).ok_or(ViemStatus::InvalidHandle)?;
+        let removed = lock()?
+            .sessions
+            .remove(&session)
+            .ok_or(ViemStatus::InvalidHandle)?;
         if removed.is_none() {
             return Err(ViemStatus::CoreBusy);
         }
@@ -247,7 +254,10 @@ fn with_session<R>(
 ) -> Result<R, ViemStatus> {
     let mut session = {
         let mut registry = lock()?;
-        let slot = registry.sessions.get_mut(&handle).ok_or(ViemStatus::InvalidHandle)?;
+        let slot = registry
+            .sessions
+            .get_mut(&handle)
+            .ok_or(ViemStatus::InvalidHandle)?;
         slot.take().ok_or(ViemStatus::CoreBusy)?
     };
     let result = catch_unwind(AssertUnwindSafe(|| operation(&mut session)));
@@ -263,7 +273,10 @@ fn with_session<R>(
 }
 
 #[no_mangle]
-pub extern "C" fn viem_diff_session_set_aligned(session: ViemDiffSessionHandle, aligned: u32) -> ViemStatus {
+pub extern "C" fn viem_diff_session_set_aligned(
+    session: ViemDiffSessionHandle,
+    aligned: u32,
+) -> ViemStatus {
     ffi_boundary(|| {
         if aligned > 1 {
             return Err(ViemStatus::InvalidArgument);
@@ -276,7 +289,10 @@ pub extern "C" fn viem_diff_session_set_aligned(session: ViemDiffSessionHandle, 
 }
 
 #[no_mangle]
-pub extern "C" fn viem_diff_session_set_collapsed(session: ViemDiffSessionHandle, collapsed: u32) -> ViemStatus {
+pub extern "C" fn viem_diff_session_set_collapsed(
+    session: ViemDiffSessionHandle,
+    collapsed: u32,
+) -> ViemStatus {
     ffi_boundary(|| {
         if collapsed > 1 {
             return Err(ViemStatus::InvalidArgument);
@@ -290,7 +306,10 @@ pub extern "C" fn viem_diff_session_set_collapsed(session: ViemDiffSessionHandle
 
 /// The number of unchanged lines to show beside a change at the next sync.
 #[no_mangle]
-pub extern "C" fn viem_diff_session_set_context_lines(session: ViemDiffSessionHandle, lines: u32) -> ViemStatus {
+pub extern "C" fn viem_diff_session_set_context_lines(
+    session: ViemDiffSessionHandle,
+    lines: u32,
+) -> ViemStatus {
     ffi_boundary(|| {
         if !crate::diff::DIFF_CONTEXT_CHOICES.contains(&(lines as usize)) {
             return Err(ViemStatus::InvalidArgument);
@@ -319,7 +338,9 @@ pub unsafe extern "C" fn viem_diff_session_open_collapsed(
         unsafe { out_opened.write(0) };
         let side = side_from_new(from_new)?;
         let line = usize::try_from(line).map_err(|_| ViemStatus::InvalidArgument)?;
-        let opened = with_session(session, |session| Ok(session.open_collapsed_beside(side, line)))?;
+        let opened = with_session(session, |session| {
+            Ok(session.open_collapsed_beside(side, line))
+        })?;
         unsafe { out_opened.write(u32::from(opened)) };
         Ok(())
     })
@@ -349,7 +370,12 @@ pub unsafe extern "C" fn viem_diff_session_sync(
         let mut new = checkout_core(new_core)?;
         let sync = with_session(session, |session| {
             session
-                .sync(base.core_mut(), ViewId(base_view), new.core_mut(), ViewId(new_view))
+                .sync(
+                    base.core_mut(),
+                    ViewId(base_view),
+                    new.core_mut(),
+                    ViewId(new_view),
+                )
                 .map_err(core_status)
         })?;
         unsafe {
@@ -380,7 +406,10 @@ pub unsafe extern "C" fn viem_diff_session_corresponding_line(
         unsafe { out_line.write(0) };
         let side = side_from_new(from_new)?;
         let line = usize::try_from(line).map_err(|_| ViemStatus::LengthOverflow)?;
-        let other = with_session(session, |session| Ok(session.corresponding_line(side, line)))?;
+        let other = with_session(
+            session,
+            |session| Ok(session.corresponding_line(side, line)),
+        )?;
         unsafe { out_line.write(other as u64) };
         Ok(())
     })
@@ -422,9 +451,25 @@ pub unsafe extern "C" fn viem_diff_session_sync_scroll(
         let mut base = checkout_core(base_core)?;
         let mut new = checkout_core(new_core)?;
         let (left, right) = with_session(session, |session| {
-            session.sync_scroll(base.core_mut(), ViewId(base_view), new.core_mut(), ViewId(new_view), side).map_err(core_status)
+            session
+                .sync_scroll(
+                    base.core_mut(),
+                    ViewId(base_view),
+                    new.core_mut(),
+                    ViewId(new_view),
+                    side,
+                )
+                .map_err(core_status)
         })?;
-        let changed = (if left { VIEM_DIFF_SCROLL_BASE_CHANGED } else { 0 }) | (if right { VIEM_DIFF_SCROLL_NEW_CHANGED } else { 0 });
+        let changed = (if left {
+            VIEM_DIFF_SCROLL_BASE_CHANGED
+        } else {
+            0
+        }) | (if right {
+            VIEM_DIFF_SCROLL_NEW_CHANGED
+        } else {
+            0
+        });
         unsafe { out_changed.write(changed) };
         Ok(())
     })
@@ -448,7 +493,11 @@ pub unsafe extern "C" fn viem_diff_session_navigate(
 ) -> ViemStatus {
     ffi_boundary(|| {
         typed_pointer_region(out_navigation, 1)?;
-        unsafe { out_navigation.write(ViemDiffNavigation { ..Default::default() }) };
+        unsafe {
+            out_navigation.write(ViemDiffNavigation {
+                ..Default::default()
+            })
+        };
         let direction = match direction {
             VIEM_DIFF_NAVIGATE_NEXT => crate::coordinator::ChangeDirection::Next,
             VIEM_DIFF_NAVIGATE_PREVIOUS => crate::coordinator::ChangeDirection::Previous,
@@ -461,11 +510,22 @@ pub unsafe extern "C" fn viem_diff_session_navigate(
         let mut new = checkout_core(new_core)?;
         let navigation = with_session(session, |session| {
             session
-                .navigate_change(base.core_mut(), ViewId(base_view), new.core_mut(), ViewId(new_view), direction)
+                .navigate_change(
+                    base.core_mut(),
+                    ViewId(base_view),
+                    new.core_mut(),
+                    ViewId(new_view),
+                    direction,
+                )
                 .map_err(core_status)
         })?;
         if let Some(navigation) = navigation {
-            let flags = VIEM_DIFF_NAVIGATION_FOUND | if navigation.scrolled { VIEM_DIFF_NAVIGATION_SCROLLED } else { 0 };
+            let flags = VIEM_DIFF_NAVIGATION_FOUND
+                | if navigation.scrolled {
+                    VIEM_DIFF_NAVIGATION_SCROLLED
+                } else {
+                    0
+                };
             unsafe {
                 out_navigation.write(ViemDiffNavigation {
                     flags,
@@ -512,17 +572,32 @@ pub unsafe extern "C" fn viem_diff_session_scrollbar_marks(
         if is_new > 1 {
             return Err(ViemStatus::InvalidArgument);
         }
-        let side = if is_new != 0 { crate::diff::Side::New } else { crate::diff::Side::Base };
+        let side = if is_new != 0 {
+            crate::diff::Side::New
+        } else {
+            crate::diff::Side::Base
+        };
         let core = checkout_core(core)?;
         if capacity == 0 {
             let (count, extent) = with_session(session, |session| {
-                session.scrollbar_mark_info(core.core(), ViewId(view), side).map_err(core_status)
+                session
+                    .scrollbar_mark_info(core.core(), ViewId(view), side)
+                    .map_err(core_status)
             })?;
-            unsafe { out_count.write(count as u64); out_extent.write(extent); }
-            return if count == 0 { Ok(()) } else { Err(ViemStatus::BufferTooSmall) };
+            unsafe {
+                out_count.write(count as u64);
+                out_extent.write(extent);
+            }
+            return if count == 0 {
+                Ok(())
+            } else {
+                Err(ViemStatus::BufferTooSmall)
+            };
         }
         let (found, extent) = with_session(session, |session| {
-            session.scrollbar_marks(core.core(), ViewId(view), side).map_err(core_status)
+            session
+                .scrollbar_marks(core.core(), ViewId(view), side)
+                .map_err(core_status)
         })?;
         unsafe {
             out_count.write(found.len() as u64);
@@ -549,12 +624,23 @@ pub unsafe extern "C" fn viem_diff_session_scrollbar_marks(
 /// # Safety
 /// Both outputs are aligned, writable and disjoint.
 #[no_mangle]
-pub unsafe extern "C" fn viem_diff_line_colors(out_added: *mut ViemRgba, out_removed: *mut ViemRgba) -> ViemStatus {
+pub unsafe extern "C" fn viem_diff_line_colors(
+    out_added: *mut ViemRgba,
+    out_removed: *mut ViemRgba,
+) -> ViemStatus {
     ffi_boundary(|| {
-        validate_disjoint_regions(&[typed_pointer_region(out_added, 1)?, typed_pointer_region(out_removed, 1)?])?;
+        validate_disjoint_regions(&[
+            typed_pointer_region(out_added, 1)?,
+            typed_pointer_region(out_removed, 1)?,
+        ])?;
         let color = |added| {
             let color = crate::document::code_style::diff_line_background(added);
-            ViemRgba { red: color.red, green: color.green, blue: color.blue, alpha: color.alpha }
+            ViemRgba {
+                red: color.red,
+                green: color.green,
+                blue: color.blue,
+                alpha: color.alpha,
+            }
         };
         unsafe {
             out_added.write(color(true));
@@ -576,9 +662,17 @@ pub unsafe extern "C" fn viem_diff_session_info(
         let info = with_session(session, |session| {
             let (added, removed) = session.line_totals();
             Ok(ViemDiffSessionInfo {
-                added: added as u64, removed: removed as u64,
-                flags: if session.aligned() { VIEM_DIFF_SESSION_ALIGNED } else { 0 }
-                    | if session.collapsed() { VIEM_DIFF_SESSION_COLLAPSED } else { 0 },
+                added: added as u64,
+                removed: removed as u64,
+                flags: if session.aligned() {
+                    VIEM_DIFF_SESSION_ALIGNED
+                } else {
+                    0
+                } | if session.collapsed() {
+                    VIEM_DIFF_SESSION_COLLAPSED
+                } else {
+                    0
+                },
                 hunk_count: session.state().hunk_count() as u64,
                 base_line_count: session.state().base_line_count() as u64,
                 new_line_count: session.state().new_line_count() as u64,
@@ -595,7 +689,9 @@ pub unsafe extern "C" fn viem_diff_session_info(
 /// `out_changed` must point to one aligned, writable value.
 #[no_mangle]
 pub unsafe extern "C" fn viem_diff_follow_language(
-    base_core: ViemCoreHandle, new_core: ViemCoreHandle, out_changed: *mut u32,
+    base_core: ViemCoreHandle,
+    new_core: ViemCoreHandle,
+    out_changed: *mut u32,
 ) -> ViemStatus {
     ffi_boundary(|| {
         typed_pointer_region(out_changed, 1)?;
@@ -605,7 +701,10 @@ pub unsafe extern "C" fn viem_diff_follow_language(
         }
         let mut base = checkout_core(base_core)?;
         let new = checkout_core(new_core)?;
-        let language = new.core().code_language_detection().and_then(|d| d.language.as_deref());
+        let language = new
+            .core()
+            .code_language_detection()
+            .and_then(|d| d.language.as_deref());
         let changed = base.core_mut().follow_code_language(language);
         unsafe { out_changed.write(u32::from(changed)) };
         Ok(())
@@ -633,12 +732,17 @@ pub extern "C" fn viem_core_set_modifiable(core: ViemCoreHandle, modifiable: u32
 /// # Safety
 /// `out_opened` must point to one aligned, writable value.
 #[no_mangle]
-pub unsafe extern "C" fn viem_diff_view_opened_context(core: ViemCoreHandle, view: ViemViewId,
-    out_opened: *mut u32) -> ViemStatus {
+pub unsafe extern "C" fn viem_diff_view_opened_context(
+    core: ViemCoreHandle,
+    view: ViemViewId,
+    out_opened: *mut u32,
+) -> ViemStatus {
     ffi_boundary(|| {
         typed_pointer_region(out_opened, 1)?;
         unsafe { out_opened.write(0) };
-        let opened = with_core(core, |core| core.has_opened_collapsed(ViewId(view)).map_err(core_status))?;
+        let opened = with_core(core, |core| {
+            core.has_opened_collapsed(ViewId(view)).map_err(core_status)
+        })?;
         unsafe { out_opened.write(u32::from(opened)) };
         Ok(())
     })
@@ -648,7 +752,9 @@ pub unsafe extern "C" fn viem_diff_view_opened_context(core: ViemCoreHandle, vie
 #[no_mangle]
 pub extern "C" fn viem_diff_clear_view(core: ViemCoreHandle, view: ViemViewId) -> ViemStatus {
     ffi_boundary(|| {
-        with_core_mut(core, |core| crate::coordinator::DiffSession::clear(core, ViewId(view)).map_err(core_status))
+        with_core_mut(core, |core| {
+            crate::coordinator::DiffSession::clear(core, ViewId(view)).map_err(core_status)
+        })
     })
 }
 
@@ -702,13 +808,17 @@ fn copy_out(bytes: &[u8], output: *mut u8, capacity: usize) -> Result<(), ViemSt
 /// # Safety
 /// `out_cancellation` must identify one aligned writable handle.
 #[no_mangle]
-pub unsafe extern "C" fn viem_diff_cancellation_create(out_cancellation: *mut ViemDiffCancellationHandle) -> ViemStatus {
+pub unsafe extern "C" fn viem_diff_cancellation_create(
+    out_cancellation: *mut ViemDiffCancellationHandle,
+) -> ViemStatus {
     ffi_boundary(|| {
         typed_pointer_region(out_cancellation, 1)?;
         unsafe { out_cancellation.write(0) };
         let mut registry = lock()?;
         let handle = allocate(&mut registry)?;
-        registry.cancellations.insert(handle, CancellationToken::new());
+        registry
+            .cancellations
+            .insert(handle, CancellationToken::new());
         unsafe { out_cancellation.write(handle) };
         Ok(())
     })
@@ -717,17 +827,31 @@ pub unsafe extern "C" fn viem_diff_cancellation_create(out_cancellation: *mut Vi
 /// Cancel any load using this token, from any thread. Loads started later
 /// with it fail immediately as cancelled.
 #[no_mangle]
-pub extern "C" fn viem_diff_cancellation_cancel(cancellation: ViemDiffCancellationHandle) -> ViemStatus {
+pub extern "C" fn viem_diff_cancellation_cancel(
+    cancellation: ViemDiffCancellationHandle,
+) -> ViemStatus {
     ffi_boundary(|| {
-        let token = lock()?.cancellations.get(&cancellation).cloned().ok_or(ViemStatus::InvalidHandle)?;
+        let token = lock()?
+            .cancellations
+            .get(&cancellation)
+            .cloned()
+            .ok_or(ViemStatus::InvalidHandle)?;
         token.cancel();
         Ok(())
     })
 }
 
 #[no_mangle]
-pub extern "C" fn viem_diff_cancellation_release(cancellation: ViemDiffCancellationHandle) -> ViemStatus {
-    ffi_boundary(|| lock()?.cancellations.remove(&cancellation).map(|_| ()).ok_or(ViemStatus::InvalidHandle))
+pub extern "C" fn viem_diff_cancellation_release(
+    cancellation: ViemDiffCancellationHandle,
+) -> ViemStatus {
+    ffi_boundary(|| {
+        lock()?
+            .cancellations
+            .remove(&cancellation)
+            .map(|_| ())
+            .ok_or(ViemStatus::InvalidHandle)
+    })
 }
 
 struct BaseRequest {
@@ -758,8 +882,12 @@ unsafe fn base_request(request: *const ViemDiffBaseRequest) -> Result<BaseReques
         VIEM_DIFF_BASE_LAST_SAVED => BaseKind::LastSaved,
         VIEM_DIFF_BASE_UNSTAGED => BaseKind::Unstaged,
         VIEM_DIFF_BASE_HEAD => BaseKind::Head,
-        VIEM_DIFF_BASE_BRANCH => BaseKind::Branch(unsafe { utf8_input(request.revision)? }.to_owned()),
-        VIEM_DIFF_BASE_COMMIT => BaseKind::Commit(unsafe { utf8_input(request.revision)? }.to_owned()),
+        VIEM_DIFF_BASE_BRANCH => {
+            BaseKind::Branch(unsafe { utf8_input(request.revision)? }.to_owned())
+        }
+        VIEM_DIFF_BASE_COMMIT => {
+            BaseKind::Commit(unsafe { utf8_input(request.revision)? }.to_owned())
+        }
         VIEM_DIFF_BASE_FILE => BaseKind::File(path.clone()),
         _ => return Err(ViemStatus::InvalidArgument),
     };
@@ -767,7 +895,11 @@ unsafe fn base_request(request: *const ViemDiffBaseRequest) -> Result<BaseReques
     let cancellation = if request.cancellation == 0 {
         CancellationToken::new()
     } else {
-        lock()?.cancellations.get(&request.cancellation).cloned().ok_or(ViemStatus::InvalidHandle)?
+        lock()?
+            .cancellations
+            .get(&request.cancellation)
+            .cloned()
+            .ok_or(ViemStatus::InvalidHandle)?
     };
     let count = checked_length(request.unsaved_path_count)?;
     let mut unsaved = Vec::with_capacity(count.min(4096));
@@ -794,7 +926,12 @@ unsafe fn base_request(request: *const ViemDiffBaseRequest) -> Result<BaseReques
 }
 
 fn repository(request: &BaseRequest) -> Result<GitRepository, BaseError> {
-    GitRepository::discover(&request.git_program, &request.path, ProcessLimits::default(), &request.cancellation)
+    GitRepository::discover(
+        &request.git_program,
+        &request.path,
+        ProcessLimits::default(),
+        &request.cancellation,
+    )
 }
 
 fn publish(result: DiffResult, out_result: *mut ViemDiffResultHandle) -> Result<(), ViemStatus> {
@@ -821,7 +958,13 @@ pub unsafe extern "C" fn viem_diff_load_base(
         let request = unsafe { base_request(request)? };
         let result = match &request.kind {
             BaseKind::LastSaved | BaseKind::File(_) => read_file_base(&request.path),
-            kind => GitRepository::load_file(&request.git_program, kind, &request.path, ProcessLimits::default(), &request.cancellation),
+            kind => GitRepository::load_file(
+                &request.git_program,
+                kind,
+                &request.path,
+                ProcessLimits::default(),
+                &request.cancellation,
+            ),
         };
         publish(DiffResult::Base(result), out_result)
     })
@@ -847,13 +990,28 @@ pub unsafe extern "C" fn viem_diff_list_files(
             BaseKind::LastSaved => Ok(vec![ChangedFile {
                 path: request.path.clone(),
                 base_path: request.path.clone(),
-                change: FileChange::Modified, added: 0, removed: 0,
+                change: FileChange::Modified,
+                added: 0,
+                removed: 0,
             }]),
             BaseKind::File(_) => Ok(Vec::new()),
             kind => {
                 let scope = request.scope.as_deref();
-                GitRepository::discover(&request.git_program, scope.unwrap_or(&request.path), ProcessLimits::default(), &request.cancellation)
-                    .and_then(|repo| repo.files_for_document(kind, &request.path, &request.unsaved, scope, &request.cancellation))
+                GitRepository::discover(
+                    &request.git_program,
+                    scope.unwrap_or(&request.path),
+                    ProcessLimits::default(),
+                    &request.cancellation,
+                )
+                .and_then(|repo| {
+                    repo.files_for_document(
+                        kind,
+                        &request.path,
+                        &request.unsaved,
+                        scope,
+                        &request.cancellation,
+                    )
+                })
             }
         };
         publish(DiffResult::Files(result), out_result)
@@ -873,13 +1031,18 @@ pub unsafe extern "C" fn viem_diff_list_branches(
         typed_pointer_region(out_result, 1)?;
         unsafe { out_result.write(0) };
         let request = unsafe { base_request(request)? };
-        let result = repository(&request).and_then(|repository| repository.branches(&request.cancellation));
+        let result =
+            repository(&request).and_then(|repository| repository.branches(&request.cancellation));
         publish(DiffResult::Branches(result), out_result)
     })
 }
 
 fn result(handle: ViemDiffResultHandle) -> Result<Arc<DiffResult>, ViemStatus> {
-    lock()?.results.get(&handle).cloned().ok_or(ViemStatus::InvalidHandle)
+    lock()?
+        .results
+        .get(&handle)
+        .cloned()
+        .ok_or(ViemStatus::InvalidHandle)
 }
 
 /// Return recent commits for HEAD, or resolve a commit hash for COMMIT.
@@ -930,11 +1093,16 @@ fn result_error(result: &DiffResult) -> Option<&BaseError> {
 /// # Safety
 /// `out_info` points to an aligned, writable value.
 #[no_mangle]
-pub unsafe extern "C" fn viem_diff_result_info(handle: ViemDiffResultHandle, out_info: *mut ViemDiffResultInfo) -> ViemStatus {
+pub unsafe extern "C" fn viem_diff_result_info(
+    handle: ViemDiffResultHandle,
+    out_info: *mut ViemDiffResultInfo,
+) -> ViemStatus {
     ffi_boundary(|| {
         typed_pointer_region(out_info, 1)?;
         let result = result(handle)?;
-        let mut info = ViemDiffResultInfo { ..Default::default() };
+        let mut info = ViemDiffResultInfo {
+            ..Default::default()
+        };
         if let Some(error) = result_error(&result) {
             info.result = error_code(error);
             info.message_bytes = error.to_string().len() as u64;
@@ -1005,7 +1173,9 @@ pub unsafe extern "C" fn viem_diff_result_copy_message(
         ])?;
         unsafe { out_required.write(0) };
         let result = result(handle)?;
-        let message = result_error(&result).map(ToString::to_string).unwrap_or_default();
+        let message = result_error(&result)
+            .map(ToString::to_string)
+            .unwrap_or_default();
         unsafe { out_required.write(message.len() as u64) };
         copy_out(message.as_bytes(), output, capacity)
     })
@@ -1047,18 +1217,32 @@ pub unsafe extern "C" fn viem_diff_result_copy_item(
                     FileChange::Renamed => VIEM_DIFF_FILE_RENAMED,
                     FileChange::Unsaved => VIEM_DIFF_FILE_UNSAVED,
                 };
-                let path = file.path.to_str().ok_or(ViemStatus::InvalidUtf8)?.to_owned();
-                let base_path = file.base_path.to_str().ok_or(ViemStatus::InvalidUtf8)?.to_owned();
+                let path = file
+                    .path
+                    .to_str()
+                    .ok_or(ViemStatus::InvalidUtf8)?
+                    .to_owned();
+                let base_path = file
+                    .base_path
+                    .to_str()
+                    .ok_or(ViemStatus::InvalidUtf8)?
+                    .to_owned();
                 (change, path, base_path, file.added, file.removed)
             }
-            DiffResult::Branches(Ok(branches)) => {
-                (0, branches.get(index).ok_or(ViemStatus::InvalidRange)?.clone(), String::new(), 0, 0)
-            }
+            DiffResult::Branches(Ok(branches)) => (
+                0,
+                branches.get(index).ok_or(ViemStatus::InvalidRange)?.clone(),
+                String::new(),
+                0,
+                0,
+            ),
             _ => return Err(ViemStatus::InvalidArgument),
         };
         unsafe {
             out_item.write(ViemDiffListItem {
-                change, added, removed,
+                change,
+                added,
+                removed,
                 path_bytes: path.len() as u64,
                 base_path_bytes: base_path.len() as u64,
             });
@@ -1072,7 +1256,10 @@ pub unsafe extern "C" fn viem_diff_result_copy_item(
 #[no_mangle]
 pub extern "C" fn viem_diff_result_release(handle: ViemDiffResultHandle) -> ViemStatus {
     ffi_boundary(|| {
-        let removed = lock()?.results.remove(&handle).ok_or(ViemStatus::InvalidHandle)?;
+        let removed = lock()?
+            .results
+            .remove(&handle)
+            .ok_or(ViemStatus::InvalidHandle)?;
         drop(removed);
         Ok(())
     })

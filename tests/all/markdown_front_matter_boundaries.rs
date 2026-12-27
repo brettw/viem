@@ -183,14 +183,20 @@ fn editing_later_code_cannot_turn_an_existing_leading_rule_into_metadata() {
 fn small_edits_after_an_unclosed_leading_rule_keep_source_work_local() {
     for count in [100, 10_000] {
         let source = format!("---\n\n{}Tail", "Unrelated **prose**.\n\n".repeat(count));
-        let mut document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
+        let mut document =
+            Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
+                .unwrap();
         let at = document.text().find("Tail").unwrap();
-        let (result, work) = viem_core::document::measure_document_work(|| document.replace(at..at + 4, "End"));
+        let (result, work) =
+            viem_core::document::measure_document_work(|| document.replace(at..at + 4, "End"));
         result.unwrap();
         assert_eq!(work.source_full_materializations, 0, "{count}: {work:?}");
         assert_eq!(work.full_projection_candidates, 0, "{count}: {work:?}");
         assert!(work.source_decoded_bytes < 4096, "{count}: {work:?}");
-        assert_eq!(document.source_bytes(), source.replace("Tail", "End").as_bytes());
+        assert_eq!(
+            document.source_bytes(),
+            source.replace("Tail", "End").as_bytes()
+        );
         assert!(document.undo());
         assert_eq!(document.source_bytes(), source.as_bytes());
     }

@@ -6,8 +6,8 @@ use super::{
 
 mod colors;
 mod commands;
-mod setup;
 mod script;
+mod setup;
 #[cfg(test)]
 mod tests;
 pub(super) use colors::colorscheme;
@@ -85,7 +85,14 @@ pub(super) fn directory_with_context(
     context: &VimSetupContext,
     cancel: Option<&AtomicBool>,
 ) -> Result<Arc<VimProgram>, Vec<VimDiagnostic>> {
-    directory_with_reads(root, language, limits, context, cancel, &mut super::VimSetupReads::default())
+    directory_with_reads(
+        root,
+        language,
+        limits,
+        context,
+        cancel,
+        &mut super::VimSetupReads::default(),
+    )
 }
 pub(super) fn directory_with_reads(
     root: &Path,
@@ -263,8 +270,8 @@ impl<'a> Loader<'a> {
             // prefix and runtime files. Unread body bytes do not.
             let reads = format!("{:?}", self.setup.reads);
             for byte in reads.bytes() {
-                self.program.generation = (self.program.generation ^ u64::from(byte))
-                    .wrapping_mul(1099511628211);
+                self.program.generation =
+                    (self.program.generation ^ u64::from(byte)).wrapping_mul(1099511628211);
             }
             let strings = |values: &[String]| {
                 values
@@ -438,7 +445,8 @@ impl<'a> Loader<'a> {
                     return Err(format!("unsupported cluster option: {token}"));
                 }
             }
-            self.setup.update_syntax_cluster(group, &self.program.clusters[group])?;
+            self.setup
+                .update_syntax_cluster(group, &self.program.clusters[group])?;
             return Ok(());
         }
         let mut options = RuleOptions::default();
@@ -567,11 +575,19 @@ impl<'a> Loader<'a> {
                     if let Some(chunks) = literal_word_union_chunks(&patterns[0].1, &self.keyword) {
                         for chunk in chunks {
                             let pattern = VimPattern::compile_with_keyword(
-                                &chunk, self.case_ignore, regexlimits, &self.keyword,
+                                &chunk,
+                                self.case_ignore,
+                                regexlimits,
+                                &self.keyword,
                             )?;
-                            validate_pattern_offsets("match", PatternOffsets {
-                                ms: options.ms, ..Default::default()
-                            }, pattern.minimum_chars)?;
+                            validate_pattern_offsets(
+                                "match",
+                                PatternOffsets {
+                                    ms: options.ms,
+                                    ..Default::default()
+                                },
+                                pattern.minimum_chars,
+                            )?;
                             self.add_rule(group, RuleKind::Match(pattern), options.clone())?;
                         }
                         return Ok(());
@@ -598,35 +614,34 @@ impl<'a> Loader<'a> {
                 let mut ends = Vec::new();
                 let mut skip = None;
                 for (kind, p, offsets, matchgroup, excludenl) in patterns {
-                    if (kind == "end" || kind == "skip")
-                        && !external_references(&p)?.is_empty() {
-                            // expanded only using captured literal text at runtime
-                            validate_external_template(
-                                &p,
-                                self.case_ignore,
-                                regexlimits,
-                                &self.keyword,
-                            )?;
-                            // Capture lengths are known only after the region
-                            // start matches. The scanner validates these offsets
-                            // against the expanded template before publishing it.
-                            let template = PatternTemplate {
-                                source: p.into(),
-                                compiled: None,
-                                offsets,
-                                matchgroup,
-                                excludenl,
-                            };
-                            if kind == "end" {
-                                ends.push(template);
-                            } else {
-                                if skip.is_some() {
-                                    return Err("multiple skip patterns".into());
-                                }
-                                skip = Some(template);
+                    if (kind == "end" || kind == "skip") && !external_references(&p)?.is_empty() {
+                        // expanded only using captured literal text at runtime
+                        validate_external_template(
+                            &p,
+                            self.case_ignore,
+                            regexlimits,
+                            &self.keyword,
+                        )?;
+                        // Capture lengths are known only after the region
+                        // start matches. The scanner validates these offsets
+                        // against the expanded template before publishing it.
+                        let template = PatternTemplate {
+                            source: p.into(),
+                            compiled: None,
+                            offsets,
+                            matchgroup,
+                            excludenl,
+                        };
+                        if kind == "end" {
+                            ends.push(template);
+                        } else {
+                            if skip.is_some() {
+                                return Err("multiple skip patterns".into());
                             }
-                            continue;
+                            skip = Some(template);
                         }
+                        continue;
+                    }
                     let compiled = VimPattern::compile_with_keyword(
                         &p,
                         self.case_ignore,
@@ -923,13 +938,20 @@ fn cluster_cycle(
 }
 fn literal_word_union_chunks(source: &str, keyword: &VimKeyword) -> Option<Vec<String>> {
     let (prefix, body) = source.split_once("\\<\\%(")?;
-    if !prefix.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'#')) {
+    if !prefix
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'#'))
+    {
         return None;
     }
     let body = body.strip_suffix("\\)\\>")?;
     let words = body.split("\\|").collect::<Vec<_>>();
-    if words.iter().any(|word| word.is_empty() || !word.chars().all(|c|
-        c.is_ascii() && (c.is_alphanumeric() || c == '_') && keyword.contains(c))) {
+    if words.iter().any(|word| {
+        word.is_empty()
+            || !word
+                .chars()
+                .all(|c| c.is_ascii() && (c.is_alphanumeric() || c == '_') && keyword.contains(c))
+    }) {
         return None;
     }
     let mut chunks = Vec::new();
@@ -939,7 +961,9 @@ fn literal_word_union_chunks(source: &str, keyword: &VimKeyword) -> Option<Vec<S
             chunks.push(format!("{prefix}\\<\\%({current}\\)\\>"));
             current.clear();
         }
-        if !current.is_empty() { current.push_str("\\|"); }
+        if !current.is_empty() {
+            current.push_str("\\|");
+        }
         current.push_str(word);
     }
     chunks.push(format!("{prefix}\\<\\%({current}\\)\\>"));
@@ -1036,7 +1060,10 @@ fn delimited(s: &str) -> Result<(String, &str), String> {
     }
     let end = crate::vimscript::regex::delimited_pattern_end(s.as_bytes())
         .ok_or("unterminated syntax pattern")?;
-    Ok((s[delim.len_utf8()..end-delim.len_utf8()].to_owned(), &s[end..]))
+    Ok((
+        s[delim.len_utf8()..end - delim.len_utf8()].to_owned(),
+        &s[end..],
+    ))
 }
 fn attached_offsets(s: &str) -> Result<(PatternOffsets, &str), String> {
     if s.is_empty()
@@ -1206,7 +1233,9 @@ fn option_word(source: &str) -> Result<(String, &str), String> {
     // A space is a valid cchar, and may be the last byte in a declaration.
     // Consume it before the ordinary whitespace-delimited option scanner.
     let source = source.trim_start();
-    if source.get(..6).is_some_and(|prefix| prefix.eq_ignore_ascii_case("cchar="))
+    if source
+        .get(..6)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("cchar="))
         && source.as_bytes().get(6) == Some(&b' ')
     {
         return Ok((source[..7].to_owned(), source[7..].trim_start()));

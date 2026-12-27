@@ -5,9 +5,12 @@
 //! context) in its view.
 
 use super::*;
-use crate::diff::{CollapsibleRun, DiffLimits, DiffState, Hunk, LineEdit, LineSource, Side, SidePresentation, DIFF_CONTEXT_LINES};
+use crate::diff::state::{retained_pair_spans, DiffLineBasis};
+use crate::diff::{
+    CollapsibleRun, DiffLimits, DiffState, Hunk, LineEdit, LineSource, Side, SidePresentation,
+    DIFF_CONTEXT_LINES,
+};
 use crate::layout::{DiffLayoutInput, DiffMargin};
-use crate::diff::state::{DiffLineBasis, retained_pair_spans};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -93,7 +96,9 @@ impl Balance {
     /// on a side of `count` lines.
     fn changed_lines(&self, other: &Self, count: usize) -> Vec<Range<usize>> {
         let mut lines: Vec<usize> = Vec::new();
-        let mut differ = |a: &BTreeMap<usize, f32>, b: &BTreeMap<usize, f32>, line: fn(usize, usize) -> usize| {
+        let mut differ = |a: &BTreeMap<usize, f32>,
+                          b: &BTreeMap<usize, f32>,
+                          line: fn(usize, usize) -> usize| {
             for (key, value) in a.iter() {
                 if b.get(key) != Some(value) {
                     lines.push(line(*key, count));
@@ -106,7 +111,9 @@ impl Balance {
             }
         };
         differ(&self.lines, &other.lines, |line, _| line);
-        differ(&self.changes, &other.changes, |before, count| before.min(count.saturating_sub(1)));
+        differ(&self.changes, &other.changes, |before, count| {
+            before.min(count.saturating_sub(1))
+        });
         lines.sort_unstable();
         lines.dedup();
         lines.into_iter().map(|line| line..line + 1).collect()
@@ -134,13 +141,24 @@ pub(super) struct DiffTypingLine {
 }
 
 impl DiffTypingLine {
-    fn for_caret<P: TextMeasurementProvider>(base: &Document, new: &Core<P>, view: ViewId, diff: &DiffState) -> Option<Self> {
-        if !new.view_format(view).is_ok_and(|format| format.is_code()) { return None; }
-        let line = new.document().hard_line_at_offset(new.views[&view].commands.cursor())?;
+    fn for_caret<P: TextMeasurementProvider>(
+        base: &Document,
+        new: &Core<P>,
+        view: ViewId,
+        diff: &DiffState,
+    ) -> Option<Self> {
+        if !new.view_format(view).is_ok_and(|format| format.is_code()) {
+            return None;
+        }
+        let line = new
+            .document()
+            .hard_line_at_offset(new.views[&view].commands.cursor())?;
         let base_text = |index| {
             let projection = base.projection();
             let range = projection.hard_line_range(index)?;
-            if range.len() > crate::diff::inline::MAX_INLINE_LINE_BYTES { return None; }
+            if range.len() > crate::diff::inline::MAX_INLINE_LINE_BYTES {
+                return None;
+            }
             projection.text_tree().slice(range).ok()
         };
         let basis = match diff.line_basis(line)? {
@@ -151,22 +169,47 @@ impl DiffTypingLine {
         Some(Self { line, basis })
     }
 
-    pub(super) fn rebase(&self, document: &Document, change: &DocumentLayoutChange, layout: &mut ViewLayout) {
-        let DocumentLayoutChange::Local { old_line_count, new_line_count, new_hull, .. } = change else { return };
-        if !document.format().is_code() || old_line_count != new_line_count { return; }
+    pub(super) fn rebase(
+        &self,
+        document: &Document,
+        change: &DocumentLayoutChange,
+        layout: &mut ViewLayout,
+    ) {
+        let DocumentLayoutChange::Local {
+            old_line_count,
+            new_line_count,
+            new_hull,
+            ..
+        } = change
+        else {
+            return;
+        };
+        if !document.format().is_code() || old_line_count != new_line_count {
+            return;
+        }
         let projection = document.projection();
-        let Some(line) = projection.hard_line_range(self.line) else { return };
+        let Some(line) = projection.hard_line_range(self.line) else {
+            return;
+        };
         // A Code change is local to these bytes on both sides. No new break
         // is inside the hull, and an old break would have changed the count.
-        if new_hull.start < line.start || new_hull.end > line.end { return; }
+        if new_hull.start < line.start || new_hull.end > line.end {
+            return;
+        }
         let spans = match &self.basis {
             DiffLineBasis::Added => Vec::new(),
             DiffLineBasis::Single(base) | DiffLineBasis::Paired(base) => {
-                if line.len() > crate::diff::inline::MAX_INLINE_LINE_BYTES { return; }
-                let Ok(text) = projection.text_tree().slice(line.clone()) else { return };
+                if line.len() > crate::diff::inline::MAX_INLINE_LINE_BYTES {
+                    return;
+                }
+                let Ok(text) = projection.text_tree().slice(line.clone()) else {
+                    return;
+                };
                 match retained_pair_spans(base, &text) {
                     Some(spans) => spans.new,
-                    None if matches!(self.basis, DiffLineBasis::Single(_)) && base != &text => Vec::new(),
+                    None if matches!(self.basis, DiffLineBasis::Single(_)) && base != &text => {
+                        Vec::new()
+                    }
                     None => return,
                 }
             }
@@ -239,7 +282,9 @@ impl DiffSession {
 
     fn count_lines(state: &DiffState, base: &Document, new: &Document) -> (usize, usize) {
         let ends_empty = |doc: &Document| {
-            doc.projection().hard_line_range(doc.line_count().saturating_sub(1)).is_none_or(|line| line.is_empty())
+            doc.projection()
+                .hard_line_range(doc.line_count().saturating_sub(1))
+                .is_none_or(|line| line.is_empty())
         };
         state.line_totals(ends_empty(base), ends_empty(new))
     }
@@ -294,12 +339,18 @@ impl DiffSession {
         // Native clicks pass the first line after the divider's owner.
         // A gap can occupy the first folded line on the empty side.
         let folded = &self.installed(side).presentation.collapsed;
-        let by_divider = folded.binary_search_by_key(&line, |run| run.start).ok()
+        let by_divider = folded
+            .binary_search_by_key(&line, |run| run.start)
+            .ok()
             .and_then(|index| self.runs.get(index));
-        let Some(run) = by_divider.or_else(|| self.runs.iter().find(|run| {
-            let own = run.side(side);
-            own.start.checked_sub(1) == Some(line) || (own.start == 0 && own.end == line) || own.contains(&line)
-        })) else {
+        let Some(run) = by_divider.or_else(|| {
+            self.runs.iter().find(|run| {
+                let own = run.side(side);
+                own.start.checked_sub(1) == Some(line)
+                    || (own.start == 0 && own.end == line)
+                    || own.contains(&line)
+            })
+        }) else {
             return false;
         };
         self.opened.push(run.base.clone());
@@ -312,13 +363,25 @@ impl DiffSession {
         if !self.collapsed {
             return Vec::new();
         }
-        self.state.collapsible_runs(self.context_lines).into_iter()
-            .filter(|run| !self.opened.iter().any(|open| open.start < run.base.end && run.base.start < open.end))
+        self.state
+            .collapsible_runs(self.context_lines)
+            .into_iter()
+            .filter(|run| {
+                !self
+                    .opened
+                    .iter()
+                    .any(|open| open.start < run.base.end && run.base.start < open.end)
+            })
             .collect()
     }
 
     /// Record the runs a side's caret opened since the last sync.
-    fn take_opened<P: TextMeasurementProvider>(&mut self, core: &mut Core<P>, view: ViewId, side: Side) {
+    fn take_opened<P: TextMeasurementProvider>(
+        &mut self,
+        core: &mut Core<P>,
+        view: ViewId,
+        side: Side,
+    ) {
         for lines in core.take_opened_collapsed(view) {
             let base = match side {
                 Side::Base => lines,
@@ -336,19 +399,36 @@ impl DiffSession {
     /// A caret inside a run about to collapse moves beside it on first install
     /// or an explicit collapse toggle. Ordinary synchronization (including
     /// edits) keeps its run open. Returns whether a run opened.
-    fn keep_caret_visible<P: TextMeasurementProvider>(&mut self, core: &mut Core<P>, view: ViewId, side: Side,
-        runs: &[CollapsibleRun], presentation: &SidePresentation) -> Result<bool, CoreError> {
-        let Some(line) = core.diff_caret_line(view)? else { return Ok(false) };
-        let relocate = self.relocate_carets && !(side == Side::New && self.preserve_initial_live_caret);
+    fn keep_caret_visible<P: TextMeasurementProvider>(
+        &mut self,
+        core: &mut Core<P>,
+        view: ViewId,
+        side: Side,
+        runs: &[CollapsibleRun],
+        presentation: &SidePresentation,
+    ) -> Result<bool, CoreError> {
+        let Some(line) = core.diff_caret_line(view)? else {
+            return Ok(false);
+        };
+        let relocate =
+            self.relocate_carets && !(side == Side::New && self.preserve_initial_live_caret);
         let installed = &self.installed(side).presentation.collapsed;
-        let Some(index) = runs.iter().position(|run| run.side(side).contains(&line)) else { return Ok(false) };
+        let Some(index) = runs.iter().position(|run| run.side(side).contains(&line)) else {
+            return Ok(false);
+        };
         let run = &runs[index];
         let own = presentation.collapsed[index].clone();
         if !own.contains(&line) {
             let range = core.document().projection().hard_line_range(line);
             let commands = &core.views[&view].commands;
-            if commands.mode() == Mode::Normal && range.is_some_and(|r| commands.cursor() == r.start) { return Ok(false); }
-            if relocate && core.place_diff_caret(view, line)? { return Ok(false); }
+            if commands.mode() == Mode::Normal
+                && range.is_some_and(|r| commands.cursor() == r.start)
+            {
+                return Ok(false);
+            }
+            if relocate && core.place_diff_caret(view, line)? {
+                return Ok(false);
+            }
             self.opened.push(run.base.clone());
             return Ok(true);
         }
@@ -356,11 +436,12 @@ impl DiffSession {
             return Ok(false);
         }
         let count = core.document().line_count();
-        let beside = if own.start == 0 || (own.end < count && own.end - line <= line + 1 - own.start) {
-            own.end
-        } else {
-            own.start - 1
-        };
+        let beside =
+            if own.start == 0 || (own.end < count && own.end - line <= line + 1 - own.start) {
+                own.end
+            } else {
+                own.start - 1
+            };
         if relocate && beside < count && core.place_diff_caret(view, beside)? {
             return Ok(false);
         }
@@ -385,7 +466,10 @@ impl DiffSession {
     /// the live document re-diffs only around it; anything else, including
     /// undo, reload or a changed base, recomputes from scratch.
     pub fn update(&mut self, base: &Document, new: &Document) -> DiffSync {
-        if base.id() != self.base_document || base.revision() != self.base_revision || new.id() != self.new_document {
+        if base.id() != self.base_document
+            || base.revision() != self.base_revision
+            || new.id() != self.new_document
+        {
             self.recompute(base, new);
             return DiffSync::Full;
         }
@@ -398,7 +482,8 @@ impl DiffSession {
             .and_then(|chain| line_edit(new, &chain[0]));
         match edit {
             Some(edit) if edit.fits(self.state.new_line_count(), new.line_count()) => {
-                self.state.apply_edit(&DocumentLines(base), &DocumentLines(new), edit);
+                self.state
+                    .apply_edit(&DocumentLines(base), &DocumentLines(new), edit);
                 self.line_totals = Self::count_lines(&self.state, base, new);
                 self.new_revision = new.revision();
                 self.remap_installed_new_side(edit);
@@ -435,34 +520,74 @@ impl DiffSession {
             return;
         }
         let presentation = &mut side.presentation;
-        presentation.lines = presentation.lines.drain(..).flat_map(|lines| edit.map_surviving(lines)).collect();
-        presentation.text = presentation.text.drain(..).filter_map(|(line, span)| Some((edit.map_line(line)?, span))).collect();
-        presentation.fillers = presentation.fillers.drain(..)
-            .filter_map(|filler| Some(crate::diff::Filler { before_line: edit.map_boundary(filler.before_line)?, ..filler }))
+        presentation.lines = presentation
+            .lines
+            .drain(..)
+            .flat_map(|lines| edit.map_surviving(lines))
             .collect();
-        presentation.gaps = presentation.gaps.drain(..).filter_map(|line| edit.map_line(line)).collect();
-        presentation.collapsed = presentation.collapsed.drain(..).filter_map(|run| edit.map_range(run)).collect();
+        presentation.text = presentation
+            .text
+            .drain(..)
+            .filter_map(|(line, span)| Some((edit.map_line(line)?, span)))
+            .collect();
+        presentation.fillers = presentation
+            .fillers
+            .drain(..)
+            .filter_map(|filler| {
+                Some(crate::diff::Filler {
+                    before_line: edit.map_boundary(filler.before_line)?,
+                    ..filler
+                })
+            })
+            .collect();
+        presentation.gaps = presentation
+            .gaps
+            .drain(..)
+            .filter_map(|line| edit.map_line(line))
+            .collect();
+        presentation.collapsed = presentation
+            .collapsed
+            .drain(..)
+            .filter_map(|run| edit.map_range(run))
+            .collect();
         let balance = &mut side.balance;
-        balance.lines = std::mem::take(&mut balance.lines).into_iter()
-            .filter_map(|(line, points)| Some((edit.map_line(line)?, points))).collect();
-        balance.changes = std::mem::take(&mut balance.changes).into_iter()
-            .filter_map(|(before, points)| Some((edit.map_boundary(before)?, points))).collect();
+        balance.lines = std::mem::take(&mut balance.lines)
+            .into_iter()
+            .filter_map(|(line, points)| Some((edit.map_line(line)?, points)))
+            .collect();
+        balance.changes = std::mem::take(&mut balance.changes)
+            .into_iter()
+            .filter_map(|(before, points)| Some((edit.map_boundary(before)?, points)))
+            .collect();
     }
 
     /// Whether `side`'s installed presentation describes `view` showing
     /// `document` as it is now.
     fn is_current(&self, side: Side, view: ViewId, document: &Document) -> bool {
         let installed = self.installed(side);
-        installed.view == Some(view) && installed.document == Some((document.id(), document.revision()))
+        installed.view == Some(view)
+            && installed.document == Some((document.id(), document.revision()))
     }
 
     /// Publish each pane's own bound to its peer. Reading only natural bounds
     /// lets a shared range shrink again after an edit, collapse or rewrap.
     fn share_scroll_bounds<P: TextMeasurementProvider, Q: TextMeasurementProvider>(
-        &self, base: &mut Core<P>, base_view: ViewId, new: &mut Core<Q>, new_view: ViewId,
+        &self,
+        base: &mut Core<P>,
+        base_view: ViewId,
+        new: &mut Core<Q>,
+        new_view: ViewId,
     ) -> Result<(), CoreError> {
-        let left = &mut base.views.get_mut(&base_view).ok_or(CoreError::UnknownView(base_view))?.layout;
-        let right = &mut new.views.get_mut(&new_view).ok_or(CoreError::UnknownView(new_view))?.layout;
+        let left = &mut base
+            .views
+            .get_mut(&base_view)
+            .ok_or(CoreError::UnknownView(base_view))?
+            .layout;
+        let right = &mut new
+            .views
+            .get_mut(&new_view)
+            .ok_or(CoreError::UnknownView(new_view))?
+            .layout;
         let left_bound = left.own_vertical_bound();
         left.set_diff_peer_bound(self.aligned.then(|| right.own_vertical_bound()));
         right.set_diff_peer_bound(self.aligned.then_some(left_bound));
@@ -473,13 +598,20 @@ impl DiffSession {
     /// filler spanning hundreds of rows has no meaningful text-line fraction.
     /// Returns which views need to republish geometry or scrollbar state.
     pub fn sync_scroll<P: TextMeasurementProvider, Q: TextMeasurementProvider>(
-        &mut self, base: &mut Core<P>, base_view: ViewId, new: &mut Core<Q>, new_view: ViewId, leader: Side,
+        &mut self,
+        base: &mut Core<P>,
+        base_view: ViewId,
+        new: &mut Core<Q>,
+        new_view: ViewId,
+        leader: Side,
     ) -> Result<(bool, bool), CoreError> {
         // Each side answers for its own view: a diff's live view is Code.
         base.focus_view(base_view);
         new.focus_view(new_view);
-        if !self.aligned || !self.is_current(Side::Base, base_view, base.document())
-            || !self.is_current(Side::New, new_view, new.document()) {
+        if !self.aligned
+            || !self.is_current(Side::Base, base_view, base.document())
+            || !self.is_current(Side::New, new_view, new.document())
+        {
             return Ok((false, false));
         }
         let before_base = base.viewport_state(base_view)?;
@@ -502,35 +634,63 @@ impl DiffSession {
         if end {
             // The shorter pane can reach its EOF before its peer knows the
             // height of its last row. A thumb drag to the end refines both.
-            if new_request == Some(f32::MAX) && !base.views[&base_view].layout.own_vertical_bound().exact {
+            if new_request == Some(f32::MAX)
+                && !base.views[&base_view].layout.own_vertical_bound().exact
+            {
                 base.materialize_requested_viewport(base_view, before_base.left(), f32::MAX)?;
-            } else if base_request == Some(f32::MAX) && !new.views[&new_view].layout.own_vertical_bound().exact {
+            } else if base_request == Some(f32::MAX)
+                && !new.views[&new_view].layout.own_vertical_bound().exact
+            {
                 new.materialize_requested_viewport(new_view, before_new.left(), f32::MAX)?;
             }
         }
         for _ in 0..3 {
             self.share_scroll_bounds(base, base_view, new, new_view)?;
             let range = &base.views[&base_view].layout;
-            let top = if end { range.estimated_maximum_viewport_top() }
-                else { range.maximum_viewport_top().map_or(requested_top, |max| requested_top.min(max)) };
+            let top = if end {
+                range.estimated_maximum_viewport_top()
+            } else {
+                range
+                    .maximum_viewport_top()
+                    .map_or(requested_top, |max| requested_top.min(max))
+            };
             let move_base = base.views[&base_view].layout.viewport_top() != top;
             let move_new = new.views[&new_view].layout.viewport_top() != top;
-            if !move_base && !move_new { break; }
-            if move_base { base.materialize_requested_viewport(base_view, before_base.left(), top)?; }
-            if move_new { new.materialize_requested_viewport(new_view, before_new.left(), top)?; }
+            if !move_base && !move_new {
+                break;
+            }
+            if move_base {
+                base.materialize_requested_viewport(base_view, before_base.left(), top)?;
+            }
+            if move_new {
+                new.materialize_requested_viewport(new_view, before_new.left(), top)?;
+            }
             // Newly measured lines may differ from their counterparts.
             let (base_balanced, new_balanced) = self.balance(base, base_view, new, new_view)?;
             presented = (presented.0 | base_balanced, presented.1 | new_balanced);
-            let leader_balanced = match leader { Side::New => new_balanced, Side::Base => base_balanced };
+            let leader_balanced = match leader {
+                Side::New => new_balanced,
+                Side::Base => base_balanced,
+            };
             if request.is_none() && !end && leader_balanced {
                 requested_top = leader_top(base, new);
             }
         }
         self.share_scroll_bounds(base, base_view, new, new_view)?;
-        base.views.get_mut(&base_view).unwrap().layout.diff_scroll_request = None;
-        new.views.get_mut(&new_view).unwrap().layout.diff_scroll_request = None;
-        Ok((presented.0 || before_base != base.viewport_state(base_view)?,
-            presented.1 || before_new != new.viewport_state(new_view)?))
+        base.views
+            .get_mut(&base_view)
+            .unwrap()
+            .layout
+            .diff_scroll_request = None;
+        new.views
+            .get_mut(&new_view)
+            .unwrap()
+            .layout
+            .diff_scroll_request = None;
+        Ok((
+            presented.0 || before_base != base.viewport_state(base_view)?,
+            presented.1 || before_new != new.viewport_state(new_view)?,
+        ))
     }
 
     /// Keep the aligned sides level where their heights differ: an unchanged
@@ -540,23 +700,50 @@ impl DiffSession {
     /// side's heights changed since the last call. Returns whether each
     /// side's presentation changed.
     fn balance<P: TextMeasurementProvider, Q: TextMeasurementProvider>(
-        &mut self, base: &mut Core<P>, base_view: ViewId, new: &mut Core<Q>, new_view: ViewId,
+        &mut self,
+        base: &mut Core<P>,
+        base_view: ViewId,
+        new: &mut Core<Q>,
+        new_view: ViewId,
     ) -> Result<(bool, bool), CoreError> {
         // Changes wait in the views until their presentation is current.
-        if !self.is_current(Side::Base, base_view, base.document()) || !self.is_current(Side::New, new_view, new.document()) {
+        if !self.is_current(Side::Base, base_view, base.document())
+            || !self.is_current(Side::New, new_view, new.document())
+        {
             return Ok((false, false));
         }
-        let base_changes = base.views.get_mut(&base_view).ok_or(CoreError::UnknownView(base_view))?.layout.take_height_changes();
-        let new_changes = new.views.get_mut(&new_view).ok_or(CoreError::UnknownView(new_view))?.layout.take_height_changes();
+        let base_changes = base
+            .views
+            .get_mut(&base_view)
+            .ok_or(CoreError::UnknownView(base_view))?
+            .layout
+            .take_height_changes();
+        let new_changes = new
+            .views
+            .get_mut(&new_view)
+            .ok_or(CoreError::UnknownView(new_view))?
+            .layout
+            .take_height_changes();
         if !self.aligned || (base_changes.is_empty() && new_changes.is_empty()) {
             return Ok((false, false));
         }
         let heights = [
-            SideHeights::new(&base.views[&base_view].layout, self.installed(Side::Base), base.document().line_count()),
-            SideHeights::new(&new.views[&new_view].layout, self.installed(Side::New), new.document().line_count()),
+            SideHeights::new(
+                &base.views[&base_view].layout,
+                self.installed(Side::Base),
+                base.document().line_count(),
+            ),
+            SideHeights::new(
+                &new.views[&new_view].layout,
+                self.installed(Side::New),
+                new.document().line_count(),
+            ),
         ];
         let changes = [&base_changes, &new_changes];
-        let mut next = [self.installed(Side::Base).balance.clone(), self.installed(Side::New).balance.clone()];
+        let mut next = [
+            self.installed(Side::Base).balance.clone(),
+            self.installed(Side::New).balance.clone(),
+        ];
         for (base_lines, new_lines, equal) in self.state.regions() {
             let lines = [base_lines, new_lines];
             if equal {
@@ -567,7 +754,10 @@ impl DiffSession {
                         break;
                     }
                     for changed in &changes[side].ranges {
-                        let (start, end) = (changed.start.max(lines[side].start), changed.end.min(lines[side].end));
+                        let (start, end) = (
+                            changed.start.max(lines[side].start),
+                            changed.end.min(lines[side].end),
+                        );
                         if start < end {
                             touched.push(start - lines[side].start..end - lines[side].start);
                         }
@@ -575,20 +765,29 @@ impl DiffSession {
                 }
                 for offsets in merge_ranges(touched) {
                     for (side, balance) in next.iter_mut().enumerate() {
-                        let own = lines[side].start + offsets.start..lines[side].start + offsets.end;
-                        let inside = own.start.max(lines[side].start + 1)..own.end.min(lines[side].end);
+                        let own =
+                            lines[side].start + offsets.start..lines[side].start + offsets.end;
+                        let inside =
+                            own.start.max(lines[side].start + 1)..own.end.min(lines[side].end);
                         clear(&mut balance.lines, own);
                         clear(&mut balance.changes, inside);
                     }
                     balance_unchanged(&heights, [&lines[0], &lines[1]], offsets, &mut next)?;
                 }
             } else {
-                let touched = (0..2).any(|side| changes[side].all || changes[side].ranges.iter()
-                    .any(|changed| changed.start <= lines[side].end && lines[side].start <= changed.end));
+                let touched = (0..2).any(|side| {
+                    changes[side].all
+                        || changes[side].ranges.iter().any(|changed| {
+                            changed.start <= lines[side].end && lines[side].start <= changed.end
+                        })
+                });
                 if !touched {
                     continue;
                 }
-                let content = [heights[0].content(lines[0].clone())?, heights[1].content(lines[1].clone())?];
+                let content = [
+                    heights[0].content(lines[0].clone())?,
+                    heights[1].content(lines[1].clone())?,
+                ];
                 let tallest = content[0].max(content[1]);
                 for (side, balance) in next.iter_mut().enumerate() {
                     let own = &lines[side];
@@ -617,13 +816,29 @@ impl DiffSession {
 
     /// Install `side` again with a new balance, relaying out only the lines
     /// whose margins it changes.
-    fn install_balance<P: TextMeasurementProvider>(&mut self, core: &mut Core<P>, view: ViewId, side: Side,
-        balance: Balance) -> Result<(), CoreError> {
+    fn install_balance<P: TextMeasurementProvider>(
+        &mut self,
+        core: &mut Core<P>,
+        view: ViewId,
+        side: Side,
+        balance: Balance,
+    ) -> Result<(), CoreError> {
         let installed = self.installed(side);
         let count = core.document().line_count();
         let changed = installed.balance.changed_lines(&balance, count);
-        let filler_points = if installed.aligned { installed.row_points } else { 0.0 };
-        let input = layout_input(core.document(), side, &installed.presentation, &balance, filler_points, installed.row_points);
+        let filler_points = if installed.aligned {
+            installed.row_points
+        } else {
+            0.0
+        };
+        let input = layout_input(
+            core.document(),
+            side,
+            &installed.presentation,
+            &balance,
+            filler_points,
+            installed.row_points,
+        );
         let collapsed = installed.presentation.collapsed.clone();
         core.install_diff_presentation(view, Some(Arc::new(input)), Some(&changed), &collapsed)?;
         self.installed_mut(side).balance = balance;
@@ -641,25 +856,42 @@ impl DiffSession {
         // Each side answers for its own view: a diff's live view is Code.
         base.focus_view(base_view);
         new.focus_view(new_view);
-        new.views.get_mut(&new_view).ok_or(CoreError::UnknownView(new_view))?.diff_typing_line = None;
+        new.views
+            .get_mut(&new_view)
+            .ok_or(CoreError::UnknownView(new_view))?
+            .diff_typing_line = None;
         // The base is highlighted in the live buffer's language, however that
         // was chosen, from the first sync through reloads and later choices.
-        base.follow_code_language(new.code_language_detection().and_then(|detection| detection.language.as_deref()));
-        let live_changed = (self.new_document, self.new_revision) != (new.document().id(), new.document().revision())
-            || new.views[&new_view].layout.awaits_live_diff(new.document().id(), new.document().revision());
+        base.follow_code_language(
+            new.code_language_detection()
+                .and_then(|detection| detection.language.as_deref()),
+        );
+        let live_changed = (self.new_document, self.new_revision)
+            != (new.document().id(), new.document().revision())
+            || new.views[&new_view]
+                .layout
+                .awaits_live_diff(new.document().id(), new.document().revision());
         let sync = self.update(base.document(), new.document());
         self.take_opened(base, base_view, Side::Base);
         self.take_opened(new, new_view, Side::New);
         let mut runs = self.current_runs();
-        let mut left = self.state.folded_presentation(Side::Base, self.aligned, &runs);
-        let mut right = self.state.folded_presentation(Side::New, self.aligned, &runs);
+        let mut left = self
+            .state
+            .folded_presentation(Side::Base, self.aligned, &runs);
+        let mut right = self
+            .state
+            .folded_presentation(Side::New, self.aligned, &runs);
         if !runs.is_empty() {
             let opened = self.keep_caret_visible(base, base_view, Side::Base, &runs, &left)?
                 | self.keep_caret_visible(new, new_view, Side::New, &runs, &right)?;
             if opened {
                 runs = self.current_runs();
-                left = self.state.folded_presentation(Side::Base, self.aligned, &runs);
-                right = self.state.folded_presentation(Side::New, self.aligned, &runs);
+                left = self
+                    .state
+                    .folded_presentation(Side::Base, self.aligned, &runs);
+                right = self
+                    .state
+                    .folded_presentation(Side::New, self.aligned, &runs);
             }
         }
         self.relocate_carets = false;
@@ -672,8 +904,12 @@ impl DiffSession {
         self.share_scroll_bounds(base, base_view, new, new_view)?;
         let base_layout = &base.views[&base_view].layout;
         let live_layout = &new.views[&new_view].layout;
-        if self.aligned && live_changed && (base_layout.viewport_top() != live_layout.viewport_top()
-            || base_layout.diff_scroll_request.is_some() || live_layout.diff_scroll_request.is_some()) {
+        if self.aligned
+            && live_changed
+            && (base_layout.viewport_top() != live_layout.viewport_top()
+                || base_layout.diff_scroll_request.is_some()
+                || live_layout.diff_scroll_request.is_some())
+        {
             // A live edit has already preserved its text anchor and revealed
             // the caret. The base may be anchored to text below growing
             // filler: settle it from the live side before either pane draws.
@@ -682,18 +918,27 @@ impl DiffSession {
         if first_frame {
             // Both final viewports are known. Start their workers together
             // and share the first-paint grace period, whichever paints first.
-            let deadline = std::time::Instant::now() + crate::document::syntax::service::SYNTAX_PRESENTATION_WAIT;
+            let deadline = std::time::Instant::now()
+                + crate::document::syntax::service::SYNTAX_PRESENTATION_WAIT;
             base.request_view_syntax(base_view, deadline);
             new.request_view_syntax(new_view, deadline);
         }
         self.runs = runs;
         let typing = DiffTypingLine::for_caret(base.document(), new, new_view, &self.state);
-        new.views.get_mut(&new_view).expect("installed live view").diff_typing_line = typing;
+        new.views
+            .get_mut(&new_view)
+            .expect("installed live view")
+            .diff_typing_line = typing;
         Ok(sync)
     }
 
-    fn install<P: TextMeasurementProvider>(&mut self, core: &mut Core<P>, view: ViewId, side: Side,
-        presentation: SidePresentation) -> Result<(), CoreError> {
+    fn install<P: TextMeasurementProvider>(
+        &mut self,
+        core: &mut Core<P>,
+        view: ViewId,
+        side: Side,
+        presentation: SidePresentation,
+    ) -> Result<(), CoreError> {
         let row_points = core.diff_filler_line_height(view)?;
         let document = (core.document().id(), core.document().revision());
         let installed = self.installed(side);
@@ -705,23 +950,63 @@ impl DiffSession {
         // full history rebase already discarded the layout's margins and
         // elisions, even when the session's saved presentation still matches.
         let layout = &core.views[&view].layout;
-        if comparable && installed.document == Some(document) && installed.presentation == presentation
+        if comparable
+            && installed.document == Some(document)
+            && installed.presentation == presentation
             && layout.has_current_diff(document.0, document.1)
-            && layout.elided().runs().iter().eq(presentation.collapsed.iter().filter(|run| !run.is_empty())) {
+            && layout
+                .elided()
+                .runs()
+                .iter()
+                .eq(presentation.collapsed.iter().filter(|run| !run.is_empty()))
+        {
             return Ok(());
         }
         // Balance found for the lines as they were stays until those lines
         // are compared again; a full relayout compares every line.
-        let balance = if comparable { installed.balance.clone() } else { Balance::default() };
+        let balance = if comparable {
+            installed.balance.clone()
+        } else {
+            Balance::default()
+        };
         let filler_points = if self.aligned { row_points } else { 0.0 };
         let count = core.document().line_count();
-        let changed = comparable.then(|| changed_lines(
-            Margins { presentation: &installed.presentation, balance: &installed.balance, filler_points },
-            Margins { presentation: &presentation, balance: &balance, filler_points }, count));
-        let input = layout_input(core.document(), side, &presentation, &balance, filler_points, row_points);
-        core.install_diff_presentation(view, Some(Arc::new(input)), changed.as_deref(), &presentation.collapsed)?;
+        let changed = comparable.then(|| {
+            changed_lines(
+                Margins {
+                    presentation: &installed.presentation,
+                    balance: &installed.balance,
+                    filler_points,
+                },
+                Margins {
+                    presentation: &presentation,
+                    balance: &balance,
+                    filler_points,
+                },
+                count,
+            )
+        });
+        let input = layout_input(
+            core.document(),
+            side,
+            &presentation,
+            &balance,
+            filler_points,
+            row_points,
+        );
+        core.install_diff_presentation(
+            view,
+            Some(Arc::new(input)),
+            changed.as_deref(),
+            &presentation.collapsed,
+        )?;
         *self.installed_mut(side) = InstalledSide {
-            view: Some(view), document: Some(document), presentation, balance, aligned: self.aligned, row_points,
+            view: Some(view),
+            document: Some(document),
+            presentation,
+            balance,
+            aligned: self.aligned,
+            row_points,
         };
         Ok(())
     }
@@ -750,17 +1035,30 @@ impl DiffSession {
         }
         let count = new.document().line_count();
         let target = |hunk: &Hunk| hunk.new.start.min(count.saturating_sub(1));
-        let cursor = new.views.get(&new_view).ok_or(CoreError::UnknownView(new_view))?.commands.cursor();
+        let cursor = new
+            .views
+            .get(&new_view)
+            .ok_or(CoreError::UnknownView(new_view))?
+            .commands
+            .cursor();
         let cursor_line = new.document().hard_line_at_offset(cursor).unwrap_or(0);
         let index = match direction {
-            ChangeDirection::Next => hunks.iter().position(|hunk| target(hunk) > cursor_line).unwrap_or(0),
-            ChangeDirection::Previous => {
-                hunks.iter().rposition(|hunk| target(hunk) < cursor_line).unwrap_or(hunks.len() - 1)
-            }
+            ChangeDirection::Next => hunks
+                .iter()
+                .position(|hunk| target(hunk) > cursor_line)
+                .unwrap_or(0),
+            ChangeDirection::Previous => hunks
+                .iter()
+                .rposition(|hunk| target(hunk) < cursor_line)
+                .unwrap_or(hunks.len() - 1),
         };
         let hunk = &hunks[index];
         let caret_line = target(hunk);
-        let offset = new.document().projection().hard_line_range(caret_line).map_or(0, |range| range.start);
+        let offset = new
+            .document()
+            .projection()
+            .hard_line_range(caret_line)
+            .map_or(0, |range| range.start);
         let revision = new.document().revision();
         new.handle(
             new_view,
@@ -773,7 +1071,12 @@ impl DiffSession {
         )?;
         let scrolled = self.position_change(base, base_view, new, new_view, hunk, caret_line)?;
         self.sync_scroll(base, base_view, new, new_view, Side::New)?;
-        Ok(Some(ChangeNavigation { change: index, change_count: hunks.len(), caret_line, scrolled }))
+        Ok(Some(ChangeNavigation {
+            change: index,
+            change_count: hunks.len(),
+            caret_line,
+            scrolled,
+        }))
     }
 
     /// Scroll both views to show `hunk`.
@@ -795,7 +1098,9 @@ impl DiffSession {
             let (top, height) = core_view;
             block.start >= top - 0.5 && block.end <= top + height + 0.5
         };
-        if shows(viewport(new, new_view)?, &new_block) && shows(viewport(base, base_view)?, &base_block) {
+        if shows(viewport(new, new_view)?, &new_block)
+            && shows(viewport(base, base_view)?, &base_block)
+        {
             return Ok(false);
         }
         // A newly materialized region can refine the heights it was placed
@@ -812,9 +1117,14 @@ impl DiffSession {
                 block.start + height / 2.0 - view_height / 2.0
             } else {
                 let below_context = block.start - self.context_lines as f64 * new_row;
-                let caret = side_block(new, new_view, new_side, caret_line..caret_line + 1, new_row)?;
+                let caret =
+                    side_block(new, new_view, new_side, caret_line..caret_line + 1, new_row)?;
                 let caret_shows = caret.end <= below_context + view_height;
-                if view_height / new_row > self.context_lines as f64 + 1.0 || caret_shows { below_context } else { block.start }
+                if view_height / new_row > self.context_lines as f64 + 1.0 || caret_shows {
+                    below_context
+                } else {
+                    block.start
+                }
             };
             let left = new.views[&new_view].layout.viewport_left();
             new.materialize_requested_viewport(new_view, left, requested.max(0.0) as f32)?;
@@ -826,7 +1136,9 @@ impl DiffSession {
             }
         }
         // Aligned navigation uses the live pane's origin in both views.
-        if self.aligned { return Ok(true); }
+        if self.aligned {
+            return Ok(true);
+        }
         for _ in 0..3 {
             let block = side_block(new, new_view, new_side, hunk.new.clone(), new_row)?;
             let other = side_block(base, base_view, base_side, hunk.base.clone(), base_row)?;
@@ -843,21 +1155,39 @@ impl DiffSession {
 
     /// Size a scrollbar export without measuring the geometry of every mark.
     pub(crate) fn scrollbar_mark_info<P: TextMeasurementProvider>(
-        &self, core: &Core<P>, view: ViewId, side: Side,
+        &self,
+        core: &Core<P>,
+        view: ViewId,
+        side: Side,
     ) -> Result<(usize, f32), CoreError> {
         core.focus_view(view);
         let installed = self.installed(side);
         let layout = core.layout(view).ok_or(CoreError::UnknownView(view))?;
-        let extent = if layout.has_shared_scroll_range() && layout.estimated_maximum_viewport_top() > 0.0 {
-            layout.estimated_maximum_viewport_top() + layout.height()
+        let extent =
+            if layout.has_shared_scroll_range() && layout.estimated_maximum_viewport_top() > 0.0 {
+                layout.estimated_maximum_viewport_top() + layout.height()
+            } else {
+                layout
+                    .hard_line_prefix_height(core.document().line_count())
+                    .map_err(LayoutError::from)?
+                    .height() as f32
+            };
+        if !self.is_current(side, view, core.document()) {
+            return Ok((0, extent));
+        }
+        let other = if installed.aligned {
+            installed.presentation.fillers.len()
         } else {
-            layout.hard_line_prefix_height(core.document().line_count()).map_err(LayoutError::from)?.height() as f32
-        };
-        if !self.is_current(side, view, core.document()) { return Ok((0, extent)); }
-        let other = if installed.aligned { installed.presentation.fillers.len() } else {
-            self.state.regions().filter(|(base, new, equal)| !equal && match side {
-                Side::Base => base.is_empty(), Side::New => new.is_empty(),
-            }).count()
+            self.state
+                .regions()
+                .filter(|(base, new, equal)| {
+                    !equal
+                        && match side {
+                            Side::Base => base.is_empty(),
+                            Side::New => new.is_empty(),
+                        }
+                })
+                .count()
         };
         Ok((installed.presentation.lines.len() + other, extent))
     }
@@ -876,27 +1206,47 @@ impl DiffSession {
         let installed = self.installed(side);
         let count = core.document().line_count();
         let (mark_count, extent) = self.scrollbar_mark_info(core, view, side)?;
-        if mark_count == 0 { return Ok((Vec::new(), extent)); }
-        let row = f64::from(installed.row_points * core.layout(view).ok_or(CoreError::UnknownView(view))?.scale());
+        if mark_count == 0 {
+            return Ok((Vec::new(), extent));
+        }
+        let row = f64::from(
+            installed.row_points
+                * core
+                    .layout(view)
+                    .ok_or(CoreError::UnknownView(view))?
+                    .scale(),
+        );
         let own = side == Side::New;
         let presentation = &installed.presentation;
         let mut marks = Vec::with_capacity(mark_count);
         for range in &presentation.lines {
             let block = side_block(core, view, installed, range.start..range.end, 0.0)?;
-            marks.push(ScrollbarMark { top: block.start as f32, bottom: block.end as f32, added: own });
+            marks.push(ScrollbarMark {
+                top: block.start as f32,
+                bottom: block.end as f32,
+                added: own,
+            });
         }
         if installed.aligned {
             for filler in &presentation.fillers {
                 let line = filler.before_line.min(count);
                 let block = side_block(core, view, installed, line..line, row)?;
-                marks.push(ScrollbarMark { top: block.start as f32, bottom: block.end as f32, added: !own });
+                marks.push(ScrollbarMark {
+                    top: block.start as f32,
+                    bottom: block.end as f32,
+                    added: !own,
+                });
             }
         } else {
             for hunk in self.state.hunks() {
                 let lines = hunk.side(side);
                 if lines.is_empty() {
                     let block = side_block(core, view, installed, lines.start..lines.start, 0.0)?;
-                    marks.push(ScrollbarMark { top: block.start as f32, bottom: block.start as f32, added: !own });
+                    marks.push(ScrollbarMark {
+                        top: block.start as f32,
+                        bottom: block.start as f32,
+                        added: !own,
+                    });
                 }
             }
         }
@@ -905,15 +1255,24 @@ impl DiffSession {
     }
 
     /// Remove diff presentation from a view, for leaving diff mode.
-    pub fn clear<P: TextMeasurementProvider>(core: &mut Core<P>, view: ViewId) -> Result<(), CoreError> {
+    pub fn clear<P: TextMeasurementProvider>(
+        core: &mut Core<P>,
+        view: ViewId,
+    ) -> Result<(), CoreError> {
         core.install_diff_presentation(view, None, None, &[])
     }
 }
 
 /// The current viewport top and height of a view, in layout units.
-fn viewport<P: TextMeasurementProvider>(core: &Core<P>, view: ViewId) -> Result<(f64, f64), CoreError> {
+fn viewport<P: TextMeasurementProvider>(
+    core: &Core<P>,
+    view: ViewId,
+) -> Result<(f64, f64), CoreError> {
     let view = core.views.get(&view).ok_or(CoreError::UnknownView(view))?;
-    Ok((f64::from(view.layout.viewport_top()), f64::from(view.layout.height())))
+    Ok((
+        f64::from(view.layout.viewport_top()),
+        f64::from(view.layout.height()),
+    ))
 }
 
 /// The vertical extent of `lines` on one side, in layout units, including
@@ -931,7 +1290,10 @@ fn side_block<P: TextMeasurementProvider>(
     let layout = core.layout(view).ok_or(CoreError::UnknownView(view))?;
     let count = core.document().line_count();
     let prefix = |line: usize| -> Result<f64, CoreError> {
-        Ok(layout.hard_line_prefix_height(line.min(count)).map_err(LayoutError::from)?.height())
+        Ok(layout
+            .hard_line_prefix_height(line.min(count))
+            .map_err(LayoutError::from)?
+            .height())
     };
     let presentation = &installed.presentation;
     let scale = f64::from(layout.scale());
@@ -941,31 +1303,62 @@ fn side_block<P: TextMeasurementProvider>(
         if row == 0.0 {
             return 0.0;
         }
-        let first = presentation.fillers.partition_point(|filler| filler.before_line < line);
-        let rows: usize = presentation.fillers[first..].iter().take_while(|filler| filler.before_line == line)
-            .map(|filler| filler.lines).sum();
-        let balance = installed.balance.changes.get(&line).map_or(0.0, |points| f64::from(*points) * scale);
+        let first = presentation
+            .fillers
+            .partition_point(|filler| filler.before_line < line);
+        let rows: usize = presentation.fillers[first..]
+            .iter()
+            .take_while(|filler| filler.before_line == line)
+            .map(|filler| filler.lines)
+            .sum();
+        let balance = installed
+            .balance
+            .changes
+            .get(&line)
+            .map_or(0.0, |points| f64::from(*points) * scale);
         (rows as f64 * row + balance).max(0.0)
     };
-    let start = if lines.start < count { prefix(lines.start)? } else { (prefix(count)? - filler(count)).max(0.0) };
-    let end = if lines.end < count { prefix(lines.end)? + filler(lines.end) } else { prefix(count)? };
+    let start = if lines.start < count {
+        prefix(lines.start)?
+    } else {
+        (prefix(count)? - filler(count)).max(0.0)
+    };
+    let end = if lines.end < count {
+        prefix(lines.end)? + filler(lines.end)
+    } else {
+        prefix(count)?
+    };
     Ok(start..end.max(start))
 }
 
 /// The hard-line edit described by one bounded formatted change, in the
 /// current document's numbering.
-fn line_edit(document: &Document, change: &crate::document::LocalFormattedChange) -> Option<LineEdit> {
+fn line_edit(
+    document: &Document,
+    change: &crate::document::LocalFormattedChange,
+) -> Option<LineEdit> {
     let start = document.hard_line_at_offset(change.new.start)?;
     let new_end = document.hard_line_at_offset(change.new.end)? + 1;
     let delta = change.new_line_count as isize - change.old_line_count as isize;
     let old_end = new_end as isize - delta;
-    (old_end >= start as isize && change.new_line_count == document.line_count())
-        .then_some(LineEdit { start, old_end: old_end as usize, new_end })
+    (old_end >= start as isize && change.new_line_count == document.line_count()).then_some(
+        LineEdit {
+            start,
+            old_end: old_end as usize,
+            new_end,
+        },
+    )
 }
 
 /// Convert one side's presentation from hard lines to formatted offsets.
-fn layout_input(document: &Document, side: Side, presentation: &SidePresentation, balance: &Balance,
-    filler_points: f32, row_points: f32) -> DiffLayoutInput {
+fn layout_input(
+    document: &Document,
+    side: Side,
+    presentation: &SidePresentation,
+    balance: &Balance,
+    filler_points: f32,
+    row_points: f32,
+) -> DiffLayoutInput {
     let projection = document.projection();
     let count = document.line_count();
     let line = |index: usize| projection.hard_line_range(index.min(count.saturating_sub(1)));
@@ -988,7 +1381,11 @@ fn layout_input(document: &Document, side: Side, presentation: &SidePresentation
             }
         }
     }
-    let margins = Margins { presentation, balance, filler_points };
+    let margins = Margins {
+        presentation,
+        balance,
+        filler_points,
+    };
     for (index, margin) in margins.by_line(count) {
         if let Some(range) = projection.hard_line_range(index) {
             input.margins.push(DiffMargin {
@@ -1033,14 +1430,21 @@ impl Margins<'_> {
         if self.filler_points > 0.0 {
             let mut fillers = BTreeMap::<usize, f32>::new();
             for filler in &self.presentation.fillers {
-                *fillers.entry(filler.before_line).or_default() += filler.lines as f32 * self.filler_points;
+                *fillers.entry(filler.before_line).or_default() +=
+                    filler.lines as f32 * self.filler_points;
             }
             for (before, points) in &self.balance.changes {
                 *fillers.entry(*before).or_default() += points;
             }
             let hidden = |line: usize| {
-                let index = self.presentation.collapsed.partition_point(|run| run.end <= line);
-                self.presentation.collapsed.get(index).is_some_and(|run| run.start <= line)
+                let index = self
+                    .presentation
+                    .collapsed
+                    .partition_point(|run| run.end <= line);
+                self.presentation
+                    .collapsed
+                    .get(index)
+                    .is_some_and(|run| run.start <= line)
             };
             for (before, points) in fillers {
                 let points = points.max(0.0);
@@ -1050,7 +1454,10 @@ impl Margins<'_> {
                 if before >= count || hidden(before) {
                     // At zero context the next unchanged line can be
                     // hidden. Keep the filler on the last changed line.
-                    margins.entry(before.min(count).saturating_sub(1)).or_default().filler_after += points;
+                    margins
+                        .entry(before.min(count).saturating_sub(1))
+                        .or_default()
+                        .filler_after += points;
                 } else {
                     margins.entry(before).or_default().filler_before += points;
                 }
@@ -1077,7 +1484,8 @@ impl Margins<'_> {
             }
             // Keep the remaining filler on this row, since the preceding
             // line may be hidden and cannot carry any top margin.
-            margin.filler_after = (margin.filler_before + margin.filler_after - self.filler_points).max(0.);
+            margin.filler_after =
+                (margin.filler_before + margin.filler_after - self.filler_points).max(0.);
             margin.filler_before = 0.;
         }
         line_dividers(self.presentation, count, &mut margins);
@@ -1086,7 +1494,11 @@ impl Margins<'_> {
 }
 
 /// Add each collapsed run's divider to the margins of the line it borders.
-fn line_dividers(presentation: &SidePresentation, count: usize, margins: &mut BTreeMap<usize, LineMargin>) {
+fn line_dividers(
+    presentation: &SidePresentation,
+    count: usize,
+    margins: &mut BTreeMap<usize, LineMargin>,
+) {
     for run in &presentation.collapsed {
         if let Some((line, after)) = divider_line(run, count) {
             let dividers = &mut margins.entry(line).or_default().dividers;
@@ -1112,9 +1524,21 @@ struct SideHeights<'a> {
 }
 
 impl<'a> SideHeights<'a> {
-    fn new(layout: &'a crate::layout::ViewLayoutState, installed: &InstalledSide, count: usize) -> Self {
-        let filler_points = if installed.aligned { installed.row_points } else { 0.0 };
-        let margins = Margins { presentation: &installed.presentation, balance: &installed.balance, filler_points };
+    fn new(
+        layout: &'a crate::layout::ViewLayoutState,
+        installed: &InstalledSide,
+        count: usize,
+    ) -> Self {
+        let filler_points = if installed.aligned {
+            installed.row_points
+        } else {
+            0.0
+        };
+        let margins = Margins {
+            presentation: &installed.presentation,
+            balance: &installed.balance,
+            filler_points,
+        };
         let scale = layout.scale();
         let row = installed.row_points;
         // A band runs from a line's first row to the next line's, so the
@@ -1122,7 +1546,8 @@ impl<'a> SideHeights<'a> {
         // begins the laid-out document (as `DiffLayoutInput::band_margins`).
         let mut extra = BTreeMap::<usize, f32>::new();
         for (line, margin) in margins.by_line(count) {
-            let own = margin.filler_after + (margin.dividers.count() + usize::from(margin.gap)) as f32 * row;
+            let own = margin.filler_after
+                + (margin.dividers.count() + usize::from(margin.gap)) as f32 * row;
             if line == 0 || margin.dividers.before {
                 *extra.entry(line).or_default() += margin.filler_before + own;
             } else {
@@ -1131,8 +1556,14 @@ impl<'a> SideHeights<'a> {
             }
         }
         let collapsed = &installed.presentation.collapsed;
-        let first = collapsed.first().filter(|run| run.start == 0).map_or(0, |run| run.end);
-        let last = collapsed.last().filter(|run| run.end >= count).map_or(count.checked_sub(1), |run| run.start.checked_sub(1));
+        let first = collapsed
+            .first()
+            .filter(|run| run.start == 0)
+            .map_or(0, |run| run.end);
+        let last = collapsed
+            .last()
+            .filter(|run| run.end >= count)
+            .map_or(count.checked_sub(1), |run| run.start.checked_sub(1));
         if let Some(insets) = layout.snapshot().map(|snapshot| snapshot.content_insets) {
             if first < count {
                 *extra.entry(first).or_default() += insets.top / scale;
@@ -1142,12 +1573,21 @@ impl<'a> SideHeights<'a> {
             }
         }
         extra.retain(|_, points| *points != 0.0);
-        Self { layout, extra, scale, row }
+        Self {
+            layout,
+            extra,
+            scale,
+            row,
+        }
     }
 
     /// The height of `lines` without diff margins or insets.
     fn content(&self, lines: Range<usize>) -> Result<f32, CoreError> {
-        let height = self.layout.hard_line_range_height(lines.clone()).map_err(LayoutError::from)?.height();
+        let height = self
+            .layout
+            .hard_line_range_height(lines.clone())
+            .map_err(LayoutError::from)?
+            .height();
         let extra: f32 = self.extra.range(lines).map(|(_, points)| points).sum();
         Ok(height as f32 / self.scale - extra)
     }
@@ -1177,15 +1617,21 @@ impl<'a> SideHeights<'a> {
 /// Balance the lines at `offsets` of one unchanged region, whose lines are
 /// `lines` on each side: each line taller on one side gets filler below it on
 /// the other.
-fn balance_unchanged(heights: &[SideHeights; 2], lines: [&Range<usize>; 2], offsets: Range<usize>,
-    balance: &mut [Balance; 2]) -> Result<(), CoreError> {
+fn balance_unchanged(
+    heights: &[SideHeights; 2],
+    lines: [&Range<usize>; 2],
+    offsets: Range<usize>,
+    balance: &mut [Balance; 2],
+) -> Result<(), CoreError> {
     let runs = [
         heights[0].runs(lines[0].start + offsets.start..lines[0].start + offsets.end)?,
         heights[1].runs(lines[1].start + offsets.start..lines[1].start + offsets.end)?,
     ];
     let (mut base_runs, mut new_runs) = (runs[0].iter().peekable(), runs[1].iter().peekable());
     let mut offset = offsets.start;
-    while let (Some((base_run, base_height)), Some((new_run, new_height))) = (base_runs.peek(), new_runs.peek()) {
+    while let (Some((base_run, base_height)), Some((new_run, new_height))) =
+        (base_runs.peek(), new_runs.peek())
+    {
         let base_end = base_run.end - lines[0].start;
         let new_end = new_run.end - lines[1].start;
         let end = base_end.min(new_end);
@@ -1193,7 +1639,9 @@ fn balance_unchanged(heights: &[SideHeights; 2], lines: [&Range<usize>; 2], offs
         if difference.abs() >= BALANCE_TOLERANCE {
             let shorter = usize::from(difference > 0.0);
             for line in offset..end {
-                balance[shorter].lines.insert(lines[shorter].start + line, difference.abs());
+                balance[shorter]
+                    .lines
+                    .insert(lines[shorter].start + line, difference.abs());
             }
         }
         offset = end;
@@ -1247,7 +1695,12 @@ fn divider_line(run: &Range<usize>, count: usize) -> Option<(usize, bool)> {
 fn differing_entries<'a, T: PartialEq>(old: &'a [T], new: &'a [T]) -> (&'a [T], &'a [T]) {
     let prefix = old.iter().zip(new).take_while(|(a, b)| a == b).count();
     let (old, new) = (&old[prefix..], &new[prefix..]);
-    let suffix = old.iter().rev().zip(new.iter().rev()).take_while(|(a, b)| a == b).count();
+    let suffix = old
+        .iter()
+        .rev()
+        .zip(new.iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
     (&old[..old.len() - suffix], &new[..new.len() - suffix])
 }
 
@@ -1289,7 +1742,13 @@ fn changed_lines(old_margins: Margins, new_margins: Margins, count: usize) -> Ve
     }
     // Lines whose spans differ.
     let (mut before, mut after) = differing_entries(&old.text, &new.text);
-    while let Some(line) = before.first().into_iter().chain(after.first()).map(|entry| entry.0).min() {
+    while let Some(line) = before
+        .first()
+        .into_iter()
+        .chain(after.first())
+        .map(|entry| entry.0)
+        .min()
+    {
         let old_count = before.iter().take_while(|entry| entry.0 == line).count();
         let new_count = after.iter().take_while(|entry| entry.0 == line).count();
         if before[..old_count] != after[..new_count] {
@@ -1301,8 +1760,12 @@ fn changed_lines(old_margins: Margins, new_margins: Margins, count: usize) -> Ve
     // Lines whose filler or divider differs. Lines that become hidden or
     // shown need nothing here: hiding visits no lines and showing
     // invalidates them.
-    if old.fillers != new.fillers || old.gaps != new.gaps || old.collapsed != new.collapsed
-        || old_margins.filler_points != new_margins.filler_points || old_margins.balance != new_margins.balance {
+    if old.fillers != new.fillers
+        || old.gaps != new.gaps
+        || old.collapsed != new.collapsed
+        || old_margins.filler_points != new_margins.filler_points
+        || old_margins.balance != new_margins.balance
+    {
         let (old_margins, new_margins) = (old_margins.by_line(count), new_margins.by_line(count));
         for line in old_margins.keys().chain(new_margins.keys()) {
             if old_margins.get(line) != new_margins.get(line) {
@@ -1326,25 +1789,52 @@ pub(super) struct DiffEditViewport {
 }
 
 impl DiffEditViewport {
-    pub(super) fn capture<P: TextMeasurementProvider>(view: &View<P>, anchor: ViewportTextAnchor, left: f32,
-        intent: ImmediateLayoutIntent) -> Option<Self> {
+    pub(super) fn capture<P: TextMeasurementProvider>(
+        view: &View<P>,
+        anchor: ViewportTextAnchor,
+        left: f32,
+        intent: ImmediateLayoutIntent,
+    ) -> Option<Self> {
         let snapshot = view.layout.snapshot()?;
-        (snapshot.document_id == anchor.anchor.document() && snapshot.document_revision == anchor.anchor.revision())
-            .then(|| Self { anchor, left, intent, history: None, provisional_anchor: view.viewport_anchor,
-                origin: (view.layout.viewport_left(), view.layout.viewport_top()), caret: view.commands.cursor() })
+        (snapshot.document_id == anchor.anchor.document()
+            && snapshot.document_revision == anchor.anchor.revision())
+        .then(|| Self {
+            anchor,
+            left,
+            intent,
+            history: None,
+            provisional_anchor: view.viewport_anchor,
+            origin: (view.layout.viewport_left(), view.layout.viewport_top()),
+            caret: view.commands.cursor(),
+        })
     }
 
-    fn matches_viewport<P: TextMeasurementProvider>(&self, view: &View<P>, id: DocumentId, revision: Revision) -> bool {
-        self.anchor.anchor.document() == id && self.anchor.anchor.revision() == revision
-            && view.layout.snapshot().is_some_and(|s| s.document_id == id && s.document_revision == revision)
+    fn matches_viewport<P: TextMeasurementProvider>(
+        &self,
+        view: &View<P>,
+        id: DocumentId,
+        revision: Revision,
+    ) -> bool {
+        self.anchor.anchor.document() == id
+            && self.anchor.anchor.revision() == revision
+            && view
+                .layout
+                .snapshot()
+                .is_some_and(|s| s.document_id == id && s.document_revision == revision)
             && view.layout.viewport_left() == self.origin.0
             && (view.layout.viewport_top() == self.origin.1
-                || self.provisional_anchor.is_some_and(|anchor| view.viewport_anchor == Some(anchor)))
+                || self
+                    .provisional_anchor
+                    .is_some_and(|anchor| view.viewport_anchor == Some(anchor)))
     }
 
     /// More than one command or a macro can edit before the host synchronizes.
     /// Map the original anchor through the next transaction as well.
-    pub(super) fn continue_edit<P: TextMeasurementProvider>(&self, view: &mut View<P>, map: &PositionMap) -> Result<(), LayoutError> {
+    pub(super) fn continue_edit<P: TextMeasurementProvider>(
+        &self,
+        view: &mut View<P>,
+        map: &PositionMap,
+    ) -> Result<(), LayoutError> {
         if self.matches_viewport(view, map.document(), map.source_revision()) {
             view.viewport_anchor = Some(self.anchor);
             view.layout.set_viewport_left(self.left)?;
@@ -1352,8 +1842,17 @@ impl DiffEditViewport {
         Ok(())
     }
 
-    pub(super) fn after_history_reveal<P: TextMeasurementProvider>(self, view: &View<P>, range: Option<Range<usize>>) -> Option<Self> {
-        let mut next = Self::capture(view, self.anchor, self.left, ImmediateLayoutIntent::PreserveViewportAndRevealCaret)?;
+    pub(super) fn after_history_reveal<P: TextMeasurementProvider>(
+        self,
+        view: &View<P>,
+        range: Option<Range<usize>>,
+    ) -> Option<Self> {
+        let mut next = Self::capture(
+            view,
+            self.anchor,
+            self.left,
+            ImmediateLayoutIntent::PreserveViewportAndRevealCaret,
+        )?;
         next.history = range;
         Some(next)
     }
@@ -1371,14 +1870,22 @@ impl<P: TextMeasurementProvider> Core<P> {
         collapsed: &[Range<usize>],
     ) -> Result<(), CoreError> {
         let (id, revision) = (self.document.id(), self.document.revision());
-        let view = self.views.get_mut(&view_id).ok_or(CoreError::UnknownView(view_id))?;
-        let editing = view.diff_edit_viewport.take().filter(|edit| presentation.is_some()
-            && edit.matches_viewport(view, id, revision) && view.commands.cursor() == edit.caret);
+        let view = self
+            .views
+            .get_mut(&view_id)
+            .ok_or(CoreError::UnknownView(view_id))?;
+        let editing = view.diff_edit_viewport.take().filter(|edit| {
+            presentation.is_some()
+                && edit.matches_viewport(view, id, revision)
+                && view.commands.cursor() == edit.caret
+        });
         if presentation.is_none() {
             view.layout.set_diff_peer_bound(None);
             view.diff_typing_line = None;
         }
-        let presented = view.layout.set_diff_presentation(id, revision, presentation, changed_lines);
+        let presented =
+            view.layout
+                .set_diff_presentation(id, revision, presentation, changed_lines);
         let hidden = view.layout.set_elided_lines(collapsed.to_vec());
         if !presented && !hidden {
             return Ok(());
@@ -1391,7 +1898,9 @@ impl<P: TextMeasurementProvider> Core<P> {
         if hidden {
             self.anchor_viewport_beside_hidden_lines(view_id)?;
         }
-        let intent = editing.as_ref().map_or(ImmediateLayoutIntent::PreserveViewport, |edit| edit.intent);
+        let intent = editing
+            .as_ref()
+            .map_or(ImmediateLayoutIntent::PreserveViewport, |edit| edit.intent);
         self.materialize_immediate_viewport(view_id, intent)?;
         if let Some(range) = editing.and_then(|edit| edit.history) {
             self.reveal_history_range(view_id, Some(&range))?;
@@ -1405,11 +1914,20 @@ impl<P: TextMeasurementProvider> Core<P> {
     /// last line shown before them.
     fn anchor_viewport_beside_hidden_lines(&mut self, view_id: ViewId) -> Result<(), CoreError> {
         let divider = self.default_row_height(view_id)?;
-        let view = self.views.get_mut(&view_id).ok_or(CoreError::UnknownView(view_id))?;
-        let Some(anchor) = view.viewport_anchor else { return Ok(()) };
+        let view = self
+            .views
+            .get_mut(&view_id)
+            .ok_or(CoreError::UnknownView(view_id))?;
+        let Some(anchor) = view.viewport_anchor else {
+            return Ok(());
+        };
         let projection = self.document.projection();
-        let Some(run) = projection.presentation_line_at_offset(anchor.anchor.offset())
-            .and_then(|line| view.layout.elided().run_at(line)) else { return Ok(()) };
+        let Some(run) = projection
+            .presentation_line_at_offset(anchor.anchor.offset())
+            .and_then(|line| view.layout.elided().run_at(line))
+        else {
+            return Ok(());
+        };
         let count = projection.presentation_line_count();
         let (line, offset_from_reference) = if run.end < count {
             (run.end, -divider)
@@ -1419,11 +1937,28 @@ impl<P: TextMeasurementProvider> Core<P> {
             view.viewport_anchor = None;
             return Ok(());
         };
-        let start = projection.presentation_line_range(line).map_or(0, |range| range.start);
-        view.viewport_anchor = self.document.text_point(start).ok()
-            .and_then(|point| self.document.text_anchor(point, Association::AfterInsertion,
-                BoundaryAffinity::Downstream, DeletionRecovery::PreferFollowingThenPreceding).ok())
-            .map(|anchor| ViewportTextAnchor { anchor, offset_from_reference, reference: ViewportAnchorReference::RowTop });
+        let start = projection
+            .presentation_line_range(line)
+            .map_or(0, |range| range.start);
+        view.viewport_anchor = self
+            .document
+            .text_point(start)
+            .ok()
+            .and_then(|point| {
+                self.document
+                    .text_anchor(
+                        point,
+                        Association::AfterInsertion,
+                        BoundaryAffinity::Downstream,
+                        DeletionRecovery::PreferFollowingThenPreceding,
+                    )
+                    .ok()
+            })
+            .map(|anchor| ViewportTextAnchor {
+                anchor,
+                offset_from_reference,
+                reference: ViewportAnchorReference::RowTop,
+            });
         Ok(())
     }
 
@@ -1432,21 +1967,36 @@ impl<P: TextMeasurementProvider> Core<P> {
     /// so the session opens it on the other side too. Returns whether a run
     /// opened.
     pub(super) fn open_collapsed_at_caret(&mut self, view_id: ViewId) -> Result<bool, CoreError> {
-        let view = self.views.get(&view_id).ok_or(CoreError::UnknownView(view_id))?;
-        let diff = view.layout.presentation_overlays(self.document.id(), self.document.revision()).diff;
+        let view = self
+            .views
+            .get(&view_id)
+            .ok_or(CoreError::UnknownView(view_id))?;
+        let diff = view
+            .layout
+            .presentation_overlays(self.document.id(), self.document.revision())
+            .diff;
         if view.layout.elided().is_empty() && diff.is_none() {
             return Ok(false);
         }
-        let caret = view.search_preview_destination(&self.document).unwrap_or_else(|| view
-            .commands
-            .visual_position()
-            .map_or(view.commands.cursor(), |position| position.text_offset));
+        let caret = view
+            .search_preview_destination(&self.document)
+            .unwrap_or_else(|| {
+                view.commands
+                    .visual_position()
+                    .map_or(view.commands.cursor(), |position| position.text_offset)
+            });
         let projection = self.document.projection();
-        let Some(line) = projection.presentation_line_at_offset(caret) else { return Ok(false) };
+        let Some(line) = projection.presentation_line_at_offset(caret) else {
+            return Ok(false);
+        };
         let Some(run) = view.layout.elided().run_at(line) else {
             let Some(diff) = diff else { return Ok(false) };
-            let Some(range) = projection.presentation_line_range(line) else { return Ok(false) };
-            if (caret == range.start && view.commands.mode() == Mode::Normal) || !diff.is_gap(range.start) {
+            let Some(range) = projection.presentation_line_range(line) else {
+                return Ok(false);
+            };
+            if (caret == range.start && view.commands.mode() == Mode::Normal)
+                || !diff.is_gap(range.start)
+            {
                 return Ok(false);
             }
             let view = self.views.get_mut(&view_id).expect("validated view");
@@ -1454,8 +2004,12 @@ impl<P: TextMeasurementProvider> Core<P> {
             cancel_active_layout_work(view);
             return Ok(true);
         };
-        let divider = divider_line(&run, projection.presentation_line_count())
-            .and_then(|(line, _)| projection.presentation_line_range(line).map(|range| (line, range.start)));
+        let divider =
+            divider_line(&run, projection.presentation_line_count()).and_then(|(line, _)| {
+                projection
+                    .presentation_line_range(line)
+                    .map(|range| (line, range.start))
+            });
         let view = self.views.get_mut(&view_id).expect("validated view");
         view.layout.open_elided_run(run, divider);
         cancel_active_layout_work(view);
@@ -1467,26 +2021,46 @@ impl<P: TextMeasurementProvider> Core<P> {
     /// other side.
     pub fn has_opened_collapsed(&self, view_id: ViewId) -> Result<bool, CoreError> {
         self.focus_view(view_id);
-        Ok(self.views.get(&view_id).ok_or(CoreError::UnknownView(view_id))?.layout.elided().has_opened())
+        Ok(self
+            .views
+            .get(&view_id)
+            .ok_or(CoreError::UnknownView(view_id))?
+            .layout
+            .elided()
+            .has_opened())
     }
 
     /// The runs this view's caret opened since the last call.
     pub(crate) fn take_opened_collapsed(&mut self, view_id: ViewId) -> Vec<Range<usize>> {
-        self.views.get_mut(&view_id).map_or_else(Vec::new, |view| view.layout.take_opened_elided())
+        self.views
+            .get_mut(&view_id)
+            .map_or_else(Vec::new, |view| view.layout.take_opened_elided())
     }
 
     /// The hard line of this view's caret.
     pub(crate) fn diff_caret_line(&self, view_id: ViewId) -> Result<Option<usize>, CoreError> {
-        let view = self.views.get(&view_id).ok_or(CoreError::UnknownView(view_id))?;
+        let view = self
+            .views
+            .get(&view_id)
+            .ok_or(CoreError::UnknownView(view_id))?;
         Ok(self.document.hard_line_at_offset(view.commands.cursor()))
     }
 
     /// Move a Normal-mode caret to the start of `line` without any other
     /// effect, so it is not left inside a run that is about to collapse.
     /// Returns false, moving nothing, in any other mode.
-    pub(crate) fn place_diff_caret(&mut self, view_id: ViewId, line: usize) -> Result<bool, CoreError> {
-        let Some(range) = self.document.projection().hard_line_range(line) else { return Ok(false) };
-        let view = self.views.get_mut(&view_id).ok_or(CoreError::UnknownView(view_id))?;
+    pub(crate) fn place_diff_caret(
+        &mut self,
+        view_id: ViewId,
+        line: usize,
+    ) -> Result<bool, CoreError> {
+        let Some(range) = self.document.projection().hard_line_range(line) else {
+            return Ok(false);
+        };
+        let view = self
+            .views
+            .get_mut(&view_id)
+            .ok_or(CoreError::UnknownView(view_id))?;
         if view.commands.mode() != Mode::Normal {
             return Ok(false);
         }
@@ -1506,7 +2080,11 @@ impl<P: TextMeasurementProvider> Core<P> {
         self.focus_view(view_id);
         let advance = self.default_row_height(view_id)?;
         let scale = self.views[&view_id].layout.scale();
-        Ok(if scale > 0.0 { advance / scale } else { advance })
+        Ok(if scale > 0.0 {
+            advance / scale
+        } else {
+            advance
+        })
     }
 }
 

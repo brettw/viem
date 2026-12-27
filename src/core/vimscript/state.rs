@@ -68,16 +68,38 @@ impl Drop for StateInner {
     fn drop(&mut self) {
         // Drain registry locks before walking values. A single iterative walk
         // handles shared graphs and does not consume the native call stack.
-        let windows = std::mem::take(self.window_vars.get_mut().unwrap_or_else(|p|p.into_inner()));
-        let scripts = std::mem::take(self.scripts.get_mut().unwrap_or_else(|p|p.into_inner()));
-        let functions = std::mem::take(self.functions.get_mut().unwrap_or_else(|p|p.into_inner()));
-        let scopes = std::mem::take(self.cyclic_scopes.get_mut().unwrap_or_else(|p|p.into_inner()));
-        let classes = std::mem::take(self.classes.get_mut().unwrap_or_else(|p|p.into_inner()));
-        let mut values = vec![Value::Dict(self.globals.clone()), Value::Dict(self.vim_vars.clone()), Value::Dict(self.buffer_vars.clone()), Value::Dict(self.tab_vars.clone())];
+        let windows = std::mem::take(
+            self.window_vars
+                .get_mut()
+                .unwrap_or_else(|p| p.into_inner()),
+        );
+        let scripts = std::mem::take(self.scripts.get_mut().unwrap_or_else(|p| p.into_inner()));
+        let functions = std::mem::take(self.functions.get_mut().unwrap_or_else(|p| p.into_inner()));
+        let scopes = std::mem::take(
+            self.cyclic_scopes
+                .get_mut()
+                .unwrap_or_else(|p| p.into_inner()),
+        );
+        let classes = std::mem::take(self.classes.get_mut().unwrap_or_else(|p| p.into_inner()));
+        let mut values = vec![
+            Value::Dict(self.globals.clone()),
+            Value::Dict(self.vim_vars.clone()),
+            Value::Dict(self.buffer_vars.clone()),
+            Value::Dict(self.tab_vars.clone()),
+        ];
         values.extend(windows.into_values().map(Value::Dict));
-        values.extend(scripts.into_iter().map(|s|Value::Dict(s.vars)));
-        values.extend(scopes.into_values().filter_map(|d|d.upgrade()).map(|d|Value::Dict(Dict::from_shared(d))));
-        values.extend(functions.into_values().map(|f|Value::Funcref(super::Funcref::named(f.name.clone()).specialized(f))));
+        values.extend(scripts.into_iter().map(|s| Value::Dict(s.vars)));
+        values.extend(
+            scopes
+                .into_values()
+                .filter_map(|d| d.upgrade())
+                .map(|d| Value::Dict(Dict::from_shared(d))),
+        );
+        values.extend(
+            functions
+                .into_values()
+                .map(|f| Value::Funcref(super::Funcref::named(f.name.clone()).specialized(f))),
+        );
         values.extend(classes.into_values().map(Value::Class));
         Value::clear_values(values);
     }
@@ -89,16 +111,28 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 fn script_identity(name: &str) -> std::path::PathBuf {
     use std::path::{Component, Path, PathBuf};
-    if name.starts_with('<') { return PathBuf::from(name); }
+    if name.starts_with('<') {
+        return PathBuf::from(name);
+    }
     let path = Path::new(name);
-    let absolute = if path.is_absolute() { path.to_owned() }
-        else { std::env::current_dir().unwrap_or_default().join(path) };
+    let absolute = if path.is_absolute() {
+        path.to_owned()
+    } else {
+        std::env::current_dir().unwrap_or_default().join(path)
+    };
     let mut normalized = PathBuf::new();
     for component in absolute.components() {
         match component {
-            Component::CurDir => {},
-            Component::ParentDir if matches!(normalized.components().next_back(), Some(Component::Normal(_))) => { normalized.pop(); },
-            Component::ParentDir if normalized.has_root() => {},
+            Component::CurDir => {}
+            Component::ParentDir
+                if matches!(
+                    normalized.components().next_back(),
+                    Some(Component::Normal(_))
+                ) =>
+            {
+                normalized.pop();
+            }
+            Component::ParentDir if normalized.has_root() => {}
             other => normalized.push(other.as_os_str()),
         }
     }
@@ -161,7 +195,13 @@ impl ScriptState {
         match data.items.get_mut(&key) {
             Some(item) => item.value = value,
             None => {
-                data.items.insert(key, super::value::DictItem { value, lock: Lock::Fixed });
+                data.items.insert(
+                    key,
+                    super::value::DictItem {
+                        value,
+                        lock: Lock::Fixed,
+                    },
+                );
             }
         }
     }
@@ -176,64 +216,131 @@ impl ScriptState {
         // or whether the host supplied an absolute path.
         let identity = script_identity(name);
         let mut scripts = lock(&self.0.scripts);
-        if let Some(index) = scripts.iter().position(|script| script.identity == identity) {
+        if let Some(index) = scripts
+            .iter()
+            .position(|script| script.identity == identity)
+        {
             return index + 1;
         }
-        scripts.push(ScriptEntry { name: name.to_string(), identity, vars: Dict::new(), vim9: false, imports: BTreeMap::new(), types: BTreeMap::new(), loaded: false, loading: false });
+        scripts.push(ScriptEntry {
+            name: name.to_string(),
+            identity,
+            vars: Dict::new(),
+            vim9: false,
+            imports: BTreeMap::new(),
+            types: BTreeMap::new(),
+            loaded: false,
+            loading: false,
+        });
         scripts.len()
     }
     /// A fresh script context that never matches a file, e.g. for the
     /// command line or an `:execute` without a script.
     pub fn script_vars(&self, sid: usize) -> Option<Dict> {
-        lock(&self.0.scripts).get(sid.checked_sub(1)?).map(|script| script.vars.clone())
+        lock(&self.0.scripts)
+            .get(sid.checked_sub(1)?)
+            .map(|script| script.vars.clone())
     }
     pub fn script_name(&self, sid: usize) -> Option<String> {
-        lock(&self.0.scripts).get(sid.checked_sub(1)?).map(|script| script.name.clone())
+        lock(&self.0.scripts)
+            .get(sid.checked_sub(1)?)
+            .map(|script| script.name.clone())
     }
     pub fn scripts(&self) -> Vec<ScriptEntry> {
         lock(&self.0.scripts).clone()
     }
     pub(crate) fn type_alias(&self, sid: usize, name: &str) -> Option<super::types::Type> {
-        sid.checked_sub(1).and_then(|i|lock(&self.0.scripts).get(i).and_then(|s|s.types.get(name).cloned()))
+        sid.checked_sub(1).and_then(|i| {
+            lock(&self.0.scripts)
+                .get(i)
+                .and_then(|s| s.types.get(name).cloned())
+        })
     }
-    pub(crate) fn define_type(&self, sid: usize, name: String, ty: super::types::Type) -> Result<(), super::VimError> {
+    pub(crate) fn define_type(
+        &self,
+        sid: usize,
+        name: String,
+        ty: super::types::Type,
+    ) -> Result<(), super::VimError> {
         let mut scripts = lock(&self.0.scripts);
-        let script = sid.checked_sub(1).and_then(|i|scripts.get_mut(i)).ok_or_else(||super::VimError::new(1094, "Type outside script"))?;
-        if script.types.contains_key(&name) {return Err(super::VimError::new(1041, "Redefining type"));} script.types.insert(name, ty); Ok(())
+        let script = sid
+            .checked_sub(1)
+            .and_then(|i| scripts.get_mut(i))
+            .ok_or_else(|| super::VimError::new(1094, "Type outside script"))?;
+        if script.types.contains_key(&name) {
+            return Err(super::VimError::new(1041, "Redefining type"));
+        }
+        script.types.insert(name, ty);
+        Ok(())
     }
     pub(crate) fn reset_vim9_script(&self, sid: usize) {
         let vars = {
             let mut scripts = lock(&self.0.scripts);
-            let Some(script) = sid.checked_sub(1).and_then(|i|scripts.get_mut(i)) else {return;};
-            script.types.clear(); script.imports.clear(); script.vars.clone()
+            let Some(script) = sid.checked_sub(1).and_then(|i| scripts.get_mut(i)) else {
+                return;
+            };
+            script.types.clear();
+            script.imports.clear();
+            script.vars.clone()
         };
-        {let mut data = vars.data(); data.items.clear(); data.declarations.clear(); if let Some(exports) = &mut data.exports {exports.clear();}}
-        lock(&self.0.functions).retain(|name, function| function.sid != sid || !name.as_bytes().starts_with(b"<SNR>") || function.signature.as_ref().is_some_and(|s|s.owner.is_some()));
+        {
+            let mut data = vars.data();
+            data.items.clear();
+            data.declarations.clear();
+            if let Some(exports) = &mut data.exports {
+                exports.clear();
+            }
+        }
+        lock(&self.0.functions).retain(|name, function| {
+            function.sid != sid
+                || !name.as_bytes().starts_with(b"<SNR>")
+                || function
+                    .signature
+                    .as_ref()
+                    .is_some_and(|s| s.owner.is_some())
+        });
     }
     pub fn script_is_vim9(&self, sid: usize) -> bool {
-        sid.checked_sub(1).and_then(|i|lock(&self.0.scripts).get(i).map(|s|s.vim9)).unwrap_or(false)
+        sid.checked_sub(1)
+            .and_then(|i| lock(&self.0.scripts).get(i).map(|s| s.vim9))
+            .unwrap_or(false)
     }
     pub fn set_script_vim9(&self, sid: usize, value: bool) {
         if let Some(index) = sid.checked_sub(1) {
-            if let Some(script) = lock(&self.0.scripts).get_mut(index) {script.vim9 = value;}
+            if let Some(script) = lock(&self.0.scripts).get_mut(index) {
+                script.vim9 = value;
+            }
         }
     }
     pub fn module_status(&self, sid: usize) -> (bool, bool) {
-        lock(&self.0.scripts).get(sid - 1).map_or((false, false), |s|(s.loaded, s.loading))
+        lock(&self.0.scripts)
+            .get(sid - 1)
+            .map_or((false, false), |s| (s.loaded, s.loading))
     }
     pub fn module_loading(&self, sid: usize, loading: bool, loaded: bool) {
-        if let Some(s) = lock(&self.0.scripts).get_mut(sid - 1) {s.loading = loading; s.loaded = loaded;}
+        if let Some(s) = lock(&self.0.scripts).get_mut(sid - 1) {
+            s.loading = loading;
+            s.loaded = loaded;
+        }
     }
     pub fn import(&self, sid: usize, alias: &[u8]) -> Option<String> {
-        sid.checked_sub(1).and_then(|i|lock(&self.0.scripts).get(i).and_then(|s|s.imports.get(alias).cloned()))
+        sid.checked_sub(1).and_then(|i| {
+            lock(&self.0.scripts)
+                .get(i)
+                .and_then(|s| s.imports.get(alias).cloned())
+        })
     }
     pub fn add_import(&self, sid: usize, alias: VStr, path: String) -> Result<(), super::VimError> {
         let mut scripts = lock(&self.0.scripts);
-        let script = sid.checked_sub(1).and_then(|i|scripts.get_mut(i)).ok_or_else(||super::VimError::new(1094, "Import outside a script"))?;
-        if script.imports.contains_key(&alias) || script.imports.values().any(|p|p == &path) {
+        let script = sid
+            .checked_sub(1)
+            .and_then(|i| scripts.get_mut(i))
+            .ok_or_else(|| super::VimError::new(1094, "Import outside a script"))?;
+        if script.imports.contains_key(&alias) || script.imports.values().any(|p| p == &path) {
             return Err(super::VimError::new(1088, "Script already imported"));
         }
-        script.imports.insert(alias, path); Ok(())
+        script.imports.insert(alias, path);
+        Ok(())
     }
 
     pub fn function(&self, name: &[u8]) -> Option<Arc<UserFunction>> {
@@ -241,23 +348,38 @@ impl ScriptState {
     }
     pub(crate) fn next_class_identity(&self) -> Result<u64, super::VimError> {
         let mut counters = lock(&self.0.counters);
-        counters.class = counters.class.checked_add(1).ok_or_else(||super::VimError::new(342, "Class identity budget exhausted"))?;
+        counters.class = counters
+            .class
+            .checked_add(1)
+            .ok_or_else(|| super::VimError::new(342, "Class identity budget exhausted"))?;
         Ok(counters.class)
     }
-    pub(crate) fn register_class(&self, class: Arc<super::objects::Class>) -> Result<(), super::VimError> {
+    pub(crate) fn register_class(
+        &self,
+        class: Arc<super::objects::Class>,
+    ) -> Result<(), super::VimError> {
         let mut classes = lock(&self.0.classes);
-        if classes.len() >= 10_000 {return Err(super::VimError::new(342, "Script class budget exhausted"));}
+        if classes.len() >= 10_000 {
+            return Err(super::VimError::new(342, "Script class budget exhausted"));
+        }
         classes.insert(class.type_name(), class);
         Ok(())
     }
-    pub(crate) fn class(&self, identity: &str) -> Option<Arc<super::objects::Class>> {lock(&self.0.classes).get(identity).cloned()}
+    pub(crate) fn class(&self, identity: &str) -> Option<Arc<super::objects::Class>> {
+        lock(&self.0.classes).get(identity).cloned()
+    }
     pub(crate) fn track_scope(&self, dict: &Dict) -> Result<(), super::VimError> {
         const MAX_SCOPES: usize = 100_000;
         let mut scopes = lock(&self.0.cyclic_scopes);
-        if let std::collections::btree_map::Entry::Occupied(mut e) = scopes.entry(dict.id()) {e.insert(dict.downgrade()); return Ok(());}
+        if let std::collections::btree_map::Entry::Occupied(mut e) = scopes.entry(dict.id()) {
+            e.insert(dict.downgrade());
+            return Ok(());
+        }
         if scopes.len() >= MAX_SCOPES {
-            scopes.retain(|_, scope|scope.strong_count() != 0);
-            if scopes.len() >= MAX_SCOPES {return Err(super::VimError::new(342, "Script scope budget exhausted"));}
+            scopes.retain(|_, scope| scope.strong_count() != 0);
+            if scopes.len() >= MAX_SCOPES {
+                return Err(super::VimError::new(342, "Script scope budget exhausted"));
+            }
         }
         scopes.insert(dict.id(), dict.downgrade());
         Ok(())
@@ -271,7 +393,12 @@ impl ScriptState {
         }
         {
             let functions = lock(&self.0.functions);
-            if functions.len() >= 100_000 && !functions.contains_key(&function.name) {return Err(super::VimError::new(342, "Script function budget exhausted"));}
+            if functions.len() >= 100_000 && !functions.contains_key(&function.name) {
+                return Err(super::VimError::new(
+                    342,
+                    "Script function budget exhausted",
+                ));
+            }
         }
         lock(&self.0.functions).insert(function.name.clone(), Arc::new(function));
         Ok(())

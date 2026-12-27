@@ -14,11 +14,23 @@ const SELECT: u8 = 32;
 const LANGUAGE: u8 = 64;
 /// `:tmap`: recorded; Viem has no terminal windows.
 const TERMINAL: u8 = 128;
-const MODES: [u8; 8] = [NORMAL, VISUAL, SELECT, OPERATOR, INSERT, COMMAND_LINE, LANGUAGE, TERMINAL];
+const MODES: [u8; 8] = [
+    NORMAL,
+    VISUAL,
+    SELECT,
+    OPERATOR,
+    INSERT,
+    COMMAND_LINE,
+    LANGUAGE,
+    TERMINAL,
+];
 
 /// Buffer-wide mappings and abbreviations.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct KeyMappings(Arc<Vec<Mapping>>, pub(crate) super::abbreviations::Abbreviations);
+pub(crate) struct KeyMappings(
+    Arc<Vec<Mapping>>,
+    pub(crate) super::abbreviations::Abbreviations,
+);
 
 /// One mode's mapping. A command naming several modes stores one entry per
 /// mode, so a later command can replace or remove one mode independently.
@@ -115,7 +127,9 @@ fn parse_attributes(mut text: &str) -> (Attributes, &str) {
     let mut special = false;
     loop {
         text = text.trim_start_matches([' ', '\t']);
-        let Some(end) = text.starts_with('<').then(|| text.find('>')).flatten() else { break };
+        let Some(end) = text.starts_with('<').then(|| text.find('>')).flatten() else {
+            break;
+        };
         let flag = match text[1..end].to_ascii_lowercase().as_str() {
             "buffer" => &mut attributes.buffer,
             "silent" => &mut attributes.silent,
@@ -172,17 +186,27 @@ pub(crate) fn parse_map_keys(text: &str) -> Vec<Key> {
             }
         }
         let code = character as u32;
-        if character == crate::vimscript::keys::BACK_TAB || (crate::vimscript::keys::SPECIAL_BASE..crate::vimscript::keys::SPECIAL_BASE + 0x2000).contains(&code) {
+        if character == crate::vimscript::keys::BACK_TAB
+            || (crate::vimscript::keys::SPECIAL_BASE..crate::vimscript::keys::SPECIAL_BASE + 0x2000)
+                .contains(&code)
+        {
             // Key codes from "\<...>" strings, with any modifier prefix.
             let mut length = character.len_utf8();
             if code >= crate::vimscript::keys::MODIFIER_BASE {
                 length += rest[length..].chars().next().map_or(0, char::len_utf8);
             }
-            keys.extend(crate::vimscript::keys::decode(&rest[..length]).iter().filter_map(notation_key));
+            keys.extend(
+                crate::vimscript::keys::decode(&rest[..length])
+                    .iter()
+                    .filter_map(notation_key),
+            );
             rest = &rest[length..];
             continue;
         }
-        keys.extend(notation_key(&Notation { key: crate::vimscript::keys::NotationKey::Char(character), modifiers: 0 }));
+        keys.extend(notation_key(&Notation {
+            key: crate::vimscript::keys::NotationKey::Char(character),
+            modifiers: 0,
+        }));
         rest = &rest[character.len_utf8()..];
     }
     keys
@@ -252,9 +276,21 @@ fn viem_bracket_key(name: &str) -> Option<Key> {
         return None;
     }
     let navigation = match tail {
-        "left" => Some(if modifiers & 6 != 0 { NavigationKey::WordLeft } else { NavigationKey::Left }),
-        "right" => Some(if modifiers & 6 != 0 { NavigationKey::WordRight } else { NavigationKey::Right }),
-        "up" => Some(if modifiers & 6 != 0 { NavigationKey::ParagraphStart } else { NavigationKey::Up }),
+        "left" => Some(if modifiers & 6 != 0 {
+            NavigationKey::WordLeft
+        } else {
+            NavigationKey::Left
+        }),
+        "right" => Some(if modifiers & 6 != 0 {
+            NavigationKey::WordRight
+        } else {
+            NavigationKey::Right
+        }),
+        "up" => Some(if modifiers & 6 != 0 {
+            NavigationKey::ParagraphStart
+        } else {
+            NavigationKey::Up
+        }),
         "down" => Some(if modifiers & 4 != 0 {
             NavigationKey::ParagraphEnd
         } else if modifiers & 2 != 0 {
@@ -265,17 +301,30 @@ fn viem_bracket_key(name: &str) -> Option<Key> {
         "paragraphstart" => Some(NavigationKey::ParagraphStart),
         "paragraphend" => Some(NavigationKey::ParagraphEnd),
         "nextparagraph" => Some(NavigationKey::NextParagraph),
-        "home" => Some(if modifiers & 2 != 0 { NavigationKey::DocumentStart } else { NavigationKey::Home }),
-        "end" => Some(if modifiers & 2 != 0 { NavigationKey::DocumentEnd } else { NavigationKey::End }),
+        "home" => Some(if modifiers & 2 != 0 {
+            NavigationKey::DocumentStart
+        } else {
+            NavigationKey::Home
+        }),
+        "end" => Some(if modifiers & 2 != 0 {
+            NavigationKey::DocumentEnd
+        } else {
+            NavigationKey::End
+        }),
         "pageup" => Some(NavigationKey::PageUp),
         "pagedown" => Some(NavigationKey::PageDown),
         _ => None,
     };
     if let Some(key) = navigation {
-        return Some(canonical_mapping_key(Key::ModifiedNavigation { key, modifiers }));
+        return Some(canonical_mapping_key(Key::ModifiedNavigation {
+            key,
+            modifiers,
+        }));
     }
     if modifiers == 2 && tail.chars().count() == 1 {
-        return Some(canonical_mapping_key(Key::Ctrl(tail.chars().next().unwrap())));
+        return Some(canonical_mapping_key(Key::Ctrl(
+            tail.chars().next().unwrap(),
+        )));
     }
     if modifiers == 1 && tail.chars().count() == 1 {
         return Some(Key::Char(tail.chars().next().unwrap().to_ascii_uppercase()));
@@ -293,9 +342,13 @@ pub fn parse_key_notation(input: &str) -> Result<Vec<Key>, String> {
             rest = &rest[character.len_utf8()..];
             continue;
         }
-        let end = rest.find('>').ok_or("unterminated key notation; use <lt> for a literal <")?;
+        let end = rest
+            .find('>')
+            .ok_or("unterminated key notation; use <lt> for a literal <")?;
         let name = &rest[1..end];
-        keys.extend(bracket_keys(name).ok_or_else(|| format!("unsupported key notation <{name}>"))?);
+        keys.extend(
+            bracket_keys(name).ok_or_else(|| format!("unsupported key notation <{name}>"))?,
+        );
         rest = &rest[end + 1..];
     }
     Ok(keys)
@@ -356,7 +409,9 @@ impl KeyMappings {
     pub(crate) fn execute(&mut self, input: &str) -> Option<Result<(), String>> {
         let input = input.trim_start();
         let input = input.strip_prefix(':').unwrap_or(input).trim_start();
-        let name_end = input.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(input.len());
+        let name_end = input
+            .find(|c: char| !c.is_ascii_alphabetic())
+            .unwrap_or(input.len());
         let full = crate::vimscript::excmds::lookup(&input[..name_end])?;
         let rest = &input[name_end..];
         let (bang, rest) = match rest.strip_prefix('!') {
@@ -364,19 +419,31 @@ impl KeyMappings {
             None => (false, rest),
         };
         command_kind(full, bang)?;
-        Some(self.execute_command(full, bang, rest.trim_start_matches([' ', '\t']), 0, 0).map(|_| ()))
+        Some(
+            self.execute_command(full, bang, rest.trim_start_matches([' ', '\t']), 0, 0)
+                .map(|_| ()),
+        )
     }
 
     /// Execute a mapping command given its full name. `Ok(Some(text))` is
     /// a listing to show.
-    pub(crate) fn execute_command(&mut self, name: &str, bang: bool, argument: &str, sid: usize, lnum: usize) -> Result<Option<String>, String> {
-        let (mode, operation) = command_kind(name, bang).ok_or_else(|| format!("E492: Not an editor command: {name}"))?;
+    pub(crate) fn execute_command(
+        &mut self,
+        name: &str,
+        bang: bool,
+        argument: &str,
+        sid: usize,
+        lnum: usize,
+    ) -> Result<Option<String>, String> {
+        let (mode, operation) = command_kind(name, bang)
+            .ok_or_else(|| format!("E492: Not an editor command: {name}"))?;
         let (attributes, rest) = parse_attributes(argument);
         if operation == Operation::Clear {
             if !rest.trim().is_empty() {
                 return Err(format!("E474: Invalid argument: {}", rest.trim()));
             }
-            Arc::make_mut(&mut self.0).retain(|mapping| mapping.mode & mode == 0 || mapping.buffer != attributes.buffer);
+            Arc::make_mut(&mut self.0)
+                .retain(|mapping| mapping.mode & mode == 0 || mapping.buffer != attributes.buffer);
             return Ok(None);
         }
         let (lhs_text, rhs_text) = split_sides(rest);
@@ -389,7 +456,11 @@ impl KeyMappings {
                 return Err(format!("E474: Invalid argument: {}", rest.trim()));
             }
             let before = self.0.len();
-            Arc::make_mut(&mut self.0).retain(|mapping| mapping.mode & mode == 0 || mapping.buffer != attributes.buffer || mapping.lhs != lhs);
+            Arc::make_mut(&mut self.0).retain(|mapping| {
+                mapping.mode & mode == 0
+                    || mapping.buffer != attributes.buffer
+                    || mapping.lhs != lhs
+            });
             if self.0.len() == before {
                 return Err("E31: No such mapping".into());
             }
@@ -401,13 +472,27 @@ impl KeyMappings {
         if lhs.is_empty() {
             return Err(format!("E474: Invalid argument: {lhs_text}"));
         }
-        if attributes.unique && self.0.iter().any(|mapping| mapping.mode & mode != 0 && mapping.lhs == lhs && (attributes.buffer || !mapping.buffer)) {
+        if attributes.unique
+            && self.0.iter().any(|mapping| {
+                mapping.mode & mode != 0
+                    && mapping.lhs == lhs
+                    && (attributes.buffer || !mapping.buffer)
+            })
+        {
             return Err(format!("E227: Mapping already exists for {lhs_text}"));
         }
-        let rhs = if attributes.expr { Vec::new() } else { parse_map_keys(rhs_text) };
+        let rhs = if attributes.expr {
+            Vec::new()
+        } else {
+            parse_map_keys(rhs_text)
+        };
         let mappings = Arc::make_mut(&mut self.0);
         for selected in MODES.into_iter().filter(|selected| selected & mode != 0) {
-            mappings.retain(|mapping| mapping.mode != selected || mapping.buffer != attributes.buffer || mapping.lhs != lhs);
+            mappings.retain(|mapping| {
+                mapping.mode != selected
+                    || mapping.buffer != attributes.buffer
+                    || mapping.lhs != lhs
+            });
             mappings.push(Mapping {
                 mode: selected,
                 lhs: lhs.clone(),
@@ -437,7 +522,10 @@ impl KeyMappings {
                 && prefix.is_none_or(|prefix| mapping.lhs.starts_with(prefix))
                 && (!buffer_only || mapping.buffer)
         }) {
-            match groups.iter_mut().find(|(_, first)| first.same_definition(mapping)) {
+            match groups
+                .iter_mut()
+                .find(|(_, first)| first.same_definition(mapping))
+            {
                 Some((modes, _)) => *modes |= mapping.mode,
                 None => groups.push((mapping.mode, mapping)),
             }
@@ -456,9 +544,19 @@ impl KeyMappings {
                 if !line.ends_with(' ') {
                     line.push(' ');
                 }
-                line.push(if !mapping.recursive && !mapping.script { '*' } else if mapping.script { '&' } else { ' ' });
+                line.push(if !mapping.recursive && !mapping.script {
+                    '*'
+                } else if mapping.script {
+                    '&'
+                } else {
+                    ' '
+                });
                 line.push(if mapping.buffer { '@' } else { ' ' });
-                line.push_str(if mapping.rhs_text.is_empty() { "<Nop>" } else { &mapping.rhs_text });
+                line.push_str(if mapping.rhs_text.is_empty() {
+                    "<Nop>"
+                } else {
+                    &mapping.rhs_text
+                });
                 line
             })
             .collect::<Vec<_>>()
@@ -467,31 +565,55 @@ impl KeyMappings {
 
     /// `maparg()`, `mapcheck()` and `hasmapto()`.
     pub(crate) fn script_query(&self, function: &str, args: &[Value]) -> Value {
-        let text = |index: usize| args.get(index).and_then(|value| value.to_text().ok()).unwrap_or_default();
-        let flag = |index: usize| args.get(index).and_then(|value| value.to_number().ok()).unwrap_or(0) != 0;
-        if flag(2) { return self.1.script_query(function, args); }
+        let text = |index: usize| {
+            args.get(index)
+                .and_then(|value| value.to_text().ok())
+                .unwrap_or_default()
+        };
+        let flag = |index: usize| {
+            args.get(index)
+                .and_then(|value| value.to_number().ok())
+                .unwrap_or(0)
+                != 0
+        };
+        if flag(2) {
+            return self.1.script_query(function, args);
+        }
         let mode = mode_bits(&text(1));
         match function {
             "hasmapto" => {
                 let wanted = parse_map_keys(&text(0));
                 let found = self.0.iter().any(|mapping| {
-                    mapping.mode & mode != 0 && !wanted.is_empty() && mapping.rhs.windows(wanted.len()).any(|window| window == wanted)
+                    mapping.mode & mode != 0
+                        && !wanted.is_empty()
+                        && mapping
+                            .rhs
+                            .windows(wanted.len())
+                            .any(|window| window == wanted)
                 });
                 Value::Number(found as i64)
             }
             _ => {
                 let lhs = parse_map_keys(&text(0));
                 let check = function == "mapcheck";
-                let found = self.0.iter().filter(|mapping| {
-                    mapping.mode & mode != 0
-                        && if check {
-                            !lhs.is_empty() && (mapping.lhs.starts_with(&lhs) || lhs.starts_with(&mapping.lhs))
-                        } else {
-                            mapping.lhs == lhs
-                        }
-                }).max_by_key(|mapping| mapping.buffer);
+                let found = self
+                    .0
+                    .iter()
+                    .filter(|mapping| {
+                        mapping.mode & mode != 0
+                            && if check {
+                                !lhs.is_empty()
+                                    && (mapping.lhs.starts_with(&lhs)
+                                        || lhs.starts_with(&mapping.lhs))
+                            } else {
+                                mapping.lhs == lhs
+                            }
+                    })
+                    .max_by_key(|mapping| mapping.buffer);
                 if function == "maparg" && flag(3) {
-                    let Some(mapping) = found else { return Value::Dict(crate::vimscript::Dict::new()) };
+                    let Some(mapping) = found else {
+                        return Value::Dict(crate::vimscript::Dict::new());
+                    };
                     let modes = self
                         .0
                         .iter()
@@ -499,7 +621,10 @@ impl KeyMappings {
                         .fold(0, |modes, other| modes | other.mode);
                     return Value::Dict(crate::vimscript::Dict::from_pairs([
                         ("lhs".into(), Value::str(&mapping.lhs_text)),
-                        ("lhsraw".into(), Value::String(raw_mapping_keys(&mapping.lhs, &mapping.lhs_text).into())),
+                        (
+                            "lhsraw".into(),
+                            Value::String(raw_mapping_keys(&mapping.lhs, &mapping.lhs_text).into()),
+                        ),
                         ("rhs".into(), Value::str(&mapping.rhs_text)),
                         ("silent".into(), Value::Number(mapping.silent as i64)),
                         ("noremap".into(), Value::Number(!mapping.recursive as i64)),
@@ -515,7 +640,12 @@ impl KeyMappings {
                         ("mode_bits".into(), Value::Number(modes as i64)),
                     ]));
                 }
-                Value::String(found.map(|mapping| mapping.rhs_text.clone()).unwrap_or_default().into())
+                Value::String(
+                    found
+                        .map(|mapping| mapping.rhs_text.clone())
+                        .unwrap_or_default()
+                        .into(),
+                )
             }
         }
     }
@@ -528,41 +658,91 @@ fn raw_mapping_keys(keys: &[Key], spelling: &str) -> Vec<u8> {
     fn special(key: SpecialKey) -> (u8, u8) {
         use SpecialKey::*;
         match key {
-            Up => (b'k', b'u'), Down => (b'k', b'd'), Left => (b'k', b'l'), Right => (b'k', b'r'),
-            Home => (b'k', b'h'), End => (b'@', b'7'), PageUp => (b'k', b'P'), PageDown => (b'k', b'N'),
-            Insert => (b'k', b'I'), Delete => (b'k', b'D'), Backspace => (b'k', b'b'),
-            Help => (b'%', b'1'), Undo => (b'&', b'8'),
-            F(n @ 1..=9) => (b'k', b'0' + n), F(10) => (b'k', b';'),
-            F(n @ 11..=19) => (b'F', b'0' + n - 10), F(n) => (b'F', b'A' + n - 20),
-            Plug => (253, 83), Snr => (253, 82), Cmd => (253, 103), ScriptCmd => (253, 104),
-            Ignore => (253, 53), Nul => (255, b'X'),
-            KeypadHome => (b'K', b'1'), KeypadEnd => (b'K', b'4'),
-            KeypadPageUp => (b'K', b'3'), KeypadPageDown => (b'K', b'5'),
-            KeypadInsert => (253, 79), KeypadDelete => (253, 80),
-            KeypadPlus => (b'K', b'6'), KeypadMinus => (b'K', b'7'), KeypadDivide => (b'K', b'8'),
-            KeypadMultiply => (b'K', b'9'), KeypadEnter => (b'K', b'A'), KeypadPoint => (b'K', b'B'),
-            Keypad(n) => (b'K', b'C' + n), Paste => (b'P', b'S'),
+            Up => (b'k', b'u'),
+            Down => (b'k', b'd'),
+            Left => (b'k', b'l'),
+            Right => (b'k', b'r'),
+            Home => (b'k', b'h'),
+            End => (b'@', b'7'),
+            PageUp => (b'k', b'P'),
+            PageDown => (b'k', b'N'),
+            Insert => (b'k', b'I'),
+            Delete => (b'k', b'D'),
+            Backspace => (b'k', b'b'),
+            Help => (b'%', b'1'),
+            Undo => (b'&', b'8'),
+            F(n @ 1..=9) => (b'k', b'0' + n),
+            F(10) => (b'k', b';'),
+            F(n @ 11..=19) => (b'F', b'0' + n - 10),
+            F(n) => (b'F', b'A' + n - 20),
+            Plug => (253, 83),
+            Snr => (253, 82),
+            Cmd => (253, 103),
+            ScriptCmd => (253, 104),
+            Ignore => (253, 53),
+            Nul => (255, b'X'),
+            KeypadHome => (b'K', b'1'),
+            KeypadEnd => (b'K', b'4'),
+            KeypadPageUp => (b'K', b'3'),
+            KeypadPageDown => (b'K', b'5'),
+            KeypadInsert => (253, 79),
+            KeypadDelete => (253, 80),
+            KeypadPlus => (b'K', b'6'),
+            KeypadMinus => (b'K', b'7'),
+            KeypadDivide => (b'K', b'8'),
+            KeypadMultiply => (b'K', b'9'),
+            KeypadEnter => (b'K', b'A'),
+            KeypadPoint => (b'K', b'B'),
+            Keypad(n) => (b'K', b'C' + n),
+            Paste => (b'P', b'S'),
             Mouse(n) => match n {
-                0..=8 => (253, 44 + n), 9..=14 => (253, 89 + n - 9),
-                15 => (253, 76), 16 => (253, 75), 17 => (253, 78), 18 => (253, 77),
-                19 => (253, 100), 20 => (253, 69), 21 => (253, 70),
-                22 => (251, b'X'), 23 => (247, b'X'), 24 => (246, b'X'),
-                25 => (243, b'X'), 26 => (241, b'X'), 27 => (238, b'X'),
-                28 => (237, b'X'), _ => (236, b'X'),
+                0..=8 => (253, 44 + n),
+                9..=14 => (253, 89 + n - 9),
+                15 => (253, 76),
+                16 => (253, 75),
+                17 => (253, 78),
+                18 => (253, 77),
+                19 => (253, 100),
+                20 => (253, 69),
+                21 => (253, 70),
+                22 => (251, b'X'),
+                23 => (247, b'X'),
+                24 => (246, b'X'),
+                25 => (243, b'X'),
+                26 => (241, b'X'),
+                27 => (238, b'X'),
+                28 => (237, b'X'),
+                _ => (236, b'X'),
             },
         }
     }
     let mut bytes = Vec::new();
     for key in keys {
         let (code, modifiers) = match *key {
-            Key::Char(c) if (SPECIAL_BASE..SPECIAL_BASE + 0x2000).contains(&(c as u32)) => {
-                (SpecialKey::from_code(c as u32 - SPECIAL_BASE).map(special), 0)
+            Key::Char(c) if (SPECIAL_BASE..SPECIAL_BASE + 0x2000).contains(&(c as u32)) => (
+                SpecialKey::from_code(c as u32 - SPECIAL_BASE).map(special),
+                0,
+            ),
+            Key::Char(c) => {
+                bytes.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
+                continue;
             }
-            Key::Char(c) => { bytes.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes()); continue; }
-            Key::Ctrl(c) => { bytes.push((c.to_ascii_uppercase() as u8) & 0x1f); continue; }
-            Key::Escape => { bytes.push(27); continue; }
-            Key::Enter => { bytes.push(13); continue; }
-            Key::Tab => { bytes.push(9); continue; }
+            Key::Ctrl(c) => {
+                bytes.push((c.to_ascii_uppercase() as u8) & 0x1f);
+                continue;
+            }
+            Key::Escape => {
+                bytes.push(27);
+                continue;
+            }
+            Key::Enter => {
+                bytes.push(13);
+                continue;
+            }
+            Key::Tab => {
+                bytes.push(9);
+                continue;
+            }
             Key::BackTab => (Some((b'k', b'B')), 0),
             Key::Backspace => (Some(special(SpecialKey::Backspace)), 0),
             Key::Delete => (Some(special(SpecialKey::Delete)), 0),
@@ -574,9 +754,15 @@ fn raw_mapping_keys(keys: &[Key], spelling: &str) -> Vec<u8> {
             Key::End => (Some(special(SpecialKey::End)), 0),
             Key::PageUp => (Some(special(SpecialKey::PageUp)), 0),
             Key::PageDown => (Some(special(SpecialKey::PageDown)), 0),
-            Key::Function { number, modifiers } if modifiers & 1 != 0 => (Some((253, 5 + number)), modifiers & !1),
-            Key::Function { number, modifiers } => (Some(special(SpecialKey::F(number))), modifiers),
-            Key::Keypad { code, modifiers } => (SpecialKey::from_code(code as u32).map(special), modifiers),
+            Key::Function { number, modifiers } if modifiers & 1 != 0 => {
+                (Some((253, 5 + number)), modifiers & !1)
+            }
+            Key::Function { number, modifiers } => {
+                (Some(special(SpecialKey::F(number))), modifiers)
+            }
+            Key::Keypad { code, modifiers } => {
+                (SpecialKey::from_code(code as u32).map(special), modifiers)
+            }
             Key::ModifiedNavigation { key, modifiers } => {
                 let simplified = match (key, modifiers) {
                     (NavigationKey::Up, 1) => Some((253, 4)),
@@ -596,10 +782,14 @@ fn raw_mapping_keys(keys: &[Key], spelling: &str) -> Vec<u8> {
                     continue;
                 }
                 let code = match key {
-                    NavigationKey::Up => Some(special(SpecialKey::Up)), NavigationKey::Down => Some(special(SpecialKey::Down)),
-                    NavigationKey::Left => Some(special(SpecialKey::Left)), NavigationKey::Right => Some(special(SpecialKey::Right)),
-                    NavigationKey::Home => Some(special(SpecialKey::Home)), NavigationKey::End => Some(special(SpecialKey::End)),
-                    NavigationKey::PageUp => Some(special(SpecialKey::PageUp)), NavigationKey::PageDown => Some(special(SpecialKey::PageDown)),
+                    NavigationKey::Up => Some(special(SpecialKey::Up)),
+                    NavigationKey::Down => Some(special(SpecialKey::Down)),
+                    NavigationKey::Left => Some(special(SpecialKey::Left)),
+                    NavigationKey::Right => Some(special(SpecialKey::Right)),
+                    NavigationKey::Home => Some(special(SpecialKey::Home)),
+                    NavigationKey::End => Some(special(SpecialKey::End)),
+                    NavigationKey::PageUp => Some(special(SpecialKey::PageUp)),
+                    NavigationKey::PageDown => Some(special(SpecialKey::PageDown)),
                     _ => None,
                 };
                 (code, modifiers)
@@ -610,7 +800,9 @@ fn raw_mapping_keys(keys: &[Key], spelling: &str) -> Vec<u8> {
             let vim_modifiers = ((modifiers & 7) << 1) | ((modifiers & 8 != 0) as u8 * 0x80);
             bytes.extend([0x80, 252, vim_modifiers]);
         }
-        if let Some((second, third)) = code { bytes.extend([0x80, second, third]); }
+        if let Some((second, third)) = code {
+            bytes.extend([0x80, second, third]);
+        }
     }
     bytes
 }
@@ -640,13 +832,35 @@ pub(crate) fn notation_key(notation: &crate::vimscript::keys::Notation) -> Optio
         NotationKey::Special(special) => special,
     };
     let navigation = |plain: Key, navigation: NavigationKey| {
-        if modifiers == 0 { plain } else { canonical_mapping_key(Key::ModifiedNavigation { key: navigation, modifiers }) }
+        if modifiers == 0 {
+            plain
+        } else {
+            canonical_mapping_key(Key::ModifiedNavigation {
+                key: navigation,
+                modifiers,
+            })
+        }
     };
-    if matches!(key, SpecialKey::KeypadHome | SpecialKey::KeypadEnd | SpecialKey::KeypadPageUp
-        | SpecialKey::KeypadPageDown | SpecialKey::KeypadInsert | SpecialKey::KeypadDelete
-        | SpecialKey::KeypadPlus | SpecialKey::KeypadMinus | SpecialKey::KeypadMultiply
-        | SpecialKey::KeypadDivide | SpecialKey::KeypadEnter | SpecialKey::KeypadPoint | SpecialKey::Keypad(_)) {
-        return Some(Key::Keypad { code: key.code() as u8, modifiers });
+    if matches!(
+        key,
+        SpecialKey::KeypadHome
+            | SpecialKey::KeypadEnd
+            | SpecialKey::KeypadPageUp
+            | SpecialKey::KeypadPageDown
+            | SpecialKey::KeypadInsert
+            | SpecialKey::KeypadDelete
+            | SpecialKey::KeypadPlus
+            | SpecialKey::KeypadMinus
+            | SpecialKey::KeypadMultiply
+            | SpecialKey::KeypadDivide
+            | SpecialKey::KeypadEnter
+            | SpecialKey::KeypadPoint
+            | SpecialKey::Keypad(_)
+    ) {
+        return Some(Key::Keypad {
+            code: key.code() as u8,
+            modifiers,
+        });
     }
     Some(match key {
         SpecialKey::Up => navigation(Key::Up, NavigationKey::Up),
@@ -661,13 +875,19 @@ pub(crate) fn notation_key(notation: &crate::vimscript::keys::Notation) -> Optio
         SpecialKey::Backspace => Key::Backspace,
         SpecialKey::F(number) if number <= 35 => Key::Function { number, modifiers },
         SpecialKey::Ignore | SpecialKey::Nul => return None,
-        other => Key::Char(char::from_u32(SPECIAL_BASE + other.code()).expect("special keys are private-use scalars")),
+        other => Key::Char(
+            char::from_u32(SPECIAL_BASE + other.code())
+                .expect("special keys are private-use scalars"),
+        ),
     })
 }
 
 /// Input keys for a script string with Vim key codes (`feedkeys()`).
 pub(crate) fn script_keys(bytes: &[u8]) -> Vec<Key> {
-    crate::vimscript::keys::decode(&String::from_utf8_lossy(bytes)).iter().filter_map(notation_key).collect()
+    crate::vimscript::keys::decode(&String::from_utf8_lossy(bytes))
+        .iter()
+        .filter_map(notation_key)
+        .collect()
 }
 
 /// Mode bits for a `maparg()` mode string ("" is Normal, Visual, Select
@@ -698,7 +918,9 @@ pub(crate) fn render_key_notation(keys: &[Key]) -> String {
     let mut text = String::new();
     for key in keys {
         match key {
-            Key::Keypad { code, modifiers } => text.push_str(&super::keypad::notation(*code, *modifiers)),
+            Key::Keypad { code, modifiers } => {
+                text.push_str(&super::keypad::notation(*code, *modifiers))
+            }
             Key::Char('<') => text.push_str("<lt>"),
             Key::Char(' ') => text.push_str("<Space>"),
             Key::Char(character) => text.push(*character),
@@ -716,8 +938,13 @@ pub(crate) fn render_key_notation(keys: &[Key]) -> String {
             Key::End => text.push_str("<End>"),
             Key::PageUp => text.push_str("<PageUp>"),
             Key::PageDown => text.push_str("<PageDown>"),
-            Key::Ctrl(character) => text.push_str(&format!("<C-{}>", character.to_ascii_uppercase())),
-            Key::Function { number, modifiers: 0 } => text.push_str(&format!("<F{number}>")),
+            Key::Ctrl(character) => {
+                text.push_str(&format!("<C-{}>", character.to_ascii_uppercase()))
+            }
+            Key::Function {
+                number,
+                modifiers: 0,
+            } => text.push_str(&format!("<F{number}>")),
             other => text.push_str(&format!("{other:?}")),
         }
     }
@@ -726,7 +953,17 @@ pub(crate) fn render_key_notation(keys: &[Key]) -> String {
 
 fn canonical_mapping_key(key: Key) -> Key {
     match key {
-        Key::ModifiedNavigation { key: key @ (NavigationKey::WordLeft | NavigationKey::WordRight | NavigationKey::ParagraphStart | NavigationKey::ParagraphEnd | NavigationKey::NextParagraph | NavigationKey::DocumentStart | NavigationKey::DocumentEnd), modifiers: 2 | 4 | 8 } => key.key(),
+        Key::ModifiedNavigation {
+            key:
+                key @ (NavigationKey::WordLeft
+                | NavigationKey::WordRight
+                | NavigationKey::ParagraphStart
+                | NavigationKey::ParagraphEnd
+                | NavigationKey::NextParagraph
+                | NavigationKey::DocumentStart
+                | NavigationKey::DocumentEnd),
+            modifiers: 2 | 4 | 8,
+        } => key.key(),
         Key::Ctrl('i' | 'I') => Key::Tab,
         Key::Ctrl('m' | 'M') => Key::Enter,
         Key::Ctrl('[') => Key::Escape,
@@ -773,19 +1010,33 @@ impl CommandInterpreter {
         }
         // Insert selection retains Insert navigation mappings. Replacement
         // typing is remapped after the selection has been removed.
-        if self.is_native_selection() { return Some(INSERT); }
+        if self.is_native_selection() {
+            return Some(INSERT);
+        }
         Some(match self.mode {
             Mode::Normal if matches!(self.pending, Pending::Operator(_)) => OPERATOR,
             Mode::Normal => NORMAL,
-            Mode::VisualCharacter | Mode::VisualLine | Mode::VisualBlock => if self.is_select_mode() { SELECT } else { VISUAL },
+            Mode::VisualCharacter | Mode::VisualLine | Mode::VisualBlock => {
+                if self.is_select_mode() {
+                    SELECT
+                } else {
+                    VISUAL
+                }
+            }
             Mode::Insert | Mode::Replace => INSERT,
             Mode::CommandLine => COMMAND_LINE,
         })
     }
 
     pub(crate) fn mapping_applies(&self, event: &InputEvent) -> bool {
-        if matches!(event, InputEvent::Key(Key::PasteClipboard | Key::PasteClipboardMatchingStyle)) { return false; }
-        if self.is_native_selection() && self.mapping_pending.is_empty()
+        if matches!(
+            event,
+            InputEvent::Key(Key::PasteClipboard | Key::PasteClipboardMatchingStyle)
+        ) {
+            return false;
+        }
+        if self.is_native_selection()
+            && self.mapping_pending.is_empty()
             && !matches!(event, InputEvent::Key(Key::ModifiedNavigation { .. }))
             && !matches!(event, InputEvent::Key(key) if NavigationKey::from_key(*key).is_some())
         {
@@ -831,9 +1082,18 @@ impl CommandInterpreter {
         )
     }
 
-    fn resolve_mapping(&mut self, document: &mut Document, mode: u8, flush: bool) -> Option<MappingReplayPlan> {
+    fn resolve_mapping(
+        &mut self,
+        document: &mut Document,
+        mode: u8,
+        flush: bool,
+    ) -> Option<MappingReplayPlan> {
         let pending = &self.mapping_pending;
-        let complete_nowait = self.mappings.0.iter().any(|mapping| mapping.mode == mode && mapping.nowait && *pending == mapping.lhs);
+        let complete_nowait = self
+            .mappings
+            .0
+            .iter()
+            .any(|mapping| mapping.mode == mode && mapping.nowait && *pending == mapping.lhs);
         if !flush
             && !complete_nowait
             && self.mappings.0.iter().any(|mapping| {
@@ -851,19 +1111,35 @@ impl CommandInterpreter {
             .filter(|mapping| mapping.mode == mode && pending.starts_with(&mapping.lhs))
             .max_by_key(|mapping| (mapping.buffer, mapping.lhs.len()))
             .cloned();
-        let restore_select = self.is_select_mode() && selected.as_ref().is_some_and(|mapping| mapping.select_as_visual);
+        let restore_select = self.is_select_mode()
+            && selected
+                .as_ref()
+                .is_some_and(|mapping| mapping.select_as_visual);
         let mut events = Vec::new();
         let pending = self.mapping_pending.clone();
         let consumed = if let Some(mapping) = selected {
-            let rhs = if mapping.expr { self.evaluate_expr_mapping(document, &mapping) } else { mapping.rhs.clone() };
+            let rhs = if mapping.expr {
+                self.evaluate_expr_mapping(document, &mapping)
+            } else {
+                mapping.rhs.clone()
+            };
             // `<script>` remaps only script-local mappings, which begin with
             // the private `<SNR>` key.
-            let snr = Key::Char(char::from_u32(crate::vimscript::keys::SPECIAL_BASE + crate::vimscript::keys::SpecialKey::Snr.code()).expect("private-use key"));
+            let snr = Key::Char(
+                char::from_u32(
+                    crate::vimscript::keys::SPECIAL_BASE
+                        + crate::vimscript::keys::SpecialKey::Snr.code(),
+                )
+                .expect("private-use key"),
+            );
             let remap = mapping.recursive || (mapping.script && rhs.contains(&snr));
             // Vim does not remap a RHS's initial complete copy of its own LHS.
             let self_prefix = rhs.starts_with(&mapping.lhs);
             events.extend(rhs.iter().enumerate().map(|(index, key)| {
-                (InputEvent::Key(*key), remap && !(self_prefix && index < mapping.lhs.len()))
+                (
+                    InputEvent::Key(*key),
+                    remap && !(self_prefix && index < mapping.lhs.len()),
+                )
             }));
             mapping.lhs.len()
         } else {
@@ -876,8 +1152,14 @@ impl CommandInterpreter {
                 .map(|key| (InputEvent::Key(*key), true)),
         );
         self.mapping_pending.clear();
-        if restore_select { self.selection_behavior = SelectionBehavior::Visual; }
-        Some(MappingReplayPlan { events, restore_select, register: self.requested_register })
+        if restore_select {
+            self.selection_behavior = SelectionBehavior::Visual;
+        }
+        Some(MappingReplayPlan {
+            events,
+            restore_select,
+            register: self.requested_register,
+        })
     }
 
     pub(super) fn handle_mapping(
@@ -916,7 +1198,9 @@ impl CommandInterpreter {
         let result = (|| {
             let mut output = CommandOutput::complete();
             for (event, remap) in plan.events {
-                if let Some(register) = self.requested_register { self.script_register_context = Some(register); }
+                if let Some(register) = self.requested_register {
+                    self.script_register_context = Some(register);
+                }
                 let old = self.set_mapping_suppressed(!remap);
                 let next = self.handle(document, event);
                 self.set_mapping_suppressed(old);
@@ -932,8 +1216,12 @@ impl CommandInterpreter {
         document.restore_edit_group_depth(old_depth + 1);
         document.end_edit_group();
         self.end_replay_frame();
-        if old_register.is_none() { self.script_register_context = None; }
-        if plan.restore_select { self.finish_select_mapping(); }
+        if old_register.is_none() {
+            self.script_register_context = None;
+        }
+        if plan.restore_select {
+            self.finish_select_mapping();
+        }
         result
     }
 }
@@ -957,9 +1245,14 @@ impl CommandInterpreter {
 
     /// `<Cmd>…<CR>` in a mapping runs the command line without changing
     /// mode and without remapping its text.
-    pub(super) fn handle_cmd_key(&mut self, document: &mut Document, event: &InputEvent) -> Option<CommandOutput> {
+    pub(super) fn handle_cmd_key(
+        &mut self,
+        document: &mut Document,
+        event: &InputEvent,
+    ) -> Option<CommandOutput> {
         let special = |key: crate::vimscript::keys::SpecialKey| {
-            char::from_u32(crate::vimscript::keys::SPECIAL_BASE + key.code()).expect("private-use key")
+            char::from_u32(crate::vimscript::keys::SPECIAL_BASE + key.code())
+                .expect("private-use key")
         };
         let starts = |character: &char| {
             *character == special(crate::vimscript::keys::SpecialKey::Cmd)
@@ -982,7 +1275,10 @@ impl CommandInterpreter {
             }
             InputEvent::Key(Key::Escape) => {
                 self.cmd_key = None;
-                Some(CommandOutput { status: CommandStatus::Error("E1255: <Cmd> mapping must end with <CR>".into()), ..CommandOutput::complete() })
+                Some(CommandOutput {
+                    status: CommandStatus::Error("E1255: <Cmd> mapping must end with <CR>".into()),
+                    ..CommandOutput::complete()
+                })
             }
             InputEvent::Key(Key::Char(character)) => {
                 text.push(*character);
@@ -1208,12 +1504,16 @@ mod tests {
         );
         assert!(parse_key_notation("<F38>").is_err());
         assert!(parse_key_notation("<Unknown>").is_err());
-        assert_eq!(parse_map_keys("<Unknown>"), "<Unknown>".chars().map(Key::Char).collect::<Vec<_>>());
+        assert_eq!(
+            parse_map_keys("<Unknown>"),
+            "<Unknown>".chars().map(Key::Char).collect::<Vec<_>>()
+        );
     }
     #[test]
     fn shifted_tab_string_mapping_replays_the_same_key() {
         let (mut core, view) = setup("abc", "execute 'nmap ' .. \"\\<S-Tab>\" .. ' l'");
-        core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(Key::BackTab))).unwrap();
+        core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(Key::BackTab)))
+            .unwrap();
         assert_eq!(core.command_state(view).unwrap().cursor(), 1);
     }
     #[test]

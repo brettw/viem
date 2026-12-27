@@ -2568,15 +2568,14 @@ impl Document {
                     let decoded = self.encoding().decode_region(bytes, patch.range.start)?;
                     if !normalize(&decoded, self.file_format()).endings.is_empty()
                         && !fills_empty_item
-                            && !retained_separator.is_some_and(|separator| {
-                                separator.start < patch.range.start
-                                    && patch.range.end <= separator.end
-                            })
-                        {
-                            return Ok(Regional::Declined(
-                                "patch changes line endings outside a retained separator",
-                            ));
-                        }
+                        && !retained_separator.is_some_and(|separator| {
+                            separator.start < patch.range.start && patch.range.end <= separator.end
+                        })
+                    {
+                        return Ok(Regional::Declined(
+                            "patch changes line endings outside a retained separator",
+                        ));
+                    }
                 }
             }
         }

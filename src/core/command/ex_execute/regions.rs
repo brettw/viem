@@ -57,8 +57,11 @@ pub(super) fn prepare<R: ExRegisterReader + ?Sized>(
             let source = source_range(document, range)?;
             let physical = range.start.domain == ExLineDomain::PhysicalSource
                 && range.end.domain == ExLineDomain::PhysicalSource;
-            let cell = source.as_ref()
-                .map(|s| document.html_table_line_content(s, physical)).transpose()?.flatten();
+            let cell = source
+                .as_ref()
+                .map(|s| document.html_table_line_content(s, physical))
+                .transpose()?
+                .flatten();
             let value = if let Some(content) = &cell {
                 capture_linewise_register(document, content.clone())?
             } else if let Some(source) = &source {
@@ -94,27 +97,49 @@ pub(super) fn prepare<R: ExRegisterReader + ?Sized>(
                     }
                 } else if let Some(lines) = exact_hard_lines(document, range)? {
                     let deletion = hard_line_deletion_range(document, lines)?;
-                    let last_start = document.hard_line_snapshot().line(lines.end)
-                        .ok_or(ExExecuteError::AddressOverflow)?.content_range().start;
-                    let touches_list = document.projection().blocks_for_region(&deletion)
-                        .iter().any(|block| (block.range.start < deletion.end
-                            && (deletion.start < block.range.end
-                                || block.range.is_empty() && deletion.start <= block.range.start)
-                            || block.range == (last_start..last_start))
-                            && block.containers.iter().any(|member| matches!(member.container.kind,
-                                crate::document::ContainerKind::ListItem)));
+                    let last_start = document
+                        .hard_line_snapshot()
+                        .line(lines.end)
+                        .ok_or(ExExecuteError::AddressOverflow)?
+                        .content_range()
+                        .start;
+                    let touches_list = document
+                        .projection()
+                        .blocks_for_region(&deletion)
+                        .iter()
+                        .any(|block| {
+                            (block.range.start < deletion.end
+                                && (deletion.start < block.range.end
+                                    || block.range.is_empty()
+                                        && deletion.start <= block.range.start)
+                                || block.range == (last_start..last_start))
+                                && block.containers.iter().any(|member| {
+                                    matches!(
+                                        member.container.kind,
+                                        crate::document::ContainerKind::ListItem
+                                    )
+                                })
+                        });
                     // At EOF the deletion includes the preceding separator.
                     // A table's terminal caret is not selected cell content
                     // when all addressed lines start after that table.
-                    let follows_table = document.projection().table_at(deletion.start)
-                        .is_some_and(|table| table.range.end == deletion.start
-                            && range.text.start > table.range.end);
+                    let follows_table =
+                        document
+                            .projection()
+                            .table_at(deletion.start)
+                            .is_some_and(|table| {
+                                table.range.end == deletion.start
+                                    && range.text.start > table.range.end
+                            });
                     // A list marker left behind before a table can turn its
                     // header into a continuation of the deleted item.
-                    let precedes_table = document.projection().table_at(deletion.end)
+                    let precedes_table = document
+                        .projection()
+                        .table_at(deletion.end)
                         .is_some_and(|table| table.range.start == deletion.end);
                     if document.projection().range_intersects_table(&deletion)
-                        || touches_list && !follows_table && !precedes_table {
+                        || touches_list && !follows_table && !precedes_table
+                    {
                         // A table hard line names one cell, not the displayed
                         // row matched by :global. Keep the text-range policy:
                         // its synthetic boundary requires an explicit row action.
@@ -158,7 +183,10 @@ pub(super) fn prepare<R: ExRegisterReader + ?Sized>(
         }
         ExAction::Join { .. } => {
             prepare_join(document, context, range, command.bang, &mut plan)?;
-            plan.affected_marks = Some((ExAffectedMarkKind::Join, range.start.content.end..range.end.content.end));
+            plan.affected_marks = Some((
+                ExAffectedMarkKind::Join,
+                range.start.content.end..range.end.content.end,
+            ));
         }
         ExAction::Copy { .. } | ExAction::Move { .. } => {
             prepare_transfer(
@@ -180,7 +208,10 @@ pub(super) fn prepare<R: ExRegisterReader + ?Sized>(
             list,
             ..
         } => {
-            plan.affected_marks = Some((ExAffectedMarkKind::Shift, range.start.content.start..range.end.content.end));
+            plan.affected_marks = Some((
+                ExAffectedMarkKind::Shift,
+                range.start.content.start..range.end.content.end,
+            ));
             prepare_whitespace(
                 document,
                 context,
@@ -354,7 +385,8 @@ fn exact_hard_lines(
         .line_at_offset(range.text.start)
         .map_err(|_| ExExecuteError::AddressOverflow)?;
     let end = if range.text.end > range.text.start {
-        snapshot.previous_grapheme_boundary(range.text.end)
+        snapshot
+            .previous_grapheme_boundary(range.text.end)
             .ok_or(ExExecuteError::AddressOverflow)?
     } else {
         range.text.end
@@ -509,10 +541,16 @@ fn prepare_join(
     bang: bool,
     plan: &mut ExPlan,
 ) -> Result<(), ExExecuteError> {
-    let profile = (document.format().is_code() && context.reflow_options.has('j')).then(|| context.reflow_options.profile());
+    let profile = (document.format().is_code() && context.reflow_options.has('j'))
+        .then(|| context.reflow_options.profile());
     let snapshot = document.hard_line_snapshot();
-    let mut comment_join = profile.as_ref().map(|profile|
-        crate::document::CommentJoinContext::new(&snapshot, profile, context.reflow_options.language()));
+    let mut comment_join = profile.as_ref().map(|profile| {
+        crate::document::CommentJoinContext::new(
+            &snapshot,
+            profile,
+            context.reflow_options.language(),
+        )
+    });
     if let Some(source) = source_range(document, range)? {
         let units = source_units(document, source.clone())?;
         let mut patches = Vec::new();
@@ -524,7 +562,11 @@ fn prepare_join(
             let leading = if bang {
                 0
             } else if let Some(comment_join) = &mut comment_join {
-                comment_join.prefix(range.start.index + pair_index, &pair[0].text, &following.text)
+                comment_join.prefix(
+                    range.start.index + pair_index,
+                    &pair[0].text,
+                    &following.text,
+                )
             } else {
                 following.text.len() - following.text.trim_start_matches([' ', '\t']).len()
             };
@@ -532,8 +574,15 @@ fn prepare_join(
                 .boundaries
                 .get(&leading)
                 .ok_or(ExExecuteError::AddressOverflow)?;
-            let separator = if bang { "" } else { crate::command::options::join_separator(
-                pair[0].text.chars().last(), following.text[leading..].chars().next(), context.vim_options.flag("joinspaces")) };
+            let separator = if bang {
+                ""
+            } else {
+                crate::command::options::join_separator(
+                    pair[0].text.chars().last(),
+                    following.text[leading..].chars().next(),
+                    context.vim_options.flag("joinspaces"),
+                )
+            };
             patches.push(SourcePatch::primary(
                 pair[0].separator.start..end,
                 document.encoding().encode_fragment(separator)?,
@@ -556,11 +605,29 @@ fn prepare_join(
             let before = snapshot
                 .slice_utf8(pair[0].content.clone())
                 .map_err(|_| ExExecuteError::AddressOverflow)?;
-            let leading = if bang { 0 }
-                else if let Some(comment_join) = &mut comment_join { comment_join.prefix(snapshot.line_at_offset(pair[0].content.start).map_err(|_| ExExecuteError::AddressOverflow)?.index(), &before, &following) }
-                else { following.len() - following.trim_start_matches([' ', '\t']).len() };
-            let separator = if bang { "" } else { crate::command::options::join_separator(
-                before.chars().last(), following[leading..].chars().next(), context.vim_options.flag("joinspaces")) };
+            let leading = if bang {
+                0
+            } else if let Some(comment_join) = &mut comment_join {
+                comment_join.prefix(
+                    snapshot
+                        .line_at_offset(pair[0].content.start)
+                        .map_err(|_| ExExecuteError::AddressOverflow)?
+                        .index(),
+                    &before,
+                    &following,
+                )
+            } else {
+                following.len() - following.trim_start_matches([' ', '\t']).len()
+            };
+            let separator = if bang {
+                ""
+            } else {
+                crate::command::options::join_separator(
+                    before.chars().last(),
+                    following[leading..].chars().next(),
+                    context.vim_options.flag("joinspaces"),
+                )
+            };
             edits.push(TextEdit::new(
                 pair[0].content.end..pair[1].content.start + leading,
                 separator,
@@ -853,10 +920,11 @@ fn prepare_transfer(
                     )
                 })?;
             let point = document.text_point(visible)?;
-            if !addresses.destination_before_first && document
-                .source_point_for_insertion(point, BoundaryAffinity::Downstream)?
-                .offset()
-                != source
+            if !addresses.destination_before_first
+                && document
+                    .source_point_for_insertion(point, BoundaryAffinity::Downstream)?
+                    .offset()
+                    != source
             {
                 return Err(ExExecuteError::UnsupportedCommand(
                     "This physical destination is inside hidden formatting. Choose a visible line boundary for this visual transfer.".into(),
@@ -926,10 +994,13 @@ fn prepare_sort(
     plan: &mut ExPlan,
 ) -> Result<(), ExExecuteError> {
     let physical_source = source_range(document, range)?;
-    let table_source = document.preview_table_sort_range(range.text.clone(), physical_source.as_ref())?;
+    let table_source =
+        document.preview_table_sort_range(range.text.clone(), physical_source.as_ref())?;
     let in_table = table_source.is_some();
     if let Some(source) = table_source.or(physical_source) {
-        if source.is_empty() { return Ok(()); }
+        if source.is_empty() {
+            return Ok(());
+        }
         let units = source_units(document, source.clone())?;
         // A prefix prevents BOM-looking selected content from becoming the
         // temporary document's artifact BOM. Source bytes are never serialized
@@ -958,7 +1029,9 @@ fn prepare_sort(
         if order.iter().copied().eq(0..units.len()) {
             return Ok(());
         }
-        if !in_table { verify_mixed_fragment(document, range, &source)?; }
+        if !in_table {
+            verify_mixed_fragment(document, range, &source)?;
+        }
         let mut replacement = Vec::new();
         let mut relocations = Vec::with_capacity(order.len());
         for (position, index) in order.iter().copied().enumerate() {
@@ -1089,8 +1162,14 @@ fn whitespace_edits(
                 return Ok(edits);
             }
             let columns = options.columns(&text[..length]);
-            let end = crate::command::options::shifted_columns(columns, options.shift_width(), *amount, *right, round)
-                .ok_or(ExExecuteError::AddressOverflow)?;
+            let end = crate::command::options::shifted_columns(
+                columns,
+                options.shift_width(),
+                *amount,
+                *right,
+                round,
+            )
+            .ok_or(ExExecuteError::AddressOverflow)?;
             let replacement = options
                 .try_whitespace(0, end)
                 .map_err(|_| ExExecuteError::AddressOverflow)?;
@@ -1197,7 +1276,12 @@ fn prepare_whitespace(
         let units = source_units(document, source.clone())?;
         let mut patches = Vec::new();
         for unit in &units {
-            for edit in whitespace_edits(&unit.text, &action, options, context.vim_options.flag("shiftround"))? {
+            for edit in whitespace_edits(
+                &unit.text,
+                &action,
+                options,
+                context.vim_options.flag("shiftround"),
+            )? {
                 let start = *unit
                     .boundaries
                     .get(&edit.range.start)
@@ -1251,7 +1335,12 @@ fn prepare_whitespace(
             let text = snapshot
                 .slice_utf8(unit.content.clone())
                 .map_err(|_| ExExecuteError::AddressOverflow)?;
-            for edit in whitespace_edits(&text, &action, options, context.vim_options.flag("shiftround"))? {
+            for edit in whitespace_edits(
+                &text,
+                &action,
+                options,
+                context.vim_options.flag("shiftround"),
+            )? {
                 edits.push(TextEdit::new(
                     unit.content.start + edit.range.start..unit.content.start + edit.range.end,
                     edit.replacement,

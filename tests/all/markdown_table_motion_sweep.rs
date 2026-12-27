@@ -14,15 +14,24 @@ const GRIDS: [&str; 4] = [
 ];
 
 fn editor(source: &str, width: f32, lines: LineMode, column: usize) -> (Editor, ViewId) {
-    let doc = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
-    let at = doc.projection().tables()[0].rows[0].cells[column].range.start;
+    let doc =
+        Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
+    let at = doc.projection().tables()[0].rows[0].cells[column]
+        .range
+        .start;
     let mut core = Core::new(doc);
     let view = core.add_view(MockTextMeasurementProvider::new(), width, 600.);
     core.handle(view, CoreEvent::SetLineMode(lines)).unwrap();
-    core.handle_with_layout(view, CoreEvent::PlaceCursor {
-        document_revision: core.document().revision(), text_offset: at,
-        affinity: BoundaryAffinity::Downstream, extend_selection: false,
-    }).unwrap();
+    core.handle_with_layout(
+        view,
+        CoreEvent::PlaceCursor {
+            document_revision: core.document().revision(),
+            text_offset: at,
+            affinity: BoundaryAffinity::Downstream,
+            extend_selection: false,
+        },
+    )
+    .unwrap();
     (core, view)
 }
 
@@ -95,11 +104,20 @@ fn vertical_walks_from_prose_through_each_column_follow_only_its_displayed_lines
                     }
                     // Keep the prose at each edge and the actual displayed lines
                     // of every cell covering this column, including spanning cells.
-                    let path: Vec<_> = core.layout(view).unwrap().snapshot().unwrap().rows.iter()
-                        .filter(|row| row.table_cell.as_ref().is_none_or(|cell| {
-                            (cell.column..cell.column + cell.column_span).contains(&column)
-                        }))
-                        .map(|row| row.text_range.clone()).collect();
+                    let path: Vec<_> = core
+                        .layout(view)
+                        .unwrap()
+                        .snapshot()
+                        .unwrap()
+                        .rows
+                        .iter()
+                        .filter(|row| {
+                            row.table_cell.as_ref().is_none_or(|cell| {
+                                (cell.column..cell.column + cell.column_span).contains(&column)
+                            })
+                        })
+                        .map(|row| row.text_range.clone())
+                        .collect();
                     // Start in the chosen column. Reverse in each adjacent paragraph.
                     for (down, target) in std::iter::once((false, &path[0]))
                         .chain(path.iter().skip(1).map(|r| (true, r)))
@@ -116,11 +134,19 @@ fn vertical_walks_from_prose_through_each_column_follow_only_its_displayed_lines
                         press(&mut core, view, key, &case);
                         let state = core.command_state(view).unwrap();
                         let snapshot = core.layout(view).unwrap().snapshot().unwrap();
-                        let caret = snapshot.logical_endpoint_geometry(state.cursor(), state.boundary_affinity())
-                            .or_else(|_| snapshot.logical_endpoint_geometry(state.cursor(), BoundaryAffinity::Upstream))
+                        let caret = snapshot
+                            .logical_endpoint_geometry(state.cursor(), state.boundary_affinity())
+                            .or_else(|_| {
+                                snapshot.logical_endpoint_geometry(
+                                    state.cursor(),
+                                    BoundaryAffinity::Upstream,
+                                )
+                            })
                             .unwrap_or_else(|err| panic!("{case}, {target:?}: {err:?}"));
-                        assert_eq!(&snapshot.rows[caret.row_index].text_range, target,
-                            "{case}, down={down}, path={path:?}");
+                        assert_eq!(
+                            &snapshot.rows[caret.row_index].text_range, target,
+                            "{case}, down={down}, path={path:?}"
+                        );
                     }
                     assert_eq!(core.document().source_bytes(), source.as_bytes(), "{case}");
                 }

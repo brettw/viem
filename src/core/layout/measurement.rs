@@ -119,7 +119,8 @@ impl ResolvedTextStyle {
             && self.size.is_finite()
             && self.size > 0.0
             && self.weight.is_finite()
-            && self.font_face.len() <= 1024 && !self.font_face.chars().any(char::is_control)
+            && self.font_face.len() <= 1024
+            && !self.font_face.chars().any(char::is_control)
             && self.font_axes.len() <= 64
             && self.font_axes.iter().all(|(tag, value)| {
                 tag.len() == 4
@@ -129,10 +130,7 @@ impl ResolvedTextStyle {
             && self.letter_spacing.is_finite()
             && !self.font_families.is_empty()
             && self.font_families.iter().all(|family| !family.is_empty())
-            && self
-                .language
-                .as_ref()
-                .is_none_or(|value| !value.is_empty())
+            && self.language.as_ref().is_none_or(|value| !value.is_empty())
             && self.script.as_ref().is_none_or(|value| !value.is_empty())
             && self.features.iter().enumerate().all(|(index, feature)| {
                 feature.tag.iter().all(|byte| (0x20..=0x7e).contains(byte))
@@ -264,9 +262,19 @@ pub struct RenderRunHandle {
 }
 
 impl RenderRunHandle {
-    pub fn new(owner: RenderRunOwner, identifier: u64, metrics_generation: MetricsGeneration,
-        threading: RenderRunThreading) -> Self {
-        Self { owner, identifier, metrics_generation, threading, lease: None }
+    pub fn new(
+        owner: RenderRunOwner,
+        identifier: u64,
+        metrics_generation: MetricsGeneration,
+        threading: RenderRunThreading,
+    ) -> Self {
+        Self {
+            owner,
+            identifier,
+            metrics_generation,
+            threading,
+            lease: None,
+        }
     }
 
     pub(crate) fn retain_resource(&mut self, lease: std::sync::Arc<dyn Send + Sync>) {
@@ -276,16 +284,21 @@ impl RenderRunHandle {
 
 impl std::fmt::Debug for RenderRunHandle {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RenderRunHandle").field("owner", &self.owner)
-            .field("identifier", &self.identifier).field("metrics_generation", &self.metrics_generation)
-            .field("threading", &self.threading).finish()
+        f.debug_struct("RenderRunHandle")
+            .field("owner", &self.owner)
+            .field("identifier", &self.identifier)
+            .field("metrics_generation", &self.metrics_generation)
+            .field("threading", &self.threading)
+            .finish()
     }
 }
 
 impl PartialEq for RenderRunHandle {
     fn eq(&self, other: &Self) -> bool {
-        self.owner == other.owner && self.identifier == other.identifier
-            && self.metrics_generation == other.metrics_generation && self.threading == other.threading
+        self.owner == other.owner
+            && self.identifier == other.identifier
+            && self.metrics_generation == other.metrics_generation
+            && self.threading == other.threading
     }
 }
 impl Eq for RenderRunHandle {}
@@ -435,27 +448,49 @@ pub trait TextMeasurementProvider {
 /// A bounded, metrics-only basis for native window-width counts. Providers
 /// receive one complete glyph; document shaping caches and snapshots are untouched.
 pub(crate) fn default_column_width<P: TextMeasurementProvider>(
-    provider: &mut P, document_id: DocumentId, document_revision: Revision,
-    style: &ResolvedTextStyle, scale: f32,
+    provider: &mut P,
+    document_id: DocumentId,
+    document_revision: Revision,
+    style: &ResolvedTextStyle,
+    scale: f32,
 ) -> Result<f32, MeasurementError> {
     let environment = provider.measurement_environment_id();
     let generation = provider.metrics_generation();
     let request = ShapeRequest {
-        document_id, document_revision, measurement_environment_id: environment,
-        metrics_generation: generation, text_range: 0..1, text: "0",
-        context_before: "", context_after: "", style_runs: &[], inline_images: &[], default_style: style,
-        paragraph_base_direction: TextDirection::LeftToRight, scale,
-        purpose: ShapePurpose::MetricsOnly, render_run_policy: None,
+        document_id,
+        document_revision,
+        measurement_environment_id: environment,
+        metrics_generation: generation,
+        text_range: 0..1,
+        text: "0",
+        context_before: "",
+        context_after: "",
+        style_runs: &[],
+        inline_images: &[],
+        default_style: style,
+        paragraph_base_direction: TextDirection::LeftToRight,
+        scale,
+        purpose: ShapePurpose::MetricsOnly,
+        render_run_policy: None,
     };
     let shaped = super::recovery::shape_with_fallback(provider, &[request])?;
-    let valid = shaped.len() == 1 && shaped[0].document_id == document_id
+    let valid = shaped.len() == 1
+        && shaped[0].document_id == document_id
         && shaped[0].document_revision == document_revision
         && shaped[0].measurement_environment_id == environment
-        && shaped[0].metrics_generation == generation && shaped[0].text_range == (0..1)
-        && shaped[0].clusters.len() == 1 && shaped[0].clusters[0].text_range == (0..1);
-    let width = shaped.iter().flat_map(|f| &f.clusters).map(|c| c.advance).sum::<f32>();
+        && shaped[0].metrics_generation == generation
+        && shaped[0].text_range == (0..1)
+        && shaped[0].clusters.len() == 1
+        && shaped[0].clusters[0].text_range == (0..1);
+    let width = shaped
+        .iter()
+        .flat_map(|f| &f.clusters)
+        .map(|c| c.advance)
+        .sum::<f32>();
     if !valid || !width.is_finite() || width <= 0.0 {
-        return Err(MeasurementError::Provider("Invalid default font column measurement".into()));
+        return Err(MeasurementError::Provider(
+            "Invalid default font column measurement".into(),
+        ));
     }
     Ok(width)
 }

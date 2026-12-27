@@ -35,23 +35,47 @@ mod filename_tests {
     use crate::layout::MockTextMeasurementProvider;
     struct NoSyntax;
     impl SyntaxProvider for NoSyntax {
-        fn analyze(&mut self, request: &SyntaxRequest, _: &std::sync::atomic::AtomicBool) -> SyntaxResult {
+        fn analyze(
+            &mut self,
+            request: &SyntaxRequest,
+            _: &std::sync::atomic::AtomicBool,
+        ) -> SyntaxResult {
             SyntaxResult::missing(request, "fixture")
         }
     }
     #[test]
     fn code_filename_reaches_syntax_on_open_rename_and_provider_replacement() {
-        let document = Document::from_bytes(b"token".to_vec(), crate::document::Encoding::Utf8, Format::Code).unwrap();
+        let document = Document::from_bytes(
+            b"token".to_vec(),
+            crate::document::Encoding::Utf8,
+            Format::Code,
+        )
+        .unwrap();
         let mut core = Core::<MockTextMeasurementProvider>::new(document);
         core.initialize_code_detection("first.vim", false).unwrap();
-        assert_eq!(core.syntax.code.service.configuration.filename.as_deref(), Some("first.vim"));
+        assert_eq!(
+            core.syntax.code.service.configuration.filename.as_deref(),
+            Some("first.vim")
+        );
         let old = core.syntax.code.service.configuration.clone();
         core.redetect_code_language(Some("second.vim"));
-        assert_eq!(core.syntax.code.service.configuration.filename.as_deref(), Some("second.vim"));
-        assert_eq!(core.syntax.code.service.configuration.language, old.language);
-        assert_ne!(core.syntax.code.service.configuration.generation, old.generation);
+        assert_eq!(
+            core.syntax.code.service.configuration.filename.as_deref(),
+            Some("second.vim")
+        );
+        assert_eq!(
+            core.syntax.code.service.configuration.language,
+            old.language
+        );
+        assert_ne!(
+            core.syntax.code.service.configuration.generation,
+            old.generation
+        );
         core.set_syntax_provider_factory(Arc::new(|| Box::new(NoSyntax)));
-        assert_eq!(core.syntax.code.service.configuration.filename.as_deref(), Some("second.vim"));
+        assert_eq!(
+            core.syntax.code.service.configuration.filename.as_deref(),
+            Some("second.vim")
+        );
     }
 }
 
@@ -93,30 +117,49 @@ pub(super) struct CodeLayer {
     implicit_limited: bool,
 }
 
-
 impl CodeLayer {
     /// Publish only finished, adjacent offscreen chunks together. A viewport
     /// moving into the batch must see it before asking for coverage again.
-    fn collect_analysis(&mut self, input: &SyntaxInputSnapshot, visible: &[std::ops::Range<usize>]) -> bool {
+    fn collect_analysis(
+        &mut self,
+        input: &SyntaxInputSnapshot,
+        visible: &[std::ops::Range<usize>],
+    ) -> bool {
         let id = input.identity();
-        let mut batch = self.pending_complete.take().filter(|b| self.service.is_current(b, id));
-        let intersects = |result: &SyntaxResult| visible.iter()
-            .any(|v| v.start < result.range.end && result.range.start < v.end);
+        let mut batch = self
+            .pending_complete
+            .take()
+            .filter(|b| self.service.is_current(b, id));
+        let intersects = |result: &SyntaxResult| {
+            visible
+                .iter()
+                .any(|v| v.start < result.range.end && result.range.start < v.end)
+        };
         let mut ready = self.service.take_ready(id);
         let can_batch = self.service.configuration.language.as_deref() == Some("cpp")
-            && visible.iter().all(|v| self.service.covers(input, v.clone()))
+            && visible
+                .iter()
+                .all(|v| self.service.covers(input, v.clone()))
             && !batch.as_ref().is_some_and(intersects);
         if can_batch {
-            let cursor = self.complete_progress
-                .filter(|(identity, generation, _)| *identity == id && *generation == self.service.configuration.generation)
+            let cursor = self
+                .complete_progress
+                .filter(|(identity, generation, _)| {
+                    *identity == id && *generation == self.service.configuration.generation
+                })
                 .map(|(_, _, offset)| offset);
             let next = batch.as_ref().map(|b| b.range.end).or(cursor);
             if let Some(result) = ready.take_if(|r| {
-                next == Some(r.range.start) && !r.range.is_empty()
-                    && r.coverage == Coverage::Exact && !r.continuation
-                    && r.diagnostics.is_empty() && !intersects(r)
-                    && batch.as_ref().is_none_or(|b| b.runs.len() + r.runs.len() <= MAX_BATCH_RUNS
-                        && b.bytes() + r.bytes() <= MAX_CACHED_RUN_BYTES)
+                next == Some(r.range.start)
+                    && !r.range.is_empty()
+                    && r.coverage == Coverage::Exact
+                    && !r.continuation
+                    && r.diagnostics.is_empty()
+                    && !intersects(r)
+                    && batch.as_ref().is_none_or(|b| {
+                        b.runs.len() + r.runs.len() <= MAX_BATCH_RUNS
+                            && b.bytes() + r.bytes() <= MAX_CACHED_RUN_BYTES
+                    })
             }) {
                 if let Some(previous) = &mut batch {
                     previous.range.end = result.range.end;
@@ -129,10 +172,16 @@ impl CodeLayer {
             // commits. Never defer the tail, a gap or a visible request.
             if let Some(b) = &batch {
                 let start = b.range.end;
-                if ready.is_none() && start < input.byte_len()
-                    && b.range.len() < MAX_BATCH_BYTES && b.runs.len() < MAX_BATCH_RUNS
+                if ready.is_none()
+                    && start < input.byte_len()
+                    && b.range.len() < MAX_BATCH_BYTES
+                    && b.runs.len() < MAX_BATCH_RUNS
                 {
-                    let end = complete_syntax_chunk_end(input, start, self.service.configuration.language.as_deref());
+                    let end = complete_syntax_chunk_end(
+                        input,
+                        start,
+                        self.service.configuration.language.as_deref(),
+                    );
                     if !self.service.covers(input, start..end) {
                         self.service.request(input.clone(), start..end);
                         self.pending_complete = batch;
@@ -142,7 +191,9 @@ impl CodeLayer {
             }
         }
         let mut changed = batch.is_some_and(|b| self.service.publish(id, b));
-        if let Some(result) = ready { changed |= self.service.publish(id, result); }
+        if let Some(result) = ready {
+            changed |= self.service.publish(id, result);
+        }
         changed
     }
 }
@@ -163,7 +214,10 @@ pub(super) struct CoreSyntax {
     filename: String,
     /// When the document revision last changed, for preparing the other
     /// Markdown view only after editing pauses.
-    pub(super) view_format_changed: Option<((crate::document::DocumentId, crate::document::Revision), std::time::Instant)>,
+    pub(super) view_format_changed: Option<(
+        (crate::document::DocumentId, crate::document::Revision),
+        std::time::Instant,
+    )>,
     sheet: Arc<crate::document::StyleSheet>,
     /// Whether `sheet` has any automatic style with non-default metrics,
     /// memoized by its revision.
@@ -197,17 +251,31 @@ impl Default for CoreSyntax {
 impl<P: TextMeasurementProvider> Core<P> {
     /// Capture a nonmutating whole-document export. The returned operation must
     /// render after releasing the coordinator lease; it uses no layout provider.
-    pub fn prepare_html_export(&self, view: ViewId) -> Result<crate::document::HtmlExport, CoreError> {
-        if !self.views.contains_key(&view) { return Err(CoreError::UnknownView(view)); }
+    pub fn prepare_html_export(
+        &self,
+        view: ViewId,
+    ) -> Result<crate::document::HtmlExport, CoreError> {
+        if !self.views.contains_key(&view) {
+            return Err(CoreError::UnknownView(view));
+        }
         self.focus_view(view);
-        let export = self.document.prepare_html_export()
+        let export = self
+            .document
+            .prepare_html_export()
             .with_tabstop(self.views[&view].commands.indentation_options().tabstop);
-        if !self.document.format().is_code() { return Ok(export); }
+        if !self.document.format().is_code() {
+            return Ok(export);
+        }
         let input = self.syntax_input();
         let mut service = self.syntax.code.service.for_export();
         if !self.syntax.detected_for_code {
-            let detection = detection::detect_with_profile(&input, &self.syntax.filename,
-                &self.syntax.selection, &self.syntax.filename_associations, &self.syntax.detection_profile);
+            let detection = detection::detect_with_profile(
+                &input,
+                &self.syntax.filename,
+                &self.syntax.selection,
+                &self.syntax.filename_associations,
+                &self.syntax.detection_profile,
+            );
             service.set_language(detection.language);
         }
         Ok(export.with_syntax(service, input))
@@ -224,8 +292,13 @@ impl<P: TextMeasurementProvider> Core<P> {
         )
     }
     pub(super) fn detect_code_language(&self, selection: &LanguageSelection) -> Detection {
-        detection::detect_sampled_lines(&self.document.code_detection_samples(), &self.syntax.filename,
-            selection, &self.syntax.filename_associations, &self.syntax.detection_profile)
+        detection::detect_sampled_lines(
+            &self.document.code_detection_samples(),
+            &self.syntax.filename,
+            selection,
+            &self.syntax.filename_associations,
+            &self.syntax.detection_profile,
+        )
     }
 
     pub fn initialize_code_detection(
@@ -237,7 +310,10 @@ impl<P: TextMeasurementProvider> Core<P> {
             return Err(crate::document::StyleDefaultsError::NotPristine);
         }
         self.syntax.filename = filename.to_owned();
-        self.syntax.code.service.set_filename((!filename.is_empty()).then(|| filename.to_owned()));
+        self.syntax
+            .code
+            .service
+            .set_filename((!filename.is_empty()).then(|| filename.to_owned()));
         let detection = self.detect_code_language(&self.syntax.selection);
         if allow_auto_code
             && detection.language.is_some()
@@ -245,7 +321,10 @@ impl<P: TextMeasurementProvider> Core<P> {
         {
             self.document.initialize_code_format()?;
         }
-        self.syntax.code.service.set_language(detection.language.clone());
+        self.syntax
+            .code
+            .service
+            .set_language(detection.language.clone());
         self.syntax.automatic_detection = Some(detection.clone());
         self.syntax.detection = Some(detection);
         self.syntax.detected_for_code = self.code_layer_wanted();
@@ -282,13 +361,18 @@ impl<P: TextMeasurementProvider> Core<P> {
             _ => false,
         };
         if !following {
-            self.set_code_language(language.map_or(LanguageSelection::None, |language| LanguageSelection::Language(language.to_owned())));
+            self.set_code_language(language.map_or(LanguageSelection::None, |language| {
+                LanguageSelection::Language(language.to_owned())
+            }));
         }
         !following
     }
     /// The buffer's language choice, which survives reading its file again.
     pub fn code_language_policy(&self) -> CodeLanguagePolicy {
-        CodeLanguagePolicy { selection: self.syntax.selection.clone(), automatic_mode: self.syntax.automatic_mode }
+        CodeLanguagePolicy {
+            selection: self.syntax.selection.clone(),
+            automatic_mode: self.syntax.automatic_mode,
+        }
     }
     /// `initialize_code_detection` for the replacement of a reloaded buffer,
     /// created in that buffer's format. Its language choice carries over. Text
@@ -308,10 +392,17 @@ impl<P: TextMeasurementProvider> Core<P> {
         Ok(())
     }
     fn refresh_code_detection(&mut self) {
-        self.syntax.automatic_detection = Some(self.detect_code_language(&LanguageSelection::Automatic));
-        self.syntax.code.service.set_filename((!self.syntax.filename.is_empty()).then(|| self.syntax.filename.clone()));
+        self.syntax.automatic_detection =
+            Some(self.detect_code_language(&LanguageSelection::Automatic));
+        self.syntax
+            .code
+            .service
+            .set_filename((!self.syntax.filename.is_empty()).then(|| self.syntax.filename.clone()));
         let detection = self.detect_code_language(&self.syntax.selection);
-        self.syntax.code.service.set_language(detection.language.clone());
+        self.syntax
+            .code
+            .service
+            .set_language(detection.language.clone());
         self.syntax.detection = Some(detection);
         self.syntax.code.published = None;
         self.publish_reflow_language();
@@ -354,7 +445,10 @@ impl<P: TextMeasurementProvider> Core<P> {
     }
     pub fn configure_syntax(&mut self, directory: &str) {
         self.syntax.prepared_code = None;
-        self.syntax.code.service.set_vim_directory(directory.to_owned());
+        self.syntax
+            .code
+            .service
+            .set_vim_directory(directory.to_owned());
         self.syntax.code.published = None;
         self.syntax.markdown = Default::default();
     }
@@ -398,7 +492,10 @@ impl<P: TextMeasurementProvider> Core<P> {
     /// Names in the accepted, bounded syntax cache, including unresolved names.
     /// Menu inspection never runs a provider or scans unhighlighted document text.
     pub fn syntax_style_names(&self) -> &[String] {
-        let current = (self.syntax_input().identity(), self.syntax.code.service.configuration.generation);
+        let current = (
+            self.syntax_input().identity(),
+            self.syntax.code.service.configuration.generation,
+        );
         if self.code_layer_wanted() && self.syntax.code.published == Some(current) {
             &self.syntax.code.referenced_names
         } else {
@@ -416,13 +513,15 @@ impl<P: TextMeasurementProvider> Core<P> {
         // code blocks and the buffer's one Code layer may both be live.
         let mut changed = false;
         if self.preview_layer_wanted() {
-            self.document.set_focus(crate::document::ViewPresentation::preview());
+            self.document
+                .set_focus(crate::document::ViewPresentation::preview());
             changed |= self.poll_markdown_code_syntax();
         } else {
             self.syntax.markdown = Default::default();
         }
         if self.code_layer_wanted() {
-            self.document.set_focus(crate::document::ViewPresentation::diff());
+            self.document
+                .set_focus(crate::document::ViewPresentation::diff());
             changed |= self.poll_code_syntax();
         } else {
             self.syntax.code.service.cancel();
@@ -444,17 +543,29 @@ impl<P: TextMeasurementProvider> Core<P> {
     /// layer must analyze and publish.
     pub(super) fn code_layer_wanted(&self) -> bool {
         use crate::document::ProjectionKind;
-        if !self.document.has_lineage(ProjectionKind::Literal) { return false; }
-        if self.views.is_empty() { return self.document.buffer_format().is_code(); }
-        self.views.values().any(|view| self.document.format_for(view.presentation).is_code())
+        if !self.document.has_lineage(ProjectionKind::Literal) {
+            return false;
+        }
+        if self.views.is_empty() {
+            return self.document.buffer_format().is_code();
+        }
+        self.views
+            .values()
+            .any(|view| self.document.format_for(view.presentation).is_code())
     }
 
     /// Whether some view shows the buffer in Preview.
     fn preview_layer_wanted(&self) -> bool {
         use crate::document::ProjectionKind;
-        if !self.document.has_lineage(ProjectionKind::Preview) { return false; }
-        if self.views.is_empty() { return self.document.buffer_format().is_markdown(); }
-        self.views.values().any(|view| self.document.format_for(view.presentation).is_markdown())
+        if !self.document.has_lineage(ProjectionKind::Preview) {
+            return false;
+        }
+        if self.views.is_empty() {
+            return self.document.buffer_format().is_markdown();
+        }
+        self.views
+            .values()
+            .any(|view| self.document.format_for(view.presentation).is_markdown())
     }
 
     /// Whether `view` is drawn from the presentation now being published.
@@ -466,16 +577,25 @@ impl<P: TextMeasurementProvider> Core<P> {
         let input = self.syntax_input();
         if !self.syntax.detected_for_code {
             let detection = self.detect_code_language(&self.syntax.selection);
-            self.syntax.code.service.set_language(detection.language.clone());
+            self.syntax
+                .code
+                .service
+                .set_language(detection.language.clone());
             self.syntax.detection = Some(detection);
             self.syntax.detected_for_code = true;
         }
         self.adopt_prepared_code_syntax(input.identity());
         let map = self.document.code_presentation_change_map();
         let hull = map
-            .and_then(|map| self.document.layout_change_between(map.source_revision(), map.target_revision()))
+            .and_then(|map| {
+                self.document
+                    .layout_change_between(map.source_revision(), map.target_revision())
+            })
             .map(|change| (change.old, change.new));
-        self.syntax.code.service.rebase_input(input.clone(), map, hull);
+        self.syntax
+            .code
+            .service
+            .rebase_input(input.clone(), map, hull);
         let completed = self.poll_code_analysis(&input);
         let mut sheet = code_style::snapshot();
         let style_changed = sheet.revision != self.syntax.sheet.revision;
@@ -509,18 +629,33 @@ impl<P: TextMeasurementProvider> Core<P> {
             return false;
         }
         let mut requests = Vec::new();
-        for view in self.views.values().filter(|view| self.shows_focused_presentation(view)) {
+        for view in self
+            .views
+            .values()
+            .filter(|view| self.shows_focused_presentation(view))
+        {
             self.append_visible_code_ranges(input, view, &mut requests);
         }
-        self.syntax.code.service.set_visible_demands(input, &requests);
+        self.syntax
+            .code
+            .service
+            .set_visible_demands(input, &requests);
         // Drain completed coverage before enqueueing: requesting first could
         // restart a finished regional query on every publication frame.
         let completed = self.syntax.code.collect_analysis(input, &requests);
-        if self.syntax.code.pending_complete.is_some() { return false; }
+        if self.syntax.code.pending_complete.is_some() {
+            return false;
+        }
         // The worker has one pending slot. Keep the other regions as demands
         // until this one publishes instead of repeatedly replacing that slot.
-        if let Some(range) = requests.iter().find(|range| !self.syntax.code.service.covers(input, (*range).clone())) {
-            self.syntax.code.service.request(input.clone(), range.clone());
+        if let Some(range) = requests
+            .iter()
+            .find(|range| !self.syntax.code.service.covers(input, (*range).clone()))
+        {
+            self.syntax
+                .code
+                .service
+                .request(input.clone(), range.clone());
         }
         self.request_complete_code_syntax(input, &requests);
         completed
@@ -530,26 +665,49 @@ impl<P: TextMeasurementProvider> Core<P> {
     /// once every view's visible text is covered and editing has paused, so
     /// scrolling never reveals unhighlighted text. Larger documents remain
     /// bounded to their visible requests.
-    fn request_complete_code_syntax(&mut self, input: &SyntaxInputSnapshot, visible: &[std::ops::Range<usize>]) {
-        if !super::prelayout::retains_complete_presentation(&self.document) { return; }
+    fn request_complete_code_syntax(
+        &mut self,
+        input: &SyntaxInputSnapshot,
+        visible: &[std::ops::Range<usize>],
+    ) {
+        if !super::prelayout::retains_complete_presentation(&self.document) {
+            return;
+        }
         let now = self.background.now();
         let changed_at = match self.syntax.code.input_changed {
             Some((identity, at)) if identity == input.identity() => at,
-            _ => { self.syntax.code.input_changed = Some((input.identity(), now)); now }
+            _ => {
+                self.syntax.code.input_changed = Some((input.identity(), now));
+                now
+            }
         };
         if now.saturating_duration_since(changed_at) < COMPLETE_SYNTAX_EDIT_PAUSE {
-            self.background.schedule_at(changed_at + COMPLETE_SYNTAX_EDIT_PAUSE);
+            self.background
+                .schedule_at(changed_at + COMPLETE_SYNTAX_EDIT_PAUSE);
             return;
         }
-        if !visible.iter().all(|range| self.syntax.code.service.covers(input, range.clone())) { return; }
+        if !visible
+            .iter()
+            .all(|range| self.syntax.code.service.covers(input, range.clone()))
+        {
+            return;
+        }
         let len = input.byte_len();
         let configuration = self.syntax.code.service.configuration.generation;
         let mut start = match self.syntax.code.complete_progress {
-            Some((identity, generation, offset)) if identity == input.identity() && generation == configuration => offset,
+            Some((identity, generation, offset))
+                if identity == input.identity() && generation == configuration =>
+            {
+                offset
+            }
             _ => 0,
         };
         while start < len {
-            let end = complete_syntax_chunk_end(input, start, self.syntax.code.service.configuration.language.as_deref());
+            let end = complete_syntax_chunk_end(
+                input,
+                start,
+                self.syntax.code.service.configuration.language.as_deref(),
+            );
             if !self.syntax.code.service.covers(input, start..end) {
                 self.syntax.code.service.request(input.clone(), start..end);
                 break;
@@ -564,47 +722,75 @@ impl<P: TextMeasurementProvider> Core<P> {
     /// at one highlighting chunk even when the first line is enormous.
     /// Only the normal poll can publish, after checking input and configuration.
     pub(crate) fn prepare_initial_code_syntax(&mut self) {
-        if !self.views.is_empty() || !self.code_layer_wanted()
-            || self.syntax.code.service.configuration.language.is_none() {
+        if !self.views.is_empty()
+            || !self.code_layer_wanted()
+            || self.syntax.code.service.configuration.language.is_none()
+        {
             return;
         }
         let input = self.syntax_input();
         let tree = input.text_tree();
-        let mut end = tree.hard_line_start(ESTIMATED_VISIBLE_LINES + SYNTAX_MARGIN_LINES)
-            .unwrap_or(input.byte_len()).min(COMPLETE_SYNTAX_CHUNK_BYTES);
-        while end > 0 && !tree.is_char_boundary(end).unwrap_or(false) { end -= 1; }
-        if end > 0 { self.syntax.code.service.request(input, 0..end); }
+        let mut end = tree
+            .hard_line_start(ESTIMATED_VISIBLE_LINES + SYNTAX_MARGIN_LINES)
+            .unwrap_or(input.byte_len())
+            .min(COMPLETE_SYNTAX_CHUNK_BYTES);
+        while end > 0 && !tree.is_char_boundary(end).unwrap_or(false) {
+            end -= 1;
+        }
+        if end > 0 {
+            self.syntax.code.service.request(input, 0..end);
+        }
     }
 
     /// Capture the current view's syntax request without waiting under the
     /// coordinator lease. Frontends call this after materializing the viewport.
     pub fn prepare_view_syntax_wait(
-        &mut self, view: ViewId, deadline: std::time::Instant,
+        &mut self,
+        view: ViewId,
+        deadline: std::time::Instant,
     ) -> Result<(bool, Option<crate::document::syntax::service::SyntaxWait>), CoreError> {
-        if !self.views.contains_key(&view) { return Err(CoreError::UnknownView(view)); }
+        if !self.views.contains_key(&view) {
+            return Err(CoreError::UnknownView(view));
+        }
         let changed = self.poll_syntax();
         Ok((changed, self.request_view_syntax(view, deadline)))
     }
 
     /// Start the worker for a materialized viewport without publishing
     /// between the layout of a pair of views and their first paint.
-    pub(super) fn request_view_syntax(&mut self, view: ViewId, deadline: std::time::Instant)
-        -> Option<crate::document::syntax::service::SyntaxWait> {
+    pub(super) fn request_view_syntax(
+        &mut self,
+        view: ViewId,
+        deadline: std::time::Instant,
+    ) -> Option<crate::document::syntax::service::SyntaxWait> {
         self.focus_view(view);
-        if !self.document.format().is_code() || self.syntax.code.service.configuration.language.is_none() {
+        if !self.document.format().is_code()
+            || self.syntax.code.service.configuration.language.is_none()
+        {
             return None;
         }
         let input = self.syntax_input();
         let mut ranges = Vec::new();
         self.append_visible_code_ranges(&input, &self.views[&view], &mut ranges);
-        let state = &mut self.views.get_mut(&view).expect("validated view").syntax_wait;
-        self.syntax.code.service.prepare_wait(input, ranges, state, deadline)
+        let state = &mut self
+            .views
+            .get_mut(&view)
+            .expect("validated view")
+            .syntax_wait;
+        self.syntax
+            .code
+            .service
+            .prepare_wait(input, ranges, state, deadline)
     }
 
     /// A collapsed viewport may span the whole file. Subtract the hidden
     /// lines even while layout is using its pre-snapshot estimate.
-    fn append_visible_code_ranges(&self, input: &SyntaxInputSnapshot, view: &View<P>,
-        ranges: &mut Vec<std::ops::Range<usize>>) {
+    fn append_visible_code_ranges(
+        &self,
+        input: &SyntaxInputSnapshot,
+        view: &View<P>,
+        ranges: &mut Vec<std::ops::Range<usize>>,
+    ) {
         let mut visible = self.visible_syntax_range(input, view);
         let hidden = view.layout.elided().runs();
         if !hidden.is_empty() {
@@ -612,16 +798,28 @@ impl<P: TextMeasurementProvider> Core<P> {
             let first = tree.hard_line_at_byte(visible.start).unwrap_or(0);
             for gap in &hidden[hidden.partition_point(|run| run.end <= first)..] {
                 let start = tree.hard_line_start(gap.start).unwrap_or(input.byte_len());
-                if start >= visible.end { break; }
-                if visible.start < start { ranges.push(visible.start..start); }
+                if start >= visible.end {
+                    break;
+                }
+                if visible.start < start {
+                    ranges.push(visible.start..start);
+                }
                 visible.start = tree.hard_line_start(gap.end).unwrap_or(input.byte_len());
-                if visible.is_empty() { return; }
+                if visible.is_empty() {
+                    return;
+                }
             }
         }
-        if !visible.is_empty() { ranges.push(visible); }
+        if !visible.is_empty() {
+            ranges.push(visible);
+        }
     }
 
-    pub(super) fn visible_syntax_range(&self, input: &SyntaxInputSnapshot, view: &View<P>) -> std::ops::Range<usize> {
+    pub(super) fn visible_syntax_range(
+        &self,
+        input: &SyntaxInputSnapshot,
+        view: &View<P>,
+    ) -> std::ops::Range<usize> {
         let start = view
             .layout
             .hard_line_at_y(view.layout.viewport_top() as f64)
@@ -643,7 +841,9 @@ impl<P: TextMeasurementProvider> Core<P> {
         let mut range = first_byte
             ..input
                 .text_tree()
-                .hard_line_start((last + SYNTAX_MARGIN_LINES).min(input.text_tree().hard_line_count()))
+                .hard_line_start(
+                    (last + SYNTAX_MARGIN_LINES).min(input.text_tree().hard_line_count()),
+                )
                 .unwrap_or(input.byte_len());
         // A huge wrapped line requests the displayed fragment, never a
         // fabricated whole-line string or an intervening prefix scan.
@@ -652,13 +852,10 @@ impl<P: TextMeasurementProvider> Core<P> {
             .snapshot()
             .filter(|s| s.document_revision == self.document.revision())
         {
-            let mut rows = snapshot
-                .rows
-                .iter()
-                .filter(|r| {
-                    r.y + r.height() >= view.layout.viewport_top()
-                        && r.y <= view.layout.viewport_top() + view.layout.height()
-                });
+            let mut rows = snapshot.rows.iter().filter(|r| {
+                r.y + r.height() >= view.layout.viewport_top()
+                    && r.y <= view.layout.viewport_top() + view.layout.height()
+            });
             if let Some(first) = rows.next() {
                 let last = rows.last().unwrap_or(first);
                 range = first.text_range.start..last.text_range.end;
@@ -700,8 +897,11 @@ impl<P: TextMeasurementProvider> Core<P> {
     }
 
     pub(super) fn caret_anchors_for_publication(&self) -> BTreeMap<ViewId, ViewportTextAnchor> {
-        self.views.iter()
-            .filter_map(|(id, view)| capture_caret_baseline_anchor(&self.document, view).map(|anchor| (*id, anchor)))
+        self.views
+            .iter()
+            .filter_map(|(id, view)| {
+                capture_caret_baseline_anchor(&self.document, view).map(|anchor| (*id, anchor))
+            })
             .collect()
     }
 
@@ -736,9 +936,11 @@ impl<P: TextMeasurementProvider> Core<P> {
         };
         let previous = (delta.unbounded && has_metric_styles != Some(false))
             .then(|| self.document.projection().clone());
-        let local = self
-            .document
-            .install_code_presentation_delta(sheet.clone(), self.syntax.code.service.run_store(), delta);
+        let local = self.document.install_code_presentation_delta(
+            sheet.clone(),
+            self.syntax.code.service.run_store(),
+            delta,
+        );
         let change = if sheet_changed {
             metrics::MetricChange::Unbounded
         } else if local {
@@ -757,8 +959,11 @@ impl<P: TextMeasurementProvider> Core<P> {
         };
         // Only an incremental result on the same text and sheet identifies
         // every changed paint range in the displayed snapshot's coordinates.
-        let replaced = (local && completed_analysis && delta.hull.is_none()
-            && sheet.revision == self.syntax.sheet.revision).then_some(delta.replaced.as_slice());
+        let replaced = (local
+            && completed_analysis
+            && delta.hull.is_none()
+            && sheet.revision == self.syntax.sheet.revision)
+            .then_some(delta.replaced.as_slice());
         self.apply_code_presentation_change(sheet, change, caret_anchors, replaced);
     }
 
@@ -780,17 +985,26 @@ impl<P: TextMeasurementProvider> Core<P> {
                     projection.presentation_line_at_offset(range.start),
                     projection.presentation_line_at_offset(range.end),
                 ) {
-                    (Some(first), Some(last)) => Some(first.saturating_sub(1)..(last + 2).min(count)),
+                    (Some(first), Some(last)) => {
+                        Some(first.saturating_sub(1)..(last + 2).min(count))
+                    }
                     _ => None,
                 }
             }
             _ => None,
         };
         self.syntax.sheet = sheet;
-        let published = self.views.iter()
+        let published = self
+            .views
+            .iter()
             .filter(|(_, view)| self.shows_focused_presentation(view))
-            .map(|(id, _)| *id).collect::<Vec<_>>();
-        for (id, view) in self.views.iter_mut().filter(|(id, _)| published.contains(id)) {
+            .map(|(id, _)| *id)
+            .collect::<Vec<_>>();
+        for (id, view) in self
+            .views
+            .iter_mut()
+            .filter(|(id, _)| published.contains(id))
+        {
             // Visible jobs carry paint; speculative geometry survives a
             // paint-only publication and is validated by geometry at install.
             if metrics_changed {
@@ -798,24 +1012,33 @@ impl<P: TextMeasurementProvider> Core<P> {
             } else if let Some(active) = view.active_layout_work.take() {
                 active.cancellation.cancel();
             }
-            let current = replaced.filter(|_| view.composition.is_none()
-                && current_snapshot_for_layout(&self.document, &view.layout, inspect_layout_provider(&view.engine)).is_some());
+            let current = replaced.filter(|_| {
+                view.composition.is_none()
+                    && current_snapshot_for_layout(
+                        &self.document,
+                        &view.layout,
+                        inspect_layout_provider(&view.engine),
+                    )
+                    .is_some()
+            });
             let previous = view.layout.configuration_generation();
             let invalidated = match (&change, &changed_lines) {
                 (metrics::MetricChange::None, _) => {
                     view.layout.invalidate_syntax_presentation(false);
                     Some(0..0)
                 }
-                (metrics::MetricChange::Local(_), Some(lines)) => {
-                    view.layout.invalidate_syntax_presentation_lines(lines.clone())
-                }
+                (metrics::MetricChange::Local(_), Some(lines)) => view
+                    .layout
+                    .invalidate_syntax_presentation_lines(lines.clone()),
                 _ => {
                     view.layout.invalidate_syntax_presentation(true);
                     None
                 }
             };
-            let retained = current.zip(invalidated).is_some_and(|(ranges, lines)|
-                view.layout.refresh_code_snapshot(&self.document, previous, ranges, lines));
+            let retained = current.zip(invalidated).is_some_and(|(ranges, lines)| {
+                view.layout
+                    .refresh_code_snapshot(&self.document, previous, ranges, lines)
+            });
             if metrics_changed {
                 if !retained {
                     if let Some(anchor) = caret_anchors.get(id) {
@@ -869,17 +1092,27 @@ fn code_metrics_changed(
 mod tests;
 
 /// End after the hard line that reaches the query budget, or at EOF.
-pub(super) fn complete_syntax_chunk_end(input: &SyntaxInputSnapshot, start: usize, language: Option<&str>) -> usize {
+pub(super) fn complete_syntax_chunk_end(
+    input: &SyntaxInputSnapshot,
+    start: usize,
+    language: Option<&str>,
+) -> usize {
     let len = input.byte_len();
     let tree = input.text_tree();
-    let bytes = if language == Some("cpp") { CPP_SYNTAX_CHUNK_BYTES } else { COMPLETE_SYNTAX_CHUNK_BYTES };
+    let bytes = if language == Some("cpp") {
+        CPP_SYNTAX_CHUNK_BYTES
+    } else {
+        COMPLETE_SYNTAX_CHUNK_BYTES
+    };
     let mut reach = start.saturating_add(bytes).min(len);
     if reach >= len {
         return len;
     }
     // The byte budget can split a scalar. Stay on its line instead of
     // treating a non-boundary as the end of the document.
-    while reach > start && !tree.is_char_boundary(reach).unwrap_or(false) { reach -= 1; }
+    while reach > start && !tree.is_char_boundary(reach).unwrap_or(false) {
+        reach -= 1;
+    }
     tree.hard_line_at_byte(reach)
         .ok()
         .and_then(|line| tree.hard_line_start(line + 1).ok())

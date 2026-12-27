@@ -410,7 +410,8 @@ fn statements(lines: Vec<super::state::SourceLine>) -> Vec<super::state::SourceL
         }
         if source.windows(3).any(|s| s == b"=<<") {
             heredoc = source
-                .split(u8::is_ascii_whitespace).rfind(|s| !s.is_empty())
+                .split(u8::is_ascii_whitespace)
+                .rfind(|s| !s.is_empty())
                 .map(|s| s.to_vec());
             result.push(line);
             continue;
@@ -867,7 +868,8 @@ fn check_inner(
                         Some((name, annotation)) => {
                             let annotation = annotation.trim().as_bytes();
                             let mut end = 0;
-                            let declared = super::types::parse_active(annotation, &mut end, rt, host)?;
+                            let declared =
+                                super::types::parse_active(annotation, &mut end, rt, host)?;
                             if end != annotation.len() {
                                 return Err(VimError::trailing(&annotation[end..]).into());
                             }
@@ -1127,12 +1129,21 @@ fn bind_pattern(
 /// anything else is a command, whatever its argument contains.
 fn is_ex_command(source: &str) -> bool {
     let bytes = source.as_bytes();
-    if bytes.first().is_some_and(|b| matches!(b, b'\'' | b'"' | b'[' | b'(' | b'{' | b'&' | b'$' | b'@' | b'+' | b'-')) {
+    if bytes.first().is_some_and(|b| {
+        matches!(
+            b,
+            b'\'' | b'"' | b'[' | b'(' | b'{' | b'&' | b'$' | b'@' | b'+' | b'-'
+        )
+    }) {
         return false;
     }
     let is_name = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'#');
     let mut at = 0;
-    if bytes.len() > 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes.get(2).is_some_and(|b| is_name(*b)) {
+    if bytes.len() > 2
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && bytes.get(2).is_some_and(|b| is_name(*b))
+    {
         at = 2;
     }
     let name_start = at;
@@ -1151,7 +1162,9 @@ fn is_ex_command(source: &str) -> bool {
     if rest.starts_with("->") {
         return false;
     }
-    !["..=", "+=", "-=", "*=", "/=", "%="].iter().any(|op| rest.starts_with(op))
+    !["..=", "+=", "-=", "*=", "/=", "%="]
+        .iter()
+        .any(|op| rest.starts_with(op))
         && !(rest.starts_with('=') && !rest.starts_with("==") && !rest.starts_with("=~"))
 }
 

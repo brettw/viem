@@ -17,7 +17,10 @@ pub struct ProcessLimits {
 
 impl Default for ProcessLimits {
     fn default() -> Self {
-        Self { timeout: Duration::from_secs(20), max_output_bytes: super::MAX_BASE_FILE_BYTES as usize }
+        Self {
+            timeout: Duration::from_secs(20),
+            max_output_bytes: super::MAX_BASE_FILE_BYTES as usize,
+        }
     }
 }
 
@@ -47,12 +50,18 @@ impl CancellationToken {
             std::mem::take(&mut state.running)
         };
         for child in running {
-            let _ = child.lock().unwrap_or_else(|error| error.into_inner()).kill();
+            let _ = child
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .kill();
         }
     }
 
     pub fn is_cancelled(&self) -> bool {
-        self.state.lock().unwrap_or_else(|error| error.into_inner()).cancelled
+        self.state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .cancelled
     }
 }
 
@@ -85,13 +94,24 @@ pub(super) fn run(
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
-    let stdin = if input.is_some() { Stdio::piped() } else { Stdio::null() };
-    command.args(arguments).current_dir(directory).stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let stdin = if input.is_some() {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    };
+    command
+        .args(arguments)
+        .current_dir(directory)
+        .stdin(stdin)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     for (key, value) in environment {
         command.env(key, value);
     }
     let mut child = command.spawn().map_err(|error| match error.kind() {
-        std::io::ErrorKind::NotFound => BaseError::Unavailable(format!("{} is not installed", program.display())),
+        std::io::ErrorKind::NotFound => {
+            BaseError::Unavailable(format!("{} is not installed", program.display()))
+        }
         _ => BaseError::Io(error.to_string()),
     })?;
     let stdout = child.stdout.take().expect("piped stdout");
@@ -106,22 +126,36 @@ pub(super) fn run(
     });
     let child = Arc::new(Mutex::new(child));
     {
-        let mut state = cancellation.state.lock().unwrap_or_else(|error| error.into_inner());
+        let mut state = cancellation
+            .state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         if state.cancelled {
             drop(state);
-            let _ = child.lock().unwrap_or_else(|error| error.into_inner()).kill();
+            let _ = child
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .kill();
             return Err(BaseError::Cancelled);
         }
         state.running.push(Arc::clone(&child));
     }
     let limit = limits.max_output_bytes;
     let (sender, receiver) = mpsc::channel();
-    let read = move |mut pipe: Box<dyn Read + Send>, sender: mpsc::Sender<(bool, Result<Vec<u8>, ()>)>, is_stdout: bool| {
+    let read = move |mut pipe: Box<dyn Read + Send>,
+                     sender: mpsc::Sender<(bool, Result<Vec<u8>, ()>)>,
+                     is_stdout: bool| {
         std::thread::spawn(move || {
             let mut bytes = Vec::new();
-            let result = (&mut pipe).take(limit as u64 + 1).read_to_end(&mut bytes)
+            let result = (&mut pipe)
+                .take(limit as u64 + 1)
+                .read_to_end(&mut bytes)
                 .map_err(|_| ())
-                .and(if bytes.len() > limit { Err(()) } else { Ok(bytes) });
+                .and(if bytes.len() > limit {
+                    Err(())
+                } else {
+                    Ok(bytes)
+                });
             let _ = sender.send((is_stdout, result));
         });
     };
@@ -146,8 +180,13 @@ pub(super) fn run(
         }
     }
     let finished = {
-        let mut state = cancellation.state.lock().unwrap_or_else(|error| error.into_inner());
-        state.running.retain(|running| !Arc::ptr_eq(running, &child));
+        let mut state = cancellation
+            .state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        state
+            .running
+            .retain(|running| !Arc::ptr_eq(running, &child));
         state.cancelled
     };
     if let Some(writer) = writer {
@@ -157,9 +196,15 @@ pub(super) fn run(
     if failure.is_some() || finished {
         let _ = child.kill();
         let _ = child.wait();
-        return Err(if finished { BaseError::Cancelled } else { failure.unwrap() });
+        return Err(if finished {
+            BaseError::Cancelled
+        } else {
+            failure.unwrap()
+        });
     }
-    let status = child.wait().map_err(|error| BaseError::Io(error.to_string()))?;
+    let status = child
+        .wait()
+        .map_err(|error| BaseError::Io(error.to_string()))?;
     Ok(ProcessOutput {
         stdout: out.and_then(Result::ok).unwrap_or_default(),
         stderr: err.and_then(Result::ok).unwrap_or_default(),

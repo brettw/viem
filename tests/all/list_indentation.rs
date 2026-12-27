@@ -42,23 +42,45 @@ fn ordinals(document: &Document) -> Vec<u64> {
 }
 #[test]
 fn generated_families_are_four_levels_and_deeper_source_is_preserved() {
-    for (source, format) in [
-        ("- a\n  1. b\n     - c\n       1. d\n          - e", Format::Markdown),
-    ] {
+    for (source, format) in [(
+        "- a\n  1. b\n     - c\n       1. d\n          - e",
+        Format::Markdown,
+    )] {
         let document = open(source, format);
         let sheet = document.projection().style_sheet();
-        assert_eq!(sheet.block_styles().filter(|style| style.id.is_internal_list()).count(), 8);
+        assert_eq!(
+            sheet
+                .block_styles()
+                .filter(|style| style.id.is_internal_list())
+                .count(),
+            8
+        );
         assert_eq!(document.source_bytes(), source.as_bytes());
-        assert_eq!(levels(&document), [(false,0),(true,1),(false,2),(true,3),(false,4)]);
-        let names = document.projection().blocks().iter().map(|block| block.style.0.as_str()).collect::<Vec<_>>();
-        assert_eq!(names, ["BulletedList1", "NumberedList2", "BulletedList3", "NumberedList4", "BulletedList4"]);
+        assert_eq!(
+            levels(&document),
+            [(false, 0), (true, 1), (false, 2), (true, 3), (false, 4)]
+        );
+        let names = document
+            .projection()
+            .blocks()
+            .iter()
+            .map(|block| block.style.0.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            names,
+            [
+                "BulletedList1",
+                "NumberedList2",
+                "BulletedList3",
+                "NumberedList4",
+                "BulletedList4"
+            ]
+        );
     }
 }
 #[test]
 fn indent_requires_a_previous_sibling_and_unindent_restores_source_exactly() {
-    for (source, format) in [
-        ("- Alpha\n- **Beta**\n- Gamma", Format::Markdown),
-    ] {
+    for (source, format) in [("- Alpha\n- **Beta**\n- Gamma", Format::Markdown)] {
         let mut document = open(source, format);
         // Unindenting a top-level item removes its list treatment.
         assert_eq!(document.list_indent_capabilities(0..0), (false, true));
@@ -96,13 +118,11 @@ fn indent_requires_a_previous_sibling_and_unindent_restores_source_exactly() {
 
 #[test]
 fn ordered_indent_starts_a_canonical_child_run_and_unindent_removes_its_container() {
-    for (source, nested, format) in [
-        (
-            "1. One\n2. Two\n3. Three\n4. Four",
-            "1. One\n   1. Two\n   2. Three\n2. Four",
-            Format::Markdown,
-        ),
-    ] {
+    for (source, nested, format) in [(
+        "1. One\n2. Two\n3. Three\n4. Four",
+        "1. One\n   1. Two\n   2. Three\n2. Four",
+        Format::Markdown,
+    )] {
         let mut document = open(source, format);
         let start = document.text().find("Two").unwrap();
         let end = document.text().find("Three").unwrap() + "Three".len();
@@ -161,12 +181,10 @@ fn unavailable_actions_are_atomic() {
 
 #[test]
 fn complete_item_continuations_and_code_move_with_the_selection() {
-    for (source, format) in [
-        (
-            "- A\n- B\n\n  continuation\n\n  ```\n  literal\n  ```\n- C",
-            Format::Markdown,
-        ),
-    ] {
+    for (source, format) in [(
+        "- A\n- B\n\n  continuation\n\n  ```\n  literal\n  ```\n- C",
+        Format::Markdown,
+    )] {
         let mut document = open(source, format);
         let text = document.text().to_owned();
         let at = document.text().find('B').unwrap();
@@ -224,9 +242,7 @@ fn deeper_authored_levels_use_fourth_style_plus_structural_inset() {
 }
 #[test]
 fn multi_item_selection_moves_every_selected_subtree_one_level() {
-    for (source, format) in [
-        ("- A\n- B\n  - child\n- C\n- D", Format::Markdown),
-    ] {
+    for (source, format) in [("- A\n- B\n  - child\n- C\n- D", Format::Markdown)] {
         let mut document = open(source, format);
         let start = document.text().find('B').unwrap();
         let end = document.text().find('C').unwrap() + 1;
@@ -266,30 +282,39 @@ fn tabbed_markers_use_columns_and_preserve_the_original_marker_bytes() {
 #[test]
 fn toolbar_capabilities_do_not_prepare_edits_or_scan_large_lists() {
     for count in [32, 12_000] {
-        let markdown = format!("- Parent\n{}  - Target\n- Following", "  - Child\n".repeat(count));
-        for (source, format) in [
-            (&markdown, Format::Markdown),
-        ] {
+        let markdown = format!(
+            "- Parent\n{}  - Target\n- Following",
+            "  - Child\n".repeat(count)
+        );
+        for (source, format) in [(&markdown, Format::Markdown)] {
             let document = open(source, format);
             let at = document.text().find("Target").unwrap();
-            let (capabilities, work) = measure_document_work(|| document.list_indent_capabilities(at..at));
+            let (capabilities, work) =
+                measure_document_work(|| document.list_indent_capabilities(at..at));
             assert_eq!(capabilities, (true, true), "{format:?}: {work:?}");
             assert_eq!(work.source_full_materializations, 0, "{format:?}: {work:?}");
             assert_eq!(work.source_decoded_bytes, 0, "{format:?}: {work:?}");
             assert_eq!(work.full_projection_candidates, 0, "{format:?}: {work:?}");
-            assert_eq!(work.formatted_full_materialized_bytes, 0, "{format:?}: {work:?}");
+            assert_eq!(
+                work.formatted_full_materialized_bytes, 0,
+                "{format:?}: {work:?}"
+            );
             assert_eq!(work.scratch_documents, 0, "{format:?}: {work:?}");
-            assert!(work.list_capability_nodes_visited < 200, "{format:?}: {work:?}");
-            assert!(work.list_capability_blocks_visited < 400, "{format:?}: {work:?}");
+            assert!(
+                work.list_capability_nodes_visited < 200,
+                "{format:?}: {work:?}"
+            );
+            assert!(
+                work.list_capability_blocks_visited < 400,
+                "{format:?}: {work:?}"
+            );
         }
     }
 }
 
 #[test]
 fn capability_index_follows_local_edits_structure_changes_and_history() {
-    for (source, format) in [
-        ("- A\n- Target\n\nOutside", Format::Markdown),
-    ] {
+    for (source, format) in [("- A\n- Target\n\nOutside", Format::Markdown)] {
         let mut document = open(source, format);
         let at = document.text().find("Target").unwrap();
         assert_eq!(document.list_indent_capabilities(at..at), (true, true));
@@ -309,24 +334,64 @@ fn capability_index_follows_local_edits_structure_changes_and_history() {
 }
 
 fn assert_indent_projection_reopens(document: &Document) {
-    let fresh = Document::from_bytes(document.source_bytes(), document.encoding(), document.format()).unwrap();
-    let shape = |doc: &Document| doc.projection().blocks().iter().map(|block| (
-        block.range.clone(), block.kind.clone(), block.style.clone(), block.list_loose,
-        block.containers.iter().map(|member| (member.container.kind, member.starts_here, member.ends_here))
-            .collect::<Vec<_>>(),
-    )).collect::<Vec<_>>();
+    let fresh = Document::from_bytes(
+        document.source_bytes(),
+        document.encoding(),
+        document.format(),
+    )
+    .unwrap();
+    let shape = |doc: &Document| {
+        doc.projection()
+            .blocks()
+            .iter()
+            .map(|block| {
+                (
+                    block.range.clone(),
+                    block.kind.clone(),
+                    block.style.clone(),
+                    block.list_loose,
+                    block
+                        .containers
+                        .iter()
+                        .map(|member| (member.container.kind, member.starts_here, member.ends_here))
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
     assert_eq!(document.text(), fresh.text());
     assert_eq!(shape(document), shape(&fresh));
-    assert_eq!(document.projection().style_spans(), fresh.projection().style_spans());
+    assert_eq!(
+        document.projection().style_spans(),
+        fresh.projection().style_spans()
+    );
 }
 
 fn list_only_separator(document: &Document) -> usize {
-    document.projection().blocks().iter().find(|block|
-        block.kind == BlockKind::Paragraph && block.range.is_empty()
-            && block.containers.iter().rev().find(|member|
-                matches!(member.container.kind, ContainerKind::List { .. } | ContainerKind::ListItem))
-                .is_some_and(|member| matches!(member.container.kind, ContainerKind::List { .. }))
-    ).unwrap().range.start
+    document
+        .projection()
+        .blocks()
+        .iter()
+        .find(|block| {
+            block.kind == BlockKind::Paragraph
+                && block.range.is_empty()
+                && block
+                    .containers
+                    .iter()
+                    .rev()
+                    .find(|member| {
+                        matches!(
+                            member.container.kind,
+                            ContainerKind::List { .. } | ContainerKind::ListItem
+                        )
+                    })
+                    .is_some_and(|member| {
+                        matches!(member.container.kind, ContainerKind::List { .. })
+                    })
+        })
+        .unwrap()
+        .range
+        .start
 }
 
 #[test]
@@ -337,9 +402,16 @@ fn insert_tab_crosses_list_only_separator_and_retains_empty_parent() {
     let source = "8. first\n\n   <span></span>\n9. \n\n\n\n10. last\n11. tail";
     let expected = "8. first\n\n   <span></span>\n9. <span></span>\n\n\n\n   1. last\n10. tail";
     for quoted in [false, true] {
-        let quote = |text: &str| if quoted {
-            text.split('\n').map(|row| format!("> {row}")).collect::<Vec<_>>().join("\n")
-        } else { text.to_owned() };
+        let quote = |text: &str| {
+            if quoted {
+                text.split('\n')
+                    .map(|row| format!("> {row}"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            } else {
+                text.to_owned()
+            }
+        };
         let source = quote(source);
         let expected = quote(expected);
         let mut document = open(&source, Format::Markdown);
@@ -353,13 +425,27 @@ fn insert_tab_crosses_list_only_separator_and_retains_empty_parent() {
         assert_eq!(document.list_indent_capabilities(at..at), (true, true));
         let mut core = Core::new(document);
         let view = core.add_view(MockTextMeasurementProvider::new(), 600., 400.);
-        core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Char('i')))).unwrap();
-        core.handle(view, CoreEvent::PlaceCursor { document_revision: core.document().revision(),
-            text_offset: at, affinity: BoundaryAffinity::Downstream, extend_selection: false }).unwrap();
+        core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Char('i'))))
+            .unwrap();
+        core.handle(
+            view,
+            CoreEvent::PlaceCursor {
+                document_revision: core.document().revision(),
+                text_offset: at,
+                affinity: BoundaryAffinity::Downstream,
+                extend_selection: false,
+            },
+        )
+        .unwrap();
         core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Tab)))
             .unwrap_or_else(|error| panic!("quoted={quoted}: {error:?}"));
-        core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape))).unwrap();
-        assert_eq!(core.document().source_bytes(), expected.as_bytes(), "quoted={quoted}");
+        core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape)))
+            .unwrap();
+        assert_eq!(
+            core.document().source_bytes(),
+            expected.as_bytes(),
+            "quoted={quoted}"
+        );
         assert_eq!(core.document().text(), text);
         assert_eq!(ordinals(core.document()), [8, 9, 1, 10]);
         assert_indent_projection_reopens(core.document());
@@ -367,10 +453,18 @@ fn insert_tab_crosses_list_only_separator_and_retains_empty_parent() {
         let parent = &structure.lists[0].items[1];
         assert_eq!(parent.paragraph_ids.len(), 2);
         assert_eq!(parent.child_lists.len(), 1);
-        core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo)).unwrap();
+        core.handle(
+            view,
+            CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo),
+        )
+        .unwrap();
         assert_eq!(core.document().source_bytes(), source.as_bytes());
         assert_eq!(list_only_separator(core.document()), gap);
-        core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Redo)).unwrap();
+        core.handle(
+            view,
+            CoreEvent::NavigateHistory(HistoryNavigationRequest::Redo),
+        )
+        .unwrap();
         assert_eq!(core.document().source_bytes(), expected.as_bytes());
         assert_indent_projection_reopens(core.document());
     }
@@ -381,8 +475,23 @@ fn multi_item_indent_and_unindent_cross_list_only_separator() {
     let source = "8. first\n\n   <span></span>\n9. \n\n\n\n10. last\n11. tail";
     let expected = "8. first\n\n   <span></span>\n\n   1. \n\n\n\n   2. last\n9. tail";
     let mut document = open(source, Format::Markdown);
-    let start = document.projection().blocks().iter().find(|block|
-        matches!(block.kind, BlockKind::ListItem { ordinal: 9, item_start: true, .. })).unwrap().range.start;
+    let start = document
+        .projection()
+        .blocks()
+        .iter()
+        .find(|block| {
+            matches!(
+                block.kind,
+                BlockKind::ListItem {
+                    ordinal: 9,
+                    item_start: true,
+                    ..
+                }
+            )
+        })
+        .unwrap()
+        .range
+        .start;
     let end = document.text().find("last").unwrap() + "last".len();
     let text = document.text().to_owned();
     assert_eq!(document.list_indent_capabilities(start..end), (true, true));
@@ -394,8 +503,19 @@ fn multi_item_indent_and_unindent_cross_list_only_separator() {
     let gap = list_only_separator(&document);
     assert_eq!(document.list_indent_capabilities(gap..gap), (false, false));
     assert!(!document.can_insert_list_paragraph(gap));
-    let gap_id = document.projection().blocks().iter().find(|block| block.range == (gap..gap)).unwrap().id;
-    assert!(document.projection().list_structure().lists.iter().flat_map(|list| &list.items)
+    let gap_id = document
+        .projection()
+        .blocks()
+        .iter()
+        .find(|block| block.range == (gap..gap))
+        .unwrap()
+        .id;
+    assert!(document
+        .projection()
+        .list_structure()
+        .lists
+        .iter()
+        .flat_map(|list| &list.items)
         .all(|item| !item.paragraph_ids.contains(&gap_id)));
     assert_eq!(document.list_indent_capabilities(start..end), (false, true));
     apply(&mut document, start..end, true).unwrap();
@@ -419,7 +539,8 @@ fn list_only_separator_capability_lookup_stays_indexed() {
         let source = format!("- parent\n{}- target\n- tail", "- \n\n\n\n".repeat(count));
         let document = open(&source, Format::Markdown);
         let at = document.text().find("target").unwrap();
-        let (capabilities, work) = measure_document_work(|| document.list_indent_capabilities(at..at));
+        let (capabilities, work) =
+            measure_document_work(|| document.list_indent_capabilities(at..at));
         assert_eq!(capabilities, (true, true), "{work:?}");
         assert_eq!(work.source_full_materializations, 0, "{work:?}");
         assert_eq!(work.source_decoded_bytes, 0, "{work:?}");

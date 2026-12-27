@@ -216,9 +216,7 @@ mod tests {
             let mut engine = LayoutEngine::new(provider(fault));
             let mut view = ViewLayout::new(320.0, 200.0);
             view.set_default_style(style()).unwrap();
-            assert!(engine
-                .relayout(&Document::new("hello"), &mut view)
-                .is_err());
+            assert!(engine.relayout(&Document::new("hello"), &mut view).is_err());
             assert_eq!(engine.provider().calls, expected_calls);
             assert!(view.snapshot().is_none());
         }
@@ -229,9 +227,7 @@ mod tests {
         let mut engine = LayoutEngine::new(provider(5));
         let mut view = ViewLayout::new(320.0, 200.0);
         view.set_default_style(style()).unwrap();
-        assert!(engine
-            .relayout(&Document::new("hello"), &mut view)
-            .is_err());
+        assert!(engine.relayout(&Document::new("hello"), &mut view).is_err());
         assert_eq!(engine.provider().calls, 2);
         assert!(view.snapshot().is_none());
     }
@@ -242,31 +238,23 @@ mod tests {
         let mut view = ViewLayout::new(320.0, 200.0);
         view.set_default_style(style()).unwrap();
         let document = Document::new("word e\u{301} 👩‍💻 אב\n".repeat(10_000));
-        engine
-            .relayout(&document, &mut view)
-            .unwrap();
+        engine.relayout(&document, &mut view).unwrap();
         assert!(!view.snapshot().unwrap().diagnostics.is_empty());
         let calls = engine.provider().calls;
-        engine
-            .relayout(&document, &mut view)
-            .unwrap();
+        engine.relayout(&document, &mut view).unwrap();
         assert_eq!(engine.provider().calls, calls);
         engine
             .provider_mut()
             .inner
             .set_metrics_generation(MetricsGeneration(2));
-        engine
-            .relayout(&document, &mut view)
-            .unwrap();
+        engine.relayout(&document, &mut view).unwrap();
         assert!(engine.provider().calls > calls);
         assert_eq!(
             view.snapshot().unwrap().metrics_generation,
             MetricsGeneration(2)
         );
         // Empty lines retain genuine caret geometry under recovery too.
-        engine
-            .relayout(&Document::new(""), &mut view)
-            .unwrap();
+        engine.relayout(&Document::new(""), &mut view).unwrap();
         assert!(!view.snapshot().unwrap().rows.is_empty());
     }
 }

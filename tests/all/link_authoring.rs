@@ -29,11 +29,7 @@ fn insert_selected_label_edit_destination_and_unlink_are_exactly_undoable() {
         assert_eq!(link.text, "selected");
         assert_eq!(link.destination, "https://example.test/a b?x=1&y=2");
         assert_eq!(link.range.start, 7);
-        assert_eq!(
-            link.range.end,
-            15
-        
-        );
+        assert_eq!(link.range.end, 15);
         apply(
             &mut doc,
             LinkEditIntent::Edit {
@@ -64,18 +60,42 @@ fn insert_selected_label_edit_destination_and_unlink_are_exactly_undoable() {
 #[test]
 fn inserting_links_across_emphasis_preserves_selected_and_unselected_styles() {
     use viem_core::layout::DocumentLayoutStyles;
-    for (source, range) in [("one **two** three", 2..6), ("one *two* three", 0..6),
-        ("a*b*c", 0..2), ("one **two** three", 5..10), ("one ***two*** three", 2..6)] {
+    for (source, range) in [
+        ("one **two** three", 2..6),
+        ("one *two* three", 0..6),
+        ("a*b*c", 0..2),
+        ("one **two** three", 5..10),
+        ("one ***two*** three", 2..6),
+    ] {
         let mut doc = document(source, Format::Markdown);
         let before = doc.text().to_owned();
-        let styles: Vec<_> = before.char_indices().map(|(at, _)|
-            DocumentLayoutStyles::semantic_character_at(doc.projection(), at, false).unwrap()).collect();
-        apply(&mut doc, LinkEditIntent::Insert { range: range.clone(), text: before[range.clone()].into(), destination: "target.md".into() });
+        let styles: Vec<_> = before
+            .char_indices()
+            .map(|(at, _)| {
+                DocumentLayoutStyles::semantic_character_at(doc.projection(), at, false).unwrap()
+            })
+            .collect();
+        apply(
+            &mut doc,
+            LinkEditIntent::Insert {
+                range: range.clone(),
+                text: before[range.clone()].into(),
+                destination: "target.md".into(),
+            },
+        );
         assert_eq!(doc.text(), before, "{source:?} {range:?}");
         for ((at, _), original) in before.char_indices().zip(styles) {
-            let now = DocumentLayoutStyles::semantic_character_at(doc.projection(), at, false).unwrap();
-            assert_eq!((now.bold, now.slant), (original.bold, original.slant), "{source:?}, offset {at}");
-            assert_eq!(doc.link_at(doc.text_point(at).unwrap()).unwrap().as_deref(), range.contains(&at).then_some("target.md"));
+            let now =
+                DocumentLayoutStyles::semantic_character_at(doc.projection(), at, false).unwrap();
+            assert_eq!(
+                (now.bold, now.slant),
+                (original.bold, original.slant),
+                "{source:?}, offset {at}"
+            );
+            assert_eq!(
+                doc.link_at(doc.text_point(at).unwrap()).unwrap().as_deref(),
+                range.contains(&at).then_some("target.md")
+            );
         }
         let bytes = doc.source_bytes();
         let fresh = document(std::str::from_utf8(&bytes).unwrap(), Format::Markdown);
@@ -93,30 +113,63 @@ fn typing_and_deleting_autolink_syntax_keeps_the_requested_visible_label() {
     use viem_core::layout::MockTextMeasurementProvider;
     use viem_core::{Core, CoreEvent};
     for (source, at, keys, expected) in [
-        ("<https://auto.link>", 6, vec![Key::Backspace], "https//auto.link"),
-        ("<https://auto.link>", 5, vec![Key::Delete], "https//auto.link"),
-        ("<mailto:a@b.c>", 2, vec![Key::Char('-'), Key::Char(' ')], "a@- b.c"),
+        (
+            "<https://auto.link>",
+            6,
+            vec![Key::Backspace],
+            "https//auto.link",
+        ),
+        (
+            "<https://auto.link>",
+            5,
+            vec![Key::Delete],
+            "https//auto.link",
+        ),
+        (
+            "<mailto:a@b.c>",
+            2,
+            vec![Key::Char('-'), Key::Char(' ')],
+            "a@- b.c",
+        ),
     ] {
         let mut core = Core::new(document(source, Format::Markdown));
         let expected = if source.contains("mailto:") {
             let mut expected = core.document().text().to_owned();
             expected.insert_str(at, "- ");
             expected
-        } else { expected.to_owned() };
+        } else {
+            expected.to_owned()
+        };
         let view = core.add_view(MockTextMeasurementProvider::new(), 600., 300.);
-        core.handle_with_layout(view, CoreEvent::Input(InputEvent::key('i'))).unwrap();
-        core.handle_with_layout(view, CoreEvent::PlaceCursor {
-            document_revision: core.document().revision(), text_offset: at,
-            affinity: BoundaryAffinity::Downstream, extend_selection: false,
-        }).unwrap();
-        for key in keys { core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(key))).unwrap(); }
+        core.handle_with_layout(view, CoreEvent::Input(InputEvent::key('i')))
+            .unwrap();
+        core.handle_with_layout(
+            view,
+            CoreEvent::PlaceCursor {
+                document_revision: core.document().revision(),
+                text_offset: at,
+                affinity: BoundaryAffinity::Downstream,
+                extend_selection: false,
+            },
+        )
+        .unwrap();
+        for key in keys {
+            core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(key)))
+                .unwrap();
+        }
         assert_eq!(core.document().text(), expected, "{source:?}");
         let bytes = core.document().source_bytes();
-        assert_eq!(document(std::str::from_utf8(&bytes).unwrap(), Format::Markdown).text(), expected);
-        core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(Key::Escape))).unwrap();
-        core.handle_with_layout(view, CoreEvent::Input(InputEvent::key('u'))).unwrap();
+        assert_eq!(
+            document(std::str::from_utf8(&bytes).unwrap(), Format::Markdown).text(),
+            expected
+        );
+        core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(Key::Escape)))
+            .unwrap();
+        core.handle_with_layout(view, CoreEvent::Input(InputEvent::key('u')))
+            .unwrap();
         assert_eq!(core.document().source_bytes(), source.as_bytes());
-        core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(Key::Ctrl('r')))).unwrap();
+        core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(Key::Ctrl('r'))))
+            .unwrap();
         assert_eq!(core.document().source_bytes(), bytes);
     }
 }
@@ -193,8 +246,14 @@ fn link_and_image_authoring_availability_excludes_unrepresentable_contexts() {
         ("plain [link](u) end", Format::Markdown, 3..9),
     ] {
         let doc = document(source, format);
-        assert!(!doc.can_insert_link(range.clone()), "{source:?} {format:?} {range:?}");
-        assert!(!doc.can_insert_image(range.clone()), "{source:?} {format:?} {range:?}");
+        assert!(
+            !doc.can_insert_link(range.clone()),
+            "{source:?} {format:?} {range:?}"
+        );
+        assert!(
+            !doc.can_insert_image(range.clone()),
+            "{source:?} {format:?} {range:?}"
+        );
     }
 }
 #[test]
@@ -272,11 +331,7 @@ fn line_fragments_use_physical_source_lines_across_encodings_and_projections() {
             .concat(),
             _ => unreachable!(),
         };
-        for format in [
-            Format::Markdown,
-            Format::PlainText,
-            Format::Code,
-        ] {
+        for format in [Format::Markdown, Format::PlainText, Format::Code] {
             let doc = Document::from_bytes(bytes.clone(), encoding, format).unwrap();
             assert_eq!(doc.find_link_fragment("L1").unwrap(), Some(0));
             for (fragment, text) in [
@@ -352,7 +407,12 @@ fn line_fragment_navigation_centers_and_clamps_without_editing_or_moving_other_v
         let id = core.document().id();
         let revision = core.document().revision();
         let history = core.document().history_status();
-        for (fragment, text) in [("L79", "line 40"), ("L79-L83", "line 40"), ("L1", "line 1"), ("L159", "line 80")] {
+        for (fragment, text) in [
+            ("L79", "line 40"),
+            ("L79-L83", "line 40"),
+            ("L1", "line 1"),
+            ("L159", "line 80"),
+        ] {
             let outcome = core
                 .navigate_to_link_fragment(view, id, revision, fragment)
                 .unwrap()
@@ -410,33 +470,71 @@ fn literal_markdown_heading_fragments_navigate_from_source() {
     use viem_core::layout::MockTextMeasurementProvider;
     use viem_core::Core;
     let source = "# Intro\n\ntext\n\n## Repeat\n\nbody\n\n## Repeat\n\nmore *x*\n\n> ### Quoted `code`\n\nSetext *title*\n---\n";
-    let names: Vec<_> = document(source, Format::Markdown).link_headings().unwrap()
-        .headings.into_iter().map(|heading| heading.destination).collect();
-    assert_eq!(names, ["#intro", "#repeat", "#repeat-1", "#quoted-code", "#setext-title"]);
+    let names: Vec<_> = document(source, Format::Markdown)
+        .link_headings()
+        .unwrap()
+        .headings
+        .into_iter()
+        .map(|heading| heading.destination)
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "#intro",
+            "#repeat",
+            "#repeat-1",
+            "#quoted-code",
+            "#setext-title"
+        ]
+    );
     let mut core = Core::new(document(source, Format::Code));
     core.set_code_language(LanguageSelection::Language("markdown".into()));
     let view = core.add_view(MockTextMeasurementProvider::new(), 600., 180.);
     let id = core.document().id();
     let revision = core.document().revision();
-    for (fragment, line) in [("intro", "# Intro"), ("repeat", "## Repeat\n\nbody"),
-        ("repeat-1", "## Repeat\n\nmore"), ("quoted-code", "> ###"), ("setext-title", "Setext")]
-    {
+    for (fragment, line) in [
+        ("intro", "# Intro"),
+        ("repeat", "## Repeat\n\nbody"),
+        ("repeat-1", "## Repeat\n\nmore"),
+        ("quoted-code", "> ###"),
+        ("setext-title", "Setext"),
+    ] {
         // Literal Markdown resolves the same names as Preview, at the start
         // of the heading's first physical source line.
-        assert!(core.navigate_to_link_fragment(view, id, revision, fragment).unwrap().is_some(), "{fragment}");
-        assert_eq!(core.command_state(view).unwrap().cursor(), core.document().text().find(line).unwrap(), "{fragment}");
+        assert!(
+            core.navigate_to_link_fragment(view, id, revision, fragment)
+                .unwrap()
+                .is_some(),
+            "{fragment}"
+        );
+        assert_eq!(
+            core.command_state(view).unwrap().cursor(),
+            core.document().text().find(line).unwrap(),
+            "{fragment}"
+        );
     }
-    assert!(core.navigate_to_link_fragment(view, id, revision, "missing").unwrap().is_none());
+    assert!(core
+        .navigate_to_link_fragment(view, id, revision, "missing")
+        .unwrap()
+        .is_none());
     core.set_code_language(LanguageSelection::Language("rust".into()));
-    assert!(core.navigate_to_link_fragment(view, id, revision, "intro").unwrap().is_none(),
-        "only Markdown-language Code interprets heading fragments");
+    assert!(
+        core.navigate_to_link_fragment(view, id, revision, "intro")
+            .unwrap()
+            .is_none(),
+        "only Markdown-language Code interprets heading fragments"
+    );
     assert_eq!(core.document().source_bytes(), source.as_bytes());
 }
 
 #[test]
 fn front_matter_does_not_change_heading_fragments_between_preview_and_literal_markdown() {
     for encoding in [Encoding::Utf8, Encoding::Utf16Le, Encoding::Utf16Be] {
-        for (file_format, ending) in [(FileFormat::Unix, "\n"), (FileFormat::Dos, "\r\n"), (FileFormat::Mac, "\r")] {
+        for (file_format, ending) in [
+            (FileFormat::Unix, "\n"),
+            (FileFormat::Dos, "\r\n"),
+            (FileFormat::Mac, "\r"),
+        ] {
             for bom in [false, true] {
                 let source = format!("{}---{ending}# Same{ending}title: literal{ending}---{ending}{ending}# Same{ending}{ending}# Same",
                     if bom { "\u{feff}" } else { "" });
@@ -446,18 +544,53 @@ fn front_matter_does_not_change_heading_fragments_between_preview_and_literal_ma
                     Encoding::Utf16Be => source.encode_utf16().flat_map(u16::to_be_bytes).collect(),
                     _ => unreachable!(),
                 };
-                let preview = Document::from_bytes_with_file_format(bytes.clone(), encoding, Format::Markdown, file_format).unwrap();
-                let literal = Document::from_bytes_with_file_format(bytes.clone(), encoding, Format::Code, file_format).unwrap();
-                let names: Vec<_> = preview.link_headings().unwrap().headings.into_iter()
-                    .map(|heading| heading.destination).collect();
+                let preview = Document::from_bytes_with_file_format(
+                    bytes.clone(),
+                    encoding,
+                    Format::Markdown,
+                    file_format,
+                )
+                .unwrap();
+                let literal = Document::from_bytes_with_file_format(
+                    bytes.clone(),
+                    encoding,
+                    Format::Code,
+                    file_format,
+                )
+                .unwrap();
+                let names: Vec<_> = preview
+                    .link_headings()
+                    .unwrap()
+                    .headings
+                    .into_iter()
+                    .map(|heading| heading.destination)
+                    .collect();
                 assert_eq!(names, ["#same", "#same-1"]);
-                let locations: Vec<_> = literal.text().match_indices("# Same").map(|(at, _)| at).collect();
+                let locations: Vec<_> = literal
+                    .text()
+                    .match_indices("# Same")
+                    .map(|(at, _)| at)
+                    .collect();
                 assert_eq!(locations.len(), 3);
-                assert_eq!(literal.find_markdown_source_fragment("same").unwrap(), Some(locations[1]),
-                    "{encoding:?} {file_format:?} bom={bom}");
-                assert_eq!(literal.find_markdown_source_fragment("same-1").unwrap(), Some(locations[2]));
-                assert_eq!(literal.find_markdown_source_fragment("same-2").unwrap(), None);
-                assert_eq!(literal.find_markdown_source_fragment("title-literal").unwrap(), None);
+                assert_eq!(
+                    literal.find_markdown_source_fragment("same").unwrap(),
+                    Some(locations[1]),
+                    "{encoding:?} {file_format:?} bom={bom}"
+                );
+                assert_eq!(
+                    literal.find_markdown_source_fragment("same-1").unwrap(),
+                    Some(locations[2])
+                );
+                assert_eq!(
+                    literal.find_markdown_source_fragment("same-2").unwrap(),
+                    None
+                );
+                assert_eq!(
+                    literal
+                        .find_markdown_source_fragment("title-literal")
+                        .unwrap(),
+                    None
+                );
                 assert_eq!(literal.source_bytes(), bytes);
             }
         }
@@ -469,13 +602,12 @@ fn distant_line_fragment_navigation_is_indexed_and_materializes_only_a_viewport(
     use viem_core::command::InputEvent;
     use viem_core::layout::{LayoutCoverage, MockTextMeasurementProvider};
     use viem_core::{Core, CoreEvent};
-    let mut core = Core::new(document(
-        &"paragraph\n\n".repeat(10_000),
-        Format::Markdown,
-    ));
+    let mut core = Core::new(document(&"paragraph\n\n".repeat(10_000), Format::Markdown));
     let view = core.add_view(MockTextMeasurementProvider::new(), 600., 180.);
-    core.handle(view, CoreEvent::Input(InputEvent::key('i'))).unwrap();
-    core.handle(view, CoreEvent::Input(InputEvent::text("unsaved "))).unwrap();
+    core.handle(view, CoreEvent::Input(InputEvent::key('i')))
+        .unwrap();
+    core.handle(view, CoreEvent::Input(InputEvent::text("unsaved ")))
+        .unwrap();
     let id = core.document().id();
     let revision = core.document().revision();
     let (_, work) = measure_document_work(|| {
@@ -518,19 +650,32 @@ fn heading_picker_uses_navigation_fragments_and_omits_code_lookalikes() {
         let doc = document(source, format);
         let list = doc.link_headings().unwrap();
         assert!(!list.truncated);
-        assert_eq!(list.headings.iter().map(|h| (&*h.text, &*h.destination, h.level)).collect::<Vec<_>>(), vec![
-            ("Hello, World!", "#hello-world", 1),
-            ("Hello, World!", "#hello-world-1", 2),
-            ("Setext title", "#setext-title", 1),
-            ("Quoted heading", "#quoted-heading", 3),
-            ("Nested heading", "#nested-heading", 4),
-        ]);
+        assert_eq!(
+            list.headings
+                .iter()
+                .map(|h| (&*h.text, &*h.destination, h.level))
+                .collect::<Vec<_>>(),
+            vec![
+                ("Hello, World!", "#hello-world", 1),
+                ("Hello, World!", "#hello-world-1", 2),
+                ("Setext title", "#setext-title", 1),
+                ("Quoted heading", "#quoted-heading", 3),
+                ("Nested heading", "#nested-heading", 4),
+            ]
+        );
         for heading in list.headings {
-            assert_eq!(doc.find_link_fragment(&heading.destination[1..]).unwrap(), Some(heading.offset));
+            assert_eq!(
+                doc.find_link_fragment(&heading.destination[1..]).unwrap(),
+                Some(heading.offset)
+            );
         }
         assert_eq!(doc.source_bytes(), source.as_bytes());
     }
-    assert!(document(source, Format::PlainText).link_headings().unwrap().headings.is_empty());
+    assert!(document(source, Format::PlainText)
+        .link_headings()
+        .unwrap()
+        .headings
+        .is_empty());
 }
 
 #[test]
@@ -540,15 +685,26 @@ fn heading_picker_has_finite_retention_and_reports_truncation() {
     assert_eq!(list.headings.len(), 1024);
     assert!(list.truncated);
     assert_eq!(list.headings[1023].destination, "#heading-1023");
-    let collisions = document("# foo\n\n# foo-1\n\n# foo\n\n# foo", Format::Markdown).link_headings().unwrap();
-    assert_eq!(collisions.headings.iter().map(|heading| heading.destination.as_str()).collect::<Vec<_>>(),
-        vec!["#foo", "#foo-1", "#foo-2", "#foo-3"]);
+    let collisions = document("# foo\n\n# foo-1\n\n# foo\n\n# foo", Format::Markdown)
+        .link_headings()
+        .unwrap();
+    assert_eq!(
+        collisions
+            .headings
+            .iter()
+            .map(|heading| heading.destination.as_str())
+            .collect::<Vec<_>>(),
+        vec!["#foo", "#foo-1", "#foo-2", "#foo-3"]
+    );
 }
 
 #[test]
 fn heading_picker_reads_only_indexed_headings_and_bounds_giant_labels() {
     for format in [Format::Markdown] {
-        let doc = document(&format!("{}# Target\n", "unrelated prose\n\n".repeat(10_000)), format);
+        let doc = document(
+            &format!("{}# Target\n", "unrelated prose\n\n".repeat(10_000)),
+            format,
+        );
         let (result, work) = measure_document_work(|| doc.link_headings().unwrap());
         assert_eq!(result.headings.len(), 1);
         assert_eq!(result.headings[0].destination, "#target");
@@ -798,12 +954,15 @@ fn native_link_publication_resumes_native_and_select_typing_in_a_separate_undo_u
             let view = core.add_view(MockTextMeasurementProvider::new(), 600.0, 200.0);
             if select_mode {
                 for key in "v$".chars() {
-                    core.handle(view, CoreEvent::Input(InputEvent::key(key))).unwrap();
+                    core.handle(view, CoreEvent::Input(InputEvent::key(key)))
+                        .unwrap();
                 }
-                core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Ctrl('g')))).unwrap();
+                core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Ctrl('g'))))
+                    .unwrap();
                 assert!(core.command_state(view).unwrap().is_select_mode());
             } else {
-                core.handle(view, CoreEvent::Input(InputEvent::key('i'))).unwrap();
+                core.handle(view, CoreEvent::Input(InputEvent::key('i')))
+                    .unwrap();
                 core.handle(
                     view,
                     CoreEvent::SelectAll {
@@ -858,7 +1017,8 @@ fn native_link_publication_keeps_visual_normal_and_restarts_insert_replace_sessi
         let mut core = Core::new(document("label tail", Format::Markdown));
         let view = core.add_view(MockTextMeasurementProvider::new(), 600.0, 200.0);
         for key in entry.chars() {
-            core.handle(view, CoreEvent::Input(InputEvent::key(key))).unwrap();
+            core.handle(view, CoreEvent::Input(InputEvent::key(key)))
+                .unwrap();
         }
         let expected = core.list_selection_identity(view).unwrap();
         core.edit_link(
@@ -1622,7 +1782,9 @@ fn pending_unlink_preserves_utf16_bom_non_ascii_title_and_untouched_encoded_tail
         );
         assert!(String::from_utf16(
             &after[2..]
-                .as_chunks::<2>().0.iter()
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
                 .collect::<Vec<_>>()
         )
@@ -1706,16 +1868,39 @@ fn an_empty_label_link_is_reachable_at_its_boundary_and_editable() {
     let mut doc = document(source, Format::Markdown);
     assert_eq!(doc.text(), "ab");
     let link = doc.empty_link_at(1).unwrap().unwrap();
-    assert_eq!((link.range.clone(), link.text.as_str(), link.destination.as_str()), (1..1, "", "https://example.test/x"));
+    assert_eq!(
+        (
+            link.range.clone(),
+            link.text.as_str(),
+            link.destination.as_str()
+        ),
+        (1..1, "", "https://example.test/x")
+    );
     assert!(link.editable);
     assert!(doc.empty_link_at(0).unwrap().is_none());
     // Typing context does not treat the boundary as inside a link.
-    assert!(doc.link_snapshot_at(doc.text_point(1).unwrap()).unwrap().is_none());
+    assert!(doc
+        .link_snapshot_at(doc.text_point(1).unwrap())
+        .unwrap()
+        .is_none());
 
-    apply(&mut doc, LinkEditIntent::Edit { range: link.range.clone(), text: "label".into(), destination: "https://example.test/y".into() });
+    apply(
+        &mut doc,
+        LinkEditIntent::Edit {
+            range: link.range.clone(),
+            text: "label".into(),
+            destination: "https://example.test/y".into(),
+        },
+    );
     assert_eq!(doc.text(), "alabelb");
-    let labelled = doc.link_snapshot_at(doc.text_point(2).unwrap()).unwrap().unwrap();
-    assert_eq!((labelled.text.as_str(), labelled.destination.as_str()), ("label", "https://example.test/y"));
+    let labelled = doc
+        .link_snapshot_at(doc.text_point(2).unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (labelled.text.as_str(), labelled.destination.as_str()),
+        ("label", "https://example.test/y")
+    );
     assert!(doc.undo());
     assert_eq!(doc.source_bytes(), source.as_bytes());
 

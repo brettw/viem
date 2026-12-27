@@ -32,12 +32,11 @@ pub(super) fn rich_text_patches(
     } else {
         String::new()
     };
-    if edit.range.is_empty()
-        && document.projection().text_tree().byte_len() != 0 {
-            let at = insertion_point(document.projection(), edit.range.start, affinity)
-                .ok_or(DocumentError::AmbiguousProjection)?;
-            runs = vec![at..at];
-        }
+    if edit.range.is_empty() && document.projection().text_tree().byte_len() != 0 {
+        let at = insertion_point(document.projection(), edit.range.start, affinity)
+            .ok_or(DocumentError::AmbiguousProjection)?;
+        runs = vec![at..at];
+    }
     let source_at = plan.as_ref().map_or(runs[0].start, |plan| plan.insertion);
     let syntax = document.escape_markdown_source_text(source_at, &edit.replacement)?;
     let replacement = document.encoding().encode_fragment(&syntax)?;
@@ -251,8 +250,11 @@ pub(super) fn insertion_point(
     }
     // Paragraph/line ownership wins at its edges. Affinity still chooses the
     // adjacent inline context at an interior split caret.
-    let downstream = if line.is_empty() && projection.blocks_for_region(&(at..at)).iter()
-        .any(|block| block.range.start < at && block.range.end == at)
+    let downstream = if line.is_empty()
+        && projection
+            .blocks_for_region(&(at..at))
+            .iter()
+            .any(|block| block.range.start < at && block.range.end == at)
     {
         // The final empty hard line still belongs to its paragraph or table
         // cell. Its following contributor is the *outside* paragraph break;
@@ -282,28 +284,59 @@ pub(super) fn document_insertion_point(
     affinity: Option<BoundaryAffinity>,
 ) -> Result<Option<usize>, DocumentError> {
     let point = insertion_point(document.projection(), at, affinity);
-    if document.format() != super::Format::Markdown || affinity != Some(BoundaryAffinity::Upstream) {
+    if document.format() != super::Format::Markdown || affinity != Some(BoundaryAffinity::Upstream)
+    {
         return Ok(point);
     }
-    let Some(point) = point else { return Ok(None); };
+    let Some(point) = point else {
+        return Ok(None);
+    };
     let spans = document.projection().provenance_touching(&(at..at));
-    let Some(preceding) = spans.iter().find(|span| span.formatted.end == at
-        && !span.formatted.is_empty() && span.source.end == point
-        && document.projection().text_tree().slice(span.formatted.clone()).as_deref() == Ok(" "))
-    else { return Ok(Some(point)); };
-    let bytes = document.state().source.bytes_in(preceding.source.clone())
+    let Some(preceding) = spans.iter().find(|span| {
+        span.formatted.end == at
+            && !span.formatted.is_empty()
+            && span.source.end == point
+            && document
+                .projection()
+                .text_tree()
+                .slice(span.formatted.clone())
+                .as_deref()
+                == Ok(" ")
+    }) else {
+        return Ok(Some(point));
+    };
+    let bytes = document
+        .state()
+        .source
+        .bytes_in(preceding.source.clone())
         .ok_or(DocumentError::AmbiguousProjection)?;
-    let decoded = document.encoding().decode_region(&bytes, preceding.source.start)?;
+    let decoded = document
+        .encoding()
+        .decode_region(&bytes, preceding.source.start)?;
     let normalized = super::line_endings::normalize(&decoded, document.file_format());
-    if normalized.endings.is_empty() { return Ok(Some(point)); }
-    let Some(following) = spans.iter().find(|span| span.formatted.start == at && !span.formatted.is_empty()
-        && point < span.source.start) else { return Ok(Some(point)); };
-    let bytes = document.state().source.bytes_in(point..following.source.start)
+    if normalized.endings.is_empty() {
+        return Ok(Some(point));
+    }
+    let Some(following) = spans.iter().find(|span| {
+        span.formatted.start == at && !span.formatted.is_empty() && point < span.source.start
+    }) else {
+        return Ok(Some(point));
+    };
+    let bytes = document
+        .state()
+        .source
+        .bytes_in(point..following.source.start)
         .ok_or(DocumentError::AmbiguousProjection)?;
     let gap = document.encoding().decode_region(&bytes, point)?.text;
     let quote = super::markdown_quotes::prefix(&gap);
-    let prefix = quote + gap[quote..].bytes().take_while(|byte| matches!(byte, b' ' | b'\t')).count();
-    Ok(Some(point + document.encoding().encode_fragment(&gap[..prefix])?.len()))
+    let prefix = quote
+        + gap[quote..]
+            .bytes()
+            .take_while(|byte| matches!(byte, b' ' | b'\t'))
+            .count();
+    Ok(Some(
+        point + document.encoding().encode_fragment(&gap[..prefix])?.len(),
+    ))
 }
 
 pub(super) fn visible_runs(

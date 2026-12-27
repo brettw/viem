@@ -5,37 +5,125 @@ use crate::vimscript::exec::{Runtime, ScriptHost};
 use crate::vimscript::value::{compare_bytes, values_equal, Blob, Dict, List, Lock, VStr, Value};
 
 pub(super) const NAMES: &[&str] = &[
-    "add", "insert", "remove", "extend", "extendnew", "filter", "map", "mapnew", "foreach", "reduce",
-    "sort", "uniq", "reverse", "index", "indexof", "count", "join", "split", "range", "min", "max",
-    "flatten", "flattennew", "slice", "keys", "values", "items", "has_key", "get", "len", "empty",
-    "copy", "deepcopy", "list2str", "str2list", "list2blob", "blob2list", "islocked", "id",
-    "garbagecollect", "type", "typename", "list2tuple", "tuple2list", "instanceof",
+    "add",
+    "insert",
+    "remove",
+    "extend",
+    "extendnew",
+    "filter",
+    "map",
+    "mapnew",
+    "foreach",
+    "reduce",
+    "sort",
+    "uniq",
+    "reverse",
+    "index",
+    "indexof",
+    "count",
+    "join",
+    "split",
+    "range",
+    "min",
+    "max",
+    "flatten",
+    "flattennew",
+    "slice",
+    "keys",
+    "values",
+    "items",
+    "has_key",
+    "get",
+    "len",
+    "empty",
+    "copy",
+    "deepcopy",
+    "list2str",
+    "str2list",
+    "list2blob",
+    "blob2list",
+    "islocked",
+    "id",
+    "garbagecollect",
+    "type",
+    "typename",
+    "list2tuple",
+    "tuple2list",
+    "instanceof",
 ];
 
 fn list_required(index: usize) -> Fail {
-    Fail::Error(VimError::new(1211, format!("List required for argument {}", index + 1)))
+    Fail::Error(VimError::new(
+        1211,
+        format!("List required for argument {}", index + 1),
+    ))
 }
 
-pub(super) fn call(rt: &mut Runtime, host: &mut dyn ScriptHost, name: &str, args: &[Value]) -> Option<EvalResult<Value>> {
+pub(super) fn call(
+    rt: &mut Runtime,
+    host: &mut dyn ScriptHost,
+    name: &str,
+    args: &[Value],
+) -> Option<EvalResult<Value>> {
     if args.len() == 1 && matches!(name, "len" | "empty") {
         if let Some(result) = crate::vimscript::objects::builtin(rt, host, &args[0], name) {
-            return Some(result.and_then(|value| if name == "empty" {Ok(Value::Number(value.to_bool()? as i64))} else {Ok(value)}));
+            return Some(result.and_then(|value| {
+                if name == "empty" {
+                    Ok(Value::Number(value.to_bool()? as i64))
+                } else {
+                    Ok(value)
+                }
+            }));
         }
     }
     if let Some(Value::Tuple(items)) = args.first() {
-        if matches!(name, "len" | "get" | "index" | "indexof" | "count" | "join" | "min" | "max" | "reduce") {
-            let mut args = args.to_vec(); args[0] = Value::list(items.as_ref().clone()); return call(rt, host, name, &args);
+        if matches!(
+            name,
+            "len" | "get" | "index" | "indexof" | "count" | "join" | "min" | "max" | "reduce"
+        ) {
+            let mut args = args.to_vec();
+            args[0] = Value::list(items.as_ref().clone());
+            return call(rt, host, name, &args);
         }
     }
     Some(match name {
         "instanceof" => arity(name, args, 2, usize::MAX).and_then(|()| {
-            let Value::Object(object) = &args[0] else {return Ok(Value::Number(0));};
-            let classes = args[1..].iter().map(|value|match value {Value::TypeAlias(alias) => if let crate::vimscript::types::Type::Named(name) = &alias.ty {crate::vimscript::types::class_for_type(rt, name).map(Value::Class).unwrap_or_else(||value.clone())} else {value.clone()}, _ => value.clone()}).collect::<Vec<_>>();
-            for value in classes {let Value::Class(class) = value else {return Err(VimError::new(1354, "Class required").into());}; if object.class.is_a(&class.type_name()) {return Ok(Value::Number(1));}}
+            let Value::Object(object) = &args[0] else {
+                return Ok(Value::Number(0));
+            };
+            let classes = args[1..]
+                .iter()
+                .map(|value| match value {
+                    Value::TypeAlias(alias) => {
+                        if let crate::vimscript::types::Type::Named(name) = &alias.ty {
+                            crate::vimscript::types::class_for_type(rt, name)
+                                .map(Value::Class)
+                                .unwrap_or_else(|| value.clone())
+                        } else {
+                            value.clone()
+                        }
+                    }
+                    _ => value.clone(),
+                })
+                .collect::<Vec<_>>();
+            for value in classes {
+                let Value::Class(class) = value else {
+                    return Err(VimError::new(1354, "Class required").into());
+                };
+                if object.class.is_a(&class.type_name()) {
+                    return Ok(Value::Number(1));
+                }
+            }
             Ok(Value::Number(0))
         }),
-        "list2tuple" => arity(name, args, 1, 1).and_then(|()|match &args[0] {Value::List(list) => Ok(Value::Tuple(std::sync::Arc::new(list.snapshot()))), _ => Err(list_required(0))}),
-        "tuple2list" => arity(name, args, 1, 1).and_then(|()|match &args[0] {Value::Tuple(items) => Ok(Value::list(items.as_ref().clone())), _ => Err(VimError::new(1530, "Tuple required").into())}),
+        "list2tuple" => arity(name, args, 1, 1).and_then(|()| match &args[0] {
+            Value::List(list) => Ok(Value::Tuple(std::sync::Arc::new(list.snapshot()))),
+            _ => Err(list_required(0)),
+        }),
+        "tuple2list" => arity(name, args, 1, 1).and_then(|()| match &args[0] {
+            Value::Tuple(items) => Ok(Value::list(items.as_ref().clone())),
+            _ => Err(VimError::new(1530, "Tuple required").into()),
+        }),
         "add" => arity(name, args, 2, 2).and_then(|()| match &args[0] {
             Value::List(list) => {
                 list.check_argument(name)?;
@@ -59,7 +147,10 @@ pub(super) fn call(rt: &mut Runtime, host: &mut dyn ScriptHost, name: &str, args
                     index += len;
                 }
                 if index < 0 || index > len {
-                    return Err(Fail::Error(VimError::new(684, format!("List index out of range: {}", opt_number(args, 2, 0)?))));
+                    return Err(Fail::Error(VimError::new(
+                        684,
+                        format!("List index out of range: {}", opt_number(args, 2, 0)?),
+                    )));
                 }
                 let value = list.checked_value(args[1].clone())?;
                 list.data().items.insert(index as usize, value);
@@ -72,25 +163,51 @@ pub(super) fn call(rt: &mut Runtime, host: &mut dyn ScriptHost, name: &str, args
                 if index < 0 || index > len {
                     return Err(Fail::Error(VimError::new(475, "Invalid argument")));
                 }
-                blob.data().bytes.insert(index as usize, args[1].to_number()? as u8);
+                blob.data()
+                    .bytes
+                    .insert(index as usize, args[1].to_number()? as u8);
                 Ok(args[0].clone())
             }
-            _ => Err(Fail::Error(VimError::new(899, "Argument of insert() must be a List or Blob"))),
+            _ => Err(Fail::Error(VimError::new(
+                899,
+                "Argument of insert() must be a List or Blob",
+            ))),
         }),
         "remove" => arity(name, args, 2, 3).and_then(|()| remove(args)),
-        "extend" | "extendnew" => arity(name, args, 2, 3).and_then(|()| extend(args, name == "extendnew")),
-        "filter" | "map" | "mapnew" | "foreach" => arity(name, args, 2, 2).and_then(|()| map_filter(rt, host, name, args)),
+        "extend" | "extendnew" => {
+            arity(name, args, 2, 3).and_then(|()| extend(args, name == "extendnew"))
+        }
+        "filter" | "map" | "mapnew" | "foreach" => {
+            arity(name, args, 2, 2).and_then(|()| map_filter(rt, host, name, args))
+        }
         "reduce" => arity(name, args, 2, 3).and_then(|()| {
             let items: Vec<Value> = match &args[0] {
                 Value::List(list) => list.snapshot(),
-                Value::Blob(blob) => blob.bytes().into_iter().map(|b| Value::Number(b as i64)).collect(),
-                Value::String(text) => super::text::char_units(text, true).into_iter().map(Value::from).collect(),
-                _ => return Err(Fail::Error(VimError::new(1098, "String, List or Blob required"))),
+                Value::Blob(blob) => blob
+                    .bytes()
+                    .into_iter()
+                    .map(|b| Value::Number(b as i64))
+                    .collect(),
+                Value::String(text) => super::text::char_units(text, true)
+                    .into_iter()
+                    .map(Value::from)
+                    .collect(),
+                _ => {
+                    return Err(Fail::Error(VimError::new(
+                        1098,
+                        "String, List or Blob required",
+                    )))
+                }
             };
             let mut items = items.into_iter();
             let mut accumulator = match args.get(2) {
                 Some(initial) => initial.clone(),
-                None => items.next().ok_or_else(|| Fail::Error(VimError::new(998, "Reduce of an empty List with no initial value")))?,
+                None => items.next().ok_or_else(|| {
+                    Fail::Error(VimError::new(
+                        998,
+                        "Reduce of an empty List with no initial value",
+                    ))
+                })?,
             };
             for item in items {
                 accumulator = call_callback(rt, host, &args[1], vec![accumulator, item])?;
@@ -109,8 +226,17 @@ pub(super) fn call(rt: &mut Runtime, host: &mut dyn ScriptHost, name: &str, args
                 blob.data().bytes.reverse();
                 Ok(args[0].clone())
             }
-            Value::String(text) => Ok(Value::String(super::text::char_units(text, true).into_iter().rev().collect::<String>().into())),
-            _ => Err(Fail::Error(VimError::new(1253, "String, List or Blob required"))),
+            Value::String(text) => Ok(Value::String(
+                super::text::char_units(text, true)
+                    .into_iter()
+                    .rev()
+                    .collect::<String>()
+                    .into(),
+            )),
+            _ => Err(Fail::Error(VimError::new(
+                1253,
+                "String, List or Blob required",
+            ))),
         }),
         "index" => arity(name, args, 2, 4).and_then(|()| {
             let ignore_case = opt_bool(args, 3, false)?;
@@ -132,21 +258,39 @@ pub(super) fn call(rt: &mut Runtime, host: &mut dyn ScriptHost, name: &str, args
                 Value::Blob(blob) => {
                     let byte = args[1].to_number()?;
                     let start = opt_number(args, 2, 0)?.max(0) as usize;
-                    Ok(Value::Number(blob.bytes().iter().enumerate().skip(start).find(|(_, b)| **b as i64 == byte).map_or(-1, |(i, _)| i as i64)))
+                    Ok(Value::Number(
+                        blob.bytes()
+                            .iter()
+                            .enumerate()
+                            .skip(start)
+                            .find(|(_, b)| **b as i64 == byte)
+                            .map_or(-1, |(i, _)| i as i64),
+                    ))
                 }
                 _ => Err(Fail::Error(VimError::new(897, "List or Blob required"))),
             }
         }),
         "indexof" => arity(name, args, 2, 3).and_then(|()| {
-            let Value::List(list) = &args[0] else { return Ok(Value::Number(-1)) };
+            let Value::List(list) = &args[0] else {
+                return Ok(Value::Number(-1));
+            };
             let start = match args.get(2) {
-                Some(Value::Dict(options)) => options.get_str("startidx").map(|v| v.to_number()).transpose()?.unwrap_or(0),
+                Some(Value::Dict(options)) => options
+                    .get_str("startidx")
+                    .map(|v| v.to_number())
+                    .transpose()?
+                    .unwrap_or(0),
                 _ => 0,
             };
             let items = list.snapshot();
-            let start = if start < 0 { (start + items.len() as i64).max(0) } else { start } as usize;
+            let start = if start < 0 {
+                (start + items.len() as i64).max(0)
+            } else {
+                start
+            } as usize;
             for (index, item) in items.iter().enumerate().skip(start) {
-                let keep = apply_callback(rt, host, &args[1], (index as i64).into(), item.clone())?.to_bool()?;
+                let keep = apply_callback(rt, host, &args[1], (index as i64).into(), item.clone())?
+                    .to_bool()?;
                 if keep {
                     return Ok(Value::Number(index as i64));
                 }
@@ -159,7 +303,11 @@ pub(super) fn call(rt: &mut Runtime, host: &mut dyn ScriptHost, name: &str, args
                 Value::List(list) => {
                     let start = opt_number(args, 3, 0)?;
                     let items = list.snapshot();
-                    let start = if start < 0 { (start + items.len() as i64).max(0) } else { start } as usize;
+                    let start = if start < 0 {
+                        (start + items.len() as i64).max(0)
+                    } else {
+                        start
+                    } as usize;
                     let mut count = 0;
                     for item in items.iter().skip(start) {
                         if values_equal(item, &args[1], ignore_case, 0)? {
@@ -183,17 +331,30 @@ pub(super) fn call(rt: &mut Runtime, host: &mut dyn ScriptHost, name: &str, args
                         return Ok(Value::Number(0));
                     }
                     let (haystack, needle) = if ignore_case {
-                        (text.to_str_lossy().to_lowercase(), needle.to_str_lossy().to_lowercase())
+                        (
+                            text.to_str_lossy().to_lowercase(),
+                            needle.to_str_lossy().to_lowercase(),
+                        )
                     } else {
-                        (text.to_str_lossy().into_owned(), needle.to_str_lossy().into_owned())
+                        (
+                            text.to_str_lossy().into_owned(),
+                            needle.to_str_lossy().into_owned(),
+                        )
                     };
-                    Ok(Value::Number(haystack.matches(needle.as_str()).count() as i64))
+                    Ok(Value::Number(
+                        haystack.matches(needle.as_str()).count() as i64
+                    ))
                 }
-                _ => Err(Fail::Error(VimError::new(706, "Argument of count() must be a List or Dictionary"))),
+                _ => Err(Fail::Error(VimError::new(
+                    706,
+                    "Argument of count() must be a List or Dictionary",
+                ))),
             }
         }),
         "join" => arity(name, args, 1, 2).and_then(|()| {
-            let Value::List(list) = &args[0] else { return Err(Fail::Error(VimError::new(714, "List required"))) };
+            let Value::List(list) = &args[0] else {
+                return Err(Fail::Error(VimError::new(714, "List required")));
+            };
             let separator = match args.get(1) {
                 Some(value) => value.to_bytes()?,
                 None => b" ".to_vec(),
@@ -204,7 +365,9 @@ pub(super) fn call(rt: &mut Runtime, host: &mut dyn ScriptHost, name: &str, args
                     out.extend_from_slice(&separator);
                 }
                 match item {
-                    Value::List(_) | Value::Dict(_) | Value::Funcref(_) | Value::Blob(_) => out.extend(item.string_bytes()),
+                    Value::List(_) | Value::Dict(_) | Value::Funcref(_) | Value::Blob(_) => {
+                        out.extend(item.string_bytes())
+                    }
                     other => out.extend(other.to_bytes()?),
                 }
             }
@@ -246,7 +409,12 @@ pub(super) fn call(rt: &mut Runtime, host: &mut dyn ScriptHost, name: &str, args
                 Value::List(list) => list.snapshot(),
                 Value::Dict(dict) => dict.snapshot().into_iter().map(|(_, v)| v).collect(),
                 Value::String(text) if text.is_empty() => Vec::new(),
-                _ => return Err(Fail::Error(VimError::new(712, format!("Argument of {name}() must be a List or Dictionary")))),
+                _ => {
+                    return Err(Fail::Error(VimError::new(
+                        712,
+                        format!("Argument of {name}() must be a List or Dictionary"),
+                    )))
+                }
             };
             let mut best: Option<i64> = None;
             for item in items {
@@ -260,11 +428,22 @@ pub(super) fn call(rt: &mut Runtime, host: &mut dyn ScriptHost, name: &str, args
             Ok(Value::Number(best.unwrap_or(0)))
         }),
         "flatten" | "flattennew" => arity(name, args, 1, 2).and_then(|()| {
-            if rt.vim9() && name == "flatten" {return Err(VimError::new(1158, "Cannot use flatten() in Vim9 script; use flattennew()").into());}
-            let Value::List(list) = &args[0] else { return Err(list_required(0)) };
+            if rt.vim9() && name == "flatten" {
+                return Err(VimError::new(
+                    1158,
+                    "Cannot use flatten() in Vim9 script; use flattennew()",
+                )
+                .into());
+            }
+            let Value::List(list) = &args[0] else {
+                return Err(list_required(0));
+            };
             let depth = opt_number(args, 1, 999_999)?;
             if depth < 0 {
-                return Err(Fail::Error(VimError::new(900, "maxdepth must be non-negative number")));
+                return Err(Fail::Error(VimError::new(
+                    900,
+                    "maxdepth must be non-negative number",
+                )));
             }
             let flat = flatten(rt, list, depth)?;
             if name == "flatten" {
@@ -306,18 +485,42 @@ pub(super) fn call(rt: &mut Runtime, host: &mut dyn ScriptHost, name: &str, args
                     })
                     .collect(),
             )),
-            Value::List(list) if name == "items" => Ok(Value::list(list.snapshot().into_iter().enumerate().map(|(index, value)| Value::list(vec![(index as i64).into(), value])).collect())),
-            Value::String(text) if name == "items" => Ok(Value::list(
-                super::text::char_units(text, true).into_iter().enumerate().map(|(index, c)| Value::list(vec![(index as i64).into(), c.into()])).collect(),
+            Value::List(list) if name == "items" => Ok(Value::list(
+                list.snapshot()
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, value)| Value::list(vec![(index as i64).into(), value]))
+                    .collect(),
             )),
-            _ => Err(Fail::Error(VimError::new(1206, "Dictionary required for argument 1"))),
+            Value::String(text) if name == "items" => Ok(Value::list(
+                super::text::char_units(text, true)
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, c)| Value::list(vec![(index as i64).into(), c.into()]))
+                    .collect(),
+            )),
+            _ => Err(Fail::Error(VimError::new(
+                1206,
+                "Dictionary required for argument 1",
+            ))),
         }),
         "has_key" => arity(name, args, 2, 2).and_then(|()| match &args[0] {
-            Value::Dict(dict) => Ok(Value::Number(dict.contains(args[1].to_vstr()?.as_bytes()) as i64)),
-            _ => Err(Fail::Error(VimError::new(1206, "Dictionary required for argument 1"))),
+            Value::Dict(dict) => Ok(Value::Number(
+                dict.contains(args[1].to_vstr()?.as_bytes()) as i64
+            )),
+            _ => Err(Fail::Error(VimError::new(
+                1206,
+                "Dictionary required for argument 1",
+            ))),
         }),
         "get" => arity(name, args, 2, 3).and_then(|()| {
-            let default = args.get(2).cloned().unwrap_or(Value::Number(if matches!(args[0], Value::Blob(_)) { -1 } else { 0 }));
+            let default = args.get(2).cloned().unwrap_or(Value::Number(
+                if matches!(args[0], Value::Blob(_)) {
+                    -1
+                } else {
+                    0
+                },
+            ));
             match &args[0] {
                 Value::List(list) => {
                     let len = list.len() as i64;
@@ -325,7 +528,11 @@ pub(super) fn call(rt: &mut Runtime, host: &mut dyn ScriptHost, name: &str, args
                     if index < 0 {
                         index += len;
                     }
-                    Ok(if (0..len).contains(&index) { list.get(index as usize).unwrap() } else { default })
+                    Ok(if (0..len).contains(&index) {
+                        list.get(index as usize).unwrap()
+                    } else {
+                        default
+                    })
                 }
                 Value::Blob(blob) => {
                     let bytes = blob.bytes();
@@ -333,32 +540,65 @@ pub(super) fn call(rt: &mut Runtime, host: &mut dyn ScriptHost, name: &str, args
                     if index < 0 {
                         index += bytes.len() as i64;
                     }
-                    Ok(bytes.get(index as usize).map_or(default, |b| Value::Number(*b as i64)))
+                    Ok(bytes
+                        .get(index as usize)
+                        .map_or(default, |b| Value::Number(*b as i64)))
                 }
                 Value::Dict(dict) => Ok(dict.get(args[1].to_vstr()?.as_bytes()).unwrap_or(default)),
                 Value::Funcref(funcref) => {
                     let what = args[1].to_text()?;
                     Ok(match what.as_str() {
                         "name" => Value::String(funcref.name().clone()),
-                        "func" => Value::Funcref(crate::vimscript::value::Funcref::named(funcref.name().clone())),
-                        "dict" => funcref.dict().map_or(Value::Number(0), |dict| Value::Dict(dict.clone())),
+                        "func" => Value::Funcref(crate::vimscript::value::Funcref::named(
+                            funcref.name().clone(),
+                        )),
+                        "dict" => funcref
+                            .dict()
+                            .map_or(Value::Number(0), |dict| Value::Dict(dict.clone())),
                         "args" => Value::list(funcref.args().to_vec()),
                         "arity" => {
                             let function = rt.state.function(funcref.name().as_bytes());
-                            let (required, optional, varargs) = function.map_or_else(|| super::signatures::arity(&funcref.name().to_str_lossy()).map_or((0, 0, false), |(min, max)| (min, max.saturating_sub(min), max == usize::MAX)), |f| {
-                                let required = f.params.iter().filter(|p| p.default.is_none()).count();
-                                (required, f.params.len() - required, f.varargs)
-                            });
+                            let (required, optional, varargs) =
+                                function.map_or_else(
+                                    || {
+                                        super::signatures::arity(&funcref.name().to_str_lossy())
+                                            .map_or((0, 0, false), |(min, max)| {
+                                                (min, max.saturating_sub(min), max == usize::MAX)
+                                            })
+                                    },
+                                    |f| {
+                                        let required =
+                                            f.params.iter().filter(|p| p.default.is_none()).count();
+                                        (required, f.params.len() - required, f.varargs)
+                                    },
+                                );
                             Value::Dict(Dict::from_pairs([
-                                ("required".into(), (required.saturating_sub(funcref.args().len()) as i64).into()),
-                                ("optional".into(), (optional.saturating_sub(funcref.args().len().saturating_sub(required)) as i64).into()),
+                                (
+                                    "required".into(),
+                                    (required.saturating_sub(funcref.args().len()) as i64).into(),
+                                ),
+                                (
+                                    "optional".into(),
+                                    (optional.saturating_sub(
+                                        funcref.args().len().saturating_sub(required),
+                                    ) as i64)
+                                        .into(),
+                                ),
                                 ("varargs".into(), Value::Bool(varargs)),
                             ]))
                         }
-                        _ => return Err(Fail::Error(VimError::new(475, format!("Invalid argument: {what}")))),
+                        _ => {
+                            return Err(Fail::Error(VimError::new(
+                                475,
+                                format!("Invalid argument: {what}"),
+                            )))
+                        }
                     })
                 }
-                _ => Err(Fail::Error(VimError::new(896, "Argument of get() must be a List, Dictionary or Blob"))),
+                _ => Err(Fail::Error(VimError::new(
+                    896,
+                    "Argument of get() must be a List, Dictionary or Blob",
+                ))),
             }
         }),
         "len" => arity(name, args, 1, 1).and_then(|()| match &args[0] {
@@ -370,14 +610,22 @@ pub(super) fn call(rt: &mut Runtime, host: &mut dyn ScriptHost, name: &str, args
             Value::Number(number) => Ok(Value::Number(number.to_string().len() as i64)),
             _ => Err(Fail::Error(VimError::new(701, "Invalid type for len()"))),
         }),
-        "empty" => arity(name, args, 1, 1).map(|()| Value::Number((matches!(args[0], Value::Object(_)) || args[0].is_empty_value()) as i64)),
+        "empty" => arity(name, args, 1, 1).map(|()| {
+            Value::Number((matches!(args[0], Value::Object(_)) || args[0].is_empty_value()) as i64)
+        }),
         "copy" => arity(name, args, 1, 1).map(|()| args[0].copy(false)),
         "deepcopy" => arity(name, args, 1, 2).and_then(|()| {
-            let noref = args.get(1).map(|value| value.to_bool()).transpose()?.unwrap_or(false);
+            let noref = args
+                .get(1)
+                .map(|value| value.to_bool())
+                .transpose()?
+                .unwrap_or(false);
             Ok(args[0].deep_copy(noref)?)
         }),
         "list2str" => arity(name, args, 1, 2).and_then(|()| {
-            let Value::List(list) = &args[0] else { return Err(list_required(0)) };
+            let Value::List(list) = &args[0] else {
+                return Err(list_required(0));
+            };
             let mut out = String::new();
             for item in list.snapshot() {
                 if let Some(c) = char::from_u32(item.to_number()? as u32) {
@@ -389,37 +637,63 @@ pub(super) fn call(rt: &mut Runtime, host: &mut dyn ScriptHost, name: &str, args
             Ok(Value::String(out.into()))
         }),
         "str2list" => arity(name, args, 1, 2).and_then(|()| {
-            let source = vstr(args, 0)?; let mut bytes = source.as_bytes(); let mut items = Vec::new();
+            let source = vstr(args, 0)?;
+            let mut bytes = source.as_bytes();
+            let mut items = Vec::new();
             while !bytes.is_empty() {
                 let len = std::str::from_utf8(bytes).map_or_else(|e| e.valid_up_to(), |s| s.len());
-                items.extend(std::str::from_utf8(&bytes[..len]).unwrap().chars().map(|c| Value::Number(c as i64)));
+                items.extend(
+                    std::str::from_utf8(&bytes[..len])
+                        .unwrap()
+                        .chars()
+                        .map(|c| Value::Number(c as i64)),
+                );
                 bytes = &bytes[len..];
-                if let Some((&byte, rest)) = bytes.split_first() { items.push(Value::Number(byte as i64)); bytes = rest; }
+                if let Some((&byte, rest)) = bytes.split_first() {
+                    items.push(Value::Number(byte as i64));
+                    bytes = rest;
+                }
             }
             Ok(Value::list(items))
         }),
         "list2blob" => arity(name, args, 1, 1).and_then(|()| {
-            let Value::List(list) = &args[0] else { return Err(list_required(0)) };
+            let Value::List(list) = &args[0] else {
+                return Err(list_required(0));
+            };
             let mut bytes = Vec::new();
             for item in list.snapshot() {
                 let value = item.to_number()?;
                 if !(0..=255).contains(&value) {
-                    return Err(Fail::Error(VimError::new(1051, format!("Invalid argument: {value}"))));
+                    return Err(Fail::Error(VimError::new(
+                        1051,
+                        format!("Invalid argument: {value}"),
+                    )));
                 }
                 bytes.push(value as u8);
             }
             Ok(Value::Blob(Blob::new(bytes)))
         }),
         "blob2list" => arity(name, args, 1, 1).and_then(|()| match &args[0] {
-            Value::Blob(blob) => Ok(Value::list(blob.bytes().into_iter().map(|b| Value::Number(b as i64)).collect())),
-            _ => Err(Fail::Error(VimError::new(1238, "Blob required for argument 1"))),
+            Value::Blob(blob) => Ok(Value::list(
+                blob.bytes()
+                    .into_iter()
+                    .map(|b| Value::Number(b as i64))
+                    .collect(),
+            )),
+            _ => Err(Fail::Error(VimError::new(
+                1238,
+                "Blob required for argument 1",
+            ))),
         }),
         "islocked" => arity(name, args, 1, 1).and_then(|()| {
             let name = vstr(args, 0)?;
             let (dict, key, _) = rt.variable_slot(host, name.as_bytes())?;
             let data = dict.data();
             let Some(item) = data.items.get(key.as_slice()) else {
-                return Err(Fail::Error(VimError::new(108, format!("No such variable: \"{}\"", name.to_str_lossy()))));
+                return Err(Fail::Error(VimError::new(
+                    108,
+                    format!("No such variable: \"{}\"", name.to_str_lossy()),
+                )));
             };
             let locked = item.lock.is_locked()
                 || match &item.value {
@@ -429,14 +703,20 @@ pub(super) fn call(rt: &mut Runtime, host: &mut dyn ScriptHost, name: &str, args
                 };
             Ok(Value::Number(locked as i64))
         }),
-        "id" => arity(name, args, 1, 1).map(|()| Value::String(match &args[0] {
-            Value::List(list) => format!("0x{:x}", list.id()),
-            Value::Dict(dict) => format!("0x{:x}", dict.id()),
-            _ => String::new(),
-        }.into())),
+        "id" => arity(name, args, 1, 1).map(|()| {
+            Value::String(
+                match &args[0] {
+                    Value::List(list) => format!("0x{:x}", list.id()),
+                    Value::Dict(dict) => format!("0x{:x}", dict.id()),
+                    _ => String::new(),
+                }
+                .into(),
+            )
+        }),
         "garbagecollect" => arity(name, args, 0, 1).map(|()| Value::Number(0)),
         "type" => arity(name, args, 1, 1).map(|()| Value::Number(args[0].type_number())),
-        "typename" => arity(name, args, 1, 1).and_then(|()| typename(rt, &args[0]).map(|name| Value::String(name.into()))),
+        "typename" => arity(name, args, 1, 1)
+            .and_then(|()| typename(rt, &args[0]).map(|name| Value::String(name.into()))),
         _ => return None,
     })
 }
@@ -476,7 +756,11 @@ impl InferredType {
             Self::Named(name) => out.push_str(name),
             Self::Unknown => out.push_str("any"),
             Self::List(member) | Self::Dict(member) => {
-                out.push_str(if matches!(self, Self::List(_)) { "list<" } else { "dict<" });
+                out.push_str(if matches!(self, Self::List(_)) {
+                    "list<"
+                } else {
+                    "dict<"
+                });
                 member.write(out);
                 out.push('>');
             }
@@ -492,11 +776,18 @@ fn typename(rt: &Runtime, value: &Value) -> EvalResult<String> {
 
 /// Like Vim's `typval2type()`, a List or Dictionary seen earlier in the same
 /// query (a cycle or a shared member) contributes `list<any>` or `dict<any>`.
-fn infer_typename(rt: &Runtime, value: &Value, depth: usize, seen: &mut std::collections::HashSet<usize>) -> EvalResult<InferredType> {
+fn infer_typename(
+    rt: &Runtime,
+    value: &Value,
+    depth: usize,
+    seen: &mut std::collections::HashSet<usize>,
+) -> EvalResult<InferredType> {
     if depth >= MAX_TYPENAME_DEPTH {
         return Err(Fail::Interrupt("typename() nesting limit exceeded".into()));
     }
-    let members = |items: Vec<Value>, seen: &mut std::collections::HashSet<usize>| -> EvalResult<InferredType> {
+    let members = |items: Vec<Value>,
+                   seen: &mut std::collections::HashSet<usize>|
+     -> EvalResult<InferredType> {
         let mut common = InferredType::Unknown;
         for item in &items {
             common = common.common(infer_typename(rt, item, depth + 1, seen)?);
@@ -505,12 +796,19 @@ fn infer_typename(rt: &Runtime, value: &Value, depth: usize, seen: &mut std::col
     };
     Ok(match value {
         Value::List(list) => {
-            let member = if seen.insert(list.id()) { members(list.snapshot(), seen)? } else { InferredType::any() };
+            let member = if seen.insert(list.id()) {
+                members(list.snapshot(), seen)?
+            } else {
+                InferredType::any()
+            };
             InferredType::List(Box::new(member))
         }
         Value::Dict(dict) => {
             let member = if seen.insert(dict.id()) {
-                members(dict.snapshot().into_iter().map(|(_, item)| item).collect(), seen)?
+                members(
+                    dict.snapshot().into_iter().map(|(_, item)| item).collect(),
+                    seen,
+                )?
             } else {
                 InferredType::any()
             };
@@ -534,9 +832,16 @@ fn infer_typename(rt: &Runtime, value: &Value, depth: usize, seen: &mut std::col
 }
 
 fn funcref_typename(rt: &Runtime, reference: &crate::vimscript::value::Funcref) -> String {
-    if let Some(ty) = reference.declared_type().filter(|ty| *ty != crate::vimscript::types::Type::Any) { return function_type_name(&ty); }
+    if let Some(ty) = reference
+        .declared_type()
+        .filter(|ty| *ty != crate::vimscript::types::Type::Any)
+    {
+        return function_type_name(&ty);
+    }
     if let Some(function) = rt.state.function(reference.name().as_bytes()) {
-        if function.signature.is_none() { return "func(...): any".into(); }
+        if function.signature.is_none() {
+            return "func(...): any".into();
+        }
         let mut ty = crate::vimscript::compiler::signature(&function);
         if let crate::vimscript::types::Type::Func { args, optional, .. } = &mut ty {
             let bound = reference.args().len().min(args.len());
@@ -545,28 +850,59 @@ fn funcref_typename(rt: &Runtime, reference: &crate::vimscript::value::Funcref) 
         }
         return function_type_name(&ty);
     }
-    if !reference.args().is_empty() { return "func".into(); }
-    super::signatures::description(&reference.name().to_str_lossy(), reference.args().len()).unwrap_or_else(|| "func".into())
+    if !reference.args().is_empty() {
+        return "func".into();
+    }
+    super::signatures::description(&reference.name().to_str_lossy(), reference.args().len())
+        .unwrap_or_else(|| "func".into())
 }
 
 fn function_type_name(ty: &crate::vimscript::types::Type) -> String {
     use crate::vimscript::types::Type;
-    let Type::Func { args, optional, rest, result } = ty else { return ty.to_string(); };
+    let Type::Func {
+        args,
+        optional,
+        rest,
+        result,
+    } = ty
+    else {
+        return ty.to_string();
+    };
     let required = args.len().saturating_sub(*optional);
-    let mut parameters = args.iter().enumerate().map(|(i, ty)| format!("{}{ty}", if i < required { "" } else { "?" })).collect::<Vec<_>>();
-    if let Some(rest) = rest { parameters.push(if **rest == Type::Any { "...".into() } else { format!("...{rest}") }); }
+    let mut parameters = args
+        .iter()
+        .enumerate()
+        .map(|(i, ty)| format!("{}{ty}", if i < required { "" } else { "?" }))
+        .collect::<Vec<_>>();
+    if let Some(rest) = rest {
+        parameters.push(if **rest == Type::Any {
+            "...".into()
+        } else {
+            format!("...{rest}")
+        });
+    }
     let mut out = format!("func({})", parameters.join(", "));
-    if **result != Type::Void { out.push_str(&format!(": {result}")); }
+    if **result != Type::Void {
+        out.push_str(&format!(": {result}"));
+    }
     out
 }
 
 fn slice_bounds(start: i64, end: Option<&Value>, len: usize) -> EvalResult<(usize, usize)> {
     let len_i = len as i64;
-    let start = if start < 0 { (start + len_i).max(0) } else { start.min(len_i) } as usize;
+    let start = if start < 0 {
+        (start + len_i).max(0)
+    } else {
+        start.min(len_i)
+    } as usize;
     let end = match end {
         Some(end) => {
             let end = end.to_number()?;
-            (if end < 0 { (end + len_i).max(0) } else { end.min(len_i) }) as usize
+            (if end < 0 {
+                (end + len_i).max(0)
+            } else {
+                end.min(len_i)
+            }) as usize
         }
         None => len,
     };
@@ -591,7 +927,9 @@ fn flatten(rt: &mut Runtime, list: &List, depth: i64) -> EvalResult<Vec<Value>> 
             Value::List(child) if *depth > 0 => {
                 let next_depth = *depth - 1;
                 if stack.len() >= 256 || !active.insert(child.id()) {
-                    return Err(Fail::Interrupt("flatten() nesting or cycle limit exceeded".into()));
+                    return Err(Fail::Interrupt(
+                        "flatten() nesting or cycle limit exceeded".into(),
+                    ));
                 }
                 stack.push((child, 0, next_depth));
             }
@@ -616,7 +954,10 @@ fn remove(args: &[Value]) -> EvalResult<Value> {
                 start += len;
             }
             if start < 0 || start >= len {
-                return Err(Fail::Error(VimError::new(684, format!("List index out of range: {}", args[1].to_number()?))));
+                return Err(Fail::Error(VimError::new(
+                    684,
+                    format!("List index out of range: {}", args[1].to_number()?),
+                )));
             }
             match args.get(2) {
                 None => Ok(list.data().items.remove(start as usize)),
@@ -641,7 +982,12 @@ fn remove(args: &[Value]) -> EvalResult<Value> {
                 return Err(Fail::Error(VimError::new(741, "Value is locked")));
             }
             let key = args[1].to_vstr()?;
-            dict.remove(key.as_bytes()).ok_or_else(|| Fail::Error(VimError::new(716, format!("Key not present in Dictionary: \"{}\"", key.to_str_lossy()))))
+            dict.remove(key.as_bytes()).ok_or_else(|| {
+                Fail::Error(VimError::new(
+                    716,
+                    format!("Key not present in Dictionary: \"{}\"", key.to_str_lossy()),
+                ))
+            })
         }
         Value::Blob(blob) => {
             blob.check_argument("remove")?;
@@ -651,33 +997,56 @@ fn remove(args: &[Value]) -> EvalResult<Value> {
                 start += len;
             }
             if start < 0 || start >= len {
-                return Err(Fail::Error(VimError::new(979, format!("Blob index out of range: {start}"))));
+                return Err(Fail::Error(VimError::new(
+                    979,
+                    format!("Blob index out of range: {start}"),
+                )));
             }
             match args.get(2) {
-                None => Ok(Value::Number(blob.data().bytes.remove(start as usize) as i64)),
+                None => Ok(Value::Number(
+                    blob.data().bytes.remove(start as usize) as i64
+                )),
                 Some(end) => {
                     let mut end = end.to_number()?;
                     if end < 0 {
                         end += len;
                     }
                     if end < start || end >= len {
-                        return Err(Fail::Error(VimError::new(979, format!("Blob index out of range: {end}"))));
+                        return Err(Fail::Error(VimError::new(
+                            979,
+                            format!("Blob index out of range: {end}"),
+                        )));
                     }
-                    let removed: Vec<u8> = blob.data().bytes.drain(start as usize..=end as usize).collect();
+                    let removed: Vec<u8> = blob
+                        .data()
+                        .bytes
+                        .drain(start as usize..=end as usize)
+                        .collect();
                     Ok(Value::Blob(Blob::new(removed)))
                 }
             }
         }
-        _ => Err(Fail::Error(VimError::new(896, "Argument of remove() must be a List, Dictionary or Blob"))),
+        _ => Err(Fail::Error(VimError::new(
+            896,
+            "Argument of remove() must be a List, Dictionary or Blob",
+        ))),
     }
 }
 
 fn extend(args: &[Value], new: bool) -> EvalResult<Value> {
     match (&args[0], &args[1]) {
         (Value::List(target), Value::List(source)) => {
-            let target = if new { List::new(target.snapshot()) } else { target.clone() };
+            let target = if new {
+                List::new(target.snapshot())
+            } else {
+                target.clone()
+            };
             target.check_writable()?;
-            let source = source.snapshot().into_iter().map(|v|target.checked_value(v)).collect::<Result<Vec<_>, _>>()?;
+            let source = source
+                .snapshot()
+                .into_iter()
+                .map(|v| target.checked_value(v))
+                .collect::<Result<Vec<_>, _>>()?;
             let len = target.len() as i64;
             let index = match args.get(2) {
                 Some(index) => {
@@ -686,7 +1055,10 @@ fn extend(args: &[Value], new: bool) -> EvalResult<Value> {
                         index += len;
                     }
                     if index < 0 || index > len {
-                        return Err(Fail::Error(VimError::new(684, format!("List index out of range: {index}"))));
+                        return Err(Fail::Error(VimError::new(
+                            684,
+                            format!("List index out of range: {index}"),
+                        )));
                     }
                     index as usize
                 }
@@ -696,14 +1068,23 @@ fn extend(args: &[Value], new: bool) -> EvalResult<Value> {
             Ok(Value::List(target))
         }
         (Value::Dict(target), Value::Dict(source)) => {
-            if !new && target.data().null {return Err(VimError::new(1133, "Cannot extend a null dict").into());}
-            let target = if new { Dict::from_pairs(target.snapshot()) } else { target.clone() };
+            if !new && target.data().null {
+                return Err(VimError::new(1133, "Cannot extend a null dict").into());
+            }
+            let target = if new {
+                Dict::from_pairs(target.snapshot())
+            } else {
+                target.clone()
+            };
             let how = match args.get(2) {
                 Some(how) => how.to_text()?,
                 None => "force".into(),
             };
             if !matches!(how.as_str(), "force" | "keep" | "error") {
-                return Err(Fail::Error(VimError::new(475, format!("Invalid argument: {how}"))));
+                return Err(Fail::Error(VimError::new(
+                    475,
+                    format!("Invalid argument: {how}"),
+                )));
             }
             if target.data().lock.is_locked() {
                 return Err(Fail::Error(VimError::new(741, "Value is locked")));
@@ -712,7 +1093,12 @@ fn extend(args: &[Value], new: bool) -> EvalResult<Value> {
                 if target.contains(key.as_bytes()) {
                     match how.as_str() {
                         "keep" => continue,
-                        "error" => return Err(Fail::Error(VimError::new(737, format!("Key already exists: {}", key.to_str_lossy())))),
+                        "error" => {
+                            return Err(Fail::Error(VimError::new(
+                                737,
+                                format!("Key already exists: {}", key.to_str_lossy()),
+                            )))
+                        }
                         _ => {}
                     }
                 }
@@ -722,18 +1108,31 @@ fn extend(args: &[Value], new: bool) -> EvalResult<Value> {
             Ok(Value::Dict(target))
         }
         (Value::Blob(target), Value::Blob(source)) => {
-            let target = if new { Blob::new(target.bytes()) } else { target.clone() };
+            let target = if new {
+                Blob::new(target.bytes())
+            } else {
+                target.clone()
+            };
             target.check_writable()?;
             let more = source.bytes();
             target.data().bytes.extend(more);
             Ok(Value::Blob(target))
         }
-        _ => Err(Fail::Error(VimError::new(712, "Argument of extend() must be a List or Dictionary"))),
+        _ => Err(Fail::Error(VimError::new(
+            712,
+            "Argument of extend() must be a List or Dictionary",
+        ))),
     }
 }
 
 /// Evaluate a map()/filter() callback (expression string or Funcref).
-fn apply_callback(rt: &mut Runtime, host: &mut dyn ScriptHost, callback: &Value, key: Value, value: Value) -> EvalResult<Value> {
+fn apply_callback(
+    rt: &mut Runtime,
+    host: &mut dyn ScriptHost,
+    callback: &Value,
+    key: Value,
+    value: Value,
+) -> EvalResult<Value> {
     match callback {
         Value::String(expression) => {
             let saved = (rt.state.vvar("key"), rt.state.vvar("val"));
@@ -749,7 +1148,12 @@ fn apply_callback(rt: &mut Runtime, host: &mut dyn ScriptHost, callback: &Value,
     }
 }
 
-fn map_filter(rt: &mut Runtime, host: &mut dyn ScriptHost, name: &str, args: &[Value]) -> EvalResult<Value> {
+fn map_filter(
+    rt: &mut Runtime,
+    host: &mut dyn ScriptHost,
+    name: &str,
+    args: &[Value],
+) -> EvalResult<Value> {
     let callback = &args[1];
     match &args[0] {
         Value::List(list) if matches!(name, "map" | "filter") => {
@@ -766,7 +1170,10 @@ fn map_filter(rt: &mut Runtime, host: &mut dyn ScriptHost, name: &str, args: &[V
             let mut key = 0i64;
             while let Some(item) = list.get(index) {
                 if name == "map" && list.data().items.lock(index).is_locked() {
-                    return Err(Fail::Error(VimError::new(741, "Value is locked: map() argument")));
+                    return Err(Fail::Error(VimError::new(
+                        741,
+                        "Value is locked: map() argument",
+                    )));
                 }
                 let result = match apply_callback(rt, host, callback, key.into(), item.clone()) {
                     Ok(result) => result,
@@ -815,18 +1222,44 @@ fn map_filter(rt: &mut Runtime, host: &mut dyn ScriptHost, name: &str, args: &[V
                     results.push(result);
                 }
             }
-            Ok(if name == "mapnew" { Value::list(results) } else { args[0].clone() })
+            Ok(if name == "mapnew" {
+                Value::list(results)
+            } else {
+                args[0].clone()
+            })
         }
         Value::Dict(dict) => {
             if name == "filter" && dict.data().lock.is_locked() {
-                return Err(Fail::Error(VimError::new(741, "Value is locked: filter() argument")));
+                return Err(Fail::Error(VimError::new(
+                    741,
+                    "Value is locked: filter() argument",
+                )));
             }
-            let target = if name == "mapnew" { Dict::new() } else { dict.clone() };
+            let target = if name == "mapnew" {
+                Dict::new()
+            } else {
+                dict.clone()
+            };
             for (key, value) in dict.snapshot() {
-                if name == "map" && dict.data().items.get(key.as_bytes()).is_some_and(|item| item.lock.is_locked()) {
-                    return Err(Fail::Error(VimError::new(741, "Value is locked: map() argument")));
+                if name == "map"
+                    && dict
+                        .data()
+                        .items
+                        .get(key.as_bytes())
+                        .is_some_and(|item| item.lock.is_locked())
+                {
+                    return Err(Fail::Error(VimError::new(
+                        741,
+                        "Value is locked: map() argument",
+                    )));
                 }
-                let result = match apply_callback(rt, host, callback, Value::String(key.clone()), value.clone()) {
+                let result = match apply_callback(
+                    rt,
+                    host,
+                    callback,
+                    Value::String(key.clone()),
+                    value.clone(),
+                ) {
                     Ok(result) => result,
                     Err(fail) => {
                         callback_failed(rt, host, fail)?;
@@ -840,15 +1273,28 @@ fn map_filter(rt: &mut Runtime, host: &mut dyn ScriptHost, name: &str, args: &[V
                         }
                     }
                     "foreach" => {}
-                    _ => {let result = target.checked_value(key.as_bytes(), result)?; target.insert(key, result);},
+                    _ => {
+                        let result = target.checked_value(key.as_bytes(), result)?;
+                        target.insert(key, result);
+                    }
                 }
             }
-            Ok(if name == "mapnew" { Value::Dict(target) } else { args[0].clone() })
+            Ok(if name == "mapnew" {
+                Value::Dict(target)
+            } else {
+                args[0].clone()
+            })
         }
         Value::String(text) => {
             let mut out = String::new();
             for (index, unit) in super::text::char_units(text, true).into_iter().enumerate() {
-                let result = apply_callback(rt, host, callback, (index as i64).into(), unit.clone().into())?;
+                let result = apply_callback(
+                    rt,
+                    host,
+                    callback,
+                    (index as i64).into(),
+                    unit.clone().into(),
+                )?;
                 match name {
                     "filter" => {
                         if result.to_bool()? {
@@ -859,7 +1305,11 @@ fn map_filter(rt: &mut Runtime, host: &mut dyn ScriptHost, name: &str, args: &[V
                     _ => out.push_str(&result.to_text()?),
                 }
             }
-            Ok(if name == "foreach" { args[0].clone() } else { Value::String(out.into()) })
+            Ok(if name == "foreach" {
+                args[0].clone()
+            } else {
+                Value::String(out.into())
+            })
         }
         Value::Blob(blob) => {
             if name == "filter" {
@@ -868,7 +1318,13 @@ fn map_filter(rt: &mut Runtime, host: &mut dyn ScriptHost, name: &str, args: &[V
             let bytes = blob.bytes();
             let mut out = Vec::new();
             for (index, byte) in bytes.into_iter().enumerate() {
-                let result = apply_callback(rt, host, callback, (index as i64).into(), (byte as i64).into())?;
+                let result = apply_callback(
+                    rt,
+                    host,
+                    callback,
+                    (index as i64).into(),
+                    (byte as i64).into(),
+                )?;
                 match name {
                     "filter" => {
                         if result.to_bool()? {
@@ -888,13 +1344,24 @@ fn map_filter(rt: &mut Runtime, host: &mut dyn ScriptHost, name: &str, args: &[V
                 }
             }
         }
-        _ => Err(Fail::Error(VimError::new(1250, format!("Argument of {name}() must be a List, String, Dictionary or Blob")))),
+        _ => Err(Fail::Error(VimError::new(
+            1250,
+            format!("Argument of {name}() must be a List, String, Dictionary or Blob"),
+        ))),
     }
 }
 
-fn sort_uniq(rt: &mut Runtime, host: &mut dyn ScriptHost, name: &str, args: &[Value]) -> EvalResult<Value> {
+fn sort_uniq(
+    rt: &mut Runtime,
+    host: &mut dyn ScriptHost,
+    name: &str,
+    args: &[Value],
+) -> EvalResult<Value> {
     let Value::List(list) = &args[0] else {
-        return Err(Fail::Error(VimError::new(686, format!("Argument of {name}() must be a List"))));
+        return Err(Fail::Error(VimError::new(
+            686,
+            format!("Argument of {name}() must be a List"),
+        )));
     };
     list.check_writable()?;
     // Each item keeps the index it came from, so its lock moves with it.
@@ -930,26 +1397,45 @@ fn sort_uniq(rt: &mut Runtime, host: &mut dyn ScriptHost, name: &str, args: &[Va
         }
         Some(_) => return Err(Fail::Error(VimError::new(474, "Invalid argument"))),
     };
-    let numeric_failure = if matches!(how, How::NumericStrings) { items.iter().find_map(|(_, item)| item.to_number().err()) } else { None };
+    let numeric_failure = if matches!(how, How::NumericStrings) {
+        items.iter().find_map(|(_, item)| item.to_number().err())
+    } else {
+        None
+    };
     let self_dict = match args.get(2) {
         Some(Value::Dict(dict)) => Some(dict.clone()),
         Some(_) => return Err(Fail::Error(VimError::new(715, "Dictionary required"))),
         None => None,
     };
     let locale = matches!(how, How::Locale).then(|| {
-        let name = ["LC_ALL", "LC_COLLATE", "LANG"].iter().filter_map(|name| host.getenv(name)).find(|s| !s.is_empty()).unwrap_or_else(|| "C".into());
+        let name = ["LC_ALL", "LC_COLLATE", "LANG"]
+            .iter()
+            .filter_map(|name| host.getenv(name))
+            .find(|s| !s.is_empty())
+            .unwrap_or_else(|| "C".into());
         crate::vimscript::locale::Collation::new(&name)
     });
     let mut failure: Option<Fail> = None;
-    let mut compare = |rt: &mut Runtime, host: &mut dyn ScriptHost, a: &Value, b: &Value| -> std::cmp::Ordering {
+    let mut compare = |rt: &mut Runtime,
+                       host: &mut dyn ScriptHost,
+                       a: &Value,
+                       b: &Value|
+     -> std::cmp::Ordering {
         if failure.is_some() {
             return std::cmp::Ordering::Equal;
         }
         if let Some(callback) = &callback {
             let result = match callback {
-                Value::Funcref(funcref) => rt.call_funcref(host, funcref, vec![a.clone(), b.clone()], self_dict.clone()),
+                Value::Funcref(funcref) => {
+                    rt.call_funcref(host, funcref, vec![a.clone(), b.clone()], self_dict.clone())
+                }
                 Value::String(name) => match rt.resolve_function_name(host, name.as_bytes()) {
-                    Ok(funcref) => rt.call_funcref(host, &funcref, vec![a.clone(), b.clone()], self_dict.clone()),
+                    Ok(funcref) => rt.call_funcref(
+                        host,
+                        &funcref,
+                        vec![a.clone(), b.clone()],
+                        self_dict.clone(),
+                    ),
                     Err(fail) => Err(fail),
                 },
                 _ => Ok(Value::Number(0)),
@@ -967,7 +1453,10 @@ fn sort_uniq(rt: &mut Runtime, host: &mut dyn ScriptHost, name: &str, args: &[Va
                 let text = |value: &Value| value.string_bytes();
                 compare_bytes(&text(a), &text(b), ignore_case)
             }
-            How::Locale => locale.as_ref().unwrap().compare(&a.string_bytes(), &b.string_bytes()),
+            How::Locale => locale
+                .as_ref()
+                .unwrap()
+                .compare(&a.string_bytes(), &b.string_bytes()),
             How::Numeric => {
                 let number = |value: &Value| match value {
                     Value::Number(n) => *n,
@@ -983,7 +1472,9 @@ fn sort_uniq(rt: &mut Runtime, host: &mut dyn ScriptHost, name: &str, args: &[Va
             }
             How::Float => {
                 let float = |value: &Value| value.to_float().unwrap_or(0.0);
-                float(a).partial_cmp(&float(b)).unwrap_or(std::cmp::Ordering::Equal)
+                float(a)
+                    .partial_cmp(&float(b))
+                    .unwrap_or(std::cmp::Ordering::Equal)
             }
         }
     };
@@ -996,7 +1487,8 @@ fn sort_uniq(rt: &mut Runtime, host: &mut dyn ScriptHost, name: &str, args: &[Va
                 let mut high = sorted.len();
                 while low < high {
                     let middle = (low + high) / 2;
-                    if compare(rt, host, &sorted[middle].1, &item.1) == std::cmp::Ordering::Greater {
+                    if compare(rt, host, &sorted[middle].1, &item.1) == std::cmp::Ordering::Greater
+                    {
                         high = middle;
                     } else {
                         low = middle + 1;
@@ -1017,7 +1509,17 @@ fn sort_uniq(rt: &mut Runtime, host: &mut dyn ScriptHost, name: &str, args: &[Va
         let mut unique: Vec<(usize, Value)> = Vec::new();
         for item in items {
             if let Some((_, last)) = unique.last() {
-                if compare(rt, host, last, &item.1) == std::cmp::Ordering::Equal && (callback.is_some() || values_equal(last, &item.1, matches!(how, How::String { ignore_case: true }), 0).unwrap_or(false) || !matches!(how, How::String { .. })) {
+                if compare(rt, host, last, &item.1) == std::cmp::Ordering::Equal
+                    && (callback.is_some()
+                        || values_equal(
+                            last,
+                            &item.1,
+                            matches!(how, How::String { ignore_case: true }),
+                            0,
+                        )
+                        .unwrap_or(false)
+                        || !matches!(how, How::String { .. }))
+                {
                     continue;
                 }
             }
@@ -1029,7 +1531,9 @@ fn sort_uniq(rt: &mut Runtime, host: &mut dyn ScriptHost, name: &str, args: &[Va
         list.data().items.arrange(unique);
     }
     let _ = Lock::Unlocked;
-    if let Some(error) = numeric_failure { return Err(error.into()); }
+    if let Some(error) = numeric_failure {
+        return Err(error.into());
+    }
     Ok(args[0].clone())
 }
 
@@ -1042,7 +1546,11 @@ fn split(rt: &mut Runtime, args: &[Value]) -> EvalResult<Value> {
         None => VStr::from("[\\x01-\\x20]\\+"),
     };
     if pattern.is_empty() {
-        return Ok(Value::list(if text.is_empty() && !keep_empty { Vec::new() } else { vec![Value::String(source)] }));
+        return Ok(Value::list(if text.is_empty() && !keep_empty {
+            Vec::new()
+        } else {
+            vec![Value::String(source)]
+        }));
     }
     let compiled = crate::vimscript::regex::compile_string(pattern.as_bytes(), false)?;
     // Vim's f_split(): an empty piece is kept only between items, and an
@@ -1058,11 +1566,18 @@ fn split(rt: &mut Runtime, args: &[Value]) -> EvalResult<Value> {
         };
         let end = found.as_ref().map_or(text.len(), |found| found.start);
         let nonempty_match = found.as_ref().is_some_and(|found| found.end > found.start);
-        if keep_empty || end > start || (!items.is_empty() && start < text.len() && found.is_some() && nonempty_match) {
+        if keep_empty
+            || end > start
+            || (!items.is_empty() && start < text.len() && found.is_some() && nonempty_match)
+        {
             items.push(Value::String(text[start..end].into()));
         }
         let Some(found) = found else { break };
-        skip = if found.end > start { 0 } else { text[found.end..].chars().next().map_or(1, char::len_utf8) };
+        skip = if found.end > start {
+            0
+        } else {
+            text[found.end..].chars().next().map_or(1, char::len_utf8)
+        };
         start = found.end;
         if start >= text.len() && !keep_empty {
             break;

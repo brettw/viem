@@ -37,7 +37,12 @@ impl ReflowOptions {
     }
     pub fn set_language(&mut self, language: Option<&str>) {
         self.language = language.map(super::syntax::detection::canonical_language);
-        self.language_comments = self.language.as_deref().map(default_comments).unwrap_or("").into();
+        self.language_comments = self
+            .language
+            .as_deref()
+            .map(default_comments)
+            .unwrap_or("")
+            .into();
     }
     /// Selected canonical language, independent of an explicit comments override.
     pub fn language(&self) -> Option<&str> {
@@ -126,7 +131,8 @@ impl BlockCommentSyntax {
         if self.middle_is_whitespace() {
             return text[..indent].ends_with(&self.middle).then_some(indent);
         }
-        self.middle_matches(&text[indent..]).then_some(indent + self.middle.len())
+        self.middle_matches(&text[indent..])
+            .then_some(indent + self.middle.len())
     }
     pub fn middle_matches(&self, text: &str) -> bool {
         text.strip_prefix(&self.middle).is_some_and(|tail| {
@@ -180,13 +186,22 @@ pub struct CommentProfile {
     order: Vec<CommentPart>,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum CommentPart { Line(usize), Block(usize) }
+enum CommentPart {
+    Line(usize),
+    Block(usize),
+}
 
 /// First configured matching start, retaining ordering between line and block rules.
 #[derive(Clone, Copy, Debug)]
 pub enum CommentStart<'a> {
-    Line { end: usize, leader: &'a CommentLeader },
-    Block { index: usize, syntax: &'a BlockCommentSyntax },
+    Line {
+        end: usize,
+        leader: &'a CommentLeader,
+    },
+    Block {
+        index: usize,
+        syntax: &'a BlockCommentSyntax,
+    },
 }
 impl CommentProfile {
     pub fn parse(value: &str) -> Result<Self, String> {
@@ -233,7 +248,8 @@ impl CommentProfile {
                 }
                 return Ok(if flags.contains('r') { right } else { 0 });
             };
-            let end = flags[start..].find(|c: char| c != '-' && !c.is_ascii_digit())
+            let end = flags[start..]
+                .find(|c: char| c != '-' && !c.is_ascii_digit())
                 .map_or(flags.len(), |end| start + end);
             if flags[end..].contains(|c: char| c == '-' || c.is_ascii_digit()) {
                 return Err("comments offset must be one number".into());
@@ -260,7 +276,10 @@ impl CommentProfile {
                 // Vim visits flags in order: `s1fl` uses block semantics, while
                 // `fs1` uses first-only semantics before it reaches the `s`.
                 // The latter hybrid is deliberately outside this profile model.
-                if flags.find('f').is_some_and(|first| first < flags.find('s').unwrap()) {
+                if flags
+                    .find('f')
+                    .is_some_and(|first| first < flags.find('s').unwrap())
+                {
                     return Err("first-only flag before block start is unsupported".into());
                 }
                 if flags.chars().any(|c| !"sbflrO-0123456789".contains(c))
@@ -302,7 +321,9 @@ impl CommentProfile {
                 if flags.contains('n') && flags.contains('f') {
                     return Err("first-only nested comment leaders are unsupported".into());
                 }
-                result.order.push(CommentPart::Line(result.line_leaders.len()));
+                result
+                    .order
+                    .push(CommentPart::Line(result.line_leaders.len()));
                 result.line_leaders.push(CommentLeader {
                     text,
                     blank: flags.contains('b'),
@@ -327,12 +348,15 @@ impl CommentProfile {
             CommentPart::Line(index) => {
                 let leader = &self.line_leaders[index];
                 leader.matches(text).then(|| CommentStart::Line {
-                    end: self.repeated_line_end(text, leader), leader,
+                    end: self.repeated_line_end(text, leader),
+                    leader,
                 })
             }
             CommentPart::Block(index) => {
                 let syntax = &self.blocks[index];
-                syntax.open_matches(text).then_some(CommentStart::Block { index, syntax })
+                syntax
+                    .open_matches(text)
+                    .then_some(CommentStart::Block { index, syntax })
             }
         })
     }
@@ -353,7 +377,6 @@ impl CommentProfile {
         }
         end
     }
-
 }
 
 /// The existing bounded Vim regexp engine gives formatlistpat its own dialect,
@@ -385,12 +408,18 @@ mod tests {
     #[test]
     fn ordered_matching_does_not_promote_line_leaders_over_blocks() {
         let block_first = CommentProfile::parse("s1:#{,mb:#,ex:#},:#").unwrap();
-        assert!(matches!(block_first.match_start("#{ body"), Some(CommentStart::Block { index: 0, .. })));
+        assert!(matches!(
+            block_first.match_start("#{ body"),
+            Some(CommentStart::Block { index: 0, .. })
+        ));
         assert!(block_first.line_prefix("#{ body").is_none());
         assert_eq!(block_first.line_prefix("# body").unwrap().0, 1);
 
         let line_first = CommentProfile::parse(":#,s1:#{,mb:#,ex:#}").unwrap();
-        assert!(matches!(line_first.match_start("#{ body"), Some(CommentStart::Line { end: 1, .. })));
+        assert!(matches!(
+            line_first.match_start("#{ body"),
+            Some(CommentStart::Line { end: 1, .. })
+        ));
     }
 
     #[test]
@@ -423,12 +452,25 @@ mod tests {
         assert_eq!(block.offset, 1);
         assert_eq!(block.middle_prefix("", 4), " - ");
         for value in [
-            "fs1:{-,mb:-,ex:-}", "ns1:/*,m:*,e:*/", "s:/*,mn:*,e:*/",
-            "s:/*,m:*,ef:*/", "x:#", "r:#", "2:#", "nf:#",
-            "s1r2:/*,m:*,e:*/", "s--1:/*,m:*,e:*/", "s1025:/*,m:*,e:*/",
-            "s:/*,e:*/", "s:/*,mf:*,e:*/", "slr:/*,m:*,e:*/",
+            "fs1:{-,mb:-,ex:-}",
+            "ns1:/*,m:*,e:*/",
+            "s:/*,mn:*,e:*/",
+            "s:/*,m:*,ef:*/",
+            "x:#",
+            "r:#",
+            "2:#",
+            "nf:#",
+            "s1r2:/*,m:*,e:*/",
+            "s--1:/*,m:*,e:*/",
+            "s1025:/*,m:*,e:*/",
+            "s:/*,e:*/",
+            "s:/*,mf:*,e:*/",
+            "slr:/*,m:*,e:*/",
         ] {
-            assert!(CommentProfile::parse(value).is_err(), "unexpectedly accepted {value}");
+            assert!(
+                CommentProfile::parse(value).is_err(),
+                "unexpectedly accepted {value}"
+            );
         }
         let aligned = CommentProfile::parse("sr1:/*,m:*,ex-2:*/").unwrap();
         assert_eq!(aligned.blocks[0].offset, 1); // numeric alignment wins in Vim

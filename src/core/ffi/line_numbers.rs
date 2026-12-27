@@ -83,15 +83,21 @@ pub unsafe extern "C" fn viem_core_view_row_selection_hit_test(
     out_hit: *mut u32,
 ) -> ViemStatus {
     ffi_boundary(|| {
-        validate_disjoint_regions(&[typed_pointer_region(expected, 1)?, typed_pointer_region(out_hit, 1)?])?;
+        validate_disjoint_regions(&[
+            typed_pointer_region(expected, 1)?,
+            typed_pointer_region(out_hit, 1)?,
+        ])?;
         let expected = unsafe { read_layout_identity(expected)? };
         unsafe { out_hit.write(0) };
-        if !x.is_finite() || !y.is_finite() { return Err(ViemStatus::InvalidArgument); }
+        if !x.is_finite() || !y.is_finite() {
+            return Err(ViemStatus::InvalidArgument);
+        }
         let hit = with_core(handle, |core| {
             let id = ViewId(view);
             let snapshot = current_ffi_layout_snapshot(core, id)?;
             validate_snapshot_identity(expected, snapshot, id)?;
-            snapshot.row_selection_hit_test(crate::layout::LayoutPoint { x, y })
+            snapshot
+                .row_selection_hit_test(crate::layout::LayoutPoint { x, y })
                 .map_err(layout_status)
         })?;
         unsafe { out_hit.write(u32::from(hit)) };
@@ -115,17 +121,31 @@ pub unsafe extern "C" fn viem_core_view_select_pointer_row(
     out_outcome: *mut ViemCoreOutcome,
 ) -> ViemStatus {
     ffi_boundary(|| {
-        validate_disjoint_regions(&[typed_pointer_region(expected, 1)?, typed_pointer_region(out_outcome, 1)?])?;
+        validate_disjoint_regions(&[
+            typed_pointer_region(expected, 1)?,
+            typed_pointer_region(out_outcome, 1)?,
+        ])?;
         let expected = unsafe { read_layout_identity(expected)? };
-        if !y.is_finite() || extend_selection > 1 { return Err(ViemStatus::InvalidArgument); }
+        if !y.is_finite() || extend_selection > 1 {
+            return Err(ViemStatus::InvalidArgument);
+        }
         unsafe { clear_outcome(out_outcome)? };
         let outcome = with_core_mut(handle, |core| {
-            validate_snapshot_identity(expected, current_ffi_layout_snapshot(core, ViewId(view))?, ViewId(view))?;
-            dispatch_event(core, view, CoreEvent::SelectPointerRow {
-                document_revision: Revision(expected.document_revision),
-                layout_revision: crate::layout::LayoutRevision(expected.layout_revision),
-                y, extend_selection: extend_selection != 0,
-            })
+            validate_snapshot_identity(
+                expected,
+                current_ffi_layout_snapshot(core, ViewId(view))?,
+                ViewId(view),
+            )?;
+            dispatch_event(
+                core,
+                view,
+                CoreEvent::SelectPointerRow {
+                    document_revision: Revision(expected.document_revision),
+                    layout_revision: crate::layout::LayoutRevision(expected.layout_revision),
+                    y,
+                    extend_selection: extend_selection != 0,
+                },
+            )
         })?;
         unsafe { out_outcome.write(outcome) };
         Ok(())
@@ -161,12 +181,21 @@ pub unsafe extern "C" fn viem_core_view_line_number_snapshot_info(
         let info = with_core(handle, |core| {
             let id = ViewId(view);
             let snapshot = current_ffi_layout_snapshot(core, id)?;
-            let diff = core.presentation_layout(id).ok_or(ViemStatus::InvalidView)?
-                .presentation_overlays(core.document().id(), core.document().revision()).diff;
+            let diff = core
+                .presentation_layout(id)
+                .ok_or(ViemStatus::InvalidView)?
+                .presentation_overlays(core.document().id(), core.document().revision())
+                .diff;
             Ok(ViemLineNumberSnapshotInfo {
                 flags: if core.number(id).map_err(core_status)? {
-                    VIEM_LINE_NUMBER_SNAPSHOT_ENABLED | diff.map_or(0, |d|
-                        if d.added { VIEM_LINE_NUMBER_DIFF_ADDED } else { VIEM_LINE_NUMBER_DIFF_REMOVED })
+                    VIEM_LINE_NUMBER_SNAPSHOT_ENABLED
+                        | diff.map_or(0, |d| {
+                            if d.added {
+                                VIEM_LINE_NUMBER_DIFF_ADDED
+                            } else {
+                                VIEM_LINE_NUMBER_DIFF_REMOVED
+                            }
+                        })
                 } else {
                     0
                 },
@@ -224,13 +253,19 @@ pub unsafe extern "C" fn viem_core_view_copy_line_number_regions(
                 .map(|region| {
                     Ok(ViemLineNumberRegion {
                         source_line: checked_export_count(region.source_line)?,
-                        flags: (if region.estimated { VIEM_LINE_NUMBER_REGION_ESTIMATED } else { 0 })
-                            | (if region.current { VIEM_LINE_NUMBER_REGION_CURRENT } else { 0 })
-                            | match region.diff_side {
-                                Some(crate::diff::Side::New) => VIEM_LINE_NUMBER_DIFF_ADDED,
-                                Some(crate::diff::Side::Base) => VIEM_LINE_NUMBER_DIFF_REMOVED,
-                                None => 0,
-                            },
+                        flags: (if region.estimated {
+                            VIEM_LINE_NUMBER_REGION_ESTIMATED
+                        } else {
+                            0
+                        }) | (if region.current {
+                            VIEM_LINE_NUMBER_REGION_CURRENT
+                        } else {
+                            0
+                        }) | match region.diff_side {
+                            Some(crate::diff::Side::New) => VIEM_LINE_NUMBER_DIFF_ADDED,
+                            Some(crate::diff::Side::Base) => VIEM_LINE_NUMBER_DIFF_REMOVED,
+                            None => 0,
+                        },
                         top: region.top,
                         bottom: region.bottom,
                     })

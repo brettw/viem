@@ -130,7 +130,12 @@ impl<T: Item> Node<T> {
 
     fn leaf(item: T, work: &mut Work) -> Arc<Self> {
         work.created += 1;
-        Arc::new(Self { summary: item.summary(), height: 1, tag: None, kind: Kind::Leaf(item) })
+        Arc::new(Self {
+            summary: item.summary(),
+            height: 1,
+            tag: None,
+            kind: Kind::Leaf(item),
+        })
     }
 
     fn branch(left: Arc<Self>, right: Arc<Self>, work: &mut Work) -> Arc<Self> {
@@ -149,9 +154,10 @@ impl<T: Item> Node<T> {
     fn children(&self, work: &mut Work) -> (Arc<Self>, Arc<Self>) {
         match (&self.kind, &self.tag) {
             (Kind::Branch(left, right), None) => (left.clone(), right.clone()),
-            (Kind::Branch(left, right), Some(tag)) => {
-                (Self::tagged(left, tag, work), Self::tagged(right, tag, work))
-            }
+            (Kind::Branch(left, right), Some(tag)) => (
+                Self::tagged(left, tag, work),
+                Self::tagged(right, tag, work),
+            ),
             (Kind::Leaf(_), _) => unreachable!("a leaf is never the taller side of a join"),
         }
     }
@@ -187,7 +193,10 @@ pub(crate) struct At<F> {
 }
 
 pub(crate) fn at<S, F: Fn(&S) -> usize>(position: usize, measure: F) -> At<F> {
-    At { remaining: position, measure }
+    At {
+        remaining: position,
+        measure,
+    }
 }
 
 impl<S, F: Fn(&S) -> usize> Seek<S> for At<F> {
@@ -219,7 +228,9 @@ pub(crate) struct Tree<T: Item> {
 
 impl<T: Item> Clone for Tree<T> {
     fn clone(&self) -> Self {
-        Self { root: self.root.clone() }
+        Self {
+            root: self.root.clone(),
+        }
     }
 }
 
@@ -259,8 +270,13 @@ impl<T: Item> Tree<T> {
                 }
             }
         }
-        let leaves = items.into_iter().map(|item| Node::leaf(item, work)).collect::<Vec<_>>();
-        Self { root: (!leaves.is_empty()).then(|| balanced(&leaves, work)) }
+        let leaves = items
+            .into_iter()
+            .map(|item| Node::leaf(item, work))
+            .collect::<Vec<_>>();
+        Self {
+            root: (!leaves.is_empty()).then(|| balanced(&leaves, work)),
+        }
     }
 
     /// A balanced tree over leaf nodes the owner already built.
@@ -274,7 +290,9 @@ impl<T: Item> Tree<T> {
                 }
             }
         }
-        Self { root: (!leaves.is_empty()).then(|| balanced(leaves, work)) }
+        Self {
+            root: (!leaves.is_empty()).then(|| balanced(leaves, work)),
+        }
     }
 
     pub(crate) fn from_root(root: Option<Arc<Node<T>>>) -> Self {
@@ -303,7 +321,9 @@ impl<T: Item> Tree<T> {
 
     /// The summary of every item, or the empty summary.
     pub(crate) fn summary(&self) -> T::Summary {
-        self.root.as_ref().map_or_else(T::Summary::default, |root| root.summary.clone())
+        self.root
+            .as_ref()
+            .map_or_else(T::Summary::default, |root| root.summary.clone())
     }
 
     /// Read one measure of the whole tree without cloning its summary.
@@ -316,11 +336,15 @@ impl<T: Item> Tree<T> {
 
     /// Apply `tag` to every item, in constant time.
     pub(crate) fn tagged(&self, tag: &T::Tag, work: &mut Work) -> Self {
-        Self { root: self.root.as_ref().map(|root| Node::tagged(root, tag, work)) }
+        Self {
+            root: self.root.as_ref().map(|root| Node::tagged(root, tag, work)),
+        }
     }
 
     pub(crate) fn concat(&self, right: &Self, work: &mut Work) -> Self {
-        Self { root: concat(self.root.clone(), right.root.clone(), work) }
+        Self {
+            root: concat(self.root.clone(), right.root.clone(), work),
+        }
     }
 
     /// The leaf holding the sought position and the summary of everything
@@ -375,21 +399,23 @@ impl<T: Item> Tree<T> {
                 Kind::Branch(..) => {
                     let (left, right) = &node.children(work);
                     match seek.side(&left.summary) {
-                    Side::Boundary => (Some(left.clone()), Some(right.clone())),
-                    Side::Left => {
-                        let (before, after) = split(left, seek, leaf, work);
-                        (before, concat(after, Some(right.clone()), work))
-                    }
-                    Side::Right => {
-                        seek.advance(&left.summary);
-                        let (before, after) = split(right, seek, leaf, work);
-                        (concat(Some(left.clone()), before, work), after)
-                    }
+                        Side::Boundary => (Some(left.clone()), Some(right.clone())),
+                        Side::Left => {
+                            let (before, after) = split(left, seek, leaf, work);
+                            (before, concat(after, Some(right.clone()), work))
+                        }
+                        Side::Right => {
+                            seek.advance(&left.summary);
+                            let (before, after) = split(right, seek, leaf, work);
+                            (concat(Some(left.clone()), before, work), after)
+                        }
                     }
                 }
             }
         }
-        let Some(root) = &self.root else { return (Self::new(), Self::new()) };
+        let Some(root) = &self.root else {
+            return (Self::new(), Self::new());
+        };
         let (left, right) = split(root, seek, leaf, work);
         (Self { root: left }, Self { root: right })
     }
@@ -454,7 +480,12 @@ impl<T: Item> Tree<T> {
                 }
             }
         }
-        Self { root: self.root.as_ref().map(|root| update(root, seek, replace, work)) }
+        Self {
+            root: self
+                .root
+                .as_ref()
+                .map(|root| update(root, seek, replace, work)),
+        }
     }
 
     /// This tree, sharing with `previous` each subtree that equals the one in
@@ -492,7 +523,10 @@ impl<T: Item> Tree<T> {
                     if alike(&left.summary, &old_left.summary)
                         && alike(&right.summary, &old_right.summary) =>
                 {
-                    let shared = (reuse(left, old_left, alike, share), reuse(right, old_right, alike, share));
+                    let shared = (
+                        reuse(left, old_left, alike, share),
+                        reuse(right, old_right, alike, share),
+                    );
                     if new.tag == old.tag
                         && Arc::ptr_eq(&shared.0, old_left)
                         && Arc::ptr_eq(&shared.1, old_right)
@@ -513,7 +547,9 @@ impl<T: Item> Tree<T> {
             }
         }
         match (&self.root, &previous.root) {
-            (Some(new), Some(old)) => Self { root: Some(reuse(new, old, alike, share)) },
+            (Some(new), Some(old)) => Self {
+                root: Some(reuse(new, old, alike, share)),
+            },
             _ => self.clone(),
         }
     }
@@ -540,7 +576,9 @@ impl<T: Item> Tree<T> {
 
     /// Every item in order.
     pub(crate) fn iter(&self) -> Iter<'_, T> {
-        Iter { stack: self.root.iter().map(|root| root.as_ref()).collect() }
+        Iter {
+            stack: self.root.iter().map(|root| root.as_ref()).collect(),
+        }
     }
 
     pub(crate) fn height(&self) -> u8 {
@@ -550,8 +588,13 @@ impl<T: Item> Tree<T> {
     /// Leaves this tree shares, by allocation, with `other`.
     #[cfg(test)]
     pub(crate) fn shared_leaf_count(&self, other: &Self) -> usize {
-        let theirs = other.iter().map(std::ptr::from_ref).collect::<std::collections::HashSet<_>>();
-        self.iter().filter(|item| theirs.contains(&std::ptr::from_ref(*item))).count()
+        let theirs = other
+            .iter()
+            .map(std::ptr::from_ref)
+            .collect::<std::collections::HashSet<_>>();
+        self.iter()
+            .filter(|item| theirs.contains(&std::ptr::from_ref(*item)))
+            .count()
     }
 
     /// Whether every branch is balanced and caches its children's summary.
@@ -565,7 +608,9 @@ impl<T: Item> Tree<T> {
             T::Summary: PartialEq,
         {
             match &node.kind {
-                Kind::Leaf(item) => (node.height == 1 && node.summary == item.summary()).then_some(1),
+                Kind::Leaf(item) => {
+                    (node.height == 1 && node.summary == item.summary()).then_some(1)
+                }
                 Kind::Branch(left, right) => {
                     let (left_height, right_height) = (check(left)?, check(right)?);
                     let mut summary = left.summary.clone();
@@ -632,7 +677,11 @@ fn balance<T: Item>(left: Arc<Node<T>>, right: Arc<Node<T>>, work: &mut Work) ->
     if left.height > right.height + 1 {
         let (outer, inner) = left.children(work);
         if outer.height >= inner.height {
-            return Node::branch(outer.clone(), Node::branch(inner.clone(), right, work), work);
+            return Node::branch(
+                outer.clone(),
+                Node::branch(inner.clone(), right, work),
+                work,
+            );
         }
         let (middle_left, middle_right) = inner.children(work);
         return Node::branch(
@@ -680,7 +729,10 @@ mod tests {
         type Summary = Total;
         type Tag = ();
         fn summary(&self) -> Total {
-            Total { runs: 1, length: self.0 }
+            Total {
+                runs: 1,
+                length: self.0,
+            }
         }
     }
 
@@ -708,7 +760,13 @@ mod tests {
         for runs in [0, 1, 7, 100, 199, 200] {
             let (left, right) = tree.split(
                 &mut at(runs, |total: &Total| total.runs),
-                |_, seek| if seek.remaining == 0 { LeafSplit::Before } else { LeafSplit::After },
+                |_, seek| {
+                    if seek.remaining == 0 {
+                        LeafSplit::Before
+                    } else {
+                        LeafSplit::After
+                    }
+                },
                 &mut work,
             );
             assert!(left.invariant_holds() && right.invariant_holds());
@@ -740,7 +798,11 @@ mod tests {
     fn a_local_edit_shares_untouched_subtrees_and_visits_a_logarithmic_path() {
         let tree = Tree::from_items((0..4096).map(Run), &mut Work::default());
         let mut work = Work::default();
-        let updated = tree.update(&mut at(1000, |total: &Total| total.runs), |_, _| Run(7), &mut work);
+        let updated = tree.update(
+            &mut at(1000, |total: &Total| total.runs),
+            |_, _| Run(7),
+            &mut work,
+        );
         assert!(updated.invariant_holds());
         assert_eq!(updated.summary().runs, 4096);
         assert!(work.visited <= 13 && work.created <= 13, "{work:?}");

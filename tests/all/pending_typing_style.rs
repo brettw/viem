@@ -183,9 +183,7 @@ fn toggle(
 }
 #[test]
 fn pending_italic_is_clean_until_text_and_undo_restores_exact_source() {
-    for (format, source, at) in [
-        (Format::Markdown, "word", 0),
-    ] {
+    for (format, source, at) in [(Format::Markdown, "word", 0)] {
         let (mut core, view) = fixture(format, source);
         core.handle(view, key(Key::Char('i'))).unwrap();
         core.handle(
@@ -256,9 +254,7 @@ fn escape_and_pointer_cancel_pending_without_source_changes() {
 }
 #[test]
 fn typing_can_disable_existing_style_and_continue_inherited_run() {
-    for (format, source, at) in [
-        (Format::Markdown, "**word**", 2),
-    ] {
+    for (format, source, at) in [(Format::Markdown, "**word**", 2)] {
         let (mut core, view) = fixture(format, source);
         core.handle(view, key(Key::Char('i'))).unwrap();
         core.handle(

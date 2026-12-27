@@ -104,7 +104,9 @@ pub struct ExExecutionState {
 
 impl ExExecutionState {
     pub(super) fn remember_global_pattern(&mut self, pattern: &str) {
-        if let Some(previous) = &mut self.last_substitute { previous.pattern = pattern.into(); }
+        if let Some(previous) = &mut self.last_substitute {
+            previous.pattern = pattern.into();
+        }
     }
     pub fn has_previous_substitute(&self) -> bool {
         self.last_substitute.is_some()
@@ -277,10 +279,23 @@ pub enum ExOptionName {
     SmartCase,
     WrapScan,
     TextWidth,
-    FormatOptions, Comments, FormatListPat,
-    AutoIndent, TabStop, ShiftWidth, SoftTabStop, ExpandTab, SmartTab,
-    ContinueCommentsOnEnter, ContinueCommentsOnOpenLine,
-    List, ListChars, KeyModel, SelectMode, AutoSelect, ShiftSelect,
+    FormatOptions,
+    Comments,
+    FormatListPat,
+    AutoIndent,
+    TabStop,
+    ShiftWidth,
+    SoftTabStop,
+    ExpandTab,
+    SmartTab,
+    ContinueCommentsOnEnter,
+    ContinueCommentsOnOpenLine,
+    List,
+    ListChars,
+    KeyModel,
+    SelectMode,
+    AutoSelect,
+    ShiftSelect,
 }
 
 impl ExOptionName {
@@ -356,9 +371,17 @@ pub struct ExInsertionPoint {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ExFileRequest {
-    Only { force: bool },
-    Read { path: Option<String>, after: ExInsertionPoint },
-    File { path: Option<String>, truncate: bool },
+    Only {
+        force: bool,
+    },
+    Read {
+        path: Option<String>,
+        after: ExInsertionPoint,
+    },
+    File {
+        path: Option<String>,
+        truncate: bool,
+    },
     NavigateArgument {
         target: super::argument_list::ExArgumentTarget,
         force: bool,
@@ -394,7 +417,10 @@ pub enum ExFileRequest {
     EditAlternate {
         force: bool,
     },
-    JumpFileMark { name: char, linewise: bool },
+    JumpFileMark {
+        name: char,
+        linewise: bool,
+    },
     New {
         force: bool,
     },
@@ -413,7 +439,9 @@ pub enum ExFileRequest {
     QuitAll {
         force: bool,
     },
-    Cquit { exit_code: u32 },
+    Cquit {
+        exit_code: u32,
+    },
     WriteQuit {
         path: Option<String>,
         force: bool,
@@ -471,7 +499,6 @@ impl TaggedExFileRequest {
     pub fn request(&self) -> &ExFileRequest {
         &self.request
     }
-
 }
 
 /// Source-authoritative storage work derived from one Ex write-family
@@ -537,8 +564,7 @@ pub enum ExPostWriteDisposition {
     },
 }
 
-impl ExPostWriteDisposition {
-}
+impl ExPostWriteDisposition {}
 
 /// Model publication plus any now-authorized host action for one completed Ex
 /// artifact write.
@@ -703,7 +729,9 @@ impl ExOutcome {
         self.vim_option_effects.extend(next.vim_option_effects);
         self.frontend_requests.extend(next.frontend_requests);
         self.substitutions = substitutions;
-        if next.affected_marks.is_some() { self.affected_marks = next.affected_marks; }
+        if next.affected_marks.is_some() {
+            self.affected_marks = next.affected_marks;
+        }
         Ok(())
     }
 }
@@ -750,24 +778,46 @@ impl SubstitutePreview {
     /// Commit only approved matches against the original exact snapshot. Keeping
     /// decisions separate from mutation makes the entire interaction one undo unit.
     pub(super) fn approved_plan(&self, approved: &[usize]) -> ExPlan {
-        let mut outcome = ExOutcome { substitutions: approved.len(), ..ExOutcome::default() };
+        let mut outcome = ExOutcome {
+            substitutions: approved.len(),
+            ..ExOutcome::default()
+        };
         if let Some(index) = approved.last() {
             outcome.navigation = Some(ExNavigation::TextOffset(self.edits[*index].range.start));
         }
         if self.stored.flags.print || self.stored.flags.number || self.stored.flags.list {
-            outcome.frontend_requests.push(ExFrontendRequest::Info(ExInfoRequest::PrintLines {
-                range: self.lines.clone(), number: self.stored.flags.number, list: self.stored.flags.list,
-            }));
+            outcome
+                .frontend_requests
+                .push(ExFrontendRequest::Info(ExInfoRequest::PrintLines {
+                    range: self.lines.clone(),
+                    number: self.stored.flags.number,
+                    list: self.stored.flags.list,
+                }));
         }
-        let mutation = if approved.is_empty() { ExMutation::None } else {
+        let mutation = if approved.is_empty() {
+            ExMutation::None
+        } else {
             ExMutation::Model(ModelRequest::ApplyFragmentEdits {
-                document: self.document_id, revision: self.revision,
-                edits: approved.iter().map(|index| self.fragment_edits[*index].clone()).collect(),
+                document: self.document_id,
+                revision: self.revision,
+                edits: approved
+                    .iter()
+                    .map(|index| self.fragment_edits[*index].clone())
+                    .collect(),
             })
         };
-        ExPlan { document_id: self.document_id, expected_revision: self.revision, navigation_is_candidate: false,
-            mutation, outcome, next_substitute: Some(self.stored.clone()),
-            affected_marks: Some((ExAffectedMarkKind::Substitute, self.lines.start.content.start..self.lines.end.content.end)) }
+        ExPlan {
+            document_id: self.document_id,
+            expected_revision: self.revision,
+            navigation_is_candidate: false,
+            mutation,
+            outcome,
+            next_substitute: Some(self.stored.clone()),
+            affected_marks: Some((
+                ExAffectedMarkKind::Substitute,
+                self.lines.start.content.start..self.lines.end.content.end,
+            )),
+        }
     }
 }
 
@@ -981,7 +1031,11 @@ pub enum ExMutation {
 
 /// How an Ex command names its affected text independently of its patches.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum ExAffectedMarkKind { Shift, Join, Substitute }
+enum ExAffectedMarkKind {
+    Shift,
+    Join,
+    Substitute,
+}
 
 /// A revision-bound, fully validated command plan.
 #[derive(Clone, Debug, PartialEq)]
@@ -1125,7 +1179,10 @@ pub fn prepare_ex<R: ExRegisterReader + ?Sized>(
         && (matches!(
             &command.action,
             ExAction::Write { .. }
-                | ExAction::NavigateArgument { write_first: true, .. }
+                | ExAction::NavigateArgument {
+                    write_first: true,
+                    ..
+                }
                 | ExAction::SaveAs { .. }
                 | ExAction::WriteQuit { .. }
                 | ExAction::WriteAll
@@ -1134,22 +1191,38 @@ pub fn prepare_ex<R: ExRegisterReader + ?Sized>(
         return Err(ExExecuteError::ReadOnly);
     }
     let addresses = if let Some(addresses) = &context.resolved_addresses {
-        if addresses.document != document.id() { return Err(ExExecuteError::WrongDocument); }
+        if addresses.document != document.id() {
+            return Err(ExExecuteError::WrongDocument);
+        }
         if addresses.revision != document.revision() {
-            return Err(ExExecuteError::StalePlan { expected: addresses.revision, actual: document.revision() });
+            return Err(ExExecuteError::StalePlan {
+                expected: addresses.revision,
+                actual: document.revision(),
+            });
         }
         addresses.clone()
     } else {
-        super::ex_addresses::resolve_document_ex_addresses(document, command, context.current_line,
-            context.search_options, context.last_search_pattern.as_deref())?
+        super::ex_addresses::resolve_document_ex_addresses(
+            document,
+            command,
+            context.current_line,
+            context.search_options,
+            context.last_search_pattern.as_deref(),
+        )?
     };
     if let Some(range) = &addresses.range {
-        if range.document != document.id() { return Err(ExExecuteError::WrongDocument); }
+        if range.document != document.id() {
+            return Err(ExExecuteError::WrongDocument);
+        }
         if range.revision != document.revision() {
-            return Err(ExExecuteError::StalePlan { expected: range.revision, actual: document.revision() });
+            return Err(ExExecuteError::StalePlan {
+                expected: range.revision,
+                actual: document.revision(),
+            });
         }
     }
-    if let Some(plan) = regions::prepare(document, state, context, command, registers, &addresses)? {
+    if let Some(plan) = regions::prepare(document, state, context, command, registers, &addresses)?
+    {
         return Ok(plan);
     }
     let mut context = context.clone();
@@ -1159,7 +1232,12 @@ pub fn prepare_ex<R: ExRegisterReader + ?Sized>(
 
     match &command.action {
         ExAction::Global { .. } => return Err(ExExecuteError::UnsupportedGlobalCommand),
-        ExAction::NavigateArgument { target, write_first, path, line } => push_file(
+        ExAction::NavigateArgument {
+            target,
+            write_first,
+            path,
+            line,
+        } => push_file(
             &mut plan,
             ExFileRequest::NavigateArgument {
                 target: *target,
@@ -1196,11 +1274,29 @@ pub fn prepare_ex<R: ExRegisterReader + ?Sized>(
                 );
             }
         }
-        ExAction::Split { path, vertical, size } => {
-            push_file(&mut plan, ExFileRequest::Split { path: path.clone(), height: *size, vertical: *vertical })
-        }
-        ExAction::NewPane { vertical, size } => push_file(&mut plan, ExFileRequest::NewPane { height: *size, vertical: *vertical }),
-        ExAction::Window(request) => plan.outcome.frontend_requests.push(ExFrontendRequest::Window(*request)),
+        ExAction::Split {
+            path,
+            vertical,
+            size,
+        } => push_file(
+            &mut plan,
+            ExFileRequest::Split {
+                path: path.clone(),
+                height: *size,
+                vertical: *vertical,
+            },
+        ),
+        ExAction::NewPane { vertical, size } => push_file(
+            &mut plan,
+            ExFileRequest::NewPane {
+                height: *size,
+                vertical: *vertical,
+            },
+        ),
+        ExAction::Window(request) => plan
+            .outcome
+            .frontend_requests
+            .push(ExFrontendRequest::Window(*request)),
         ExAction::Edit { path } => push_file(
             &mut plan,
             ExFileRequest::Edit {
@@ -1215,12 +1311,18 @@ pub fn prepare_ex<R: ExRegisterReader + ?Sized>(
             },
         ),
         ExAction::Write { path } => {
-            let range = addresses.range.clone().map(|mut range| -> Result<_, ExExecuteError> {
-                range.source = Some(document.addressed_source_range(range.text.clone(),
-                    range.start.source.as_ref().map(|source| source.start),
-                    range.end.source.as_ref().map(|source| source.end))?);
-                Ok(range)
-            }).transpose()?;
+            let range = addresses
+                .range
+                .clone()
+                .map(|mut range| -> Result<_, ExExecuteError> {
+                    range.source = Some(document.addressed_source_range(
+                        range.text.clone(),
+                        range.start.source.as_ref().map(|source| source.start),
+                        range.end.source.as_ref().map(|source| source.end),
+                    )?);
+                    Ok(range)
+                })
+                .transpose()?;
             push_file(
                 &mut plan,
                 ExFileRequest::Write {
@@ -1243,7 +1345,12 @@ pub fn prepare_ex<R: ExRegisterReader + ?Sized>(
                 force: command.bang,
             },
         ),
-        ExAction::Cquit { exit_code } => push_file(&mut plan, ExFileRequest::Cquit { exit_code: *exit_code }),
+        ExAction::Cquit { exit_code } => push_file(
+            &mut plan,
+            ExFileRequest::Cquit {
+                exit_code: *exit_code,
+            },
+        ),
         ExAction::QuitAll => push_file(
             &mut plan,
             ExFileRequest::QuitAll {
@@ -1251,12 +1358,18 @@ pub fn prepare_ex<R: ExRegisterReader + ?Sized>(
             },
         ),
         ExAction::WriteQuit { path } => {
-            let range = addresses.range.clone().map(|mut range| -> Result<_, ExExecuteError> {
-                range.source = Some(document.addressed_source_range(range.text.clone(),
-                    range.start.source.as_ref().map(|source| source.start),
-                    range.end.source.as_ref().map(|source| source.end))?);
-                Ok(range)
-            }).transpose()?;
+            let range = addresses
+                .range
+                .clone()
+                .map(|mut range| -> Result<_, ExExecuteError> {
+                    range.source = Some(document.addressed_source_range(
+                        range.text.clone(),
+                        range.start.source.as_ref().map(|source| source.start),
+                        range.end.source.as_ref().map(|source| source.end),
+                    )?);
+                    Ok(range)
+                })
+                .transpose()?;
             push_file(
                 &mut plan,
                 ExFileRequest::WriteQuit {
@@ -1294,19 +1407,37 @@ pub fn prepare_ex<R: ExRegisterReader + ?Sized>(
             document.require_modifiable()?;
             let target = document.history_time_target(*later, *amount);
             if target != document.history_status().current {
-                plan.stage_history_navigation(document, HistoryNavigationRequest::SelectNode(target.node));
+                plan.stage_history_navigation(
+                    document,
+                    HistoryNavigationRequest::SelectNode(target.node),
+                );
                 plan.outcome.navigation = Some(ExNavigation::HistoryRestoration);
             }
         }
-        ExAction::UndoList => plan.outcome.frontend_requests.push(
-            ExFrontendRequest::Info(ExInfoRequest::Message(super::ex_history::format_undo_list(document))),
-        ),
-        ExAction::PutExpression(_) => return Err(ExExecuteError::UnsupportedCommand("expression put requires the command interpreter".into())),
-        ExAction::Delete(_) | ExAction::Yank(_) | ExAction::Put { .. }
-        | ExAction::Join { .. } | ExAction::Copy { .. } | ExAction::Move { .. }
+        ExAction::UndoList => {
+            plan.outcome
+                .frontend_requests
+                .push(ExFrontendRequest::Info(ExInfoRequest::Message(
+                    super::ex_history::format_undo_list(document),
+                )))
+        }
+        ExAction::PutExpression(_) => {
+            return Err(ExExecuteError::UnsupportedCommand(
+                "expression put requires the command interpreter".into(),
+            ))
+        }
+        ExAction::Delete(_)
+        | ExAction::Yank(_)
+        | ExAction::Put { .. }
+        | ExAction::Join { .. }
+        | ExAction::Copy { .. }
+        | ExAction::Move { .. }
         | ExAction::Sort(_) => unreachable!("addressed line actions were prepared above"),
         ExAction::Normal { commands } => {
-            let range = addresses.range.clone().ok_or(ExExecuteError::AddressOverflow)?;
+            let range = addresses
+                .range
+                .clone()
+                .ok_or(ExExecuteError::AddressOverflow)?;
             plan.outcome
                 .frontend_requests
                 .push(ExFrontendRequest::Normal(ExNormalRequest {
@@ -1329,10 +1460,15 @@ pub fn prepare_ex<R: ExRegisterReader + ?Sized>(
             )?;
         }
         ExAction::GoToLine(address) => {
-            let line = addresses.navigation.as_ref().ok_or(ExExecuteError::AddressOverflow)?;
+            let line = addresses
+                .navigation
+                .as_ref()
+                .ok_or(ExExecuteError::AddressOverflow)?;
             plan.outcome.navigation = Some(address_navigation(document, line)?);
             if let AddressBase::Absolute(value) = address.base {
-                if i128::from(value) + i128::from(address.offset) > document.physical_source_line_number_count() as i128 {
+                if i128::from(value) + i128::from(address.offset)
+                    > document.physical_source_line_number_count() as i128
+                {
                     plan.outcome.frontend_requests.push(ExFrontendRequest::Info(
                         ExInfoRequest::Message("E16: Invalid range".into()),
                     ));
@@ -1371,29 +1507,73 @@ pub fn prepare_ex<R: ExRegisterReader + ?Sized>(
             .frontend_requests
             .push(ExFrontendRequest::Info(ExInfoRequest::Jumps)),
         ExAction::Print { number, list, .. } => {
-            let range = addresses.range.clone().ok_or(ExExecuteError::AddressOverflow)?;
+            let range = addresses
+                .range
+                .clone()
+                .ok_or(ExExecuteError::AddressOverflow)?;
             plan.outcome.navigation = Some(address_navigation(document, &range.end)?);
-            plan.outcome.frontend_requests.push(ExFrontendRequest::Info(ExInfoRequest::PrintLines {
-                range, number: *number, list: *list,
-            }));
+            plan.outcome.frontend_requests.push(ExFrontendRequest::Info(
+                ExInfoRequest::PrintLines {
+                    range,
+                    number: *number,
+                    list: *list,
+                },
+            ));
         }
-        ExAction::Shift { .. } | ExAction::Retab { .. } | ExAction::Align { .. } =>
-            unreachable!("addressed line actions were prepared above"),
-        ExAction::Only => push_file(&mut plan, ExFileRequest::Only { force: command.bang }),
+        ExAction::Shift { .. } | ExAction::Retab { .. } | ExAction::Align { .. } => {
+            unreachable!("addressed line actions were prepared above")
+        }
+        ExAction::Only => push_file(
+            &mut plan,
+            ExFileRequest::Only {
+                force: command.bang,
+            },
+        ),
         ExAction::Read { path } => {
             let after = if addresses.destination_before_first {
-                ExInsertionPoint { offset: document.physical_line_ranges(0)?.0.start, source: true }
+                ExInsertionPoint {
+                    offset: document.physical_line_ranges(0)?.0.start,
+                    source: true,
+                }
             } else {
-                let line = addresses.range.as_ref().map(|range| &range.end)
+                let line = addresses
+                    .range
+                    .as_ref()
+                    .map(|range| &range.end)
                     .ok_or(ExExecuteError::AddressOverflow)?;
-                ExInsertionPoint { offset: line.source.as_ref().map_or(line.text.end, |source| source.end),
-                    source: line.source.is_some() }
+                ExInsertionPoint {
+                    offset: line
+                        .source
+                        .as_ref()
+                        .map_or(line.text.end, |source| source.end),
+                    source: line.source.is_some(),
+                }
             };
-            push_file(&mut plan, ExFileRequest::Read { path: path.clone(), after });
+            push_file(
+                &mut plan,
+                ExFileRequest::Read {
+                    path: path.clone(),
+                    after,
+                },
+            );
         }
-        ExAction::File { path } => push_file(&mut plan, ExFileRequest::File { path: path.clone(), truncate: command.bang }),
-        ExAction::DeleteMarks { .. } => return Err(ExExecuteError::UnsupportedCommand("mark deletion requires the command interpreter".into())),
-        ExAction::Mark { .. } => return Err(ExExecuteError::UnsupportedCommand("setting a mark requires the command interpreter".into())),
+        ExAction::File { path } => push_file(
+            &mut plan,
+            ExFileRequest::File {
+                path: path.clone(),
+                truncate: command.bang,
+            },
+        ),
+        ExAction::DeleteMarks { .. } => {
+            return Err(ExExecuteError::UnsupportedCommand(
+                "mark deletion requires the command interpreter".into(),
+            ))
+        }
+        ExAction::Mark { .. } => {
+            return Err(ExExecuteError::UnsupportedCommand(
+                "setting a mark requires the command interpreter".into(),
+            ))
+        }
         ExAction::NoHighlight => plan.outcome.suppress_search_highlight = true,
         ExAction::Set(set) => prepare_set(document, context, set.scope, &set.operation, &mut plan)?,
     }
@@ -1420,14 +1600,18 @@ pub fn commit_ex(
 
     let before = document.revision();
     let model_transaction = match plan.mutation {
-        ExMutation::None => { validate_source_navigation(document, &plan.outcome)?; None },
+        ExMutation::None => {
+            validate_source_navigation(document, &plan.outcome)?;
+            None
+        }
         ExMutation::Model(request) => {
-            let substitution_cursor = (!plan.navigation_is_candidate && matches!(request, ModelRequest::ApplyFragmentEdits { .. }))
-                .then_some(match plan.outcome.navigation {
-                    Some(ExNavigation::TextOffset(at)) => Some(at),
-                    _ => None,
-                })
-                .flatten();
+            let substitution_cursor = (!plan.navigation_is_candidate
+                && matches!(request, ModelRequest::ApplyFragmentEdits { .. }))
+            .then_some(match plan.outcome.navigation {
+                Some(ExNavigation::TextOffset(at)) => Some(at),
+                _ => None,
+            })
+            .flatten();
             let navigation = match &request {
                 ModelRequest::NavigateHistory { navigation, .. } => Some(*navigation),
                 _ => None,
@@ -1436,15 +1620,30 @@ pub fn commit_ex(
                 if edits.iter().any(|edit| edit.fragments.iter().any(|fragment|
                     matches!(fragment, crate::document::ReplacementFragment::Literal(payload)
                         if payload.text().match_indices('\n').any(|(at, _)| payload.break_offsets().binary_search(&at).is_err())))));
-            let mut prepared = document
-                .prepare_model_request(request)
-                .map_err(|error| if literal_line_feed && matches!(error,
-                    ModelTransactionError::Document(DocumentError::FormattedPayloadCannotReproject)) {
-                        ExExecuteError::UnrepresentableReplacementLineFeed
-                    } else { ex_model_error(error, navigation) })?;
-            document.attach_prepared_source_map(&mut prepared).map_err(|error| ex_model_error(error, navigation))?;
+            let mut prepared = document.prepare_model_request(request).map_err(|error| {
+                if literal_line_feed
+                    && matches!(
+                        error,
+                        ModelTransactionError::Document(
+                            DocumentError::FormattedPayloadCannotReproject
+                        )
+                    )
+                {
+                    ExExecuteError::UnrepresentableReplacementLineFeed
+                } else {
+                    ex_model_error(error, navigation)
+                }
+            })?;
+            document
+                .attach_prepared_source_map(&mut prepared)
+                .map_err(|error| ex_model_error(error, navigation))?;
             rebase_print_requests(document, &prepared, &mut plan.outcome)?;
-            rebase_affected_marks(document, &prepared, plan.affected_marks.as_ref(), &mut plan.outcome)?;
+            rebase_affected_marks(
+                document,
+                &prepared,
+                plan.affected_marks.as_ref(),
+                &mut plan.outcome,
+            )?;
             if let Some(at) = substitution_cursor {
                 let cursor = super::prepared_cursor(
                     document,
@@ -1455,7 +1654,10 @@ pub fn commit_ex(
                 .map_err(ExExecuteError::Document)?;
                 plan.outcome.navigation = Some(ExNavigation::TextOffset(cursor));
             }
-            if matches!(plan.outcome.navigation, Some(ExNavigation::PhysicalSourceOffset(_))) {
+            if matches!(
+                plan.outcome.navigation,
+                Some(ExNavigation::PhysicalSourceOffset(_))
+            ) {
                 let candidate = document.prepared_candidate_document(&prepared)?;
                 validate_source_navigation(&candidate, &plan.outcome)?;
             }
@@ -1469,10 +1671,20 @@ pub fn commit_ex(
             let mut prepared = document
                 .prepare_formatted_payload_request(request)
                 .map_err(|error| ex_model_error(error, None))?;
-            document.attach_prepared_source_map(&mut prepared).map_err(|error| ex_model_error(error, None))?;
+            document
+                .attach_prepared_source_map(&mut prepared)
+                .map_err(|error| ex_model_error(error, None))?;
             rebase_print_requests(document, &prepared, &mut plan.outcome)?;
-            rebase_affected_marks(document, &prepared, plan.affected_marks.as_ref(), &mut plan.outcome)?;
-            if matches!(plan.outcome.navigation, Some(ExNavigation::PhysicalSourceOffset(_))) {
+            rebase_affected_marks(
+                document,
+                &prepared,
+                plan.affected_marks.as_ref(),
+                &mut plan.outcome,
+            )?;
+            if matches!(
+                plan.outcome.navigation,
+                Some(ExNavigation::PhysicalSourceOffset(_))
+            ) {
                 let candidate = document.prepared_candidate_document(&prepared)?;
                 validate_source_navigation(&candidate, &plan.outcome)?;
             }
@@ -1486,15 +1698,23 @@ pub fn commit_ex(
 
     if let Some(transaction) = &model_transaction {
         for warning in transaction.summary().conversion_warnings() {
-            if let crate::document::ConversionWarning::UnrepresentableCharacters { encoding, count } = warning {
+            if let crate::document::ConversionWarning::UnrepresentableCharacters {
+                encoding,
+                count,
+            } = warning
+            {
                 plan.outcome.frontend_requests.push(ExFrontendRequest::Info(ExInfoRequest::Message(
                     format!("{count} unrepresentable characters replaced with ? while converting to {encoding:?}"))));
             }
         }
     }
     for effect in &plan.outcome.vim_option_effects {
-        if effect.name == "modifiable" { document.set_modifiable(effect.new_value.number() != 0); }
-        if effect.name == "readonly" { document.set_read_only(effect.new_value.number() != 0); }
+        if effect.name == "modifiable" {
+            document.set_modifiable(effect.new_value.number() != 0);
+        }
+        if effect.name == "readonly" {
+            document.set_read_only(effect.new_value.number() != 0);
+        }
     }
     if let Some(next) = plan.next_substitute.take() {
         state.last_substitute = Some(next);
@@ -1511,79 +1731,175 @@ fn rebase_affected_marks(
     marks: Option<&(ExAffectedMarkKind, Range<usize>)>,
     outcome: &mut ExOutcome,
 ) -> Result<(), ExExecuteError> {
-    let Some((kind, range)) = marks else { return Ok(()); };
-    let start = super::prepared_cursor(document, prepared, range.start, crate::document::Association::BeforeInsertion)?;
-    let end = super::prepared_cursor(document, prepared, range.end, crate::document::Association::AfterInsertion)?;
+    let Some((kind, range)) = marks else {
+        return Ok(());
+    };
+    let start = super::prepared_cursor(
+        document,
+        prepared,
+        range.start,
+        crate::document::Association::BeforeInsertion,
+    )?;
+    let end = super::prepared_cursor(
+        document,
+        prepared,
+        range.end,
+        crate::document::Association::AfterInsertion,
+    )?;
     let candidate = document.prepared_candidate_document(prepared)?;
     let lines = candidate.hard_line_snapshot();
     let (start, end) = match kind {
         ExAffectedMarkKind::Join => (start, end),
         ExAffectedMarkKind::Shift => {
             let start = super::line_start(&lines, start);
-            let last = lines.line_at_offset(end).map_err(|_| ExExecuteError::AddressOverflow)?.content_range();
-            let end = if last.is_empty() { last.start }
-                else { lines.previous_grapheme_boundary(last.end).ok_or(ExExecuteError::AddressOverflow)? };
+            let last = lines
+                .line_at_offset(end)
+                .map_err(|_| ExExecuteError::AddressOverflow)?
+                .content_range();
+            let end = if last.is_empty() {
+                last.start
+            } else {
+                lines
+                    .previous_grapheme_boundary(last.end)
+                    .ok_or(ExExecuteError::AddressOverflow)?
+            };
             (start, end)
         }
-        ExAffectedMarkKind::Substitute => (super::line_start(&lines, start), super::line_start(&lines, end)),
+        ExAffectedMarkKind::Substitute => (
+            super::line_start(&lines, start),
+            super::line_start(&lines, end),
+        ),
     };
     outcome.affected_marks = Some(super::marks::AffectedMarks { start, end });
     Ok(())
 }
 
-fn address_navigation(document: &Document, line: &ResolvedExLine) -> Result<ExNavigation, ExExecuteError> {
+fn address_navigation(
+    document: &Document,
+    line: &ResolvedExLine,
+) -> Result<ExNavigation, ExExecuteError> {
     if line.domain == ExLineDomain::PhysicalSource {
-        return Ok(ExNavigation::PhysicalSourceOffset(regions::source_first_nonblank(document, line.index)?));
+        return Ok(ExNavigation::PhysicalSourceOffset(
+            regions::source_first_nonblank(document, line.index)?,
+        ));
     }
-    let text = document.hard_line_snapshot().slice_utf8(line.content.clone())
+    let text = document
+        .hard_line_snapshot()
+        .slice_utf8(line.content.clone())
         .map_err(DocumentError::FormattedTextStorage)?;
-    Ok(ExNavigation::TextOffset(line.content.start + crate::document::leading_whitespace_len(&text)))
+    Ok(ExNavigation::TextOffset(
+        line.content.start + crate::document::leading_whitespace_len(&text),
+    ))
 }
 
-fn validate_source_navigation(document: &Document, outcome: &ExOutcome) -> Result<(), ExExecuteError> {
+fn validate_source_navigation(
+    document: &Document,
+    outcome: &ExOutcome,
+) -> Result<(), ExExecuteError> {
     if let Some(ExNavigation::PhysicalSourceOffset(source)) = outcome.navigation {
-        document.source_point(source).map_err(|error| ExExecuteError::Model(ModelTransactionError::Position(error)))?;
+        document
+            .source_point(source)
+            .map_err(|error| ExExecuteError::Model(ModelTransactionError::Position(error)))?;
         let visible = document.visible_point_for_source(source, true)?;
         document.text_point(visible)?;
     }
     Ok(())
 }
 
-fn rebase_print_requests(document: &Document, prepared: &crate::document::PreparedModelTransaction,
-    outcome: &mut ExOutcome) -> Result<(), ExExecuteError> {
-    if !outcome.frontend_requests.iter().any(|request| matches!(request,
-        ExFrontendRequest::Info(ExInfoRequest::PrintLines { .. }))) { return Ok(()); }
+fn rebase_print_requests(
+    document: &Document,
+    prepared: &crate::document::PreparedModelTransaction,
+    outcome: &mut ExOutcome,
+) -> Result<(), ExExecuteError> {
+    if !outcome.frontend_requests.iter().any(|request| {
+        matches!(
+            request,
+            ExFrontendRequest::Info(ExInfoRequest::PrintLines { .. })
+        )
+    }) {
+        return Ok(());
+    }
     let candidate = document.prepared_candidate_document(prepared)?;
     let map = prepared.text_position_map();
     let text_range = |range: &Range<usize>| -> Result<Range<usize>, ExExecuteError> {
-        let start = map.map_text_point(document.text_point(range.start)?, crate::document::Association::BeforeInsertion,
-            BoundaryAffinity::Downstream, crate::document::DeletionRecovery::PreferFollowingThenPreceding).map_err(|error| ExExecuteError::Model(ModelTransactionError::Position(error)))?
-            .value().ok_or(DocumentError::AmbiguousProjection)?.offset();
-        let end = map.map_text_point(document.text_point(range.end)?, crate::document::Association::AfterInsertion,
-            BoundaryAffinity::Upstream, crate::document::DeletionRecovery::PreferFollowingThenPreceding).map_err(|error| ExExecuteError::Model(ModelTransactionError::Position(error)))?
-            .value().ok_or(DocumentError::AmbiguousProjection)?.offset();
+        let start = map
+            .map_text_point(
+                document.text_point(range.start)?,
+                crate::document::Association::BeforeInsertion,
+                BoundaryAffinity::Downstream,
+                crate::document::DeletionRecovery::PreferFollowingThenPreceding,
+            )
+            .map_err(|error| ExExecuteError::Model(ModelTransactionError::Position(error)))?
+            .value()
+            .ok_or(DocumentError::AmbiguousProjection)?
+            .offset();
+        let end = map
+            .map_text_point(
+                document.text_point(range.end)?,
+                crate::document::Association::AfterInsertion,
+                BoundaryAffinity::Upstream,
+                crate::document::DeletionRecovery::PreferFollowingThenPreceding,
+            )
+            .map_err(|error| ExExecuteError::Model(ModelTransactionError::Position(error)))?
+            .value()
+            .ok_or(DocumentError::AmbiguousProjection)?
+            .offset();
         Ok(start..end.max(start))
     };
     let source_range = |range: &Range<usize>| -> Result<Range<usize>, ExExecuteError> {
-        let source = map.source_position_map().ok_or(DocumentError::AmbiguousProjection)?;
-        let start = source.map_source_point(document.source_point(range.start).map_err(|error| ExExecuteError::Model(ModelTransactionError::Position(error)))?, crate::document::Association::BeforeInsertion,
-            crate::document::DeletionRecovery::PreferFollowingThenPreceding).map_err(|error| ExExecuteError::Model(ModelTransactionError::Position(error)))?.value()
-            .ok_or(DocumentError::AmbiguousProjection)?.offset();
-        let end = source.map_source_point(document.source_point(range.end).map_err(|error| ExExecuteError::Model(ModelTransactionError::Position(error)))?, crate::document::Association::AfterInsertion,
-            crate::document::DeletionRecovery::PreferFollowingThenPreceding).map_err(|error| ExExecuteError::Model(ModelTransactionError::Position(error)))?.value()
-            .ok_or(DocumentError::AmbiguousProjection)?.offset();
+        let source = map
+            .source_position_map()
+            .ok_or(DocumentError::AmbiguousProjection)?;
+        let start = source
+            .map_source_point(
+                document.source_point(range.start).map_err(|error| {
+                    ExExecuteError::Model(ModelTransactionError::Position(error))
+                })?,
+                crate::document::Association::BeforeInsertion,
+                crate::document::DeletionRecovery::PreferFollowingThenPreceding,
+            )
+            .map_err(|error| ExExecuteError::Model(ModelTransactionError::Position(error)))?
+            .value()
+            .ok_or(DocumentError::AmbiguousProjection)?
+            .offset();
+        let end = source
+            .map_source_point(
+                document.source_point(range.end).map_err(|error| {
+                    ExExecuteError::Model(ModelTransactionError::Position(error))
+                })?,
+                crate::document::Association::AfterInsertion,
+                crate::document::DeletionRecovery::PreferFollowingThenPreceding,
+            )
+            .map_err(|error| ExExecuteError::Model(ModelTransactionError::Position(error)))?
+            .value()
+            .ok_or(DocumentError::AmbiguousProjection)?
+            .offset();
         Ok(start..end.max(start))
     };
     let rebase_line = |line: &mut ResolvedExLine, end: bool| -> Result<(), ExExecuteError> {
         line.content = text_range(&line.content)?;
         line.text = text_range(&line.text)?;
-        if let Some(source) = &line.source { line.source = Some(source_range(source)?); }
-        if let Some(source) = &line.source_content { line.source_content = Some(source_range(source)?); }
+        if let Some(source) = &line.source {
+            line.source = Some(source_range(source)?);
+        }
+        if let Some(source) = &line.source_content {
+            line.source_content = Some(source_range(source)?);
+        }
         if line.domain == ExLineDomain::PhysicalSource {
-            let source = line.source.as_ref().ok_or(DocumentError::AmbiguousProjection)?;
-            let at = if end && !source.is_empty() { source.end - 1 } else { source.start };
-            line.index = candidate.physical_line_index_at_source(at)?
-                .min(candidate.physical_source_line_number_count().saturating_sub(1));
+            let source = line
+                .source
+                .as_ref()
+                .ok_or(DocumentError::AmbiguousProjection)?;
+            let at = if end && !source.is_empty() {
+                source.end - 1
+            } else {
+                source.start
+            };
+            line.index = candidate.physical_line_index_at_source(at)?.min(
+                candidate
+                    .physical_source_line_number_count()
+                    .saturating_sub(1),
+            );
             let (source, content) = candidate.physical_line_ranges(line.index)?;
             let start = candidate.visible_point_for_source(source.start, true)?;
             let content_end = candidate.visible_point_for_source(content.end, false)?;
@@ -1597,14 +1913,20 @@ fn rebase_print_requests(document: &Document, prepared: &crate::document::Prepar
         Ok(())
     };
     for request in &mut outcome.frontend_requests {
-        let ExFrontendRequest::Info(ExInfoRequest::PrintLines { range, .. }) = request else { continue; };
+        let ExFrontendRequest::Info(ExInfoRequest::PrintLines { range, .. }) = request else {
+            continue;
+        };
         range.document = candidate.id();
         range.revision = candidate.revision();
         range.text = text_range(&range.text)?;
-        if let Some(source) = &range.source { range.source = Some(source_range(source)?); }
+        if let Some(source) = &range.source {
+            range.source = Some(source_range(source)?);
+        }
         rebase_line(&mut range.start, false)?;
         rebase_line(&mut range.end, true)?;
-        for line in &mut range.lines { rebase_line(line, false)?; }
+        for line in &mut range.lines {
+            rebase_line(line, false)?;
+        }
     }
     Ok(())
 }
@@ -1689,7 +2011,10 @@ fn resolve_goto_address(
     last: i128,
 ) -> Result<i128, ExExecuteError> {
     let base = match address.base {
-        AddressBase::Mark(_) | AddressBase::Search { .. } => return Err(ExExecuteError::UnresolvedAddress),        AddressBase::Absolute(value) => i128::from(value),
+        AddressBase::Mark(_) | AddressBase::Search { .. } => {
+            return Err(ExExecuteError::UnresolvedAddress)
+        }
+        AddressBase::Absolute(value) => i128::from(value),
         AddressBase::Current => current,
         AddressBase::Last => last,
     };
@@ -1794,8 +2119,9 @@ fn line_start_after_deletion(
     let target = hard_lines
         .line(target_line)
         .ok_or(ExExecuteError::AddressOverflow)?;
-    let target_range=target.content_range();
-    let target_offset=super::first_nonblank_document(document,&hard_lines,target_range.start)-target_range.start;
+    let target_range = target.content_range();
+    let target_offset = super::first_nonblank_document(document, &hard_lines, target_range.start)
+        - target_range.start;
     rebased_start
         .checked_add(target_offset)
         .ok_or(ExExecuteError::AddressOverflow)
@@ -1846,7 +2172,11 @@ fn hard_line_first_nonblank_offset(
         .line(line_index)
         .ok_or(ExExecuteError::AddressOverflow)?;
     let range = line.content_range();
-    Ok(super::first_nonblank_document(document,&hard_lines,range.start))
+    Ok(super::first_nonblank_document(
+        document,
+        &hard_lines,
+        range.start,
+    ))
 }
 
 fn first_nonblank_relative(text: &str) -> usize {
@@ -2059,7 +2389,11 @@ fn prepare_substitute(
     } else {
         substitute.pattern.clone()
     };
-    let flags = effective_flags(&substitute.flags, state.last_substitute.as_ref(), context.vim_options.flag("gdefault"));
+    let flags = effective_flags(
+        &substitute.flags,
+        state.last_substitute.as_ref(),
+        context.vim_options.flag("gdefault"),
+    );
     let stored = StoredSubstitute {
         pattern,
         replacement: substitute.replacement.clone(),
@@ -2124,7 +2458,9 @@ fn effective_flags(
     } else {
         SubstituteFlags::default()
     };
-    if !requested.use_previous_flags { result.global = gdefault; }
+    if !requested.use_previous_flags {
+        result.global = gdefault;
+    }
     result.global ^= requested.global;
     result.confirm |= requested.confirm;
     result.print |= requested.print;
@@ -2150,12 +2486,16 @@ fn plan_substitution(
     plan: &mut ExPlan,
 ) -> Result<(), ExExecuteError> {
     document.require_modifiable()?;
-    let lines = context.resolved_addresses.as_ref().and_then(|addresses| addresses.range.clone())
+    let lines = context
+        .resolved_addresses
+        .as_ref()
+        .and_then(|addresses| addresses.range.clone())
         .ok_or(ExExecuteError::AddressOverflow)?;
     let limits = RegexLimits::default();
     if document.format().is_markdown()
         && matches!(stored.pattern.as_str(), "\r" | r"\r")
-        && stored.replacement.is_empty() && !stored.flags.confirm
+        && stored.replacement.is_empty()
+        && !stored.flags.confirm
         && lines.source.is_some()
     {
         return plan_physical_carriage_return_removal(document, &lines, stored, limits, plan);
@@ -2192,7 +2532,10 @@ fn plan_substitution(
     }
 
     if substitutions != 0 {
-        plan.affected_marks = Some((ExAffectedMarkKind::Substitute, lines.start.content.start..lines.end.content.end));
+        plan.affected_marks = Some((
+            ExAffectedMarkKind::Substitute,
+            lines.start.content.start..lines.end.content.end,
+        ));
     }
     plan.outcome.substitutions = substitutions;
     if let Some(first) = edits.first() {
@@ -2227,16 +2570,22 @@ fn plan_physical_carriage_return_removal(
 ) -> Result<(), ExExecuteError> {
     use crate::document::SourcePatch;
     let occurrence = stored.flags.occurrence.unwrap_or(1);
-    let skip = occurrence.checked_sub(1).ok_or(ExExecuteError::InvalidCount(0))?;
+    let skip = occurrence
+        .checked_sub(1)
+        .ok_or(ExExecuteError::InvalidCount(0))?;
     if lines.source.as_ref().unwrap().len() as u64 > limits.work {
         return Err(RegexError::RegexResourceLimit("search work").into());
     }
     let mut patches = Vec::new();
     for index in lines.start.index..=lines.end.index {
-        patches.extend(document.physical_line_carriage_returns(index)?.into_iter()
-            .skip(usize::try_from(skip).unwrap_or(usize::MAX))
-            .take(if stored.flags.global { usize::MAX } else { 1 })
-            .map(|range| SourcePatch::primary(range, Vec::new())));
+        patches.extend(
+            document
+                .physical_line_carriage_returns(index)?
+                .into_iter()
+                .skip(usize::try_from(skip).unwrap_or(usize::MAX))
+                .take(if stored.flags.global { usize::MAX } else { 1 })
+                .map(|range| SourcePatch::primary(range, Vec::new())),
+        );
     }
     if patches.is_empty() && !stored.flags.suppress_errors {
         return Err(ExExecuteError::PatternNotFound(stored.pattern));
@@ -2244,15 +2593,24 @@ fn plan_physical_carriage_return_removal(
     plan.outcome.substitutions = patches.len();
     if let Some(first) = patches.first() {
         plan.outcome.navigation = Some(ExNavigation::PhysicalSourceOffset(first.range().start));
-        plan.affected_marks = Some((ExAffectedMarkKind::Substitute, lines.start.content.start..lines.end.content.end));
+        plan.affected_marks = Some((
+            ExAffectedMarkKind::Substitute,
+            lines.start.content.start..lines.end.content.end,
+        ));
     }
     if stored.flags.print || stored.flags.number || stored.flags.list {
-        plan.outcome.frontend_requests.push(ExFrontendRequest::Info(ExInfoRequest::PrintLines {
-            range: lines.clone(), number: stored.flags.number, list: stored.flags.list,
-        }));
+        plan.outcome
+            .frontend_requests
+            .push(ExFrontendRequest::Info(ExInfoRequest::PrintLines {
+                range: lines.clone(),
+                number: stored.flags.number,
+                list: stored.flags.list,
+            }));
     }
     plan.mutation = ExMutation::Model(ModelRequest::ApplyPhysicalSourcePatches {
-        document: document.id(), revision: document.revision(), patches,
+        document: document.id(),
+        revision: document.revision(),
+        patches,
     });
     plan.next_substitute = Some(stored);
     Ok(())
@@ -2262,68 +2620,115 @@ fn plan_physical_carriage_return_removal(
 /// Keep each target's matching scope and ordered Ex state, but do not publish
 /// intermediate revisions whose contents cannot affect the other targets.
 pub(super) fn prepare_global_substitutions<R: ExRegisterReader + ?Sized>(
-    document: &Document, state: &ExExecutionState, context: &ExExecutionContext,
-    command: &ExCommand, registers: &R, lines: &[ResolvedExLine],
+    document: &Document,
+    state: &ExExecutionState,
+    context: &ExExecutionContext,
+    command: &ExCommand,
+    registers: &R,
+    lines: &[ResolvedExLine],
 ) -> Result<Option<ExPlan>, ExExecuteError> {
-    let ExAction::Substitute(substitute) = &command.action else { return Ok(None); };
-    if command.range.is_some() || substitute.count.is_some() || substitute.flags.confirm
-        || substitute.flags.print || substitute.flags.number || substitute.flags.list {
+    let ExAction::Substitute(substitute) = &command.action else {
+        return Ok(None);
+    };
+    if command.range.is_some()
+        || substitute.count.is_some()
+        || substitute.flags.confirm
+        || substitute.flags.print
+        || substitute.flags.number
+        || substitute.flags.list
+    {
         return Ok(None);
     }
     let mut combined = ExPlan::empty(document);
     let mut all_edits = Vec::new();
     for line in lines {
         let mut context = context.clone();
-        context.current_line = document.hard_line_at_offset(line.content.start)
+        context.current_line = document
+            .hard_line_at_offset(line.content.start)
             .ok_or(ExExecuteError::AddressOverflow)?;
         context.resolved_addresses = Some(ResolvedExAddresses {
-            document: document.id(), revision: document.revision(),
-            range: Some(ResolvedExRange { document: document.id(), revision: document.revision(),
-                start: line.clone(), end: line.clone(), text: line.text.clone(),
-                source: line.source.clone(), lines: vec![line.clone()] }),
-            destination: None, destination_before_first: false, navigation: None, search: None,
+            document: document.id(),
+            revision: document.revision(),
+            range: Some(ResolvedExRange {
+                document: document.id(),
+                revision: document.revision(),
+                start: line.clone(),
+                end: line.clone(),
+                text: line.text.clone(),
+                source: line.source.clone(),
+                lines: vec![line.clone()],
+            }),
+            destination: None,
+            destination_before_first: false,
+            navigation: None,
+            search: None,
         });
         let plan = prepare_ex(document, state, &context, command, registers)?;
-        if !plan.outcome.frontend_requests.is_empty() { return Ok(None); }
-        let ExMutation::Model(ModelRequest::ApplyFragmentEdits { edits, .. }) = plan.mutation else {
+        if !plan.outcome.frontend_requests.is_empty() {
+            return Ok(None);
+        }
+        let ExMutation::Model(ModelRequest::ApplyFragmentEdits { edits, .. }) = plan.mutation
+        else {
             return Ok(None);
         };
         for edit in &edits {
-            if edit.range.start < line.content.start || edit.range.end > line.content.end
+            if edit.range.start < line.content.start
+                || edit.range.end > line.content.end
                 || edit.fragments.iter().any(|fragment| match fragment {
-                    crate::document::ReplacementFragment::Literal(payload) => !payload.break_offsets().is_empty(),
-                    crate::document::ReplacementFragment::Capture(range) => range.start < line.content.start || range.end > line.content.end,
-                }) {
+                    crate::document::ReplacementFragment::Literal(payload) => {
+                        !payload.break_offsets().is_empty()
+                    }
+                    crate::document::ReplacementFragment::Capture(range) => {
+                        range.start < line.content.start || range.end > line.content.end
+                    }
+                })
+            {
                 return Ok(None);
             }
         }
         if let Some(ExNavigation::TextOffset(at)) = plan.outcome.navigation {
             combined.outcome.navigation = Some(ExNavigation::TextOffset(at));
         }
-        if plan.affected_marks.is_some() { combined.affected_marks = plan.affected_marks; }
+        if plan.affected_marks.is_some() {
+            combined.affected_marks = plan.affected_marks;
+        }
         combined.outcome.substitutions += plan.outcome.substitutions;
         combined.next_substitute = plan.next_substitute;
         all_edits.extend(edits);
     }
     combined.mutation = ExMutation::Model(ModelRequest::ApplyFragmentEdits {
-        document: document.id(), revision: document.revision(), edits: all_edits,
+        document: document.id(),
+        revision: document.revision(),
+        edits: all_edits,
     });
     Ok(Some(combined))
 }
 
 /// A physical endpoint contributes its exact byte boundary; a contextual edge
 /// contributes its verified visible boundary. No enclosing paragraph is added.
-pub(super) fn addressed_source_bounds(document: &Document, range: &ResolvedExRange)
-    -> Result<Option<Range<usize>>, ExExecuteError> {
-    if let Some(source) = &range.source { return Ok(Some(source.clone())); }
+pub(super) fn addressed_source_bounds(
+    document: &Document,
+    range: &ResolvedExRange,
+) -> Result<Option<Range<usize>>, ExExecuteError> {
+    if let Some(source) = &range.source {
+        return Ok(Some(source.clone()));
+    }
     let start = range.start.source.as_ref().map(|source| source.start);
     let end = range.end.source.as_ref().map(|source| source.end);
-    if start.is_none() && end.is_none() { return Ok(None); }
-    Ok(Some(document.addressed_source_range(range.text.clone(), start, end)?))
+    if start.is_none() && end.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(document.addressed_source_range(
+        range.text.clone(),
+        start,
+        end,
+    )?))
 }
 
-pub(super) fn addressed_match_scope(document: &Document, range: &ResolvedExRange)
-    -> Result<Range<usize>, ExExecuteError> {
+pub(super) fn addressed_match_scope(
+    document: &Document,
+    range: &ResolvedExRange,
+) -> Result<Range<usize>, ExExecuteError> {
     let start = range.start.content.start;
     let end = range.end.content.end;
     document.text_point(start)?;
@@ -2331,9 +2736,14 @@ pub(super) fn addressed_match_scope(document: &Document, range: &ResolvedExRange
     Ok(start..end.max(start))
 }
 
-pub(crate) fn addressed_match_eligible(document: &Document, range: &ResolvedExRange,
-    matched: Range<usize>) -> Result<bool, ExExecuteError> {
-    if matched.start < range.text.start || range.text.end < matched.end { return Ok(false); }
+pub(crate) fn addressed_match_eligible(
+    document: &Document,
+    range: &ResolvedExRange,
+    matched: Range<usize>,
+) -> Result<bool, ExExecuteError> {
+    if matched.start < range.text.start || range.text.end < matched.end {
+        return Ok(false);
+    }
     match addressed_source_bounds(document, range)? {
         Some(source) => {
             // Eligibility concerns complete contributors; edit validation still
@@ -2342,45 +2752,77 @@ pub(crate) fn addressed_match_eligible(document: &Document, range: &ResolvedExRa
             let mut contributors = matched;
             for (at, start) in [(contributors.start, true), (contributors.end, false)] {
                 if let Err(error) = document.text_point(at) {
-                    if !matches!(error, DocumentError::NotGraphemeBoundary(_)) { return Err(error.into()); }
-                    if start { contributors.start = snapshot.previous_grapheme_boundary(at).ok_or(ExExecuteError::AddressOverflow)?; }
-                    else { contributors.end = snapshot.next_grapheme_boundary(at).ok_or(ExExecuteError::AddressOverflow)?; }
+                    if !matches!(error, DocumentError::NotGraphemeBoundary(_)) {
+                        return Err(error.into());
+                    }
+                    if start {
+                        contributors.start = snapshot
+                            .previous_grapheme_boundary(at)
+                            .ok_or(ExExecuteError::AddressOverflow)?;
+                    } else {
+                        contributors.end = snapshot
+                            .next_grapheme_boundary(at)
+                            .ok_or(ExExecuteError::AddressOverflow)?;
+                    }
                 }
             }
             Ok(document.formatted_range_within_source(contributors, source)?)
-        },
+        }
         None => Ok(true),
     }
 }
 
-pub(super) fn addressed_match_line(document: &Document, range: &ResolvedExRange, at: usize)
-    -> Result<usize, ExExecuteError> {
+pub(super) fn addressed_match_line(
+    document: &Document,
+    range: &ResolvedExRange,
+    at: usize,
+) -> Result<usize, ExExecuteError> {
     if !range.lines.is_empty() {
-        let index = range.lines.partition_point(|line| line.content.end <= at && line.content.start < at);
+        let index = range
+            .lines
+            .partition_point(|line| line.content.end <= at && line.content.start < at);
         return Ok(range.lines.get(index).unwrap_or(&range.end).index);
     }
     if range.start.domain == ExLineDomain::PhysicalSource
-        || range.end.domain == ExLineDomain::PhysicalSource {
-        let source = document.projection().source_insertion_point(at, true)
+        || range.end.domain == ExLineDomain::PhysicalSource
+    {
+        let source = document
+            .projection()
+            .source_insertion_point(at, true)
             .ok_or(DocumentError::AmbiguousProjection)?;
         return Ok(document.physical_line_index_at_source(source)?);
     }
-    document.hard_line_at_offset(at).ok_or(ExExecuteError::AddressOverflow)
+    document
+        .hard_line_at_offset(at)
+        .ok_or(ExExecuteError::AddressOverflow)
 }
 
 /// Print selected visible text with physical source-file labels. Numeric ranges
 /// retain physical line boundaries; contextual ranges retain real formatted breaks.
-pub fn addressed_text_lines(document: &Document, range: &ResolvedExRange)
-    -> Result<Vec<(usize, Range<usize>, String)>, ExExecuteError> {
-    if range.document != document.id() { return Err(ExExecuteError::WrongDocument); }
+pub fn addressed_text_lines(
+    document: &Document,
+    range: &ResolvedExRange,
+) -> Result<Vec<(usize, Range<usize>, String)>, ExExecuteError> {
+    if range.document != document.id() {
+        return Err(ExExecuteError::WrongDocument);
+    }
     if range.revision != document.revision() {
-        return Err(ExExecuteError::StalePlan { expected: range.revision, actual: document.revision() });
+        return Err(ExExecuteError::StalePlan {
+            expected: range.revision,
+            actual: document.revision(),
+        });
     }
     let snapshot = document.hard_line_snapshot();
     let source_bounds = addressed_source_bounds(document, range)?;
-    let eligible_text = |content: Range<usize>, source: Option<&Range<usize>>| -> Result<String, ExExecuteError> {
-        if source.is_none() || document.formatted_range_within_source(content.clone(), source.unwrap().clone())? {
-            return Ok(snapshot.slice_utf8(content).map_err(DocumentError::FormattedTextStorage)?);
+    let eligible_text = |content: Range<usize>,
+                         source: Option<&Range<usize>>|
+     -> Result<String, ExExecuteError> {
+        if source.is_none()
+            || document.formatted_range_within_source(content.clone(), source.unwrap().clone())?
+        {
+            return Ok(snapshot
+                .slice_utf8(content)
+                .map_err(DocumentError::FormattedTextStorage)?);
         }
         // Only a physical edge cutting a contributor requires local filtering.
         // Interior lines take the single-slice fast path above.
@@ -2388,16 +2830,25 @@ pub fn addressed_text_lines(document: &Document, range: &ResolvedExRange)
         let mut text = String::new();
         let mut at = content.start;
         while at < content.end {
-            let next = snapshot.next_grapheme_boundary(at).ok_or(ExExecuteError::AddressOverflow)?.min(content.end);
+            let next = snapshot
+                .next_grapheme_boundary(at)
+                .ok_or(ExExecuteError::AddressOverflow)?
+                .min(content.end);
             if document.formatted_range_within_source(at..next, source.clone())? {
-                text.push_str(&snapshot.slice_utf8(at..next).map_err(DocumentError::FormattedTextStorage)?);
+                text.push_str(
+                    &snapshot
+                        .slice_utf8(at..next)
+                        .map_err(DocumentError::FormattedTextStorage)?,
+                );
             }
             at = next;
         }
         Ok(text)
     };
     let mut result = Vec::new();
-    if range.start.domain == ExLineDomain::PhysicalSource && range.end.domain == ExLineDomain::PhysicalSource {
+    if range.start.domain == ExLineDomain::PhysicalSource
+        && range.end.domain == ExLineDomain::PhysicalSource
+    {
         for index in range.start.index..=range.end.index {
             let (source, content) = document.physical_line_ranges(index)?;
             let start = document.visible_point_for_source(content.start, true)?;
@@ -2410,16 +2861,33 @@ pub fn addressed_text_lines(document: &Document, range: &ResolvedExRange)
     }
     // Contextual output follows real formatted breaks inside the selected
     // boundaries; cached wrapping never changes print grouping.
-    let first = snapshot.line_at_offset(range.text.start).map_err(|_| ExExecuteError::AddressOverflow)?.index();
-    let last = snapshot.line_at_offset(range.end.content.end).map_err(|_| ExExecuteError::AddressOverflow)?.index();
+    let first = snapshot
+        .line_at_offset(range.text.start)
+        .map_err(|_| ExExecuteError::AddressOverflow)?
+        .index();
+    let last = snapshot
+        .line_at_offset(range.end.content.end)
+        .map_err(|_| ExExecuteError::AddressOverflow)?
+        .index();
     for index in first..=last {
-        let content = snapshot.line(index).ok_or(ExExecuteError::AddressOverflow)?.content_range();
+        let content = snapshot
+            .line(index)
+            .ok_or(ExExecuteError::AddressOverflow)?
+            .content_range();
         let content = content.start.max(range.text.start)..content.end.min(range.end.content.end);
-        if content.start > content.end { continue; }
+        if content.start > content.end {
+            continue;
+        }
         let text = eligible_text(content.clone(), source_bounds.as_ref())?;
-        let source = document.projection().source_insertion_point(content.start, true)
+        let source = document
+            .projection()
+            .source_insertion_point(content.start, true)
             .ok_or(DocumentError::AmbiguousProjection)?;
-        result.push((document.physical_line_index_at_source(source)?, content, text));
+        result.push((
+            document.physical_line_index_at_source(source)?,
+            content,
+            text,
+        ));
     }
     Ok(result)
 }
@@ -2455,7 +2923,9 @@ fn substitution_edits(
     let mut per_line = std::collections::HashMap::<usize, u64>::new();
     let mut selected = Vec::new();
     for matched in matches {
-        if !addressed_match_eligible(document, lines, matched.range())? { continue; }
+        if !addressed_match_eligible(document, lines, matched.range())? {
+            continue;
+        }
         let line = addressed_match_line(document, lines, matched.range().start)?;
         let ordinal = per_line.entry(line).or_default();
         *ordinal += 1;
@@ -2483,7 +2953,9 @@ fn substitution_edits(
                     break_offsets,
                 } => {
                     if document.file_format() != crate::document::FileFormat::Mac
-                        && part.match_indices('\n').any(|(at, _)| break_offsets.binary_search(&at).is_err())
+                        && part
+                            .match_indices('\n')
+                            .any(|(at, _)| break_offsets.binary_search(&at).is_err())
                     {
                         return Err(ExExecuteError::UnrepresentableReplacementLineFeed);
                     }
@@ -2501,7 +2973,11 @@ fn substitution_edits(
                             .hard_break_offsets(range.clone())
                             .map(|at| text.len() + at - range.start),
                     );
-                    text.push_str(&snapshot.slice_utf8(range.clone()).expect("validated capture boundaries"));
+                    text.push_str(
+                        &snapshot
+                            .slice_utf8(range.clone())
+                            .expect("validated capture boundaries"),
+                    );
                     fragments.push(ReplacementFragment::Capture(range));
                 }
             }
@@ -2545,16 +3021,54 @@ fn prepare_set(
         SetOperation::ShowChanged => {
             let mut shown = Vec::new();
             let defaults = super::SelectionOptions::default();
-            if !values.selection_options.autoselect { shown.push(display(ExOptionName::AutoSelect, ExOptionValue::Boolean(false))); }
-            if !values.selection_options.shiftselect { shown.push(display(ExOptionName::ShiftSelect, ExOptionValue::Boolean(false))); }
-            if values.selection_options.keymodel != defaults.keymodel { shown.push(display(ExOptionName::KeyModel, ExOptionValue::String(values.selection_options.keymodel.clone()))); }
-            if values.selection_options.selectmode != defaults.selectmode { shown.push(display(ExOptionName::SelectMode, ExOptionValue::String(values.selection_options.selectmode.clone()))); }
-            if values.visible_whitespace.enabled.is_some() {
-                shown.push(display(ExOptionName::List, ExOptionValue::Boolean(values.visible_whitespace.enabled())));
+            if !values.selection_options.autoselect {
+                shown.push(display(
+                    ExOptionName::AutoSelect,
+                    ExOptionValue::Boolean(false),
+                ));
             }
-            if values.visible_whitespace.listchars.is_some() { shown.push(display(ExOptionName::ListChars, ExOptionValue::String(values.visible_whitespace.listchars().into()))); }
-            if values.search_options.hlsearch { shown.push(display(ExOptionName::HlSearch, ExOptionValue::Boolean(true))); }
-            if !values.search_options.incsearch { shown.push(display(ExOptionName::IncSearch, ExOptionValue::Boolean(false))); }
+            if !values.selection_options.shiftselect {
+                shown.push(display(
+                    ExOptionName::ShiftSelect,
+                    ExOptionValue::Boolean(false),
+                ));
+            }
+            if values.selection_options.keymodel != defaults.keymodel {
+                shown.push(display(
+                    ExOptionName::KeyModel,
+                    ExOptionValue::String(values.selection_options.keymodel.clone()),
+                ));
+            }
+            if values.selection_options.selectmode != defaults.selectmode {
+                shown.push(display(
+                    ExOptionName::SelectMode,
+                    ExOptionValue::String(values.selection_options.selectmode.clone()),
+                ));
+            }
+            if values.visible_whitespace.enabled.is_some() {
+                shown.push(display(
+                    ExOptionName::List,
+                    ExOptionValue::Boolean(values.visible_whitespace.enabled()),
+                ));
+            }
+            if values.visible_whitespace.listchars.is_some() {
+                shown.push(display(
+                    ExOptionName::ListChars,
+                    ExOptionValue::String(values.visible_whitespace.listchars().into()),
+                ));
+            }
+            if values.search_options.hlsearch {
+                shown.push(display(
+                    ExOptionName::HlSearch,
+                    ExOptionValue::Boolean(true),
+                ));
+            }
+            if !values.search_options.incsearch {
+                shown.push(display(
+                    ExOptionName::IncSearch,
+                    ExOptionValue::Boolean(false),
+                ));
+            }
             if values.search_options.ignorecase {
                 shown.push(display(
                     ExOptionName::IgnoreCase,
@@ -2585,14 +3099,30 @@ fn prepare_set(
                     ExOptionValue::Number(values.text_width.effective()),
                 ));
             }
-            for (display, explicit) in reflow_option_values(&values.reflow_options).into_iter().zip([
-                values.reflow_options.format_options.is_some(), values.reflow_options.comments.is_some(), values.reflow_options.format_list_pattern.is_some()]) {
-                if explicit { shown.push(display); }
-            }
-            let defaults = { let mut d = values.indentation; d.local = Default::default(); indentation_options(d) };
-            shown.extend(indentation_options(values.indentation).into_iter().zip(defaults).filter_map(|(value, default)| (value != default).then_some(value)));
-            if values.file_format != FileFormat::Unix
+            for (display, explicit) in reflow_option_values(&values.reflow_options)
+                .into_iter()
+                .zip([
+                    values.reflow_options.format_options.is_some(),
+                    values.reflow_options.comments.is_some(),
+                    values.reflow_options.format_list_pattern.is_some(),
+                ])
             {
+                if explicit {
+                    shown.push(display);
+                }
+            }
+            let defaults = {
+                let mut d = values.indentation;
+                d.local = Default::default();
+                indentation_options(d)
+            };
+            shown.extend(
+                indentation_options(values.indentation)
+                    .into_iter()
+                    .zip(defaults)
+                    .filter_map(|(value, default)| (value != default).then_some(value)),
+            );
+            if values.file_format != FileFormat::Unix {
                 shown.push(display(
                     ExOptionName::FileFormat,
                     ExOptionValue::FileFormat(values.file_format),
@@ -2608,7 +3138,9 @@ fn prepare_set(
                 .frontend_requests
                 .push(ExFrontendRequest::Info(ExInfoRequest::Options(shown)));
             if let Some(changed) = values.vim_options.changed_listing() {
-                plan.outcome.frontend_requests.push(ExFrontendRequest::Info(ExInfoRequest::Message(changed)));
+                plan.outcome
+                    .frontend_requests
+                    .push(ExFrontendRequest::Info(ExInfoRequest::Message(changed)));
             }
         }
         SetOperation::ShowAll => {
@@ -2629,20 +3161,44 @@ fn prepare_set(
                         let value = effect.new_value.text();
                         let target = match value.to_ascii_lowercase().as_str() {
                             "" | "utf8" | "utf-8" => crate::document::Encoding::Utf8,
-                            "latin1" | "latin-1" | "iso-8859-1" => crate::document::Encoding::Latin1,
-                            "utf-16le" | "utf16le" | "ucs-2le" => crate::document::Encoding::Utf16Le,
-                            "utf-16" | "utf-16be" | "utf16" | "utf16be" | "ucs-2" => crate::document::Encoding::Utf16Be,
-                            _ => return Err(ExExecuteError::InvalidOptionValue { option: "fileencoding".into(), value }),
+                            "latin1" | "latin-1" | "iso-8859-1" => {
+                                crate::document::Encoding::Latin1
+                            }
+                            "utf-16le" | "utf16le" | "ucs-2le" => {
+                                crate::document::Encoding::Utf16Le
+                            }
+                            "utf-16" | "utf-16be" | "utf16" | "utf16be" | "ucs-2" => {
+                                crate::document::Encoding::Utf16Be
+                            }
+                            _ => {
+                                return Err(ExExecuteError::InvalidOptionValue {
+                                    option: "fileencoding".into(),
+                                    value,
+                                })
+                            }
                         };
-                        Some(ModelRequest::SetEncoding { document: document.id(), revision: document.revision(), target })
+                        Some(ModelRequest::SetEncoding {
+                            document: document.id(),
+                            revision: document.revision(),
+                            target,
+                        })
                     }
-                    "bomb" => Some(ModelRequest::SetBomPolicy { document: document.id(), revision: document.revision(),
-                        policy: if effect.new_value.number() != 0 { crate::document::BomPolicy::Always } else { crate::document::BomPolicy::Never } }),
+                    "bomb" => Some(ModelRequest::SetBomPolicy {
+                        document: document.id(),
+                        revision: document.revision(),
+                        policy: if effect.new_value.number() != 0 {
+                            crate::document::BomPolicy::Always
+                        } else {
+                            crate::document::BomPolicy::Never
+                        },
+                    }),
                     _ => None,
                 };
                 if let Some(request) = request {
                     if !matches!(plan.mutation, ExMutation::None) {
-                        return Err(ExExecuteError::ConflictingOptionChanges(effect.name.clone()));
+                        return Err(ExExecuteError::ConflictingOptionChanges(
+                            effect.name.clone(),
+                        ));
                     }
                     plan.mutation = ExMutation::Model(request);
                 }
@@ -2676,7 +3232,10 @@ struct PendingOptions {
 }
 
 /// Current values of the options `:set all` lists, for script `&name` reads.
-pub(crate) fn current_option_values(document: &Document, context: &ExExecutionContext) -> Vec<ExOptionDisplay> {
+pub(crate) fn current_option_values(
+    document: &Document,
+    context: &ExExecutionContext,
+) -> Vec<ExOptionDisplay> {
     all_option_values(&PendingOptions {
         wrap: context.wrap,
         number: context.number,
@@ -2694,14 +3253,38 @@ pub(crate) fn current_option_values(document: &Document, context: &ExExecutionCo
 
 fn all_option_values(values: &PendingOptions) -> Vec<ExOptionDisplay> {
     let mut result = vec![
-        display(ExOptionName::AutoSelect, ExOptionValue::Boolean(values.selection_options.autoselect)),
-        display(ExOptionName::ShiftSelect, ExOptionValue::Boolean(values.selection_options.shiftselect)),
-        display(ExOptionName::KeyModel, ExOptionValue::String(values.selection_options.keymodel.clone())),
-        display(ExOptionName::SelectMode, ExOptionValue::String(values.selection_options.selectmode.clone())),
-        display(ExOptionName::HlSearch, ExOptionValue::Boolean(values.search_options.hlsearch)),
-        display(ExOptionName::IncSearch, ExOptionValue::Boolean(values.search_options.incsearch)),
-        display(ExOptionName::List, ExOptionValue::Boolean(values.visible_whitespace.enabled())),
-        display(ExOptionName::ListChars, ExOptionValue::String(values.visible_whitespace.listchars().into())),
+        display(
+            ExOptionName::AutoSelect,
+            ExOptionValue::Boolean(values.selection_options.autoselect),
+        ),
+        display(
+            ExOptionName::ShiftSelect,
+            ExOptionValue::Boolean(values.selection_options.shiftselect),
+        ),
+        display(
+            ExOptionName::KeyModel,
+            ExOptionValue::String(values.selection_options.keymodel.clone()),
+        ),
+        display(
+            ExOptionName::SelectMode,
+            ExOptionValue::String(values.selection_options.selectmode.clone()),
+        ),
+        display(
+            ExOptionName::HlSearch,
+            ExOptionValue::Boolean(values.search_options.hlsearch),
+        ),
+        display(
+            ExOptionName::IncSearch,
+            ExOptionValue::Boolean(values.search_options.incsearch),
+        ),
+        display(
+            ExOptionName::List,
+            ExOptionValue::Boolean(values.visible_whitespace.enabled()),
+        ),
+        display(
+            ExOptionName::ListChars,
+            ExOptionValue::String(values.visible_whitespace.listchars().into()),
+        ),
         display(
             ExOptionName::IgnoreCase,
             ExOptionValue::Boolean(values.search_options.ignorecase),
@@ -2741,16 +3324,35 @@ fn display(name: ExOptionName, value: ExOptionValue) -> ExOptionDisplay {
 fn indentation_options(setting: crate::document::IndentationSetting) -> Vec<ExOptionDisplay> {
     let value = setting.effective();
     vec![
-        display(ExOptionName::AutoIndent, ExOptionValue::Boolean(value.autoindent)),
+        display(
+            ExOptionName::AutoIndent,
+            ExOptionValue::Boolean(value.autoindent),
+        ),
         display(ExOptionName::TabStop, ExOptionValue::Number(value.tabstop)),
-        display(ExOptionName::ShiftWidth, ExOptionValue::Number(value.shiftwidth)),
-        display(ExOptionName::SoftTabStop, ExOptionValue::Integer(value.softtabstop)),
-        display(ExOptionName::ExpandTab, ExOptionValue::Boolean(value.expandtab)),
-        display(ExOptionName::SmartTab, ExOptionValue::Boolean(value.smarttab)),
+        display(
+            ExOptionName::ShiftWidth,
+            ExOptionValue::Number(value.shiftwidth),
+        ),
+        display(
+            ExOptionName::SoftTabStop,
+            ExOptionValue::Integer(value.softtabstop),
+        ),
+        display(
+            ExOptionName::ExpandTab,
+            ExOptionValue::Boolean(value.expandtab),
+        ),
+        display(
+            ExOptionName::SmartTab,
+            ExOptionValue::Boolean(value.smarttab),
+        ),
     ]
 }
-fn apply_indentation_option(scope: SetScope, operation: &OptionOperation,
-    values: &mut crate::document::IndentationSetting, plan: &mut ExPlan) -> Result<bool, ExExecuteError> {
+fn apply_indentation_option(
+    scope: SetScope,
+    operation: &OptionOperation,
+    values: &mut crate::document::IndentationSetting,
+    plan: &mut ExPlan,
+) -> Result<bool, ExExecuteError> {
     let name = operation.name.to_ascii_lowercase();
     let key = match name.as_str() {
         "autoindent" | "ai" => ExOptionName::AutoIndent,
@@ -2762,7 +3364,10 @@ fn apply_indentation_option(scope: SetScope, operation: &OptionOperation,
         _ => return Ok(false),
     };
     if operation.action == OptionAction::Query {
-        let display = indentation_options(*values).into_iter().find(|d| d.name == key).unwrap();
+        let display = indentation_options(*values)
+            .into_iter()
+            .find(|d| d.name == key)
+            .unwrap();
         show_option(plan, key, display.value);
         return Ok(true);
     }
@@ -2776,18 +3381,36 @@ fn apply_indentation_option(scope: SetScope, operation: &OptionOperation,
     };
     if let Some((local, value)) = boolean {
         *local = match &operation.action {
-            OptionAction::Enable => Some(true), OptionAction::Disable => Some(false),
-            OptionAction::Toggle => Some(!value), OptionAction::Inherit | OptionAction::Reset => None,
+            OptionAction::Enable => Some(true),
+            OptionAction::Disable => Some(false),
+            OptionAction::Toggle => Some(!value),
+            OptionAction::Inherit | OptionAction::Reset => None,
             _ => return Err(ExExecuteError::UnsupportedOptionOperation(name)),
         };
     } else {
         let number = match &operation.action {
-            OptionAction::Assign(value) => Some(value.parse::<i32>().map_err(|_| ExExecuteError::InvalidOptionValue { option: name.clone(), value: value.clone() })?),
+            OptionAction::Assign(value) => {
+                Some(
+                    value
+                        .parse::<i32>()
+                        .map_err(|_| ExExecuteError::InvalidOptionValue {
+                            option: name.clone(),
+                            value: value.clone(),
+                        })?,
+                )
+            }
             OptionAction::Inherit | OptionAction::Reset => None,
             _ => return Err(ExExecuteError::UnsupportedOptionOperation(name)),
         };
-        if number.is_some_and(|n| match key { ExOptionName::TabStop => !(1..=1024).contains(&n), ExOptionName::ShiftWidth => !(0..=1024).contains(&n), _ => !(-1..=1024).contains(&n) }) {
-            return Err(ExExecuteError::InvalidOptionValue { option: name, value: number.unwrap().to_string() });
+        if number.is_some_and(|n| match key {
+            ExOptionName::TabStop => !(1..=1024).contains(&n),
+            ExOptionName::ShiftWidth => !(0..=1024).contains(&n),
+            _ => !(-1..=1024).contains(&n),
+        }) {
+            return Err(ExExecuteError::InvalidOptionValue {
+                option: name,
+                value: number.unwrap().to_string(),
+            });
         }
         match key {
             ExOptionName::TabStop => values.local.tabstop = number.map(|v| v as u32),
@@ -2797,21 +3420,31 @@ fn apply_indentation_option(scope: SetScope, operation: &OptionOperation,
         }
     }
     if old != *values {
-        plan.outcome.option_effects.push(ExOptionEffect { scope, name: key,
-            old_value: ExOptionValue::Indentation(old), new_value: ExOptionValue::Indentation(*values) });
+        plan.outcome.option_effects.push(ExOptionEffect {
+            scope,
+            name: key,
+            old_value: ExOptionValue::Indentation(old),
+            new_value: ExOptionValue::Indentation(*values),
+        });
     }
     Ok(true)
 }
 
 fn show_listchars(plan: &mut ExPlan, setting: &super::VisibleWhitespaceSetting) {
-    show_option(plan, ExOptionName::ListChars, ExOptionValue::String(setting.listchars().into()));
+    show_option(
+        plan,
+        ExOptionName::ListChars,
+        ExOptionValue::String(setting.listchars().into()),
+    );
 }
 
 /// Vim's comma-option modifiers match one complete contiguous token sequence.
 /// Category parsing happens after modification; repeated category names are
 /// legal and are not independently removed or deduplicated here.
 fn modify_listchars(current: &str, value: &str, action: &OptionAction) -> String {
-    if value.is_empty() { return current.to_owned(); }
+    if value.is_empty() {
+        return current.to_owned();
+    }
     let found = current.match_indices(value).find_map(|(start, _)| {
         let end = start + value.len();
         ((start == 0 || current.as_bytes()[start - 1] == b',')
@@ -2820,14 +3453,23 @@ fn modify_listchars(current: &str, value: &str, action: &OptionAction) -> String
     });
     match action {
         OptionAction::Remove(_) => {
-            let Some(mut range) = found else { return current.to_owned(); };
-            if current.as_bytes().get(range.end) == Some(&b',') { range.end += 1; }
-            else if range.start > 0 { range.start -= 1; }
+            let Some(mut range) = found else {
+                return current.to_owned();
+            };
+            if current.as_bytes().get(range.end) == Some(&b',') {
+                range.end += 1;
+            } else if range.start > 0 {
+                range.start -= 1;
+            }
             format!("{}{}", &current[..range.start], &current[range.end..])
         }
         OptionAction::Append(_) | OptionAction::Prepend(_) if found.is_some() => current.to_owned(),
         OptionAction::Append(_) => {
-            let separator = if current.is_empty() || current.ends_with(',') { "" } else { "," };
+            let separator = if current.is_empty() || current.ends_with(',') {
+                ""
+            } else {
+                ","
+            };
             format!("{current}{separator}{value}")
         }
         OptionAction::Prepend(_) => {
@@ -2838,13 +3480,25 @@ fn modify_listchars(current: &str, value: &str, action: &OptionAction) -> String
     }
 }
 
-fn apply_whitespace_option(scope: SetScope, operation: &OptionOperation, setting: &mut super::VisibleWhitespaceSetting, plan: &mut ExPlan) -> Result<bool, ExExecuteError> {
+fn apply_whitespace_option(
+    scope: SetScope,
+    operation: &OptionOperation,
+    setting: &mut super::VisibleWhitespaceSetting,
+    plan: &mut ExPlan,
+) -> Result<bool, ExExecuteError> {
     let name = operation.name.to_ascii_lowercase();
-    let key = match name.as_str() { "list" => ExOptionName::List, "listchars" | "lcs" => ExOptionName::ListChars, _ => return Ok(false) };
+    let key = match name.as_str() {
+        "list" => ExOptionName::List,
+        "listchars" | "lcs" => ExOptionName::ListChars,
+        _ => return Ok(false),
+    };
     let old = setting.clone();
     if key == ExOptionName::List {
         match &operation.action {
-            OptionAction::Query => { show_option(plan, key, ExOptionValue::Boolean(setting.enabled())); return Ok(true); }
+            OptionAction::Query => {
+                show_option(plan, key, ExOptionValue::Boolean(setting.enabled()));
+                return Ok(true);
+            }
             OptionAction::Enable => setting.enabled = Some(true),
             OptionAction::Disable => setting.enabled = Some(false),
             OptionAction::Toggle => setting.enabled = Some(!setting.enabled()),
@@ -2853,29 +3507,71 @@ fn apply_whitespace_option(scope: SetScope, operation: &OptionOperation, setting
         }
     } else {
         match &operation.action {
-            OptionAction::Query => { show_listchars(plan, setting); return Ok(true); }
+            OptionAction::Query => {
+                show_listchars(plan, setting);
+                return Ok(true);
+            }
             OptionAction::Reset | OptionAction::Inherit => setting.listchars = None,
             OptionAction::Assign(value) => setting.listchars = Some(value.clone()),
-            OptionAction::Append(value) | OptionAction::Prepend(value) | OptionAction::Remove(value) => {
-                setting.listchars = Some(modify_listchars(setting.listchars(), value, &operation.action));
+            OptionAction::Append(value)
+            | OptionAction::Prepend(value)
+            | OptionAction::Remove(value) => {
+                setting.listchars = Some(modify_listchars(
+                    setting.listchars(),
+                    value,
+                    &operation.action,
+                ));
             }
             _ => return Err(ExExecuteError::UnsupportedOptionOperation(name)),
         }
-        crate::layout::ListChars::parse(setting.listchars()).map_err(|_| ExExecuteError::InvalidOptionValue { option: name, value: setting.listchars().into() })?;
+        crate::layout::ListChars::parse(setting.listchars()).map_err(|_| {
+            ExExecuteError::InvalidOptionValue {
+                option: name,
+                value: setting.listchars().into(),
+            }
+        })?;
     }
-    if old != *setting { plan.outcome.option_effects.push(ExOptionEffect { scope, name: key, old_value: ExOptionValue::VisibleWhitespace(old), new_value: ExOptionValue::VisibleWhitespace(setting.clone()) }); }
+    if old != *setting {
+        plan.outcome.option_effects.push(ExOptionEffect {
+            scope,
+            name: key,
+            old_value: ExOptionValue::VisibleWhitespace(old),
+            new_value: ExOptionValue::VisibleWhitespace(setting.clone()),
+        });
+    }
     Ok(true)
 }
 
 fn reflow_option_values(value: &crate::document::ReflowOptions) -> Vec<ExOptionDisplay> {
-    vec![display(ExOptionName::FormatOptions, ExOptionValue::String(value.flags().into())),
-        display(ExOptionName::Comments, ExOptionValue::String(value.comments().into())),
-        display(ExOptionName::FormatListPat, ExOptionValue::String(value.list_pattern().into())),
-        display(ExOptionName::ContinueCommentsOnEnter, ExOptionValue::Boolean(value.has('r'))),
-        display(ExOptionName::ContinueCommentsOnOpenLine, ExOptionValue::Boolean(value.has('o')))]
+    vec![
+        display(
+            ExOptionName::FormatOptions,
+            ExOptionValue::String(value.flags().into()),
+        ),
+        display(
+            ExOptionName::Comments,
+            ExOptionValue::String(value.comments().into()),
+        ),
+        display(
+            ExOptionName::FormatListPat,
+            ExOptionValue::String(value.list_pattern().into()),
+        ),
+        display(
+            ExOptionName::ContinueCommentsOnEnter,
+            ExOptionValue::Boolean(value.has('r')),
+        ),
+        display(
+            ExOptionName::ContinueCommentsOnOpenLine,
+            ExOptionValue::Boolean(value.has('o')),
+        ),
+    ]
 }
-fn apply_reflow_option(scope: SetScope, operation: &OptionOperation,
-    values: &mut crate::document::ReflowOptions, plan: &mut ExPlan) -> Result<bool, ExExecuteError> {
+fn apply_reflow_option(
+    scope: SetScope,
+    operation: &OptionOperation,
+    values: &mut crate::document::ReflowOptions,
+    plan: &mut ExPlan,
+) -> Result<bool, ExExecuteError> {
     let name = operation.name.to_ascii_lowercase();
     let key = match name.as_str() {
         "formatoptions" | "fo" => ExOptionName::FormatOptions,
@@ -2886,41 +3582,90 @@ fn apply_reflow_option(scope: SetScope, operation: &OptionOperation,
         _ => return Ok(false),
     };
     let old = values.clone();
-    if matches!(key, ExOptionName::ContinueCommentsOnEnter | ExOptionName::ContinueCommentsOnOpenLine) {
-        let flag = if key == ExOptionName::ContinueCommentsOnEnter { 'r' } else { 'o' };
+    if matches!(
+        key,
+        ExOptionName::ContinueCommentsOnEnter | ExOptionName::ContinueCommentsOnOpenLine
+    ) {
+        let flag = if key == ExOptionName::ContinueCommentsOnEnter {
+            'r'
+        } else {
+            'o'
+        };
         let enabled = match operation.action {
-            OptionAction::Query => { show_option(plan, key, ExOptionValue::Boolean(values.has(flag))); return Ok(true); },
-            OptionAction::Enable => true, OptionAction::Disable => false,
-            OptionAction::Reset | OptionAction::Inherit => { let mut inherited = values.clone(); inherited.format_options = None; inherited.has(flag) },
+            OptionAction::Query => {
+                show_option(plan, key, ExOptionValue::Boolean(values.has(flag)));
+                return Ok(true);
+            }
+            OptionAction::Enable => true,
+            OptionAction::Disable => false,
+            OptionAction::Reset | OptionAction::Inherit => {
+                let mut inherited = values.clone();
+                inherited.format_options = None;
+                inherited.has(flag)
+            }
             OptionAction::Toggle => !values.has(flag),
             _ => return Err(ExExecuteError::UnsupportedOptionOperation(name)),
         };
         values.set_flag(flag, enabled);
     } else {
-        let current = match key { ExOptionName::FormatOptions => values.flags(), ExOptionName::Comments => values.comments(), _ => values.list_pattern() }.to_owned();
+        let current = match key {
+            ExOptionName::FormatOptions => values.flags(),
+            ExOptionName::Comments => values.comments(),
+            _ => values.list_pattern(),
+        }
+        .to_owned();
         let new = match &operation.action {
-            OptionAction::Query | OptionAction::Enable => { show_option(plan, key, ExOptionValue::String(current)); return Ok(true); },
+            OptionAction::Query | OptionAction::Enable => {
+                show_option(plan, key, ExOptionValue::String(current));
+                return Ok(true);
+            }
             OptionAction::Reset | OptionAction::Inherit => None,
             OptionAction::Assign(value) => Some(value.clone()),
-            OptionAction::Append(value) | OptionAction::Prepend(value) | OptionAction::Remove(value) => Some(if key == ExOptionName::Comments {
+            OptionAction::Append(value)
+            | OptionAction::Prepend(value)
+            | OptionAction::Remove(value) => Some(if key == ExOptionName::Comments {
                 modify_listchars(&current, value, &operation.action)
-            } else { match &operation.action {
-                OptionAction::Append(_) => format!("{current}{value}"),
-                OptionAction::Prepend(_) => format!("{value}{current}"),
-                OptionAction::Remove(_) if key == ExOptionName::FormatOptions => current.chars().filter(|c| !value.contains(*c)).collect(),
-                OptionAction::Remove(_) => current.replacen(value, "", 1),
-                _ => unreachable!(),
-            }}),
+            } else {
+                match &operation.action {
+                    OptionAction::Append(_) => format!("{current}{value}"),
+                    OptionAction::Prepend(_) => format!("{value}{current}"),
+                    OptionAction::Remove(_) if key == ExOptionName::FormatOptions => {
+                        current.chars().filter(|c| !value.contains(*c)).collect()
+                    }
+                    OptionAction::Remove(_) => current.replacen(value, "", 1),
+                    _ => unreachable!(),
+                }
+            }),
             _ => return Err(ExExecuteError::UnsupportedOptionOperation(name)),
         };
         match key {
-            ExOptionName::FormatOptions => values.format_options = new.map(|v| crate::document::normalize_format_options(&v)).transpose().map_err(|_| ExExecuteError::InvalidOptionValue { option: name.clone(), value: current.clone() })?,
+            ExOptionName::FormatOptions => {
+                values.format_options = new
+                    .map(|v| crate::document::normalize_format_options(&v))
+                    .transpose()
+                    .map_err(|_| ExExecuteError::InvalidOptionValue {
+                        option: name.clone(),
+                        value: current.clone(),
+                    })?
+            }
             ExOptionName::Comments => values.comments = new,
             _ => values.format_list_pattern = new,
         }
-        values.validate().map_err(|error| ExExecuteError::InvalidOptionValue { option: name, value: error })?;
+        values
+            .validate()
+            .map_err(|error| ExExecuteError::InvalidOptionValue {
+                option: name,
+                value: error,
+            })?;
     }
-    if old != *values { plan.outcome.option_effects.push(ExOptionEffect { scope, name: key, old_value: ExOptionValue::Reflow(old), new_value: ExOptionValue::Reflow(values.clone()) }); }
+    if old != *values {
+        plan.outcome.option_effects.push(ExOptionEffect {
+            scope,
+            name: key,
+            old_value: ExOptionValue::Reflow(old),
+            new_value: ExOptionValue::Reflow(values.clone()),
+        });
+    }
     Ok(true)
 }
 
@@ -2931,42 +3676,123 @@ fn apply_option_operation(
     plan: &mut ExPlan,
 ) -> Result<(), ExExecuteError> {
     let name = operation.name.to_ascii_lowercase();
-    if apply_reflow_option(scope, operation, &mut values.reflow_options, plan)? { return Ok(()); }
-    if apply_indentation_option(scope, operation, &mut values.indentation, plan)? { return Ok(()); }
-    if apply_whitespace_option(scope, operation, &mut values.visible_whitespace, plan)? { return Ok(()); }
+    if apply_reflow_option(scope, operation, &mut values.reflow_options, plan)? {
+        return Ok(());
+    }
+    if apply_indentation_option(scope, operation, &mut values.indentation, plan)? {
+        return Ok(());
+    }
+    if apply_whitespace_option(scope, operation, &mut values.visible_whitespace, plan)? {
+        return Ok(());
+    }
     if matches!(name.as_str(), "keymodel" | "km" | "selectmode" | "slm") {
         let keymodel = matches!(name.as_str(), "keymodel" | "km");
-        let key = if keymodel { ExOptionName::KeyModel } else { ExOptionName::SelectMode };
-        let current = if keymodel { &mut values.selection_options.keymodel } else { &mut values.selection_options.selectmode };
-        if matches!(operation.action, OptionAction::Query | OptionAction::Enable) { show_option(plan, key, ExOptionValue::String(current.clone())); return Ok(()); }
+        let key = if keymodel {
+            ExOptionName::KeyModel
+        } else {
+            ExOptionName::SelectMode
+        };
+        let current = if keymodel {
+            &mut values.selection_options.keymodel
+        } else {
+            &mut values.selection_options.selectmode
+        };
+        if matches!(operation.action, OptionAction::Query | OptionAction::Enable) {
+            show_option(plan, key, ExOptionValue::String(current.clone()));
+            return Ok(());
+        }
         let defaults = super::SelectionOptions::default();
-        let allowed: &[&str] = if keymodel { &["startsel", "stopsel"] } else { &["mouse", "key", "cmd"] };
+        let allowed: &[&str] = if keymodel {
+            &["startsel", "stopsel"]
+        } else {
+            &["mouse", "key", "cmd"]
+        };
         let old = current.clone();
         let value = match &operation.action {
             OptionAction::Assign(value) => value.clone(),
-            OptionAction::Reset => if keymodel { defaults.keymodel } else { defaults.selectmode },
-            OptionAction::Append(value) => [current.as_str(), value.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(","),
-            OptionAction::Prepend(value) => [value.as_str(), current.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(","),
-            OptionAction::Remove(value) => current.split(',').filter(|part| !value.split(',').any(|removed| removed == *part)).collect::<Vec<_>>().join(","),
+            OptionAction::Reset => {
+                if keymodel {
+                    defaults.keymodel
+                } else {
+                    defaults.selectmode
+                }
+            }
+            OptionAction::Append(value) => [current.as_str(), value.as_str()]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(","),
+            OptionAction::Prepend(value) => [value.as_str(), current.as_str()]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(","),
+            OptionAction::Remove(value) => current
+                .split(',')
+                .filter(|part| !value.split(',').any(|removed| removed == *part))
+                .collect::<Vec<_>>()
+                .join(","),
             _ => return Err(ExExecuteError::UnsupportedOptionOperation(name)),
         };
         let mut parts = Vec::new();
         for part in value.split(',').filter(|_| !value.is_empty()) {
-            if !allowed.contains(&part) { return Err(ExExecuteError::InvalidOptionValue { option: name, value }); }
-            if !parts.contains(&part) { parts.push(part); }
+            if !allowed.contains(&part) {
+                return Err(ExExecuteError::InvalidOptionValue {
+                    option: name,
+                    value,
+                });
+            }
+            if !parts.contains(&part) {
+                parts.push(part);
+            }
         }
         *current = parts.join(",");
-        if old != *current { plan.outcome.option_effects.push(ExOptionEffect { scope, name: key, old_value: ExOptionValue::String(old), new_value: ExOptionValue::String(current.clone()) }); }
+        if old != *current {
+            plan.outcome.option_effects.push(ExOptionEffect {
+                scope,
+                name: key,
+                old_value: ExOptionValue::String(old),
+                new_value: ExOptionValue::String(current.clone()),
+            });
+        }
         return Ok(());
     }
     let boolean = match name.as_str() {
-        "autoselect" => Some((ExOptionName::AutoSelect, true, &mut values.selection_options.autoselect)),
-        "shiftselect" => Some((ExOptionName::ShiftSelect, true, &mut values.selection_options.shiftselect)),
-        "hlsearch" | "hls" => Some((ExOptionName::HlSearch, false, &mut values.search_options.hlsearch)),
-        "incsearch" | "is" => Some((ExOptionName::IncSearch, true, &mut values.search_options.incsearch)),
-        "ignorecase" | "ic" => Some((ExOptionName::IgnoreCase, false, &mut values.search_options.ignorecase)),
-        "smartcase" | "scs" => Some((ExOptionName::SmartCase, false, &mut values.search_options.smartcase)),
-        "wrapscan" | "ws" => Some((ExOptionName::WrapScan, true, &mut values.search_options.wrapscan)),
+        "autoselect" => Some((
+            ExOptionName::AutoSelect,
+            true,
+            &mut values.selection_options.autoselect,
+        )),
+        "shiftselect" => Some((
+            ExOptionName::ShiftSelect,
+            true,
+            &mut values.selection_options.shiftselect,
+        )),
+        "hlsearch" | "hls" => Some((
+            ExOptionName::HlSearch,
+            false,
+            &mut values.search_options.hlsearch,
+        )),
+        "incsearch" | "is" => Some((
+            ExOptionName::IncSearch,
+            true,
+            &mut values.search_options.incsearch,
+        )),
+        "ignorecase" | "ic" => Some((
+            ExOptionName::IgnoreCase,
+            false,
+            &mut values.search_options.ignorecase,
+        )),
+        "smartcase" | "scs" => Some((
+            ExOptionName::SmartCase,
+            false,
+            &mut values.search_options.smartcase,
+        )),
+        "wrapscan" | "ws" => Some((
+            ExOptionName::WrapScan,
+            true,
+            &mut values.search_options.wrapscan,
+        )),
         "number" | "nu" => Some((ExOptionName::Number, false, &mut values.number)),
         "wrap" => Some((ExOptionName::Wrap, false, &mut values.wrap)),
         _ => None,
@@ -3080,7 +3906,12 @@ fn apply_option_operation(
             }
             Ok(())
         }
-        _ => super::options::apply_operation(scope, operation, &mut values.vim_options, &mut plan.outcome),
+        _ => super::options::apply_operation(
+            scope,
+            operation,
+            &mut values.vim_options,
+            &mut plan.outcome,
+        ),
     }
 }
 
@@ -3215,13 +4046,27 @@ mod tests {
     #[test]
     fn address_ranges_are_one_based_and_semicolon_rebinds_dot() {
         let document = Document::new("a\nb\nc\nd");
-        let plan = prepare_ex(&document, &ExExecutionState::default(), &context(3),
-            &parse_ex(":1;.+2p").unwrap(), &()).unwrap();
+        let plan = prepare_ex(
+            &document,
+            &ExExecutionState::default(),
+            &context(3),
+            &parse_ex(":1;.+2p").unwrap(),
+            &(),
+        )
+        .unwrap();
         assert!(matches!(&plan.outcome.frontend_requests[0],
             ExFrontendRequest::Info(ExInfoRequest::PrintLines { range, .. })
                 if range.start.index == 0 && range.end.index == 2));
-        assert!(matches!(prepare_ex(&document, &ExExecutionState::default(), &context(0),
-            &parse_ex(":0p").unwrap(), &()), Err(ExExecuteError::AddressOutOfBounds { .. })));
+        assert!(matches!(
+            prepare_ex(
+                &document,
+                &ExExecutionState::default(),
+                &context(0),
+                &parse_ex(":0p").unwrap(),
+                &()
+            ),
+            Err(ExExecuteError::AddressOutOfBounds { .. })
+        ));
     }
 
     #[test]
@@ -3681,7 +4526,9 @@ mod tests {
         assert_eq!(copied.text(), "H\none\ntwo\ntail\nH\none");
         assert_eq!(
             copied_outcome.navigation,
-            Some(ExNavigation::PhysicalSourceOffset(copied.physical_line_ranges(5).unwrap().1.start))
+            Some(ExNavigation::PhysicalSourceOffset(
+                copied.physical_line_ranges(5).unwrap().1.start
+            ))
         );
         assert_eq!(
             copied_outcome
@@ -3708,11 +4555,16 @@ mod tests {
             ":1,2move 4",
         )
         .unwrap();
-        assert_eq!(moved.source_bytes(), b"### _two_\n# tail\n# H\n##   **one**");
+        assert_eq!(
+            moved.source_bytes(),
+            b"### _two_\n# tail\n# H\n##   **one**"
+        );
         assert_eq!(moved.text(), "two\ntail\nH\none");
         assert_eq!(
             moved_outcome.navigation,
-            Some(ExNavigation::PhysicalSourceOffset(moved.physical_line_ranges(3).unwrap().1.start))
+            Some(ExNavigation::PhysicalSourceOffset(
+                moved.physical_line_ranges(3).unwrap().1.start
+            ))
         );
         assert_eq!(
             moved_outcome
@@ -3940,7 +4792,10 @@ mod tests {
         execute(&mut document, &mut state, 0, ":redo").unwrap();
         assert_eq!(document.text(), "ax\nb");
         let outcome = execute(&mut document, &mut state, 0, ":2").unwrap();
-        assert_eq!(outcome.navigation, Some(ExNavigation::PhysicalSourceOffset(3)));
+        assert_eq!(
+            outcome.navigation,
+            Some(ExNavigation::PhysicalSourceOffset(3))
+        );
     }
 
     #[test]
@@ -3986,31 +4841,68 @@ mod tests {
         // Viem always wraps at word boundaries: `linebreak` is Vim's option
         // with a fixed value, accepted without a core effect, and turning it
         // off reports that it cannot change.
-        for (option, notice) in [("linebreak", false), ("lbr", false), ("nolinebreak", true), ("nolbr", true)] {
+        for (option, notice) in [
+            ("linebreak", false),
+            ("lbr", false),
+            ("nolinebreak", true),
+            ("nolbr", true),
+        ] {
             let plan = prepare_ex(
-                &document, &state, &context(0),
-                &parse_ex(&format!(":set {option}")).unwrap(), &(),
-            ).unwrap();
+                &document,
+                &state,
+                &context(0),
+                &parse_ex(&format!(":set {option}")).unwrap(),
+                &(),
+            )
+            .unwrap();
             assert!(plan.outcome.option_effects.is_empty());
-            assert_eq!(!plan.outcome.frontend_requests.is_empty(), notice, "{option}");
+            assert_eq!(
+                !plan.outcome.frontend_requests.is_empty(),
+                notice,
+                "{option}"
+            );
         }
         assert!(matches!(
-            prepare_ex(&document, &state, &context(0), &parse_ex(":set wordbreak").unwrap(), &()),
+            prepare_ex(
+                &document,
+                &state,
+                &context(0),
+                &parse_ex(":set wordbreak").unwrap(),
+                &()
+            ),
             Err(ExExecuteError::UnsupportedOption(_))
         ));
         let plan = prepare_ex(
-            &document, &state, &context(0), &parse_ex(":set all").unwrap(), &(),
-        ).unwrap();
+            &document,
+            &state,
+            &context(0),
+            &parse_ex(":set all").unwrap(),
+            &(),
+        )
+        .unwrap();
         let ExFrontendRequest::Info(ExInfoRequest::Options(options)) =
-            &plan.outcome.frontend_requests[0] else { panic!("expected options") };
-        for name in [ExOptionName::FormatOptions, ExOptionName::Comments, ExOptionName::FormatListPat] {
+            &plan.outcome.frontend_requests[0]
+        else {
+            panic!("expected options")
+        };
+        for name in [
+            ExOptionName::FormatOptions,
+            ExOptionName::Comments,
+            ExOptionName::FormatListPat,
+        ] {
             assert!(options.iter().any(|option| option.name == name));
         }
-        assert!(options.iter().any(|option| option.name == ExOptionName::Number
-            && option.value == ExOptionValue::Boolean(false)));
-        assert!(options.iter().any(|option| option.name == ExOptionName::AutoSelect
-            && option.value == ExOptionValue::Boolean(true)));
-        assert!(options.iter().any(|option| option.name == ExOptionName::TextWidth));
+        assert!(options
+            .iter()
+            .any(|option| option.name == ExOptionName::Number
+                && option.value == ExOptionValue::Boolean(false)));
+        assert!(options
+            .iter()
+            .any(|option| option.name == ExOptionName::AutoSelect
+                && option.value == ExOptionValue::Boolean(true)));
+        assert!(options
+            .iter()
+            .any(|option| option.name == ExOptionName::TextWidth));
     }
 
     #[test]
@@ -4033,9 +4925,21 @@ mod tests {
             let mut document = Document::new("unsaved text");
             let mut state = ExExecutionState::default();
             let revision = document.revision();
-            let plan = prepare_ex(&document, &state, &context(0), &parse_ex(command).unwrap(), &()).unwrap();
+            let plan = prepare_ex(
+                &document,
+                &state,
+                &context(0),
+                &parse_ex(command).unwrap(),
+                &(),
+            )
+            .unwrap();
             let outcome = commit_ex(&mut document, &mut state, plan).unwrap();
-            assert_eq!(outcome.frontend_requests, vec![ExFrontendRequest::File(ExFileRequest::Cquit { exit_code: code })]);
+            assert_eq!(
+                outcome.frontend_requests,
+                vec![ExFrontendRequest::File(ExFileRequest::Cquit {
+                    exit_code: code
+                })]
+            );
             assert!(!outcome.document_changed);
             assert_eq!(document.revision(), revision);
             assert_eq!(document.text(), "unsaved text");
@@ -4058,7 +4962,11 @@ mod tests {
             &write.outcome.frontend_requests[0],
             ExFrontendRequest::File(ExFileRequest::Write {
                 force: true,
-                range: Some(ResolvedExRange { start: ResolvedExLine { index: 0, .. }, end: ResolvedExLine { index: 1, .. }, .. }),
+                range: Some(ResolvedExRange {
+                    start: ResolvedExLine { index: 0, .. },
+                    end: ResolvedExLine { index: 1, .. },
+                    ..
+                }),
                 ..
             })
         ));
@@ -4102,9 +5010,16 @@ mod tests {
             assert!(!outcome.document_changed);
             assert!(outcome.register_effects.is_empty());
             assert_eq!(document.history_status().current, before);
-            assert_eq!(outcome.frontend_requests, [ExFrontendRequest::File(ExFileRequest::NavigateArgument {
-                target, force, write_first, path: None, line: None,
-            })]);
+            assert_eq!(
+                outcome.frontend_requests,
+                [ExFrontendRequest::File(ExFileRequest::NavigateArgument {
+                    target,
+                    force,
+                    write_first,
+                    path: None,
+                    line: None,
+                })]
+            );
         }
     }
 
@@ -4114,11 +5029,26 @@ mod tests {
         document.set_read_only(true);
         let state = ExExecutionState::default();
         for command in [":wn", ":wN", ":2wprevious copy"] {
-            assert!(matches!(prepare_ex(&document, &state, &context(0),
-                &parse_ex(command).unwrap(), &()), Err(ExExecuteError::ReadOnly)));
+            assert!(matches!(
+                prepare_ex(
+                    &document,
+                    &state,
+                    &context(0),
+                    &parse_ex(command).unwrap(),
+                    &()
+                ),
+                Err(ExExecuteError::ReadOnly)
+            ));
         }
         for command in [":next", ":wn!", ":wprevious!"] {
-            assert!(prepare_ex(&document, &state, &context(0), &parse_ex(command).unwrap(), &()).is_ok());
+            assert!(prepare_ex(
+                &document,
+                &state,
+                &context(0),
+                &parse_ex(command).unwrap(),
+                &()
+            )
+            .is_ok());
         }
     }
 

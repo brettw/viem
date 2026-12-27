@@ -3711,9 +3711,10 @@ pub(super) fn validate_character_properties(
                 .all(|tag| tag.len() == 4 && tag.bytes().all(|byte| (0x20..=0x7e).contains(&byte)))
         });
     let valid = font_families_valid
-        && properties.font_face.as_ref().is_none_or(|name| {
-            name.len() <= 1024 && !name.chars().any(char::is_control)
-        })
+        && properties
+            .font_face
+            .as_ref()
+            .is_none_or(|name| name.len() <= 1024 && !name.chars().any(char::is_control))
         && language_valid
         && features_valid
         && properties.font_axes.as_ref().is_none_or(|axes| {

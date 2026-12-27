@@ -7,78 +7,80 @@
 pub mod argument_list;
 pub mod caret;
 pub mod clipboard;
-mod native_block_paste;
 pub mod composition;
+mod native_block_paste;
 mod selection;
 use crate::document::Format;
 use selection::SelectionBehavior;
 pub use selection::{NavigationKey, SelectionOptions, SelectionOrigin};
+mod bracket_motion;
 pub mod completion;
+mod delimiter_match;
 pub mod ex;
 mod ex_addresses;
+pub mod ex_execute;
+pub mod ex_files;
 pub(crate) mod ex_global;
 mod ex_history;
-pub mod ex_files;
-pub mod ex_execute;
-mod substitute_confirmation;
 mod global_confirmation;
 pub mod insert_motion;
-mod number_change;
 mod normal_info;
-mod bracket_motion;
-mod delimiter_match;
+mod number_change;
+mod substitute_confirmation;
 use bracket_motion::{bracket_target, BracketMotion};
-pub mod layout_motion;
-mod reflow;
 mod indentation;
-mod literal_input;
-mod insert_controls;
 mod input_keys;
-mod status;
-mod native_actions;
+mod insert_controls;
 mod keypad;
+pub mod layout_motion;
+mod literal_input;
+mod native_actions;
+mod reflow;
+mod status;
 pub use keypad::valid_keypad_code;
 pub use native_actions::{NativeAction, NativeActionKind};
 mod whitespace;
 pub use whitespace::VisibleWhitespaceSetting;
-pub mod search_regex;
 pub mod search_presentation;
-pub use search_presentation::{SearchPresentation, SearchPresentationKey, IncrementalSearchPreview};
+pub mod search_regex;
 use search_presentation::{search_destination_with_navigation, search_match_with_navigation};
+pub use search_presentation::{
+    IncrementalSearchPreview, SearchPresentation, SearchPresentationKey,
+};
+mod abbreviations;
+pub mod mappings;
+pub(crate) mod options;
+pub(crate) mod script_queries;
+pub(crate) mod scripting;
+pub mod startup;
 pub mod text_object;
 pub mod visual_block;
 pub mod window;
-pub mod startup;
-pub mod mappings;
-mod abbreviations;
-pub(crate) mod options;
-pub(crate) mod scripting;
-pub(crate) mod script_queries;
 
 mod command_line_completion;
 mod command_line_edit;
 mod command_line_register;
-mod special_registers;
 mod marks;
+mod special_registers;
 pub(crate) use marks::AffectedMarks;
-mod filename_candidates;
-mod input_assistance;
-#[cfg(test)]
-mod smart_quote_commands_tests;
 #[cfg(test)]
 mod code_performance_tests;
+mod filename_candidates;
+mod input_assistance;
 mod line_mode;
-mod registers;
-mod sort;
-mod typing_style;
-mod tables;
 mod native_link;
-pub use tables::TableSelectionExtent;
+mod registers;
+#[cfg(test)]
+mod smart_quote_commands_tests;
+mod sort;
+mod tables;
+mod typing_style;
 pub use command_line_edit::{CommandLineEditAction, CommandLineEditRequest, CommandLineSnapshot};
 pub use line_mode::{LineLocation, LineMode};
-mod text;
-mod snapshot_motion;
+pub use tables::TableSelectionExtent;
 mod motion;
+mod snapshot_motion;
+mod text;
 mod word_snapshot;
 use snapshot_motion::{matching_pair, move_sentence};
 
@@ -90,9 +92,9 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::document::{
     Association, BoundaryAffinity, DeletionRecovery, Document, DocumentError, DocumentId,
     FileFormat, FormattedPayloadEdit, FormattedPayloadEditRequest, FormattedTextPayload,
-    HardLineSnapshot, HistoryRestorationSnapshot,
-    MappingOutcome, ModelRequest, ModelTransactionError, PositionError, PositionMap,
-    PreparedModelTransaction, Revision, TextAnchor, TextEdit, UnresolvableAnchor,
+    HardLineSnapshot, HistoryRestorationSnapshot, MappingOutcome, ModelRequest,
+    ModelTransactionError, PositionError, PositionMap, PreparedModelTransaction, Revision,
+    TextAnchor, TextEdit, UnresolvableAnchor,
 };
 use crate::layout::{LayoutError, LayoutSnapshot};
 use clipboard::{ClipboardCommandContext, ClipboardWriteRequest};
@@ -102,22 +104,25 @@ use ex_execute::{
     ExNavigation, ExNormalRequest, ExOptionEffect, ExOptionName, ExOptionValue, ExOutcome,
     ExRegisterEffectKind, ExRegisterKind, ExRegisterReader, ExRegisterValue,
 };
-use insert_motion::{ctrl_u_delete_range_since_snapshot, ctrl_w_delete_range_with_keywords, ctrl_w_delete_range_snapshot};
+use insert_motion::{
+    ctrl_u_delete_range_since_snapshot, ctrl_w_delete_range_snapshot,
+    ctrl_w_delete_range_with_keywords,
+};
 use layout_motion::{
     align_viewport, g0, g_caret, g_dollar_for_document, gj, gk, screen_motion, viewport_line,
-    HorizontalScroll, LayoutMotionError, ScreenMotion, Viewport, ViewportAlignment, ViewportLine, VisualPosition,
+    HorizontalScroll, LayoutMotionError, ScreenMotion, Viewport, ViewportAlignment, ViewportLine,
+    VisualPosition,
 };
-use registers::{is_valid_register, DeletionClass, RegisterReadContext, RegisterWriteEffect};
 pub(crate) use registers::Registers;
+use registers::{is_valid_register, DeletionClass, RegisterReadContext, RegisterWriteEffect};
 pub use registers::{
     RegisterKind, RegisterReadError, RegisterValue, RegisterValueError, RegisterWriteError,
 };
 use text::{
     advance_graphemes, find_character, first_non_blank, grapheme_column, grapheme_range_at,
     is_grapheme_boundary, last_grapheme_on_line, last_non_blank, line_count, line_end, line_range,
-    line_start, linewise_range, move_horizontal, move_vertical,
-    move_word_backward, move_word_end, move_word_forward,
-    next_grapheme_boundary, next_line_start, normalize_normal_cursor,
+    line_start, linewise_range, move_horizontal, move_vertical, move_word_backward, move_word_end,
+    move_word_forward, next_grapheme_boundary, next_line_start, normalize_normal_cursor,
     normalize_normal_cursor_snapshot, nth_line_start, position_at_column,
     previous_grapheme_boundary, repeat_find_character,
 };
@@ -200,7 +205,10 @@ pub enum CommandLineKind {
 pub enum Key {
     NativeAction(NativeAction),
     /// Vim keypad code (20..31 or 40..49), with the usual modifier bits.
-    Keypad { code: u8, modifiers: u8 },
+    Keypad {
+        code: u8,
+        modifiers: u8,
+    },
     Char(char),
     Escape,
     Enter,
@@ -237,9 +245,15 @@ pub enum Key {
     PageDown,
     Ctrl(char),
     /// Function key 1..=35; modifiers are Shift=1, Control=2, Alt=4, Command=8.
-    Function { number: u8, modifiers: u8 },
+    Function {
+        number: u8,
+        modifiers: u8,
+    },
     /// Native navigation with Shift/Control/Alt/Command modifier bits.
-    ModifiedNavigation { key: NavigationKey, modifiers: u8 },
+    ModifiedNavigation {
+        key: NavigationKey,
+        modifiers: u8,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -397,7 +411,10 @@ impl CommandOutput {
     /// Policy refusals are ordinary command diagnostics, including through the
     /// native effect batch, rather than an opaque transport failure.
     pub(crate) fn not_modifiable() -> Self {
-        let mut output = Self { status: CommandStatus::Error(DocumentError::NotModifiable.to_string()), ..Self::complete() };
+        let mut output = Self {
+            status: CommandStatus::Error(DocumentError::NotModifiable.to_string()),
+            ..Self::complete()
+        };
         scripting::surface_error_text(&mut output);
         output
     }
@@ -1127,20 +1144,36 @@ pub(crate) struct ExNormalReplayPlan {
 }
 
 impl ExNormalReplayPlan {
-    pub(crate) fn bound_target(&self, document: &Document, index: usize) -> Result<Option<ExNormalTarget>, PositionError> {
-        let Some(mut target) = self.targets[index] else { return Ok(None); };
+    pub(crate) fn bound_target(
+        &self,
+        document: &Document,
+        index: usize,
+    ) -> Result<Option<ExNormalTarget>, PositionError> {
+        let Some(mut target) = self.targets[index] else {
+            return Ok(None);
+        };
         if let Some(map) = self.global_map.as_ref() {
             if let Some(source) = target.source {
                 target.source = match map.source_position_map() {
-                    Some(source_map) if target.is_physical_line() => match rebase_physical_line(document, &target, source_map)? {
-                        Some((start, end)) => { target.source_end = Some(end); Some(start) }
-                        None => return Ok(None),
-                    },
-                    Some(source_map) => match source_map.map_source_point(source,
-                        Association::AfterInsertion, DeletionRecovery::PreferFollowingThenPreceding)? {
-                        MappingOutcome::Exact(point) | MappingOutcome::Moved(point)
+                    Some(source_map) if target.is_physical_line() => {
+                        match rebase_physical_line(document, &target, source_map)? {
+                            Some((start, end)) => {
+                                target.source_end = Some(end);
+                                Some(start)
+                            }
+                            None => return Ok(None),
+                        }
+                    }
+                    Some(source_map) => match source_map.map_source_point(
+                        source,
+                        Association::AfterInsertion,
+                        DeletionRecovery::PreferFollowingThenPreceding,
+                    )? {
+                        MappingOutcome::Exact(point)
+                        | MappingOutcome::Moved(point)
                         | MappingOutcome::RecoveredFromProvenance(point) => Some(point),
-                        MappingOutcome::CollapsedByDeletion(_) | MappingOutcome::Ambiguous(_)
+                        MappingOutcome::CollapsedByDeletion(_)
+                        | MappingOutcome::Ambiguous(_)
                         | MappingOutcome::Unresolvable(_) => return Ok(None),
                     },
                     None if source.revision() == map.target_revision() => Some(source),
@@ -1148,10 +1181,16 @@ impl ExNormalReplayPlan {
                 };
             }
             target.anchor = match map.map_text_anchor(target.anchor)? {
-                MappingOutcome::Exact(anchor) | MappingOutcome::Moved(anchor)
+                MappingOutcome::Exact(anchor)
+                | MappingOutcome::Moved(anchor)
                 | MappingOutcome::RecoveredFromProvenance(anchor) => anchor,
-                MappingOutcome::CollapsedByDeletion(_) | MappingOutcome::Ambiguous(_)
-                | MappingOutcome::Unresolvable(_) if target.source.is_none() => return Ok(None),
+                MappingOutcome::CollapsedByDeletion(_)
+                | MappingOutcome::Ambiguous(_)
+                | MappingOutcome::Unresolvable(_)
+                    if target.source.is_none() =>
+                {
+                    return Ok(None)
+                }
                 _ => target.anchor,
             };
         }
@@ -1182,7 +1221,10 @@ enum RepeatTarget {
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum RepeatAction {
     Noop,
-    NumberChange { count: usize, subtract: bool },
+    NumberChange {
+        count: usize,
+        subtract: bool,
+    },
     DeleteForward {
         count: usize,
     },
@@ -1246,14 +1288,26 @@ struct MotionExtent {
     kind: MotionKind,
 }
 
-fn text_object_extent(document: &Document, object: TextObject, mut range: Range<usize>) -> MotionExtent {
+fn text_object_extent(
+    document: &Document,
+    object: TextObject,
+    mut range: Range<usize>,
+) -> MotionExtent {
     if object.kind == TextObjectKind::Paragraph && document.format().is_literal() {
         if let Ok(last) = document.hard_line_snapshot().line_at_offset(range.end) {
-            if range.end == last.content_range().end { range.end = last.linewise_range().end; }
+            if range.end == last.content_range().end {
+                range.end = last.linewise_range().end;
+            }
         }
-        MotionExtent { range, kind: MotionKind::Linewise }
+        MotionExtent {
+            range,
+            kind: MotionKind::Linewise,
+        }
     } else {
-        MotionExtent { range, kind: MotionKind::Characterwise }
+        MotionExtent {
+            range,
+            kind: MotionKind::Characterwise,
+        }
     }
 }
 
@@ -1511,17 +1565,36 @@ impl Default for CommandInterpreter {
 
 impl CommandInterpreter {
     fn rebase_insert_source_positions(&mut self, map: &PositionMap) -> Result<bool, PositionError> {
-        let Some(session) = self.insert_session.as_mut() else { return Ok(true); };
+        let Some(session) = self.insert_session.as_mut() else {
+            return Ok(true);
+        };
         for (point, association) in [
             (&mut session.source_destination, Association::AfterInsertion),
             (&mut session.source_floor, Association::BeforeInsertion),
         ] {
-            let Some(previous) = *point else { continue; };
-            if previous.revision() == map.target_revision() { continue; }
-            if previous.revision() != map.source_revision() { return Ok(false); }
-            let Some(source_map) = map.source_position_map() else { return Ok(false); };
-            let Some(next) = source_map.map_source_point(previous, association,
-                DeletionRecovery::PreferFollowingThenPreceding)?.value().copied() else { return Ok(false); };
+            let Some(previous) = *point else {
+                continue;
+            };
+            if previous.revision() == map.target_revision() {
+                continue;
+            }
+            if previous.revision() != map.source_revision() {
+                return Ok(false);
+            }
+            let Some(source_map) = map.source_position_map() else {
+                return Ok(false);
+            };
+            let Some(next) = source_map
+                .map_source_point(
+                    previous,
+                    association,
+                    DeletionRecovery::PreferFollowingThenPreceding,
+                )?
+                .value()
+                .copied()
+            else {
+                return Ok(false);
+            };
             *point = Some(next);
         }
         Ok(true)
@@ -1700,15 +1773,19 @@ impl CommandInterpreter {
         self.drop_register.clone_from(&state.drop_register);
         let previous = self.marks.get(&'\'').copied();
         self.marks.clone_from(&state.marks);
-        if let Some(previous) = previous { self.marks.insert('\'', previous); }
-        self.file_mark_generations.clone_from(&state.file_mark_generations);
+        if let Some(previous) = previous {
+            self.marks.insert('\'', previous);
+        }
+        self.file_mark_generations
+            .clone_from(&state.file_mark_generations);
         self.search_history.clone_from(&state.search_history);
         self.ex_history.clone_from(&state.ex_history);
         self.last_command_line.clone_from(&state.last_command_line);
         self.last_expression.clone_from(&state.last_expression);
         self.affected_insert_unit = state.affected_insert_unit;
         self.line_end_marks.clone_from(&state.line_end_marks);
-        self.expression_history.clone_from(&state.expression_history);
+        self.expression_history
+            .clone_from(&state.expression_history);
         self.ex_state.clone_from(&state.ex_state);
         self.fileformats.clone_from(&state.fileformats);
         self.search_options = state.search_options;
@@ -1723,9 +1800,13 @@ impl CommandInterpreter {
             self.generated_indent = None;
         }
         self.reflow_options = state.reflow_options.clone();
-        self.reflow_options.set_language(self.reflow_language.as_deref());
+        self.reflow_options
+            .set_language(self.reflow_language.as_deref());
         let defaults = state.indentation.defaults();
-        self.reflow_options.set_continuation_defaults(defaults.continue_comments_on_enter, defaults.continue_comments_on_open_line);
+        self.reflow_options.set_continuation_defaults(
+            defaults.continue_comments_on_enter,
+            defaults.continue_comments_on_open_line,
+        );
         self.indentation = state.indentation;
         self.script = state.script.clone();
         self.vim_options.clone_from(&state.vim_options);
@@ -1763,7 +1844,10 @@ impl CommandInterpreter {
         if literal.is_empty() {
             return false;
         }
-        self.last_search = Some((SearchDirection::Forward, search_regex::escape_literal(literal)));
+        self.last_search = Some((
+            SearchDirection::Forward,
+            search_regex::escape_literal(literal),
+        ));
         self.search_highlight_suppressed = false;
         true
     }
@@ -1826,7 +1910,13 @@ impl CommandInterpreter {
         let changes = self
             .changes
             .iter()
-            .map(|offset| make(*offset, Association::AfterInsertion, BoundaryAffinity::Downstream))
+            .map(|offset| {
+                make(
+                    *offset,
+                    Association::AfterInsertion,
+                    BoundaryAffinity::Downstream,
+                )
+            })
             .collect::<Result<_, _>>()?;
         let last_visual = self
             .last_visual
@@ -1898,14 +1988,42 @@ impl CommandInterpreter {
                 })
                 .transpose()?,
             active_visual_was_single_hard_line,
-            pointer_word_origin: self.pointer_word_origin.as_ref().map(|range| {
-                Ok((make(range.start, Association::AfterInsertion, BoundaryAffinity::Downstream)?,
-                    make(range.end, Association::BeforeInsertion, BoundaryAffinity::Upstream)?))
-            }).transpose()?,
-            pointer_character_origin: self.pointer_character_origin.as_ref().map(|range| {
-                Ok((make(range.start, Association::AfterInsertion, BoundaryAffinity::Downstream)?,
-                    make(range.end, Association::BeforeInsertion, BoundaryAffinity::Upstream)?))
-            }).transpose()?,
+            pointer_word_origin: self
+                .pointer_word_origin
+                .as_ref()
+                .map(|range| {
+                    Ok((
+                        make(
+                            range.start,
+                            Association::AfterInsertion,
+                            BoundaryAffinity::Downstream,
+                        )?,
+                        make(
+                            range.end,
+                            Association::BeforeInsertion,
+                            BoundaryAffinity::Upstream,
+                        )?,
+                    ))
+                })
+                .transpose()?,
+            pointer_character_origin: self
+                .pointer_character_origin
+                .as_ref()
+                .map(|range| {
+                    Ok((
+                        make(
+                            range.start,
+                            Association::AfterInsertion,
+                            BoundaryAffinity::Downstream,
+                        )?,
+                        make(
+                            range.end,
+                            Association::BeforeInsertion,
+                            BoundaryAffinity::Upstream,
+                        )?,
+                    ))
+                })
+                .transpose()?,
             marks,
             jumps,
             changes,
@@ -2087,12 +2205,18 @@ impl CommandInterpreter {
         // publishes its validated post-change slot to every view after this
         // position-map preparation, so an inactive view must not discard the
         // shared pre-publication value here.
-        if !next.rebase_insert_source_positions(map)? { return Ok(false); }
+        if !next.rebase_insert_source_positions(map)? {
+            return Ok(false);
+        }
         next.rebase_physical_cursor(map, anchors.cursor.association())?;
-        let source_positions = next.insert_session.as_ref()
+        let source_positions = next
+            .insert_session
+            .as_ref()
             .map(|session| (session.source_destination, session.source_floor));
         next.retire_typing_context();
-        if let (Some(session), Some((destination, floor))) = (next.insert_session.as_mut(), source_positions) {
+        if let (Some(session), Some((destination, floor))) =
+            (next.insert_session.as_mut(), source_positions)
+        {
             session.source_destination = destination;
             session.source_floor = floor;
         }
@@ -2135,7 +2259,9 @@ impl CommandInterpreter {
         }
 
         let mut next = self.clone();
-        if !next.rebase_insert_source_positions(map)? { return Ok(false); }
+        if !next.rebase_insert_source_positions(map)? {
+            return Ok(false);
+        }
 
         if !cursor_was_moved && self.cursor == before.cursor {
             let Some(mapped) = mapped_anchor(map, anchors.cursor)? else {
@@ -2175,25 +2301,31 @@ impl CommandInterpreter {
 
         if self.pointer_word_origin == before.pointer_word_origin {
             next.pointer_word_origin = match anchors.pointer_word_origin {
-                Some((start, end)) => match (mapped_anchor(map, start)?, mapped_anchor(map, end)?) {
-                    (Some(start), Some(end)) if start <= end => Some(start..end),
-                    _ => None,
-                },
+                Some((start, end)) => {
+                    match (mapped_anchor(map, start)?, mapped_anchor(map, end)?) {
+                        (Some(start), Some(end)) if start <= end => Some(start..end),
+                        _ => None,
+                    }
+                }
                 None => None,
             };
         }
 
         if self.pointer_character_origin == before.pointer_character_origin {
             next.pointer_character_origin = match anchors.pointer_character_origin {
-                Some((start, end)) => match (mapped_anchor(map, start)?, mapped_anchor(map, end)?) {
-                    (Some(start), Some(end)) if start <= end => Some(start..end),
-                    _ => None,
-                },
+                Some((start, end)) => {
+                    match (mapped_anchor(map, start)?, mapped_anchor(map, end)?) {
+                        (Some(start), Some(end)) if start <= end => Some(start..end),
+                        _ => None,
+                    }
+                }
                 None => None,
             };
         }
 
-        if !next.rebase_unchanged_marks(before, &anchors.marks, map)? { return Ok(false); }
+        if !next.rebase_unchanged_marks(before, &anchors.marks, map)? {
+            return Ok(false);
+        }
 
         // Jump-list operations only truncate a suffix, append entries, or
         // move the current index. Thus the equal prefix is exactly the set of
@@ -2204,7 +2336,16 @@ impl CommandInterpreter {
             .zip(&self.jumps)
             .take_while(|(old, current)| old == current)
             .count();
-        for (index, anchor) in anchors.jumps.iter().take(if self.jumps_revision == Some(map.target_revision()) { 0 } else { unchanged_jump_prefix }).enumerate() {
+        for (index, anchor) in anchors
+            .jumps
+            .iter()
+            .take(if self.jumps_revision == Some(map.target_revision()) {
+                0
+            } else {
+                unchanged_jump_prefix
+            })
+            .enumerate()
+        {
             let Some(mapped) = mapped_anchor(map, *anchor)? else {
                 return Ok(false);
             };
@@ -2243,7 +2384,9 @@ impl CommandInterpreter {
             && self.last_visual
                 == before.visual_anchor.map(|anchor| VisualMemory {
                     exclusive: before.selection_exclusive,
-                    mode: self.last_visual.filter(|memory| memory.mode == Mode::VisualLine)
+                    mode: self
+                        .last_visual
+                        .filter(|memory| memory.mode == Mode::VisualLine)
                         .map_or(before.mode, |memory| memory.mode),
                     anchor,
                     active: before.cursor,
@@ -2268,11 +2411,19 @@ impl CommandInterpreter {
                     // map behavior used for cross-line selections, whose
                     // deleted endpoints collapse to the surviving boundary.
                     let lines = document.hard_line_snapshot();
-                    memory.anchor = normalize_normal_cursor_document(document, &lines,
-                        memory.anchor.min(document.projection().text_tree().byte_len()),
+                    memory.anchor = normalize_normal_cursor_document(
+                        document,
+                        &lines,
+                        memory
+                            .anchor
+                            .min(document.projection().text_tree().byte_len()),
                     );
-                    memory.active = normalize_normal_cursor_document(document, &lines,
-                        memory.active.min(document.projection().text_tree().byte_len()),
+                    memory.active = normalize_normal_cursor_document(
+                        document,
+                        &lines,
+                        memory
+                            .active
+                            .min(document.projection().text_tree().byte_len()),
                     );
                 } else {
                     let (Some(mapped_anchor), Some(active)) = (
@@ -2287,10 +2438,16 @@ impl CommandInterpreter {
                 next.last_visual = Some(memory);
             }
         } else if self.last_visual == before.visual_block_memory()
-            || before.mode == Mode::VisualBlock && self.last_visual.is_some_and(|memory| {
-                before.visual_block_memory().is_some_and(|old| memory.anchor == old.anchor && memory.active == old.active
-                    && (memory.mode == Mode::VisualLine || memory.mode == Mode::VisualBlock && memory.block == old.block))
-            }) {
+            || before.mode == Mode::VisualBlock
+                && self.last_visual.is_some_and(|memory| {
+                    before.visual_block_memory().is_some_and(|old| {
+                        memory.anchor == old.anchor
+                            && memory.active == old.active
+                            && (memory.mode == Mode::VisualLine
+                                || memory.mode == Mode::VisualBlock && memory.block == old.block)
+                    })
+                })
+        {
             if let (Some(mut memory), Some((anchor, active))) =
                 (self.last_visual, anchors.visual_block_memory)
             {
@@ -2305,8 +2462,11 @@ impl CommandInterpreter {
             }
         }
 
-        if matches!(before.mode, Mode::VisualCharacter | Mode::VisualLine | Mode::VisualBlock)
-            && next.last_visual.is_some() {
+        if matches!(
+            before.mode,
+            Mode::VisualCharacter | Mode::VisualLine | Mode::VisualBlock
+        ) && next.last_visual.is_some()
+        {
             // Recreated memory can have the same numeric extent as an older
             // selection while its freshly assigned marks still name the old
             // snapshot. Always derive those marks from the mapped memory.
@@ -2424,7 +2584,10 @@ impl CommandInterpreter {
             return self.mode == Mode::VisualBlock
                 || self.mode == Mode::VisualLine && self.line_mode == LineMode::Visual;
         }
-        if matches!(event, InputEvent::Key(Key::PasteClipboard | Key::PasteClipboardMatchingStyle)) {
+        if matches!(
+            event,
+            InputEvent::Key(Key::PasteClipboard | Key::PasteClipboardMatchingStyle)
+        ) {
             return self.mode == Mode::VisualBlock
                 || self.mode == Mode::VisualLine && self.line_mode == LineMode::Visual
                 || self.register_is_blockwise_with_context(document, Some('+'), clipboard);
@@ -2432,22 +2595,43 @@ impl CommandInterpreter {
         if self.substitute_confirmation.is_some() {
             // A confirmed :global prepares its next invocation's displayed
             // rows against the revision its previous answer published.
-            if self.awaits_substitute_continuation() { return self.line_mode == LineMode::Visual; }
+            if self.awaits_substitute_continuation() {
+                return self.line_mode == LineMode::Visual;
+            }
             return substitute_confirmation::scroll_motion(event).is_some();
         }
-        if self.mapping_applies(event) { return false; }
-        if self.is_text_selection() && self.mode == Mode::VisualBlock { return true; }
-        if matches!(self.pending, Pending::G { .. }) && matches!(event, InputEvent::Key(Key::Ctrl('h' | 'H'))) { return true; }
+        if self.mapping_applies(event) {
+            return false;
+        }
+        if self.is_text_selection() && self.mode == Mode::VisualBlock {
+            return true;
+        }
+        if matches!(self.pending, Pending::G { .. })
+            && matches!(event, InputEvent::Key(Key::Ctrl('h' | 'H')))
+        {
+            return true;
+        }
         let normalized = match event {
             InputEvent::Key(key) => Some(InputEvent::Key(self.normalized_input_key(*key))),
             InputEvent::Text(_) => None,
         };
         let event = normalized.as_ref().unwrap_or(event);
-        let navigation_event = match event { InputEvent::Key(Key::ModifiedNavigation { key, .. }) => Some(InputEvent::Key(key.key())), _ => None };
+        let navigation_event = match event {
+            InputEvent::Key(Key::ModifiedNavigation { key, .. }) => {
+                Some(InputEvent::Key(key.key()))
+            }
+            _ => None,
+        };
         let event = navigation_event.as_ref().unwrap_or(event);
-        if self.is_cancel_input(event) || self.is_register_cancel_input(event) { return false; }
-        if self.insert_control_g_pending() { return false; }
-        if self.handles_literal_input(event) { return false; }
+        if self.is_cancel_input(event) || self.is_register_cancel_input(event) {
+            return false;
+        }
+        if self.insert_control_g_pending() {
+            return false;
+        }
+        if self.handles_literal_input(event) {
+            return false;
+        }
         if matches!(event, InputEvent::Key(Key::SelectAll)) {
             return false;
         }
@@ -2457,16 +2641,26 @@ impl CommandInterpreter {
         if self.mode == Mode::CommandLine {
             return matches!(event, InputEvent::Key(Key::Enter))
                 && self.command_line_state.as_ref().is_some_and(|state| {
-                    state.return_mode == Mode::VisualBlock || state.kind == CommandLineKind::Ex
-                        && self.line_mode == LineMode::Visual
-                        && parse_ex(&state.buffer.input).is_ok_and(|command|
-                            ex_addresses::ex_command_requires_visual_layout(&command,
-                                self.global_replay_depth > 0))
+                    state.return_mode == Mode::VisualBlock
+                        || state.kind == CommandLineKind::Ex
+                            && self.line_mode == LineMode::Visual
+                            && parse_ex(&state.buffer.input).is_ok_and(|command| {
+                                ex_addresses::ex_command_requires_visual_layout(
+                                    &command,
+                                    self.global_replay_depth > 0,
+                                )
+                            })
                 });
         }
         if self.line_mode == LineMode::Visual
-            && matches!(self.mode, Mode::VisualCharacter | Mode::VisualLine | Mode::VisualBlock)
-            && matches!(event, InputEvent::Key(Key::Char(':'))) { return true; }
+            && matches!(
+                self.mode,
+                Mode::VisualCharacter | Mode::VisualLine | Mode::VisualBlock
+            )
+            && matches!(event, InputEvent::Key(Key::Char(':')))
+        {
+            return true;
+        }
         if self.visual_block_insert.is_some() {
             return false;
         }
@@ -2475,7 +2669,11 @@ impl CommandInterpreter {
         }
         if self.line_mode == LineMode::Visual
             && (self.mode == Mode::VisualLine
-                || self.mode == Mode::VisualCharacter && matches!(event, InputEvent::Key(Key::Char('X' | 'D' | 'C' | 'S' | 'R' | 'Y')))
+                || self.mode == Mode::VisualCharacter
+                    && matches!(
+                        event,
+                        InputEvent::Key(Key::Char('X' | 'D' | 'C' | 'S' | 'R' | 'Y'))
+                    )
                 || matches!(event,InputEvent::Key(key) if self.mode_line_key(*key)))
         {
             return true;
@@ -2517,7 +2715,8 @@ impl CommandInterpreter {
             Mode::Normal | Mode::VisualCharacter | Mode::VisualLine
         ) {
             if let Pending::Operator(pending) = self.pending {
-                if pending.g_prefix && matches!(*key, Key::Char('j' | 'k' | '0' | '^' | '$' | 'm')) {
+                if pending.g_prefix && matches!(*key, Key::Char('j' | 'k' | '0' | '^' | '$' | 'm'))
+                {
                     return true;
                 }
                 if !pending.g_prefix && matches!(*key, Key::Char('H' | 'M' | 'L')) {
@@ -2589,16 +2788,27 @@ impl CommandInterpreter {
     }
 
     pub(crate) fn is_ex_address_layout_input(&self, event: &InputEvent) -> bool {
-        self.line_mode == LineMode::Visual && (self.awaits_substitute_continuation()
-            || self.mode == Mode::CommandLine
-                && matches!(event, InputEvent::Key(key) if self.normalized_input_key(*key) == Key::Enter)
-                && self.command_line_state.as_ref().is_some_and(|state| state.kind == CommandLineKind::Ex))
+        self.line_mode == LineMode::Visual
+            && (self.awaits_substitute_continuation()
+                || self.mode == Mode::CommandLine
+                    && matches!(event, InputEvent::Key(key) if self.normalized_input_key(*key) == Key::Enter)
+                    && self
+                        .command_line_state
+                        .as_ref()
+                        .is_some_and(|state| state.kind == CommandLineKind::Ex))
     }
 
     pub(crate) fn is_counted_viewport_alignment_input(&self, event: &InputEvent) -> bool {
-        matches!(self.mode, Mode::Normal | Mode::VisualCharacter | Mode::VisualLine | Mode::VisualBlock)
-            && matches!(self.pending, Pending::Z { count_explicit: true, .. })
-            && matches!(event, InputEvent::Key(key)
+        matches!(
+            self.mode,
+            Mode::Normal | Mode::VisualCharacter | Mode::VisualLine | Mode::VisualBlock
+        ) && matches!(
+            self.pending,
+            Pending::Z {
+                count_explicit: true,
+                ..
+            }
+        ) && matches!(event, InputEvent::Key(key)
                 if matches!(self.normalized_input_key(*key), Key::Char('t' | 'z' | 'b' | '.' | '-') | Key::Enter))
     }
 
@@ -2619,7 +2829,9 @@ impl CommandInterpreter {
             InputEvent::Text(_) => None,
         };
         let event = normalized.as_ref().unwrap_or(event);
-        if self.is_cancel_input(event) { return false; }
+        if self.is_cancel_input(event) {
+            return false;
+        }
         if self.register_pending || self.count_overflowed || self.visual_block_insert.is_some() {
             return true;
         }
@@ -2634,8 +2846,12 @@ impl CommandInterpreter {
                 match self.pending {
                     Pending::None => match *key {
                         Key::Char('0') => self.count.is_some(),
-                        Key::Char('1'..='9' | '"' | 'g' | 'z' | 'r' | 'f' | 'F' | 't' | 'T' | '[' | ']')
-                        | Key::Char('i' | 'a' | 'm' | '`' | '\'' | 'q' | '@' | '/' | '?' | ':') => true,
+                        Key::Char(
+                            '1'..='9' | '"' | 'g' | 'z' | 'r' | 'f' | 'F' | 't' | 'T' | '[' | ']',
+                        )
+                        | Key::Char('i' | 'a' | 'm' | '`' | '\'' | 'q' | '@' | '/' | '?' | ':') => {
+                            true
+                        }
                         Key::Char('H' | 'M' | 'L')
                         | Key::PageDown
                         | Key::PageUp
@@ -2655,8 +2871,23 @@ impl CommandInterpreter {
                     Pending::G { .. } => {
                         !matches!(
                             *key,
-                            Key::Char('g' | 'e' | 'E' | '_' | '*' | '#' | 'v' | '~' | 'u' | 'U' | '?' | 'J' | 'I' | 'i' | 'o' | 'M')
-                                | Key::Char('n' | 'N' | ';' | ',')
+                            Key::Char(
+                                'g' | 'e'
+                                    | 'E'
+                                    | '_'
+                                    | '*'
+                                    | '#'
+                                    | 'v'
+                                    | '~'
+                                    | 'u'
+                                    | 'U'
+                                    | '?'
+                                    | 'J'
+                                    | 'I'
+                                    | 'i'
+                                    | 'o'
+                                    | 'M'
+                            ) | Key::Char('n' | 'N' | ';' | ',')
                                 | Key::Char('q' | 'w')
                                 | Key::Char('j' | 'k' | '0' | '^' | '$' | 'm')
                         ) && !(self.mode == Mode::Normal && matches!(*key, Key::Char('p' | 'P')))
@@ -2666,7 +2897,9 @@ impl CommandInterpreter {
                     Pending::VisualTextObject { .. } => {
                         !matches!(*key, Key::Char(key) if TextObjectKind::from_vim_key(key).is_some())
                     }
-                    Pending::JumpMark { .. } => !matches!(*key, Key::Char(name) if marks::valid_mark(name)),
+                    Pending::JumpMark { .. } => {
+                        !matches!(*key, Key::Char(name) if marks::valid_mark(name))
+                    }
                     _ => false,
                 }
             }
@@ -2678,8 +2911,12 @@ impl CommandInterpreter {
     }
 
     /// Native gutters and Ex share this view-local presentation option.
-    pub fn number(&self) -> bool { self.number }
-    pub fn set_number(&mut self, enabled: bool) { self.number = enabled; }
+    pub fn number(&self) -> bool {
+        self.number
+    }
+    pub fn set_number(&mut self, enabled: bool) {
+        self.number = enabled;
+    }
 
     pub(crate) fn set_layout_options(&mut self, wrap: bool) {
         self.wrap = wrap;
@@ -2724,7 +2961,8 @@ impl CommandInterpreter {
         self.table_tab_selection = false;
         self.retire_typing_context();
         self.mode = Mode::Normal;
-        self.cursor = normalize_normal_cursor_document(document, &document.hard_line_snapshot(), cursor);
+        self.cursor =
+            normalize_normal_cursor_document(document, &document.hard_line_snapshot(), cursor);
         self.boundary_affinity = restoration.cursor().affinity();
         self.visual_position = None;
         self.desired_x = None;
@@ -2882,16 +3120,18 @@ impl CommandInterpreter {
             });
             return VisualBlockRebindStatus::Cancelled;
         };
-        let mut selection =
-            match BlockSelection::new(snapshot.stamp(anchor.point), snapshot.stamp(active.point), block.anchor_x, block.active_x) {
-                Ok(selection) => selection,
-                Err(error) => {
-                    self.cancel_visual_block_rebind(VisualBlockRebindError::InvalidSelection(
-                        error,
-                    ));
-                    return VisualBlockRebindStatus::Cancelled;
-                }
-            };
+        let mut selection = match BlockSelection::new(
+            snapshot.stamp(anchor.point),
+            snapshot.stamp(active.point),
+            block.anchor_x,
+            block.active_x,
+        ) {
+            Ok(selection) => selection,
+            Err(error) => {
+                self.cancel_visual_block_rebind(VisualBlockRebindError::InvalidSelection(error));
+                return VisualBlockRebindStatus::Cancelled;
+            }
+        };
         if let Err(error) = selection.update_inclusive_rectangle(snapshot) {
             self.cancel_visual_block_rebind(VisualBlockRebindError::InvalidSelection(error));
             return VisualBlockRebindStatus::Cancelled;
@@ -2976,11 +3216,21 @@ impl CommandInterpreter {
     /// the capabilities it captured for that exact turn.
     pub(crate) fn stored_register_names(&self) -> Vec<char> {
         let mut names = self.registers.names();
-        if self.last_search.is_some() { names.push('/'); }
-        if self.last_command_line.is_some() { names.push(':'); }
-        if self.drop_register.is_some() { names.push('~'); }
-        if self.alternate_artifact.is_some() { names.push('#'); }
-        if self.current_artifact.is_some() { names.push('%'); }
+        if self.last_search.is_some() {
+            names.push('/');
+        }
+        if self.last_command_line.is_some() {
+            names.push(':');
+        }
+        if self.drop_register.is_some() {
+            names.push('~');
+        }
+        if self.alternate_artifact.is_some() {
+            names.push('#');
+        }
+        if self.current_artifact.is_some() {
+            names.push('%');
+        }
         names.sort_unstable();
         names
     }
@@ -2989,7 +3239,10 @@ impl CommandInterpreter {
     /// `position_revision()` and are exposed only to the coordinator/FFI
     /// composition boundary for immutable command-result snapshots.
     pub(crate) fn mark_positions(&self) -> impl Iterator<Item = (char, usize)> + '_ {
-        self.marks.iter().filter(|(name, _)| self.mark_offset(**name).is_some()).map(|(name, offset)| (*name, *offset))
+        self.marks
+            .iter()
+            .filter(|(name, _)| self.mark_offset(**name).is_some())
+            .map(|(name, offset)| (*name, *offset))
     }
 
     /// Jump locations from oldest to newest plus the current list index.
@@ -3010,12 +3263,17 @@ impl CommandInterpreter {
         clipboard: &ClipboardCommandContext,
         name: char,
     ) -> Result<Option<RegisterValue>, RegisterReadError> {
-        if let Some(value) = self.read_special_register(document, name) { return value; }
+        if let Some(value) = self.read_special_register(document, name) {
+            return value;
+        }
         self.registers.read(
             self.clipboard_register(name),
             RegisterReadContext::new(
                 clipboard,
-                document.artifact_binding().map(|binding| binding.path()).or(self.current_artifact.as_ref()),
+                document
+                    .artifact_binding()
+                    .map(|binding| binding.path())
+                    .or(self.current_artifact.as_ref()),
             ),
         )
     }
@@ -3062,7 +3320,9 @@ impl CommandInterpreter {
             return false;
         }
         let resume_native_insert = !extend_selection && self.is_native_selection();
-        let character_origin = extend_selection.then(|| self.pointer_character_origin.clone()).flatten();
+        let character_origin = extend_selection
+            .then(|| self.pointer_character_origin.clone())
+            .flatten();
         self.pointer_word_origin = None;
         self.pointer_character_origin = None;
         self.table_cells = None;
@@ -3088,13 +3348,23 @@ impl CommandInterpreter {
             self.selection_exclusive = false;
         }
 
-        let (cursor, affinity) = Self::pointer_position(document, offset, affinity, self.mode, self.is_text_selection());
+        let (cursor, affinity) = Self::pointer_position(
+            document,
+            offset,
+            affinity,
+            self.mode,
+            self.is_text_selection(),
+        );
         let mut cursor = cursor;
         if self.is_native_selection() {
             if let Some(origin) = character_origin {
                 let backwards = offset <= origin.start;
                 self.visual_anchor = Some(if backwards { origin.end } else { origin.start });
-                cursor = if backwards { offset.min(origin.start) } else { offset.max(origin.end) };
+                cursor = if backwards {
+                    offset.min(origin.start)
+                } else {
+                    offset.max(origin.end)
+                };
                 self.pointer_character_origin = Some(origin);
             }
         }
@@ -3112,7 +3382,11 @@ impl CommandInterpreter {
         self.clear_pending();
         if resume_native_insert && matches!(self.mode, Mode::Insert | Mode::Replace) {
             self.start_insert_session(
-                if self.mode == Mode::Replace { InsertPlacement::Replace } else { InsertPlacement::Before },
+                if self.mode == Mode::Replace {
+                    InsertPlacement::Replace
+                } else {
+                    InsertPlacement::Before
+                },
                 1,
                 None,
             );
@@ -3245,8 +3519,14 @@ impl CommandInterpreter {
         }
     }
 
-    pub fn handle(&mut self, document: &mut Document, event: InputEvent) -> Result<CommandOutput, DocumentError> {
-        self.track_headless_marks(document, |commands, document| commands.handle_untracked(document, event))
+    pub fn handle(
+        &mut self,
+        document: &mut Document,
+        event: InputEvent,
+    ) -> Result<CommandOutput, DocumentError> {
+        self.track_headless_marks(document, |commands, document| {
+            commands.handle_untracked(document, event)
+        })
     }
 
     fn handle_untracked(
@@ -3260,11 +3540,17 @@ impl CommandInterpreter {
         if matches!(event, InputEvent::Key(Key::CopySelection)) {
             return self.copy_platform_selection(document, None);
         }
-        if let InputEvent::Key(key @ (Key::PasteClipboard | Key::PasteClipboardMatchingStyle)) = event {
+        if let InputEvent::Key(key @ (Key::PasteClipboard | Key::PasteClipboardMatchingStyle)) =
+            event
+        {
             return self.paste_platform_clipboard(document, None, key, None);
         }
-        if let Some(output) = self.handle_mapping(document, &event)? { return Ok(output); }
-        if let Some(output) = self.handle_cmd_key(document, &event) { return Ok(output); }
+        if let Some(output) = self.handle_mapping(document, &event)? {
+            return Ok(output);
+        }
+        if let Some(output) = self.handle_cmd_key(document, &event) {
+            return Ok(output);
+        }
         if let Some((mut output, consumed)) = self.handle_abbreviation(document, &event)? {
             if !consumed {
                 self.expanding_abbreviation = true;
@@ -3279,21 +3565,23 @@ impl CommandInterpreter {
         let image_navigation_revision = document.revision();
         let model_checkpoint = document.begin_command_checkpoint();
         let checkpoint = self.clone();
-        if !self.literal_input_pending() && matches!(
-            &event,
-            InputEvent::Key(
-                Key::Left
-                    | Key::Right
-                    | Key::WordLeft
-                    | Key::WordRight
-                    | Key::Up
-                    | Key::Down
-                    | Key::Home
-                    | Key::End
-                    | Key::PageUp
-                    | Key::PageDown
+        if !self.literal_input_pending()
+            && matches!(
+                &event,
+                InputEvent::Key(
+                    Key::Left
+                        | Key::Right
+                        | Key::WordLeft
+                        | Key::WordRight
+                        | Key::Up
+                        | Key::Down
+                        | Key::Home
+                        | Key::End
+                        | Key::PageUp
+                        | Key::PageDown
+                )
             )
-        ) {
+        {
             self.retire_typing_context();
         }
         let edit_group_depth = document.edit_group_depth();
@@ -3302,17 +3590,26 @@ impl CommandInterpreter {
             || !self.handles_literal_input(&event) && Self::is_paragraph_navigation_input(&event);
         self.record_event(&event);
         let vertical_key = Self::table_exit_key(&event);
-        let result = self.handle_table_input(document, &event).and_then(|table_output| {
-            if table_output.is_some() { return Ok(table_output); }
-            self.handle_selection_input(document, &event, None)
-        }).and_then(|output| {
-            match output {
+        let result = self
+            .handle_table_input(document, &event)
+            .and_then(|table_output| {
+                if table_output.is_some() {
+                    return Ok(table_output);
+                }
+                self.handle_selection_input(document, &event, None)
+            })
+            .and_then(|output| match output {
                 Some(output) => Ok(output),
                 None => self.dispatch_event(document, event),
-            }
-        });
+            });
         let result = result.and_then(|mut output| {
-            self.select_image_after_navigation(document, &checkpoint, image_navigation_revision, image_navigation, &mut output)?;
+            self.select_image_after_navigation(
+                document,
+                &checkpoint,
+                image_navigation_revision,
+                image_navigation,
+                &mut output,
+            )?;
             Ok(output)
         });
         match result {
@@ -3323,7 +3620,13 @@ impl CommandInterpreter {
                 self.finish_select_visual_once(&output);
                 self.finish_insert_normal_once(document, &mut output);
                 self.finish_explicit_register_prefix(&output);
-                self.finish_normal_table_exit(document, &checkpoint, vertical_key, None, &mut output);
+                self.finish_normal_table_exit(
+                    document,
+                    &checkpoint,
+                    vertical_key,
+                    None,
+                    &mut output,
+                );
                 self.position_revision = Some(document.revision());
                 self.finish_clipboard_writes(&mut output);
                 self.invalidate_changed_incremental_navigation();
@@ -3363,7 +3666,9 @@ impl CommandInterpreter {
         event: InputEvent,
         context: &mut LayoutCommandContext<'_>,
     ) -> Result<CommandOutput, DocumentError> {
-        self.track_headless_marks(document, |commands, document| commands.handle_with_layout_untracked(document, event, context))
+        self.track_headless_marks(document, |commands, document| {
+            commands.handle_with_layout_untracked(document, event, context)
+        })
     }
 
     fn handle_with_layout_untracked(
@@ -3375,7 +3680,9 @@ impl CommandInterpreter {
         if matches!(event, InputEvent::Key(Key::CopySelection)) {
             return self.copy_platform_selection(document, Some(context));
         }
-        if let InputEvent::Key(key @ (Key::PasteClipboard | Key::PasteClipboardMatchingStyle)) = event {
+        if let InputEvent::Key(key @ (Key::PasteClipboard | Key::PasteClipboardMatchingStyle)) =
+            event
+        {
             return self.paste_platform_clipboard(document, Some(context), key, None);
         }
         let model_checkpoint = document.begin_command_checkpoint();
@@ -3390,7 +3697,13 @@ impl CommandInterpreter {
         let result = self.handle_with_layout_inner(document, event, context);
         self.line_layout = None;
         let result = result.and_then(|mut output| {
-            self.select_image_after_navigation(document, &checkpoint, image_navigation_revision, image_navigation, &mut output)?;
+            self.select_image_after_navigation(
+                document,
+                &checkpoint,
+                image_navigation_revision,
+                image_navigation,
+                &mut output,
+            )?;
             Ok(output)
         });
         match result {
@@ -3403,7 +3716,13 @@ impl CommandInterpreter {
                     return Ok(output);
                 }
                 self.finish_explicit_register_prefix(&output);
-                self.finish_normal_table_exit(document, &checkpoint, vertical_key, Some(context.snapshot), &mut output);
+                self.finish_normal_table_exit(
+                    document,
+                    &checkpoint,
+                    vertical_key,
+                    Some(context.snapshot),
+                    &mut output,
+                );
                 self.position_revision = Some(document.revision());
                 self.finish_clipboard_writes(&mut output);
                 self.invalidate_changed_incremental_navigation();
@@ -3452,7 +3771,10 @@ impl CommandInterpreter {
             && !self.command_input_pending()
             && !self.literal_input_pending()
             && self.visual_block_insert.is_none()
-            && !self.insert_session.as_ref().is_some_and(|session| session.source_destination.is_some())
+            && !self
+                .insert_session
+                .as_ref()
+                .is_some_and(|session| session.source_destination.is_some())
             && document.can_insert_list_paragraph(self.cursor)
     }
 
@@ -3472,9 +3794,13 @@ impl CommandInterpreter {
         clipboard: &ClipboardCommandContext,
     ) -> Result<CommandStep, DocumentError> {
         let previous = std::mem::replace(&mut self.clipboard_context, clipboard.clone());
-        let result = self.paste_platform_clipboard(document, layout, Key::PasteClipboard, Some(pointer));
+        let result =
+            self.paste_platform_clipboard(document, layout, Key::PasteClipboard, Some(pointer));
         self.clipboard_context = previous;
-        result.map(|output| CommandStep { output, replay: None })
+        result.map(|output| CommandStep {
+            output,
+            replay: None,
+        })
     }
 
     /// Native menus use the same semantic transaction as keyboard insertion,
@@ -3486,44 +3812,85 @@ impl CommandInterpreter {
         let output = self.insert_list_paragraph(document)?;
         self.finish_non_layout_dispatch(&output);
         self.position_revision = Some(document.revision());
-        Ok(CommandStep { output, replay: None })
+        Ok(CommandStep {
+            output,
+            replay: None,
+        })
     }
 
-    fn insert_list_paragraph(&mut self, document: &mut Document) -> Result<CommandOutput, DocumentError> {
+    fn insert_list_paragraph(
+        &mut self,
+        document: &mut Document,
+    ) -> Result<CommandOutput, DocumentError> {
         if !self.can_insert_list_paragraph(document) {
             return Err(DocumentError::UnsupportedFormatting);
         }
         let request = ModelRequest::InsertListParagraph {
-            document: document.id(), revision: document.revision(), at: self.cursor,
+            document: document.id(),
+            revision: document.revision(),
+            at: self.cursor,
             affinity: self.insertion_boundary_affinity(),
         };
         // Validate before opening the Normal caret's new insertion session.
-        let prepared = document.prepare_model_request(request).map_err(command_document_error)?;
-        let cursor = prepared_cursor(document, &prepared, self.cursor, Association::AfterInsertion)?;
+        let prepared = document
+            .prepare_model_request(request)
+            .map_err(command_document_error)?;
+        let cursor = prepared_cursor(
+            document,
+            &prepared,
+            self.cursor,
+            Association::AfterInsertion,
+        )?;
         let entered = self.mode == Mode::Normal;
         let prepared = if entered {
             self.enter_insert(document, InsertPlacement::Before, 1);
-            document.prepare_model_request(ModelRequest::InsertListParagraph {
-                document: document.id(), revision: document.revision(), at: self.cursor,
-                affinity: self.insertion_boundary_affinity(),
-            }).map_err(command_document_error)?
-        } else { prepared };
+            document
+                .prepare_model_request(ModelRequest::InsertListParagraph {
+                    document: document.id(),
+                    revision: document.revision(),
+                    at: self.cursor,
+                    affinity: self.insertion_boundary_affinity(),
+                })
+                .map_err(command_document_error)?
+        } else {
+            prepared
+        };
         let changed = !prepared.is_no_op();
         let record = if changed && self.mode == Mode::Replace {
-            Some(document.recorded_source_replacement(&prepared, self.cursor, cursor,
-                "\n".to_owned(), None).map_err(command_document_error)?)
-        } else { None };
-        document.commit_model_transaction(prepared).map_err(command_document_error)?;
+            Some(
+                document
+                    .recorded_source_replacement(
+                        &prepared,
+                        self.cursor,
+                        cursor,
+                        "\n".to_owned(),
+                        None,
+                    )
+                    .map_err(command_document_error)?,
+            )
+        } else {
+            None
+        };
+        document
+            .commit_model_transaction(prepared)
+            .map_err(command_document_error)?;
         self.cursor = cursor;
         self.note_paragraph_key(Key::AltEnter);
         if let (Some(session), Some(record)) = (self.insert_session.as_mut(), record) {
             session.replace_journal.push(ReplaceJournalEntry {
-                autoindent: false, start: record.before_cursor, inserted: record.inserted.clone(),
-                original: record.original.clone(), source_record: Some(record),
+                autoindent: false,
+                start: record.before_cursor,
+                inserted: record.inserted.clone(),
+                original: record.original.clone(),
+                source_record: Some(record),
             });
         }
-        Ok(CommandOutput { document_changed: changed, cursor_moved: true, mode_changed: entered,
-            ..CommandOutput::complete() })
+        Ok(CommandOutput {
+            document_changed: changed,
+            cursor_moved: true,
+            mode_changed: entered,
+            ..CommandOutput::complete()
+        })
     }
 
     fn paragraph_key_request(
@@ -3535,22 +3902,30 @@ impl CommandInterpreter {
             let unindent = key == Key::BackTab;
             // At a paragraph's first position the key moves that paragraph
             // into or out of a list rather than moving its owning item.
-            if let Some(request) = document.list_paragraph_indent_key_request(self.cursor, unindent)? {
+            if let Some(request) =
+                document.list_paragraph_indent_key_request(self.cursor, unindent)?
+            {
                 return Ok(Some(request));
             }
             return document.list_item_indent_key_request(self.cursor, unindent);
         }
         if key == Key::AltEnter {
-            if !self.can_insert_list_paragraph(document) { return Err(DocumentError::UnsupportedFormatting); }
+            if !self.can_insert_list_paragraph(document) {
+                return Err(DocumentError::UnsupportedFormatting);
+            }
             return Ok(Some(ModelRequest::InsertListParagraph {
-                document: document.id(), revision: document.revision(),
-                at: self.cursor, affinity: self.insertion_boundary_affinity(),
+                document: document.id(),
+                revision: document.revision(),
+                at: self.cursor,
+                affinity: self.insertion_boundary_affinity(),
             }));
         }
         if key == Key::ShiftEnter {
             return Ok(Some(ModelRequest::InsertHardBreak {
-                document: document.id(), revision: document.revision(),
-                at: self.cursor, affinity: self.insertion_boundary_affinity(),
+                document: document.id(),
+                revision: document.revision(),
+                at: self.cursor,
+                affinity: self.insertion_boundary_affinity(),
             }));
         }
         if !matches!(key, Key::Enter | Key::Backspace) {
@@ -3561,8 +3936,12 @@ impl CommandInterpreter {
                 return Ok(Some(request));
             }
         }
-        if key == Key::Backspace && self.mode == Mode::Replace
-            && self.insert_session.as_ref().and_then(|session| session.replace_journal.last())
+        if key == Key::Backspace
+            && self.mode == Mode::Replace
+            && self
+                .insert_session
+                .as_ref()
+                .and_then(|session| session.replace_journal.last())
                 .is_some_and(|entry| entry.frontier() == Some(self.cursor))
         {
             return Ok(None);
@@ -3580,12 +3959,18 @@ impl CommandInterpreter {
             if matches!(key, Key::ShiftEnter | Key::AltEnter) {
                 session.record_inserted(
                     &RegisterValue::characterwise("\n"),
-                    Some(if key == Key::AltEnter { EditSessionStep::ListParagraph } else { EditSessionStep::HardBreak }),
+                    Some(if key == Key::AltEnter {
+                        EditSessionStep::ListParagraph
+                    } else {
+                        EditSessionStep::HardBreak
+                    }),
                 );
             } else {
                 session.record_step(match key {
                     Key::Backspace => EditSessionStep::Backspace,
-                    Key::Tab | Key::BackTab => EditSessionStep::ListIndent { unindent: key == Key::BackTab },
+                    Key::Tab | Key::BackTab => EditSessionStep::ListIndent {
+                        unindent: key == Key::BackTab,
+                    },
                     _ => EditSessionStep::ListEnter,
                 });
             }
@@ -3603,28 +3988,67 @@ impl CommandInterpreter {
             return Ok(CommandOutput::complete());
         };
         let cursor = if matches!(key, Key::ShiftEnter | Key::AltEnter) {
-            document.literal_terminal_break_cursor(self.cursor, 0)
-                .unwrap_or(prepared_cursor(document, &prepared, self.cursor, Association::AfterInsertion)?)
+            document
+                .literal_terminal_break_cursor(self.cursor, 0)
+                .unwrap_or(prepared_cursor(
+                    document,
+                    &prepared,
+                    self.cursor,
+                    Association::AfterInsertion,
+                )?)
         } else {
-            prepared_cursor(document, &prepared, self.cursor,
-                if exits_code { Association::AfterInsertion } else { Association::BeforeInsertion })?
+            prepared_cursor(
+                document,
+                &prepared,
+                self.cursor,
+                if exits_code {
+                    Association::AfterInsertion
+                } else {
+                    Association::BeforeInsertion
+                },
+            )?
         };
         let changed = !prepared.is_no_op();
-        let record = if changed && (self.mode == Mode::Replace && matches!(key, Key::Enter | Key::AltEnter)
-            || key == Key::ShiftEnter && document.literal_terminal_break_cursor(self.cursor, 0).is_some()) {
-            Some(document.recorded_source_replacement(&prepared, self.cursor, cursor,
-                "\n".to_owned(), None).map_err(command_document_error)?)
-        } else { None };
-        document.commit_model_transaction(prepared).map_err(command_document_error)?;
+        let record = if changed
+            && (self.mode == Mode::Replace && matches!(key, Key::Enter | Key::AltEnter)
+                || key == Key::ShiftEnter
+                    && document
+                        .literal_terminal_break_cursor(self.cursor, 0)
+                        .is_some())
+        {
+            Some(
+                document
+                    .recorded_source_replacement(
+                        &prepared,
+                        self.cursor,
+                        cursor,
+                        "\n".to_owned(),
+                        None,
+                    )
+                    .map_err(command_document_error)?,
+            )
+        } else {
+            None
+        };
+        document
+            .commit_model_transaction(prepared)
+            .map_err(command_document_error)?;
         self.cursor = cursor;
         self.note_paragraph_key(key);
         if let (Some(session), Some(record)) = (self.insert_session.as_mut(), record) {
             session.replace_journal.push(ReplaceJournalEntry {
-                autoindent: false, start: record.before_cursor, inserted: record.inserted.clone(),
-                original: record.original.clone(), source_record: Some(record),
+                autoindent: false,
+                start: record.before_cursor,
+                inserted: record.inserted.clone(),
+                original: record.original.clone(),
+                source_record: Some(record),
             });
         }
-        Ok(CommandOutput { document_changed: changed, cursor_moved: true, ..CommandOutput::complete() })
+        Ok(CommandOutput {
+            document_changed: changed,
+            cursor_moved: true,
+            ..CommandOutput::complete()
+        })
     }
 
     fn prepare_paragraph_key(
@@ -3632,8 +4056,10 @@ impl CommandInterpreter {
         key: Key,
         request: ModelRequest,
     ) -> Result<Option<PreparedModelTransaction>, DocumentError> {
-        let list_indent = matches!(&request,
-            ModelRequest::IndentList { .. } | ModelRequest::IndentListParagraph { .. });
+        let list_indent = matches!(
+            &request,
+            ModelRequest::IndentList { .. } | ModelRequest::IndentListParagraph { .. }
+        );
         let unsupported_is_no_op =
             list_indent && matches!(key, Key::Tab | Key::BackTab | Key::Backspace);
         match document.prepare_model_request(request) {
@@ -3641,7 +4067,10 @@ impl CommandInterpreter {
             // Reaching the list nesting limit, or an item with no suitable
             // parent/sibling, makes the structural key a harmless no-op.
             Err(ModelTransactionError::Document(DocumentError::UnsupportedFormatting))
-                if unsupported_is_no_op => Ok(None),
+                if unsupported_is_no_op =>
+            {
+                Ok(None)
+            }
             Err(error) => Err(command_document_error(error)),
         }
     }
@@ -3649,7 +4078,9 @@ impl CommandInterpreter {
     fn replace_payload_is_journalable(&self, input: &str) -> bool {
         self.mode == Mode::Replace
             && !input.contains('\n')
-            && self.insert_session.as_ref()
+            && self
+                .insert_session
+                .as_ref()
                 .is_some_and(|session| session.placement == InsertPlacement::Replace)
     }
 
@@ -3667,10 +4098,14 @@ impl CommandInterpreter {
         name: char,
     ) -> Result<Option<RegisterValue>, RegisterReadError> {
         let name = self.clipboard_register(name);
-        if let Some(value) = self.read_special_register(document, name) { return value; }
+        if let Some(value) = self.read_special_register(document, name) {
+            return value;
+        }
         if self.mode != Mode::CommandLine {
             if let Some(target) = clipboard::ClipboardTarget::from_register(name) {
-                return self.clipboard_context.read(target)
+                return self
+                    .clipboard_context
+                    .read(target)
                     .map(|snapshot| Some(snapshot.content().to_paste_register()))
                     .ok_or(RegisterReadError::ClipboardUnavailable(target));
             }
@@ -3679,7 +4114,10 @@ impl CommandInterpreter {
             name,
             RegisterReadContext::new(
                 &self.clipboard_context,
-                document.artifact_binding().map(|binding| binding.path()).or(self.current_artifact.as_ref()),
+                document
+                    .artifact_binding()
+                    .map(|binding| binding.path())
+                    .or(self.current_artifact.as_ref()),
             ),
         )
     }
@@ -3707,32 +4145,51 @@ impl CommandInterpreter {
     }
 
     fn clipboard_register(&self, name: char) -> char {
-        if name != '"' { return name; }
-        if self.vim_options.has_item("clipboard", "unnamedplus") { '+' }
-        else if self.vim_options.has_item("clipboard", "unnamed") { '*' }
-        else { name }
+        if name != '"' {
+            return name;
+        }
+        if self.vim_options.has_item("clipboard", "unnamedplus") {
+            '+'
+        } else if self.vim_options.has_item("clipboard", "unnamed") {
+            '*'
+        } else {
+            name
+        }
     }
 
     fn validate_register_write(&self, requested: Option<char>) -> Result<(), RegisterWriteError> {
-        self.registers.validate_write(requested, &self.clipboard_context)?;
+        self.registers
+            .validate_write(requested, &self.clipboard_context)?;
         if requested.is_none_or(|name| name == '"') {
-            self.registers.validate_write(Some(self.clipboard_register('"')), &self.clipboard_context)?;
+            self.registers
+                .validate_write(Some(self.clipboard_register('"')), &self.clipboard_context)?;
         }
         Ok(())
     }
 
-    fn write_unnamed_clipboards(&mut self, requested: Option<char>, value: &RegisterValue, yank: bool) {
-        if requested.is_some_and(|name| name != '"') { return; }
+    fn write_unnamed_clipboards(
+        &mut self,
+        requested: Option<char>,
+        value: &RegisterValue,
+        yank: bool,
+    ) {
+        if requested.is_some_and(|name| name != '"') {
+            return;
+        }
         let plus = self.vim_options.has_item("clipboard", "unnamedplus");
         // With both flags Vim duplicates yanks to the primary selection, while
         // delete/change and put use the clipboard selected by unnamedplus.
         for (enabled, name) in [
-            (self.vim_options.has_item("clipboard", "unnamed") && (yank || !plus), '*'),
+            (
+                self.vim_options.has_item("clipboard", "unnamed") && (yank || !plus),
+                '*',
+            ),
             (plus, '+'),
         ] {
             if enabled {
                 let target = clipboard::ClipboardTarget::from_register(name).unwrap();
-                self.pending_clipboard_writes.push(ClipboardWriteRequest::from_register(target, value.clone()));
+                self.pending_clipboard_writes
+                    .push(ClipboardWriteRequest::from_register(target, value.clone()));
             }
         }
     }
@@ -3743,10 +4200,18 @@ impl CommandInterpreter {
     }
 
     #[allow(clippy::result_large_err)]
-    fn require_register_write_kind(&self, requested: Option<char>, yank: bool) -> Result<(), CommandOutput> {
+    fn require_register_write_kind(
+        &self,
+        requested: Option<char>,
+        yank: bool,
+    ) -> Result<(), CommandOutput> {
         let result = self.validate_register_write(requested).and_then(|()| {
-            if yank && requested.is_none_or(|name| name == '"') && self.vim_options.has_item("clipboard", "unnamed") {
-                self.registers.validate_write(Some('*'), &self.clipboard_context)?;
+            if yank
+                && requested.is_none_or(|name| name == '"')
+                && self.vim_options.has_item("clipboard", "unnamed")
+            {
+                self.registers
+                    .validate_write(Some('*'), &self.clipboard_context)?;
             }
             Ok(())
         });
@@ -3756,22 +4221,33 @@ impl CommandInterpreter {
         })
     }
 
-    pub(crate) fn write_script_register(&mut self, name: char, value: RegisterValue) -> Result<(), RegisterWriteError> {
-        self.registers.validate_write(Some(name), &self.clipboard_context)?;
+    pub(crate) fn write_script_register(
+        &mut self,
+        name: char,
+        value: RegisterValue,
+    ) -> Result<(), RegisterWriteError> {
+        self.registers
+            .validate_write(Some(name), &self.clipboard_context)?;
         let effect = self.registers.write_script(name, value);
         self.collect_register_write(effect);
         Ok(())
     }
 
     pub(crate) fn clear_script_register(&mut self, name: char) -> Result<(), RegisterWriteError> {
-        self.registers.validate_write(Some(name), &self.clipboard_context)?;
+        self.registers
+            .validate_write(Some(name), &self.clipboard_context)?;
         let effect = self.registers.clear_script(name);
         self.collect_register_write(effect);
         Ok(())
     }
 
-    pub(crate) fn append_script_register(&mut self, name: char, combined: RegisterValue) -> Result<(), RegisterWriteError> {
-        self.registers.validate_write(Some(name), &self.clipboard_context)?;
+    pub(crate) fn append_script_register(
+        &mut self,
+        name: char,
+        combined: RegisterValue,
+    ) -> Result<(), RegisterWriteError> {
+        self.registers
+            .validate_write(Some(name), &self.clipboard_context)?;
         let effect = self.registers.append_script(name, combined);
         self.collect_register_write(effect);
         Ok(())
@@ -3786,7 +4262,8 @@ impl CommandInterpreter {
     fn yank_register(&mut self, requested: Option<char>, mut value: RegisterValue) {
         if self.clipboard_copy_as_seen && requested == Some('*') {
             if let Some(fragment) = value.clipboard_fragment() {
-                value = RegisterValue::from_clipboard_fragment(fragment.as_seen()).expect("captured exact clipboard selection");
+                value = RegisterValue::from_clipboard_fragment(fragment.as_seen())
+                    .expect("captured exact clipboard selection");
             }
         }
         self.clipboard_copy_as_seen = false;
@@ -3794,15 +4271,26 @@ impl CommandInterpreter {
         let effect = self.registers.yank(requested, value.clone());
         // Uppercase register yanks append before TextYankPost observes them.
         let value = self.registers.get('"').unwrap_or(&value);
-        let text = if value.kind == RegisterKind::Linewise { value.text.strip_suffix('\n').unwrap_or(&value.text) } else { &value.text };
+        let text = if value.kind == RegisterKind::Linewise {
+            value.text.strip_suffix('\n').unwrap_or(&value.text)
+        } else {
+            &value.text
+        };
         self.pending_yank_event = (requested != Some('_')).then(|| scripting::YankEvent {
             contents: text.split('\n').map(str::to_owned).collect(),
             register: requested.map(|name| name.to_string()).unwrap_or_default(),
-            kind: match value.kind { RegisterKind::Linewise => "V".into(), RegisterKind::Characterwise => "v".into(),
-                RegisterKind::Blockwise => format!("\u{16}{}", value.block_width()), },
+            kind: match value.kind {
+                RegisterKind::Linewise => "V".into(),
+                RegisterKind::Characterwise => "v".into(),
+                RegisterKind::Blockwise => format!("\u{16}{}", value.block_width()),
+            },
             inclusive: self.mode == Mode::VisualLine
-                || matches!(self.mode, Mode::VisualCharacter | Mode::VisualBlock) && !self.selection_exclusive,
-            visual: matches!(self.mode, Mode::VisualCharacter | Mode::VisualLine | Mode::VisualBlock),
+                || matches!(self.mode, Mode::VisualCharacter | Mode::VisualBlock)
+                    && !self.selection_exclusive,
+            visual: matches!(
+                self.mode,
+                Mode::VisualCharacter | Mode::VisualLine | Mode::VisualBlock
+            ),
         });
         self.collect_register_write(effect);
     }
@@ -3878,7 +4366,9 @@ impl CommandInterpreter {
         let paragraph_navigation = Self::is_paragraph_navigation_input(&event);
         self.record_event(&event);
         let event = match event {
-            InputEvent::Key(key @ Key::Keypad { .. }) => InputEvent::Key(self.normalized_input_key(key)),
+            InputEvent::Key(key @ Key::Keypad { .. }) => {
+                InputEvent::Key(self.normalized_input_key(key))
+            }
             other => other,
         };
         if self.substitute_confirmation.is_some() {
@@ -3898,7 +4388,11 @@ impl CommandInterpreter {
         // Keeping this synchronized makes `:set wrap?` accurate even when the
         // host changed wrapping outside the Ex command line.
         self.wrap = context.wrap;
-        if self.handles_literal_input(&event) || self.is_cancel_input(&event) || self.is_register_cancel_input(&event) || self.insert_control_g_pending() {
+        if self.handles_literal_input(&event)
+            || self.is_cancel_input(&event)
+            || self.is_register_cancel_input(&event)
+            || self.insert_control_g_pending()
+        {
             let output = self.dispatch_event(document, event)?;
             self.finish_non_layout_dispatch(&output);
             return Ok(output);
@@ -3954,14 +4448,18 @@ impl CommandInterpreter {
                 }
                 output.merge(installed);
             }
-            if !paragraph_navigation && !(command_line_block_enter && self.mode == Mode::VisualBlock) {
+            if !paragraph_navigation
+                && !(command_line_block_enter && self.mode == Mode::VisualBlock)
+            {
                 self.finish_non_layout_dispatch(&output);
             }
             self.finish_insert_normal_once(document, &mut output);
             return Ok(output);
         }
         let mut output = self.dispatch_event(document, event)?;
-        if !paragraph_navigation { self.finish_non_layout_dispatch(&output); }
+        if !paragraph_navigation {
+            self.finish_non_layout_dispatch(&output);
+        }
         self.finish_insert_normal_once(document, &mut output);
         Ok(output)
     }
@@ -3978,7 +4476,8 @@ impl CommandInterpreter {
     }
 
     pub(crate) fn restore_failed_command(&mut self, checkpoint: Self) {
-        let cancel_pending = checkpoint.pending != Pending::None || checkpoint.register_pending
+        let cancel_pending = checkpoint.pending != Pending::None
+            || checkpoint.register_pending
             || checkpoint.literal_input_pending();
         *self = checkpoint;
         if cancel_pending {
@@ -4030,7 +4529,9 @@ impl CommandInterpreter {
         document: &Document,
         input: &str,
     ) -> Option<CommandOutput> {
-        if self.literal_input_pending() { return None; }
+        if self.literal_input_pending() {
+            return None;
+        }
         if self.mode == Mode::CommandLine {
             if self.command_line_register_pending() {
                 return Some(self.handle_command_line_register_text(document, input));
@@ -4077,16 +4578,33 @@ impl CommandInterpreter {
 
     fn resolved_clipboard_copy_key(&self, key: Key) -> Key {
         let active = self.requested_register == Some('*') && self.pending == Pending::None
-            || matches!(self.pending, Pending::Operator(PendingOperator { operator: Operator::Yank, register: Some('*'), .. }));
-        if key == Key::Char('c') && active && !self.register_pending
-            && matches!(self.mode, Mode::Normal | Mode::VisualCharacter | Mode::VisualLine | Mode::VisualBlock) {
+            || matches!(
+                self.pending,
+                Pending::Operator(PendingOperator {
+                    operator: Operator::Yank,
+                    register: Some('*'),
+                    ..
+                })
+            );
+        if key == Key::Char('c')
+            && active
+            && !self.register_pending
+            && matches!(
+                self.mode,
+                Mode::Normal | Mode::VisualCharacter | Mode::VisualLine | Mode::VisualBlock
+            )
+        {
             Key::Char('y')
-        } else { key }
+        } else {
+            key
+        }
     }
 
     fn clipboard_copy_alias_key(&mut self, key: Key) -> Key {
         let resolved = self.resolved_clipboard_copy_key(key);
-        if resolved != key { self.clipboard_copy_as_seen = true; }
+        if resolved != key {
+            self.clipboard_copy_as_seen = true;
+        }
         resolved
     }
 
@@ -4096,12 +4614,21 @@ impl CommandInterpreter {
         key: Key,
     ) -> Option<CommandOutput> {
         let key = self.normalized_input_key(key);
-        if self.handles_literal_input(&InputEvent::Key(key)) { return None; }
-        if let Some(output) = self.cancel_register_operand(key) { return Some(output); }
-        if let Some(output) = self.try_handle_window_key(document, key) { return Some(output); }
+        if self.handles_literal_input(&InputEvent::Key(key)) {
+            return None;
+        }
+        if let Some(output) = self.cancel_register_operand(key) {
+            return Some(output);
+        }
+        if let Some(output) = self.try_handle_window_key(document, key) {
+            return Some(output);
+        }
         let key = self.clipboard_copy_alias_key(key);
         if matches!(key, Key::DocumentStart | Key::DocumentEnd)
-            && matches!(self.mode, Mode::Normal | Mode::VisualCharacter | Mode::VisualLine)
+            && matches!(
+                self.mode,
+                Mode::Normal | Mode::VisualCharacter | Mode::VisualLine
+            )
             && self.pending == Pending::None
             && !self.register_pending
         {
@@ -4117,7 +4644,11 @@ impl CommandInterpreter {
         }
     }
 
-    fn try_handle_controller_only_command_line_key(&mut self, document: &Document, key: Key) -> Option<CommandOutput> {
+    fn try_handle_controller_only_command_line_key(
+        &mut self,
+        document: &Document,
+        key: Key,
+    ) -> Option<CommandOutput> {
         if let Some(output) = self.handle_command_line_register_key(document, key) {
             return Some(output);
         }
@@ -4127,18 +4658,24 @@ impl CommandInterpreter {
         if key == Key::Enter {
             return None;
         }
-        if matches!(key, Key::Escape | Key::Ctrl('c' | 'C' | '[')) && self.expression_prompt.is_some() {
+        if matches!(key, Key::Escape | Key::Ctrl('c' | 'C' | '['))
+            && self.expression_prompt.is_some()
+        {
             return Some(self.cancel_expression_register());
         }
         if matches!(key, Key::Ctrl('g' | 'G' | 't' | 'T')) && self.search_options.incsearch {
-            return Some(self.navigate_incremental_search(document, matches!(key, Key::Ctrl('g' | 'G'))));
+            return Some(
+                self.navigate_incremental_search(document, matches!(key, Key::Ctrl('g' | 'G'))),
+            );
         }
         let (key, extend) = match key {
             Key::ModifiedNavigation { key, modifiers } => (key.key(), modifiers & 1 != 0),
             key => (key, false),
         };
-        let navigation_anchor = self.command_line_state.as_ref().map(|state|
-            state.buffer.selection_anchor.unwrap_or(state.buffer.cursor));
+        let navigation_anchor = self
+            .command_line_state
+            .as_ref()
+            .map(|state| state.buffer.selection_anchor.unwrap_or(state.buffer.cursor));
         let output = match key {
             Key::Escape => {
                 self.mode = self
@@ -4199,7 +4736,11 @@ impl CommandInterpreter {
                 }
                 CommandOutput::pending()
             }
-            Key::End | Key::DocumentEnd | Key::ParagraphEnd | Key::NextParagraph | Key::Ctrl('e' | 'E') => {
+            Key::End
+            | Key::DocumentEnd
+            | Key::ParagraphEnd
+            | Key::NextParagraph
+            | Key::Ctrl('e' | 'E') => {
                 if let Some(state) = self.command_line_state.as_mut() {
                     state.buffer.selection_anchor = None;
                     state.buffer.cursor = state.buffer.input.len();
@@ -4240,9 +4781,21 @@ impl CommandInterpreter {
             _ => CommandOutput::unsupported(format!("command-line key {key:?}")),
         };
         self.invalidate_changed_incremental_navigation();
-        if extend && matches!(key, Key::Left | Key::Right | Key::WordLeft | Key::WordRight
-            | Key::Home | Key::End | Key::DocumentStart | Key::DocumentEnd
-            | Key::ParagraphStart | Key::ParagraphEnd) {
+        if extend
+            && matches!(
+                key,
+                Key::Left
+                    | Key::Right
+                    | Key::WordLeft
+                    | Key::WordRight
+                    | Key::Home
+                    | Key::End
+                    | Key::DocumentStart
+                    | Key::DocumentEnd
+                    | Key::ParagraphStart
+                    | Key::ParagraphEnd
+            )
+        {
             if let Some(state) = self.command_line_state.as_mut() {
                 state.buffer.selection_anchor = navigation_anchor;
             }
@@ -4297,12 +4850,22 @@ impl CommandInterpreter {
                     Key::Char('*') => self.search_word_at_cursor(document, true, false, count),
                     Key::Char('#') => self.search_word_at_cursor(document, false, false, count),
                     Key::Char('v') => self.restore_visual(document),
-                    Key::Char('a') => info_message(normal_info::character_report(self.grapheme_at_cursor(document))),
-                    Key::Char('8') => info_message(normal_info::utf8_report(self.grapheme_at_cursor(document))),
+                    Key::Char('a') => info_message(normal_info::character_report(
+                        self.grapheme_at_cursor(document),
+                    )),
+                    Key::Char('8') => {
+                        info_message(normal_info::utf8_report(self.grapheme_at_cursor(document)))
+                    }
                     Key::Char('o') => self.goto_byte(document, count),
-                    Key::Char('M') => self.move_to_line_percent(document, count_explicit.then_some(count)),
-                    Key::Char(command @ ('n' | 'N')) => self.select_search_match(document, command == 'n', count),
-                    Key::Char(command @ (';' | ',')) => self.move_in_change_list(document, command == ',', count),
+                    Key::Char('M') => {
+                        self.move_to_line_percent(document, count_explicit.then_some(count))
+                    }
+                    Key::Char(command @ ('n' | 'N')) => {
+                        self.select_search_match(document, command == 'n', count)
+                    }
+                    Key::Char(command @ (';' | ',')) => {
+                        self.move_in_change_list(document, command == ',', count)
+                    }
                     Key::Char('~' | 'u' | 'U' | '?' | 'q' | 'w') => {
                         let Key::Char(command) = key else {
                             unreachable!()
@@ -4333,25 +4896,41 @@ impl CommandInterpreter {
             Pending::SaveQuit => {
                 self.clear_pending();
                 return Some(match key {
-                    Key::Char('Z') if self.native_requests_blocked => scripting::native_request_error(),
+                    Key::Char('Z') if self.native_requests_blocked => {
+                        scripting::native_request_error()
+                    }
                     Key::Char('Z') if document.is_read_only() => CommandOutput {
-                        status: CommandStatus::ExError(ExCommandError::Execute(ExExecuteError::ReadOnly)),
+                        status: CommandStatus::ExError(ExCommandError::Execute(
+                            ExExecuteError::ReadOnly,
+                        )),
                         ..CommandOutput::complete()
                     },
                     Key::Char('Z') => {
                         let mut outcome = ExOutcome::default();
                         outcome.frontend_requests.push(ExFrontendRequest::File(
-                            ex_execute::ExFileRequest::WriteQuit { path: None, force: false, range: None },
+                            ex_execute::ExFileRequest::WriteQuit {
+                                path: None,
+                                force: false,
+                                range: None,
+                            },
                         ));
-                        CommandOutput { ex_outcome: Some(outcome), ..CommandOutput::complete() }
+                        CommandOutput {
+                            ex_outcome: Some(outcome),
+                            ..CommandOutput::complete()
+                        }
                     }
-                    Key::Char('Q') if self.native_requests_blocked => scripting::native_request_error(),
+                    Key::Char('Q') if self.native_requests_blocked => {
+                        scripting::native_request_error()
+                    }
                     Key::Char('Q') => {
                         let mut outcome = ExOutcome::default();
                         outcome.frontend_requests.push(ExFrontendRequest::File(
                             ex_execute::ExFileRequest::Quit { force: true },
                         ));
-                        CommandOutput { ex_outcome: Some(outcome), ..CommandOutput::complete() }
+                        CommandOutput {
+                            ex_outcome: Some(outcome),
+                            ..CommandOutput::complete()
+                        }
                     }
                     _ => CommandOutput::unsupported(format!("Z{key:?}")),
                 });
@@ -4403,7 +4982,10 @@ impl CommandInterpreter {
                         return Some(CommandOutput::pending());
                     }
                     if let Key::Char(command @ ('[' | ']')) = key {
-                        self.pending = Pending::OperatorBracket { operator: pending, forward: command == ']' };
+                        self.pending = Pending::OperatorBracket {
+                            operator: pending,
+                            forward: command == ']',
+                        };
                         return Some(CommandOutput::pending());
                     }
                     if let Some(command) = operator_search_command(key, pending.operator) {
@@ -4452,7 +5034,9 @@ impl CommandInterpreter {
             Pending::JumpMark { linewise } => {
                 self.pending = Pending::None;
                 return Some(match key {
-                    Key::Char(name) if marks::valid_mark(name) => self.jump_to_mark(document, name, linewise),
+                    Key::Char(name) if marks::valid_mark(name) => {
+                        self.jump_to_mark(document, name, linewise)
+                    }
                     _ => CommandOutput::unsupported("invalid mark name"),
                 });
             }
@@ -4587,7 +5171,10 @@ impl CommandInterpreter {
                     outcome.frontend_requests.push(ExFrontendRequest::File(
                         ex_execute::ExFileRequest::EditAlternate { force: false },
                     ));
-                    CommandOutput { ex_outcome: Some(outcome), ..CommandOutput::complete() }
+                    CommandOutput {
+                        ex_outcome: Some(outcome),
+                        ..CommandOutput::complete()
+                    }
                 }
             },
             // Native frontends draw every published state; there is no
@@ -4663,7 +5250,11 @@ impl CommandInterpreter {
                     _ => CommandOutput::unsupported("find expects text"),
                 });
             }
-            Pending::G { count, count_explicit, .. } => {
+            Pending::G {
+                count,
+                count_explicit,
+                ..
+            } => {
                 let output = match key {
                     Key::Char('e') => {
                         self.move_cursor(document, Motion::WordEndBackward(false), count)
@@ -4678,8 +5269,12 @@ impl CommandInterpreter {
                     Key::Char('#') => self.search_word_at_cursor(document, false, false, count),
                     Key::Char('v') => self.exchange_visual(document),
                     Key::Char('o') => self.goto_byte(document, count),
-                    Key::Char('M') => self.move_to_line_percent(document, count_explicit.then_some(count)),
-                    Key::Char(command @ ('n' | 'N')) => self.select_search_match(document, command == 'n', count),
+                    Key::Char('M') => {
+                        self.move_to_line_percent(document, count_explicit.then_some(count))
+                    }
+                    Key::Char(command @ ('n' | 'N')) => {
+                        self.select_search_match(document, command == 'n', count)
+                    }
                     _ => return None,
                 };
                 self.pending = Pending::None;
@@ -4701,7 +5296,9 @@ impl CommandInterpreter {
             Pending::JumpMark { linewise } => {
                 self.pending = Pending::None;
                 return Some(match key {
-                    Key::Char(name) if marks::valid_mark(name) => self.jump_to_mark(document, name, linewise),
+                    Key::Char(name) if marks::valid_mark(name) => {
+                        self.jump_to_mark(document, name, linewise)
+                    }
                     _ => CommandOutput::unsupported("invalid mark name"),
                 });
             }
@@ -4740,7 +5337,10 @@ impl CommandInterpreter {
         let explicit_count = self.count.take();
         let count = explicit_count.unwrap_or(1).max(1);
         let output = match key {
-            Key::Char('m') => { self.pending = Pending::SetMark; CommandOutput::pending() }
+            Key::Char('m') => {
+                self.pending = Pending::SetMark;
+                CommandOutput::pending()
+            }
             Key::Char(':') => self.enter_visual_ex(document),
             Key::Char('g') => {
                 self.pending = Pending::G {
@@ -4786,9 +5386,7 @@ impl CommandInterpreter {
                 self.pending = Pending::ReplaceVisual;
                 CommandOutput::pending()
             }
-            Key::Char('h') => {
-                self.move_cursor(document, Motion::Horizontal(-1), count)
-            }
+            Key::Char('h') => self.move_cursor(document, Motion::Horizontal(-1), count),
             Key::Ctrl('l' | 'L') => CommandOutput::complete(),
             _ => match self.controller_only_shared_action(document, key, explicit_count, count) {
                 Some(output) => output,
@@ -4856,7 +5454,10 @@ impl CommandInterpreter {
             Key::Char('n') => self.repeat_search(document, false, count),
             Key::Char('N') => self.repeat_search(document, true, count),
             Key::Char(command @ ('[' | ']')) => {
-                self.pending = Pending::Bracket { forward: command == ']', count };
+                self.pending = Pending::Bracket {
+                    forward: command == ']',
+                    count,
+                };
                 CommandOutput::pending()
             }
             Key::Char('`') => {
@@ -4920,9 +5521,18 @@ impl CommandInterpreter {
     /// `K`: look up a keyword with 'keywordprg'. A value beginning with `:`
     /// runs as an Ex command with [count] and the escaped keyword appended;
     /// Viem never starts the external programs Vim would run otherwise.
-    fn keyword_lookup(&mut self, document: &mut Document, keyword: &str, count: Option<usize>) -> CommandOutput {
+    fn keyword_lookup(
+        &mut self,
+        document: &mut Document,
+        keyword: &str,
+        count: Option<usize>,
+    ) -> CommandOutput {
         let program = self.vim_options.text("keywordprg");
-        let program = if program.is_empty() { ":help".to_owned() } else { program };
+        let program = if program.is_empty() {
+            ":help".to_owned()
+        } else {
+            program
+        };
         let Some(command) = program.strip_prefix(':') else {
             return CommandOutput {
                 status: CommandStatus::Error(format!(
@@ -4940,14 +5550,21 @@ impl CommandInterpreter {
     }
 
     /// Visual `K`: the selected text of one line is the keyword.
-    fn visual_keyword_lookup(&mut self, document: &mut Document) -> Result<CommandOutput, DocumentError> {
+    fn visual_keyword_lookup(
+        &mut self,
+        document: &mut Document,
+    ) -> Result<CommandOutput, DocumentError> {
         let range = self.visual_extent(document).range;
         let lines = document.hard_line_snapshot();
-        let text = lines.slice_utf8(range.clone()).map_err(DocumentError::FormattedTextStorage)?;
+        let text = lines
+            .slice_utf8(range.clone())
+            .map_err(DocumentError::FormattedTextStorage)?;
         let keyword = text.trim_end_matches(['\n', '\r']);
         if keyword.contains(['\n', '\r']) || keyword.is_empty() {
-            return Ok(CommandOutput { status: CommandStatus::Error("Visual K needs text from one line".into()),
-                ..CommandOutput::complete() });
+            return Ok(CommandOutput {
+                status: CommandStatus::Error("Visual K needs text from one line".into()),
+                ..CommandOutput::complete()
+            });
         }
         let keyword = keyword.to_owned();
         self.leave_visual();
@@ -4958,26 +5575,52 @@ impl CommandInterpreter {
 
     /// Normal and Visual `[x`/`]x`. Sections land on the first nonblank, as
     /// Vim's `beginline()` does without an operator.
-    fn move_bracket(&mut self, document: &Document, forward: bool, key: Key, count: usize) -> CommandOutput {
-        let Some(motion) = (match key { Key::Char(key) => BracketMotion::from_keys(forward, key), _ => None }) else {
+    fn move_bracket(
+        &mut self,
+        document: &Document,
+        forward: bool,
+        key: Key,
+        count: usize,
+    ) -> CommandOutput {
+        let Some(motion) = (match key {
+            Key::Char(key) => BracketMotion::from_keys(forward, key),
+            _ => None,
+        }) else {
             return CommandOutput::unsupported(format!("bracket motion {key:?}"));
         };
         let Some(target) = self.bracket_destination(document, motion, count, false) else {
-            return CommandOutput { status: CommandStatus::SearchNotFound, ..CommandOutput::complete() };
+            return CommandOutput {
+                status: CommandStatus::SearchNotFound,
+                ..CommandOutput::complete()
+            };
         };
         let lines = document.hard_line_snapshot();
         let destination = if matches!(motion, BracketMotion::Section { .. }) {
             first_nonblank_document(document, &lines, target.offset)
-        } else { target.offset };
+        } else {
+            target.offset
+        };
         self.jump_to_offset(document, destination)
     }
 
-    fn bracket_destination(&self, document: &Document, motion: BracketMotion, count: usize, with_operator: bool)
-        -> Option<bracket_motion::BracketTarget> {
+    fn bracket_destination(
+        &self,
+        document: &Document,
+        motion: BracketMotion,
+        count: usize,
+        with_operator: bool,
+    ) -> Option<bracket_motion::BracketTarget> {
         let lines = document.hard_line_snapshot();
-        bracket_target(&lines, self.cursor.min(lines.text_length()), motion, count,
-            document.addressable_hard_line_count().saturating_sub(1), with_operator, &self.vim_options.text("sections"),
-            self.match_rules())
+        bracket_target(
+            &lines,
+            self.cursor.min(lines.text_length()),
+            motion,
+            count,
+            document.addressable_hard_line_count().saturating_sub(1),
+            with_operator,
+            &self.vim_options.text("sections"),
+            self.match_rules(),
+        )
     }
 
     /// `go`: a jump to the [count] byte of the source artifact.
@@ -4986,22 +5629,42 @@ impl CommandInterpreter {
     }
 
     /// `gM`: the column at [count] percent of the line's width, or half of it.
-    fn move_to_line_percent(&mut self, document: &Document, percent: Option<usize>) -> CommandOutput {
+    fn move_to_line_percent(
+        &mut self,
+        document: &Document,
+        percent: Option<usize>,
+    ) -> CommandOutput {
         let old = self.cursor;
         let lines = document.hard_line_snapshot();
-        self.cursor = normalize_normal_cursor_document(document, &lines, self.line_percent_target(document, old, percent));
+        self.cursor = normalize_normal_cursor_document(
+            document,
+            &lines,
+            self.line_percent_target(document, old, percent),
+        );
         self.preferred_column = None;
         self.visual_to_line_end = false;
-        CommandOutput { cursor_moved: old != self.cursor, ..CommandOutput::complete() }
+        CommandOutput {
+            cursor_moved: old != self.cursor,
+            ..CommandOutput::complete()
+        }
     }
 
     /// Vim's `coladvance()` to [percent] of the line's display width, counted
     /// in portable Unicode columns with tabs expanded.
-    fn line_percent_target(&self, document: &Document, origin: usize, percent: Option<usize>) -> usize {
+    fn line_percent_target(
+        &self,
+        document: &Document,
+        origin: usize,
+        percent: Option<usize>,
+    ) -> usize {
         let lines = document.hard_line_snapshot();
-        let Ok(line) = lines.line_at_offset(origin.min(lines.text_length())) else { return origin };
+        let Ok(line) = lines.line_at_offset(origin.min(lines.text_length())) else {
+            return origin;
+        };
         let content = line.content_range();
-        let Ok(text) = lines.slice_utf8(content.clone()) else { return origin };
+        let Ok(text) = lines.slice_utf8(content.clone()) else {
+            return origin;
+        };
         let tabstop = self.indentation_options().tabstop.max(1) as usize;
         let width = crate::document::indentation_end_column(0, &text, tabstop);
         let column = match percent {
@@ -5027,41 +5690,91 @@ impl CommandInterpreter {
         self.cursor = normalize_normal_cursor_document(document, &lines, destination);
         self.preferred_column = None;
         self.visual_to_line_end = false;
-        let output = CommandOutput { cursor_moved: old != self.cursor, ..CommandOutput::complete() };
+        let output = CommandOutput {
+            cursor_moved: old != self.cursor,
+            ..CommandOutput::complete()
+        };
         self.record_successful_jump(document, old, output)
     }
 
     /// Apply a pending operator to a motion that names its own failure.
-    fn execute_operator_motion(&mut self, document: &mut Document, pending: PendingOperator, motion: OperatorMotion)
-        -> Result<CommandOutput, DocumentError> {
+    fn execute_operator_motion(
+        &mut self,
+        document: &mut Document,
+        pending: PendingOperator,
+        motion: OperatorMotion,
+    ) -> Result<CommandOutput, DocumentError> {
         let count = match effective_operator_count(pending) {
             Ok(count) => count,
             Err(error) => return Ok(CommandOutput::count_error(error)),
         };
-        let Some(extent) = self.resolve_operator_extent(document, pending.operator, motion, count) else {
-            return Ok(CommandOutput { status: CommandStatus::SearchNotFound, ..CommandOutput::complete() });
+        let Some(extent) = self.resolve_operator_extent(document, pending.operator, motion, count)
+        else {
+            return Ok(CommandOutput {
+                status: CommandStatus::SearchNotFound,
+                ..CommandOutput::complete()
+            });
         };
-        self.apply_operator_motion_with_jump(document, pending.operator, extent, pending.register, motion, count)
+        self.apply_operator_motion_with_jump(
+            document,
+            pending.operator,
+            extent,
+            pending.register,
+            motion,
+            count,
+        )
     }
 
     /// The coordinator's record of one committed change at `offset`, after
     /// every view has been rebased to the new revision. `new_unit` is false
     /// while the change continues the previous change's undo unit.
-    pub(crate) fn note_change(&mut self, document: &Document, offset: usize, invoking: bool, unit: u64, new_unit: bool) {
+    pub(crate) fn note_change(
+        &mut self,
+        document: &Document,
+        offset: usize,
+        invoking: bool,
+        unit: u64,
+        new_unit: bool,
+    ) {
         const CHANGE_LIST_CAPACITY: usize = 100;
-        let continued = !new_unit && self.last_change_unit.is_some_and(|(previous, _)| previous == unit);
-        if continued && self.last_change_unit.is_some_and(|(_, added)| added) && !self.changes.is_empty() {
+        let continued = !new_unit
+            && self
+                .last_change_unit
+                .is_some_and(|(previous, _)| previous == unit);
+        if continued
+            && self.last_change_unit.is_some_and(|(_, added)| added)
+            && !self.changes.is_empty()
+        {
             // The first change of the unit opened this entry; later ones in
             // the same unit leave it alone.
-            if invoking { self.change_index = self.changes.len(); }
+            if invoking {
+                self.change_index = self.changes.len();
+            }
             return;
         }
         let lines = document.hard_line_snapshot();
-        let place = |offset: usize| lines.line_at_offset(offset.min(lines.text_length()))
-            .map(|line| (line.index(), offset - line.content_range().start.min(offset))).ok();
-        let width = match self.text_width.effective() { 0 => 79, width => width as usize };
-        let add = match (self.changes.last().and_then(|last| place(*last)), place(offset)) {
-            (Some((line, column)), Some((new_line, new_column))) => line != new_line || column.abs_diff(new_column) > width,
+        let place = |offset: usize| {
+            lines
+                .line_at_offset(offset.min(lines.text_length()))
+                .map(|line| {
+                    (
+                        line.index(),
+                        offset - line.content_range().start.min(offset),
+                    )
+                })
+                .ok()
+        };
+        let width = match self.text_width.effective() {
+            0 => 79,
+            width => width as usize,
+        };
+        let add = match (
+            self.changes.last().and_then(|last| place(*last)),
+            place(offset),
+        ) {
+            (Some((line, column)), Some((new_line, new_column))) => {
+                line != new_line || column.abs_diff(new_column) > width
+            }
             _ => true,
         };
         if add {
@@ -5071,19 +5784,31 @@ impl CommandInterpreter {
                 self.change_index = self.change_index.saturating_sub(1);
             }
             self.changes.push(offset);
-            if at_end { self.change_index = self.changes.len(); }
+            if at_end {
+                self.change_index = self.changes.len();
+            }
         } else if let Some(last) = self.changes.last_mut() {
             *last = offset;
         }
         self.last_change_unit = Some((unit, add));
         // The invoking view is always after the newest change, so `g;`
         // returns to it first.
-        if invoking { self.change_index = self.changes.len(); }
+        if invoking {
+            self.change_index = self.changes.len();
+        }
     }
 
     /// `g;` (older) and `g,` (newer): move through the change list.
-    fn move_in_change_list(&mut self, document: &Document, newer: bool, count: usize) -> CommandOutput {
-        let error = |text: &str| CommandOutput { status: CommandStatus::Error(text.into()), ..CommandOutput::complete() };
+    fn move_in_change_list(
+        &mut self,
+        document: &Document,
+        newer: bool,
+        count: usize,
+    ) -> CommandOutput {
+        let error = |text: &str| CommandOutput {
+            status: CommandStatus::Error(text.into()),
+            ..CommandOutput::complete()
+        };
         if self.changes.is_empty() {
             return error("E664: Changelist is empty");
         }
@@ -5104,51 +5829,103 @@ impl CommandInterpreter {
         self.change_index = index;
         let old = self.cursor;
         let lines = document.hard_line_snapshot();
-        self.cursor = normalize_normal_cursor_document(document, &lines, self.changes[index].min(lines.text_length()));
+        self.cursor = normalize_normal_cursor_document(
+            document,
+            &lines,
+            self.changes[index].min(lines.text_length()),
+        );
         self.preferred_column = None;
-        CommandOutput { cursor_moved: old != self.cursor, ..CommandOutput::complete() }
+        CommandOutput {
+            cursor_moved: old != self.cursor,
+            ..CommandOutput::complete()
+        }
     }
 
     pub(crate) fn change_list(&self) -> (&[usize], usize) {
         (&self.changes, self.change_index)
     }
 
-    fn current_search_range(&self, document: &Document, origin: usize, forward: bool, count: usize)
-        -> Result<Option<Range<usize>>, String> {
-        let Some((_, pattern)) = self.last_search.as_ref() else { return Err("no previous search".into()) };
-        search_presentation::current_search_match(&document.hard_line_snapshot(), origin, forward, pattern, count,
-            self.search_options)
+    fn current_search_range(
+        &self,
+        document: &Document,
+        origin: usize,
+        forward: bool,
+        count: usize,
+    ) -> Result<Option<Range<usize>>, String> {
+        let Some((_, pattern)) = self.last_search.as_ref() else {
+            return Err("no previous search".into());
+        };
+        search_presentation::current_search_match(
+            &document.hard_line_snapshot(),
+            origin,
+            forward,
+            pattern,
+            count,
+            self.search_options,
+        )
     }
 
     /// `gn`/`gN`: select a match of the last search pattern in Visual mode,
     /// or extend an existing Visual selection to it.
-    fn select_search_match(&mut self, document: &Document, forward: bool, count: usize) -> CommandOutput {
+    fn select_search_match(
+        &mut self,
+        document: &Document,
+        forward: bool,
+        count: usize,
+    ) -> CommandOutput {
         let lines = document.hard_line_snapshot();
-        let visual = self.visual_anchor.filter(|_| matches!(self.mode, Mode::VisualCharacter | Mode::VisualLine));
+        let visual = self
+            .visual_anchor
+            .filter(|_| matches!(self.mode, Mode::VisualCharacter | Mode::VisualLine));
         // Visual mode searches from just beyond the active end.
         let origin = match (visual, forward) {
             (None, _) => self.cursor,
-            (Some(_), true) => lines.next_grapheme_boundary(self.cursor).unwrap_or(self.cursor),
-            (Some(_), false) => lines.previous_grapheme_boundary(self.cursor).unwrap_or(self.cursor),
+            (Some(_), true) => lines
+                .next_grapheme_boundary(self.cursor)
+                .unwrap_or(self.cursor),
+            (Some(_), false) => lines
+                .previous_grapheme_boundary(self.cursor)
+                .unwrap_or(self.cursor),
         };
         let range = match self.current_search_range(document, origin, forward, count) {
             Ok(Some(range)) => range,
-            Ok(None) => return CommandOutput { status: CommandStatus::SearchNotFound, ..CommandOutput::complete() },
-            Err(error) => return CommandOutput { status: CommandStatus::Error(error), ..CommandOutput::complete() },
+            Ok(None) => {
+                return CommandOutput {
+                    status: CommandStatus::SearchNotFound,
+                    ..CommandOutput::complete()
+                }
+            }
+            Err(error) => {
+                return CommandOutput {
+                    status: CommandStatus::Error(error),
+                    ..CommandOutput::complete()
+                }
+            }
         };
         self.search_highlight_suppressed = false;
-        let last = lines.previous_grapheme_boundary(range.end).filter(|last| *last >= range.start).unwrap_or(range.start);
+        let last = lines
+            .previous_grapheme_boundary(range.end)
+            .filter(|last| *last >= range.start)
+            .unwrap_or(range.start);
         let old = (self.mode, self.cursor);
         let mut output = match visual {
             Some(anchor) => {
                 self.mode = Mode::VisualCharacter;
                 self.visual_to_line_end = false;
-                self.cursor = if forward && self.cursor >= anchor { last } else { range.start };
+                self.cursor = if forward && self.cursor >= anchor {
+                    last
+                } else {
+                    range.start
+                };
                 CommandOutput::complete()
             }
             None => {
                 let output = self.enter_visual(document, Mode::VisualCharacter, 1, false);
-                let (anchor, active) = if forward { (range.start, last) } else { (last, range.start) };
+                let (anchor, active) = if forward {
+                    (range.start, last)
+                } else {
+                    (last, range.start)
+                };
                 self.visual_anchor = Some(anchor);
                 self.cursor = active;
                 output
@@ -5162,13 +5939,22 @@ impl CommandInterpreter {
 
     /// The grapheme under a Normal cursor, or the line break at an empty line.
     fn grapheme_at_cursor<'a>(&self, document: &'a Document) -> &'a str {
-        let end = document.hard_line_snapshot().next_grapheme_boundary(self.cursor).unwrap_or(self.cursor);
+        let end = document
+            .hard_line_snapshot()
+            .next_grapheme_boundary(self.cursor)
+            .unwrap_or(self.cursor);
         document.text().get(self.cursor..end).unwrap_or("")
     }
 
     fn file_report(&self, document: &Document) -> String {
-        let path = document.artifact_binding().map(|binding| String::from_utf8_lossy(binding.path().as_bytes()).into_owned());
-        let line = document.hard_line_snapshot().line_at_offset(self.cursor).map_or(0, |line| line.index()) + 1;
+        let path = document
+            .artifact_binding()
+            .map(|binding| String::from_utf8_lossy(binding.path().as_bytes()).into_owned());
+        let line = document
+            .hard_line_snapshot()
+            .line_at_offset(self.cursor)
+            .map_or(0, |line| line.index())
+            + 1;
         normal_info::file_report(&normal_info::FileReport {
             name: path.as_deref(),
             modified: document.is_dirty(),
@@ -5180,8 +5966,20 @@ impl CommandInterpreter {
     }
 
     fn is_paragraph_navigation_input(event: &InputEvent) -> bool {
-        matches!(event, InputEvent::Key(Key::ParagraphStart | Key::ParagraphEnd | Key::NextParagraph
-            | Key::ModifiedNavigation { key: NavigationKey::ParagraphStart | NavigationKey::ParagraphEnd | NavigationKey::NextParagraph, .. }))
+        matches!(
+            event,
+            InputEvent::Key(
+                Key::ParagraphStart
+                    | Key::ParagraphEnd
+                    | Key::NextParagraph
+                    | Key::ModifiedNavigation {
+                        key: NavigationKey::ParagraphStart
+                            | NavigationKey::ParagraphEnd
+                            | NavigationKey::NextParagraph,
+                        ..
+                    }
+            )
+        )
     }
 
     fn finish_non_layout_dispatch(&mut self, output: &CommandOutput) {
@@ -5197,7 +5995,10 @@ impl CommandInterpreter {
     /// a syntactically valid multi-key command is pending, then discard it at
     /// the same completion boundary as the command itself.
     fn finish_explicit_register_prefix(&mut self, output: &CommandOutput) {
-        if output.status != CommandStatus::Pending && self.pending == Pending::None && !self.register_pending {
+        if output.status != CommandStatus::Pending
+            && self.pending == Pending::None
+            && !self.register_pending
+        {
             self.clipboard_copy_as_seen = false;
             self.expression_input = None;
         }
@@ -5255,7 +6056,9 @@ impl CommandInterpreter {
         key: Key,
         context: &mut LayoutCommandContext<'_>,
     ) -> Result<Option<CommandOutput>, DocumentError> {
-        if let Some(output) = self.try_handle_window_key(document, key) { return Ok(Some(output)); }
+        if let Some(output) = self.try_handle_window_key(document, key) {
+            return Ok(Some(output));
+        }
         let key = self.clipboard_copy_alias_key(key);
         if let Some(output) = self.try_mode_line_key(document, key)? {
             return Ok(Some(output));
@@ -5435,8 +6238,12 @@ impl CommandInterpreter {
             } = self.pending
             {
                 let horizontal = match key {
-                    Key::Char('l') => Some(HorizontalScroll::Columns(count.min(isize::MAX as usize) as isize)),
-                    Key::Char('h') => Some(HorizontalScroll::Columns(-(count.min(isize::MAX as usize) as isize))),
+                    Key::Char('l') => Some(HorizontalScroll::Columns(
+                        count.min(isize::MAX as usize) as isize,
+                    )),
+                    Key::Char('h') => Some(HorizontalScroll::Columns(
+                        -(count.min(isize::MAX as usize) as isize),
+                    )),
                     Key::Char('L') => Some(HorizontalScroll::HalfScreens(1)),
                     Key::Char('H') => Some(HorizontalScroll::HalfScreens(-1)),
                     Key::Char('s') => Some(HorizontalScroll::CursorAtStart),
@@ -5460,10 +6267,12 @@ impl CommandInterpreter {
                 self.pending = Pending::None;
                 let checkpoint = self.clone();
                 let viewport = context.viewport;
-                let mut output = self.align_counted_row(document, context, alignment, count, count_explicit);
+                let mut output =
+                    self.align_counted_row(document, context, alignment, count, count_explicit);
                 if first_nonblank && output.status == CommandStatus::Complete {
                     let lines = document.hard_line_snapshot();
-                    let target = self.mode_line_insertion(document, false, true)
+                    let target = self
+                        .mode_line_insertion(document, false, true)
                         .unwrap_or_else(|| first_nonblank_document(document, &lines, self.cursor));
                     let target = normalize_normal_cursor_document(document, &lines, target);
                     if target != self.cursor {
@@ -5636,7 +6445,8 @@ impl CommandInterpreter {
                 {
                     // A literal file's final delimiter does not add a Normal
                     // cursor row. Keep the desired column on its last real row.
-                    result = match gk(context.snapshot, result.position, 1, Some(result.desired_x)) {
+                    result = match gk(context.snapshot, result.position, 1, Some(result.desired_x))
+                    {
                         Ok(result) => result,
                         Err(error) => return layout_error(error),
                     };
@@ -5673,7 +6483,9 @@ impl CommandInterpreter {
         key: Key,
         count: usize,
     ) -> Result<MotionExtent, LayoutMotionError> {
-        let origin = self.cursor.min(document.projection().text_tree().byte_len());
+        let origin = self
+            .cursor
+            .min(document.projection().text_tree().byte_len());
         let current = self.current_visual_position(context.snapshot)?;
         let destination = match key {
             Key::Char('j') => {
@@ -5695,8 +6507,18 @@ impl CommandInterpreter {
                 )
             }
             Key::Char('0') => g0(context.snapshot, current)?.text_offset,
-            Key::Char('m') => layout_motion::screen_middle(context.snapshot, current,
-                if context.wrap { 0.0 } else { context.viewport_left })?.text_offset,
+            Key::Char('m') => {
+                layout_motion::screen_middle(
+                    context.snapshot,
+                    current,
+                    if context.wrap {
+                        0.0
+                    } else {
+                        context.viewport_left
+                    },
+                )?
+                .text_offset
+            }
             Key::Char('^') => g_caret(context.snapshot, document.text(), current)?.text_offset,
             Key::Char('$') => {
                 let row = if count > 1 {
@@ -5734,7 +6556,9 @@ impl CommandInterpreter {
             count,
         )?;
         let lines = document.hard_line_snapshot();
-        let origin = self.cursor.min(document.projection().text_tree().byte_len());
+        let origin = self
+            .cursor
+            .min(document.projection().text_tree().byte_len());
         let origin_line = lines
             .line_at_offset(origin)
             .map_err(|_| LayoutMotionError::TextDoesNotMatchLayout)?
@@ -5894,12 +6718,21 @@ impl CommandInterpreter {
             });
         }
         if let Some((anchor, active)) = self.active_visual_block_endpoint_offsets() {
-            if context.snapshot.rows.iter().enumerate().any(|(index, row)|
-                (row.text_range.start <= anchor && anchor <= row.text_range.end
-                    || row.text_range.start <= active && active <= row.text_range.end)
-                    && !context.snapshot.horizontal_row_is_complete(index))
+            if context
+                .snapshot
+                .rows
+                .iter()
+                .enumerate()
+                .any(|(index, row)| {
+                    (row.text_range.start <= anchor && anchor <= row.text_range.end
+                        || row.text_range.start <= active && active <= row.text_range.end)
+                        && !context.snapshot.horizontal_row_is_complete(index)
+                })
             {
-                return Ok(layout_error(layout_motion::complete_horizontal_demand(context.snapshot, active)));
+                return Ok(layout_error(layout_motion::complete_horizontal_demand(
+                    context.snapshot,
+                    active,
+                )));
             }
         }
         if self.register_pending {
@@ -5967,7 +6800,9 @@ impl CommandInterpreter {
                 }
             };
         }
-        if self.pending == Pending::SetMark { return Ok(self.finish_set_mark(key)); }
+        if self.pending == Pending::SetMark {
+            return Ok(self.finish_set_mark(key));
+        }
         if self.pending == Pending::None && key == Key::Char('m') {
             self.count = None;
             self.pending = Pending::SetMark;
@@ -5975,21 +6810,23 @@ impl CommandInterpreter {
         }
         if let Pending::JumpMark { linewise } = self.pending {
             return match key {
-                Key::Char(name) if marks::valid_mark(name) => Ok(self.apply_visual_block_logical_motion(
-                    document,
-                    context,
-                    |commands, document| {
+                Key::Char(name) if marks::valid_mark(name) => Ok(self
+                    .apply_visual_block_logical_motion(document, context, |commands, document| {
                         commands.pending = Pending::None;
                         commands.jump_to_mark(document, name, linewise)
-                    },
-                )),
+                    })),
                 _ => {
                     self.pending = Pending::None;
                     Ok(CommandOutput::unsupported("invalid mark name"))
                 }
             };
         }
-        if let Pending::G { count, count_explicit, .. } = self.pending {
+        if let Pending::G {
+            count,
+            count_explicit,
+            ..
+        } = self.pending
+        {
             let pending = self.pending;
             self.pending = Pending::None;
             let output = match key {
@@ -6075,7 +6912,9 @@ impl CommandInterpreter {
                 Key::Char('J') => return self.visual_block_join(document, context, false),
                 Key::Ctrl('a' | 'A' | 'x' | 'X') => {
                     let subtract = matches!(key, Key::Ctrl('x' | 'X'));
-                    return self.apply_visual_block_number_change(document, context, count, subtract, true);
+                    return self.apply_visual_block_number_change(
+                        document, context, count, subtract, true,
+                    );
                 }
                 Key::Char('v') => self.exchange_visual_with_layout(document, context),
                 _ => CommandOutput::unsupported(format!("visual block g{key:?}")),
@@ -6103,7 +6942,8 @@ impl CommandInterpreter {
             self.pending = Pending::None;
             let checkpoint = self.clone();
             let viewport = context.viewport;
-            let output = self.align_counted_row(document, context, alignment, count, count_explicit);
+            let output =
+                self.align_counted_row(document, context, alignment, count, count_explicit);
             if output.status != CommandStatus::Complete {
                 *self = checkpoint;
                 context.viewport = viewport;
@@ -6226,13 +7066,19 @@ impl CommandInterpreter {
             Key::DocumentStart | Key::DocumentEnd => Ok(self.apply_visual_block_logical_motion(
                 document,
                 context,
-                |commands, document| commands.move_to_document_edge(document, key == Key::DocumentEnd),
+                |commands, document| {
+                    commands.move_to_document_edge(document, key == Key::DocumentEnd)
+                },
             )),
             Key::Char('^') | Key::Home => Ok(self.apply_visual_block_logical_motion(
                 document,
                 context,
                 |commands, document| {
-                    let motion = if key == Key::Home { commands.home_motion(document) } else { Motion::FirstNonBlank };
+                    let motion = if key == Key::Home {
+                        commands.home_motion(document)
+                    } else {
+                        Motion::FirstNonBlank
+                    };
                     commands.move_cursor(document, motion, 1)
                 },
             )),
@@ -6349,11 +7195,9 @@ impl CommandInterpreter {
             Key::Char('G') => Ok(self.apply_visual_block_logical_motion(
                 document,
                 context,
-                |commands, document| {
-                    match explicit_count {
-                        Some(line) => commands.goto_physical_line(document, line),
-                        None => commands.goto_line(document, document.line_count()),
-                    }
+                |commands, document| match explicit_count {
+                    Some(line) => commands.goto_physical_line(document, line),
+                    None => commands.goto_line(document, document.line_count()),
                 },
             )),
             Key::Ctrl('o' | 'O') => Ok(self.apply_visual_block_logical_motion(
@@ -6419,7 +7263,9 @@ impl CommandInterpreter {
             Key::Char('d' | 'x') | Key::Backspace | Key::Delete => {
                 self.apply_visual_block_operator(document, context, Operator::Delete)
             }
-            Key::Char('X' | 'D' | 'C' | 'S' | 'R' | 'Y') => self.apply_visual_uppercase_operator(document, key, count, Some(context)),
+            Key::Char('X' | 'D' | 'C' | 'S' | 'R' | 'Y') => {
+                self.apply_visual_uppercase_operator(document, key, count, Some(context))
+            }
             Key::Char('~') => {
                 self.apply_visual_block_operator(document, context, Operator::ToggleCase)
             }
@@ -6598,7 +7444,11 @@ impl CommandInterpreter {
             .as_ref()
             .ok_or(VisualBlockError::EmptyLayout)?;
         if self.visual_to_line_end {
-            resolve_block_selection_to_line_end(selection, context.snapshot, &document.hard_line_snapshot())
+            resolve_block_selection_to_line_end(
+                selection,
+                context.snapshot,
+                &document.hard_line_snapshot(),
+            )
         } else {
             resolve_block_selection(selection, context.snapshot, &document.hard_line_snapshot())
         }
@@ -6736,7 +7586,11 @@ impl CommandInterpreter {
             .snapshot
             .rows
             .iter()
-            .find(|row| row.carets.iter().any(|caret| caret.point == crate::layout::CaretStop::from(anchor)))
+            .find(|row| {
+                row.carets
+                    .iter()
+                    .any(|caret| caret.point == crate::layout::CaretStop::from(anchor))
+            })
             .ok_or_else(|| layout_error(LayoutMotionError::PositionNotInLayout(current)))?;
 
         let mut best: Option<(f32, f32)> = None;
@@ -6745,8 +7599,13 @@ impl CommandInterpreter {
             .iter()
             .filter(|caret| caret.x.is_finite() && caret.x >= anchor_x)
         {
-            let mut selection = BlockSelection::new(anchor, context.snapshot.stamp(caret.point), anchor_x, caret.x)
-                .map_err(visual_block_error)?;
+            let mut selection = BlockSelection::new(
+                anchor,
+                context.snapshot.stamp(caret.point),
+                anchor_x,
+                caret.x,
+            )
+            .map_err(visual_block_error)?;
             selection
                 .update_inclusive_rectangle(context.snapshot)
                 .map_err(visual_block_error)?;
@@ -6779,7 +7638,10 @@ impl CommandInterpreter {
         shape: VisualBlockRepeatShape,
     ) -> Result<(), CommandOutput> {
         if context.snapshot.has_horizontal_materialization() {
-            return Err(layout_error(layout_motion::complete_horizontal_demand(context.snapshot, self.cursor)));
+            return Err(layout_error(layout_motion::complete_horizontal_demand(
+                context.snapshot,
+                self.cursor,
+            )));
         }
         let current = self
             .current_visual_position(context.snapshot)
@@ -6814,14 +7676,22 @@ impl CommandInterpreter {
             .snapshot
             .rows
             .iter()
-            .find(|row| row.carets.iter().any(|caret| caret.point == crate::layout::CaretStop::from(anchor)))
+            .find(|row| {
+                row.carets
+                    .iter()
+                    .any(|caret| caret.point == crate::layout::CaretStop::from(anchor))
+            })
             .ok_or_else(|| layout_error(LayoutMotionError::PositionNotInLayout(current)))?;
         let horizontal_caret = crate::layout::nearest_caret(anchor_row, target_x)
             .ok_or_else(|| layout_error(LayoutMotionError::PositionNotInLayout(current)))?;
         let horizontal_x = horizontal_caret.x;
-        let mut horizontal_selection =
-            BlockSelection::new(anchor, context.snapshot.stamp(horizontal_caret.point), anchor_x, horizontal_x)
-                .map_err(visual_block_error)?;
+        let mut horizontal_selection = BlockSelection::new(
+            anchor,
+            context.snapshot.stamp(horizontal_caret.point),
+            anchor_x,
+            horizontal_x,
+        )
+        .map_err(visual_block_error)?;
         horizontal_selection
             .update_inclusive_rectangle(context.snapshot)
             .map_err(visual_block_error)?;
@@ -7075,12 +7945,25 @@ impl CommandInterpreter {
                     .map(|index| {
                         register_rows.get(index).map(|payload| {
                             let selected = &resolved.rows[index];
-                            let suffix = selected.ranges.last().is_some_and(|range| range.end < line_end(&lines, range.end));
-                            let payload = if register.explicit_block_width().is_some() && suffix { script_block_row_with_padding(&register, payload, count) }
-                                else if native && suffix { native_block_row_with_padding(&register_rows, payload) }
-                                else { payload.clone() };
+                            let suffix = selected
+                                .ranges
+                                .last()
+                                .is_some_and(|range| range.end < line_end(&lines, range.end));
+                            let payload = if register.explicit_block_width().is_some() && suffix {
+                                script_block_row_with_padding(&register, payload, count)
+                            } else if native && suffix {
+                                native_block_row_with_padding(&register_rows, payload)
+                            } else {
+                                payload.clone()
+                            };
                             if native {
-                                native_block_target = Some(selected.ranges.first().map_or(selected.visual_left.point.text_offset, |range| range.start));
+                                native_block_target =
+                                    Some(
+                                        selected.ranges.first().map_or(
+                                            selected.visual_left.point.text_offset,
+                                            |range| range.start,
+                                        ),
+                                    );
                             }
                             StructuredFragment::literal(payload)
                         })
@@ -7121,10 +8004,15 @@ impl CommandInterpreter {
                         let at = nearest_layout_caret_offset(row, target_x)
                             .unwrap_or(row.text_range.end);
                         if !row_payload.is_empty() {
-                            let payload = if native && at < line_end(&lines, at) { native_block_row_with_padding(&register_rows, row_payload) }
-                                else { row_payload.clone() };
+                            let payload = if native && at < line_end(&lines, at) {
+                                native_block_row_with_padding(&register_rows, row_payload)
+                            } else {
+                                row_payload.clone()
+                            };
                             plans.push(PlannedFormattedEdit::literal(at..at, payload));
-                            if native { native_block_target = Some(at); }
+                            if native {
+                                native_block_target = Some(at);
+                            }
                         }
                     }
                     if additional.len() > available {
@@ -7132,7 +8020,10 @@ impl CommandInterpreter {
                             document.projection().text_tree().byte_len(),
                             &additional[available..],
                         ));
-                        if native { native_block_target = Some(document.projection().text_tree().byte_len()); }
+                        if native {
+                            native_block_target =
+                                Some(document.projection().text_tree().byte_len());
+                        }
                     }
                 }
                 plans
@@ -7158,7 +8049,10 @@ impl CommandInterpreter {
                         .end
                 };
                 let mut content_start = 0;
-                if !preserve_unnamed && !native && insertion == document.projection().text_tree().byte_len() {
+                if !preserve_unnamed
+                    && !native
+                    && insertion == document.projection().text_tree().byte_len()
+                {
                     repeated = match linewise_register_at_eof(repeated, count) {
                         Ok(repeated) => repeated,
                         Err(error) => return Ok(error.into_command_output()),
@@ -7178,7 +8072,8 @@ impl CommandInterpreter {
         // One structured call is the atomicity boundary for all hit-tested
         // rows, including any semantic line breaks in the register payload.
         let mapped_target = commit_planned_formatted_edits(
-            self, document,
+            self,
+            document,
             &lines,
             plans,
             if register.kind == RegisterKind::Linewise {
@@ -7198,11 +8093,19 @@ impl CommandInterpreter {
             } else {
                 native_block_target.unwrap_or(target)
             },
-            if native { Association::AfterInsertion } else { Association::BeforeInsertion },
+            if native {
+                Association::AfterInsertion
+            } else {
+                Association::BeforeInsertion
+            },
         )?;
         let changed = document.revision() != before;
         if native {
-            self.delete_register(Some('-'), replaced, visual_block_deletion_class(resolved.rows.len()));
+            self.delete_register(
+                Some('-'),
+                replaced,
+                visual_block_deletion_class(resolved.rows.len()),
+            );
         } else if !preserve_unnamed {
             self.delete_register(
                 None,
@@ -7214,7 +8117,9 @@ impl CommandInterpreter {
         let cursor_target = if native {
             mapped_target
         } else if let Some(relative) = linewise_cursor_offset {
-            first_nonblank_document(document, &new_lines,
+            first_nonblank_document(
+                document,
+                &new_lines,
                 mapped_target
                     .saturating_add(relative)
                     .min(document.projection().text_tree().byte_len()),
@@ -7231,7 +8136,11 @@ impl CommandInterpreter {
                 shape: repeat_shape,
                 action: VisualBlockRepeatAction::Operator {
                     operator: Operator::Delete,
-                    register: if native { Some('-') } else { preserve_unnamed.then_some('_') },
+                    register: if native {
+                        Some('-')
+                    } else {
+                        preserve_unnamed.then_some('_')
+                    },
                 },
             }));
         }
@@ -7328,9 +8237,17 @@ impl CommandInterpreter {
                 VisualBlockRepeatAction::Join { insert_space } => {
                     self.visual_block_join(document, context, insert_space)
                 }
-                VisualBlockRepeatAction::NumberChange { count, subtract, progressive } => {
-                    self.apply_visual_block_number_change(document, context, count, subtract, progressive)
-                }
+                VisualBlockRepeatAction::NumberChange {
+                    count,
+                    subtract,
+                    progressive,
+                } => self.apply_visual_block_number_change(
+                    document,
+                    context,
+                    count,
+                    subtract,
+                    progressive,
+                ),
                 VisualBlockRepeatAction::Insert {
                     kind,
                     payload,
@@ -7343,7 +8260,9 @@ impl CommandInterpreter {
                     let mut output =
                         self.begin_visual_block_insert(document, context, kind, application_count)?;
                     if output.status == CommandStatus::Complete {
-                        let session = self.visual_block_insert.as_mut()
+                        let session = self
+                            .visual_block_insert
+                            .as_mut()
                             .expect("successful block-repeat insert installs a session");
                         session.payload = payload;
                         session.literal_ranges = literal_ranges;
@@ -7429,7 +8348,10 @@ impl CommandInterpreter {
         native: bool,
     ) -> Result<CommandOutput, DocumentError> {
         if context.snapshot.has_horizontal_materialization() {
-            return Ok(layout_error(layout_motion::complete_horizontal_demand(context.snapshot, self.cursor)));
+            return Ok(layout_error(layout_motion::complete_horizontal_demand(
+                context.snapshot,
+                self.cursor,
+            )));
         }
         let register_name = self.requested_register.take().unwrap_or('"');
         let register = match self.require_register_value(document, register_name) {
@@ -7487,11 +8409,14 @@ impl CommandInterpreter {
             };
             insertion_boundaries.push(at);
             if !row_payload.is_empty() {
-                let row_payload = if register.explicit_block_width().is_some() && at < line_end(&lines, at) {
-                    script_block_row_with_padding(&register, row_payload, count)
-                } else if native && at < line_end(&lines, at) {
-                    native_block_row_with_padding(&register_rows, row_payload)
-                } else { row_payload.clone() };
+                let row_payload =
+                    if register.explicit_block_width().is_some() && at < line_end(&lines, at) {
+                        script_block_row_with_padding(&register, row_payload, count)
+                    } else if native && at < line_end(&lines, at) {
+                        native_block_row_with_padding(&register_rows, row_payload)
+                    } else {
+                        row_payload.clone()
+                    };
                 plans.push(PlannedFormattedEdit::literal(at..at, row_payload));
             }
         }
@@ -7515,14 +8440,23 @@ impl CommandInterpreter {
             Association::BeforeInsertion
         };
         let before_revision = document.revision();
-        let mapped_target =
-            commit_planned_formatted_edits(self, document, &lines, plans, target_boundary, association)?;
+        let mapped_target = commit_planned_formatted_edits(
+            self,
+            document,
+            &lines,
+            plans,
+            target_boundary,
+            association,
+        )?;
         let changed = document.revision() != before_revision;
         self.cursor = if matches!(self.mode, Mode::Insert | Mode::Replace) {
             mapped_target
         } else {
-            normalize_normal_cursor_document(document, &document.hard_line_snapshot(),
-                mapped_target.min(document.projection().text_tree().byte_len()))
+            normalize_normal_cursor_document(
+                document,
+                &document.hard_line_snapshot(),
+                mapped_target.min(document.projection().text_tree().byte_len()),
+            )
         };
         self.boundary_affinity = BoundaryAffinity::Downstream;
         self.visual_position = None;
@@ -7571,25 +8505,41 @@ impl CommandInterpreter {
             Operator::Indent | Operator::Outdent => {
                 let options = self.indentation_options();
                 let lines = document.hard_line_snapshot();
-                for row in resolved.rows.iter().filter(|row| row.ranges.iter().any(|range| !range.is_empty())) {
+                for row in resolved
+                    .rows
+                    .iter()
+                    .filter(|row| row.ranges.iter().any(|range| !range.is_empty()))
+                {
                     let at = row.visual_left.point.text_offset;
                     let start = line_start(&lines, at);
                     let row_end = context.snapshot.rows[row.row_index].text_range.end;
-                    let before = lines.slice_utf8(start..at).expect("validated block indent prefix");
+                    let before = lines
+                        .slice_utf8(start..at)
+                        .expect("validated block indent prefix");
                     let remaining = lines.slice_utf8(at..row_end).expect("validated block row");
                     let whitespace = crate::document::leading_whitespace_len(&remaining);
                     let column = options.columns(&before);
-                    let old_end = crate::document::indentation_end_column(column, &remaining[..whitespace], options.tabstop as usize);
+                    let old_end = crate::document::indentation_end_column(
+                        column,
+                        &remaining[..whitespace],
+                        options.tabstop as usize,
+                    );
                     let end = if operator == Operator::Indent {
-                        let Some(end) = old_end.checked_add(shift_width) else { return Ok(repetition_too_large(count)); };
+                        let Some(end) = old_end.checked_add(shift_width) else {
+                            return Ok(repetition_too_large(count));
+                        };
                         end
-                    } else { column + (old_end - column).saturating_sub(shift_width) };
+                    } else {
+                        column + (old_end - column).saturating_sub(shift_width)
+                    };
                     let replacement = match options.try_whitespace(column, end) {
                         Ok(value) => value,
                         Err(_) => return Ok(repetition_too_large(count)),
                     };
                     if replacement != remaining[..whitespace] {
-                        if edits.is_empty() { target = at; }
+                        if edits.is_empty() {
+                            target = at;
+                        }
                         edits.push(TextEdit::new(at..at + whitespace, replacement));
                     }
                 }
@@ -7609,15 +8559,29 @@ impl CommandInterpreter {
                     let mut last = first;
                     cursor += 1;
                     while cursor < hard_lines.len() && hard_lines[cursor] == last + 1 {
-                        last = hard_lines[cursor]; cursor += 1;
+                        last = hard_lines[cursor];
+                        cursor += 1;
                     }
-                    let Some(start) = document.line_start(first) else { continue; };
-                    let Some(end) = document.line_end(last) else { continue; };
-                    let line_edits = match indent_edits(&document.hard_line_snapshot(), &(start..end), Operator::Reindent, 1, self.indentation_options(), self.vim_options.flag("shiftround")) {
+                    let Some(start) = document.line_start(first) else {
+                        continue;
+                    };
+                    let Some(end) = document.line_end(last) else {
+                        continue;
+                    };
+                    let line_edits = match indent_edits(
+                        &document.hard_line_snapshot(),
+                        &(start..end),
+                        Operator::Reindent,
+                        1,
+                        self.indentation_options(),
+                        self.vim_options.flag("shiftround"),
+                    ) {
                         Ok(edits) => edits,
                         Err(error) => return Ok(error.into_command_output()),
                     };
-                    if edits.is_empty() && !line_edits.is_empty() { target = start; }
+                    if edits.is_empty() && !line_edits.is_empty() {
+                        target = start;
+                    }
                     edits.extend(line_edits);
                 }
             }
@@ -7629,11 +8593,15 @@ impl CommandInterpreter {
         apply_block_edits(document, edits)?;
         let changed = document.revision() != before;
         self.cursor = if operator == Operator::Reindent {
-            first_nonblank_document(document, &document.hard_line_snapshot(),
+            first_nonblank_document(
+                document,
+                &document.hard_line_snapshot(),
                 target.min(document.projection().text_tree().byte_len()),
             )
         } else {
-            normalize_normal_cursor_document(document, &document.hard_line_snapshot(),
+            normalize_normal_cursor_document(
+                document,
+                &document.hard_line_snapshot(),
                 target.min(document.projection().text_tree().byte_len()),
             )
         };
@@ -7679,9 +8647,12 @@ impl CommandInterpreter {
             // A block formats complete touched rows, not a pixel rectangle.
             // Preview rows remain bounded visible fragments; literal rows expand
             // to their hard lines regardless of soft wrapping.
-            let (first, last) = resolved.rows.iter().fold((usize::MAX, 0), |(low, high), row| {
-                (low.min(row.hard_line_index), high.max(row.hard_line_index))
-            });
+            let (first, last) = resolved
+                .rows
+                .iter()
+                .fold((usize::MAX, 0), |(low, high), row| {
+                    (low.min(row.hard_line_index), high.max(row.hard_line_index))
+                });
             if first == usize::MAX {
                 return Ok(CommandOutput::complete());
             }
@@ -7689,11 +8660,19 @@ impl CommandInterpreter {
             let output = if document.format().is_markdown() {
                 let first_row = resolved.rows.iter().map(|row| row.row_index).min().unwrap();
                 let last_row = resolved.rows.iter().map(|row| row.row_index).max().unwrap();
-                self.apply_preview_format_operator(document, operator == Operator::FormatKeepCursor,
-                    context.snapshot.rows[first_row].text_range.start..context.snapshot.rows[last_row].text_range.end,
-                    Some(context.snapshot.rows[last_row].text_range.start))?
+                self.apply_preview_format_operator(
+                    document,
+                    operator == Operator::FormatKeepCursor,
+                    context.snapshot.rows[first_row].text_range.start
+                        ..context.snapshot.rows[last_row].text_range.end,
+                    Some(context.snapshot.rows[last_row].text_range.start),
+                )?
             } else {
-                self.apply_format_operator(document, operator == Operator::FormatKeepCursor, first..last + 1)?
+                self.apply_format_operator(
+                    document,
+                    operator == Operator::FormatKeepCursor,
+                    first..last + 1,
+                )?
             };
             if output.status != CommandStatus::Complete {
                 return Ok(output);
@@ -7713,7 +8692,9 @@ impl CommandInterpreter {
             });
         }
         if matches!(operator, Operator::Delete | Operator::Yank) {
-            if let Err(output) = self.require_register_write_kind(register, operator == Operator::Yank) {
+            if let Err(output) =
+                self.require_register_write_kind(register, operator == Operator::Yank)
+            {
                 return Ok(output);
             }
         }
@@ -7724,13 +8705,16 @@ impl CommandInterpreter {
                 let lines = document.hard_line_snapshot();
                 let mut edits = Vec::new();
                 for segment in &resolved.range_set.segments {
-                    let old = lines.slice_utf8(segment.range.clone())
+                    let old = lines
+                        .slice_utf8(segment.range.clone())
                         .map_err(DocumentError::FormattedTextStorage)?;
                     let replacement = change_case(&old, operator);
-                    if old != replacement { edits.push(TextEdit::new(segment.range.clone(), replacement)); }
+                    if old != replacement {
+                        edits.push(TextEdit::new(segment.range.clone(), replacement));
+                    }
                 }
                 edits
-            },
+            }
             Operator::Yank => Vec::new(),
             _ => {
                 return Ok(CommandOutput::unsupported(
@@ -7750,19 +8734,32 @@ impl CommandInterpreter {
             ),
             Operator::Yank => {
                 self.yank_register(register, selected);
-                if let (Some(first), Some(last)) = (resolved.range_set.segments.first(), resolved.range_set.segments.last()) {
-                    self.note_affected_range(document, first.range.start..last.range.end, false, false);
+                if let (Some(first), Some(last)) = (
+                    resolved.range_set.segments.first(),
+                    resolved.range_set.segments.last(),
+                ) {
+                    self.note_affected_range(
+                        document,
+                        first.range.start..last.range.end,
+                        false,
+                        false,
+                    );
                 }
-            },
+            }
             _ => {}
         }
         if operator == Operator::Yank && self.select_visual_once {
             // A native copy reads this exact rectangle. Keep both persistent
             // endpoints and its current geometry for the return to Select.
             self.remember_visual_block();
-            return Ok(CommandOutput { mode_changed: true, ..CommandOutput::complete() });
+            return Ok(CommandOutput {
+                mode_changed: true,
+                ..CommandOutput::complete()
+            });
         }
-        self.cursor = normalize_normal_cursor_document(document, &document.hard_line_snapshot(),
+        self.cursor = normalize_normal_cursor_document(
+            document,
+            &document.hard_line_snapshot(),
             target.min(document.projection().text_tree().byte_len()),
         );
         if !self.replaying && operator != Operator::Yank {
@@ -7797,23 +8794,43 @@ impl CommandInterpreter {
             Ok(shape) => shape,
             Err(error) => return Ok(visual_block_error(error)),
         };
-        let regions: Vec<Range<usize>> = resolved.range_set.segments.iter().map(|segment| segment.range.clone()).collect();
+        let regions: Vec<Range<usize>> = resolved
+            .range_set
+            .segments
+            .iter()
+            .map(|segment| segment.range.clone())
+            .collect();
         let start = regions.first().map_or(self.cursor, |region| region.start);
         self.requested_register = None;
-        let changed = self.change_region_numbers(document, &regions, start, count, subtract, progressive)?;
+        let changed =
+            self.change_region_numbers(document, &regions, start, count, subtract, progressive)?;
         if changed && !self.replaying {
             self.last_repeat = Some(RepeatAction::VisualBlock(VisualBlockRepeat {
                 shape: repeat_shape,
-                action: VisualBlockRepeatAction::NumberChange { count, subtract, progressive },
+                action: VisualBlockRepeatAction::NumberChange {
+                    count,
+                    subtract,
+                    progressive,
+                },
             }));
         }
         self.leave_visual_block();
-        Ok(CommandOutput { cursor_moved: true, document_changed: changed, mode_changed: true, ..CommandOutput::complete() })
+        Ok(CommandOutput {
+            cursor_moved: true,
+            document_changed: changed,
+            mode_changed: true,
+            ..CommandOutput::complete()
+        })
     }
 
     /// Visual `CTRL-A`/`CTRL-X` and `g CTRL-A`/`g CTRL-X` over each selected line.
-    fn visual_number_change(&mut self, document: &mut Document, count: usize, subtract: bool, progressive: bool)
-        -> Result<CommandOutput, DocumentError> {
+    fn visual_number_change(
+        &mut self,
+        document: &mut Document,
+        count: usize,
+        subtract: bool,
+        progressive: bool,
+    ) -> Result<CommandOutput, DocumentError> {
         self.requested_register = None;
         let shape = self.visual_repeat_shape(document);
         let range = match self.mode_visual_extent(document, self.line_layout.as_ref()) {
@@ -7829,9 +8846,21 @@ impl CommandInterpreter {
             block: None,
         });
         let regions = number_change::line_regions(&document.hard_line_snapshot(), range.clone());
-        let changed = self.change_region_numbers(document, &regions, range.start, count, subtract, progressive)?;
+        let changed = self.change_region_numbers(
+            document,
+            &regions,
+            range.start,
+            count,
+            subtract,
+            progressive,
+        )?;
         if changed && !self.replaying {
-            self.last_repeat = Some(RepeatAction::VisualNumberChange { shape, count, subtract, progressive });
+            self.last_repeat = Some(RepeatAction::VisualNumberChange {
+                shape,
+                count,
+                subtract,
+                progressive,
+            });
         }
         self.last_visual = remembered;
         self.update_visual_marks();
@@ -7840,7 +8869,12 @@ impl CommandInterpreter {
         self.pointer_character_origin = None;
         self.visual_to_line_end = false;
         self.mode = Mode::Normal;
-        Ok(CommandOutput { document_changed: changed, cursor_moved: true, mode_changed: true, ..CommandOutput::complete() })
+        Ok(CommandOutput {
+            document_changed: changed,
+            cursor_moved: true,
+            mode_changed: true,
+            ..CommandOutput::complete()
+        })
     }
 
     fn apply_visual_block_replace(
@@ -7908,14 +8942,17 @@ impl CommandInterpreter {
             target
         } else {
             commit_planned_formatted_edits(
-                self, document,
+                self,
+                document,
                 &lines,
                 plans,
                 target,
                 Association::BeforeInsertion,
             )?
         };
-        self.cursor = normalize_normal_cursor_document(document, &document.hard_line_snapshot(),
+        self.cursor = normalize_normal_cursor_document(
+            document,
+            &document.hard_line_snapshot(),
             mapped_target.min(document.projection().text_tree().byte_len()),
         );
         let changed = document.revision() != before;
@@ -8052,11 +9089,19 @@ impl CommandInterpreter {
             self.mode = memory.mode;
             self.selection_exclusive = memory.exclusive;
             self.visual_to_line_end = memory.to_line_end;
-            self.visual_anchor = Some(normalize_normal_cursor_document(document, &document.hard_line_snapshot(),
-                memory.anchor.min(document.projection().text_tree().byte_len()),
+            self.visual_anchor = Some(normalize_normal_cursor_document(
+                document,
+                &document.hard_line_snapshot(),
+                memory
+                    .anchor
+                    .min(document.projection().text_tree().byte_len()),
             ));
-            self.cursor = normalize_normal_cursor_document(document, &document.hard_line_snapshot(),
-                memory.active.min(document.projection().text_tree().byte_len()),
+            self.cursor = normalize_normal_cursor_document(
+                document,
+                &document.hard_line_snapshot(),
+                memory
+                    .active
+                    .min(document.projection().text_tree().byte_len()),
             );
             self.visual_block = None;
             self.active_visual_block = None;
@@ -8225,12 +9270,20 @@ impl CommandInterpreter {
     }
 
     /// `gm`: the middle of the text area on the cursor's row.
-    fn move_to_screen_middle(&mut self, document: &Document, context: &LayoutCommandContext<'_>) -> CommandOutput {
+    fn move_to_screen_middle(
+        &mut self,
+        document: &Document,
+        context: &LayoutCommandContext<'_>,
+    ) -> CommandOutput {
         let current = match self.current_visual_position(context.snapshot) {
             Ok(position) => position,
             Err(error) => return layout_error(error),
         };
-        let left = if context.wrap { 0.0 } else { context.viewport_left };
+        let left = if context.wrap {
+            0.0
+        } else {
+            context.viewport_left
+        };
         match layout_motion::screen_middle(context.snapshot, current, left) {
             Ok(position) => {
                 self.visual_to_line_end = false;
@@ -8256,7 +9309,12 @@ impl CommandInterpreter {
             Ok(position) => position,
             Err(error) => return layout_error(error),
         };
-        let result = match layout_motion::scroll_horizontally(context.snapshot, current, context.viewport_left, scroll) {
+        let result = match layout_motion::scroll_horizontally(
+            context.snapshot,
+            current,
+            context.viewport_left,
+            scroll,
+        ) {
             Ok(result) => result,
             Err(error) => return layout_error(error),
         };
@@ -8438,10 +9496,14 @@ impl CommandInterpreter {
         if count_explicit {
             let (source, point) = match self.physical_line_destination(document, count) {
                 Ok(destination) => destination,
-                Err(error) => return CommandOutput {
-                    status: CommandStatus::Error(format!("physical line navigation failed: {error}")),
-                    ..CommandOutput::complete()
-                },
+                Err(error) => {
+                    return CommandOutput {
+                        status: CommandStatus::Error(format!(
+                            "physical line navigation failed: {error}"
+                        )),
+                        ..CommandOutput::complete()
+                    }
+                }
             };
             self.cursor = point;
             self.boundary_affinity = BoundaryAffinity::Downstream;
@@ -8467,8 +9529,15 @@ impl CommandInterpreter {
         }
         let mut output = self.align_current_row(context, alignment);
         if count_explicit {
-            if let CommandStatus::NeedsMoreLayout(LayoutMotionError::OutsideMaterializedCoverage(demand)) = &output.status {
-                let focused = target_demand(&checkpoint, self.cursor, Some(demand.requested_hard_lines()));
+            if let CommandStatus::NeedsMoreLayout(LayoutMotionError::OutsideMaterializedCoverage(
+                demand,
+            )) = &output.status
+            {
+                let focused = target_demand(
+                    &checkpoint,
+                    self.cursor,
+                    Some(demand.requested_hard_lines()),
+                );
                 output = layout_error(focused);
             }
         }
@@ -8492,7 +9561,11 @@ impl CommandInterpreter {
             if let Some(session) = self.insert_session.as_mut() {
                 session.unit_floor = self.cursor;
             }
-            return CommandOutput { document_changed: true, cursor_moved: true, ..CommandOutput::complete() };
+            return CommandOutput {
+                document_changed: true,
+                cursor_moved: true,
+                ..CommandOutput::complete()
+            };
         }
         let origin = (self.cursor, self.boundary_affinity);
         document.end_edit_group();
@@ -8516,9 +9589,13 @@ impl CommandInterpreter {
             }
         };
         document.begin_edit_group();
-        let output = if matches!(motion, InsertLayoutMotion::Rows(true)) && self.cursor == origin.0 {
-            self.exit_final_table_row(document, origin).unwrap_or(output)
-        } else { output };
+        let output = if matches!(motion, InsertLayoutMotion::Rows(true)) && self.cursor == origin.0
+        {
+            self.exit_final_table_row(document, origin)
+                .unwrap_or(output)
+        } else {
+            output
+        };
         if let Some(session) = self.insert_session.as_mut() {
             session.unit_floor = self.cursor;
         }
@@ -8527,30 +9604,54 @@ impl CommandInterpreter {
 
     /// Down from the last row of a table that ends the document opens a
     /// paragraph after it, in the following typing's undo unit.
-    fn exit_final_table_row(&mut self, document: &mut Document, (origin, affinity): (usize, BoundaryAffinity)) -> Option<CommandOutput> {
-        if self.insert_session.is_none() || !document.is_on_final_table_row(origin) { return None; }
+    fn exit_final_table_row(
+        &mut self,
+        document: &mut Document,
+        (origin, affinity): (usize, BoundaryAffinity),
+    ) -> Option<CommandOutput> {
+        if self.insert_session.is_none() || !document.is_on_final_table_row(origin) {
+            return None;
+        }
         let (request, cursor) = document.table_exit_request(origin, false)?;
         let before = document.history_status().current;
         self.cursor = commit_table_exit(document, request, cursor).ok()?;
         self.boundary_affinity = BoundaryAffinity::Downstream;
         self.visual_position = None;
         let status = document.history_status();
-        if let Some(session) = self.insert_session.as_mut().filter(|_| status.parent == Some(before)) {
+        if let Some(session) = self
+            .insert_session
+            .as_mut()
+            .filter(|_| status.parent == Some(before))
+        {
             session.table_exit = Some(TableExitRetraction {
-                revision: document.revision(), at: cursor, origin, affinity, before, after: status.current,
+                revision: document.revision(),
+                at: cursor,
+                origin,
+                affinity,
+                before,
+                after: status.current,
             });
         }
-        Some(CommandOutput { document_changed: true, cursor_moved: true, ..CommandOutput::complete() })
+        Some(CommandOutput {
+            document_changed: true,
+            cursor_moved: true,
+            ..CommandOutput::complete()
+        })
     }
 
     /// Remove the paragraph Down opened after a table when nothing changed
     /// since, returning the caret to the row it left. Undoing the exit's own
     /// unit restores the earlier history state, including a clean buffer.
     fn retract_table_exit(&mut self, document: &mut Document) -> bool {
-        let Some(exit) = self.insert_session.as_mut().and_then(|session| session.table_exit.take()) else {
+        let Some(exit) = self
+            .insert_session
+            .as_mut()
+            .and_then(|session| session.table_exit.take())
+        else {
             return false;
         };
-        if exit.revision != document.revision() || self.cursor != exit.at
+        if exit.revision != document.revision()
+            || self.cursor != exit.at
             || document.history_status().current != exit.after
             || document.try_undo_count(1).is_err()
         {
@@ -8592,7 +9693,8 @@ impl CommandInterpreter {
             if !unchanged {
                 return;
             }
-            if self.cursor == exit.at || self.mode != Mode::Normal || self.pending != Pending::None {
+            if self.cursor == exit.at || self.mode != Mode::Normal || self.pending != Pending::None
+            {
                 self.normal_table_exit = Some(exit);
                 return;
             }
@@ -8640,7 +9742,12 @@ impl CommandInterpreter {
         let status = document.history_status();
         if status.parent == Some(before) {
             self.normal_table_exit = Some(TableExitRetraction {
-                revision: document.revision(), at: cursor, origin, affinity, before, after: status.current,
+                revision: document.revision(),
+                at: cursor,
+                origin,
+                affinity,
+                before,
+                after: status.current,
             });
         }
         output.document_changed = true;
@@ -8650,8 +9757,17 @@ impl CommandInterpreter {
     /// The removed paragraph was a suffix of the formatted text. Positions
     /// this event recorded on it, such as the origin of a jump, belong to
     /// the row the paragraph was opened from.
-    fn relocate_removed_table_exit_positions(&mut self, document: &Document, exit: &TableExitRetraction, length: usize) {
-        let relocate = |position: &mut usize| if *position > length { *position = exit.origin; };
+    fn relocate_removed_table_exit_positions(
+        &mut self,
+        document: &Document,
+        exit: &TableExitRetraction,
+        length: usize,
+    ) {
+        let relocate = |position: &mut usize| {
+            if *position > length {
+                *position = exit.origin;
+            }
+        };
         self.marks.values_mut().for_each(relocate);
         self.jumps.iter_mut().for_each(relocate);
         self.changes.iter_mut().for_each(relocate);
@@ -8659,10 +9775,24 @@ impl CommandInterpreter {
             relocate(&mut visual.anchor);
             relocate(&mut visual.active);
         }
-        if self.previous_jump_anchor.is_some_and(|anchor| anchor.revision() != document.revision()) {
-            self.previous_jump_anchor = self.marks.get(&'\'').and_then(|from| document.text_point(*from).ok())
-                .and_then(|point| document.text_anchor(point, Association::AfterInsertion, BoundaryAffinity::Downstream,
-                    DeletionRecovery::PreferFollowingThenPreceding).ok());
+        if self
+            .previous_jump_anchor
+            .is_some_and(|anchor| anchor.revision() != document.revision())
+        {
+            self.previous_jump_anchor = self
+                .marks
+                .get(&'\'')
+                .and_then(|from| document.text_point(*from).ok())
+                .and_then(|point| {
+                    document
+                        .text_anchor(
+                            point,
+                            Association::AfterInsertion,
+                            BoundaryAffinity::Downstream,
+                            DeletionRecovery::PreferFollowingThenPreceding,
+                        )
+                        .ok()
+                });
         }
         if self.jumps_revision == Some(exit.revision) {
             self.jumps_revision = Some(document.revision());
@@ -8671,7 +9801,12 @@ impl CommandInterpreter {
 
     /// Whether a downward motion from `checkpoint` stopped short of its count
     /// because nothing follows.
-    fn vertical_motion_stopped(&self, document: &Document, checkpoint: &Self, layout: Option<&LayoutSnapshot>) -> bool {
+    fn vertical_motion_stopped(
+        &self,
+        document: &Document,
+        checkpoint: &Self,
+        layout: Option<&LayoutSnapshot>,
+    ) -> bool {
         if self.cursor == checkpoint.cursor {
             return true;
         }
@@ -8687,7 +9822,10 @@ impl CommandInterpreter {
                 .is_some_and(|shorter| shorter.position.text_offset == self.cursor);
         }
         let lines = document.hard_line_snapshot();
-        match (lines.line_at_offset(checkpoint.cursor), lines.line_at_offset(self.cursor)) {
+        match (
+            lines.line_at_offset(checkpoint.cursor),
+            lines.line_at_offset(self.cursor),
+        ) {
             (Ok(from), Ok(to)) => to.index().saturating_sub(from.index()) < count,
             _ => false,
         }
@@ -8715,17 +9853,28 @@ impl CommandInterpreter {
             }
         }
         candidates
-            .iter().copied()
+            .iter()
+            .copied()
             .find(|position| {
                 snapshot
                     .caret_point(position.text_offset, position.affinity)
                     .is_ok()
             })
-            .or_else(|| candidates.iter().find_map(|position| {
-                let geometry = snapshot.logical_endpoint_geometry(position.text_offset, position.affinity).ok()?;
-                let caret = crate::layout::nearest_caret(&snapshot.rows[geometry.row_index], geometry.rect.x)?;
-                Some(VisualPosition { text_offset: caret.point.text_offset, affinity: caret.point.affinity })
-            }))
+            .or_else(|| {
+                candidates.iter().find_map(|position| {
+                    let geometry = snapshot
+                        .logical_endpoint_geometry(position.text_offset, position.affinity)
+                        .ok()?;
+                    let caret = crate::layout::nearest_caret(
+                        &snapshot.rows[geometry.row_index],
+                        geometry.rect.x,
+                    )?;
+                    Some(VisualPosition {
+                        text_offset: caret.point.text_offset,
+                        affinity: caret.point.affinity,
+                    })
+                })
+            })
             .ok_or(LayoutMotionError::PositionNotInLayout(VisualPosition {
                 text_offset: self.cursor,
                 affinity: self.boundary_affinity,
@@ -8742,12 +9891,18 @@ impl CommandInterpreter {
             && position.text_offset == document.projection().text_tree().byte_len()
             && document.addressable_hard_line_count() < document.line_count()
         {
-            let offset = normalize_normal_cursor_document(document, &document.hard_line_snapshot(), position.text_offset);
+            let offset = normalize_normal_cursor_document(
+                document,
+                &document.hard_line_snapshot(),
+                position.text_offset,
+            );
             match layout_position_for_offset(snapshot, offset, BoundaryAffinity::Downstream) {
                 Ok(position) => position,
                 Err(error) => return layout_error(error),
             }
-        } else { position };
+        } else {
+            position
+        };
         let old_cursor = self.cursor;
         let old_position = self.current_visual_position(snapshot).ok();
         let next_cursor = if matches!(self.mode, Mode::Insert | Mode::Replace) {
@@ -8755,10 +9910,14 @@ impl CommandInterpreter {
         } else if position.affinity == BoundaryAffinity::Upstream
             && !is_empty_row_at_position(snapshot, position)
         {
-            document.hard_line_snapshot().previous_grapheme_boundary(position.text_offset)
+            document
+                .hard_line_snapshot()
+                .previous_grapheme_boundary(position.text_offset)
                 .unwrap_or(position.text_offset)
         } else {
-            normalize_normal_cursor_document(document, &document.hard_line_snapshot(),
+            normalize_normal_cursor_document(
+                document,
+                &document.hard_line_snapshot(),
                 position.text_offset,
             )
         };
@@ -8845,7 +10004,9 @@ impl CommandInterpreter {
         document: &mut Document,
         input: String,
     ) -> Result<CommandOutput, DocumentError> {
-        if self.literal_input_pending() { return self.handle_literal_text(document, &input); }
+        if self.literal_input_pending() {
+            return self.handle_literal_text(document, &input);
+        }
         if self.insert_control_g_pending() {
             return self.handle_insert_control_text(document, &input);
         }
@@ -8886,7 +10047,9 @@ impl CommandInterpreter {
                         let first = input.chars().next().expect("nonempty prompt input");
                         let mut output = self.handle_key(document, Key::Char(first))?;
                         if self.mode == Mode::CommandLine {
-                            output.merge(self.handle_text(document, input[first.len_utf8()..].to_owned())?);
+                            output.merge(
+                                self.handle_text(document, input[first.len_utf8()..].to_owned())?,
+                            );
                         }
                         return Ok(output);
                     }
@@ -8974,21 +10137,33 @@ impl CommandInterpreter {
             return self.handle_literal_key(document, key);
         }
         let key = self.normalized_input_key(key);
-        if let Some(output) = self.cancel_register_operand(key) { return Ok(output); }
-        if self.is_cancel_input(&InputEvent::Key(key)) { return self.cancel_input(document); }
+        if let Some(output) = self.cancel_register_operand(key) {
+            return Ok(output);
+        }
+        if self.is_cancel_input(&InputEvent::Key(key)) {
+            return self.cancel_input(document);
+        }
         if self.insert_control_g_pending() {
             return self.handle_insert_control_key(document, key);
         }
-        if matches!(key, Key::ParagraphStart | Key::ParagraphEnd | Key::NextParagraph)
-            && !matches!(self.mode, Mode::Insert | Mode::Replace | Mode::CommandLine)
+        if matches!(
+            key,
+            Key::ParagraphStart | Key::ParagraphEnd | Key::NextParagraph
+        ) && !matches!(self.mode, Mode::Insert | Mode::Replace | Mode::CommandLine)
         {
             if self.pending != Pending::None || self.mode == Mode::VisualBlock {
-                return Ok(CommandOutput::unsupported("paragraph navigation in this command"));
+                return Ok(CommandOutput::unsupported(
+                    "paragraph navigation in this command",
+                ));
             }
             return self.move_paragraph_boundary(document, key);
         }
         if key == Key::SelectAll {
-            let return_mode = if self.is_native_selection() { self.selection_return_mode } else { self.mode };
+            let return_mode = if self.is_native_selection() {
+                self.selection_return_mode
+            } else {
+                self.mode
+            };
             let mut output = if self.visual_block_insert.is_some() {
                 self.finish_visual_block_insert(document)?
             } else if matches!(self.mode, Mode::Insert | Mode::Replace)
@@ -9001,7 +10176,11 @@ impl CommandInterpreter {
             if output.status != CommandStatus::Complete {
                 return Ok(output);
             }
-            self.selection_return_mode = if matches!(return_mode, Mode::Insert | Mode::Replace) { return_mode } else { Mode::Normal };
+            self.selection_return_mode = if matches!(return_mode, Mode::Insert | Mode::Replace) {
+                return_mode
+            } else {
+                Mode::Normal
+            };
             self.select_all(document)?;
             output.mode_changed = true;
             output.cursor_moved = true;
@@ -9012,7 +10191,9 @@ impl CommandInterpreter {
         }
         let key = if key == Key::ShiftEnter && !matches!(self.mode, Mode::Insert | Mode::Replace) {
             Key::Enter
-        } else { key };
+        } else {
+            key
+        };
         let key = self.clipboard_copy_alias_key(key);
         if matches!(
             key,
@@ -9029,8 +10210,11 @@ impl CommandInterpreter {
         ) {
             // Escape finishes counted insertion before retiring its exact
             // source-side caret. Explicit movement retires it immediately.
-            if key == Key::Escape { self.typing_style = Default::default(); }
-            else { self.retire_typing_context(); }
+            if key == Key::Escape {
+                self.typing_style = Default::default();
+            } else {
+                self.retire_typing_context();
+            }
         }
         if let Some(output) = self.try_mode_line_key(document, key)? {
             return Ok(output);
@@ -9096,9 +10280,7 @@ impl CommandInterpreter {
                 };
             }
             Pending::G {
-                count,
-                register,
-                ..
+                count, register, ..
             } => {
                 self.pending = Pending::None;
                 return self.handle_g_command(document, key, count, register);
@@ -9145,10 +10327,19 @@ impl CommandInterpreter {
             }
             Pending::OperatorBracket { operator, forward } => {
                 self.pending = Pending::None;
-                let Some(motion) = (match key { Key::Char(key) => BracketMotion::from_keys(forward, key), _ => None }) else {
-                    return Ok(CommandOutput::unsupported(format!("bracket motion {key:?}")));
+                let Some(motion) = (match key {
+                    Key::Char(key) => BracketMotion::from_keys(forward, key),
+                    _ => None,
+                }) else {
+                    return Ok(CommandOutput::unsupported(format!(
+                        "bracket motion {key:?}"
+                    )));
                 };
-                return self.execute_operator_motion(document, operator, OperatorMotion::Bracket(motion));
+                return self.execute_operator_motion(
+                    document,
+                    operator,
+                    OperatorMotion::Bracket(motion),
+                );
             }
             Pending::TextObject { operator, scope } => {
                 self.pending = Pending::None;
@@ -9176,7 +10367,9 @@ impl CommandInterpreter {
             | Pending::SetMark
             | Pending::JumpMark { .. }
             | Pending::Window { .. }
-            | Pending::MacroRecord => unreachable!("controller-only pending command was dispatched"),
+            | Pending::MacroRecord => {
+                unreachable!("controller-only pending command was dispatched")
+            }
             Pending::VisualTextObject { .. }
             | Pending::ReplaceVisual
             | Pending::ReplaceVisualBlock
@@ -9248,15 +10441,23 @@ impl CommandInterpreter {
                 self.requested_register = None;
                 Ok(match search_keyword(document, self.cursor) {
                     Ok(Some(keyword)) => self.keyword_lookup(document, &keyword, explicit_count),
-                    Ok(None) => CommandOutput { status: CommandStatus::Error("E349: No identifier under cursor".into()),
-                        ..CommandOutput::complete() },
-                    Err(error) => CommandOutput { status: CommandStatus::Error(error.to_string()), ..CommandOutput::complete() },
+                    Ok(None) => CommandOutput {
+                        status: CommandStatus::Error("E349: No identifier under cursor".into()),
+                        ..CommandOutput::complete()
+                    },
+                    Err(error) => CommandOutput {
+                        status: CommandStatus::Error(error.to_string()),
+                        ..CommandOutput::complete()
+                    },
                 })
             }
             // `&` is `:s` on [count] lines; Vim does not repeat it with `.`.
             Key::Char('&') => {
                 self.requested_register = None;
-                let command = match explicit_count { Some(count) if count > 1 => format!(".,.+{}s", count - 1), _ => "s".into() };
+                let command = match explicit_count {
+                    Some(count) if count > 1 => format!(".,.+{}s", count - 1),
+                    _ => "s".into(),
+                };
                 Ok(self.execute_ex_command(document, &command))
             }
             Key::Char('H' | 'M' | 'L')
@@ -9287,13 +10488,26 @@ impl CommandInterpreter {
     ) -> Result<CommandOutput, DocumentError> {
         match key {
             Key::Char('h' | 'H') => {
-                let output = self.enter_visual(document, if key == Key::Char('H') { Mode::VisualLine } else { Mode::VisualCharacter }, count, false);
+                let output = self.enter_visual(
+                    document,
+                    if key == Key::Char('H') {
+                        Mode::VisualLine
+                    } else {
+                        Mode::VisualCharacter
+                    },
+                    count,
+                    false,
+                );
                 self.selection_behavior = SelectionBehavior::Select;
                 Ok(output)
             }
-            Key::Char('j' | 'k' | '0' | '^' | '$' | 'm') => Ok(layout_required("visual-row motion")),
+            Key::Char('j' | 'k' | '0' | '^' | '$' | 'm') => {
+                Ok(layout_required("visual-row motion"))
+            }
             Key::Char('J') => self.join_lines(document, count, false),
-            Key::Char('I') => Ok(self.enter_insert(document, InsertPlacement::LineColumnOne, count)),
+            Key::Char('I') => {
+                Ok(self.enter_insert(document, InsertPlacement::LineColumnOne, count))
+            }
             // `:%s//~/&`: the last substitution with the last search pattern
             // and the same flags, on every line.
             Key::Char('&') => {
@@ -9306,7 +10520,9 @@ impl CommandInterpreter {
                 if let Some(&mark) = self.marks.get(&'^') {
                     let lines = document.hard_line_snapshot();
                     let mark = mark.min(lines.text_length());
-                    self.cursor = if lines.is_grapheme_boundary(mark) { mark } else {
+                    self.cursor = if lines.is_grapheme_boundary(mark) {
+                        mark
+                    } else {
                         lines.previous_grapheme_boundary(mark).unwrap_or(0)
                     };
                 }
@@ -9331,24 +10547,37 @@ impl CommandInterpreter {
     ///
     /// Window commands change no document text, so they create no undo unit,
     /// touch no register, and are not repeated by `.`.
-    fn execute_window_command(&mut self, document: &Document, key: Key, count: Option<usize>) -> CommandOutput {
+    fn execute_window_command(
+        &mut self,
+        document: &Document,
+        key: Key,
+        count: Option<usize>,
+    ) -> CommandOutput {
         use window::{window_command, WindowCommand};
         let request = match window_command(key, count) {
             WindowCommand::Request(request) => ExFrontendRequest::Window(request),
             WindowCommand::File(request) => ExFrontendRequest::File(request),
             WindowCommand::Accepted => return CommandOutput::complete(),
             WindowCommand::Prompt => {
-                if matches!(self.mode, Mode::VisualCharacter | Mode::VisualLine | Mode::VisualBlock) {
+                if matches!(
+                    self.mode,
+                    Mode::VisualCharacter | Mode::VisualLine | Mode::VisualBlock
+                ) {
                     return self.enter_visual_ex(document);
                 }
                 self.enter_command_line(CommandLineKind::Ex);
-                return CommandOutput { mode_changed: true, ..CommandOutput::pending() };
+                return CommandOutput {
+                    mode_changed: true,
+                    ..CommandOutput::pending()
+                };
             }
             WindowCommand::Unsupported => {
                 return CommandOutput::unsupported(format!("window command {key:?}"))
             }
         };
-        if self.native_requests_blocked { return scripting::native_request_error(); }
+        if self.native_requests_blocked {
+            return scripting::native_request_error();
+        }
         let mut outcome = ExOutcome::default();
         outcome.frontend_requests.push(request);
         CommandOutput {
@@ -9431,7 +10660,10 @@ impl CommandInterpreter {
                 return Ok(CommandOutput::pending());
             }
             if let Key::Char(command @ ('[' | ']')) = key {
-                self.pending = Pending::OperatorBracket { operator: pending, forward: command == ']' };
+                self.pending = Pending::OperatorBracket {
+                    operator: pending,
+                    forward: command == ']',
+                };
                 return Ok(CommandOutput::pending());
             }
             // `g??` is the doubled Rot13 operator, not a backward search.
@@ -9464,7 +10696,11 @@ impl CommandInterpreter {
 
         self.pending = Pending::None;
         if pending.g_prefix && matches!(key, Key::Char('n' | 'N')) {
-            return self.execute_operator_motion(document, pending, OperatorMotion::SearchMatch(key == Key::Char('n')));
+            return self.execute_operator_motion(
+                document,
+                pending,
+                OperatorMotion::SearchMatch(key == Key::Char('n')),
+            );
         }
         let has_explicit_count = pending.operator_count_explicit || pending.motion_count.is_some();
         let count = match effective_operator_count(pending) {
@@ -9477,9 +10713,16 @@ impl CommandInterpreter {
         {
             let motion = if key == Key::Char('%') {
                 OperatorMotion::Percentage
-            } else { OperatorMotion::FirstLine };
-            return self.apply_physical_address_operator(document, pending.operator,
-                motion, count, pending.register);
+            } else {
+                OperatorMotion::FirstLine
+            };
+            return self.apply_physical_address_operator(
+                document,
+                pending.operator,
+                motion,
+                count,
+                pending.register,
+            );
         }
         let long_case_doubled = pending.g_prefix
             && pending.operator.is_g_prefixed()
@@ -9488,8 +10731,13 @@ impl CommandInterpreter {
             || long_case_doubled
         {
             if pending.operator.is_format() && document.format().is_markdown() {
-                return self.apply_mode_line_operator(document, pending.operator,
-                    line_mode::LineShape::Whole, count, pending.register);
+                return self.apply_mode_line_operator(
+                    document,
+                    pending.operator,
+                    line_mode::LineShape::Whole,
+                    count,
+                    pending.register,
+                );
             }
             let lines = document.hard_line_snapshot();
             let range = linewise_range(&lines, self.cursor, count);
@@ -9529,11 +10777,21 @@ impl CommandInterpreter {
             Some(OperatorMotion::Percentage)
         } else {
             if matches!(key, Key::Char('h') | Key::Backspace | Key::Left)
-                && self.vim_options.has_item("whichwrap", match key { Key::Char('h') => "h", Key::Backspace => "b", _ => "<" }) {
+                && self.vim_options.has_item(
+                    "whichwrap",
+                    match key {
+                        Key::Char('h') => "h",
+                        Key::Backspace => "b",
+                        _ => "<",
+                    },
+                )
+            {
                 Some(OperatorMotion::WrappingLeft)
             } else if key == Key::Home && self.home_reaches_hard_line_start(document) {
                 Some(OperatorMotion::LineStart)
-            } else { operator_motion_for_key(key) }
+            } else {
+                operator_motion_for_key(key)
+            }
         };
         let Some(motion) = motion else {
             return Ok(CommandOutput::unsupported("operator motion"));
@@ -9562,11 +10820,19 @@ impl CommandInterpreter {
         if operator == Operator::Change {
             if let OperatorMotion::WordForward(big) = motion {
                 let lines = document.hard_line_snapshot();
-                if lines.grapheme_range_at(self.cursor)
+                if lines
+                    .grapheme_range_at(self.cursor)
                     .and_then(|range| document.projection().text_tree().slice(range).ok())
                     .is_some_and(|text| !text.chars().all(char::is_whitespace))
                 {
-                    let end = word_snapshot::end_with_keywords(&lines, self.cursor, big, count, true, self.vim_options.keywords());
+                    let end = word_snapshot::end_with_keywords(
+                        &lines,
+                        self.cursor,
+                        big,
+                        count,
+                        true,
+                        self.vim_options.keywords(),
+                    );
                     return Some(MotionExtent {
                         range: self.cursor..lines.next_grapheme_boundary(end).unwrap_or(end),
                         kind: MotionKind::Characterwise,
@@ -9588,52 +10854,90 @@ impl CommandInterpreter {
         let local_destination = match motion {
             OperatorMotion::WrappingLeft => {
                 let mut at = origin;
-                for _ in 0..count { let Some(previous) = lines.previous_grapheme_boundary(at) else { break; }; at = previous; }
+                for _ in 0..count {
+                    let Some(previous) = lines.previous_grapheme_boundary(at) else {
+                        break;
+                    };
+                    at = previous;
+                }
                 Some(at)
-            },
-            OperatorMotion::Left => Some(move_horizontal(&lines, origin, directional_count(count, false))),
+            }
+            OperatorMotion::Left => Some(move_horizontal(
+                &lines,
+                origin,
+                directional_count(count, false),
+            )),
             OperatorMotion::Right => {
                 let mut end = origin;
                 let limit = line_end(&lines, origin);
                 for _ in 0..count {
-                    if end >= limit { break; }
+                    if end >= limit {
+                        break;
+                    }
                     end = lines.next_grapheme_boundary(end)?.min(limit);
                 }
                 Some(end)
-            },
+            }
             OperatorMotion::LineStart => Some(line_start(&lines, origin)),
             _ => None,
         };
         if let Some(destination) = local_destination {
-            return Some(MotionExtent { range: origin.min(destination)..origin.max(destination), kind: MotionKind::Characterwise });
+            return Some(MotionExtent {
+                range: origin.min(destination)..origin.max(destination),
+                kind: MotionKind::Characterwise,
+            });
         }
         match motion {
             OperatorMotion::Byte => {
                 let destination = byte_offset_target(document, count);
-                return Some(MotionExtent { range: origin.min(destination)..origin.max(destination), kind: MotionKind::Characterwise });
+                return Some(MotionExtent {
+                    range: origin.min(destination)..origin.max(destination),
+                    kind: MotionKind::Characterwise,
+                });
             }
             OperatorMotion::LinePercent(explicit) => {
-                let destination = self.line_percent_target(document, origin, explicit.then_some(count));
-                return Some(MotionExtent { range: origin.min(destination)..origin.max(destination), kind: MotionKind::Characterwise });
+                let destination =
+                    self.line_percent_target(document, origin, explicit.then_some(count));
+                return Some(MotionExtent {
+                    range: origin.min(destination)..origin.max(destination),
+                    kind: MotionKind::Characterwise,
+                });
             }
             OperatorMotion::SearchMatch(forward) => {
-                let range = self.current_search_range(document, self.cursor, forward, count).ok()??;
-                let end = if range.is_empty() { lines.next_grapheme_boundary(range.start).unwrap_or(range.end) } else { range.end };
-                return Some(MotionExtent { range: range.start..end, kind: MotionKind::Characterwise });
+                let range = self
+                    .current_search_range(document, self.cursor, forward, count)
+                    .ok()??;
+                let end = if range.is_empty() {
+                    lines
+                        .next_grapheme_boundary(range.start)
+                        .unwrap_or(range.end)
+                } else {
+                    range.end
+                };
+                return Some(MotionExtent {
+                    range: range.start..end,
+                    kind: MotionKind::Characterwise,
+                });
             }
             OperatorMotion::Bracket(motion) => {
                 let target = self.bracket_destination(document, motion, count, true)?;
                 return Some(if target.inclusive {
                     let end = origin.max(target.offset);
-                    MotionExtent { range: origin.min(target.offset)..lines.next_grapheme_boundary(end).unwrap_or(end),
-                        kind: MotionKind::Characterwise }
+                    MotionExtent {
+                        range: origin.min(target.offset)
+                            ..lines.next_grapheme_boundary(end).unwrap_or(end),
+                        kind: MotionKind::Characterwise,
+                    }
                 } else {
                     exclusive_motion_extent_snapshot(document, &lines, origin, target.offset)
                 });
             }
             _ => {}
         }
-        if matches!(motion, OperatorMotion::Sentence(_) | OperatorMotion::MatchPair) {
+        if matches!(
+            motion,
+            OperatorMotion::Sentence(_) | OperatorMotion::MatchPair
+        ) {
             let destination = match motion {
                 OperatorMotion::Sentence(forward) => move_sentence(&lines, origin, forward, count),
                 OperatorMotion::MatchPair => matching_pair(&lines, origin, self.match_rules())?,
@@ -9643,14 +10947,43 @@ impl CommandInterpreter {
             return Some(MotionExtent {
                 range: origin.min(destination)..if motion == OperatorMotion::MatchPair {
                     lines.next_grapheme_boundary(end).unwrap_or(end)
-                } else { end },
+                } else {
+                    end
+                },
                 kind: MotionKind::Characterwise,
             });
         }
         let word_target = match motion {
-            OperatorMotion::WordForward(big) => Some((word_snapshot::forward_with_keywords(&lines, origin, big, count, self.vim_options.keywords()), false)),
-            OperatorMotion::WordBackward(big) => Some((word_snapshot::backward_with_keywords(&lines, origin, big, count, self.vim_options.keywords()), false)),
-            OperatorMotion::WordEndBackward(big) => Some((word_snapshot::end_backward_with_keywords(&lines, origin, big, count, self.vim_options.keywords()), true)),
+            OperatorMotion::WordForward(big) => Some((
+                word_snapshot::forward_with_keywords(
+                    &lines,
+                    origin,
+                    big,
+                    count,
+                    self.vim_options.keywords(),
+                ),
+                false,
+            )),
+            OperatorMotion::WordBackward(big) => Some((
+                word_snapshot::backward_with_keywords(
+                    &lines,
+                    origin,
+                    big,
+                    count,
+                    self.vim_options.keywords(),
+                ),
+                false,
+            )),
+            OperatorMotion::WordEndBackward(big) => Some((
+                word_snapshot::end_backward_with_keywords(
+                    &lines,
+                    origin,
+                    big,
+                    count,
+                    self.vim_options.keywords(),
+                ),
+                true,
+            )),
             OperatorMotion::WordEnd(big) => {
                 let target = if let Some((_, _, cell)) = document.projection().table_cell_at(origin)
                 {
@@ -9659,7 +10992,14 @@ impl CommandInterpreter {
                     let text = lines.slice_utf8(cell.range.clone()).ok()?;
                     cell.range.start + move_word_end(&text, origin - cell.range.start, big, count)
                 } else {
-                    word_snapshot::end_with_keywords(&lines, origin, big, count, false, self.vim_options.keywords())
+                    word_snapshot::end_with_keywords(
+                        &lines,
+                        origin,
+                        big,
+                        count,
+                        false,
+                        self.vim_options.keywords(),
+                    )
                 };
                 Some((target, true))
             }
@@ -9668,8 +11008,11 @@ impl CommandInterpreter {
         if let Some((destination, inclusive)) = word_target {
             return Some(if inclusive {
                 let end = origin.max(destination);
-                MotionExtent { range: origin.min(destination)..lines.next_grapheme_boundary(end).unwrap_or(end),
-                    kind: MotionKind::Characterwise }
+                MotionExtent {
+                    range: origin.min(destination)
+                        ..lines.next_grapheme_boundary(end).unwrap_or(end),
+                    kind: MotionKind::Characterwise,
+                }
             } else {
                 exclusive_motion_extent_snapshot(document, &lines, origin, destination)
             });
@@ -9690,8 +11033,12 @@ impl CommandInterpreter {
             }
         };
         match motion {
-            OperatorMotion::Left | OperatorMotion::WrappingLeft | OperatorMotion::Right | OperatorMotion::LineStart =>
-                unreachable!("local operator motions returned before materializing text"),
+            OperatorMotion::Left
+            | OperatorMotion::WrappingLeft
+            | OperatorMotion::Right
+            | OperatorMotion::LineStart => {
+                unreachable!("local operator motions returned before materializing text")
+            }
             OperatorMotion::Down | OperatorMotion::Up => {
                 let amount = directional_count(count, motion == OperatorMotion::Down);
                 let destination = move_vertical(text, &lines, origin, amount);
@@ -9727,9 +11074,12 @@ impl CommandInterpreter {
                 ),
                 false,
             )),
-            OperatorMotion::WordForward(_) | OperatorMotion::WordEnd(_) |
-            OperatorMotion::WordBackward(_) | OperatorMotion::WordEndBackward(_) =>
-                unreachable!("snapshot word motions returned before materializing text"),
+            OperatorMotion::WordForward(_)
+            | OperatorMotion::WordEnd(_)
+            | OperatorMotion::WordBackward(_)
+            | OperatorMotion::WordEndBackward(_) => {
+                unreachable!("snapshot word motions returned before materializing text")
+            }
             OperatorMotion::LastNonBlank => {
                 let mut target = origin;
                 for _ in 1..count {
@@ -9740,9 +11090,14 @@ impl CommandInterpreter {
                 }
                 Some(characterwise(last_non_blank(text, &lines, target), true))
             }
-            OperatorMotion::Sentence(_) | OperatorMotion::MatchPair | OperatorMotion::Byte
-            | OperatorMotion::LinePercent(_) | OperatorMotion::Bracket(_) | OperatorMotion::SearchMatch(_) =>
-                unreachable!("snapshot motions returned before materializing text"),
+            OperatorMotion::Sentence(_)
+            | OperatorMotion::MatchPair
+            | OperatorMotion::Byte
+            | OperatorMotion::LinePercent(_)
+            | OperatorMotion::Bracket(_)
+            | OperatorMotion::SearchMatch(_) => {
+                unreachable!("snapshot motions returned before materializing text")
+            }
             OperatorMotion::Paragraph(forward) => Some(exclusive_motion_extent(
                 text,
                 &lines,
@@ -9806,26 +11161,42 @@ impl CommandInterpreter {
         deletion_class: DeletionClass,
         application_count: usize,
     ) -> Result<CommandOutput, DocumentError> {
-        if document.format().is_markdown() && matches!(operator, Operator::Indent | Operator::Outdent) {
-            return self.apply_preview_list_shift(document, extent.range, operator, application_count);
+        if document.format().is_markdown()
+            && matches!(operator, Operator::Indent | Operator::Outdent)
+        {
+            return self.apply_preview_list_shift(
+                document,
+                extent.range,
+                operator,
+                application_count,
+            );
         }
-        if operator != Operator::Yank { document.require_modifiable()?; }
+        if operator != Operator::Yank {
+            document.require_modifiable()?;
+        }
         if matches!(
             operator,
             Operator::Yank | Operator::Delete | Operator::Change
         ) {
-            if let Err(output) = self.require_register_write_kind(register, operator == Operator::Yank) {
+            if let Err(output) =
+                self.require_register_write_kind(register, operator == Operator::Yank)
+            {
                 return Ok(output);
             }
         }
         let lines = document.hard_line_snapshot();
-        let retained_column = (!self.vim_options.flag("startofline") && extent.kind == MotionKind::Linewise)
+        let retained_column = (!self.vim_options.flag("startofline")
+            && extent.kind == MotionKind::Linewise)
             .then(|| options::logical_column(&lines, self.cursor));
         document.validate_hard_line_snapshot(&lines)?;
         if operator.is_format() {
             if document.format().is_markdown() {
-                return self.apply_preview_format_operator(document,
-                    operator == Operator::FormatKeepCursor, extent.range, None);
+                return self.apply_preview_format_operator(
+                    document,
+                    operator == Operator::FormatKeepCursor,
+                    extent.range,
+                    None,
+                );
             }
             // Reflow never reads registers and counts complete hard lines
             // without materializing the compatibility flat text.
@@ -9859,41 +11230,62 @@ impl CommandInterpreter {
                 let old_cursor = self.cursor;
                 let mut value = register_value(document, &lines, &extent, register);
                 if self.clipboard_copy_as_seen && value.clipboard_fragment().is_none() {
-                    value.clipboard_fragment = document.clipboard_fragment(extent.range.clone()).ok();
+                    value.clipboard_fragment =
+                        document.clipboard_fragment(extent.range.clone()).ok();
                 }
                 self.yank_register(register, value);
                 self.note_affected_range(document, extent.range.clone(), false, false);
                 self.set_line_end_mark(']', extent.kind == MotionKind::Linewise);
-                self.cursor = if extent.kind != MotionKind::Linewise { extent.range.start }
-                    else { yank_cursor_after_motion(document.text(), &lines, old_cursor, &extent) };
+                self.cursor = if extent.kind != MotionKind::Linewise {
+                    extent.range.start
+                } else {
+                    yank_cursor_after_motion(document.text(), &lines, old_cursor, &extent)
+                };
                 Ok(CommandOutput {
                     cursor_moved: self.cursor != old_cursor,
                     ..CommandOutput::complete()
                 })
             }
             Operator::Delete | Operator::Change => {
-                let deletion_containment = (operator == Operator::Delete && extent.kind == MotionKind::Linewise)
-                    .then(|| crate::document::LineDeletionContainment::capture(document, &extent.range))
+                let deletion_containment = (operator == Operator::Delete
+                    && extent.kind == MotionKind::Linewise)
+                    .then(|| {
+                        crate::document::LineDeletionContainment::capture(document, &extent.range)
+                    })
                     .flatten();
                 let value = register_value(document, &lines, &extent, register);
                 let inherited_typing = if operator == Operator::Change {
                     document.replacement_typing_context(extent.range.clone())?
-                } else { None };
+                } else {
+                    None
+                };
                 let mut edit_range = extent.range.clone();
                 let mut replacement = "";
-                let retained_indent = if operator == Operator::Change && extent.kind == MotionKind::Linewise
-                    && self.literal_indentation_at(document, extent.range.clone()) && self.indentation_options().autoindent {
-                    let line = lines.line_at_offset(edit_range.start).map_err(|_| DocumentError::AmbiguousProjection)?;
-                    let content = lines.slice_utf8(line.content_range()).map_err(DocumentError::FormattedTextStorage)?;
+                let retained_indent = if operator == Operator::Change
+                    && extent.kind == MotionKind::Linewise
+                    && self.literal_indentation_at(document, extent.range.clone())
+                    && self.indentation_options().autoindent
+                {
+                    let line = lines
+                        .line_at_offset(edit_range.start)
+                        .map_err(|_| DocumentError::AmbiguousProjection)?;
+                    let content = lines
+                        .slice_utf8(line.content_range())
+                        .map_err(DocumentError::FormattedTextStorage)?;
                     let prefix = crate::document::leading_whitespace_len(&content);
                     edit_range.start += prefix;
                     content[..prefix].to_owned()
-                } else { String::new() };
+                } else {
+                    String::new()
+                };
                 if extent.kind == MotionKind::Linewise
                     && operator == Operator::Change
                     && (edit_range.end < document.projection().text_tree().byte_len()
-                        || lines.previous_grapheme_boundary(edit_range.end).is_some_and(|start|
-                            is_hard_line_separator(&lines, &(start..edit_range.end))))
+                        || lines
+                            .previous_grapheme_boundary(edit_range.end)
+                            .is_some_and(|start| {
+                                is_hard_line_separator(&lines, &(start..edit_range.end))
+                            }))
                 {
                     replacement = "\n";
                 }
@@ -9903,15 +11295,20 @@ impl CommandInterpreter {
                 let mut changed_cursor = None;
                 let result = if full_selection && replacement.is_empty() {
                     document.clear_document_content()
-                } else if operator == Operator::Delete && extent.kind == MotionKind::Linewise
-                {
+                } else if operator == Operator::Delete && extent.kind == MotionKind::Linewise {
                     document.delete_lines(edit_range.clone())
                 } else if operator == Operator::Change {
-                    commit_model_with_cursor(document, ModelRequest::ApplyTextEdits {
-                        document: document.id(), revision: document.revision(),
-                        edits: vec![TextEdit::new(edit_range.clone(), replacement)],
-                    }, edit_range.start, Association::BeforeInsertion)
-                        .map(|cursor| changed_cursor = Some(cursor))
+                    commit_model_with_cursor(
+                        document,
+                        ModelRequest::ApplyTextEdits {
+                            document: document.id(),
+                            revision: document.revision(),
+                            edits: vec![TextEdit::new(edit_range.clone(), replacement)],
+                        },
+                        edit_range.start,
+                        Association::BeforeInsertion,
+                    )
+                    .map(|cursor| changed_cursor = Some(cursor))
                 } else {
                     document.replace(edit_range.clone(), replacement)
                 };
@@ -9922,7 +11319,11 @@ impl CommandInterpreter {
                     return Err(error);
                 }
                 self.delete_register(register, value, deletion_class);
-                self.cursor = changed_cursor.unwrap_or_else(|| edit_range.start.min(document.projection().text_tree().byte_len()));
+                self.cursor = changed_cursor.unwrap_or_else(|| {
+                    edit_range
+                        .start
+                        .min(document.projection().text_tree().byte_len())
+                });
                 let deletion_boundary = self.cursor;
                 let mut output = CommandOutput {
                     document_changed: true,
@@ -9955,11 +11356,23 @@ impl CommandInterpreter {
                         self.cursor = cursor_after_linewise_deletion(document, self.cursor);
                     }
                     if let Some(column) = retained_column {
-                        self.cursor = options::at_logical_column(&document.hard_line_snapshot(), self.cursor, column);
+                        self.cursor = options::at_logical_column(
+                            &document.hard_line_snapshot(),
+                            self.cursor,
+                            column,
+                        );
                     }
-                    self.cursor = normalize_normal_cursor_document(document, &document.hard_line_snapshot(), self.cursor);
+                    self.cursor = normalize_normal_cursor_document(
+                        document,
+                        &document.hard_line_snapshot(),
+                        self.cursor,
+                    );
                     if extent.kind == MotionKind::Linewise {
-                        self.finish_line_deletion_caret(document, deletion_containment, deletion_boundary);
+                        self.finish_line_deletion_caret(
+                            document,
+                            deletion_containment,
+                            deletion_boundary,
+                        );
                     }
                 }
                 Ok(output)
@@ -9979,15 +11392,27 @@ impl CommandInterpreter {
                 if edits.is_empty() {
                     return Ok(CommandOutput::complete());
                 }
-                let first = lines.line_at_offset(extent.range.start).expect("valid shift start").index();
-                let last_at = lines.previous_grapheme_boundary(extent.range.end).unwrap_or(extent.range.start).max(extent.range.start);
-                let last = lines.line_at_offset(last_at).expect("valid shift end").index();
+                let first = lines
+                    .line_at_offset(extent.range.start)
+                    .expect("valid shift start")
+                    .index();
+                let last_at = lines
+                    .previous_grapheme_boundary(extent.range.end)
+                    .unwrap_or(extent.range.start)
+                    .max(extent.range.start);
+                let last = lines
+                    .line_at_offset(last_at)
+                    .expect("valid shift end")
+                    .index();
                 document.validate_hard_line_snapshot(&lines)?;
                 document.apply_edits(edits)?;
                 self.note_shift_mark_range(document, first, last);
                 let current = document.hard_line_snapshot();
-                self.cursor = if let Some(column) = retained_column { options::at_logical_column(&current, extent.range.start, column) }
-                    else { first_nonblank_document(document, &current, extent.range.start) };
+                self.cursor = if let Some(column) = retained_column {
+                    options::at_logical_column(&current, extent.range.start, column)
+                } else {
+                    first_nonblank_document(document, &current, extent.range.start)
+                };
                 Ok(CommandOutput {
                     document_changed: true,
                     cursor_moved: true,
@@ -9998,14 +11423,17 @@ impl CommandInterpreter {
                 unreachable!("reflow returned before register and extent policy")
             }
             Operator::ToggleCase | Operator::Lowercase | Operator::Uppercase | Operator::Rot13 => {
-                let old = lines.slice_utf8(extent.range.clone())
+                let old = lines
+                    .slice_utf8(extent.range.clone())
                     .map_err(DocumentError::FormattedTextStorage)?;
                 let replacement = change_case(&old, operator);
                 if old == replacement {
                     return Ok(CommandOutput::complete());
                 }
                 document.apply_edits(case_edits(&old, extent.range.start, operator))?;
-                self.cursor = normalize_normal_cursor_document(document, &document.hard_line_snapshot(),
+                self.cursor = normalize_normal_cursor_document(
+                    document,
+                    &document.hard_line_snapshot(),
                     extent.range.start,
                 );
                 Ok(CommandOutput {
@@ -10044,12 +11472,20 @@ impl CommandInterpreter {
     ) -> Result<CommandOutput, DocumentError> {
         let deletion_class =
             deletion_class_for_target(&document.hard_line_snapshot(), &extent, &target);
-        let inclusive = extent.kind != MotionKind::Linewise && match &target {
-            RepeatTarget::Motion(motion) => matches!(motion, OperatorMotion::LineEnd | OperatorMotion::LastNonBlank
-                | OperatorMotion::WordEnd(_) | OperatorMotion::WordEndBackward(_) | OperatorMotion::MatchPair | OperatorMotion::SearchMatch(_)),
-            RepeatTarget::TextObject(_) | RepeatTarget::Find(_) => true,
-            _ => false,
-        };
+        let inclusive = extent.kind != MotionKind::Linewise
+            && match &target {
+                RepeatTarget::Motion(motion) => matches!(
+                    motion,
+                    OperatorMotion::LineEnd
+                        | OperatorMotion::LastNonBlank
+                        | OperatorMotion::WordEnd(_)
+                        | OperatorMotion::WordEndBackward(_)
+                        | OperatorMotion::MatchPair
+                        | OperatorMotion::SearchMatch(_)
+                ),
+                RepeatTarget::TextObject(_) | RepeatTarget::Find(_) => true,
+                _ => false,
+            };
         let before = document.revision();
         let output = self.apply_operator_with_application_count(
             document,
@@ -10060,7 +11496,9 @@ impl CommandInterpreter {
             application_count,
         )?;
         if operator == Operator::Yank {
-            if let Some(event) = self.pending_yank_event.as_mut() { event.inclusive = inclusive; }
+            if let Some(event) = self.pending_yank_event.as_mut() {
+                event.inclusive = inclusive;
+            }
         }
         if document.revision() != before && !self.replaying && operator != Operator::Yank {
             let command = OperatorRepeat {
@@ -10133,12 +11571,22 @@ impl CommandInterpreter {
         });
         let origin_anchor = origin_anchor.flatten();
         let jump_anchors = if should_record {
-            self.jumps.iter().map(|offset| {
-                document.text_anchor(document.text_point(*offset)?, Association::AfterInsertion,
-                    BoundaryAffinity::Downstream, DeletionRecovery::PreferFollowingThenPreceding)
-                    .map_err(|_| DocumentError::AmbiguousProjection)
-            }).collect::<Result<Vec<_>, DocumentError>>()?
-        } else { Vec::new() };
+            self.jumps
+                .iter()
+                .map(|offset| {
+                    document
+                        .text_anchor(
+                            document.text_point(*offset)?,
+                            Association::AfterInsertion,
+                            BoundaryAffinity::Downstream,
+                            DeletionRecovery::PreferFollowingThenPreceding,
+                        )
+                        .map_err(|_| DocumentError::AmbiguousProjection)
+                })
+                .collect::<Result<Vec<_>, DocumentError>>()?
+        } else {
+            Vec::new()
+        };
         let (result, map) = document.capture_position_maps(|document| {
             self.apply_operator_with_repeat(
                 document,
@@ -10163,9 +11611,15 @@ impl CommandInterpreter {
             };
             if let Some(mapped_origin) = mapped_origin {
                 if before_revision != document.revision() {
-                    self.jumps = jump_anchors.into_iter().map(|anchor| {
-                        mapped_anchor(&map, anchor).ok().flatten().ok_or(DocumentError::AmbiguousProjection)
-                    }).collect::<Result<Vec<_>, _>>()?;
+                    self.jumps = jump_anchors
+                        .into_iter()
+                        .map(|anchor| {
+                            mapped_anchor(&map, anchor)
+                                .ok()
+                                .flatten()
+                                .ok_or(DocumentError::AmbiguousProjection)
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
                     self.jumps_revision = Some(document.revision());
                 }
                 self.record_jump(document, mapped_origin, self.cursor);
@@ -10186,9 +11640,9 @@ impl CommandInterpreter {
             OperatorMotion::Sentence(forward) => {
                 Some(move_sentence(&lines, origin, forward, count))
             }
-            OperatorMotion::Paragraph(forward) => {
-                Some(text::move_document_paragraph(document, origin, forward, count))
-            }
+            OperatorMotion::Paragraph(forward) => Some(text::move_document_paragraph(
+                document, origin, forward, count,
+            )),
             OperatorMotion::MatchPair => matching_pair(&lines, origin, self.match_rules()),
             OperatorMotion::Percentage => {
                 Some(nth_line_start(&lines, percentage_line(&lines, count)?))
@@ -10196,7 +11650,9 @@ impl CommandInterpreter {
             OperatorMotion::LastLine => Some(nth_line_start(&lines, line_count(&lines))),
             OperatorMotion::FirstLine => Some(nth_line_start(&lines, count)),
             OperatorMotion::Byte => Some(byte_offset_target(document, count)),
-            OperatorMotion::Bracket(motion) => self.bracket_destination(document, motion, count, true).map(|target| target.offset),
+            OperatorMotion::Bracket(motion) => self
+                .bracket_destination(document, motion, count, true)
+                .map(|target| target.offset),
             _ => None,
         }
     }
@@ -10211,7 +11667,9 @@ impl CommandInterpreter {
         if let Pending::G { count, .. } = self.pending {
             self.pending = Pending::None;
             return Ok(match key {
-                Key::Char('j' | 'k' | '0' | '^' | '$' | 'm') => layout_required("visual-row motion"),
+                Key::Char('j' | 'k' | '0' | '^' | '$' | 'm') => {
+                    layout_required("visual-row motion")
+                }
                 Key::Char('~') => {
                     return self.apply_visual_operator(document, Operator::ToggleCase, count)
                 }
@@ -10228,15 +11686,15 @@ impl CommandInterpreter {
                     return self.apply_visual_operator(document, Operator::Format, count)
                 }
                 Key::Char('w') => {
-                    return self.apply_visual_operator(
-                        document,
-                        Operator::FormatKeepCursor,
-                        count,
-                    )
+                    return self.apply_visual_operator(document, Operator::FormatKeepCursor, count)
                 }
                 Key::Char('J') => return self.visual_join(document, false),
-                Key::Ctrl('a' | 'A') => return self.visual_number_change(document, count, false, true),
-                Key::Ctrl('x' | 'X') => return self.visual_number_change(document, count, true, true),
+                Key::Ctrl('a' | 'A') => {
+                    return self.visual_number_change(document, count, false, true)
+                }
+                Key::Ctrl('x' | 'X') => {
+                    return self.visual_number_change(document, count, true, true)
+                }
                 _ => CommandOutput::unsupported(format!("visual g{key:?}")),
             });
         }
@@ -10288,7 +11746,9 @@ impl CommandInterpreter {
                 self.apply_visual_operator(document, Operator::Delete, count)
             }
             Key::Char('c' | 's') => self.apply_visual_operator(document, Operator::Change, count),
-            Key::Char('X' | 'D' | 'C' | 'S' | 'R' | 'Y') => self.apply_visual_uppercase_operator(document, key, count, None),
+            Key::Char('X' | 'D' | 'C' | 'S' | 'R' | 'Y') => {
+                self.apply_visual_uppercase_operator(document, key, count, None)
+            }
             Key::Char('>') => self.apply_visual_operator(document, Operator::Indent, count),
             Key::Char('<') => self.apply_visual_operator(document, Operator::Outdent, count),
             Key::Char('=') => self.apply_visual_operator(document, Operator::Reindent, count),
@@ -10310,46 +11770,78 @@ impl CommandInterpreter {
     }
 
     fn apply_visual_uppercase_operator(
-        &mut self, document: &mut Document, key: Key, count: usize, context: Option<&LayoutCommandContext<'_>>,
+        &mut self,
+        document: &mut Document,
+        key: Key,
+        count: usize,
+        context: Option<&LayoutCommandContext<'_>>,
     ) -> Result<CommandOutput, DocumentError> {
         let checkpoint = self.clone();
         let result = if let Some(context) = context {
             match key {
-                Key::Char('X') => self.apply_visual_block_operator(document, context, Operator::Delete),
+                Key::Char('X') => {
+                    self.apply_visual_block_operator(document, context, Operator::Delete)
+                }
                 // Vim's `v_visop()` extends only D and C to the line end;
                 // Visual Block Y yanks the block itself.
-                Key::Char('Y') => self.apply_visual_block_operator(document, context, Operator::Yank),
+                Key::Char('Y') => {
+                    self.apply_visual_block_operator(document, context, Operator::Yank)
+                }
                 Key::Char('D') => {
                     self.visual_to_line_end = true;
                     self.apply_visual_block_operator(document, context, Operator::Delete)
                 }
                 Key::Char('C') => {
                     self.visual_to_line_end = true;
-                    self.begin_visual_block_insert(document, context, VisualBlockInsertKind::Change, count)
+                    self.begin_visual_block_insert(
+                        document,
+                        context,
+                        VisualBlockInsertKind::Change,
+                        count,
+                    )
                 }
                 _ => {
                     let register = self.requested_register;
-                    self.transition_visual_block_to_linear(document, context.snapshot, Mode::VisualLine);
+                    self.transition_visual_block_to_linear(
+                        document,
+                        context.snapshot,
+                        Mode::VisualLine,
+                    );
                     self.requested_register = register;
                     self.apply_visual_operator(document, Operator::Change, count)
                 }
             }
         } else {
             self.mode = Mode::VisualLine;
-            self.apply_visual_operator(document, match key {
-                Key::Char('X' | 'D') => Operator::Delete,
-                Key::Char('Y') => Operator::Yank,
-                _ => Operator::Change,
-            }, count)
+            self.apply_visual_operator(
+                document,
+                match key {
+                    Key::Char('X' | 'D') => Operator::Delete,
+                    Key::Char('Y') => Operator::Yank,
+                    _ => Operator::Change,
+                },
+                count,
+            )
         };
-        if result.as_ref().is_ok_and(|output| output.status != CommandStatus::Complete) {
+        if result
+            .as_ref()
+            .is_ok_and(|output| output.status != CommandStatus::Complete)
+        {
             self.restore_failed_command(checkpoint);
-        } else if key != Key::Char('Y') && result.as_ref().is_ok_and(|output| output.status == CommandStatus::Complete) {
+        } else if key != Key::Char('Y')
+            && result
+                .as_ref()
+                .is_ok_and(|output| output.status == CommandStatus::Complete)
+        {
             let command = if self.mode == Mode::Insert {
-                self.insert_session.as_mut().and_then(|session| session.repeat_operator.as_mut())
+                self.insert_session
+                    .as_mut()
+                    .and_then(|session| session.repeat_operator.as_mut())
             } else if let Some(RepeatAction::Operator { command, .. }) = self.last_repeat.as_mut() {
                 Some(command)
-            } else { None };
+            } else {
+                None
+            };
             if let Some(command) = command {
                 if let RepeatTarget::ViewLine(shape, applications) = command.target {
                     command.target = RepeatTarget::VisualViewLine(shape, applications);
@@ -10382,10 +11874,18 @@ impl CommandInterpreter {
         } else {
             let start = anchor.min(self.cursor);
             let high = anchor.max(self.cursor);
-            let mut end = if self.selection_exclusive { high } else { lines.next_grapheme_boundary(high).unwrap_or(high) };
+            let mut end = if self.selection_exclusive {
+                high
+            } else {
+                lines.next_grapheme_boundary(high).unwrap_or(high)
+            };
             if self.visual_to_line_end && !self.selection_exclusive && self.cursor >= anchor {
                 if let Ok(line) = lines.line_at_offset(high) {
-                    if end == line.content_range().end && line.linewise_range().end < lines.text_length() { end = line.linewise_range().end; }
+                    if end == line.content_range().end
+                        && line.linewise_range().end < lines.text_length()
+                    {
+                        end = line.linewise_range().end;
+                    }
                 }
             }
             MotionExtent {
@@ -10447,8 +11947,18 @@ impl CommandInterpreter {
     fn visual_repeat_shape(&self, document: &Document) -> VisualRepeatShape {
         if self.selection_exclusive && self.mode == Mode::VisualCharacter {
             let range = self.visual_extent(document).range;
-            let last = document.hard_line_snapshot().previous_grapheme_boundary(range.end).unwrap_or(range.start).max(range.start);
-            return Self::visual_repeat_shape_for(document, self.mode, range.start, last, self.visual_to_line_end);
+            let last = document
+                .hard_line_snapshot()
+                .previous_grapheme_boundary(range.end)
+                .unwrap_or(range.start)
+                .max(range.start);
+            return Self::visual_repeat_shape_for(
+                document,
+                self.mode,
+                range.start,
+                last,
+                self.visual_to_line_end,
+            );
         }
         Self::visual_repeat_shape_for(
             document,
@@ -10571,15 +12081,33 @@ impl CommandInterpreter {
         let Some(kind) = TextObjectKind::from_vim_key(key) else {
             return CommandOutput::unsupported(format!("unknown text object {key}"));
         };
-        let selection = self.visual_anchor.filter(|anchor| *anchor != self.cursor && kind == TextObjectKind::Tag);
+        let selection = self
+            .visual_anchor
+            .filter(|anchor| *anchor != self.cursor && kind == TextObjectKind::Tag);
         let resolved = match selection {
-            Some(anchor) => text_object::resolve_visual_tag_block(document.text(), anchor.min(self.cursor),
-                anchor.max(self.cursor), scope, count),
-            None => resolve_document_text_object(document, self.cursor, TextObject { scope, kind }, count,
-                self.vim_options.keywords(), self.match_rules()),
+            Some(anchor) => text_object::resolve_visual_tag_block(
+                document.text(),
+                anchor.min(self.cursor),
+                anchor.max(self.cursor),
+                scope,
+                count,
+            ),
+            None => resolve_document_text_object(
+                document,
+                self.cursor,
+                TextObject { scope, kind },
+                count,
+                self.vim_options.keywords(),
+                self.match_rules(),
+            ),
         };
         let range = match resolved {
-            Ok(range) if !range.is_empty() || matches!(kind, TextObjectKind::Word | TextObjectKind::BigWord) => range,
+            Ok(range)
+                if !range.is_empty()
+                    || matches!(kind, TextObjectKind::Word | TextObjectKind::BigWord) =>
+            {
+                range
+            }
             Ok(_) => {
                 return CommandOutput {
                     status: CommandStatus::Error("text object is empty".into()),
@@ -10600,8 +12128,13 @@ impl CommandInterpreter {
         self.mode = Mode::VisualCharacter;
         self.visual_to_line_end = false;
         self.visual_anchor = Some(range.start);
-        self.cursor = if range.is_empty() { range.start } else {
-            document.hard_line_snapshot().previous_grapheme_boundary(range.end).unwrap_or(range.start)
+        self.cursor = if range.is_empty() {
+            range.start
+        } else {
+            document
+                .hard_line_snapshot()
+                .previous_grapheme_boundary(range.end)
+                .unwrap_or(range.start)
         };
         self.boundary_affinity = BoundaryAffinity::Downstream;
         self.visual_position = None;
@@ -10636,10 +12169,14 @@ impl CommandInterpreter {
         // Vim leaves the cursor at the start of the yanked region, except
         // that a linewise yank keeps a cursor on a line above the anchor.
         let visual_yank_target = if extent.kind == MotionKind::Linewise
-            && self.visual_anchor.is_some_and(|anchor| self.cursor < line_start(&lines, anchor))
+            && self
+                .visual_anchor
+                .is_some_and(|anchor| self.cursor < line_start(&lines, anchor))
         {
             self.cursor
-        } else { extent.range.start };
+        } else {
+            extent.range.start
+        };
         let deletion_class = ordinary_deletion_class(&lines, &extent);
         let register = self.requested_register.take();
         let command = VisualOperatorRepeat {
@@ -10753,18 +12290,29 @@ impl CommandInterpreter {
                 );
             }
         }
-        let value = RegisterValue::try_new(replacement, RegisterKind::Characterwise, hard_break_offsets)
-            .expect("Visual replacement constructs valid hard-break metadata");
+        let value =
+            RegisterValue::try_new(replacement, RegisterKind::Characterwise, hard_break_offsets)
+                .expect("Visual replacement constructs valid hard-break metadata");
         let value = self.assist_input_payload(
-            document, extent.range.clone(), BoundaryAffinity::Downstream, &value,
+            document,
+            extent.range.clone(),
+            BoundaryAffinity::Downstream,
+            &value,
         )?;
         let replacement_len = value.text.len();
-        let payload = FormattedTextPayload::new(&lines, value.text.clone(), value.hard_break_offsets().to_vec())
-            .expect("Visual replacement constructs valid hard-break metadata");
+        let payload = FormattedTextPayload::new(
+            &lines,
+            value.text.clone(),
+            value.hard_break_offsets().to_vec(),
+        )
+        .expect("Visual replacement constructs valid hard-break metadata");
         let before = document.revision();
         document.replace_with_formatted_payload(extent.range.clone(), payload)?;
-        self.registers.set_last_insert(inserted_input_unit(&value, &replacement_value.text));
-        self.cursor = normalize_normal_cursor_document(document, &document.hard_line_snapshot(),
+        self.registers
+            .set_last_insert(inserted_input_unit(&value, &replacement_value.text));
+        self.cursor = normalize_normal_cursor_document(
+            document,
+            &document.hard_line_snapshot(),
             extent.range.start,
         );
         Ok((
@@ -10809,13 +12357,19 @@ impl CommandInterpreter {
             Ok(register) => register,
             Err(output) => return Ok(output),
         };
-        if let Some(output) = self.paste_table_matrix(document, &register, count)? { return Ok(output); }
-        if !native && matches!(register_name, '*' | '+') && count == 1
+        if let Some(output) = self.paste_table_matrix(document, &register, count)? {
+            return Ok(output);
+        }
+        if !native
+            && matches!(register_name, '*' | '+')
+            && count == 1
             && self.puts_clipboard_markdown(document, &register)
         {
             // `P` keeps every register; `p` deletes into the unnamed one.
             let put = clipboard::MarkdownPut {
-                selected: true, editing: false, after: false,
+                selected: true,
+                editing: false,
+                after: false,
                 replaced: (!preserve_unnamed).then_some(None),
                 pointer_affinity: None,
             };
@@ -10838,10 +12392,18 @@ impl CommandInterpreter {
                 .break_offsets()
                 .last()
                 .is_some_and(|offset| *offset + 1 == extent.range.len());
-        if native && (register.clipboard_fragment().is_some() || !selection_was_linewise && register_is_linewise) {
-            return self.paste_platform_lines_over_selection(document, &register, selection_kept_following_line);
+        if native
+            && (register.clipboard_fragment().is_some()
+                || !selection_was_linewise && register_is_linewise)
+        {
+            return self.paste_platform_lines_over_selection(
+                document,
+                &register,
+                selection_kept_following_line,
+            );
         }
-        let native_kept_empty_line = native && selection_was_linewise && selection_kept_following_line;
+        let native_kept_empty_line =
+            native && selection_was_linewise && selection_kept_following_line;
         let (mut fragment, cursor_policy) = match (selection_was_linewise, register_is_linewise) {
             (true, _) if native => (
                 StructuredFragment::from_register(&register),
@@ -10876,11 +12438,17 @@ impl CommandInterpreter {
             register
         } else {
             RegisterValue::try_new(
-                fragment.text, RegisterKind::Characterwise, fragment.hard_break_offsets,
-            ).expect("Visual put constructs valid semantic-break offsets")
+                fragment.text,
+                RegisterKind::Characterwise,
+                fragment.hard_break_offsets,
+            )
+            .expect("Visual put constructs valid semantic-break offsets")
         };
         let register = self.assist_input_payload(
-            document, extent.range.clone(), BoundaryAffinity::Downstream, &value,
+            document,
+            extent.range.clone(),
+            BoundaryAffinity::Downstream,
+            &value,
         )?;
         let fragment = StructuredFragment::from_register(&register);
         let inserted_payload = FormattedTextPayload::new(
@@ -10889,26 +12457,42 @@ impl CommandInterpreter {
             fragment.hard_break_offsets.clone(),
         )
         .expect("Visual put carries validated semantic-break offsets");
-        let edit = FormattedPayloadEdit::new(
-            extent.range.clone(), inserted_payload,
-        );
+        let edit = FormattedPayloadEdit::new(extent.range.clone(), inserted_payload);
         document.validate_typing_payload(&edit)?;
         let inserted_len = edit.payload().text().len();
         let before_revision = document.revision();
-        let private = register.clipboard_fragment().map(|payload|
-            document.prepare_clipboard_fragment(extent.range.clone(), payload, &fragment.text)
-        ).transpose().map_err(command_document_error)?.flatten();
+        let private = register
+            .clipboard_fragment()
+            .map(|payload| {
+                document.prepare_clipboard_fragment(extent.range.clone(), payload, &fragment.text)
+            })
+            .transpose()
+            .map_err(command_document_error)?
+            .flatten();
         let prepared = match private {
             Some(prepared) => prepared,
-            None => document.prepare_formatted_payload_request(FormattedPayloadEditRequest::new(
-                document.id(), document.revision(), vec![edit.clone()],
-            )).map_err(command_document_error)?,
+            None => document
+                .prepare_formatted_payload_request(FormattedPayloadEditRequest::new(
+                    document.id(),
+                    document.revision(),
+                    vec![edit.clone()],
+                ))
+                .map_err(command_document_error)?,
         };
         let mapped_start = prepared_cursor(
-            document, &prepared, extent.range.start, Association::BeforeInsertion,
+            document,
+            &prepared,
+            extent.range.start,
+            Association::BeforeInsertion,
         )?;
-        let native_insertion_end = if native { Some(prepared_payload_caret(document, &prepared, &edit)?) } else { None };
-        document.commit_model_transaction(prepared).map_err(command_document_error)?;
+        let native_insertion_end = if native {
+            Some(prepared_payload_caret(document, &prepared, &edit)?)
+        } else {
+            None
+        };
+        document
+            .commit_model_transaction(prepared)
+            .map_err(command_document_error)?;
         self.last_visual = remembered.map(|remembered| {
             Self::visual_memory_for_result_range(
                 document,
@@ -10925,21 +12509,30 @@ impl CommandInterpreter {
         let new_lines = document.hard_line_snapshot();
         let cursor_target = if native {
             let end = native_insertion_end.expect("native paste prepared its caret");
-            if native_kept_empty_line { new_lines.previous_grapheme_boundary(end).unwrap_or(mapped_start) }
-                else { end }
-        } else { match cursor_policy {
-            VisualPasteCursor::Start => mapped_start,
-            VisualPasteCursor::FirstNonBlank { relative } => first_nonblank_document(document, &new_lines,
-                mapped_start
-                    .saturating_add(relative)
-                    .min(document.projection().text_tree().byte_len()),
-            ),
-            VisualPasteCursor::LastInsertedGrapheme => previous_grapheme_boundary(
-                document.text(),
-                mapped_start.saturating_add(inserted_len),
-            )
-            .unwrap_or(mapped_start),
-        }};
+            if native_kept_empty_line {
+                new_lines
+                    .previous_grapheme_boundary(end)
+                    .unwrap_or(mapped_start)
+            } else {
+                end
+            }
+        } else {
+            match cursor_policy {
+                VisualPasteCursor::Start => mapped_start,
+                VisualPasteCursor::FirstNonBlank { relative } => first_nonblank_document(
+                    document,
+                    &new_lines,
+                    mapped_start
+                        .saturating_add(relative)
+                        .min(document.projection().text_tree().byte_len()),
+                ),
+                VisualPasteCursor::LastInsertedGrapheme => previous_grapheme_boundary(
+                    document.text(),
+                    mapped_start.saturating_add(inserted_len),
+                )
+                .unwrap_or(mapped_start),
+            }
+        };
         self.cursor = normalize_normal_cursor_document(document, &new_lines, cursor_target);
         self.visual_anchor = None;
         self.pointer_word_origin = None;
@@ -10953,10 +12546,18 @@ impl CommandInterpreter {
             // intact; `p` performs an ordinary deletion.
             self.last_repeat = Some(RepeatAction::VisualOperator {
                 command: VisualOperatorRepeat {
-                    operator: if native { Operator::Change } else { Operator::Delete },
+                    operator: if native {
+                        Operator::Change
+                    } else {
+                        Operator::Delete
+                    },
                     shape,
                     application_count: 1,
-                    register: if native { Some('-') } else { preserve_unnamed.then_some('_') },
+                    register: if native {
+                        Some('-')
+                    } else {
+                        preserve_unnamed.then_some('_')
+                    },
                 },
                 edits: None,
             });
@@ -11042,19 +12643,26 @@ impl CommandInterpreter {
     fn code_enter_context(&self, document: &Document) -> CodeEnterContext {
         let in_code = document.preview_code_language(self.cursor).is_some();
         CodeEnterContext {
-            indented_start: in_code.then(|| document.preview_code_block_kind(self.cursor)).flatten()
+            indented_start: in_code
+                .then(|| document.preview_code_block_kind(self.cursor))
+                .flatten()
                 .and_then(|(start, fenced)| (!fenced).then_some(start)),
         }
     }
 
     /// Enter on a blank last row of indented code fences the block,
     /// which leaving Insert undoes when it can.
-    fn after_code_enter(&mut self, document: &mut Document, before: CodeEnterContext,
-        result: &Result<CommandOutput, DocumentError>) {
+    fn after_code_enter(
+        &mut self,
+        document: &mut Document,
+        before: CodeEnterContext,
+        result: &Result<CommandOutput, DocumentError>,
+    ) {
         if result.is_err() {
             return;
         }
-        if let Some(start) = before.indented_start
+        if let Some(start) = before
+            .indented_start
             .filter(|start| document.preview_code_block_kind(self.cursor) == Some((*start, true)))
         {
             if let Some(session) = self.insert_session.as_mut() {
@@ -11065,46 +12673,78 @@ impl CommandInterpreter {
 
     /// Return a supporting fence from this Insert to indented code. It must
     /// still own the caret and start where the indented block did.
-    fn restore_indented_code_fence(&mut self, document: &mut Document) -> Result<bool, DocumentError> {
-        let Some(start) = self.insert_session.as_ref().and_then(|session| session.indented_code_fence) else {
+    fn restore_indented_code_fence(
+        &mut self,
+        document: &mut Document,
+    ) -> Result<bool, DocumentError> {
+        let Some(start) = self
+            .insert_session
+            .as_ref()
+            .and_then(|session| session.indented_code_fence)
+        else {
             return Ok(false);
         };
         if document.preview_code_block_kind(self.cursor) != Some((start, true)) {
             return Ok(false);
         }
-        let Some(prepared) = document.prepare_indented_code_restoration(start).map_err(command_document_error)? else {
+        let Some(prepared) = document
+            .prepare_indented_code_restoration(start)
+            .map_err(command_document_error)?
+        else {
             return Ok(false);
         };
-        document.commit_model_transaction(prepared).map_err(command_document_error)?;
+        document
+            .commit_model_transaction(prepared)
+            .map_err(command_document_error)?;
         Ok(true)
     }
 
     fn edit_mode_enter(&mut self, document: &mut Document) -> Result<CommandOutput, DocumentError> {
         self.invalidate_replace_restoration();
         if self.mode == Mode::Insert {
-            if let Some(edit) = if document.format().is_code() { None } else { document.list_enter_edit(self.cursor)? } {
+            if let Some(edit) = if document.format().is_code() {
+                None
+            } else {
+                document.list_enter_edit(self.cursor)?
+            } {
                 if document.format().is_markdown() {
                     // A quoted code block continues its container here;
                     // autoindent follows once the new line exists.
-                    let code_indent = self.literal_indentation_at(document, self.cursor..self.cursor)
+                    let code_indent = self
+                        .literal_indentation_at(document, self.cursor..self.cursor)
                         .then(|| self.continuation_indent(document, self.cursor, false, false));
                     if code_indent.is_some() {
                         self.cleanup_generated_indent(document)?;
                     }
-                    let floor = self.insert_session.as_ref().map(|session| session.unit_floor);
+                    let floor = self
+                        .insert_session
+                        .as_ref()
+                        .map(|session| session.unit_floor);
                     let restore_split = document.format() == Format::Markdown
-                        && document.projection().blocks_for_region(&(self.cursor..self.cursor)).iter()
-                            .any(|block| block.heading_split_level(self.cursor).is_some()
-                                || block.quote_depth == 0
-                                    && !matches!(block.kind, crate::document::BlockKind::ListItem { .. }));
-                    let (cursor, floor, record) = continue_list_with_cursor(document, self.cursor, floor, restore_split)?;
+                        && document
+                            .projection()
+                            .blocks_for_region(&(self.cursor..self.cursor))
+                            .iter()
+                            .any(|block| {
+                                block.heading_split_level(self.cursor).is_some()
+                                    || block.quote_depth == 0
+                                        && !matches!(
+                                            block.kind,
+                                            crate::document::BlockKind::ListItem { .. }
+                                        )
+                            });
+                    let (cursor, floor, record) =
+                        continue_list_with_cursor(document, self.cursor, floor, restore_split)?;
                     self.cursor = cursor;
                     if let (Some(session), Some(floor)) = (self.insert_session.as_mut(), floor) {
                         session.unit_floor = floor;
                         if let Some(record) = record {
                             session.replace_journal.push(ReplaceJournalEntry {
-                                autoindent: false, start: record.before_cursor, inserted: record.inserted.clone(),
-                                original: record.original.clone(), source_record: Some(record),
+                                autoindent: false,
+                                start: record.before_cursor,
+                                inserted: record.inserted.clone(),
+                                original: record.original.clone(),
+                                source_record: Some(record),
                             });
                         }
                     }
@@ -11161,7 +12801,9 @@ impl CommandInterpreter {
             let Key::Char(name) = key else {
                 return Ok(CommandOutput::unsupported("Ctrl-R expects a register"));
             };
-            if name == '=' && self.expression_input.is_none() { return Ok(self.begin_expression_register(None)); }
+            if name == '=' && self.expression_input.is_none() {
+                return Ok(self.begin_expression_register(None));
+            }
             if !is_valid_register(name) {
                 return Ok(CommandOutput::unsupported("invalid register"));
             }
@@ -11169,7 +12811,11 @@ impl CommandInterpreter {
                 Ok(value) => value,
                 Err(output) => return Ok(output),
             };
-            if self.insert_session.as_ref().is_some_and(|session| session.source_destination.is_some()) {
+            if self
+                .insert_session
+                .as_ref()
+                .is_some_and(|session| session.source_destination.is_some())
+            {
                 return self.insert_register_payload(document, &value);
             }
             let snapshot = document.hard_line_snapshot();
@@ -11179,11 +12825,17 @@ impl CommandInterpreter {
                 self.cursor
             };
             let assisted = self.assist_typing_input_payload(
-                document, self.cursor..edit_end, self.insertion_boundary_affinity(), &value,
+                document,
+                self.cursor..edit_end,
+                self.insertion_boundary_affinity(),
+                &value,
             )?;
             let payload = FormattedTextPayload::new(
-                &snapshot, assisted.text.clone(), assisted.hard_break_offsets().to_vec(),
-            ).expect("register values carry validated semantic-break offsets");
+                &snapshot,
+                assisted.text.clone(),
+                assisted.hard_break_offsets().to_vec(),
+            )
+            .expect("register values carry validated semantic-break offsets");
             let request = FormattedPayloadEditRequest::new(
                 document.id(),
                 document.revision(),
@@ -11196,11 +12848,25 @@ impl CommandInterpreter {
             // before closing the surrounding typed-text unit so rejection
             // cannot introduce an otherwise invisible undo boundary.
             let private = if self.mode == Mode::Insert {
-                assisted.clipboard_fragment().map(|fragment| document.prepare_clipboard_fragment(self.cursor..edit_end, fragment, &assisted.text))
-                    .transpose().map_err(command_document_error)?.flatten()
-            } else { None };
+                assisted
+                    .clipboard_fragment()
+                    .map(|fragment| {
+                        document.prepare_clipboard_fragment(
+                            self.cursor..edit_end,
+                            fragment,
+                            &assisted.text,
+                        )
+                    })
+                    .transpose()
+                    .map_err(command_document_error)?
+                    .flatten()
+            } else {
+                None
+            };
             if private.is_none() {
-                document.prepare_formatted_payload_request(request).map_err(command_document_error)?;
+                document
+                    .prepare_formatted_payload_request(request)
+                    .map_err(command_document_error)?;
             }
             self.invalidate_replace_restoration();
             document.end_edit_group();
@@ -11217,21 +12883,36 @@ impl CommandInterpreter {
             }
             return Ok(output);
         }
-        if matches!(key, Key::Backspace | Key::BackTab | Key::Ctrl('w' | 'W' | 'u' | 'U' | 'd' | 'D')) {
+        if matches!(
+            key,
+            Key::Backspace | Key::BackTab | Key::Ctrl('w' | 'W' | 'u' | 'U' | 'd' | 'D')
+        ) {
             self.retire_source_destination_at_floor(document)?;
         }
-        if self.insert_session.as_ref().is_some_and(|session| session.source_destination.is_some()) {
+        if self
+            .insert_session
+            .as_ref()
+            .is_some_and(|session| session.source_destination.is_some())
+        {
             if matches!(key, Key::Enter | Key::ShiftEnter) {
                 return self.insert_hidden_source_break(document);
             }
             if key == Key::Tab {
-                return self.insert_hidden_source_payload(document, &RegisterValue::characterwise("\t"));
+                return self
+                    .insert_hidden_source_payload(document, &RegisterValue::characterwise("\t"));
             }
             if matches!(key, Key::Ctrl('t' | 'T')) {
-                return self.insert_hidden_source_payload(document,
-                    &RegisterValue::characterwise(" ".repeat(self.indentation_options().shift_width())));
+                return self.insert_hidden_source_payload(
+                    document,
+                    &RegisterValue::characterwise(
+                        " ".repeat(self.indentation_options().shift_width()),
+                    ),
+                );
             }
-            if matches!(key, Key::BackTab | Key::Ctrl('w' | 'W' | 'u' | 'U' | 'd' | 'D')) {
+            if matches!(
+                key,
+                Key::BackTab | Key::Ctrl('w' | 'W' | 'u' | 'U' | 'd' | 'D')
+            ) {
                 return self.edit_mode_backspace(document);
             }
         }
@@ -11267,8 +12948,12 @@ impl CommandInterpreter {
                 self.register_pending = true;
                 Ok(CommandOutput::pending())
             }
-            Key::Ctrl('w' | 'W') => self.insert_delete_motion(document, EditSessionStep::DeleteWord),
-            Key::Ctrl('u' | 'U') => self.insert_delete_motion(document, EditSessionStep::DeleteToLineStart),
+            Key::Ctrl('w' | 'W') => {
+                self.insert_delete_motion(document, EditSessionStep::DeleteWord)
+            }
+            Key::Ctrl('u' | 'U') => {
+                self.insert_delete_motion(document, EditSessionStep::DeleteToLineStart)
+            }
             Key::Ctrl('o' | 'O') => {
                 self.retire_source_destination();
                 self.insert_controls = Default::default();
@@ -11290,7 +12975,9 @@ impl CommandInterpreter {
                 let return_mode = self.mode;
                 self.mode = Mode::Normal;
                 self.marks.insert('^', self.cursor);
-                self.cursor = normalize_normal_cursor_document(document, &document.hard_line_snapshot(),
+                self.cursor = normalize_normal_cursor_document(
+                    document,
+                    &document.hard_line_snapshot(),
                     self.cursor,
                 );
                 self.insert_normal_once = Some(return_mode);
@@ -11303,7 +12990,9 @@ impl CommandInterpreter {
             }
             Key::Char(character) => {
                 if self.mode == Mode::Insert {
-                    if let Some(output) = self.close_generated_comment(document, character)? { return Ok(output); }
+                    if let Some(output) = self.close_generated_comment(document, character)? {
+                        return Ok(output);
+                    }
                 }
                 if self.mode == Mode::Insert {
                     self.insert_text(document, &character.to_string())
@@ -11311,9 +13000,19 @@ impl CommandInterpreter {
                     self.replace_text(document, &character.to_string())
                 }
             }
-            Key::Left | Key::Right | Key::Up | Key::Down | Key::Home | Key::End
-            | Key::DocumentStart | Key::DocumentEnd | Key::WordLeft | Key::WordRight
-            | Key::ParagraphStart | Key::ParagraphEnd | Key::NextParagraph => {
+            Key::Left
+            | Key::Right
+            | Key::Up
+            | Key::Down
+            | Key::Home
+            | Key::End
+            | Key::DocumentStart
+            | Key::DocumentEnd
+            | Key::WordLeft
+            | Key::WordRight
+            | Key::ParagraphStart
+            | Key::ParagraphEnd
+            | Key::NextParagraph => {
                 if let Some(output) = self.join_insert_horizontal_move(document, key) {
                     return Ok(output);
                 }
@@ -11333,19 +13032,22 @@ impl CommandInterpreter {
                 }
                 let mut output = if matches!(key, Key::DocumentStart | Key::DocumentEnd) {
                     self.move_to_document_edge(document, key == Key::DocumentEnd)
-                } else if matches!(key, Key::ParagraphStart | Key::ParagraphEnd | Key::NextParagraph) {
+                } else if matches!(
+                    key,
+                    Key::ParagraphStart | Key::ParagraphEnd | Key::NextParagraph
+                ) {
                     self.move_paragraph_boundary(document, key)?
                 } else if matches!(key, Key::Home | Key::End) {
                     self.move_edit_line_edge(document, key == Key::End)?
                 } else {
                     let motion = match key {
-                    Key::Left => Motion::InsertionHorizontal(-1),
-                    Key::Right => Motion::InsertionHorizontal(1),
-                    Key::WordLeft => Motion::WordBackward(false),
-                    Key::WordRight => Motion::WordForward(false),
-                    Key::Up => Motion::Vertical(-1),
-                    Key::Down => Motion::Vertical(1),
-                    _ => unreachable!(),
+                        Key::Left => Motion::InsertionHorizontal(-1),
+                        Key::Right => Motion::InsertionHorizontal(1),
+                        Key::WordLeft => Motion::WordBackward(false),
+                        Key::WordRight => Motion::WordForward(false),
+                        Key::Up => Motion::Vertical(-1),
+                        Key::Down => Motion::Vertical(1),
+                        _ => unreachable!(),
                     };
                     self.move_cursor(document, motion, 1)
                 };
@@ -11378,7 +13080,9 @@ impl CommandInterpreter {
             let Key::Char(name) = key else {
                 return Ok(CommandOutput::unsupported("Ctrl-R expects a register"));
             };
-            if name == '=' && self.expression_input.is_none() { return Ok(self.begin_expression_register(None)); }
+            if name == '=' && self.expression_input.is_none() {
+                return Ok(self.begin_expression_register(None));
+            }
             if !is_valid_register(name) {
                 return Ok(CommandOutput::unsupported("invalid register"));
             }
@@ -11444,8 +13148,12 @@ impl CommandInterpreter {
             Key::Enter | Key::ShiftEnter | Key::AltEnter => Ok(CommandOutput::unsupported(
                 "Visual Block insertion cannot contain a hard line break",
             )),
-            Key::DocumentStart | Key::DocumentEnd | Key::BackTab
-            | Key::ParagraphStart | Key::ParagraphEnd | Key::NextParagraph
+            Key::DocumentStart
+            | Key::DocumentEnd
+            | Key::BackTab
+            | Key::ParagraphStart
+            | Key::ParagraphEnd
+            | Key::NextParagraph
             | Key::Delete
             | Key::Left
             | Key::Right
@@ -11458,11 +13166,17 @@ impl CommandInterpreter {
             | Key::PageUp
             | Key::PageDown
             | Key::Ctrl(_)
-            | Key::ModifiedNavigation { .. } | Key::Function { .. } => Ok(CommandOutput::unsupported(
+            | Key::ModifiedNavigation { .. }
+            | Key::Function { .. } => Ok(CommandOutput::unsupported(
                 "cursor motion is unavailable while a deferred Visual Block insertion is collected",
             )),
             Key::Escape => unreachable!("handled above"),
-            Key::NativeAction(_) | Key::Keypad { .. } | Key::SelectAll | Key::CopySelection | Key::PasteClipboard | Key::PasteClipboardMatchingStyle => self.handle_key(document, key),
+            Key::NativeAction(_)
+            | Key::Keypad { .. }
+            | Key::SelectAll
+            | Key::CopySelection
+            | Key::PasteClipboard
+            | Key::PasteClipboardMatchingStyle => self.handle_key(document, key),
         }
     }
 
@@ -11525,38 +13239,70 @@ impl CommandInterpreter {
             }
             VisualBlockInsertKind::Change => {
                 if session.cancel_collection {
-                    session.rows.iter().enumerate().flat_map(|(index, row)| {
-                        block_session_replacement_edits(std::slice::from_ref(row), if index == 0 { &payload } else { "" })
-                    }).collect()
+                    session
+                        .rows
+                        .iter()
+                        .enumerate()
+                        .flat_map(|(index, row)| {
+                            block_session_replacement_edits(
+                                std::slice::from_ref(row),
+                                if index == 0 { &payload } else { "" },
+                            )
+                        })
+                        .collect()
                 } else {
                     block_session_replacement_edits(&session.rows, &payload)
                 }
             }
         };
-        let edits = edits.into_iter().map(|edit| {
-            let value = RegisterValue::try_new(edit.replacement, RegisterKind::Characterwise, Vec::new())
+        let edits = edits
+            .into_iter()
+            .map(|edit| {
+                let value = RegisterValue::try_new(
+                    edit.replacement,
+                    RegisterKind::Characterwise,
+                    Vec::new(),
+                )
                 .expect("deferred block input is literal text");
-            let literal_ranges = session.repeated_literal_ranges(value.text.len());
-            let value = self.assist_input_payload_with_literals(
-                document, edit.range.clone(), BoundaryAffinity::Downstream, &value, &literal_ranges,
-            )?;
-            Ok(TextEdit::new(edit.range, value.text))
-        }).collect::<Result<Vec<_>, DocumentError>>()?;
-        let inserted = edits.iter().find(|edit| !edit.replacement.is_empty())
-            .map(|edit| inserted_input_unit(
-                &RegisterValue::try_new(&edit.replacement, RegisterKind::Characterwise, Vec::new())
+                let literal_ranges = session.repeated_literal_ranges(value.text.len());
+                let value = self.assist_input_payload_with_literals(
+                    document,
+                    edit.range.clone(),
+                    BoundaryAffinity::Downstream,
+                    &value,
+                    &literal_ranges,
+                )?;
+                Ok(TextEdit::new(edit.range, value.text))
+            })
+            .collect::<Result<Vec<_>, DocumentError>>()?;
+        let inserted = edits
+            .iter()
+            .find(|edit| !edit.replacement.is_empty())
+            .map(|edit| {
+                inserted_input_unit(
+                    &RegisterValue::try_new(
+                        &edit.replacement,
+                        RegisterKind::Characterwise,
+                        Vec::new(),
+                    )
                     .expect("deferred input contains only literal content"),
-                &session.payload,
-            ));
+                    &session.payload,
+                )
+            });
         let before = document.revision();
         // Deferred collection commits once, here, regardless of row count.
         // A quoted return in Mac fileformat is LF content, not a hard break.
         let lines = document.hard_line_snapshot();
-        document.apply_formatted_payload_edits(edits.into_iter().map(|edit| {
-            let payload = FormattedTextPayload::new(&lines, edit.replacement, Vec::new())
-                .expect("deferred input contains only literal content");
-            FormattedPayloadEdit::new(edit.range, payload)
-        }).collect())?;
+        document.apply_formatted_payload_edits(
+            edits
+                .into_iter()
+                .map(|edit| {
+                    let payload = FormattedTextPayload::new(&lines, edit.replacement, Vec::new())
+                        .expect("deferred input contains only literal content");
+                    FormattedPayloadEdit::new(edit.range, payload)
+                })
+                .collect(),
+        )?;
         let changed = document.revision() != before;
         if session.kind == VisualBlockInsertKind::Change {
             if let Some(replaced) = session.replaced {
@@ -11569,8 +13315,12 @@ impl CommandInterpreter {
         }
         self.mode = Mode::Normal;
         self.insert_session = None;
-        self.cursor = normalize_normal_cursor_document(document, &document.hard_line_snapshot(),
-            session.cursor_target.min(document.projection().text_tree().byte_len()),
+        self.cursor = normalize_normal_cursor_document(
+            document,
+            &document.hard_line_snapshot(),
+            session
+                .cursor_target
+                .min(document.projection().text_tree().byte_len()),
         );
         self.boundary_affinity = BoundaryAffinity::Downstream;
         self.visual_position = None;
@@ -11620,31 +13370,45 @@ impl CommandInterpreter {
             .expect("an edit caret resolves to one hard line")
             .content_range();
         if self.cursor == line.start {
-            return Ok(snapshot.previous_grapheme_boundary(self.cursor).unwrap_or(self.cursor)..self.cursor);
+            return Ok(snapshot
+                .previous_grapheme_boundary(self.cursor)
+                .unwrap_or(self.cursor)..self.cursor);
         }
         let (name, range) = match step {
             EditSessionStep::DeleteWord => (
                 "Ctrl-W",
-                ctrl_w_delete_range_snapshot(&snapshot, line, self.cursor, self.vim_options.keywords()),
+                ctrl_w_delete_range_snapshot(
+                    &snapshot,
+                    line,
+                    self.cursor,
+                    self.vim_options.keywords(),
+                ),
             ),
             EditSessionStep::DeleteToLineStart => {
-                let floor = self.insert_session.as_ref()
+                let floor = self
+                    .insert_session
+                    .as_ref()
                     .map_or(line.start, |session| session.unit_floor);
-                ("Ctrl-U", ctrl_u_delete_range_since_snapshot(&snapshot, line, self.cursor, floor))
+                (
+                    "Ctrl-U",
+                    ctrl_u_delete_range_since_snapshot(&snapshot, line, self.cursor, floor),
+                )
             }
             _ => unreachable!("only Insert-mode delete motions use this resolver"),
         };
-        range.map(|mut range| {
-            if let Some(session) = &self.insert_session {
-                if range.start < session.unit_floor && session.unit_floor < self.cursor {
-                    range.start = session.unit_floor;
+        range
+            .map(|mut range| {
+                if let Some(session) = &self.insert_session {
+                    if range.start < session.unit_floor && session.unit_floor < self.cursor {
+                        range.start = session.unit_floor;
+                    }
                 }
-            }
-            range
-        }).map_err(|error| CommandOutput {
-            status: CommandStatus::Error(format!("Insert {name} motion failed: {error:?}")),
-            ..CommandOutput::complete()
-        })
+                range
+            })
+            .map_err(|error| CommandOutput {
+                status: CommandStatus::Error(format!("Insert {name} motion failed: {error:?}")),
+                ..CommandOutput::complete()
+            })
     }
 
     fn insert_delete_motion(
@@ -11672,7 +13436,10 @@ impl CommandInterpreter {
         if range.is_empty() {
             return Ok(CommandOutput::complete());
         }
-        let removed = document.projection().text_tree().slice(range.clone())
+        let removed = document
+            .projection()
+            .text_tree()
+            .slice(range.clone())
             .map_err(DocumentError::FormattedTextStorage)?;
         let cursor = delete_with_cursor(document, range)?;
         self.cursor = cursor;
@@ -11693,32 +13460,65 @@ impl CommandInterpreter {
         input: &str,
     ) -> Result<CommandOutput, DocumentError> {
         if let Some(character) = input.chars().next().filter(|_| input.chars().count() == 1) {
-            if let Some(output) = self.close_generated_comment(document, character)? { return Ok(output); }
+            if let Some(output) = self.close_generated_comment(document, character)? {
+                return Ok(output);
+            }
         }
         self.generated_indent = None;
         let value = RegisterValue::characterwise(input);
         self.insert_register_payload(document, &value)
     }
 
-    fn pending_source_destination(&self, document: &Document) -> Result<Option<crate::document::SourcePoint>, DocumentError> {
-        let Some(at) = self.insert_session.as_ref().and_then(|session| session.source_destination) else { return Ok(None); };
-        if at.document() != document.id() { return Err(DocumentError::WrongDocument); }
-        if at.revision() != document.revision() { return Err(DocumentError::WrongSnapshot {
-            expected: at.revision(), actual: document.revision(),
-        }); }
-        document.source_point(at.offset()).map_err(|_| DocumentError::AmbiguousProjection)?;
+    fn pending_source_destination(
+        &self,
+        document: &Document,
+    ) -> Result<Option<crate::document::SourcePoint>, DocumentError> {
+        let Some(at) = self
+            .insert_session
+            .as_ref()
+            .and_then(|session| session.source_destination)
+        else {
+            return Ok(None);
+        };
+        if at.document() != document.id() {
+            return Err(DocumentError::WrongDocument);
+        }
+        if at.revision() != document.revision() {
+            return Err(DocumentError::WrongSnapshot {
+                expected: at.revision(),
+                actual: document.revision(),
+            });
+        }
+        document
+            .source_point(at.offset())
+            .map_err(|_| DocumentError::AmbiguousProjection)?;
         Ok(Some(at))
     }
 
-    fn retire_source_destination_at_floor(&mut self, document: &Document) -> Result<(), DocumentError> {
-        let Some(at) = self.pending_source_destination(document)? else { return Ok(()); };
-        let floor = self.insert_session.as_ref().and_then(|session| session.source_floor)
+    fn retire_source_destination_at_floor(
+        &mut self,
+        document: &Document,
+    ) -> Result<(), DocumentError> {
+        let Some(at) = self.pending_source_destination(document)? else {
+            return Ok(());
+        };
+        let floor = self
+            .insert_session
+            .as_ref()
+            .and_then(|session| session.source_floor)
             .ok_or(DocumentError::AmbiguousProjection)?;
-        if floor.document() != document.id() { return Err(DocumentError::WrongDocument); }
-        if floor.revision() != document.revision() { return Err(DocumentError::WrongSnapshot {
-            expected: floor.revision(), actual: document.revision(),
-        }); }
-        document.source_point(floor.offset()).map_err(|_| DocumentError::AmbiguousProjection)?;
+        if floor.document() != document.id() {
+            return Err(DocumentError::WrongDocument);
+        }
+        if floor.revision() != document.revision() {
+            return Err(DocumentError::WrongSnapshot {
+                expected: floor.revision(),
+                actual: document.revision(),
+            });
+        }
+        document
+            .source_point(floor.offset())
+            .map_err(|_| DocumentError::AmbiguousProjection)?;
         if at.offset() <= floor.offset() && self.cursor > 0 {
             // Retaining an emptied source line protects the next insertion's
             // location. Once its temporary physical breaks are consumed,
@@ -11728,19 +13528,42 @@ impl CommandInterpreter {
         Ok(())
     }
 
-    fn insert_hidden_source_payload(&mut self, document: &mut Document, value: &RegisterValue) -> Result<CommandOutput, DocumentError> {
-        let at = self.pending_source_destination(document)?.ok_or(DocumentError::AmbiguousProjection)?;
-        if value.text.is_empty() { return Ok(CommandOutput::complete()); }
-        let payload = FormattedTextPayload::new(&document.hard_line_snapshot(), value.text.clone(), value.hard_break_offsets().to_vec())
-            .map_err(|_| DocumentError::FormattedPayloadCannotReproject)?;
-        let (prepared, caret, source) = document.prepare_insertion_at_source(at, payload,
-            self.typing_style.named.as_ref(), &self.typing_style.values).map_err(command_document_error)?;
-        if !self.rebase_insert_source_positions(prepared.text_position_map()).map_err(command_position_document_error)? {
+    fn insert_hidden_source_payload(
+        &mut self,
+        document: &mut Document,
+        value: &RegisterValue,
+    ) -> Result<CommandOutput, DocumentError> {
+        let at = self
+            .pending_source_destination(document)?
+            .ok_or(DocumentError::AmbiguousProjection)?;
+        if value.text.is_empty() {
+            return Ok(CommandOutput::complete());
+        }
+        let payload = FormattedTextPayload::new(
+            &document.hard_line_snapshot(),
+            value.text.clone(),
+            value.hard_break_offsets().to_vec(),
+        )
+        .map_err(|_| DocumentError::FormattedPayloadCannotReproject)?;
+        let (prepared, caret, source) = document
+            .prepare_insertion_at_source(
+                at,
+                payload,
+                self.typing_style.named.as_ref(),
+                &self.typing_style.values,
+            )
+            .map_err(command_document_error)?;
+        if !self
+            .rebase_insert_source_positions(prepared.text_position_map())
+            .map_err(command_position_document_error)?
+        {
             return Err(DocumentError::AmbiguousProjection);
         }
         let candidate = document.prepared_candidate_document(&prepared)?;
         let authored_start = candidate.visible_point_for_source(at.offset(), true)?;
-        document.commit_model_transaction(prepared).map_err(command_document_error)?;
+        document
+            .commit_model_transaction(prepared)
+            .map_err(command_document_error)?;
         self.cursor = caret.offset();
         self.boundary_affinity = BoundaryAffinity::Upstream;
         self.typing_style.inherited = None;
@@ -11751,37 +13574,75 @@ impl CommandInterpreter {
             session.source_floor = None;
             session.record_inserted(value, None);
         }
-        Ok(CommandOutput { document_changed: true, cursor_moved: true, ..CommandOutput::complete() })
+        Ok(CommandOutput {
+            document_changed: true,
+            cursor_moved: true,
+            ..CommandOutput::complete()
+        })
     }
 
-    fn insert_hidden_source_break(&mut self, document: &mut Document) -> Result<CommandOutput, DocumentError> {
-        let at = self.pending_source_destination(document)?.ok_or(DocumentError::AmbiguousProjection)?;
-        self.commit_hidden_source_edit(document, at.offset()..at.offset(), "\n", EditSessionStep::IndentedEnter)
+    fn insert_hidden_source_break(
+        &mut self,
+        document: &mut Document,
+    ) -> Result<CommandOutput, DocumentError> {
+        let at = self
+            .pending_source_destination(document)?
+            .ok_or(DocumentError::AmbiguousProjection)?;
+        self.commit_hidden_source_edit(
+            document,
+            at.offset()..at.offset(),
+            "\n",
+            EditSessionStep::IndentedEnter,
+        )
     }
 
-    fn commit_hidden_source_edit(&mut self, document: &mut Document, range: Range<usize>, replacement: &str,
-        step: EditSessionStep) -> Result<CommandOutput, DocumentError> {
+    fn commit_hidden_source_edit(
+        &mut self,
+        document: &mut Document,
+        range: Range<usize>,
+        replacement: &str,
+        step: EditSessionStep,
+    ) -> Result<CommandOutput, DocumentError> {
         let removed = document.physical_source_text(range.clone())?;
-        let prepared = document.prepare_model_request(ModelRequest::ReplacePhysicalSource {
-            document: document.id(), revision: document.revision(), range, replacement: replacement.to_owned(),
-        }).map_err(command_document_error)?;
-        if !self.rebase_insert_source_positions(prepared.text_position_map()).map_err(command_position_document_error)? {
+        let prepared = document
+            .prepare_model_request(ModelRequest::ReplacePhysicalSource {
+                document: document.id(),
+                revision: document.revision(),
+                range,
+                replacement: replacement.to_owned(),
+            })
+            .map_err(command_document_error)?;
+        if !self
+            .rebase_insert_source_positions(prepared.text_position_map())
+            .map_err(command_position_document_error)?
+        {
             return Err(DocumentError::AmbiguousProjection);
         }
         let changed = !prepared.is_no_op();
-        document.commit_model_transaction(prepared).map_err(command_document_error)?;
-        let at = self.pending_source_destination(document)?.ok_or(DocumentError::AmbiguousProjection)?;
+        document
+            .commit_model_transaction(prepared)
+            .map_err(command_document_error)?;
+        let at = self
+            .pending_source_destination(document)?
+            .ok_or(DocumentError::AmbiguousProjection)?;
         self.cursor = document.visible_point_for_source(at.offset(), true)?;
         self.remember_physical_cursor(document, at.offset());
         if let Some(session) = self.insert_session.as_mut() {
-            if replacement.is_empty() { session.record_deleted(&removed, step); }
-            else { session.record_inserted(&RegisterValue::characterwise(replacement), Some(step)); }
+            if replacement.is_empty() {
+                session.record_deleted(&removed, step);
+            } else {
+                session.record_inserted(&RegisterValue::characterwise(replacement), Some(step));
+            }
             if !document.source_insertion_requires_materialization(at)? {
                 session.source_destination = None;
                 session.source_floor = None;
             }
         }
-        Ok(CommandOutput { document_changed: changed, cursor_moved: true, ..CommandOutput::complete() })
+        Ok(CommandOutput {
+            document_changed: changed,
+            cursor_moved: true,
+            ..CommandOutput::complete()
+        })
     }
 
     fn insert_literal_text(
@@ -11790,7 +13651,9 @@ impl CommandInterpreter {
         input: &str,
     ) -> Result<CommandOutput, DocumentError> {
         if let Some(character) = input.chars().next().filter(|_| input.chars().count() == 1) {
-            if let Some(output) = self.close_generated_comment(document, character)? { return Ok(output); }
+            if let Some(output) = self.close_generated_comment(document, character)? {
+                return Ok(output);
+            }
         }
         self.generated_indent = None;
         let value = external_text_register_value(document, input);
@@ -11807,56 +13670,103 @@ impl CommandInterpreter {
         if self.mode == Mode::Insert && !value.text.is_empty() {
             self.invalidate_replace_restoration();
         }
-        if self.insert_session.as_ref().is_some_and(|session| session.source_destination.is_some()) {
+        if self
+            .insert_session
+            .as_ref()
+            .is_some_and(|session| session.source_destination.is_some())
+        {
             return self.insert_hidden_source_payload(document, value);
         }
-        if let Some(output) = self.paste_table_matrix(document, value, 1)? { return Ok(output); }
+        if let Some(output) = self.paste_table_matrix(document, value, 1)? {
+            return Ok(output);
+        }
         let intent = value;
         let value = self.assist_typing_input_payload(
-            document, self.cursor..self.cursor, self.markdown_typing_affinity(document), intent,
+            document,
+            self.cursor..self.cursor,
+            self.markdown_typing_affinity(document),
+            intent,
         )?;
         let input = value.text.as_str();
         if input.is_empty() {
             return Ok(CommandOutput::complete());
         }
-        let floor_at_insertion = self.insert_session.as_ref().is_some_and(|session| session.unit_floor == self.cursor);
+        let floor_at_insertion = self
+            .insert_session
+            .as_ref()
+            .is_some_and(|session| session.unit_floor == self.cursor);
         let lines = document.hard_line_snapshot();
         let payload = FormattedTextPayload::new(&lines, input, value.hard_break_offsets().to_vec())
             .expect("insert register payload has validated semantic breaks");
-        let edit =
-            FormattedPayloadEdit::new(self.cursor..self.cursor, payload)
-                .with_boundary_affinity(self.markdown_typing_affinity(document));
+        let edit = FormattedPayloadEdit::new(self.cursor..self.cursor, payload)
+            .with_boundary_affinity(self.markdown_typing_affinity(document));
         document.validate_typing_payload(&edit)?;
-        if let Some(prepared) = value.clipboard_fragment().map(|fragment|
-            document.prepare_clipboard_fragment(self.cursor..self.cursor, fragment, input)
-        ).transpose().map_err(command_document_error)?.flatten() {
-            document.commit_model_transaction(prepared).map_err(command_document_error)?;
-            self.cursor += input.len();
-        } else if document.format() == Format::Markdown && !self.typing_style.link_disabled
-            && self.markdown_autodetect() && !self.native_paste
+        if let Some(prepared) = value
+            .clipboard_fragment()
+            .map(|fragment| {
+                document.prepare_clipboard_fragment(self.cursor..self.cursor, fragment, input)
+            })
+            .transpose()
+            .map_err(command_document_error)?
+            .flatten()
         {
-            let (prepared, cursor, authored_start, exit_source) = document.prepare_markdown_typing_batch(
-                edit, self.typing_style.named.as_ref(), &self.typing_style.values,
-                self.typing_style.inherited.as_ref(), self.input_assistance.literal, self.markdown_typing_exit(document),
-            ).map_err(command_document_error)?;
-            let floor = self.insert_session.as_ref().map(|session| {
-                if session.unit_floor == self.cursor { Ok(authored_start) }
-                else { prepared_cursor(document, &prepared, session.unit_floor, Association::BeforeInsertion) }
-            }).transpose()?;
-            document.commit_model_transaction(prepared).map_err(command_document_error)?;
-            if let (Some(session), Some(floor)) = (self.insert_session.as_mut(), floor) { session.unit_floor = floor; }
-            self.cursor = cursor;
-            self.note_markdown_typing_exit(document, exit_source)?;
-        } else if !self.typing_style.is_empty() {
-            let prepare = if self.typing_style.link_disabled { Document::prepare_insertion_without_link }
-                else { Document::prepare_insertion_with_typing_context };
-            let (prepared, cursor, authored_start) = prepare(document,
+            document
+                .commit_model_transaction(prepared)
+                .map_err(command_document_error)?;
+            self.cursor += input.len();
+        } else if document.format() == Format::Markdown
+            && !self.typing_style.link_disabled
+            && self.markdown_autodetect()
+            && !self.native_paste
+        {
+            let (prepared, cursor, authored_start, exit_source) = document
+                .prepare_markdown_typing_batch(
                     edit,
                     self.typing_style.named.as_ref(),
                     &self.typing_style.values,
                     self.typing_style.inherited.as_ref(),
+                    self.input_assistance.literal,
+                    self.markdown_typing_exit(document),
                 )
                 .map_err(command_document_error)?;
+            let floor = self
+                .insert_session
+                .as_ref()
+                .map(|session| {
+                    if session.unit_floor == self.cursor {
+                        Ok(authored_start)
+                    } else {
+                        prepared_cursor(
+                            document,
+                            &prepared,
+                            session.unit_floor,
+                            Association::BeforeInsertion,
+                        )
+                    }
+                })
+                .transpose()?;
+            document
+                .commit_model_transaction(prepared)
+                .map_err(command_document_error)?;
+            if let (Some(session), Some(floor)) = (self.insert_session.as_mut(), floor) {
+                session.unit_floor = floor;
+            }
+            self.cursor = cursor;
+            self.note_markdown_typing_exit(document, exit_source)?;
+        } else if !self.typing_style.is_empty() {
+            let prepare = if self.typing_style.link_disabled {
+                Document::prepare_insertion_without_link
+            } else {
+                Document::prepare_insertion_with_typing_context
+            };
+            let (prepared, cursor, authored_start) = prepare(
+                document,
+                edit,
+                self.typing_style.named.as_ref(),
+                &self.typing_style.values,
+                self.typing_style.inherited.as_ref(),
+            )
+            .map_err(command_document_error)?;
             // A replacement can create this Insert session earlier in the
             // same event. Supporting whitespace edits may then move its floor
             // (for example NBSP -> space), before coordinator anchors exist.
@@ -11876,7 +13786,9 @@ impl CommandInterpreter {
                     }
                 })
                 .transpose()?;
-            document.commit_model_transaction(prepared).map_err(command_document_error)?;
+            document
+                .commit_model_transaction(prepared)
+                .map_err(command_document_error)?;
             if let (Some(session), Some(floor)) = (self.insert_session.as_mut(), unit_floor) {
                 session.unit_floor = floor;
             }
@@ -11994,15 +13906,21 @@ impl CommandInterpreter {
         value: &RegisterValue,
     ) -> Result<CommandOutput, DocumentError> {
         let intent = value;
-        let previous = self.insert_session.as_ref()
+        let previous = self
+            .insert_session
+            .as_ref()
             .and_then(|session| session.replace_journal.last());
-        let target = previous.filter(|entry| entry.frontier() == Some(self.cursor))
+        let target = previous
+            .filter(|entry| entry.frontier() == Some(self.cursor))
             .and_then(|entry| entry.source_record.as_ref())
             .map_or(self.cursor, |record| record.next_target);
         let lines = document.hard_line_snapshot();
         let end = replacement_payload_end(&lines, target, intent);
         let value = self.assist_typing_input_payload(
-            document, target..end, self.insertion_boundary_affinity(), intent,
+            document,
+            target..end,
+            self.insertion_boundary_affinity(),
+            intent,
         )?;
         let input = value.text.as_str();
         if input.is_empty() {
@@ -12055,8 +13973,10 @@ impl CommandInterpreter {
             // A combining mark can join the preceding character, leaving no
             // grapheme boundary at which to restore the original text.
             let lines = document.hard_line_snapshot();
-            let has_legal_boundaries = records.iter().all(|record|
-                lines.is_grapheme_boundary(record.before_cursor) && lines.is_grapheme_boundary(record.after_cursor));
+            let has_legal_boundaries = records.iter().all(|record| {
+                lines.is_grapheme_boundary(record.before_cursor)
+                    && lines.is_grapheme_boundary(record.after_cursor)
+            });
             if let Some(session) = self.insert_session.as_mut() {
                 if !continuing || !has_legal_boundaries {
                     session.replace_journal.clear();
@@ -12092,17 +14012,26 @@ impl CommandInterpreter {
         // paste event.
         let start = self.cursor;
         let lines = document.hard_line_snapshot();
-        let (end, journal_entries) = replacement_payload_targets(document, &lines, start, &value, journalable);
+        let (end, journal_entries) =
+            replacement_payload_targets(document, &lines, start, &value, journalable);
         let before = document.revision();
         let payload = FormattedTextPayload::new(&lines, input, value.hard_break_offsets().to_vec())
             .expect("replacement register payload has validated semantic breaks");
-        let edit =
-            FormattedPayloadEdit::new(start..end, payload)
-                .with_boundary_affinity(self.insertion_boundary_affinity());
+        let edit = FormattedPayloadEdit::new(start..end, payload)
+            .with_boundary_affinity(self.insertion_boundary_affinity());
         document.validate_typing_payload(&edit)?;
         if self.typing_style.link_disabled {
-            let (prepared, caret, _) = document.prepare_insertion_without_link(edit, self.typing_style.named.as_ref(), &self.typing_style.values, self.typing_style.inherited.as_ref()).map_err(command_document_error)?;
-            document.commit_model_transaction(prepared).map_err(command_document_error)?;
+            let (prepared, caret, _) = document
+                .prepare_insertion_without_link(
+                    edit,
+                    self.typing_style.named.as_ref(),
+                    &self.typing_style.values,
+                    self.typing_style.inherited.as_ref(),
+                )
+                .map_err(command_document_error)?;
+            document
+                .commit_model_transaction(prepared)
+                .map_err(command_document_error)?;
             self.cursor = caret;
         } else if !self.typing_style.is_empty() {
             self.cursor = document
@@ -12123,9 +14052,15 @@ impl CommandInterpreter {
                     entry.start.checked_add(entry.inserted.len()) == Some(start)
                 });
                 let has_legal_boundaries = journal_entries.iter().all(|entry| {
-                    document.hard_line_snapshot().is_grapheme_boundary(entry.start)
-                        && entry.start.checked_add(entry.inserted.len())
-                            .is_some_and(|end| document.hard_line_snapshot().is_grapheme_boundary(end))
+                    document
+                        .hard_line_snapshot()
+                        .is_grapheme_boundary(entry.start)
+                        && entry
+                            .start
+                            .checked_add(entry.inserted.len())
+                            .is_some_and(|end| {
+                                document.hard_line_snapshot().is_grapheme_boundary(end)
+                            })
                 });
                 if continues_frontier && has_legal_boundaries {
                     session.replace_journal.extend(journal_entries);
@@ -12148,21 +14083,44 @@ impl CommandInterpreter {
     ) -> Result<CommandOutput, DocumentError> {
         self.retire_source_destination_at_floor(document)?;
         if let Some(at) = self.pending_source_destination(document)? {
-            let floor = self.insert_session.as_ref().and_then(|session| session.source_floor)
+            let floor = self
+                .insert_session
+                .as_ref()
+                .and_then(|session| session.source_floor)
                 .ok_or(DocumentError::AmbiguousProjection)?;
-            if floor.revision() != document.revision() { return Err(DocumentError::WrongSnapshot {
-                expected: floor.revision(), actual: document.revision(),
-            }); }
-            if at.offset() <= floor.offset() { return Ok(CommandOutput::complete()); }
-            let index = document.physical_line_index_at_source(at.offset())?.saturating_sub(1);
+            if floor.revision() != document.revision() {
+                return Err(DocumentError::WrongSnapshot {
+                    expected: floor.revision(),
+                    actual: document.revision(),
+                });
+            }
+            if at.offset() <= floor.offset() {
+                return Ok(CommandOutput::complete());
+            }
+            let index = document
+                .physical_line_index_at_source(at.offset())?
+                .saturating_sub(1);
             let (_, previous_content) = document.physical_line_ranges(index)?;
             let start = previous_content.end.max(floor.offset());
-            if start >= at.offset() { return Ok(CommandOutput::complete()); }
-            return self.commit_hidden_source_edit(document, start..at.offset(), "", EditSessionStep::Backspace);
+            if start >= at.offset() {
+                return Ok(CommandOutput::complete());
+            }
+            return self.commit_hidden_source_edit(
+                document,
+                start..at.offset(),
+                "",
+                EditSessionStep::Backspace,
+            );
         }
-        if self.mode == Mode::Replace || self.mode == Mode::Insert
-            && self.insert_session.as_ref().and_then(|session| session.replace_journal.last())
-                .is_some_and(|entry| entry.source_record.is_some() && entry.frontier() == Some(self.cursor))
+        if self.mode == Mode::Replace
+            || self.mode == Mode::Insert
+                && self
+                    .insert_session
+                    .as_ref()
+                    .and_then(|session| session.replace_journal.last())
+                    .is_some_and(|entry| {
+                        entry.source_record.is_some() && entry.frontier() == Some(self.cursor)
+                    })
         {
             let journal_entry = self
                 .insert_session
@@ -12177,11 +14135,16 @@ impl CommandInterpreter {
                     let result = self.soft_tab_backspace(document);
                     self.mode = mode;
                     if let Some(output) = result? {
-                        let retained = document.hard_line_snapshot().slice_utf8(entry.start..self.cursor)
+                        let retained = document
+                            .hard_line_snapshot()
+                            .slice_utf8(entry.start..self.cursor)
                             .expect("retained generated indentation");
                         if let Some(session) = self.insert_session.as_mut() {
-                            if retained.is_empty() { session.replace_journal.pop(); }
-                            else if let Some(entry) = session.replace_journal.last_mut() { entry.inserted = retained; }
+                            if retained.is_empty() {
+                                session.replace_journal.pop();
+                            } else if let Some(entry) = session.replace_journal.last_mut() {
+                                entry.inserted = retained;
+                            }
                         }
                         return Ok(output);
                     }
@@ -12219,9 +14182,14 @@ impl CommandInterpreter {
             }
             self.invalidate_replace_restoration();
             let before = self.cursor;
-            self.cursor = document.hard_line_snapshot().previous_grapheme_boundary(before).unwrap_or(before);
+            self.cursor = document
+                .hard_line_snapshot()
+                .previous_grapheme_boundary(before)
+                .unwrap_or(before);
             if self.cursor != before {
-                if let Some(session) = self.insert_session.as_mut() { session.record_step(EditSessionStep::Backspace); }
+                if let Some(session) = self.insert_session.as_mut() {
+                    session.record_step(EditSessionStep::Backspace);
+                }
             }
             return Ok(CommandOutput {
                 cursor_moved: self.cursor != before,
@@ -12231,14 +14199,19 @@ impl CommandInterpreter {
         if let Some(request) = self.paragraph_key_request(document, Key::Backspace)? {
             return self.apply_paragraph_key(document, Key::Backspace, request);
         }
-        if let Some(output) = self.soft_tab_backspace(document)? { return Ok(output); }
+        if let Some(output) = self.soft_tab_backspace(document)? {
+            return Ok(output);
+        }
         let Some(start) = document
             .hard_line_snapshot()
             .previous_grapheme_boundary(self.cursor)
         else {
             return Ok(CommandOutput::complete());
         };
-        let removed = document.hard_line_snapshot().slice_utf8(start..self.cursor).expect("validated backspace range");
+        let removed = document
+            .hard_line_snapshot()
+            .slice_utf8(start..self.cursor)
+            .expect("validated backspace range");
         let cursor = delete_with_cursor(document, start..self.cursor)?;
         self.cursor = cursor;
         if let Some(session) = self.insert_session.as_mut() {
@@ -12257,13 +14230,17 @@ impl CommandInterpreter {
     ) -> Result<CommandOutput, DocumentError> {
         if let Some(at) = self.pending_source_destination(document)? {
             if let Some(range) = document.hidden_source_forward_deletion_range(at)? {
-                return self.commit_hidden_source_edit(document, range, "", EditSessionStep::Delete);
+                return self.commit_hidden_source_edit(
+                    document,
+                    range,
+                    "",
+                    EditSessionStep::Delete,
+                );
             }
             return Ok(CommandOutput::complete());
         }
         self.invalidate_replace_restoration();
-        let Some(end) = edit_mode_forward_delete_end(document, self.cursor)
-        else {
+        let Some(end) = edit_mode_forward_delete_end(document, self.cursor) else {
             if let Some(session) = self.insert_session.as_mut() {
                 session.record_step(EditSessionStep::Delete);
             }
@@ -12286,15 +14263,29 @@ impl CommandInterpreter {
         placement: InsertPlacement,
         entry_count: usize,
     ) -> CommandOutput {
-        if !document.is_modifiable() { return CommandOutput::not_modifiable(); }
+        if !document.is_modifiable() {
+            return CommandOutput::not_modifiable();
+        }
         if entry_count > isize::MAX as usize {
             return repetition_too_large(entry_count);
         }
-        let source_destination = if matches!(placement, InsertPlacement::Before | InsertPlacement::After | InsertPlacement::LineStart
-            | InsertPlacement::LineColumnOne | InsertPlacement::LineEnd | InsertPlacement::Replace) {
-            self.retained_physical_cursor_source(document)
-                .filter(|at| document.source_insertion_requires_materialization(*at).unwrap_or(false))
-        } else { None };
+        let source_destination = if matches!(
+            placement,
+            InsertPlacement::Before
+                | InsertPlacement::After
+                | InsertPlacement::LineStart
+                | InsertPlacement::LineColumnOne
+                | InsertPlacement::LineEnd
+                | InsertPlacement::Replace
+        ) {
+            self.retained_physical_cursor_source(document).filter(|at| {
+                document
+                    .source_insertion_requires_materialization(*at)
+                    .unwrap_or(false)
+            })
+        } else {
+            None
+        };
         // A named menu choice in Normal mode targets the next typing session.
         // Keep its sparse direct overrides separate from the named identity.
         if self.typing_style.named.is_none() {
@@ -12311,10 +14302,17 @@ impl CommandInterpreter {
                 .mode_line_insertion(document, false, true)
                 .unwrap_or_else(|| {
                     if self.literal_indentation(document) {
-                        let line = lines.line_at_offset(self.cursor).expect("valid insertion line").content_range();
-                        let text = lines.slice_utf8(line.clone()).expect("valid insertion line");
+                        let line = lines
+                            .line_at_offset(self.cursor)
+                            .expect("valid insertion line")
+                            .content_range();
+                        let text = lines
+                            .slice_utf8(line.clone())
+                            .expect("valid insertion line");
                         line.start + crate::document::leading_whitespace_len(&text)
-                    } else { first_nonblank_document(document, &lines, self.cursor) }
+                    } else {
+                        first_nonblank_document(document, &lines, self.cursor)
+                    }
                 }),
             InsertPlacement::LineColumnOne => self
                 .mode_line_insertion(document, false, false)
@@ -12372,7 +14370,9 @@ impl CommandInterpreter {
         program: &EditSessionProgram,
     ) -> Result<(), DocumentError> {
         for step in &program.steps {
-            if let EditSessionStep::LiteralText(value) | EditSessionStep::CopiedCharacter(value) = step {
+            if let EditSessionStep::LiteralText(value) | EditSessionStep::CopiedCharacter(value) =
+                step
+            {
                 document.encoding().encode_fragment(value)?;
             }
             if let EditSessionStep::Text(value) = step {
@@ -12403,8 +14403,9 @@ impl CommandInterpreter {
         let text_bytes = program.steps.iter().try_fold(0usize, |total, step| {
             let length = match step {
                 EditSessionStep::Text(value) => value.text.len(),
-                EditSessionStep::LiteralText(value)
-                | EditSessionStep::CopiedCharacter(value) => value.len(),
+                EditSessionStep::LiteralText(value) | EditSessionStep::CopiedCharacter(value) => {
+                    value.len()
+                }
                 _ => 0,
             };
             total.checked_add(length)
@@ -12451,15 +14452,20 @@ impl CommandInterpreter {
                 if opens_lines && (open_line_before_first || iteration > 0) {
                     let mut prefix = self.continuation_indent(document, self.cursor, true, false);
                     self.cleanup_generated_indent(document)?;
-                    if self.line_mode == LineMode::PhysicalSource && !document.format().is_literal() {
+                    if self.line_mode == LineMode::PhysicalSource && !document.format().is_literal()
+                    {
                         let lines = document.hard_line_snapshot();
                         let payload = FormattedTextPayload::new(&lines, "\n", vec![0])
                             .expect("a repeated open-line separator is a semantic hard break");
                         document.insert_formatted_payload(self.cursor, payload)?;
                         self.cursor += 1;
                     } else {
-                        let (prepared, cursor) =
-                            prepare_open_line_with_cursor(document, self.cursor, self.cursor, true)?;
+                        let (prepared, cursor) = prepare_open_line_with_cursor(
+                            document,
+                            self.cursor,
+                            self.cursor,
+                            true,
+                        )?;
                         document
                             .commit_model_transaction(prepared)
                             .map_err(command_document_error)?;
@@ -12481,15 +14487,22 @@ impl CommandInterpreter {
                 }
                 for step in &program.steps {
                     let next = match step {
-                        EditSessionStep::CopiedCharacter(value) => self.insert_copied_character(document, value)?,
+                        EditSessionStep::CopiedCharacter(value) => {
+                            self.insert_copied_character(document, value)?
+                        }
                         EditSessionStep::UndoBreak => CommandOutput::complete(),
                         EditSessionStep::JoinedHorizontalMove(direction) => {
                             self.move_joined_insert_horizontal(document, *direction)
                         }
-                        EditSessionStep::LiteralText(value) => self.insert_quoted_text(document, value)?,
+                        EditSessionStep::LiteralText(value) => {
+                            self.insert_quoted_text(document, value)?
+                        }
                         EditSessionStep::TypingStyle(value) => {
                             let inherited = self.typing_style.inherited.take();
-                            self.typing_style = typing_style::TypingStyle { inherited, ..Default::default() };
+                            self.typing_style = typing_style::TypingStyle {
+                                inherited,
+                                ..Default::default()
+                            };
                             if let Some(named) = &value.named {
                                 self.set_typing_named_style(document, named.clone())?;
                             }
@@ -12505,18 +14518,27 @@ impl CommandInterpreter {
                         }
                         EditSessionStep::Backspace => self.edit_mode_backspace(document)?,
                         EditSessionStep::Delete => self.edit_mode_delete(document)?,
-                        EditSessionStep::DeleteWord => self.insert_delete_motion(document, EditSessionStep::DeleteWord)?,
-                        EditSessionStep::DeleteToLineStart => self.insert_delete_motion(document, EditSessionStep::DeleteToLineStart)?,
+                        EditSessionStep::DeleteWord => {
+                            self.insert_delete_motion(document, EditSessionStep::DeleteWord)?
+                        }
+                        EditSessionStep::DeleteToLineStart => {
+                            self.insert_delete_motion(document, EditSessionStep::DeleteToLineStart)?
+                        }
                         EditSessionStep::ListEnter | EditSessionStep::HardBreak => {
-                            let key = if matches!(step, EditSessionStep::ListEnter) { Key::Enter } else { Key::ShiftEnter };
+                            let key = if matches!(step, EditSessionStep::ListEnter) {
+                                Key::Enter
+                            } else {
+                                Key::ShiftEnter
+                            };
                             match self.handle_table_input(document, &InputEvent::Key(key))? {
                                 Some(output) => output,
                                 None => self.handle_edit_mode_key(document, key)?,
                             }
                         }
                         EditSessionStep::IndentedEnter => {
-                            if self.pending_source_destination(document)?.is_some() { self.insert_hidden_source_break(document)? }
-                            else {
+                            if self.pending_source_destination(document)?.is_some() {
+                                self.insert_hidden_source_break(document)?
+                            } else {
                                 let before = self.code_enter_context(document);
                                 let result = self.insert_indented_break(document);
                                 self.after_code_enter(document, before, &result);
@@ -12524,10 +14546,16 @@ impl CommandInterpreter {
                             }
                         }
                         EditSessionStep::Tab => self.insert_tab(document)?,
-                        EditSessionStep::ShiftIndent { outdent } => self.insert_shift(document, *outdent)?,
-                        EditSessionStep::ResetIndent { restore } => self.reset_insert_indent(document, *restore)?,
+                        EditSessionStep::ShiftIndent { outdent } => {
+                            self.insert_shift(document, *outdent)?
+                        }
+                        EditSessionStep::ResetIndent { restore } => {
+                            self.reset_insert_indent(document, *restore)?
+                        }
                         EditSessionStep::CloseComment(character) => {
-                            if let Some(output) = self.close_generated_comment(document, *character)? {
+                            if let Some(output) =
+                                self.close_generated_comment(document, *character)?
+                            {
                                 output
                             } else if self.mode == Mode::Replace {
                                 self.replace_text(document, &character.to_string())?
@@ -12538,9 +14566,10 @@ impl CommandInterpreter {
                         EditSessionStep::ListParagraph => {
                             self.handle_edit_mode_key(document, Key::AltEnter)?
                         }
-                        EditSessionStep::ListIndent { unindent } => {
-                            self.handle_edit_mode_key(document, if *unindent { Key::BackTab } else { Key::Tab })?
-                        }
+                        EditSessionStep::ListIndent { unindent } => self.handle_edit_mode_key(
+                            document,
+                            if *unindent { Key::BackTab } else { Key::Tab },
+                        )?,
                     };
                     output.merge(next);
                 }
@@ -12616,7 +14645,9 @@ impl CommandInterpreter {
         let lines = document.hard_line_snapshot();
         let current_line_start = line_start(&lines, self.cursor);
         if self.cursor > current_line_start {
-            self.cursor = lines.previous_grapheme_boundary(self.cursor).unwrap_or(current_line_start);
+            self.cursor = lines
+                .previous_grapheme_boundary(self.cursor)
+                .unwrap_or(current_line_start);
         }
         self.cursor = normalize_normal_cursor_document(document, &lines, self.cursor);
         self.clear_pending();
@@ -12648,13 +14679,15 @@ impl CommandInterpreter {
             });
         let origin_end = line_end(&document.hard_line_snapshot(), self.cursor);
         let mut prefix = self.continuation_indent(document, origin_end, true, above);
-        let indented_code = document.preview_code_block_kind(self.cursor)
+        let indented_code = document
+            .preview_code_block_kind(self.cursor)
             .and_then(|(start, fenced)| (!fenced).then_some(start));
         document.begin_edit_group();
         if self.line_mode == LineMode::PhysicalSource && !document.format().is_literal() {
             self.open_physical_line(document, above)?;
         } else {
-            let (prepared, cursor) = prepare_open_line_with_cursor(document, position, self.cursor, !above)?;
+            let (prepared, cursor) =
+                prepare_open_line_with_cursor(document, position, self.cursor, !above)?;
             document
                 .commit_model_transaction(prepared)
                 .map_err(command_document_error)?;
@@ -12663,7 +14696,9 @@ impl CommandInterpreter {
         // Visual O may split an interior wrapped row while its caret stays
         // at the preceding fragment's end. That is not a leading-whitespace
         // location and must not acquire indentation in its text body.
-        if line_start(&document.hard_line_snapshot(), self.cursor) != self.cursor { prefix = indentation::GeneratedPrefix::default(); }
+        if line_start(&document.hard_line_snapshot(), self.cursor) != self.cursor {
+            prefix = indentation::GeneratedPrefix::default();
+        }
         if !prefix.text.is_empty() {
             document.insert(self.cursor, &prefix.text)?;
             self.cursor += prefix.text.len();
@@ -12693,8 +14728,9 @@ impl CommandInterpreter {
             repeat_operator: None,
             repeat_visual_operator: None,
             replace_journal: Vec::new(),
-            indented_code_fence: indented_code
-                .filter(|start| document.preview_code_block_kind(self.cursor) == Some((*start, true))),
+            indented_code_fence: indented_code.filter(|start| {
+                document.preview_code_block_kind(self.cursor) == Some((*start, true))
+            }),
             table_exit: None,
         });
         Ok(CommandOutput {
@@ -12780,11 +14816,15 @@ impl CommandInterpreter {
         let repeat_value = replacement.clone();
         let mut replacement = replacement.clone();
         let replacement_count = if is_single_semantic_hard_break(&replacement) {
-            if self.literal_indentation_at(document, start..start) && self.indentation_options().autoindent {
-                let suffix = lines.slice_utf8(end..content_end)
+            if self.literal_indentation_at(document, start..start)
+                && self.indentation_options().autoindent
+            {
+                let suffix = lines
+                    .slice_utf8(end..content_end)
                     .map_err(DocumentError::FormattedTextStorage)?;
                 end += crate::document::leading_whitespace_len(&suffix);
-                let content = lines.slice_utf8(line_start(&lines, start)..content_end)
+                let content = lines
+                    .slice_utf8(line_start(&lines, start)..content_end)
                     .map_err(DocumentError::FormattedTextStorage)?;
                 let indent = crate::document::leading_whitespace_len(&content);
                 replacement = RegisterValue::characterwise(format!("\n{}", &content[..indent]));
@@ -12798,7 +14838,10 @@ impl CommandInterpreter {
             Err(error) => return Ok(error.into_command_output()),
         };
         let repeated = self.assist_input_payload(
-            document, start..end, BoundaryAffinity::Downstream, &repeated,
+            document,
+            start..end,
+            BoundaryAffinity::Downstream,
+            &repeated,
         )?;
         let text = repeated.text.clone();
         let lines = document.hard_line_snapshot();
@@ -12810,11 +14853,15 @@ impl CommandInterpreter {
         let insertion_end = if replacing_with_break {
             let prepared = document
                 .prepare_formatted_payload_request(FormattedPayloadEditRequest::new(
-                    document.id(), document.revision(), vec![edit.clone()],
+                    document.id(),
+                    document.revision(),
+                    vec![edit.clone()],
                 ))
                 .map_err(command_document_error)?;
             let cursor = prepared_payload_caret(document, &prepared, &edit)?;
-            document.commit_model_transaction(prepared).map_err(command_document_error)?;
+            document
+                .commit_model_transaction(prepared)
+                .map_err(command_document_error)?;
             cursor
         } else {
             commit_typing_payload(document, edit)?
@@ -12834,7 +14881,8 @@ impl CommandInterpreter {
                 count,
                 value: repeat_value,
             });
-            self.registers.set_last_insert(inserted_input_unit(&repeated, &replacement.text));
+            self.registers
+                .set_last_insert(inserted_input_unit(&repeated, &replacement.text));
         }
         Ok(CommandOutput {
             document_changed: true,
@@ -12875,27 +14923,42 @@ impl CommandInterpreter {
             Ok(value) => value,
             Err(output) => return Ok(output),
         };
-        if let Some(output) = self.paste_table_matrix(document, &value, count)? { return Ok(output); }
+        if let Some(output) = self.paste_table_matrix(document, &value, count)? {
+            return Ok(output);
+        }
         if value.text.is_empty() {
             return Ok(CommandOutput::complete());
         }
         // Clipboard text puts exactly as Native Paste interprets it, at the
         // put command's own position.
-        if matches!(name, '*' | '+') && count == 1 && self.mode == Mode::Normal
+        if matches!(name, '*' | '+')
+            && count == 1
+            && self.mode == Mode::Normal
             && self.puts_clipboard_markdown(document, &value)
         {
             let put = clipboard::MarkdownPut {
-                selected: false, editing: false, after: !before, replaced: None,
+                selected: false,
+                editing: false,
+                after: !before,
+                replaced: None,
                 pointer_affinity,
             };
             if let Some(output) = self.paste_platform_markdown(document, &value, put)? {
                 if !self.replaying {
-                    self.last_repeat = Some(RepeatAction::Paste { before, follow, count, register: name });
+                    self.last_repeat = Some(RepeatAction::Paste {
+                        before,
+                        follow,
+                        count,
+                        register: name,
+                    });
                 }
                 return Ok(output);
             }
         }
-        if pointer_affinity.is_none() && self.line_mode == LineMode::PhysicalSource && value.kind == RegisterKind::Linewise {
+        if pointer_affinity.is_none()
+            && self.line_mode == LineMode::PhysicalSource
+            && value.kind == RegisterKind::Linewise
+        {
             return self.paste_physical_lines(document, before, count, follow, name, value);
         }
         let lines = document.hard_line_snapshot();
@@ -12903,10 +14966,18 @@ impl CommandInterpreter {
             Ok(repeated) => repeated,
             Err(error) => return Ok(error.into_command_output()),
         };
-        if pointer_affinity.is_none() && value.kind == RegisterKind::Linewise && self.mode == Mode::Normal {
-            let rich = value.clipboard_fragment().map(|fragment|
-                document.prepare_rich_linewise_put(self.cursor, before, fragment, count)
-            ).transpose().map_err(command_document_error)?.flatten();
+        if pointer_affinity.is_none()
+            && value.kind == RegisterKind::Linewise
+            && self.mode == Mode::Normal
+        {
+            let rich = value
+                .clipboard_fragment()
+                .map(|fragment| {
+                    document.prepare_rich_linewise_put(self.cursor, before, fragment, count)
+                })
+                .transpose()
+                .map_err(command_document_error)?
+                .flatten();
             // Without rich source (or inside code), Markdown still places each
             // copy on a line opened like `o`/`O`, so every container keeps the
             // new lines that the caret's line owns.
@@ -12915,19 +14986,47 @@ impl CommandInterpreter {
                 None => match register_lines(&value) {
                     Some(copy) if document.format().is_markdown() => {
                         let origin = line_end(&document.hard_line_snapshot(), self.cursor);
-                        let copy = self.assist_input_payload(document, origin..origin, BoundaryAffinity::Upstream, &copy)?;
-                        document.prepare_plain_linewise_put(self.cursor, before, &copy.text, copy.hard_break_offsets(), count)
+                        let copy = self.assist_input_payload(
+                            document,
+                            origin..origin,
+                            BoundaryAffinity::Upstream,
+                            &copy,
+                        )?;
+                        document
+                            .prepare_plain_linewise_put(
+                                self.cursor,
+                                before,
+                                &copy.text,
+                                copy.hard_break_offsets(),
+                                count,
+                            )
                             .map_err(command_document_error)?
                     }
                     _ => None,
                 },
             };
             if let Some((prepared, start, end)) = put {
-                document.commit_model_transaction(prepared).map_err(command_document_error)?;
-                self.cursor = if follow { normalize_normal_cursor_document(document, &document.hard_line_snapshot(), end) }
-                    else { first_nonblank_document(document, &document.hard_line_snapshot(), start) };
-                if !self.replaying { self.last_repeat = Some(RepeatAction::Paste { before, follow, count, register: name }); }
-                return Ok(CommandOutput { document_changed: true, cursor_moved: true, ..CommandOutput::complete() });
+                document
+                    .commit_model_transaction(prepared)
+                    .map_err(command_document_error)?;
+                self.cursor = if follow {
+                    normalize_normal_cursor_document(document, &document.hard_line_snapshot(), end)
+                } else {
+                    first_nonblank_document(document, &document.hard_line_snapshot(), start)
+                };
+                if !self.replaying {
+                    self.last_repeat = Some(RepeatAction::Paste {
+                        before,
+                        follow,
+                        count,
+                        register: name,
+                    });
+                }
+                return Ok(CommandOutput {
+                    document_changed: true,
+                    cursor_moved: true,
+                    ..CommandOutput::complete()
+                });
             }
         }
         let mut content_start_offset = 0;
@@ -12941,7 +15040,8 @@ impl CommandInterpreter {
             RegisterKind::Linewise => {
                 let at = line_range(&lines, self.cursor).end;
                 if at == document.projection().text_tree().byte_len()
-                    && line_end(&lines, self.cursor) == at {
+                    && line_end(&lines, self.cursor) == at
+                {
                     repeated = match linewise_register_at_eof(repeated, count) {
                         Ok(repeated) => repeated,
                         Err(error) => return Ok(error.into_command_output()),
@@ -12963,12 +15063,20 @@ impl CommandInterpreter {
             self.cursor = position;
             let output = self.insert_register_payload(document, &repeated)?;
             if !self.replaying {
-                self.last_repeat = Some(RepeatAction::Paste { before, follow, count, register: name });
+                self.last_repeat = Some(RepeatAction::Paste {
+                    before,
+                    follow,
+                    count,
+                    register: name,
+                });
             }
             return Ok(output);
         }
         repeated = self.assist_input_payload(
-            document, position..position, pointer_affinity.unwrap_or(BoundaryAffinity::Downstream), &repeated,
+            document,
+            position..position,
+            pointer_affinity.unwrap_or(BoundaryAffinity::Downstream),
+            &repeated,
         )?;
         let payload = FormattedTextPayload::new(
             &lines,
@@ -12976,20 +15084,25 @@ impl CommandInterpreter {
             repeated.hard_break_offsets().to_vec(),
         )
         .expect("register values carry validated semantic-break offsets");
-        let edit = FormattedPayloadEdit::new(
-            position..position,
-            payload,
-        );
+        let edit = FormattedPayloadEdit::new(position..position, payload);
         let edit = match pointer_affinity {
             Some(affinity) => edit.with_boundary_affinity(affinity),
             None => edit,
         };
         document.validate_typing_payload(&edit)?;
-        let insertion_end = if let Some(prepared) = repeated.clipboard_fragment().map(|fragment|
-            document.prepare_clipboard_fragment(position..position, fragment, &repeated.text)
-        ).transpose().map_err(command_document_error)?.flatten() {
+        let insertion_end = if let Some(prepared) = repeated
+            .clipboard_fragment()
+            .map(|fragment| {
+                document.prepare_clipboard_fragment(position..position, fragment, &repeated.text)
+            })
+            .transpose()
+            .map_err(command_document_error)?
+            .flatten()
+        {
             let cursor = prepared_payload_caret(document, &prepared, &edit)?;
-            document.commit_model_transaction(prepared).map_err(command_document_error)?;
+            document
+                .commit_model_transaction(prepared)
+                .map_err(command_document_error)?;
             cursor
         } else {
             commit_typing_payload(document, edit)?
@@ -12998,20 +15111,26 @@ impl CommandInterpreter {
             insertion_end
         } else {
             match value.kind {
-                RegisterKind::Characterwise => {
-                    document.hard_line_snapshot().previous_grapheme_boundary(insertion_end).unwrap_or(position)
-                }
+                RegisterKind::Characterwise => document
+                    .hard_line_snapshot()
+                    .previous_grapheme_boundary(insertion_end)
+                    .unwrap_or(position),
                 RegisterKind::Linewise => {
                     let lines = document.hard_line_snapshot();
-                    let line = lines.line_at_offset(position).map_err(|_| DocumentError::AmbiguousProjection)?;
+                    let line = lines
+                        .line_at_offset(position)
+                        .map_err(|_| DocumentError::AmbiguousProjection)?;
                     // Source projection can absorb the prefixed separator into
                     // an existing blank boundary. Advance only over a retained
                     // break, never one byte into the first inserted grapheme.
-                    let start = if content_start_offset != 0 && line.content_range().end == position {
+                    let start = if content_start_offset != 0 && line.content_range().end == position
+                    {
                         line.linewise_range().end
-                    } else { position };
+                    } else {
+                        position
+                    };
                     first_nonblank_document(document, &lines, start)
-                },
+                }
                 RegisterKind::Blockwise => unreachable!("blockwise paste returned above"),
             }
         };
@@ -13102,18 +15221,30 @@ impl CommandInterpreter {
         let lines = document.hard_line_snapshot();
         let mut end = self.cursor;
         let wrap = self.vim_options.has_item("whichwrap", "~");
-        let limit = if wrap { lines.text_length() } else { line_end(&lines, self.cursor) };
+        let limit = if wrap {
+            lines.text_length()
+        } else {
+            line_end(&lines, self.cursor)
+        };
         for _ in 0..count {
-            if wrap && end == line_end(&lines, end) { end = next_line_start(&lines, end).unwrap_or(end); }
-            if end >= limit { break; }
-            let Some(next) = lines.next_grapheme_boundary(end) else { break; };
+            if wrap && end == line_end(&lines, end) {
+                end = next_line_start(&lines, end).unwrap_or(end);
+            }
+            if end >= limit {
+                break;
+            }
+            let Some(next) = lines.next_grapheme_boundary(end) else {
+                break;
+            };
             end = next.min(limit);
         }
         if self.cursor == end {
             return Ok(CommandOutput::complete());
         }
         let start = self.cursor;
-        let old = lines.slice_utf8(start..end).map_err(DocumentError::FormattedTextStorage)?;
+        let old = lines
+            .slice_utf8(start..end)
+            .map_err(DocumentError::FormattedTextStorage)?;
         let replacement = change_case(&old, Operator::ToggleCase);
         let changed = replacement != old;
         if changed {
@@ -13134,8 +15265,11 @@ impl CommandInterpreter {
         let lines = document.hard_line_snapshot();
         self.cursor = if wrap {
             if replacement_end == line_end(&lines, replacement_end) {
-                next_line_start(&lines, replacement_end).unwrap_or_else(|| normalize_normal_cursor_snapshot(&lines, replacement_end))
-            } else { normalize_normal_cursor_snapshot(&lines, replacement_end) }
+                next_line_start(&lines, replacement_end)
+                    .unwrap_or_else(|| normalize_normal_cursor_snapshot(&lines, replacement_end))
+            } else {
+                normalize_normal_cursor_snapshot(&lines, replacement_end)
+            }
         } else if replacement_end < line_end(&lines, start) {
             replacement_end
         } else {
@@ -13188,12 +15322,20 @@ impl CommandInterpreter {
             .min(lines.line_count().saturating_sub(current.index() + 1));
         let start = current.content_range().start;
         let mut joined_len = current.content_range().len();
-        let mut joined_last = (joined_len>0).then(||document_char_before(document,current.content_range().end)).flatten();
+        let mut joined_last = (joined_len > 0)
+            .then(|| document_char_before(document, current.content_range().end))
+            .flatten();
         let mut last_join_offset = joined_len;
         let mut edits = Vec::with_capacity(joins);
-        let profile = (document.format().is_code() && self.reflow_options.has('j')).then(|| self.reflow_options.profile());
-        let mut comment_join = profile.as_ref().map(|profile|
-            crate::document::CommentJoinContext::new(&lines, profile, self.reflow_options.language()));
+        let profile = (document.format().is_code() && self.reflow_options.has('j'))
+            .then(|| self.reflow_options.profile());
+        let mut comment_join = profile.as_ref().map(|profile| {
+            crate::document::CommentJoinContext::new(
+                &lines,
+                profile,
+                self.reflow_options.language(),
+            )
+        });
         let mut actual = 0;
         for index in current.index() + 1..current.index() + 1 + joins {
             let Some(next_line) = lines.line(index) else {
@@ -13210,26 +15352,45 @@ impl CommandInterpreter {
                 // space. In particular, NBSP remains document content.
                 let trimmed_start = if let Some(comment_join) = &mut comment_join {
                     let previous = lines.line(index - 1).unwrap().content_range();
-                    let previous = lines.slice_utf8(previous).map_err(DocumentError::FormattedTextStorage)?;
-                    let next = lines.slice_utf8(next_range.clone()).map_err(DocumentError::FormattedTextStorage)?;
+                    let previous = lines
+                        .slice_utf8(previous)
+                        .map_err(DocumentError::FormattedTextStorage)?;
+                    let next = lines
+                        .slice_utf8(next_range.clone())
+                        .map_err(DocumentError::FormattedTextStorage)?;
                     next_range.start + comment_join.prefix(index - 1, &previous, &next)
-                } else { document_prefix_end(document,next_range.clone(),|c|matches!(c,' '| '\t')) };
-                let trimmed_len=next_range.end-trimmed_start;
-                let insert_separator = joined_len>0
+                } else {
+                    document_prefix_end(document, next_range.clone(), |c| matches!(c, ' ' | '\t'))
+                };
+                let trimmed_len = next_range.end - trimmed_start;
+                let insert_separator = joined_len > 0
                     && !joined_last.is_some_and(|character| matches!(character, ' ' | '\t'))
-                    && trimmed_len>0
-                    && document_char_at(document,trimmed_start)!=Some(')');
+                    && trimmed_len > 0
+                    && document_char_at(document, trimmed_start) != Some(')');
                 let space = if insert_separator {
-                    options::join_separator(joined_last, document_char_at(document, trimmed_start), self.vim_options.flag("joinspaces"))
-                } else { "" };
+                    options::join_separator(
+                        joined_last,
+                        document_char_at(document, trimmed_start),
+                        self.vim_options.flag("joinspaces"),
+                    )
+                } else {
+                    ""
+                };
                 edits.push(TextEdit::new(separator.start..trimmed_start, space));
-                if insert_separator { joined_len += space.len(); joined_last = Some(' '); }
-                joined_len+=trimmed_len;
-                if trimmed_len>0{joined_last=document_char_before(document,next_range.end);}
+                if insert_separator {
+                    joined_len += space.len();
+                    joined_last = Some(' ');
+                }
+                joined_len += trimmed_len;
+                if trimmed_len > 0 {
+                    joined_last = document_char_before(document, next_range.end);
+                }
             } else {
                 edits.push(TextEdit::new(separator, ""));
-                joined_len+=next_range.len();
-                if !next_range.is_empty(){joined_last=document_char_before(document,next_range.end);}
+                joined_len += next_range.len();
+                if !next_range.is_empty() {
+                    joined_last = document_char_before(document, next_range.end);
+                }
             }
             actual += 1;
         }
@@ -13238,8 +15399,14 @@ impl CommandInterpreter {
         }
         document.validate_hard_line_snapshot(&lines)?;
         document.apply_edits(edits)?;
-        self.set_affected_change_marks(document, start + current.content_range().len(), start + joined_len);
-        self.cursor = normalize_normal_cursor_document(document, &document.hard_line_snapshot(),
+        self.set_affected_change_marks(
+            document,
+            start + current.content_range().len(),
+            start + joined_len,
+        );
+        self.cursor = normalize_normal_cursor_document(
+            document,
+            &document.hard_line_snapshot(),
             start + last_join_offset,
         );
         if !self.replaying {
@@ -13282,15 +15449,23 @@ impl CommandInterpreter {
     ) -> Result<CommandOutput, DocumentError> {
         match action {
             RepeatAction::Noop => Ok(CommandOutput::complete()),
-            RepeatAction::NumberChange { count, subtract } => {
-                self.change_number(document, choose_repeat_count(override_count, count), subtract)
-            }
-            RepeatAction::DeleteForward { count } => {
-                self.delete_characters(document, choose_repeat_count(override_count, count), None, false)
-            }
-            RepeatAction::DeleteBackward { count } => {
-                self.delete_characters(document, choose_repeat_count(override_count, count), None, true)
-            }
+            RepeatAction::NumberChange { count, subtract } => self.change_number(
+                document,
+                choose_repeat_count(override_count, count),
+                subtract,
+            ),
+            RepeatAction::DeleteForward { count } => self.delete_characters(
+                document,
+                choose_repeat_count(override_count, count),
+                None,
+                false,
+            ),
+            RepeatAction::DeleteBackward { count } => self.delete_characters(
+                document,
+                choose_repeat_count(override_count, count),
+                None,
+                true,
+            ),
             RepeatAction::ReplaceCharacter { count, value } => self.replace_characters(
                 document,
                 choose_repeat_count(override_count, count),
@@ -13359,12 +15534,31 @@ impl CommandInterpreter {
                 self.cursor = extent.range.start;
                 self.join_lines(document, count, insert_space)
             }
-            RepeatAction::VisualNumberChange { shape, count, subtract, progressive } => {
+            RepeatAction::VisualNumberChange {
+                shape,
+                count,
+                subtract,
+                progressive,
+            } => {
                 // Like Vim's Visual operators, dot reuses the recorded count.
                 let extent = self.resolve_visual_repeat_extent(document, shape);
-                let regions = number_change::line_regions(&document.hard_line_snapshot(), extent.range.clone());
-                let changed = self.change_region_numbers(document, &regions, extent.range.start, count, subtract, progressive)?;
-                Ok(CommandOutput { document_changed: changed, cursor_moved: true, ..CommandOutput::complete() })
+                let regions = number_change::line_regions(
+                    &document.hard_line_snapshot(),
+                    extent.range.clone(),
+                );
+                let changed = self.change_region_numbers(
+                    document,
+                    &regions,
+                    extent.range.start,
+                    count,
+                    subtract,
+                    progressive,
+                )?;
+                Ok(CommandOutput {
+                    document_changed: changed,
+                    cursor_moved: true,
+                    ..CommandOutput::complete()
+                })
             }
             RepeatAction::VisualBlock(_) => Ok(layout_required("Visual Block repeat")),
             RepeatAction::Paste {
@@ -13422,8 +15616,11 @@ impl CommandInterpreter {
         edits: Option<EditSessionProgram>,
         override_count: Option<usize>,
     ) -> Result<CommandOutput, DocumentError> {
-        let count = if matches!(command.target, RepeatTarget::VisualViewLine(..)) { command.count }
-            else { choose_repeat_count(override_count, command.count) };
+        let count = if matches!(command.target, RepeatTarget::VisualViewLine(..)) {
+            command.count
+        } else {
+            choose_repeat_count(override_count, command.count)
+        };
         if let Some(program) = edits.as_ref() {
             Self::validate_edit_session_encoding(document, program)?;
             if let Err(error) = Self::validate_edit_session_repetition(program, 1, false) {
@@ -13436,8 +15633,13 @@ impl CommandInterpreter {
             return self.toggle_at_cursor(document, count);
         }
         if let RepeatTarget::PhysicalLineAddress(motion) = command.target {
-            let mut output = self.apply_physical_address_operator(document,
-                command.operator, motion, count, command.register)?;
+            let mut output = self.apply_physical_address_operator(
+                document,
+                command.operator,
+                motion,
+                count,
+                command.register,
+            )?;
             if command.operator == Operator::Change {
                 if let Some(program) = edits {
                     output.merge(self.replay_edit_session_program(document, &program, 1, false)?);
@@ -13446,7 +15648,9 @@ impl CommandInterpreter {
             }
             return Ok(output);
         }
-        if let RepeatTarget::ViewLine(shape, applications) | RepeatTarget::VisualViewLine(shape, applications) = command.target {
+        if let RepeatTarget::ViewLine(shape, applications)
+        | RepeatTarget::VisualViewLine(shape, applications) = command.target
+        {
             let mut output = self.apply_mode_line_operator_repeated(
                 document,
                 command.operator,
@@ -13464,7 +15668,9 @@ impl CommandInterpreter {
             return Ok(output);
         }
         let extent = match &command.target {
-            RepeatTarget::ViewLine(..) | RepeatTarget::VisualViewLine(..) | RepeatTarget::PhysicalLineAddress(..) => unreachable!("handled above"),
+            RepeatTarget::ViewLine(..)
+            | RepeatTarget::VisualViewLine(..)
+            | RepeatTarget::PhysicalLineAddress(..) => unreachable!("handled above"),
             RepeatTarget::Motion(motion) => {
                 self.resolve_operator_extent(document, command.operator, *motion, count)
             }
@@ -13478,8 +15684,8 @@ impl CommandInterpreter {
                     self.cursor,
                     *object,
                     count,
-            self.vim_options.keywords(),
-            self.match_rules(),
+                    self.vim_options.keywords(),
+                    self.match_rules(),
                 ) {
                     Ok(range) => Some(text_object_extent(document, *object, range)),
                     Err(error) => {
@@ -13545,7 +15751,9 @@ impl CommandInterpreter {
                 self.search_options,
                 &search.navigation,
             ) {
-                Ok(Some(destination)) => Some(exclusive_search_extent(document, self.cursor, destination)),
+                Ok(Some(destination)) => {
+                    Some(exclusive_search_extent(document, self.cursor, destination))
+                }
                 Ok(None) => {
                     return Ok(CommandOutput {
                         status: CommandStatus::SearchNotFound,
@@ -13588,7 +15796,9 @@ impl CommandInterpreter {
     }
 
     fn history(&mut self, document: &mut Document, redo: bool, count: usize) -> CommandOutput {
-        if !document.is_modifiable() { return CommandOutput::not_modifiable(); }
+        if !document.is_modifiable() {
+            return CommandOutput::not_modifiable();
+        }
         if self.global_replay_depth > 0 {
             return ex_global::ex_error(ExExecuteError::UnsupportedGlobalCommand);
         }
@@ -13603,8 +15813,11 @@ impl CommandInterpreter {
         match navigation {
             Ok(_) => {
                 let old_cursor = self.cursor;
-                self.cursor = normalize_normal_cursor_document(document, &document.hard_line_snapshot(),
-                    self.cursor.min(document.projection().text_tree().byte_len()),
+                self.cursor = normalize_normal_cursor_document(
+                    document,
+                    &document.hard_line_snapshot(),
+                    self.cursor
+                        .min(document.projection().text_tree().byte_len()),
                 );
                 CommandOutput {
                     document_changed: true,
@@ -13775,7 +15988,7 @@ impl CommandInterpreter {
         };
 
         self.mode = memory.mode;
-            self.selection_exclusive = memory.exclusive;
+        self.selection_exclusive = memory.exclusive;
         self.visual_to_line_end = memory.to_line_end;
         self.visual_anchor = Some(origin);
         self.cursor = active;
@@ -13865,16 +16078,27 @@ impl CommandInterpreter {
         };
         // Keep the exact selected line units before leaving Visual. A later
         // resize must not inflate the range to a newly wrapped paragraph.
-        let anchor_position = VisualPosition { text_offset: anchor,
-            affinity: BoundaryAffinity::Downstream };
-        let active_position = self.visual_position.filter(|position|
-            position.text_offset == active || active == self.cursor)
-            .unwrap_or(VisualPosition { text_offset: active, affinity: self.boundary_affinity });
-        let retained = match self.capture_visual_ex_range(document, anchor_position, active_position) {
-            Ok(range) => range,
-            Err(ex_addresses::ExAddressResolutionError::Execute(error)) => return ex_global::ex_error(error),
-            Err(ex_addresses::ExAddressResolutionError::Layout(error)) => return layout_error(error),
+        let anchor_position = VisualPosition {
+            text_offset: anchor,
+            affinity: BoundaryAffinity::Downstream,
         };
+        let active_position = self
+            .visual_position
+            .filter(|position| position.text_offset == active || active == self.cursor)
+            .unwrap_or(VisualPosition {
+                text_offset: active,
+                affinity: self.boundary_affinity,
+            });
+        let retained =
+            match self.capture_visual_ex_range(document, anchor_position, active_position) {
+                Ok(range) => range,
+                Err(ex_addresses::ExAddressResolutionError::Execute(error)) => {
+                    return ex_global::ex_error(error)
+                }
+                Err(ex_addresses::ExAddressResolutionError::Layout(error)) => {
+                    return layout_error(error)
+                }
+            };
         if self.mode == Mode::VisualBlock {
             self.leave_visual_block();
         } else {
@@ -13918,7 +16142,9 @@ impl CommandInterpreter {
         };
         self.mode = state.return_mode;
         match state.kind {
-            CommandLineKind::Expression => self.submit_expression_register(document, state.buffer.input),
+            CommandLineKind::Expression => {
+                self.submit_expression_register(document, state.buffer.input)
+            }
             CommandLineKind::SearchForward | CommandLineKind::SearchBackward => {
                 let direction = match state.kind {
                     CommandLineKind::SearchForward => SearchDirection::Forward,
@@ -13954,14 +16180,24 @@ impl CommandInterpreter {
                         },
                     )?
                 } else {
-                    self.search_pattern_navigated(document, direction, &pattern, state.count, &navigation)
+                    self.search_pattern_navigated(
+                        document,
+                        direction,
+                        &pattern,
+                        state.count,
+                        &navigation,
+                    )
                 };
                 output.mode_changed = true;
                 if !matches!(output.status, CommandStatus::Error(_))
                     && (state.operator.is_none()
                         || matches!(output.status, CommandStatus::Complete))
                 {
-                    push_history(&mut self.search_history, pattern.clone(), self.vim_options.number("history") as usize);
+                    push_history(
+                        &mut self.search_history,
+                        pattern.clone(),
+                        self.vim_options.number("history") as usize,
+                    );
                     self.last_search = Some((direction, pattern));
                 }
                 Ok(if state.operator.is_some() {
@@ -13973,8 +16209,11 @@ impl CommandInterpreter {
             CommandLineKind::Ex => {
                 if let Some(action) = self.script_action.take() {
                     // A host command or editor action from a running script.
-                    let output = self.execute_script_action(document, action.clone(),
-                        state.retained_visual_range.as_ref());
+                    let output = self.execute_script_action(
+                        document,
+                        action.clone(),
+                        state.retained_visual_range.as_ref(),
+                    );
                     if matches!(output.status, CommandStatus::NeedsMoreLayout(_)) {
                         self.script_action = Some(action);
                         self.mode = Mode::CommandLine;
@@ -13990,9 +16229,16 @@ impl CommandInterpreter {
                     });
                 }
                 let previous_last_command = self.last_command_line.clone();
-                if self.global_replay_depth == 0 { self.last_command_line = Some(command.clone()); }
-                let mut output = self.submit_ex_line(document, &command, state.retained_visual_range.as_ref());
-                if self.pending_replay.as_ref().is_some_and(|plan| matches!(plan, ReplayPlan::Script(_))) {
+                if self.global_replay_depth == 0 {
+                    self.last_command_line = Some(command.clone());
+                }
+                let mut output =
+                    self.submit_ex_line(document, &command, state.retained_visual_range.as_ref());
+                if self
+                    .pending_replay
+                    .as_ref()
+                    .is_some_and(|plan| matches!(plan, ReplayPlan::Script(_)))
+                {
                     // The coordinator adds history when the script succeeds.
                     return Ok(output);
                 }
@@ -14003,11 +16249,17 @@ impl CommandInterpreter {
                     self.command_line_state = Some(state);
                     return Ok(output);
                 }
-                if self.global_replay_depth == 0 && !matches!(
-                    output.status,
-                    CommandStatus::Error(_) | CommandStatus::ExError(_)
-                ) {
-                    push_history(&mut self.ex_history, command, self.vim_options.number("history") as usize);
+                if self.global_replay_depth == 0
+                    && !matches!(
+                        output.status,
+                        CommandStatus::Error(_) | CommandStatus::ExError(_)
+                    )
+                {
+                    push_history(
+                        &mut self.ex_history,
+                        command,
+                        self.vim_options.number("history") as usize,
+                    );
                 }
                 Ok(output)
             }
@@ -14032,13 +16284,20 @@ impl CommandInterpreter {
         self.execute_ex_command_with_visual_range(document, input, None)
     }
 
-    fn execute_ex_command_with_visual_range(&mut self, document: &mut Document, input: &str,
-        retained: Option<&ex_addresses::ResolvedExRange>) -> CommandOutput {
+    fn execute_ex_command_with_visual_range(
+        &mut self,
+        document: &mut Document,
+        input: &str,
+        retained: Option<&ex_addresses::ResolvedExRange>,
+    ) -> CommandOutput {
         if let Some(result) = self.mappings.execute(input) {
             self.mapping_pending.clear();
             return match result {
                 Ok(()) => CommandOutput::complete(),
-                Err(message) => CommandOutput { status: CommandStatus::Error(message), ..CommandOutput::complete() },
+                Err(message) => CommandOutput {
+                    status: CommandStatus::Error(message),
+                    ..CommandOutput::complete()
+                },
             };
         }
         let mut command = match parse_ex(input) {
@@ -14052,20 +16311,36 @@ impl CommandInterpreter {
             }
         };
         if let ExAction::PutExpression(expression) = &command.action {
-            if !expression.is_empty() { self.last_expression = Some(expression.clone()); }
-            command.action = ExAction::Put { register: Some('=') };
+            if !expression.is_empty() {
+                self.last_expression = Some(expression.clone());
+            }
+            command.action = ExAction::Put {
+                register: Some('='),
+            };
         }
         if let ExAction::DeleteMarks { names } = &command.action {
             if (command.bang && !names.is_empty()) || (!command.bang && names.is_empty()) {
-                return CommandOutput { status: CommandStatus::ExError(ExCommandError::Execute(ExExecuteError::UnsupportedCommand("Use :delmarks {marks} or :delmarks!".into()))), ..CommandOutput::complete() };
+                return CommandOutput {
+                    status: CommandStatus::ExError(ExCommandError::Execute(
+                        ExExecuteError::UnsupportedCommand(
+                            "Use :delmarks {marks} or :delmarks!".into(),
+                        ),
+                    )),
+                    ..CommandOutput::complete()
+                };
             }
-            if command.bang { self.marks.retain(|name, _| !name.is_ascii_lowercase()); }
-            else { for name in names {
-                // A deletion gets a new application-wide generation, including
-                // when the current owner is another buffer.
-                if name.is_ascii_uppercase() { self.set_named_mark(*name); }
-                self.marks.remove(&marks::canonical_mark(*name));
-            } }
+            if command.bang {
+                self.marks.retain(|name, _| !name.is_ascii_lowercase());
+            } else {
+                for name in names {
+                    // A deletion gets a new application-wide generation, including
+                    // when the current owner is another buffer.
+                    if name.is_ascii_uppercase() {
+                        self.set_named_mark(*name);
+                    }
+                    self.marks.remove(&marks::canonical_mark(*name));
+                }
+            }
             return CommandOutput::complete();
         }
         if self.global_replay_depth > 0 && !ex_global::allowed(&command.action) {
@@ -14074,37 +16349,57 @@ impl CommandInterpreter {
         // :global binds a matching source line, not the cell or soft line
         // that contained the match. Deleting its first wrapped fragment
         // could otherwise change a completely different cell.
-        if self.global_replay_depth > 0 && command.range.is_none()
+        if self.global_replay_depth > 0
+            && command.range.is_none()
             && matches!(command.action, ExAction::Delete(_))
-            && document.projection().table_at(self.cursor)
+            && document
+                .projection()
+                .table_at(self.cursor)
                 .is_some_and(|grid| grid.html.is_some() || grid.columns.len() > 1)
         {
             return ex_global::ex_error(ExExecuteError::Document(DocumentError::UnsupportedTableEdit(
                 "Editing across table cell boundaries requires a cell selection or a row action.",
             )));
         }
-        let addresses = match self.prepare_ex_addresses_with_visual_range(document, &command,
-            retained, search_regex::RegexLimits::default()) {
+        let addresses = match self.prepare_ex_addresses_with_visual_range(
+            document,
+            &command,
+            retained,
+            search_regex::RegexLimits::default(),
+        ) {
             Ok(addresses) => addresses,
-            Err(ex_addresses::ExAddressResolutionError::Execute(error)) => return ex_global::ex_error(error),
-            Err(ex_addresses::ExAddressResolutionError::Layout(error)) => return layout_error(error),
+            Err(ex_addresses::ExAddressResolutionError::Execute(error)) => {
+                return ex_global::ex_error(error)
+            }
+            Err(ex_addresses::ExAddressResolutionError::Layout(error)) => {
+                return layout_error(error)
+            }
         };
         let address_search = addresses.search.clone();
         if let ExAction::Mark { name } = command.action {
             // Vim marks the first non-blank of the range's last line.
             let start = match &addresses.range {
                 Some(range) => range.end.content.start,
-                None => document.hard_line_snapshot().line_at_offset(self.cursor).map_or(self.cursor, |line| line.content_range().start),
+                None => document
+                    .hard_line_snapshot()
+                    .line_at_offset(self.cursor)
+                    .map_or(self.cursor, |line| line.content_range().start),
             };
             let offset = first_nonblank_document(document, &document.hard_line_snapshot(), start);
             self.set_named_mark_at(name, offset);
-            return CommandOutput { mode_changed: true, ..CommandOutput::complete() };
+            return CommandOutput {
+                mode_changed: true,
+                ..CommandOutput::complete()
+            };
         }
         if matches!(command.action, ExAction::Global { .. }) {
             return self.execute_ex_global(document, &command, &addresses);
         }
         if let ExAction::Delete(arguments) | ExAction::Yank(arguments) = &command.action {
-            if let Err(mut output) = self.require_register_write_kind(arguments.register, matches!(command.action, ExAction::Yank(_))) {
+            if let Err(mut output) = self.require_register_write_kind(
+                arguments.register,
+                matches!(command.action, ExAction::Yank(_)),
+            ) {
                 output.mode_changed = true;
                 return output;
             }
@@ -14113,7 +16408,10 @@ impl CommandInterpreter {
             ExAction::Put { register } => {
                 let name = register.unwrap_or('"');
                 match self.read_register_value_for_put(document, name) {
-                    Ok(Some(value)) if matches!(name, '+' | '*' | '%' | '/' | ':' | '#' | '~' | '=') || self.clipboard_register(name) != name => {
+                    Ok(Some(value))
+                        if matches!(name, '+' | '*' | '%' | '/' | ':' | '#' | '~' | '=')
+                            || self.clipboard_register(name) != name =>
+                    {
                         Some((*register, register_to_ex_value(&value)))
                     }
                     Ok(_) => None,
@@ -14138,8 +16436,11 @@ impl CommandInterpreter {
         );
         let old_cursor = self.cursor;
         let retained_column = (!self.vim_options.flag("startofline")
-            && matches!(command.action, ExAction::GoToLine(_) | ExAction::Delete(_) | ExAction::Shift { .. }))
-            .then(|| options::logical_column(&document.hard_line_snapshot(), self.cursor));
+            && matches!(
+                command.action,
+                ExAction::GoToLine(_) | ExAction::Delete(_) | ExAction::Shift { .. }
+            ))
+        .then(|| options::logical_column(&document.hard_line_snapshot(), self.cursor));
         let jump_origin = records_jump.then(|| {
             document.text_point(old_cursor).ok().and_then(|point| {
                 document
@@ -14156,7 +16457,10 @@ impl CommandInterpreter {
         let context = ExExecutionContext {
             resolved_addresses: Some(addresses),
             current_line: document
-                .hard_line_at_offset(self.cursor.min(document.projection().text_tree().byte_len()))
+                .hard_line_at_offset(
+                    self.cursor
+                        .min(document.projection().text_tree().byte_len()),
+                )
                 .expect("a command cursor resolves to one hard line"),
             wrap: self.wrap,
             number: self.number,
@@ -14166,7 +16470,9 @@ impl CommandInterpreter {
             text_width: self.text_width,
             reflow_options: self.reflow_options.clone(),
             indentation: self.indentation,
-            last_search_pattern: address_search.as_ref().or(self.last_search.as_ref())
+            last_search_pattern: address_search
+                .as_ref()
+                .or(self.last_search.as_ref())
                 .map(|(_, pattern)| pattern.clone()),
             visible_whitespace: self.visible_whitespace.clone(),
             vim_options: self.vim_options.clone(),
@@ -14179,7 +16485,9 @@ impl CommandInterpreter {
             &register_reader,
         ) {
             Ok(plan) => plan,
-            Err(ExExecuteError::NeedsPolicy(ex_execute::ExPolicyRequest::ConfirmSubstitution(preview))) => {
+            Err(ExExecuteError::NeedsPolicy(ex_execute::ExPolicyRequest::ConfirmSubstitution(
+                preview,
+            ))) => {
                 return self.begin_substitute_confirmation(document, *preview);
             }
             Err(error) => {
@@ -14190,24 +16498,48 @@ impl CommandInterpreter {
                 };
             }
         };
-        if self.native_requests_blocked && plan.outcome.frontend_requests.iter().any(|request|
-            matches!(request, ExFrontendRequest::File(_) | ExFrontendRequest::Window(_) | ExFrontendRequest::Application(_))) {
+        if self.native_requests_blocked
+            && plan.outcome.frontend_requests.iter().any(|request| {
+                matches!(
+                    request,
+                    ExFrontendRequest::File(_)
+                        | ExFrontendRequest::Window(_)
+                        | ExFrontendRequest::Application(_)
+                )
+            })
+        {
             return scripting::native_request_error();
         }
         // Substitution can record a jump before the coordinator gets its
         // transaction result. Rebase retained jumps first so deduplication
         // never interprets old byte offsets in the newly edited text.
         let jump_anchors = if records_jump {
-            match self.jumps.iter().map(|offset| {
-                document.text_anchor(document.text_point(*offset)?, Association::AfterInsertion,
-                    BoundaryAffinity::Downstream, DeletionRecovery::PreferFollowingThenPreceding)
-                    .map_err(command_position_document_error)
-            }).collect::<Result<Vec<_>, DocumentError>>() {
+            match self
+                .jumps
+                .iter()
+                .map(|offset| {
+                    document
+                        .text_anchor(
+                            document.text_point(*offset)?,
+                            Association::AfterInsertion,
+                            BoundaryAffinity::Downstream,
+                            DeletionRecovery::PreferFollowingThenPreceding,
+                        )
+                        .map_err(command_position_document_error)
+                })
+                .collect::<Result<Vec<_>, DocumentError>>()
+            {
                 Ok(anchors) => anchors,
-                Err(error) => return CommandOutput { status: CommandStatus::Error(error.to_string()),
-                    ..CommandOutput::complete() },
+                Err(error) => {
+                    return CommandOutput {
+                        status: CommandStatus::Error(error.to_string()),
+                        ..CommandOutput::complete()
+                    }
+                }
             }
-        } else { Vec::new() };
+        } else {
+            Vec::new()
+        };
         let mut outcome = match commit_ex(document, &mut self.ex_state, plan) {
             Ok(outcome) => outcome,
             Err(error) => {
@@ -14224,15 +16556,24 @@ impl CommandInterpreter {
         if records_jump {
             if let Some(transaction) = outcome.model_transaction() {
                 let map = transaction.text_position_map();
-                self.jumps = jump_anchors.into_iter().map(|anchor|
-                    mapped_anchor(map, anchor).expect("published transaction maps retained jumps")
-                        .expect("retained jump has deletion recovery"))
+                self.jumps = jump_anchors
+                    .into_iter()
+                    .map(|anchor| {
+                        mapped_anchor(map, anchor)
+                            .expect("published transaction maps retained jumps")
+                            .expect("retained jump has deletion recovery")
+                    })
                     .collect();
                 self.jumps_revision = Some(document.revision());
             }
         }
-        if let Some(search) = address_search { self.last_search = Some(search); self.search_highlight_suppressed = false; }
-        if outcome.suppress_search_highlight { self.search_highlight_suppressed = true; }
+        if let Some(search) = address_search {
+            self.last_search = Some(search);
+            self.search_highlight_suppressed = false;
+        }
+        if outcome.suppress_search_highlight {
+            self.search_highlight_suppressed = true;
+        }
         if matches!(
             command.action,
             ExAction::Substitute(_) | ExAction::RepeatSubstitute { .. }
@@ -14273,7 +16614,10 @@ impl CommandInterpreter {
                     global: false,
                     global_map: None,
                     literal: request.literal,
-                    events: mappings::script_keys(request.commands.as_bytes()).into_iter().map(InputEvent::Key).collect(),
+                    events: mappings::script_keys(request.commands.as_bytes())
+                        .into_iter()
+                        .map(InputEvent::Key)
+                        .collect(),
                     targets,
                 }));
                 return CommandOutput {
@@ -14318,31 +16662,42 @@ impl CommandInterpreter {
             );
         match outcome.navigation {
             Some(ExNavigation::TextOffset(offset)) => {
-                self.cursor = normalize_normal_cursor_document(document, &document.hard_line_snapshot(),
+                self.cursor = normalize_normal_cursor_document(
+                    document,
+                    &document.hard_line_snapshot(),
                     offset,
                 );
                 self.boundary_affinity = BoundaryAffinity::Downstream;
             }
             Some(ExNavigation::PhysicalSourceOffset(source)) => {
-                self.cursor = document.visible_point_for_source(source, true).expect("Ex source navigation was verified before publication");
+                self.cursor = document
+                    .visible_point_for_source(source, true)
+                    .expect("Ex source navigation was verified before publication");
                 self.boundary_affinity = BoundaryAffinity::Downstream;
                 self.remember_physical_cursor(document, source);
             }
             Some(ExNavigation::HistoryRestoration) => {
-                self.cursor = normalize_normal_cursor_document(document, &document.hard_line_snapshot(),
-                    self.cursor.min(document.projection().text_tree().byte_len()),
+                self.cursor = normalize_normal_cursor_document(
+                    document,
+                    &document.hard_line_snapshot(),
+                    self.cursor
+                        .min(document.projection().text_tree().byte_len()),
                 );
             }
             None => {
                 if outcome.document_changed {
-                    self.cursor = normalize_normal_cursor_document(document, &document.hard_line_snapshot(),
-                        self.cursor.min(document.projection().text_tree().byte_len()),
+                    self.cursor = normalize_normal_cursor_document(
+                        document,
+                        &document.hard_line_snapshot(),
+                        self.cursor
+                            .min(document.projection().text_tree().byte_len()),
                     );
                 }
             }
         }
         if let Some(column) = retained_column {
-            self.cursor = options::at_logical_column(&document.hard_line_snapshot(), self.cursor, column);
+            self.cursor =
+                options::at_logical_column(&document.hard_line_snapshot(), self.cursor, column);
             self.physical_cursor = None;
         }
         self.preferred_column = None;
@@ -14358,7 +16713,10 @@ impl CommandInterpreter {
             // it again through the edit (for example :sort starting at zero).
             cursor_moved: self.cursor != old_cursor
                 || (outcome.document_changed
-                    && matches!(outcome.navigation, Some(ExNavigation::TextOffset(_) | ExNavigation::PhysicalSourceOffset(_)))),
+                    && matches!(
+                        outcome.navigation,
+                        Some(ExNavigation::TextOffset(_) | ExNavigation::PhysicalSourceOffset(_))
+                    )),
             document_changed: outcome.document_changed,
             mode_changed: true,
             history_navigation: matches!(
@@ -14458,9 +16816,13 @@ impl CommandInterpreter {
         if request.at_cursor {
             // Vim runs a range-less :normal where the cursor is.
             let line = request.range.lines.first().or(Some(&request.range.start))?;
-            let cursor = self.cursor.min(document.projection().text_tree().byte_len());
+            let cursor = self
+                .cursor
+                .min(document.projection().text_tree().byte_len());
             let hard_line = document.hard_line_at_offset(cursor)?;
-            let source = document.projection().source_insertion_point(cursor, true)
+            let source = document
+                .projection()
+                .source_insertion_point(cursor, true)
                 .and_then(|offset| document.source_point(offset).ok());
             return Some(vec![Some(ExNormalTarget {
                 anchor: document
@@ -14477,7 +16839,9 @@ impl CommandInterpreter {
                 source_end: None,
             })]);
         }
-        self.resolved_ex_range_units(document, &request.range).ok()?.into_iter()
+        self.resolved_ex_range_units(document, &request.range)
+            .ok()?
+            .into_iter()
             .map(|line| {
                 let start = line.position.text_offset;
                 let hard_line_id = hard_line_id_at_start(document, start)?;
@@ -14493,8 +16857,14 @@ impl CommandInterpreter {
                         .ok()?,
                     hard_line_id,
                     domain: line.domain,
-                    source: line.source.as_ref().and_then(|range| document.source_point(range.start).ok()),
-                    source_end: line.source.as_ref().and_then(|range| document.source_point(range.end).ok()),
+                    source: line
+                        .source
+                        .as_ref()
+                        .and_then(|range| document.source_point(range.start).ok()),
+                    source_end: line
+                        .source
+                        .as_ref()
+                        .and_then(|range| document.source_point(range.end).ok()),
                 }))
             })
             .collect()
@@ -14523,7 +16893,12 @@ impl CommandInterpreter {
         self.clear_pending();
     }
 
-    pub(crate) fn prepare_ex_normal_target(&mut self, document: &Document, target: ExNormalTarget, position: usize) {
+    pub(crate) fn prepare_ex_normal_target(
+        &mut self,
+        document: &Document,
+        target: ExNormalTarget,
+        position: usize,
+    ) {
         self.prepare_ex_normal_line(document, position);
         if let Some(source) = target.source {
             self.remember_physical_cursor(document, source.offset());
@@ -14633,7 +17008,7 @@ impl CommandInterpreter {
                     self.yank_register(effect.requested, value);
                     self.note_affected_range(document, effect.range.clone(), false, false);
                     self.set_line_end_mark(']', true);
-                },
+                }
                 ExRegisterEffectKind::Delete => {
                     self.delete_register(effect.requested, value, DeletionClass::Large)
                 }
@@ -14663,12 +17038,15 @@ impl CommandInterpreter {
             self.vim_options.apply(effect);
             if effect.name == "history" {
                 let limit = effect.new_value.number() as usize;
-                self.ex_history.drain(..self.ex_history.len().saturating_sub(limit));
-                self.search_history.drain(..self.search_history.len().saturating_sub(limit));
+                self.ex_history
+                    .drain(..self.ex_history.len().saturating_sub(limit));
+                self.search_history
+                    .drain(..self.search_history.len().saturating_sub(limit));
             }
             if effect.name == "filetype" {
                 let language = effect.new_value.text();
-                self.reflow_options.set_language((!language.is_empty()).then_some(language.as_str()));
+                self.reflow_options
+                    .set_language((!language.is_empty()).then_some(language.as_str()));
                 self.generated_indent = None;
             }
         }
@@ -14677,23 +17055,39 @@ impl CommandInterpreter {
     fn apply_ex_option_effects(&mut self, effects: &[ExOptionEffect]) {
         for effect in effects {
             match (&effect.name, &effect.new_value) {
-                (ExOptionName::AutoSelect, ExOptionValue::Boolean(value)) => self.selection_options.autoselect = *value,
-                (ExOptionName::ShiftSelect, ExOptionValue::Boolean(value)) => self.selection_options.shiftselect = *value,
-                (ExOptionName::KeyModel, ExOptionValue::String(value)) => self.selection_options.keymodel = value.clone(),
-                (ExOptionName::SelectMode, ExOptionValue::String(value)) => self.selection_options.selectmode = value.clone(),
+                (ExOptionName::AutoSelect, ExOptionValue::Boolean(value)) => {
+                    self.selection_options.autoselect = *value
+                }
+                (ExOptionName::ShiftSelect, ExOptionValue::Boolean(value)) => {
+                    self.selection_options.shiftselect = *value
+                }
+                (ExOptionName::KeyModel, ExOptionValue::String(value)) => {
+                    self.selection_options.keymodel = value.clone()
+                }
+                (ExOptionName::SelectMode, ExOptionValue::String(value)) => {
+                    self.selection_options.selectmode = value.clone()
+                }
                 (_, ExOptionValue::Reflow(value)) => {
-                    if self.reflow_options.comments() != value.comments() || self.reflow_options.language() != value.language() {
+                    if self.reflow_options.comments() != value.comments()
+                        || self.reflow_options.language() != value.language()
+                    {
                         self.generated_indent = None;
                     }
                     self.reflow_options = value.clone();
                 }
                 (_, ExOptionValue::Indentation(value)) => self.indentation = *value,
-                (_, ExOptionValue::VisibleWhitespace(value)) => self.visible_whitespace = value.clone(),
+                (_, ExOptionValue::VisibleWhitespace(value)) => {
+                    self.visible_whitespace = value.clone()
+                }
                 (ExOptionName::HlSearch, ExOptionValue::Boolean(value)) => {
                     self.search_options.hlsearch = *value;
-                    if *value { self.search_highlight_suppressed = false; }
+                    if *value {
+                        self.search_highlight_suppressed = false;
+                    }
                 }
-                (ExOptionName::IncSearch, ExOptionValue::Boolean(value)) => self.search_options.incsearch = *value,
+                (ExOptionName::IncSearch, ExOptionValue::Boolean(value)) => {
+                    self.search_options.incsearch = *value
+                }
                 (ExOptionName::IgnoreCase, ExOptionValue::Boolean(value)) => {
                     self.search_options.ignorecase = *value
                 }
@@ -14860,7 +17254,10 @@ impl CommandInterpreter {
         self.apply_operator_with_repeat(
             document,
             pending.operator,
-            MotionExtent { range, kind: MotionKind::Characterwise },
+            MotionExtent {
+                range,
+                kind: MotionKind::Characterwise,
+            },
             pending.register,
             RepeatTarget::Find(find),
             count,
@@ -14923,7 +17320,15 @@ impl CommandInterpreter {
                 SearchDirection::Backward => SearchDirection::Forward,
             };
         }
-        self.execute_operator_search(document, pending, OperatorSearch { direction, pattern, navigation: Vec::new() })
+        self.execute_operator_search(
+            document,
+            pending,
+            OperatorSearch {
+                direction,
+                pattern,
+                navigation: Vec::new(),
+            },
+        )
     }
 
     fn execute_operator_word_search(
@@ -14935,13 +17340,15 @@ impl CommandInterpreter {
     ) -> Result<CommandOutput, DocumentError> {
         let word = match search_keyword(document, self.cursor) {
             Ok(Some(word)) => word,
-            result => return Ok(CommandOutput {
-                status: CommandStatus::Error(match result {
-                    Err(error) => error.to_string(),
-                    _ => "no word under cursor".into(),
-                }),
-                ..CommandOutput::complete()
-            }),
+            result => {
+                return Ok(CommandOutput {
+                    status: CommandStatus::Error(match result {
+                        Err(error) => error.to_string(),
+                        _ => "no word under cursor".into(),
+                    }),
+                    ..CommandOutput::complete()
+                })
+            }
         };
         let escaped = search_regex::escape_literal(&word);
         let pattern = if whole_word {
@@ -15068,9 +17475,11 @@ impl CommandInterpreter {
 
     fn match_pair_motion(&mut self, document: &Document) -> CommandOutput {
         let old = self.cursor;
-        let Some(target) =
-            matching_pair(&document.hard_line_snapshot(), self.cursor, self.match_rules())
-        else {
+        let Some(target) = matching_pair(
+            &document.hard_line_snapshot(),
+            self.cursor,
+            self.match_rules(),
+        ) else {
             return CommandOutput {
                 status: CommandStatus::SearchNotFound,
                 ..CommandOutput::complete()
@@ -15094,13 +17503,15 @@ impl CommandInterpreter {
     ) -> CommandOutput {
         let word = match search_keyword(document, self.cursor) {
             Ok(Some(word)) => word,
-            result => return CommandOutput {
-                status: CommandStatus::Error(match result {
-                    Err(error) => error.to_string(),
-                    _ => "no word under cursor".into(),
-                }),
-                ..CommandOutput::complete()
-            },
+            result => {
+                return CommandOutput {
+                    status: CommandStatus::Error(match result {
+                        Err(error) => error.to_string(),
+                        _ => "no word under cursor".into(),
+                    }),
+                    ..CommandOutput::complete()
+                }
+            }
         };
         let escaped = search_regex::escape_literal(&word);
         let pattern = if whole_word {
@@ -15134,9 +17545,17 @@ impl CommandInterpreter {
         };
         let lines = document.hard_line_snapshot();
         let target = if linewise {
-            first_nonblank_document(document, &lines, marked.min(document.projection().text_tree().byte_len()))
+            first_nonblank_document(
+                document,
+                &lines,
+                marked.min(document.projection().text_tree().byte_len()),
+            )
         } else {
-            normalize_normal_cursor_document(document, &lines, marked.min(document.projection().text_tree().byte_len()))
+            normalize_normal_cursor_document(
+                document,
+                &lines,
+                marked.min(document.projection().text_tree().byte_len()),
+            )
         };
         let origin = self.cursor;
         let moved = origin != target;
@@ -15162,15 +17581,26 @@ impl CommandInterpreter {
     }
 
     pub(crate) fn record_native_jump(&mut self, document: &Document, origin: usize) {
-        if origin != self.cursor { self.record_jump(document, origin, self.cursor); }
+        if origin != self.cursor {
+            self.record_jump(document, origin, self.cursor);
+        }
     }
 
     fn record_jump(&mut self, document: &Document, from: usize, to: usize) {
-        if self.global_replay_depth > 0 { return; }
+        if self.global_replay_depth > 0 {
+            return;
+        }
         self.marks.insert('\'', from);
-        self.previous_jump_anchor = document.text_point(from).ok().and_then(|point|
-            document.text_anchor(point, Association::AfterInsertion, BoundaryAffinity::Downstream,
-                DeletionRecovery::PreferFollowingThenPreceding).ok());
+        self.previous_jump_anchor = document.text_point(from).ok().and_then(|point| {
+            document
+                .text_anchor(
+                    point,
+                    Association::AfterInsertion,
+                    BoundaryAffinity::Downstream,
+                    DeletionRecovery::PreferFollowingThenPreceding,
+                )
+                .ok()
+        });
         self.jumps_revision = Some(document.revision());
         let lines = document.hard_line_snapshot();
         // `jumps[jump_index]` is the live location. A new jump after CTRL-O
@@ -15234,7 +17664,9 @@ impl CommandInterpreter {
                 self.jump_index -= 1;
             }
         }
-        self.cursor = normalize_normal_cursor_document(document, &document.hard_line_snapshot(),
+        self.cursor = normalize_normal_cursor_document(
+            document,
+            &document.hard_line_snapshot(),
             self.jumps[self.jump_index].min(document.projection().text_tree().byte_len()),
         );
         CommandOutput {
@@ -15365,10 +17797,30 @@ impl CommandInterpreter {
             return layout_required("restoring Visual Block");
         }
         self.mode = memory.mode;
-            self.selection_exclusive = memory.exclusive;
+        self.selection_exclusive = memory.exclusive;
         self.visual_to_line_end = memory.to_line_end;
-        self.visual_anchor = Some(if memory.exclusive { memory.anchor } else { normalize_normal_cursor_document(document, &document.hard_line_snapshot(), memory.anchor.min(document.projection().text_tree().byte_len())) });
-        self.cursor = if memory.exclusive { memory.active } else { normalize_normal_cursor_document(document, &document.hard_line_snapshot(), memory.active.min(document.projection().text_tree().byte_len())) };
+        self.visual_anchor = Some(if memory.exclusive {
+            memory.anchor
+        } else {
+            normalize_normal_cursor_document(
+                document,
+                &document.hard_line_snapshot(),
+                memory
+                    .anchor
+                    .min(document.projection().text_tree().byte_len()),
+            )
+        });
+        self.cursor = if memory.exclusive {
+            memory.active
+        } else {
+            normalize_normal_cursor_document(
+                document,
+                &document.hard_line_snapshot(),
+                memory
+                    .active
+                    .min(document.projection().text_tree().byte_len()),
+            )
+        };
         CommandOutput {
             mode_changed: true,
             cursor_moved: true,
@@ -15402,11 +17854,19 @@ impl CommandInterpreter {
         self.mode = previous.mode;
         self.selection_exclusive = previous.exclusive;
         self.visual_to_line_end = previous.to_line_end;
-        self.visual_anchor = Some(normalize_normal_cursor_document(document, &lines,
-            previous.anchor.min(document.projection().text_tree().byte_len()),
+        self.visual_anchor = Some(normalize_normal_cursor_document(
+            document,
+            &lines,
+            previous
+                .anchor
+                .min(document.projection().text_tree().byte_len()),
         ));
-        self.cursor = normalize_normal_cursor_document(document, &lines,
-            previous.active.min(document.projection().text_tree().byte_len()),
+        self.cursor = normalize_normal_cursor_document(
+            document,
+            &lines,
+            previous
+                .active
+                .min(document.projection().text_tree().byte_len()),
         );
         self.last_visual = Some(current);
         self.update_visual_marks();
@@ -15441,12 +17901,22 @@ impl CommandInterpreter {
     }
 
     fn search_pattern_navigated(
-        &mut self, document: &Document, direction: SearchDirection, pattern: &str,
-        count: usize, navigation: &[SearchDirection],
+        &mut self,
+        document: &Document,
+        direction: SearchDirection,
+        pattern: &str,
+        count: usize,
+        navigation: &[SearchDirection],
     ) -> CommandOutput {
         let old = self.cursor;
         match search_match_with_navigation(
-            &document.hard_line_snapshot(), old, direction, pattern, count, self.search_options, navigation,
+            &document.hard_line_snapshot(),
+            old,
+            direction,
+            pattern,
+            count,
+            self.search_options,
+            navigation,
         ) {
             Ok(Some(matched_range)) => {
                 self.search_highlight_suppressed = false;
@@ -15465,8 +17935,11 @@ impl CommandInterpreter {
             }
             Ok(None) => {
                 self.search_highlight_suppressed = false;
-                CommandOutput { status: CommandStatus::SearchNotFound, ..CommandOutput::complete() }
-            },
+                CommandOutput {
+                    status: CommandStatus::SearchNotFound,
+                    ..CommandOutput::complete()
+                }
+            }
             Err(error) => CommandOutput {
                 status: CommandStatus::Error(error),
                 ..CommandOutput::complete()
@@ -15577,8 +18050,14 @@ fn byte_offset_target(document: &Document, count: usize) -> usize {
     let source_length = document.source_byte_len();
     let source = count.saturating_sub(1).min(source_length);
     let lines = document.hard_line_snapshot();
-    let mapped = document.source_point(source).ok()
-        .and_then(|point| document.map_source_point(point, BoundaryAffinity::Downstream).ok())
+    let mapped = document
+        .source_point(source)
+        .ok()
+        .and_then(|point| {
+            document
+                .map_source_point(point, BoundaryAffinity::Downstream)
+                .ok()
+        })
         .map(|mapped| mapped.text().offset());
     match mapped {
         Some(offset) if offset < lines.text_length() => offset,
@@ -15607,14 +18086,24 @@ fn fname_escape(text: &str) -> String {
 
 /// The `z` commands that need layout: row alignment and horizontal scrolling.
 fn is_layout_z_key(key: Key) -> bool {
-    matches!(key, Key::Char('t' | 'z' | 'b' | '.' | '-' | 'h' | 'l' | 'H' | 'L' | 's' | 'e') | Key::Enter)
+    matches!(
+        key,
+        Key::Char('t' | 'z' | 'b' | '.' | '-' | 'h' | 'l' | 'H' | 'L' | 's' | 'e') | Key::Enter
+    )
 }
 
 /// A completed command whose only effect is a message for the native output surface.
 fn info_message(text: String) -> CommandOutput {
     let mut outcome = ExOutcome::default();
-    outcome.frontend_requests.push(ExFrontendRequest::Info(ex_execute::ExInfoRequest::Message(text)));
-    CommandOutput { ex_outcome: Some(outcome), ..CommandOutput::complete() }
+    outcome
+        .frontend_requests
+        .push(ExFrontendRequest::Info(ex_execute::ExInfoRequest::Message(
+            text,
+        )));
+    CommandOutput {
+        ex_outcome: Some(outcome),
+        ..CommandOutput::complete()
+    }
 }
 
 fn layout_required(command: &str) -> CommandOutput {
@@ -15623,7 +18112,9 @@ fn layout_required(command: &str) -> CommandOutput {
 
 fn layout_error(error: LayoutMotionError) -> CommandOutput {
     if error == LayoutMotionError::TableCellBoundary {
-        return CommandOutput::unsupported("Editing across table cell boundaries requires a cell selection or a row action.");
+        return CommandOutput::unsupported(
+            "Editing across table cell boundaries requires a cell selection or a row action.",
+        );
     }
     let needs_more_layout = matches!(&error, LayoutMotionError::OutsideMaterializedCoverage(_));
     CommandOutput {
@@ -15646,7 +18137,11 @@ fn visual_block_error(error: VisualBlockError) -> CommandOutput {
     }
 }
 
-fn block_register_value(document: &Document, resolved: &ResolvedBlockSelection, requested: Option<char>) -> RegisterValue {
+fn block_register_value(
+    document: &Document,
+    resolved: &ResolvedBlockSelection,
+    requested: Option<char>,
+) -> RegisterValue {
     let text = document.text();
     let mut result = String::new();
     for (index, row) in resolved.rows.iter().enumerate() {
@@ -15658,8 +18153,14 @@ fn block_register_value(document: &Document, resolved: &ResolvedBlockSelection, 
         }
     }
     let mut value = RegisterValue::blockwise(result);
-    if matches!(requested, Some('+' | '*')) && document.format() != crate::document::Format::PlainText {
-        let rows = resolved.rows.iter().map(|row| row.ranges.clone()).collect::<Vec<_>>();
+    if matches!(requested, Some('+' | '*'))
+        && document.format() != crate::document::Format::PlainText
+    {
+        let rows = resolved
+            .rows
+            .iter()
+            .map(|row| row.ranges.clone())
+            .collect::<Vec<_>>();
         value.clipboard_fragment = document.clipboard_fragment_rows(&rows).ok();
     }
     value
@@ -15846,11 +18347,11 @@ fn normal_block_insertion_origin(
     let point = snapshot
         .caret_point(position.text_offset, position.affinity)
         .ok()?;
-    let (row_index, row) = snapshot
-        .rows
-        .iter()
-        .enumerate()
-        .find(|(_, row)| row.carets.iter().any(|caret| caret.point == crate::layout::CaretStop::from(point)))?;
+    let (row_index, row) = snapshot.rows.iter().enumerate().find(|(_, row)| {
+        row.carets
+            .iter()
+            .any(|caret| caret.point == crate::layout::CaretStop::from(point))
+    })?;
     let associated = row.clusters.iter().find(|cluster| match point.affinity {
         BoundaryAffinity::Downstream => {
             cluster.text_range.start <= point.text_offset
@@ -15878,7 +18379,10 @@ fn normal_block_insertion_origin(
             Some((row_index, cluster.text_range.end, logical_end_x))
         }
     } else {
-        let caret = row.carets.iter().find(|caret| caret.point == crate::layout::CaretStop::from(point))?;
+        let caret = row
+            .carets
+            .iter()
+            .find(|caret| caret.point == crate::layout::CaretStop::from(point))?;
         Some((row_index, point.text_offset, caret.x))
     }
 }
@@ -15927,13 +18431,21 @@ fn commit_planned_formatted_edits(
         .into_iter()
         .map(|plan| {
             let value = RegisterValue::try_new(
-                plan.fragment.text, RegisterKind::Characterwise, plan.fragment.hard_break_offsets,
-            ).expect("command payload plans contain validated break markers");
+                plan.fragment.text,
+                RegisterKind::Characterwise,
+                plan.fragment.hard_break_offsets,
+            )
+            .expect("command payload plans contain validated break markers");
             let value = commands.assist_input_payload(
-                document, plan.range.clone(), BoundaryAffinity::Downstream, &value,
+                document,
+                plan.range.clone(),
+                BoundaryAffinity::Downstream,
+                &value,
             )?;
             let payload = FormattedTextPayload::new(
-                snapshot, value.text.clone(), value.hard_break_offsets().to_vec(),
+                snapshot,
+                value.text.clone(),
+                value.hard_break_offsets().to_vec(),
             )
             .expect("command payload plans contain validated break markers");
             Ok(FormattedPayloadEdit::new(plan.range, payload))
@@ -16008,7 +18520,10 @@ fn document_char_before(document: &Document, at: usize) -> Option<char> {
     let tree = document.projection().text_tree();
     let mut start = at - 1;
     while start > 0
-        && tree.byte_chunk_at(start).first().is_some_and(|b| b & 0xc0 == 0x80)
+        && tree
+            .byte_chunk_at(start)
+            .first()
+            .is_some_and(|b| b & 0xc0 == 0x80)
     {
         start -= 1;
     }
@@ -16058,14 +18573,22 @@ fn normalize_normal_cursor_document(
     offset: usize,
 ) -> usize {
     let mut offset = offset.min(lines.text_length());
-    if offset == lines.text_length() && document.addressable_hard_line_count() < lines.line_count() {
-        offset = lines.line(document.addressable_hard_line_count() - 1)
-            .expect("a literal file has a content line").content_range().end;
+    if offset == lines.text_length() && document.addressable_hard_line_count() < lines.line_count()
+    {
+        offset = lines
+            .line(document.addressable_hard_line_count() - 1)
+            .expect("a literal file has a content line")
+            .content_range()
+            .end;
     }
     if !lines.is_grapheme_boundary(offset) {
         while offset > 0
-            && document.projection().text_tree().byte_chunk_at(offset)
-                .first().is_some_and(|byte| byte & 0xc0 == 0x80)
+            && document
+                .projection()
+                .text_tree()
+                .byte_chunk_at(offset)
+                .first()
+                .is_some_and(|byte| byte & 0xc0 == 0x80)
         {
             offset -= 1;
         }
@@ -16125,8 +18648,13 @@ fn layout_position_for_offset(
         affinity: preferred_affinity,
     };
     if let Ok(geometry) = snapshot.logical_endpoint_geometry(text_offset, preferred_affinity) {
-        if let Some(caret) = crate::layout::nearest_caret(&snapshot.rows[geometry.row_index], geometry.rect.x) {
-            return Ok(VisualPosition { text_offset: caret.point.text_offset, affinity: caret.point.affinity });
+        if let Some(caret) =
+            crate::layout::nearest_caret(&snapshot.rows[geometry.row_index], geometry.rect.x)
+        {
+            return Ok(VisualPosition {
+                text_offset: caret.point.text_offset,
+                affinity: caret.point.affinity,
+            });
         }
     }
     match g0(snapshot, candidate) {
@@ -16310,10 +18838,15 @@ fn exclusive_motion_extent(
 ) -> MotionExtent {
     if destination < origin && origin == line_start(lines, origin) {
         if destination <= first_non_blank(text, lines, destination) {
-            return MotionExtent { range: line_start(lines, destination)..origin, kind: MotionKind::Linewise };
+            return MotionExtent {
+                range: line_start(lines, destination)..origin,
+                kind: MotionKind::Linewise,
+            };
         }
-        return MotionExtent { range: destination..previous_grapheme_boundary(text, origin).unwrap_or(origin),
-            kind: MotionKind::Characterwise };
+        return MotionExtent {
+            range: destination..previous_grapheme_boundary(text, origin).unwrap_or(origin),
+            kind: MotionKind::Characterwise,
+        };
     }
     if destination > origin && destination == line_start(lines, destination) {
         if origin <= first_non_blank(text, lines, origin) {
@@ -16341,19 +18874,35 @@ fn exclusive_motion_extent_snapshot(
 ) -> MotionExtent {
     if destination < origin && origin == line_start(lines, origin) {
         if destination <= first_nonblank_document(document, lines, destination) {
-            return MotionExtent { range: line_start(lines, destination)..origin, kind: MotionKind::Linewise };
+            return MotionExtent {
+                range: line_start(lines, destination)..origin,
+                kind: MotionKind::Linewise,
+            };
         }
-        return MotionExtent { range: destination..lines.previous_grapheme_boundary(origin).unwrap_or(origin),
-            kind: MotionKind::Characterwise };
+        return MotionExtent {
+            range: destination..lines.previous_grapheme_boundary(origin).unwrap_or(origin),
+            kind: MotionKind::Characterwise,
+        };
     }
     if destination > origin && destination == line_start(lines, destination) {
         if origin <= first_nonblank_document(document, lines, origin) {
-            return MotionExtent { range: line_start(lines, origin)..destination, kind: MotionKind::Linewise };
+            return MotionExtent {
+                range: line_start(lines, origin)..destination,
+                kind: MotionKind::Linewise,
+            };
         }
-        return MotionExtent { range: origin..lines.previous_grapheme_boundary(destination).unwrap_or(destination),
-            kind: MotionKind::Characterwise };
+        return MotionExtent {
+            range: origin
+                ..lines
+                    .previous_grapheme_boundary(destination)
+                    .unwrap_or(destination),
+            kind: MotionKind::Characterwise,
+        };
     }
-    MotionExtent { range: origin.min(destination)..origin.max(destination), kind: MotionKind::Characterwise }
+    MotionExtent {
+        range: origin.min(destination)..origin.max(destination),
+        kind: MotionKind::Characterwise,
+    }
 }
 
 fn exclusive_search_extent(document: &Document, origin: usize, destination: usize) -> MotionExtent {
@@ -16366,7 +18915,10 @@ fn exclusive_search_extent(document: &Document, origin: usize, destination: usiz
             };
         }
         return MotionExtent {
-            range: origin..lines.previous_grapheme_boundary(destination).unwrap_or(destination),
+            range: origin
+                ..lines
+                    .previous_grapheme_boundary(destination)
+                    .unwrap_or(destination),
             kind: MotionKind::Characterwise,
         };
     }
@@ -16387,7 +18939,8 @@ fn percentage_line(lines: &HardLineSnapshot, percent: usize) -> Option<usize> {
 
 fn physical_percentage_line(document: &Document, percent: usize) -> Option<usize> {
     (1..=100).contains(&percent).then(|| {
-        document.physical_source_line_number_count()
+        document
+            .physical_source_line_number_count()
             .saturating_mul(percent)
             .div_ceil(100)
             .max(1)
@@ -16437,14 +18990,20 @@ fn whole_table_extent(document: &Document, range: Range<usize>) -> Range<usize> 
         return range;
     }
     let projection = document.projection();
-    let first = projection.table_at(range.start)
+    let first = projection
+        .table_at(range.start)
         .filter(|table| table.range.start <= range.start && range.start < table.range.end);
-    let last = projection.table_at(range.end)
+    let last = projection
+        .table_at(range.end)
         .filter(|table| table.range.start < range.end && range.end <= table.range.end);
-    if first.zip(last).is_some_and(|(first, last)| first.id == last.id) {
+    if first
+        .zip(last)
+        .is_some_and(|(first, last)| first.id == last.id)
+    {
         return range;
     }
-    first.map_or(range.start, |table| table.range.start)..last.map_or(range.end, |table| table.range.end)
+    first.map_or(range.start, |table| table.range.start)
+        ..last.map_or(range.end, |table| table.range.end)
 }
 
 fn command_position_document_error(error: PositionError) -> DocumentError {
@@ -16483,7 +19042,9 @@ fn directional_count(count: usize, positive: bool) -> isize {
 fn covered_line_range(lines: &HardLineSnapshot, range: Range<usize>) -> Range<usize> {
     let start = line_start(lines, range.start);
     let end_line = if range.end > range.start {
-        lines.previous_grapheme_boundary(range.end).unwrap_or(range.end)
+        lines
+            .previous_grapheme_boundary(range.end)
+            .unwrap_or(range.end)
     } else {
         range.end
     };
@@ -16492,11 +19053,20 @@ fn covered_line_range(lines: &HardLineSnapshot, range: Range<usize>) -> Range<us
 
 fn cursor_after_linewise_deletion(document: &Document, at: usize) -> usize {
     let lines = document.hard_line_snapshot();
-    if at == lines.text_length() && at > 0
-        && lines.line_at_offset(at).is_ok_and(|line| line.content_range().is_empty())
+    if at == lines.text_length()
+        && at > 0
+        && lines
+            .line_at_offset(at)
+            .is_ok_and(|line| line.content_range().is_empty())
     {
-        first_nonblank_document(document, &lines, lines.previous_grapheme_boundary(at).unwrap_or(0))
-    } else { at }
+        first_nonblank_document(
+            document,
+            &lines,
+            lines.previous_grapheme_boundary(at).unwrap_or(0),
+        )
+    } else {
+        at
+    }
 }
 
 fn remove_inserted_suffix(value: &mut RegisterValue, removed: &str) {
@@ -16529,7 +19099,8 @@ fn replacement_payload_targets(
         if inserted == "\n" && value.hard_break_offsets().binary_search(&relative).is_ok() {
             continue;
         }
-        let replaced = lines.grapheme_range_at(end)
+        let replaced = lines
+            .grapheme_range_at(end)
             .filter(|range| !is_hard_line_separator(lines, range));
         if journalable {
             journal_entries.push(ReplaceJournalEntry {
@@ -16537,7 +19108,11 @@ fn replacement_payload_targets(
                 source_record: None,
                 start: start + relative,
                 inserted: inserted.to_owned(),
-                original: replaced.as_ref().map(|range| lines.slice_utf8(range.clone()).expect("validated replacement grapheme")),
+                original: replaced.as_ref().map(|range| {
+                    lines
+                        .slice_utf8(range.clone())
+                        .expect("validated replacement grapheme")
+                }),
             });
         }
         if let Some(range) = replaced {
@@ -16547,11 +19122,7 @@ fn replacement_payload_targets(
     (end, journal_entries)
 }
 
-fn replacement_payload_end(
-    lines: &HardLineSnapshot,
-    start: usize,
-    value: &RegisterValue,
-) -> usize {
+fn replacement_payload_end(lines: &HardLineSnapshot, start: usize, value: &RegisterValue) -> usize {
     let mut end = start;
     for (relative, inserted) in value.text.grapheme_indices(true) {
         let semantic_break =
@@ -16606,8 +19177,19 @@ fn commit_model_with_cursor(
     Ok(caret)
 }
 
-fn continue_list_with_cursor(document: &mut Document, at: usize, floor: Option<usize>, restore_split: bool)
-    -> Result<(usize, Option<usize>, Option<crate::document::RecordedReplacement>), DocumentError> {
+fn continue_list_with_cursor(
+    document: &mut Document,
+    at: usize,
+    floor: Option<usize>,
+    restore_split: bool,
+) -> Result<
+    (
+        usize,
+        Option<usize>,
+        Option<crate::document::RecordedReplacement>,
+    ),
+    DocumentError,
+> {
     let prepared = document
         .prepare_model_request(ModelRequest::ContinueList {
             document: document.id(),
@@ -16616,25 +19198,44 @@ fn continue_list_with_cursor(document: &mut Document, at: usize, floor: Option<u
         })
         .map_err(command_document_error)?;
     let cursor = prepared_list_enter_cursor(document, &prepared, at)?;
-    let floor = floor.map(|floor| prepared_cursor(document, &prepared, floor, Association::BeforeInsertion)).transpose()?;
+    let floor = floor
+        .map(|floor| prepared_cursor(document, &prepared, floor, Association::BeforeInsertion))
+        .transpose()?;
     let record = if restore_split {
-        Some(document.recorded_source_replacement(&prepared, at, cursor, "\n".to_owned(), None)
-            .map_err(command_document_error)?)
-    } else { None };
+        Some(
+            document
+                .recorded_source_replacement(&prepared, at, cursor, "\n".to_owned(), None)
+                .map_err(command_document_error)?,
+        )
+    } else {
+        None
+    };
     document
         .commit_model_transaction(prepared)
         .map_err(command_document_error)?;
     Ok((cursor, floor, record))
 }
 
-fn prepared_list_enter_cursor(document: &Document, prepared: &PreparedModelTransaction, at: usize) -> Result<usize, DocumentError> {
+fn prepared_list_enter_cursor(
+    document: &Document,
+    prepared: &PreparedModelTransaction,
+    at: usize,
+) -> Result<usize, DocumentError> {
     prepared_cursor(document, prepared, at, Association::AfterInsertion)
 }
 
-pub(super) fn commit_table_exit(document: &mut Document, request: ModelRequest, cursor: usize) -> Result<usize, DocumentError> {
-    let prepared = document.prepare_model_request(request).map_err(command_document_error)?;
+pub(super) fn commit_table_exit(
+    document: &mut Document,
+    request: ModelRequest,
+    cursor: usize,
+) -> Result<usize, DocumentError> {
+    let prepared = document
+        .prepare_model_request(request)
+        .map_err(command_document_error)?;
     document.prepared_text_point(&prepared, cursor)?;
-    document.commit_model_transaction(prepared).map_err(command_document_error)?;
+    document
+        .commit_model_transaction(prepared)
+        .map_err(command_document_error)?;
     Ok(cursor)
 }
 
@@ -16654,13 +19255,22 @@ fn prepare_open_line_with_cursor(
         })
         .map_err(command_document_error)?;
     let cursor = if let Some(cursor) = document.literal_terminal_break_cursor(at, 0) {
-        if after { cursor } else { at }
-    } else {
-        prepared_cursor(document, &prepared, at, if after {
-            Association::AfterInsertion
+        if after {
+            cursor
         } else {
-            Association::BeforeInsertion
-        })?
+            at
+        }
+    } else {
+        prepared_cursor(
+            document,
+            &prepared,
+            at,
+            if after {
+                Association::AfterInsertion
+            } else {
+                Association::BeforeInsertion
+            },
+        )?
     };
     document.prepared_text_point(&prepared, cursor)?;
     Ok((prepared, cursor))
@@ -16684,7 +19294,11 @@ fn normal_delete_range(
         start..cursor
     } else {
         let end = line_end(lines, cursor);
-        cursor..lines.advance_graphemes(cursor, count).unwrap_or(end).min(end)
+        cursor
+            ..lines
+                .advance_graphemes(cursor, count)
+                .unwrap_or(end)
+                .min(end)
     }
 }
 
@@ -16698,10 +19312,15 @@ fn edit_mode_forward_delete_end(document: &Document, cursor: usize) -> Option<us
         && document.addressable_hard_line_count() < lines.line_count()
     {
         None
-    } else { Some(end) }
+    } else {
+        Some(end)
+    }
 }
 
-fn delete_with_cursor(document: &mut Document, range: Range<usize>) -> Result<usize, DocumentError> {
+fn delete_with_cursor(
+    document: &mut Document,
+    range: Range<usize>,
+) -> Result<usize, DocumentError> {
     let at = range.start;
     commit_model_with_cursor(
         document,
@@ -16723,7 +19342,12 @@ fn prepared_payload_caret(
     let exact_splice = matches!(prepared.summary().formatted_splices(), [splice]
         if splice.old_range() == edit.range() && splice.inserted_len() == edit.payload().text().len());
     if !prepared.is_no_op() && !exact_splice {
-        prepared_cursor(document, prepared, edit.range().end, Association::AfterInsertion)
+        prepared_cursor(
+            document,
+            prepared,
+            edit.range().end,
+            Association::AfterInsertion,
+        )
     } else {
         Ok(edit.range().start + edit.payload().text().len())
     }
@@ -16736,7 +19360,8 @@ fn commit_typing_payload(
     // This is the authored insertion boundary, before grapheme normalization.
     // A grapheme-closed map can also include unchanged suffix characters (for
     // example regional indicators), so mapping its endpoint would skip them.
-    let request = FormattedPayloadEditRequest::new(document.id(), document.revision(), vec![edit.clone()]);
+    let request =
+        FormattedPayloadEditRequest::new(document.id(), document.revision(), vec![edit.clone()]);
     let prepared = document
         .prepare_formatted_payload_request(request)
         .map_err(command_document_error)?;
@@ -16761,7 +19386,12 @@ fn external_text_register_value(document: &Document, text: &str) -> RegisterValu
     }
 }
 
-fn register_value(document: &Document, lines: &HardLineSnapshot, extent: &MotionExtent, requested: Option<char>) -> RegisterValue {
+fn register_value(
+    document: &Document,
+    lines: &HardLineSnapshot,
+    extent: &MotionExtent,
+    requested: Option<char>,
+) -> RegisterValue {
     let captured = lines
         .capture(extent.range.clone())
         .expect("a resolved operator extent uses valid grapheme boundaries");
@@ -16782,15 +19412,33 @@ fn register_value(document: &Document, lines: &HardLineSnapshot, extent: &Motion
             .expect("captured characterwise register breaks are valid")
     };
     if document.format().is_markdown()
-        || matches!(requested, Some('+' | '*')) && document.format() != crate::document::Format::PlainText {
+        || matches!(requested, Some('+' | '*'))
+            && document.format() != crate::document::Format::PlainText
+    {
         let mut rich_range = extent.range.clone();
-        if extent.kind == MotionKind::Linewise && rich_range.start < rich_range.end
-            && captured.break_offsets().last().is_some_and(|offset| offset + 1 == captured.text().len()) {
+        if extent.kind == MotionKind::Linewise
+            && rich_range.start < rich_range.end
+            && captured
+                .break_offsets()
+                .last()
+                .is_some_and(|offset| offset + 1 == captured.text().len())
+        {
             rich_range.end -= 1;
         }
-        result.clipboard_fragment = document.clipboard_fragment(rich_range).ok().map(|fragment| {
-            fragment.with_register(&result.text, match result.kind { RegisterKind::Characterwise => 1, RegisterKind::Linewise => 2, RegisterKind::Blockwise => 3 }, result.hard_break_offsets())
-        });
+        result.clipboard_fragment = document
+            .clipboard_fragment(rich_range)
+            .ok()
+            .map(|fragment| {
+                fragment.with_register(
+                    &result.text,
+                    match result.kind {
+                        RegisterKind::Characterwise => 1,
+                        RegisterKind::Linewise => 2,
+                        RegisterKind::Blockwise => 3,
+                    },
+                    result.hard_break_offsets(),
+                )
+            });
     }
     result
 }
@@ -16893,7 +19541,9 @@ fn hard_line_count_for_range(lines: &HardLineSnapshot, range: &Range<usize>) -> 
         .line_at_offset(range.start)
         .expect("a command range starts at a valid hard-line boundary")
         .index();
-    let last_offset = lines.previous_grapheme_boundary(range.end).unwrap_or(range.start);
+    let last_offset = lines
+        .previous_grapheme_boundary(range.end)
+        .unwrap_or(range.start);
     let last = lines
         .line_at_offset(last_offset)
         .expect("a command range ends at a valid hard-line boundary")
@@ -16909,38 +19559,76 @@ fn indent_edits(
     options: crate::document::IndentationOptions,
     round: bool,
 ) -> Result<Vec<TextEdit>, TextRepetitionError> {
-    let _shift_width = options.shift_width().checked_mul(count)
+    let _shift_width = options
+        .shift_width()
+        .checked_mul(count)
         .filter(|width| *width <= isize::MAX as usize)
         .ok_or_else(|| TextRepetitionError::new(count))?;
-    let first = lines.line_at_offset(range.start).expect("valid indent start").index();
-    let last_offset = lines.previous_grapheme_boundary(range.end).unwrap_or(range.start);
-    let last = lines.line_at_offset(last_offset).expect("valid indent end").index();
+    let first = lines
+        .line_at_offset(range.start)
+        .expect("valid indent start")
+        .index();
+    let last_offset = lines
+        .previous_grapheme_boundary(range.end)
+        .unwrap_or(range.start);
+    let last = lines
+        .line_at_offset(last_offset)
+        .expect("valid indent end")
+        .index();
     // The autoindent provider copies the preceding nonblank hard line. A
     // bounded lookback avoids scanning an arbitrarily large blank region.
     let mut previous = 0;
     for index in (first.saturating_sub(512)..first).rev() {
         let line = lines.line(index).expect("valid preceding line");
-        let text = lines.slice_utf8(line.content_range()).expect("validated line");
+        let text = lines
+            .slice_utf8(line.content_range())
+            .expect("validated line");
         let len = crate::document::leading_whitespace_len(&text);
-        if len < text.len() { previous = options.columns(&text[..len]); break; }
+        if len < text.len() {
+            previous = options.columns(&text[..len]);
+            break;
+        }
     }
     let mut edits = Vec::new();
     for info in lines.lines(first..last + 1).expect("valid indent lines") {
         let content = info.content_range();
-        let line = lines.slice_utf8(content.clone()).expect("validated indent line");
-        if line.is_empty() { continue; }
+        let line = lines
+            .slice_utf8(content.clone())
+            .expect("validated indent line");
+        if line.is_empty() {
+            continue;
+        }
         let whitespace = crate::document::leading_whitespace_len(&line);
         let old_columns = options.columns(&line[..whitespace]);
         let columns = match operator {
-            Operator::Indent | Operator::Outdent => options::shifted_columns(old_columns, options.shift_width(), count, operator == Operator::Indent, round)
-                .ok_or_else(|| TextRepetitionError::new(count))?,
-            Operator::Reindent => if whitespace == line.len() { 0 } else { previous },
+            Operator::Indent | Operator::Outdent => options::shifted_columns(
+                old_columns,
+                options.shift_width(),
+                count,
+                operator == Operator::Indent,
+                round,
+            )
+            .ok_or_else(|| TextRepetitionError::new(count))?,
+            Operator::Reindent => {
+                if whitespace == line.len() {
+                    0
+                } else {
+                    previous
+                }
+            }
             _ => unreachable!(),
         };
-        if whitespace != line.len() { previous = columns; }
-        let replacement = options.try_whitespace(0, columns).map_err(|_| TextRepetitionError::new(count))?;
+        if whitespace != line.len() {
+            previous = columns;
+        }
+        let replacement = options
+            .try_whitespace(0, columns)
+            .map_err(|_| TextRepetitionError::new(count))?;
         if replacement != line[..whitespace] {
-            edits.push(TextEdit::new(content.start..content.start + whitespace, replacement));
+            edits.push(TextEdit::new(
+                content.start..content.start + whitespace,
+                replacement,
+            ));
         }
     }
     Ok(edits)
@@ -16966,10 +19654,14 @@ fn change_case(text: &str, operator: Operator) -> String {
 }
 
 fn case_edits(text: &str, start: usize, operator: Operator) -> Vec<TextEdit> {
-    text.grapheme_indices(true).filter_map(|(offset, grapheme)| {
-        let replacement = change_case(grapheme, operator);
-        (replacement != grapheme).then(|| TextEdit::new(start + offset..start + offset + grapheme.len(), replacement))
-    }).collect()
+    text.grapheme_indices(true)
+        .filter_map(|(offset, grapheme)| {
+            let replacement = change_case(grapheme, operator);
+            (replacement != grapheme).then(|| {
+                TextEdit::new(start + offset..start + offset + grapheme.len(), replacement)
+            })
+        })
+        .collect()
 }
 
 fn choose_repeat_count(requested: Option<usize>, recorded: usize) -> usize {
@@ -17029,7 +19721,9 @@ fn is_single_semantic_hard_break(value: &RegisterValue) -> bool {
 /// Retain the last-insert register's original one-input-unit convention even
 /// when a counted command expanded and assisted that unit at its destination.
 fn inserted_input_unit(inserted: &RegisterValue, input: &str) -> RegisterValue {
-    let end = inserted.text.grapheme_indices(true)
+    let end = inserted
+        .text
+        .grapheme_indices(true)
         .nth(input.graphemes(true).count())
         .map_or(inserted.text.len(), |(at, _)| at);
     let mut unit = inserted.clone();
@@ -17041,7 +19735,9 @@ fn checked_register_repetition(
     input: &RegisterValue,
     count: usize,
 ) -> Result<RegisterValue, TextRepetitionError> {
-    if count == 1 { return Ok(input.clone()); }
+    if count == 1 {
+        return Ok(input.clone());
+    }
     if input.text.is_empty() && input.hard_break_offsets().is_empty() {
         return Ok(input.clone());
     }
@@ -17080,24 +19776,37 @@ fn checked_block_register_rows(
     // the complete padded result before allocating any individual row.
     let mut total = 0usize;
     for row in input.text.split('\n') {
-        let padding = input.explicit_block_width().unwrap_or(0).saturating_sub(registers::block_cells(row));
-        total = row.len().checked_add(padding).and_then(|bytes| bytes.checked_mul(count))
-            .and_then(|bytes| total.checked_add(bytes)).filter(|bytes| *bytes <= 64 * 1024 * 1024)
+        let padding = input
+            .explicit_block_width()
+            .unwrap_or(0)
+            .saturating_sub(registers::block_cells(row));
+        total = row
+            .len()
+            .checked_add(padding)
+            .and_then(|bytes| bytes.checked_mul(count))
+            .and_then(|bytes| total.checked_add(bytes))
+            .filter(|bytes| *bytes <= 64 * 1024 * 1024)
             .ok_or_else(|| TextRepetitionError::new(count))?;
     }
     input
         .text
         .split('\n')
         .map(|row| {
-            let Some(width) = input.explicit_block_width() else { return checked_text_repetition(row, count); };
-            if count == 1 { return Ok(row.to_owned()); }
+            let Some(width) = input.explicit_block_width() else {
+                return checked_text_repetition(row, count);
+            };
+            if count == 1 {
+                return Ok(row.to_owned());
+            }
             let padding = width.saturating_sub(registers::block_cells(row));
             // Validate the complete padded allocation, including a final copy
             // that may need padding when inserted before surviving text.
             let spaces = checked_text_repetition(" ", padding)?;
             let padded = format!("{row}{spaces}");
             let mut repeated = checked_text_repetition(&padded, count)?;
-            if padding > 0 { repeated.truncate(repeated.len() - padding); }
+            if padding > 0 {
+                repeated.truncate(repeated.len() - padding);
+            }
             Ok(repeated)
         })
         .collect()
@@ -17106,14 +19815,21 @@ fn checked_block_register_rows(
 /// A linewise value's lines without their final semantic break, or `None`
 /// when the value does not end in one (a literal LF is content).
 fn register_lines(value: &RegisterValue) -> Option<RegisterValue> {
-    let end = value.text.len().checked_sub(1).filter(|offset| value.is_hard_break(*offset))?;
+    let end = value
+        .text
+        .len()
+        .checked_sub(1)
+        .filter(|offset| value.is_hard_break(*offset))?;
     let mut breaks = value.hard_break_offsets().to_vec();
     breaks.pop();
     RegisterValue::try_new(value.text[..end].to_owned(), value.kind, breaks).ok()
 }
 
 fn script_block_row_with_padding(input: &RegisterValue, row: &str, count: usize) -> String {
-    let width = input.explicit_block_width().unwrap_or(0).saturating_mul(count);
+    let width = input
+        .explicit_block_width()
+        .unwrap_or(0)
+        .saturating_mul(count);
     let padding = width.saturating_sub(registers::block_cells(row));
     let mut result = row.to_owned();
     result.extend(std::iter::repeat_n(' ', padding));
@@ -17199,13 +19915,18 @@ pub(crate) fn ex_normal_target_position(
         if source.document() != document.id() || source.revision() != document.revision() {
             return None;
         }
-        let position = document.visible_point_for_source(source.offset(), true).ok()?;
+        let position = document
+            .visible_point_for_source(source.offset(), true)
+            .ok()?;
         // Rebasing already removed deleted or merged physical source lines.
         // Otherwise the containing hard line's identity shows when an earlier
         // edit deleted the target's line or merged it into its predecessor.
-        if target.is_physical_line() { return Some(position); }
+        if target.is_physical_line() {
+            return Some(position);
+        }
         let line = document.hard_line_at_offset(position)?;
-        return (document.projection().hard_line_id(line) == Some(target.hard_line_id)).then_some(position);
+        return (document.projection().hard_line_id(line) == Some(target.hard_line_id))
+            .then_some(position);
     }
     let line = document.hard_line_at_offset(target.anchor.offset())?;
     (document.projection().hard_line_id(line) == Some(target.hard_line_id))
@@ -17232,50 +19953,94 @@ impl ExNormalTarget {
 /// formatted hard line identity. A substitution that joins it with an empty
 /// replacement looks like deleting its predecessor; only a confirmed :global,
 /// which knows its matches, tells the two apart.
-fn rebase_physical_line(document: &Document, target: &ExNormalTarget, source_map: &PositionMap,
+fn rebase_physical_line(
+    document: &Document,
+    target: &ExNormalTarget,
+    source_map: &PositionMap,
 ) -> Result<Option<(crate::document::SourcePoint, crate::document::SourcePoint)>, PositionError> {
-    let (Some(start), Some(end)) = (target.source, target.source_end) else { return Ok(None); };
-    let leading_break = start.offset().checked_sub(1).map(|offset| crate::document::SourcePoint::new(
-        start.document(), start.revision(), start.part(), offset, source_map.source_len())).transpose()?;
+    let (Some(start), Some(end)) = (target.source, target.source_end) else {
+        return Ok(None);
+    };
+    let leading_break = start
+        .offset()
+        .checked_sub(1)
+        .map(|offset| {
+            crate::document::SourcePoint::new(
+                start.document(),
+                start.revision(),
+                start.part(),
+                offset,
+                source_map.source_len(),
+            )
+        })
+        .transpose()?;
     let break_survives = match leading_break {
         Some(leading_break) => source_map.source_range_survives(leading_break, start)?,
         None => true,
     };
     // An unterminated last line also owns its leading break, so emptying it
     // leaves it in place.
-    let first = leading_break.filter(|_| end.offset() == source_map.source_len()).unwrap_or(start);
+    let first = leading_break
+        .filter(|_| end.offset() == source_map.source_len())
+        .unwrap_or(start);
     let inverse = source_map.inverted()?;
     let inserted_at = |offset: usize| -> Result<bool, PositionError> {
-        match (document.source_point(offset), document.source_point(offset + 1)) {
+        match (
+            document.source_point(offset),
+            document.source_point(offset + 1),
+        ) {
             (Ok(from), Ok(to)) => Ok(!inverse.source_range_survives(from, to)?),
             _ => Ok(false),
         }
     };
     let map = |association| -> Result<Option<crate::document::SourcePoint>, PositionError> {
-        Ok(match source_map.map_source_point(start, association, DeletionRecovery::PreferFollowingThenPreceding)? {
-            MappingOutcome::Exact(point) | MappingOutcome::Moved(point)
-            | MappingOutcome::RecoveredFromProvenance(point) => Some(point),
-            MappingOutcome::CollapsedByDeletion(_) | MappingOutcome::Ambiguous(_)
-            | MappingOutcome::Unresolvable(_) => None,
-        })
+        Ok(
+            match source_map.map_source_point(
+                start,
+                association,
+                DeletionRecovery::PreferFollowingThenPreceding,
+            )? {
+                MappingOutcome::Exact(point)
+                | MappingOutcome::Moved(point)
+                | MappingOutcome::RecoveredFromProvenance(point) => Some(point),
+                MappingOutcome::CollapsedByDeletion(_)
+                | MappingOutcome::Ambiguous(_)
+                | MappingOutcome::Unresolvable(_) => None,
+            },
+        )
     };
     if !source_map.source_range_survives(first, end)? {
         let replaced_in_place = break_survives
-            && map(Association::BeforeInsertion)?.map_or(Ok(false), |point| inserted_at(point.offset()))?;
-        if !replaced_in_place { return Ok(None); }
+            && map(Association::BeforeInsertion)?
+                .map_or(Ok(false), |point| inserted_at(point.offset()))?;
+        if !replaced_in_place {
+            return Ok(None);
+        }
     }
     // Lines inserted at the target's start come before it.
-    let Some(start) = map(Association::AfterInsertion)? else { return Ok(None); };
-    let Ok(line) = document.physical_line_source_range(start.offset()) else { return Ok(None); };
-    let (Ok(line_start), Ok(line_end)) = (document.source_point(line.start), document.source_point(line.end))
-    else { return Ok(None); };
+    let Some(start) = map(Association::AfterInsertion)? else {
+        return Ok(None);
+    };
+    let Ok(line) = document.physical_line_source_range(start.offset()) else {
+        return Ok(None);
+    };
+    let (Ok(line_start), Ok(line_end)) = (
+        document.source_point(line.start),
+        document.source_point(line.end),
+    ) else {
+        return Ok(None);
+    };
     if line.start < start.offset() {
-        if inverse.source_range_survives(line_start, start)? { return Ok(None); }
+        if inverse.source_range_survives(line_start, start)? {
+            return Ok(None);
+        }
         let new_break = match line.start.checked_sub(1) {
             Some(offset) => inserted_at(offset)?,
             None => false,
         };
-        if !break_survives && !new_break { return Ok(None); }
+        if !break_survives && !new_break {
+            return Ok(None);
+        }
     }
     Ok(Some((line_start, line_end)))
 }
@@ -17291,19 +20056,38 @@ pub(crate) fn rebase_ex_normal_targets(
         };
         if let Some(source) = target.source {
             target.source = match map.source_position_map() {
-                Some(source_map) if target.is_physical_line() => match rebase_physical_line(document, &target, source_map)? {
-                    Some((start, end)) => { target.source_end = Some(end); Some(start) }
-                    None => { *slot = None; continue; }
-                },
-                Some(source_map) => match source_map.map_source_point(source,
-                    Association::AfterInsertion, DeletionRecovery::PreferFollowingThenPreceding)? {
-                    MappingOutcome::Exact(point) | MappingOutcome::Moved(point)
+                Some(source_map) if target.is_physical_line() => {
+                    match rebase_physical_line(document, &target, source_map)? {
+                        Some((start, end)) => {
+                            target.source_end = Some(end);
+                            Some(start)
+                        }
+                        None => {
+                            *slot = None;
+                            continue;
+                        }
+                    }
+                }
+                Some(source_map) => match source_map.map_source_point(
+                    source,
+                    Association::AfterInsertion,
+                    DeletionRecovery::PreferFollowingThenPreceding,
+                )? {
+                    MappingOutcome::Exact(point)
+                    | MappingOutcome::Moved(point)
                     | MappingOutcome::RecoveredFromProvenance(point) => Some(point),
-                    MappingOutcome::CollapsedByDeletion(_) | MappingOutcome::Ambiguous(_)
-                    | MappingOutcome::Unresolvable(_) => { *slot = None; continue; }
+                    MappingOutcome::CollapsedByDeletion(_)
+                    | MappingOutcome::Ambiguous(_)
+                    | MappingOutcome::Unresolvable(_) => {
+                        *slot = None;
+                        continue;
+                    }
                 },
                 None if source.revision() == document.revision() => Some(source),
-                None => { *slot = None; continue; }
+                None => {
+                    *slot = None;
+                    continue;
+                }
             };
         }
         let mapped = match map.map_text_anchor(target.anchor)? {
@@ -17317,15 +20101,25 @@ pub(crate) fn rebase_ex_normal_targets(
                     *slot = None;
                     continue;
                 }
-                let at = document.visible_point_for_source(target.source.unwrap().offset(), true)
+                let at = document
+                    .visible_point_for_source(target.source.unwrap().offset(), true)
                     .map_err(|_| PositionError::ArithmeticOverflow)?;
-                document.text_anchor(document.text_point(at).map_err(|_| PositionError::ArithmeticOverflow)?, Association::AfterInsertion,
-                    BoundaryAffinity::Downstream, DeletionRecovery::PreferFollowingThenPreceding)
+                document
+                    .text_anchor(
+                        document
+                            .text_point(at)
+                            .map_err(|_| PositionError::ArithmeticOverflow)?,
+                        Association::AfterInsertion,
+                        BoundaryAffinity::Downstream,
+                        DeletionRecovery::PreferFollowingThenPreceding,
+                    )
                     .map_err(|_| PositionError::ArithmeticOverflow)?
             }
         };
-        let retained = document.hard_line_at_offset(mapped.offset())
-            .and_then(|line| document.projection().hard_line_id(line)) == Some(target.hard_line_id);
+        let retained = document
+            .hard_line_at_offset(mapped.offset())
+            .and_then(|line| document.projection().hard_line_id(line))
+            == Some(target.hard_line_id);
         if !retained && target.source.is_none() {
             *slot = None;
             continue;
@@ -17352,14 +20146,24 @@ pub(crate) fn command_status_stops_compound(status: &CommandStatus) -> bool {
 }
 
 fn push_history(history: &mut Vec<String>, entry: String, limit: usize) {
-    if limit == 0 { history.clear(); return; }
-    if let Some(index) = history.iter().position(|old| old == &entry) { history.remove(index); }
+    if limit == 0 {
+        history.clear();
+        return;
+    }
+    if let Some(index) = history.iter().position(|old| old == &entry) {
+        history.remove(index);
+    }
     history.push(entry);
     let remove = history.len().saturating_sub(limit);
     history.drain(..remove);
 }
 
-fn navigate_history(buffer: &mut CommandLineBuffer, history: &[String], older: bool, filtered: bool) {
+fn navigate_history(
+    buffer: &mut CommandLineBuffer,
+    history: &[String],
+    older: bool,
+    filtered: bool,
+) {
     if history.is_empty() {
         return;
     }
@@ -17367,10 +20171,14 @@ fn navigate_history(buffer: &mut CommandLineBuffer, history: &[String], older: b
         buffer.draft = buffer.input.clone();
         buffer.history_prefix = Some(buffer.input[..buffer.cursor].to_owned());
     }
-    let matches = |index: &usize| !filtered || history[*index].starts_with(
-        buffer.history_prefix.as_deref().unwrap_or_default());
+    let matches = |index: &usize| {
+        !filtered
+            || history[*index].starts_with(buffer.history_prefix.as_deref().unwrap_or_default())
+    };
     let next = if older {
-        (0..buffer.history_index.unwrap_or(history.len())).rev().find(matches)
+        (0..buffer.history_index.unwrap_or(history.len()))
+            .rev()
+            .find(matches)
     } else if let Some(index) = buffer.history_index {
         ((index + 1)..history.len()).find(matches)
     } else {
@@ -17443,31 +20251,61 @@ fn command_line_delete_word(buffer: &mut CommandLineBuffer) {
 /// A keyword exceeding the regex pattern limit cannot be searched. Read only
 /// enough surrounding text to extract a permitted word or report that limit;
 /// an arbitrarily long word or combining cluster never allocates a flat document.
-fn search_keyword(document: &Document, offset: usize) -> Result<Option<String>, search_regex::RegexError> {
+fn search_keyword(
+    document: &Document,
+    offset: usize,
+) -> Result<Option<String>, search_regex::RegexError> {
     let tree = document.projection().text_tree();
     let limit = search_regex::RegexLimits::default().pattern_bytes;
     let mut start = offset.saturating_sub(limit + 4);
     let mut end = offset.saturating_add(limit + 4).min(tree.byte_len());
-    while tree.byte_chunk_at(start).first().is_some_and(|byte| byte & 0xc0 == 0x80) { start += 1; }
-    while tree.byte_chunk_at(end).first().is_some_and(|byte| byte & 0xc0 == 0x80) { end -= 1; }
-    let text = tree.slice(start..end).expect("scalar-aligned search context");
-    let Some(range) = keyword_range(&text, offset - start) else { return Ok(None); };
+    while tree
+        .byte_chunk_at(start)
+        .first()
+        .is_some_and(|byte| byte & 0xc0 == 0x80)
+    {
+        start += 1;
+    }
+    while tree
+        .byte_chunk_at(end)
+        .first()
+        .is_some_and(|byte| byte & 0xc0 == 0x80)
+    {
+        end -= 1;
+    }
+    let text = tree
+        .slice(start..end)
+        .expect("scalar-aligned search context");
+    let Some(range) = keyword_range(&text, offset - start) else {
+        return Ok(None);
+    };
     // A window may begin inside a very large combining cluster. Its omitted
     // base character decides whether that preceding cluster belongs to the
     // keyword; a leading combining mark alone cannot decide this correctly.
-    if start > 0 && text.graphemes(true).next().is_some_and(|first| range.start == first.len()) {
+    if start > 0
+        && text
+            .graphemes(true)
+            .next()
+            .is_some_and(|first| range.start == first.len())
+    {
         let snapshot = document.hard_line_snapshot();
         if !snapshot.is_grapheme_boundary(start) {
             let previous = snapshot.previous_grapheme_boundary(start).unwrap_or(0);
             let first = std::str::from_utf8(tree.byte_chunk_at(previous))
-                .expect("scalar-aligned tree leaf").chars().next();
+                .expect("scalar-aligned tree leaf")
+                .chars()
+                .next();
             if first.is_some_and(|character| character.is_alphanumeric() || character == '_') {
-                return Err(search_regex::RegexError::RegexResourceLimit("pattern length"));
+                return Err(search_regex::RegexError::RegexResourceLimit(
+                    "pattern length",
+                ));
             }
         }
     }
     if range.len() > limit {
-        return Err(search_regex::RegexError::RegexResourceLimit("pattern length"));
+        return Err(search_regex::RegexError::RegexResourceLimit(
+            "pattern length",
+        ));
     }
     Ok(Some(text[range].into()))
 }
@@ -17502,7 +20340,6 @@ fn keyword_range(text: &str, offset: usize) -> Option<Range<usize>> {
     Some(start..end)
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -17527,20 +20364,48 @@ mod tests {
     fn insert_delete_motions_keep_large_literal_snapshots_unmaterialized() {
         for format in [Format::PlainText, Format::Code] {
             let prefix = "unchanged line\n".repeat(2_000);
-            let mut document = Document::from_bytes(format!("{prefix}word !!  ").into_bytes(), Encoding::Utf8, format).unwrap();
+            let mut document = Document::from_bytes(
+                format!("{prefix}word !!  ").into_bytes(),
+                Encoding::Utf8,
+                format,
+            )
+            .unwrap();
             let mut commands = CommandInterpreter::new();
             assert!(commands.set_cursor(&document, prefix.len()));
             keys(&mut commands, &mut document, "A");
-            assert_eq!(key(&mut commands, &mut document, Key::Ctrl('w')).status, CommandStatus::Complete);
-            assert_eq!(document.projection().text_tree().slice(prefix.len()..document.projection().text_tree().byte_len()).unwrap(), "word ");
+            assert_eq!(
+                key(&mut commands, &mut document, Key::Ctrl('w')).status,
+                CommandStatus::Complete
+            );
+            assert_eq!(
+                document
+                    .projection()
+                    .text_tree()
+                    .slice(prefix.len()..document.projection().text_tree().byte_len())
+                    .unwrap(),
+                "word "
+            );
             assert!(!document.projection().compatibility_text_is_materialized());
             keys(&mut commands, &mut document, "typed");
-            assert_eq!(key(&mut commands, &mut document, Key::Ctrl('u')).status, CommandStatus::Complete);
+            assert_eq!(
+                key(&mut commands, &mut document, Key::Ctrl('u')).status,
+                CommandStatus::Complete
+            );
             key(&mut commands, &mut document, Key::Escape);
-            assert_eq!(document.projection().text_tree().slice(prefix.len()..document.projection().text_tree().byte_len()).unwrap(), "word ");
+            assert_eq!(
+                document
+                    .projection()
+                    .text_tree()
+                    .slice(prefix.len()..document.projection().text_tree().byte_len())
+                    .unwrap(),
+                "word "
+            );
             assert!(!document.projection().compatibility_text_is_materialized());
             keys(&mut commands, &mut document, "u");
-            assert_eq!(document.source_bytes(), format!("{prefix}word !!  ").into_bytes());
+            assert_eq!(
+                document.source_bytes(),
+                format!("{prefix}word !!  ").into_bytes()
+            );
         }
     }
 
@@ -17550,8 +20415,14 @@ mod tests {
             let mut document = Document::new(format!("{}\nabcde", "x".repeat(128 * 1024)));
             let mut commands = CommandInterpreter::new();
             assert!(commands.set_cursor(&document, 128 * 1024 + 3));
-            assert_eq!(keys(&mut commands, &mut document, operator).status, CommandStatus::Complete);
-            assert!(!document.projection().compatibility_text_is_materialized(), "{operator}");
+            assert_eq!(
+                keys(&mut commands, &mut document, operator).status,
+                CommandStatus::Complete
+            );
+            assert!(
+                !document.projection().compatibility_text_is_materialized(),
+                "{operator}"
+            );
         }
     }
 
@@ -17657,7 +20528,10 @@ mod tests {
         document.delete(80_013..80_014).unwrap();
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut document, "/needle");
-        assert_eq!(key(&mut commands, &mut document, Key::Enter).status, CommandStatus::Complete);
+        assert_eq!(
+            key(&mut commands, &mut document, Key::Enter).status,
+            CommandStatus::Complete
+        );
         assert_eq!(commands.cursor(), 80_007);
         assert!(!document.projection().compatibility_text_is_materialized());
         keys(&mut commands, &mut document, "#");
@@ -17681,7 +20555,12 @@ mod tests {
         let mut oversized = Document::new(format!("{}!", "a".repeat(100_000)));
         oversized.delete(100_000..100_001).unwrap();
         for offset in [0, 50_000, 99_999] {
-            assert!(matches!(search_keyword(&oversized, offset), Err(search_regex::RegexError::RegexResourceLimit("pattern length"))));
+            assert!(matches!(
+                search_keyword(&oversized, offset),
+                Err(search_regex::RegexError::RegexResourceLimit(
+                    "pattern length"
+                ))
+            ));
         }
         assert!(!oversized.projection().compatibility_text_is_materialized());
         for (base, oversized_word) in [("a", true), ("😀", false)] {
@@ -17689,7 +20568,12 @@ mod tests {
             let document = Document::new(text.clone());
             let result = search_keyword(&document, text.len() - 1);
             if oversized_word {
-                assert!(matches!(result, Err(search_regex::RegexError::RegexResourceLimit("pattern length"))));
+                assert!(matches!(
+                    result,
+                    Err(search_regex::RegexError::RegexResourceLimit(
+                        "pattern length"
+                    ))
+                ));
             } else {
                 assert_eq!(result.unwrap().as_deref(), Some("b"));
             }
@@ -18307,7 +21191,11 @@ mod tests {
         key(&mut commands, &mut document, Key::Backspace);
         assert_eq!(document.text(), "Xbc");
         key(&mut commands, &mut document, Key::Backspace);
-        assert_eq!(document.text(), "Xbc", "the pre-newline a is not restored or deleted");
+        assert_eq!(
+            document.text(),
+            "Xbc",
+            "the pre-newline a is not restored or deleted"
+        );
     }
 
     #[test]
@@ -18867,8 +21755,11 @@ mod tests {
                 keys(&mut commands, &mut document, "$");
                 assert_eq!(commands.cursor(), 4, "$ uses the Mac hard-line end");
                 keys(&mut commands, &mut document, "50%");
-                assert_eq!(commands.cursor(), if format == Format::Markdown { 2 } else { 0 },
-                    "percentage includes the physical Markdown separator line");
+                assert_eq!(
+                    commands.cursor(),
+                    if format == Format::Markdown { 2 } else { 0 },
+                    "percentage includes the physical Markdown separator line"
+                );
                 keys(&mut commands, &mut document, "G");
                 assert_eq!(commands.cursor(), 2, "G sees two hard lines");
 
@@ -18908,7 +21799,12 @@ mod tests {
             for encoding in [Encoding::Utf8, Encoding::Latin1] {
                 let mut document = forced_mac_document(format, encoding);
                 let mut commands = CommandInterpreter::new();
-        commands.set_indentation_defaults(crate::document::IndentationOptions { shiftwidth: 4, ..Default::default() }).unwrap();
+                commands
+                    .set_indentation_defaults(crate::document::IndentationOptions {
+                        shiftwidth: 4,
+                        ..Default::default()
+                    })
+                    .unwrap();
                 keys(&mut commands, &mut document, "dd");
                 assert_eq!(document.text(), "b\nc", "{format:?} {encoding:?}: first dd");
                 assert_eq!(document.line_count(), 1);
@@ -18918,7 +21814,12 @@ mod tests {
 
                 let mut document = forced_mac_document(format, encoding);
                 let mut commands = CommandInterpreter::new();
-        commands.set_indentation_defaults(crate::document::IndentationOptions { shiftwidth: 4, ..Default::default() }).unwrap();
+                commands
+                    .set_indentation_defaults(crate::document::IndentationOptions {
+                        shiftwidth: 4,
+                        ..Default::default()
+                    })
+                    .unwrap();
                 keys(&mut commands, &mut document, "Gdd");
                 assert_eq!(document.text(), "a", "{format:?} {encoding:?}: final dd");
                 assert_eq!(document.source_bytes(), forced_mac_source("a", format));
@@ -18932,13 +21833,23 @@ mod tests {
 
                 let mut document = forced_mac_document(format, encoding);
                 let mut commands = CommandInterpreter::new();
-        commands.set_indentation_defaults(crate::document::IndentationOptions { shiftwidth: 4, ..Default::default() }).unwrap();
+                commands
+                    .set_indentation_defaults(crate::document::IndentationOptions {
+                        shiftwidth: 4,
+                        ..Default::default()
+                    })
+                    .unwrap();
                 keys(&mut commands, &mut document, "GVd");
                 assert_eq!(document.text(), "a", "Visual Line final-line deletion");
 
                 let mut document = forced_mac_document(format, encoding);
                 let mut commands = CommandInterpreter::new();
-        commands.set_indentation_defaults(crate::document::IndentationOptions { shiftwidth: 4, ..Default::default() }).unwrap();
+                commands
+                    .set_indentation_defaults(crate::document::IndentationOptions {
+                        shiftwidth: 4,
+                        ..Default::default()
+                    })
+                    .unwrap();
                 keys(&mut commands, &mut document, "J");
                 assert_eq!(
                     document.text(),
@@ -18950,17 +21861,36 @@ mod tests {
 
                 let mut document = forced_mac_document(format, encoding);
                 let mut commands = CommandInterpreter::new();
-        commands.set_indentation_defaults(crate::document::IndentationOptions { shiftwidth: 4, ..Default::default() }).unwrap();
+                commands
+                    .set_indentation_defaults(crate::document::IndentationOptions {
+                        shiftwidth: 4,
+                        ..Default::default()
+                    })
+                    .unwrap();
                 keys(&mut commands, &mut document, "G>>");
-                assert_eq!(document.text(), if format.is_markdown() { "a\nb\nc" } else { "a\n    b\nc" });
+                assert_eq!(
+                    document.text(),
+                    if format.is_markdown() {
+                        "a\nb\nc"
+                    } else {
+                        "a\n    b\nc"
+                    }
+                );
                 assert_eq!(
                     document.source_bytes(),
-                    forced_mac_source(if format.is_markdown() {
-                        // Preview prose has no list treatment to indent.
-                        "a\rb\nc"
-                    } else { "a\r    b\nc" }, format)
+                    forced_mac_source(
+                        if format.is_markdown() {
+                            // Preview prose has no list treatment to indent.
+                            "a\rb\nc"
+                        } else {
+                            "a\r    b\nc"
+                        },
+                        format
+                    )
                 );
-                if format.is_markdown() { assert!(!document.undo(), "disabled Preview shifts add no undo"); }
+                if format.is_markdown() {
+                    assert!(!document.undo(), "disabled Preview shifts add no undo");
+                }
             }
         }
     }
@@ -19127,7 +22057,12 @@ mod tests {
 
         let mut semantic = new_document();
         let mut commands = CommandInterpreter::new();
-        commands.set_indentation_defaults(crate::document::IndentationOptions { autoindent: false, ..Default::default() }).unwrap();
+        commands
+            .set_indentation_defaults(crate::document::IndentationOptions {
+                autoindent: false,
+                ..Default::default()
+            })
+            .unwrap();
         keys(&mut commands, &mut semantic, "cw");
         key(&mut commands, &mut semantic, Key::Enter);
         commands
@@ -19142,7 +22077,12 @@ mod tests {
 
         let mut literal = new_document();
         let mut commands = CommandInterpreter::new();
-        commands.set_indentation_defaults(crate::document::IndentationOptions { autoindent: false, ..Default::default() }).unwrap();
+        commands
+            .set_indentation_defaults(crate::document::IndentationOptions {
+                autoindent: false,
+                ..Default::default()
+            })
+            .unwrap();
         keys(&mut commands, &mut literal, "cw");
         commands
             .handle(&mut literal, InputEvent::Text("\nX".to_owned()))
@@ -20154,7 +23094,12 @@ mod tests {
     fn text_objects_compose_with_yank_indent_and_case_operators() {
         let mut document = Document::new("word next");
         let mut commands = CommandInterpreter::new();
-        commands.set_indentation_defaults(crate::document::IndentationOptions { shiftwidth: 4, ..Default::default() }).unwrap();
+        commands
+            .set_indentation_defaults(crate::document::IndentationOptions {
+                shiftwidth: 4,
+                ..Default::default()
+            })
+            .unwrap();
         keys(&mut commands, &mut document, "yiw");
         assert_eq!(commands.register('0').unwrap().text, "word");
         keys(&mut commands, &mut document, "gUiw");
@@ -20162,7 +23107,12 @@ mod tests {
 
         let mut document = Document::new("first line\nsecond line\n\nthird");
         let mut commands = CommandInterpreter::new();
-        commands.set_indentation_defaults(crate::document::IndentationOptions { shiftwidth: 4, ..Default::default() }).unwrap();
+        commands
+            .set_indentation_defaults(crate::document::IndentationOptions {
+                shiftwidth: 4,
+                ..Default::default()
+            })
+            .unwrap();
         keys(&mut commands, &mut document, ">ip");
         assert_eq!(document.text(), "    first line\n    second line\n\nthird");
     }
@@ -20369,11 +23319,16 @@ mod tests {
             assert_eq!(pending.status, CommandStatus::Pending);
             let output = key(&mut commands, &mut document, Key::Char('Z'));
             assert_eq!(output.status, CommandStatus::Complete);
-            assert_eq!(output.ex_outcome.unwrap().frontend_requests, vec![
-                ExFrontendRequest::File(ex_execute::ExFileRequest::WriteQuit {
-                    path: None, force: false, range: None,
-                }),
-            ]);
+            assert_eq!(
+                output.ex_outcome.unwrap().frontend_requests,
+                vec![ExFrontendRequest::File(
+                    ex_execute::ExFileRequest::WriteQuit {
+                        path: None,
+                        force: false,
+                        range: None,
+                    }
+                ),]
+            );
             assert_eq!(document.source_bytes(), source);
             assert_eq!(commands.register('"').unwrap(), &deleted);
             assert_eq!(commands.mode(), Mode::Normal);
@@ -20387,9 +23342,14 @@ mod tests {
         let mut document = Document::new("one two");
         let mut commands = CommandInterpreter::new();
         key(&mut commands, &mut document, Key::Char('Z'));
-        assert_eq!(key(&mut commands, &mut document, Key::Escape).status, CommandStatus::Cancelled);
+        assert_eq!(
+            key(&mut commands, &mut document, Key::Escape).status,
+            CommandStatus::Cancelled
+        );
         key(&mut commands, &mut document, Key::Char('d'));
-        assert!(key(&mut commands, &mut document, Key::Char('Z')).ex_outcome.is_none());
+        assert!(key(&mut commands, &mut document, Key::Char('Z'))
+            .ex_outcome
+            .is_none());
         assert_eq!(document.text(), "one two");
         key(&mut commands, &mut document, Key::Escape);
         key(&mut commands, &mut document, Key::Char('Z'));
@@ -20399,7 +23359,10 @@ mod tests {
         document.set_read_only(true);
         key(&mut commands, &mut document, Key::Char('Z'));
         let failure = key(&mut commands, &mut document, Key::Char('Z'));
-        assert_eq!(failure.status, CommandStatus::ExError(ExCommandError::Execute(ExExecuteError::ReadOnly)));
+        assert_eq!(
+            failure.status,
+            CommandStatus::ExError(ExCommandError::Execute(ExExecuteError::ReadOnly))
+        );
         assert!(failure.ex_outcome.is_none());
     }
 
@@ -20927,7 +23890,12 @@ mod tests {
         for (paste, preserve_unnamed) in [('p', false), ('P', true)] {
             let mut document = Document::new("abcdef");
             let mut commands = CommandInterpreter::new();
-        commands.set_indentation_defaults(crate::document::IndentationOptions { shiftwidth: 4, ..Default::default() }).unwrap();
+            commands
+                .set_indentation_defaults(crate::document::IndentationOptions {
+                    shiftwidth: 4,
+                    ..Default::default()
+                })
+                .unwrap();
             commands
                 .registers
                 .yank(Some('a'), RegisterValue::characterwise("XY"));
@@ -20949,7 +23917,12 @@ mod tests {
 
         let mut document = Document::new("aa\nbb\ncc");
         let mut commands = CommandInterpreter::new();
-        commands.set_indentation_defaults(crate::document::IndentationOptions { shiftwidth: 4, ..Default::default() }).unwrap();
+        commands
+            .set_indentation_defaults(crate::document::IndentationOptions {
+                shiftwidth: 4,
+                ..Default::default()
+            })
+            .unwrap();
         keys(&mut commands, &mut document, "Vj3>");
         assert_eq!(document.text(), "            aa\n            bb\ncc");
         assert!(document.undo());
@@ -20958,21 +23931,36 @@ mod tests {
 
         let mut document = Document::new("            aa\n        bb\ncc");
         let mut commands = CommandInterpreter::new();
-        commands.set_indentation_defaults(crate::document::IndentationOptions { shiftwidth: 4, ..Default::default() }).unwrap();
+        commands
+            .set_indentation_defaults(crate::document::IndentationOptions {
+                shiftwidth: 4,
+                ..Default::default()
+            })
+            .unwrap();
         keys(&mut commands, &mut document, "Vj2<");
         assert_eq!(document.text(), "    aa\nbb\ncc");
         assert!(document.undo());
 
         let mut document = Document::new("    aa\n  bb\ncc");
         let mut commands = CommandInterpreter::new();
-        commands.set_indentation_defaults(crate::document::IndentationOptions { shiftwidth: 4, ..Default::default() }).unwrap();
+        commands
+            .set_indentation_defaults(crate::document::IndentationOptions {
+                shiftwidth: 4,
+                ..Default::default()
+            })
+            .unwrap();
         keys(&mut commands, &mut document, "Vj7=");
         assert_eq!(document.text(), "aa\nbb\ncc");
         assert!(document.undo());
 
         let mut document = Document::new("AbCd");
         let mut commands = CommandInterpreter::new();
-        commands.set_indentation_defaults(crate::document::IndentationOptions { shiftwidth: 4, ..Default::default() }).unwrap();
+        commands
+            .set_indentation_defaults(crate::document::IndentationOptions {
+                shiftwidth: 4,
+                ..Default::default()
+            })
+            .unwrap();
         keys(&mut commands, &mut document, "vl2~");
         assert_eq!(
             document.text(),
@@ -20982,7 +23970,12 @@ mod tests {
 
         let mut document = Document::new("Abcd\neFGh");
         let mut commands = CommandInterpreter::new();
-        commands.set_indentation_defaults(crate::document::IndentationOptions { shiftwidth: 4, ..Default::default() }).unwrap();
+        commands
+            .set_indentation_defaults(crate::document::IndentationOptions {
+                shiftwidth: 4,
+                ..Default::default()
+            })
+            .unwrap();
         let snapshot = layout_snapshot(&document, 500.0);
         let mut context =
             LayoutCommandContext::new(&snapshot, true, Viewport::new(0.0, 500.0).unwrap());
@@ -21207,7 +24200,12 @@ mod tests {
     fn visual_block_dot_preserves_counted_shift_and_maxcol_intent() {
         let mut document = Document::new("ab\ncd\nef\ngh");
         let mut commands = CommandInterpreter::new();
-        commands.set_indentation_defaults(crate::document::IndentationOptions { shiftwidth: 4, ..Default::default() }).unwrap();
+        commands
+            .set_indentation_defaults(crate::document::IndentationOptions {
+                shiftwidth: 4,
+                ..Default::default()
+            })
+            .unwrap();
         layout_keys(
             &mut commands,
             &mut document,
@@ -21233,7 +24231,12 @@ mod tests {
 
         let mut document = Document::new("ab\ncde\nwxyz\nmnopq");
         let mut commands = CommandInterpreter::new();
-        commands.set_indentation_defaults(crate::document::IndentationOptions { shiftwidth: 4, ..Default::default() }).unwrap();
+        commands
+            .set_indentation_defaults(crate::document::IndentationOptions {
+                shiftwidth: 4,
+                ..Default::default()
+            })
+            .unwrap();
         layout_keys(
             &mut commands,
             &mut document,
@@ -21256,7 +24259,12 @@ mod tests {
 
         let mut document = Document::new("ab\ncde\nwxyz\nmnopq");
         let mut commands = CommandInterpreter::new();
-        commands.set_indentation_defaults(crate::document::IndentationOptions { shiftwidth: 4, ..Default::default() }).unwrap();
+        commands
+            .set_indentation_defaults(crate::document::IndentationOptions {
+                shiftwidth: 4,
+                ..Default::default()
+            })
+            .unwrap();
         layout_keys(
             &mut commands,
             &mut document,
@@ -22085,7 +25093,12 @@ mod tests {
     fn visual_block_shift_outdent_and_reindent_are_atomic() {
         let mut document = Document::new("ab cd\nab ef");
         let mut commands = CommandInterpreter::new();
-        commands.set_indentation_defaults(crate::document::IndentationOptions { shiftwidth: 4, ..Default::default() }).unwrap();
+        commands
+            .set_indentation_defaults(crate::document::IndentationOptions {
+                shiftwidth: 4,
+                ..Default::default()
+            })
+            .unwrap();
         assert!(commands.set_cursor(&document, 2));
         let snapshot = layout_snapshot(&document, 500.0);
         let mut context =
@@ -22106,7 +25119,12 @@ mod tests {
 
         let mut document = Document::new("ab      cd\nab  ef");
         let mut commands = CommandInterpreter::new();
-        commands.set_indentation_defaults(crate::document::IndentationOptions { shiftwidth: 4, ..Default::default() }).unwrap();
+        commands
+            .set_indentation_defaults(crate::document::IndentationOptions {
+                shiftwidth: 4,
+                ..Default::default()
+            })
+            .unwrap();
         assert!(commands.set_cursor(&document, 2));
         let snapshot = layout_snapshot(&document, 500.0);
         let mut context =
@@ -22125,7 +25143,12 @@ mod tests {
 
         let mut document = Document::new("    one\n  two");
         let mut commands = CommandInterpreter::new();
-        commands.set_indentation_defaults(crate::document::IndentationOptions { shiftwidth: 4, ..Default::default() }).unwrap();
+        commands
+            .set_indentation_defaults(crate::document::IndentationOptions {
+                shiftwidth: 4,
+                ..Default::default()
+            })
+            .unwrap();
         let snapshot = layout_snapshot(&document, 500.0);
         let mut context =
             LayoutCommandContext::new(&snapshot, true, Viewport::new(0.0, 500.0).unwrap());
@@ -22146,7 +25169,12 @@ mod tests {
     fn visual_block_edits_follow_proportional_and_wrapped_row_hit_tests() {
         let mut document = Document::new("iiii\nWWWW");
         let mut commands = CommandInterpreter::new();
-        commands.set_indentation_defaults(crate::document::IndentationOptions { shiftwidth: 4, ..Default::default() }).unwrap();
+        commands
+            .set_indentation_defaults(crate::document::IndentationOptions {
+                shiftwidth: 4,
+                ..Default::default()
+            })
+            .unwrap();
         assert!(commands.set_cursor(&document, 1));
         let snapshot = layout_snapshot(&document, 500.0);
         let mut context =
@@ -22185,7 +25213,12 @@ mod tests {
 
         let mut document = Document::new("one two three four five");
         let mut commands = CommandInterpreter::new();
-        commands.set_indentation_defaults(crate::document::IndentationOptions { shiftwidth: 4, ..Default::default() }).unwrap();
+        commands
+            .set_indentation_defaults(crate::document::IndentationOptions {
+                shiftwidth: 4,
+                ..Default::default()
+            })
+            .unwrap();
         let snapshot = layout_snapshot(&document, 45.0);
         assert!(snapshot.rows.len() >= 3);
         let mut context =
@@ -22366,7 +25399,12 @@ mod tests {
     fn dot_repeats_operator_change_indent_and_case_recipes() {
         let mut document = Document::new("one two three four");
         let mut commands = CommandInterpreter::new();
-        commands.set_indentation_defaults(crate::document::IndentationOptions { shiftwidth: 4, ..Default::default() }).unwrap();
+        commands
+            .set_indentation_defaults(crate::document::IndentationOptions {
+                shiftwidth: 4,
+                ..Default::default()
+            })
+            .unwrap();
         keys(&mut commands, &mut document, "dw.");
         assert_eq!(document.text(), "three four");
         keys(&mut commands, &mut document, "2.");
@@ -22376,7 +25414,12 @@ mod tests {
 
         let mut document = Document::new("one two three four");
         let mut commands = CommandInterpreter::new();
-        commands.set_indentation_defaults(crate::document::IndentationOptions { shiftwidth: 4, ..Default::default() }).unwrap();
+        commands
+            .set_indentation_defaults(crate::document::IndentationOptions {
+                shiftwidth: 4,
+                ..Default::default()
+            })
+            .unwrap();
         keys(&mut commands, &mut document, "cwX");
         key(&mut commands, &mut document, Key::Escape);
         keys(&mut commands, &mut document, "w.");
@@ -22386,19 +25429,34 @@ mod tests {
 
         let mut document = Document::new("a\nb");
         let mut commands = CommandInterpreter::new();
-        commands.set_indentation_defaults(crate::document::IndentationOptions { shiftwidth: 4, ..Default::default() }).unwrap();
+        commands
+            .set_indentation_defaults(crate::document::IndentationOptions {
+                shiftwidth: 4,
+                ..Default::default()
+            })
+            .unwrap();
         keys(&mut commands, &mut document, ">>j.");
         assert_eq!(document.text(), "    a\n    b");
 
         let mut document = Document::new("one two");
         let mut commands = CommandInterpreter::new();
-        commands.set_indentation_defaults(crate::document::IndentationOptions { shiftwidth: 4, ..Default::default() }).unwrap();
+        commands
+            .set_indentation_defaults(crate::document::IndentationOptions {
+                shiftwidth: 4,
+                ..Default::default()
+            })
+            .unwrap();
         keys(&mut commands, &mut document, "gUiww.");
         assert_eq!(document.text(), "ONE TWO");
 
         let mut document = Document::new("one two");
         let mut commands = CommandInterpreter::new();
-        commands.set_indentation_defaults(crate::document::IndentationOptions { shiftwidth: 4, ..Default::default() }).unwrap();
+        commands
+            .set_indentation_defaults(crate::document::IndentationOptions {
+                shiftwidth: 4,
+                ..Default::default()
+            })
+            .unwrap();
         keys(&mut commands, &mut document, "\"adw.");
         assert_eq!(document.text(), "");
         assert_eq!(commands.register('a').unwrap().text, "two");
@@ -22681,8 +25739,10 @@ mod tests {
     fn counted_g_does_not_record_noop_or_source_only_jumps() {
         let mut document = Document::from_bytes(
             b"# heading\n\n```text\nbody\n```\n\nafter".to_vec(),
-            crate::document::Encoding::Utf8, crate::document::Format::Markdown,
-        ).unwrap();
+            crate::document::Encoding::Utf8,
+            crate::document::Format::Markdown,
+        )
+        .unwrap();
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut document, "1G");
         assert!(commands.jumps.is_empty());
@@ -22706,7 +25766,10 @@ mod tests {
         assert!(!document.projection().compatibility_text_is_materialized());
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut document, "90000G");
-        assert_eq!(commands.physical_source_line_index(&document).unwrap(), 89_999);
+        assert_eq!(
+            commands.physical_source_line_index(&document).unwrap(),
+            89_999
+        );
         assert!(!document.projection().compatibility_text_is_materialized());
     }
 
@@ -22886,7 +25949,10 @@ mod tests {
             assert!(commands.set_cursor(&document, 0));
             let output = keys(&mut commands, &mut document, &format!("{maximum}{motion}"));
             assert_eq!(output.status, CommandStatus::Complete, "{motion}");
-            assert!(commands.cursor() <= document.projection().text_tree().byte_len(), "{motion}");
+            assert!(
+                commands.cursor() <= document.projection().text_tree().byte_len(),
+                "{motion}"
+            );
         }
 
         let mut document = Document::new("one two three");
@@ -22984,7 +26050,14 @@ mod tests {
     fn configured_hard_tab_is_ordinary_insert_and_replace_text_in_the_current_undo_unit() {
         let mut document = Document::new("ab");
         let mut commands = CommandInterpreter::new();
-        commands.set_indentation_defaults(crate::document::IndentationOptions { expandtab: false, softtabstop: 0, smarttab: false, ..Default::default() }).unwrap();
+        commands
+            .set_indentation_defaults(crate::document::IndentationOptions {
+                expandtab: false,
+                softtabstop: 0,
+                smarttab: false,
+                ..Default::default()
+            })
+            .unwrap();
         key(&mut commands, &mut document, Key::Char('i'));
         key(&mut commands, &mut document, Key::Tab);
         commands
@@ -22998,7 +26071,14 @@ mod tests {
 
         let mut document = Document::new("ab");
         let mut commands = CommandInterpreter::new();
-        commands.set_indentation_defaults(crate::document::IndentationOptions { expandtab: false, softtabstop: 0, smarttab: false, ..Default::default() }).unwrap();
+        commands
+            .set_indentation_defaults(crate::document::IndentationOptions {
+                expandtab: false,
+                softtabstop: 0,
+                smarttab: false,
+                ..Default::default()
+            })
+            .unwrap();
         key(&mut commands, &mut document, Key::Char('R'));
         key(&mut commands, &mut document, Key::Tab);
         commands
@@ -23506,7 +26586,12 @@ mod tests {
     fn visual_shift_retains_its_application_count_while_dot_ignores_its_count() {
         let mut document = Document::new("aa\nbb\ncc\ndd\nee");
         let mut commands = CommandInterpreter::new();
-        commands.set_indentation_defaults(crate::document::IndentationOptions { shiftwidth: 4, ..Default::default() }).unwrap();
+        commands
+            .set_indentation_defaults(crate::document::IndentationOptions {
+                shiftwidth: 4,
+                ..Default::default()
+            })
+            .unwrap();
 
         keys(&mut commands, &mut document, "Vj3>2j2.");
         let padding = " ".repeat(12);

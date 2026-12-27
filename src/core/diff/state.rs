@@ -49,7 +49,10 @@ impl LineSource for TextLines {
 
     fn line(&self, index: usize) -> Cow<'_, str> {
         let start = self.starts[index];
-        let end = self.starts.get(index + 1).map_or(self.text.len(), |next| next - 1);
+        let end = self
+            .starts
+            .get(index + 1)
+            .map_or(self.text.len(), |next| next - 1);
         Cow::Borrowed(&self.text[start..end])
     }
 }
@@ -72,7 +75,12 @@ pub struct DiffLimits {
 
 impl Default for DiffLimits {
     fn default() -> Self {
-        Self { window_lines: 20_000, work_units: 20_000_000, pairing_cells: 400, inline_lines: 2_000 }
+        Self {
+            window_lines: 20_000,
+            work_units: 20_000_000,
+            pairing_cells: 400,
+            inline_lines: 2_000,
+        }
     }
 }
 
@@ -103,7 +111,12 @@ struct PairWindow {
 
 impl Chunk {
     fn equal(length: usize) -> Self {
-        Self { base: length, new: length, equal: true, pairs: Arc::from([]) }
+        Self {
+            base: length,
+            new: length,
+            equal: true,
+            pairs: Arc::from([]),
+        }
     }
 
     /// An existing pair whose base line is the only candidate between its
@@ -112,7 +125,10 @@ impl Chunk {
         let index = self.pairs.partition_point(|pair| pair.new < offset);
         let pair = self.pairs.get(index).filter(|pair| pair.new == offset)?;
         let preceding = index.checked_sub(1).map_or(0, |i| self.pairs[i].base + 1);
-        let following = self.pairs.get(index + 1).map_or(self.base, |next| next.base);
+        let following = self
+            .pairs
+            .get(index + 1)
+            .map_or(self.base, |next| next.base);
         (preceding == pair.base && following == pair.base + 1).then_some(index)
     }
 
@@ -121,7 +137,9 @@ impl Chunk {
         let last = self.pairs.partition_point(|pair| pair.new < edit.end);
         let before = first.checked_sub(1).map(|i| &self.pairs[i]);
         let after = self.pairs.get(last);
-        if before.is_none() && after.is_none() { return None; }
+        if before.is_none() && after.is_none() {
+            return None;
+        }
         Some(PairWindow {
             base: before.map_or(0, |p| p.base + 1)..after.map_or(self.base, |p| p.base),
             new: before.map_or(0, |p| p.new + 1)..after.map_or(self.new, |p| p.new),
@@ -131,9 +149,17 @@ impl Chunk {
 
     fn changed_part(base: Range<usize>, new: Range<usize>, pairs: &[LinePair]) -> Self {
         Self {
-            base: base.len(), new: new.len(), equal: false,
-            pairs: pairs.iter().map(|pair| LinePair { base: pair.base - base.start,
-                new: pair.new - new.start, spans: pair.spans.clone() }).collect(),
+            base: base.len(),
+            new: new.len(),
+            equal: false,
+            pairs: pairs
+                .iter()
+                .map(|pair| LinePair {
+                    base: pair.base - base.start,
+                    new: pair.new - new.start,
+                    spans: pair.spans.clone(),
+                })
+                .collect(),
         }
     }
 }
@@ -235,7 +261,10 @@ impl LineEdit {
     pub fn map_surviving(self, lines: Range<usize>) -> impl Iterator<Item = Range<usize>> {
         let before = lines.start..lines.end.min(self.start);
         let after = lines.start.max(self.old_end)..lines.end;
-        [before, after].into_iter().filter(|part| !part.is_empty()).filter_map(move |part| self.map_range(part))
+        [before, after]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .filter_map(move |part| self.map_range(part))
     }
 }
 
@@ -253,7 +282,12 @@ impl DiffState {
         let base_lines = base.line_count();
         let new_lines = new.line_count();
         let chunks = diff_region(base, 0..base_lines, new, 0..new_lines, limits, false);
-        Self { chunks, base_lines, new_lines, limits }
+        Self {
+            chunks,
+            base_lines,
+            new_lines,
+            limits,
+        }
     }
 
     pub fn base_line_count(&self) -> usize {
@@ -268,11 +302,20 @@ impl DiffState {
         let (mut x, mut y) = (0, 0);
         for chunk in &self.chunks {
             if line < y + chunk.new {
-                if chunk.equal { return None; }
-                if chunk.base == 0 { return Some(DiffLineBasis::Added); }
-                if chunk.base == 1 && chunk.new == 1 && self.limits.inline_lines > 0 { return Some(DiffLineBasis::Single(x)); }
+                if chunk.equal {
+                    return None;
+                }
+                if chunk.base == 0 {
+                    return Some(DiffLineBasis::Added);
+                }
+                if chunk.base == 1 && chunk.new == 1 && self.limits.inline_lines > 0 {
+                    return Some(DiffLineBasis::Single(x));
+                }
                 let offset = line - y;
-                if chunk.pair_window(offset..offset + 1).is_some_and(|window| window.base.is_empty()) {
+                if chunk
+                    .pair_window(offset..offset + 1)
+                    .is_some_and(|window| window.base.is_empty())
+                {
                     return Some(DiffLineBasis::Added);
                 }
                 let index = chunk.bounded_pair(offset)?;
@@ -288,7 +331,11 @@ impl DiffState {
     /// after the edit. An edit that doesn't fit the current line count is
     /// treated as unknown and recomputes from scratch.
     pub fn apply_edit(&mut self, base: &dyn LineSource, new: &dyn LineSource, edit: LineEdit) {
-        let LineEdit { start, old_end, new_end } = edit;
+        let LineEdit {
+            start,
+            old_end,
+            new_end,
+        } = edit;
         if !edit.fits(self.new_lines, new.line_count()) || base.line_count() != self.base_lines {
             *self = Self::compute(base, new, self.limits);
             return;
@@ -300,7 +347,9 @@ impl DiffState {
         let (mut base_position, mut position) = (0, 0);
         for index in 0..self.chunks.len() {
             let end = position + self.chunks[index].new;
-            if !self.chunks[index].equal && position <= start && old_end <= end
+            if !self.chunks[index].equal
+                && position <= start
+                && old_end <= end
                 && self.edit_in_hunk(index, (base_position, position), base, new, edit)
             {
                 self.new_lines = new.line_count();
@@ -320,7 +369,8 @@ impl DiffState {
         let (mut base_start, mut base_end): (Option<usize>, Option<usize>) = (None, None);
         let (mut base_position, mut new_position) = (0, 0);
         for chunk in &self.chunks {
-            let (new_chunk_end, base_chunk_end) = (new_position + chunk.new, base_position + chunk.base);
+            let (new_chunk_end, base_chunk_end) =
+                (new_position + chunk.new, base_position + chunk.base);
             if chunk.equal {
                 // The parts before and after the window survive unchanged;
                 // the window's edges map through the equal offset.
@@ -340,8 +390,10 @@ impl DiffState {
                 }
             } else if new_position <= window_end && window_start <= new_chunk_end {
                 // Inside the window, including a pure deletion at its edge.
-                base_start = Some(base_start.map_or(base_position, |current| current.min(base_position)));
-                base_end = Some(base_end.map_or(base_chunk_end, |current| current.max(base_chunk_end)));
+                base_start =
+                    Some(base_start.map_or(base_position, |current| current.min(base_position)));
+                base_end =
+                    Some(base_end.map_or(base_chunk_end, |current| current.max(base_chunk_end)));
             } else if new_chunk_end < window_start {
                 before.push(chunk.clone());
             } else {
@@ -353,7 +405,14 @@ impl DiffState {
         let base_start = base_start.unwrap_or(base_position);
         let base_end = base_end.unwrap_or(base_position).max(base_start);
         let new_window = window_start..window_end + new_end - old_end;
-        let middle = diff_region(base, base_start..base_end, new, new_window, self.limits, true);
+        let middle = diff_region(
+            base,
+            base_start..base_end,
+            new,
+            new_window,
+            self.limits,
+            true,
+        );
         let mut chunks = Vec::with_capacity(before.len() + middle.len() + after.len());
         for chunk in before.into_iter().chain(middle).chain(after) {
             push_chunk(&mut chunks, chunk);
@@ -364,8 +423,14 @@ impl DiffState {
 
     /// Apply an edit within a single changed hunk when its surviving
     /// correspondences bound the work. Otherwise re-diff the enclosing hunk.
-    fn edit_in_hunk(&mut self, index: usize, origin: (usize, usize), base: &dyn LineSource,
-        new: &dyn LineSource, edit: LineEdit) -> bool {
+    fn edit_in_hunk(
+        &mut self,
+        index: usize,
+        origin: (usize, usize),
+        base: &dyn LineSource,
+        new: &dyn LineSource,
+        edit: LineEdit,
+    ) -> bool {
         let (base_start, new_start) = origin;
         let chunk = &mut self.chunks[index];
         let removed = edit.old_end - edit.start;
@@ -373,19 +438,29 @@ impl DiffState {
         let new_length = chunk.new - removed + added;
         if chunk.base == 0 {
             // Eliminating the entire addition needs the equal runs joined.
-            if new_length == 0 { return false; }
+            if new_length == 0 {
+                return false;
+            }
             chunk.new = new_length;
             return true;
         }
-        if new_length > self.limits.inline_lines { return false; }
+        if new_length > self.limits.inline_lines {
+            return false;
+        }
         let start = edit.start - new_start;
         if removed == 1 && added == 1 {
             if chunk.base == 1 && chunk.new == 1 {
                 let a = base.line(base_start);
                 let b = new.line(edit.start);
                 if a != b {
-                    chunk.pairs = retained_pair_spans(&a, &b).map(|spans| LinePair { base: 0, new: 0, spans })
-                        .into_iter().collect();
+                    chunk.pairs = retained_pair_spans(&a, &b)
+                        .map(|spans| LinePair {
+                            base: 0,
+                            new: 0,
+                            spans,
+                        })
+                        .into_iter()
+                        .collect();
                     return true;
                 }
             } else if let Some(index) = chunk.bounded_pair(start) {
@@ -397,13 +472,21 @@ impl DiffState {
                 }
             }
         }
-        let Some(window) = chunk.pair_window(start..start + removed) else { return false };
+        let Some(window) = chunk.pair_window(start..start + removed) else {
+            return false;
+        };
         // The text of both neighbouring pairs survived. Retain them as
         // correspondences while rechecking possible equalities in the gap.
         if !window.base.is_empty() || removed != added {
             let new_end = new_start + window.new.end - removed + added;
-            let local = diff_region(base, base_start + window.base.start..base_start + window.base.end,
-                new, new_start + window.new.start..new_end, self.limits, true);
+            let local = diff_region(
+                base,
+                base_start + window.base.start..base_start + window.base.end,
+                new,
+                new_start + window.new.start..new_end,
+                self.limits,
+                true,
+            );
             self.replace_pair_window(index, window, local);
         }
         true
@@ -418,9 +501,15 @@ impl DiffState {
                 // Splitting a paired line often just adds an unpaired row.
                 // Keep the allocations for every surviving pair and its spans.
                 let pairs = Arc::make_mut(&mut chunk.pairs);
-                for (slot, pair) in pairs[window.pairs.clone()].iter_mut().zip(local.pairs.iter()) {
-                    *slot = LinePair { base: window.base.start + pair.base, new: window.new.start + pair.new,
-                        spans: pair.spans.clone() };
+                for (slot, pair) in pairs[window.pairs.clone()]
+                    .iter_mut()
+                    .zip(local.pairs.iter())
+                {
+                    *slot = LinePair {
+                        base: window.base.start + pair.base,
+                        new: window.new.start + pair.new,
+                        spans: pair.spans.clone(),
+                    };
                 }
                 if local.new != window.new.len() {
                     for pair in &mut pairs[window.pairs.end..] {
@@ -431,17 +520,31 @@ impl DiffState {
                 return;
             }
         }
-        let prefix = Chunk::changed_part(0..window.base.start, 0..window.new.start, &chunk.pairs[..window.pairs.start]);
-        let suffix = Chunk::changed_part(window.base.end..chunk.base, window.new.end..chunk.new, &chunk.pairs[window.pairs.end..]);
+        let prefix = Chunk::changed_part(
+            0..window.base.start,
+            0..window.new.start,
+            &chunk.pairs[..window.pairs.start],
+        );
+        let suffix = Chunk::changed_part(
+            window.base.end..chunk.base,
+            window.new.end..chunk.new,
+            &chunk.pairs[window.pairs.end..],
+        );
         let mut replacement = Vec::with_capacity(middle.len() + 4);
         // Include neighbouring equal runs so equalities at either edge merge.
         let start = index.saturating_sub(1);
         let end = (index + 2).min(self.chunks.len());
-        if start < index { push_chunk(&mut replacement, self.chunks[start].clone()); }
+        if start < index {
+            push_chunk(&mut replacement, self.chunks[start].clone());
+        }
         push_chunk(&mut replacement, prefix);
-        for chunk in middle { push_chunk(&mut replacement, chunk); }
+        for chunk in middle {
+            push_chunk(&mut replacement, chunk);
+        }
         push_chunk(&mut replacement, suffix);
-        if index + 1 < end { push_chunk(&mut replacement, self.chunks[index + 1].clone()); }
+        if index + 1 < end {
+            push_chunk(&mut replacement, self.chunks[index + 1].clone());
+        }
         self.chunks.splice(start..end, replacement);
     }
 
@@ -454,7 +557,10 @@ impl DiffState {
         let (mut base, mut new, mut equal) = (0, 0, 0);
         for chunk in &self.chunks {
             if chunk.equal {
-                let matched = chunk.base.min(base_lines.saturating_sub(base)).min(new_lines.saturating_sub(new));
+                let matched = chunk
+                    .base
+                    .min(base_lines.saturating_sub(base))
+                    .min(new_lines.saturating_sub(new));
                 let base_unterminated = !base_ends_empty && base + matched == base_lines;
                 let new_unterminated = !new_ends_empty && new + matched == new_lines;
                 equal += matched.saturating_sub(usize::from(base_unterminated != new_unterminated));
@@ -508,12 +614,20 @@ impl DiffState {
             };
             if line < own_start + own_len {
                 let offset = line - own_start;
-                return other_start + if chunk.equal { offset } else { offset.min(other_len.saturating_sub(1)) };
+                return other_start
+                    + if chunk.equal {
+                        offset
+                    } else {
+                        offset.min(other_len.saturating_sub(1))
+                    };
             }
             base += chunk.base;
             new += chunk.new;
         }
-        let (own, other) = match from { Side::New => (new, base), Side::Base => (base, new) };
+        let (own, other) = match from {
+            Side::New => (new, base),
+            Side::Base => (base, new),
+        };
         other + line.saturating_sub(own)
     }
 
@@ -524,7 +638,9 @@ impl DiffState {
         }
         let (mut x, mut y) = (0, 0);
         for chunk in &self.chunks {
-            if chunk.equal && (0..chunk.base).any(|offset| base.line(x + offset) != new.line(y + offset)) {
+            if chunk.equal
+                && (0..chunk.base).any(|offset| base.line(x + offset) != new.line(y + offset))
+            {
                 return false;
             }
             x += chunk.base;
@@ -541,9 +657,16 @@ fn push_chunk(chunks: &mut Vec<Chunk>, chunk: Chunk) {
     if let Some(last) = chunks.last_mut() {
         if last.equal == chunk.equal {
             if !last.equal && !chunk.pairs.is_empty() {
-                last.pairs = last.pairs.iter().cloned().chain(chunk.pairs.iter().map(|pair| LinePair {
-                    base: last.base + pair.base, new: last.new + pair.new, spans: pair.spans.clone(),
-                })).collect();
+                last.pairs = last
+                    .pairs
+                    .iter()
+                    .cloned()
+                    .chain(chunk.pairs.iter().map(|pair| LinePair {
+                        base: last.base + pair.base,
+                        new: last.new + pair.new,
+                        spans: pair.spans.clone(),
+                    }))
+                    .collect();
             }
             last.base += chunk.base;
             last.new += chunk.new;
@@ -571,16 +694,32 @@ fn diff_region(
     edit_window: bool,
 ) -> Vec<Chunk> {
     if base_range.is_empty() || new_range.is_empty() {
-        return if base_range.is_empty() && new_range.is_empty() { Vec::new() } else {
-            vec![Chunk { base: base_range.len(), new: new_range.len(), equal: false, pairs: Arc::from([]) }]
+        return if base_range.is_empty() && new_range.is_empty() {
+            Vec::new()
+        } else {
+            vec![Chunk {
+                base: base_range.len(),
+                new: new_range.len(),
+                equal: false,
+                pairs: Arc::from([]),
+            }]
         };
     }
     let mut chunks = Vec::new();
     let runs = if edit_window && base_range.len() + new_range.len() > limits.window_lines {
-        vec![Run::Change { base: base_range.len(), new: new_range.len() }]
+        vec![Run::Change {
+            base: base_range.len(),
+            new: new_range.len(),
+        }]
     } else {
-        let base_ids: Vec<u64> = base_range.clone().map(|index| line_hash(&base.line(index))).collect();
-        let new_ids: Vec<u64> = new_range.clone().map(|index| line_hash(&new.line(index))).collect();
+        let base_ids: Vec<u64> = base_range
+            .clone()
+            .map(|index| line_hash(&base.line(index)))
+            .collect();
+        let new_ids: Vec<u64> = new_range
+            .clone()
+            .map(|index| line_hash(&new.line(index)))
+            .collect();
         diff(&base_ids, &new_ids, &mut WorkBudget::new(limits.work_units))
     };
     let (mut x, mut y) = (base_range.start, new_range.start);
@@ -588,7 +727,15 @@ fn diff_region(
     let flush = |chunks: &mut Vec<Chunk>, pending: &mut Option<(usize, usize, usize, usize)>| {
         if let Some((bx, by, removed, added)) = pending.take() {
             let pairs = pair_lines(base, bx..bx + removed, new, by..by + added, limits);
-            push_chunk(chunks, Chunk { base: removed, new: added, equal: false, pairs: pairs.into() });
+            push_chunk(
+                chunks,
+                Chunk {
+                    base: removed,
+                    new: added,
+                    equal: false,
+                    pairs: pairs.into(),
+                },
+            );
         }
     };
     for run in runs {
@@ -618,7 +765,10 @@ fn diff_region(
                 x += length;
                 y += length;
             }
-            Run::Change { base: removed, new: added } => {
+            Run::Change {
+                base: removed,
+                new: added,
+            } => {
                 let entry = pending.get_or_insert((x, y, 0, 0));
                 entry.2 += removed;
                 entry.3 += added;
@@ -654,13 +804,21 @@ fn pair_lines(
         // Weighted in-order matching by dynamic programming.
         let score = |i: usize, j: usize| {
             let value = similarity(&base_text[i], &new_text[j]);
-            if value >= PAIR_SIMILARITY { value } else { 0.0 }
+            if value >= PAIR_SIMILARITY {
+                value
+            } else {
+                0.0
+            }
         };
         let mut table = vec![vec![0f32; m + 1]; n + 1];
         for i in (0..n).rev() {
             for j in (0..m).rev() {
                 let pair = score(i, j);
-                let take = if pair > 0.0 { pair + table[i + 1][j + 1] } else { 0.0 };
+                let take = if pair > 0.0 {
+                    pair + table[i + 1][j + 1]
+                } else {
+                    0.0
+                };
                 table[i][j] = take.max(table[i + 1][j]).max(table[i][j + 1]);
             }
         }
@@ -678,11 +836,19 @@ fn pair_lines(
             }
         }
     } else {
-        chosen.extend((0..n.min(m)).filter(|&i| similarity(&base_text[i], &new_text[i]) >= PAIR_SIMILARITY).map(|i| (i, i)));
+        chosen.extend(
+            (0..n.min(m))
+                .filter(|&i| similarity(&base_text[i], &new_text[i]) >= PAIR_SIMILARITY)
+                .map(|i| (i, i)),
+        );
     }
     chosen
         .into_iter()
-        .map(|(i, j)| LinePair { base: i, new: j, spans: inline_spans(&base_text[i], &new_text[j]) })
+        .map(|(i, j)| LinePair {
+            base: i,
+            new: j,
+            spans: inline_spans(&base_text[i], &new_text[j]),
+        })
         .collect()
 }
 

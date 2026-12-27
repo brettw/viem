@@ -9,7 +9,11 @@ fn evaluate(source: &str) -> VimHighlights {
 
 fn gui(highlights: &VimHighlights, name: &str) -> (Option<VimColor>, Option<VimColor>, u16) {
     let resolved = highlights.resolve(name).unwrap();
-    (resolved.gui.foreground, resolved.gui.background, resolved.gui.flags)
+    (
+        resolved.gui.foreground,
+        resolved.gui.background,
+        resolved.gui.flags,
+    )
 }
 
 fn rgb(value: u32) -> Option<VimColor> {
@@ -21,12 +25,21 @@ fn defaults_match_gvim_light_state_and_follow_syncolor_links() {
     let highlights = evaluate("");
     assert_eq!(highlights.background(), VimBackground::Light);
     assert_eq!(gui(&highlights, "Comment"), (rgb(0x0000ff), None, 0));
-    assert_eq!(gui(&highlights, "Keyword"), (rgb(0xa52a2a), None, flags::BOLD));
+    assert_eq!(
+        gui(&highlights, "Keyword"),
+        (rgb(0xa52a2a), None, flags::BOLD)
+    );
     assert_eq!(highlights.resolve("Float").unwrap().group, "Constant");
     assert_eq!(gui(&highlights, "Search"), (None, rgb(0xffff00), 0));
-    assert_eq!(gui(&highlights, "StatusLine"), (None, None, flags::BOLD | flags::REVERSE));
+    assert_eq!(
+        gui(&highlights, "StatusLine"),
+        (None, None, flags::BOLD | flags::REVERSE)
+    );
     // Cursor uses Normal's colors, which gVim leaves to the platform.
-    assert_eq!(gui(&highlights, "Cursor"), (Some(VimColor::Background), Some(VimColor::Foreground), 0));
+    assert_eq!(
+        gui(&highlights, "Cursor"),
+        (Some(VimColor::Background), Some(VimColor::Foreground), 0)
+    );
     assert!(!highlights.defined_by_scheme("Comment"));
 }
 
@@ -40,14 +53,20 @@ fn highlight_commands_merge_unlink_clear_and_respect_link_precedence() {
          hi Normal guifg=#eeeeee guibg='dark blue'\nhi Ignore guifg=bg\n",
     );
     assert_eq!(gui(&highlights, "Search"), (None, rgb(0xffff00), 0));
-    assert_eq!(gui(&highlights, "Statement"), (rgb(0xff0000), None, flags::BOLD));
+    assert_eq!(
+        gui(&highlights, "Statement"),
+        (rgb(0xff0000), None, flags::BOLD)
+    );
     assert_eq!(highlights.resolve("String").unwrap().group, "String");
     assert_eq!(gui(&highlights, "Comment"), (rgb(0x0000ff), None, 0));
     assert_eq!(gui(&highlights, "Identifier"), (None, None, 0));
     assert_eq!(highlights.resolve("Function").unwrap().group, "Identifier");
     assert_eq!(gui(&highlights, "Type"), (rgb(0x00ff00), None, flags::BOLD));
     assert_eq!(highlights.resolve("Foo").unwrap().group, "Comment");
-    assert_eq!(highlights.resolve("Bar").unwrap().gui, VimGuiAttributes::default());
+    assert_eq!(
+        highlights.resolve("Bar").unwrap().gui,
+        VimGuiAttributes::default()
+    );
     assert_eq!(gui(&highlights, "Ignore"), (rgb(0x00008b), None, 0));
     assert!(highlights.defined_by_scheme("Statement") && !highlights.defined_by_scheme("Constant"));
 }
@@ -68,7 +87,10 @@ fn background_branches_and_reloads_follow_vim_recursion_guard() {
     // Without a name, 'background' restores defaults the scheme left alone and
     // reapplies syncolor.vim, as Vim does.
     assert_eq!(gui(&unnamed, "Search"), (None, rgb(0xff0000), 0));
-    assert_eq!(gui(&unnamed, "Statement"), (rgb(0xffff60), None, flags::BOLD));
+    assert_eq!(
+        gui(&unnamed, "Statement"),
+        (rgb(0xffff60), None, flags::BOLD)
+    );
     assert_eq!(gui(&unnamed, "LineNr"), (rgb(0xffff00), None, 0));
 }
 
@@ -93,8 +115,14 @@ fn helper_functions_dictionaries_and_execute_generate_highlights() {
         "if (has('termguicolors') && &termguicolors) || &t_Co >= 256\n  hi Title guifg=#010203\nendif\n",
         "if has('nvim')\n  lua require('x').setup()\nendif\n",
     ));
-    assert_eq!(gui(&highlights, "Normal"), (rgb(0xebdbb2), rgb(0x1d2021), 0));
-    assert_eq!(gui(&highlights, "Comment"), (rgb(0xfb4934), None, flags::BOLD));
+    assert_eq!(
+        gui(&highlights, "Normal"),
+        (rgb(0xebdbb2), rgb(0x1d2021), 0)
+    );
+    assert_eq!(
+        gui(&highlights, "Comment"),
+        (rgb(0xfb4934), None, flags::BOLD)
+    );
     assert_eq!(gui(&highlights, "Todo").0, rgb(0xabcdef));
     assert_eq!(gui(&highlights, "Visual").1, rgb(0xfb4934));
     assert_eq!(highlights.resolve("Conditional").unwrap().group, "Comment");
@@ -114,7 +142,10 @@ fn unsupported_statements_are_reported_without_rejecting_the_scheme() {
     // Like Vim, keys before an invalid one are applied.
     assert_eq!(gui(&highlights, "Constant").0, rgb(0xff0000));
     assert_eq!(gui(&highlights, "Comment").0, rgb(0x0000ff));
-    let lines = warnings.iter().map(|warning| warning.line).collect::<Vec<_>>();
+    let lines = warnings
+        .iter()
+        .map(|warning| warning.line)
+        .collect::<Vec<_>>();
     assert_eq!(lines, [3, 4, 5, 6], "{warnings:?}");
     // Budgets still end evaluation. `range()` charges its length up front.
     let looping = b"while 1\n  let s:items = range(999999)\nendwhile\n";
@@ -138,29 +169,94 @@ fn color_names_follow_vim_tables() {
 /// directory of color schemes (for example `/usr/share/vim/vim91/colors`).
 #[test]
 fn installed_vim_resolves_the_same_gui_colors() {
-    let Ok(directory) = std::env::var("VIEM_VIM_COLORS") else { return };
+    let Ok(directory) = std::env::var("VIEM_VIM_COLORS") else {
+        return;
+    };
     let vim = std::env::var("VIEM_VIM").unwrap_or_else(|_| "vim".into());
     let groups = [
-        "Normal", "Comment", "Constant", "String", "Character", "Number", "Boolean", "Float", "Identifier",
-        "Function", "Statement", "Conditional", "Repeat", "Label", "Operator", "Keyword", "Exception",
-        "PreProc", "Include", "Define", "Macro", "PreCondit", "Type", "StorageClass", "Structure", "Typedef",
-        "Special", "SpecialChar", "Tag", "Delimiter", "SpecialComment", "Debug", "Underlined", "Ignore",
-        "Error", "Todo", "Added", "Changed", "Removed", "Title", "Visual", "Search", "IncSearch", "CurSearch",
-        "StatusLine", "StatusLineNC", "LineNr", "CursorLineNr", "Cursor", "NonText", "SpecialKey",
-        "DiffAdd", "DiffChange", "DiffDelete", "DiffText", "Directory", "MatchParen", "Pmenu",
+        "Normal",
+        "Comment",
+        "Constant",
+        "String",
+        "Character",
+        "Number",
+        "Boolean",
+        "Float",
+        "Identifier",
+        "Function",
+        "Statement",
+        "Conditional",
+        "Repeat",
+        "Label",
+        "Operator",
+        "Keyword",
+        "Exception",
+        "PreProc",
+        "Include",
+        "Define",
+        "Macro",
+        "PreCondit",
+        "Type",
+        "StorageClass",
+        "Structure",
+        "Typedef",
+        "Special",
+        "SpecialChar",
+        "Tag",
+        "Delimiter",
+        "SpecialComment",
+        "Debug",
+        "Underlined",
+        "Ignore",
+        "Error",
+        "Todo",
+        "Added",
+        "Changed",
+        "Removed",
+        "Title",
+        "Visual",
+        "Search",
+        "IncSearch",
+        "CurSearch",
+        "StatusLine",
+        "StatusLineNC",
+        "LineNr",
+        "CursorLineNr",
+        "Cursor",
+        "NonText",
+        "SpecialKey",
+        "DiffAdd",
+        "DiffChange",
+        "DiffDelete",
+        "DiffText",
+        "Directory",
+        "MatchParen",
+        "Pmenu",
     ];
     let scratch = std::env::temp_dir().join(format!("viem-colors-{}", std::process::id()));
     std::fs::create_dir_all(scratch.join("colors")).unwrap();
-    let mut entries = std::fs::read_dir(&directory).unwrap().filter_map(Result::ok)
-        .map(|entry| entry.path()).filter(|path| path.extension().is_some_and(|ext| ext == "vim")).collect::<Vec<_>>();
+    let mut entries = std::fs::read_dir(&directory)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "vim"))
+        .collect::<Vec<_>>();
     entries.sort();
     let mut failures = Vec::new();
     for path in entries {
         let name = path.file_stem().unwrap().to_string_lossy().into_owned();
         let source = std::fs::read(&path).unwrap();
-        std::fs::write(scratch.join("colors").join(path.file_name().unwrap()), &source).unwrap();
+        std::fs::write(
+            scratch.join("colors").join(path.file_name().unwrap()),
+            &source,
+        )
+        .unwrap();
         let output = scratch.join("output.txt");
-        let list = groups.iter().map(|group| format!("'{group}'")).collect::<Vec<_>>().join(",");
+        let list = groups
+            .iter()
+            .map(|group| format!("'{group}'"))
+            .collect::<Vec<_>>()
+            .join(",");
         let probe = format!(
             "redir! > {} | for g in [{list}] | let i = synIDtrans(hlID(g)) | echo g synIDattr(i, 'fg#', 'gui') \
              synIDattr(i, 'bg#', 'gui') synIDattr(i, 'bold', 'gui') synIDattr(i, 'italic', 'gui') \
@@ -168,8 +264,27 @@ fn installed_vim_resolves_the_same_gui_colors() {
             output.display()
         );
         let status = std::process::Command::new(&vim)
-            .args(["-Nu", "NONE", "-i", "NONE", "-es", "--cmd", &format!("set rtp^={}", scratch.display())])
-            .args(["-c", "syntax on", "-c", "set termguicolors", "-c", &format!("colorscheme {name}"), "-c", &probe, "-c", "qa!"])
+            .args([
+                "-Nu",
+                "NONE",
+                "-i",
+                "NONE",
+                "-es",
+                "--cmd",
+                &format!("set rtp^={}", scratch.display()),
+            ])
+            .args([
+                "-c",
+                "syntax on",
+                "-c",
+                "set termguicolors",
+                "-c",
+                &format!("colorscheme {name}"),
+                "-c",
+                &probe,
+                "-c",
+                "qa!",
+            ])
             .env("TERM", "xterm-256color")
             .stdin(std::process::Stdio::null())
             .status()
@@ -188,7 +303,11 @@ fn installed_vim_resolves_the_same_gui_colors() {
             let fields = line.split(' ').collect::<Vec<_>>();
             if fields[0] == "background" {
                 if fields[1] != highlights.background().as_str() {
-                    failures.push(format!("{name}: background {} != {}", highlights.background().as_str(), fields[1]));
+                    failures.push(format!(
+                        "{name}: background {} != {}",
+                        highlights.background().as_str(),
+                        fields[1]
+                    ));
                 }
                 continue;
             }
@@ -196,10 +315,21 @@ fn installed_vim_resolves_the_same_gui_colors() {
             if fields[0] == "Cursor" && fields[1..].iter().all(|field| field.is_empty()) {
                 continue;
             }
-            let resolved = highlights.resolve(fields[0]).map(|resolved| resolved.gui).unwrap_or_default();
+            let resolved = highlights
+                .resolve(fields[0])
+                .map(|resolved| resolved.gui)
+                .unwrap_or_default();
             let flag = |bit: u16| if resolved.flags & bit != 0 { "1" } else { "" };
-            let actual = [fields[0].to_owned(), hex(resolved.foreground), hex(resolved.background),
-                flag(flags::BOLD).into(), flag(flags::ITALIC).into(), flag(flags::REVERSE).into(), flag(flags::UNDERLINE).into()].join(" ");
+            let actual = [
+                fields[0].to_owned(),
+                hex(resolved.foreground),
+                hex(resolved.background),
+                flag(flags::BOLD).into(),
+                flag(flags::ITALIC).into(),
+                flag(flags::REVERSE).into(),
+                flag(flags::UNDERLINE).into(),
+            ]
+            .join(" ");
             if !actual.eq_ignore_ascii_case(line) {
                 failures.push(format!("{name}: viem `{actual}` vim `{line}`"));
             }

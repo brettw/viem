@@ -120,9 +120,13 @@ impl HtmlTableCell {
     /// A formatting request cannot combine a raw HTML and a Markdown region.
     /// Check actual parser ownership rather than inferring it from line count.
     pub fn markdown_at(&self, range: Range<usize>) -> bool {
-        self.markdown || self.blocks
-            .get(self.blocks.partition_point(|b| b.range.end < range.start))
-            .is_some_and(|b| b.markdown && b.range.start <= range.start && range.end <= b.range.end)
+        self.markdown
+            || self
+                .blocks
+                .get(self.blocks.partition_point(|b| b.range.end < range.start))
+                .is_some_and(|b| {
+                    b.markdown && b.range.start <= range.start && range.end <= b.range.end
+                })
     }
 }
 
@@ -169,19 +173,29 @@ impl MarkdownTable {
     /// Block layout needs the outer grid. Pointer and accessibility queries
     /// can instead ask for an exact ancestor or the innermost grid here.
     pub(crate) fn at_offset(&self, offset: usize, id: Option<u64>) -> Option<&Self> {
-        self.at_offset_with_editability(offset, id).map(|(table, _)| table)
+        self.at_offset_with_editability(offset, id)
+            .map(|(table, _)| table)
     }
 
     /// A nested edit needs a reversible HTML path all the way to the root.
-    pub(crate) fn at_offset_with_editability(&self, offset: usize, id: Option<u64>) -> Option<(&Self, bool)> {
+    pub(crate) fn at_offset_with_editability(
+        &self,
+        offset: usize,
+        id: Option<u64>,
+    ) -> Option<(&Self, bool)> {
         let mut table = self;
         let mut editable = self.html.as_ref().is_none_or(|h| h.editable);
         while Some(table.id) != id {
-            let child = table.cell_at(offset)
+            let child = table
+                .cell_at(offset)
                 .and_then(|(_, cell)| cell.nested.as_deref())
-                .and_then(|children| children.get(children.partition_point(|t| t.range.end < offset)))
+                .and_then(|children| {
+                    children.get(children.partition_point(|t| t.range.end < offset))
+                })
                 .filter(|t| t.range.start <= offset);
-            let Some(child) = child else { return id.is_none().then_some((table, editable)); };
+            let Some(child) = child else {
+                return id.is_none().then_some((table, editable));
+            };
             editable &= table.html.is_some() && child.html.as_ref().is_some_and(|h| h.editable);
             table = child;
         }
@@ -211,16 +225,21 @@ impl MarkdownTable {
     pub(crate) fn cell_at(&self, offset: usize) -> Option<(&MarkdownTableRow, &MarkdownTableCell)> {
         if self.html.is_none() {
             let row = self.rows.get(self.rows.index_touching_point(offset)?)?;
-            let index = row.cells.partition_point(|cell| cell.range.start <= offset).checked_sub(1)?;
+            let index = row
+                .cells
+                .partition_point(|cell| cell.range.start <= offset)
+                .checked_sub(1)?;
             let cell = row.cells.get(index)?;
             return (offset <= cell.range.end).then_some((row, cell));
         }
         let mut r = self.rows.partition_point(|row| row.range.end < offset);
         while let Some(row) = self.rows.get(r).filter(|row| row.range.start <= offset) {
             let col = row.cells.partition_point(|cell| cell.range.end < offset);
-            if let Some(cell) = row.cells[col..].iter()
+            if let Some(cell) = row.cells[col..]
+                .iter()
                 .take_while(|cell| cell.range.start <= offset)
-                .find(|cell| !cell.missing) {
+                .find(|cell| !cell.missing)
+            {
                 return Some((row, cell));
             }
             r += 1;
@@ -235,22 +254,34 @@ fn shifted(range: &Range<usize>, delta: i128) -> Option<Range<usize>> {
     )
 }
 impl super::range_index::RangedItem for MarkdownTable {
-    fn range(&self) -> &Range<usize> { &self.range }
+    fn range(&self) -> &Range<usize> {
+        &self.range
+    }
     fn owned_heap_bytes(&self) -> usize {
         self.columns.capacity() * std::mem::size_of::<TableAlignment>()
-            + self.html.as_ref().map_or(0, |h| h.column_groups.capacity() * std::mem::size_of::<Range<usize>>())
+            + self.html.as_ref().map_or(0, |h| {
+                h.column_groups.capacity() * std::mem::size_of::<Range<usize>>()
+            })
     }
     fn visit_shared_memory(&self, visitor: &mut super::history_memory::MemoryVisitor<'_>) {
         self.rows.visit_retained_memory(visitor);
         self.source_rows.visit_retained_memory(visitor);
     }
     fn with_range(&self, range: Range<usize>) -> Self {
-        self.with_transform(range, 0, None).expect("valid table shift")
+        self.with_transform(range, 0, None)
+            .expect("valid table shift")
     }
-    fn with_transform(&self, range: Range<usize>, source_delta: i128, _: Option<u64>) -> Option<Self> {
+    fn with_transform(
+        &self,
+        range: Range<usize>,
+        source_delta: i128,
+        _: Option<u64>,
+    ) -> Option<Self> {
         let delta = range.start as i128 - self.range.start as i128;
         Some(Self {
-            id: self.id, range, source_range: shifted(&self.source_range, source_delta)?,
+            id: self.id,
+            range,
+            source_range: shifted(&self.source_range, source_delta)?,
             columns: self.columns.clone(),
             html: self.html.clone(),
             rows: self.rows.shifted(delta, source_delta)?,
@@ -267,7 +298,9 @@ impl super::range_index::RangedItem for MarkdownTableRow {
             + if self.html.is_some() {
                 self.cells.iter().filter(|cell| cell.html.is_some()).count()
                     * std::mem::size_of::<HtmlTableCell>()
-            } else { 0 }
+            } else {
+                0
+            }
     }
     fn visit_shared_memory(&self, visitor: &mut super::history_memory::MemoryVisitor<'_>) {
         if self.html.is_some() {
@@ -280,7 +313,10 @@ impl super::range_index::RangedItem for MarkdownTableRow {
         }
         for nested in self.cells.iter().filter_map(|cell| cell.nested.as_ref()) {
             let bytes = nested.capacity() * std::mem::size_of::<MarkdownTable>()
-                + nested.iter().map(|table| table.owned_heap_bytes()).sum::<usize>();
+                + nested
+                    .iter()
+                    .map(|table| table.owned_heap_bytes())
+                    .sum::<usize>();
             visitor.arc_owning_once(nested, bytes, |visitor| {
                 for table in nested.iter() {
                     table.visit_shared_memory(visitor);
@@ -311,7 +347,8 @@ impl super::range_index::RangedItem for MarkdownTableRow {
             }
             if let Some(tables) = &mut cell.nested {
                 for table in std::sync::Arc::make_mut(tables) {
-                    *table = table.with_transform(shifted(&table.range, delta)?, source_delta, None)?;
+                    *table =
+                        table.with_transform(shifted(&table.range, delta)?, source_delta, None)?;
                 }
             }
         }
@@ -413,7 +450,13 @@ pub enum TableEditIntent {
         anchor_row: usize,
         anchor_column: usize,
     },
-    SetCellsInlineProperty { table: u64, rows: Range<usize>, columns: Range<usize>, property: super::StyleProperty, enabled: bool },
+    SetCellsInlineProperty {
+        table: u64,
+        rows: Range<usize>,
+        columns: Range<usize>,
+        property: super::StyleProperty,
+        enabled: bool,
+    },
     SetCellsStrikethrough {
         table: u64,
         rows: Range<usize>,

@@ -142,7 +142,12 @@ pub(crate) struct NormalizedText {
 impl NormalizedText {
     /// Empty rich-parser input, built with `push_unit`.
     pub(crate) fn new(encoding: Encoding) -> Self {
-        Self { text: String::new(), units: LogicalUnits::default(), endings: Vec::new(), encoding }
+        Self {
+            text: String::new(),
+            units: LogicalUnits::default(),
+            endings: Vec::new(),
+            encoding,
+        }
     }
 }
 
@@ -281,10 +286,18 @@ pub(crate) fn normalize_literal(decoded: &DecodedText, format: FileFormat) -> No
     normalize_with_mapping(decoded, format, true)
 }
 
-fn normalize_with_mapping(decoded: &DecodedText, format: FileFormat, compact: bool) -> NormalizedText {
+fn normalize_with_mapping(
+    decoded: &DecodedText,
+    format: FileFormat,
+    compact: bool,
+) -> NormalizedText {
     let mut result = NormalizedText {
         text: String::with_capacity(decoded.text.len()),
-        units: if compact { LogicalUnits::literal() } else { LogicalUnits::default() },
+        units: if compact {
+            LogicalUnits::literal()
+        } else {
+            LogicalUnits::default()
+        },
         endings: Vec::new(),
         encoding: decoded.encoding,
     };
@@ -308,8 +321,14 @@ fn normalize_with_mapping(decoded: &DecodedText, format: FileFormat, compact: bo
         if is_ending {
             let source_start = span.source.start;
             let source_end = if is_crlf && format == FileFormat::Dos {
-                spans.next().expect("CRLF has a following scalar").source.end
-            } else { span.source.end };
+                spans
+                    .next()
+                    .expect("CRLF has a following scalar")
+                    .source
+                    .end
+            } else {
+                span.source.end
+            };
             result.text.push('\n');
             let normalized = normalized_start..result.text.len();
             result.push_unit(LogicalUnit {
@@ -348,20 +367,42 @@ mod tests {
 
     #[test]
     fn literal_normalization_keeps_long_lines_compact_and_matches_scalar_oracle() {
-        for encoding in [Encoding::Utf8, Encoding::Latin1, Encoding::Utf16Le, Encoding::Utf16Be] {
+        for encoding in [
+            Encoding::Utf8,
+            Encoding::Latin1,
+            Encoding::Utf16Le,
+            Encoding::Utf16Be,
+        ] {
             for format in [FileFormat::Unix, FileFormat::Dos, FileFormat::Mac] {
-                let text = format!("{}\r\n{}\r{}\n", "éa".repeat(10_000), "b".repeat(10_000), "c".repeat(10_000));
+                let text = format!(
+                    "{}\r\n{}\r{}\n",
+                    "éa".repeat(10_000),
+                    "b".repeat(10_000),
+                    "c".repeat(10_000)
+                );
                 let bytes = encoding.encode_fragment(&text).unwrap();
                 let decoded = encoding.decode(&bytes).unwrap();
                 let dense = normalize(&decoded, format);
                 let compact = normalize_literal(&decoded, format);
                 assert_eq!(compact.text, dense.text);
                 assert!(compact.unit_run_count() < 32);
-                assert_eq!(compact.endings.iter().map(|e| (&e.normalized, &e.source)).collect::<Vec<_>>(),
-                    dense.endings.iter().map(|e| (&e.normalized, &e.source)).collect::<Vec<_>>());
+                assert_eq!(
+                    compact
+                        .endings
+                        .iter()
+                        .map(|e| (&e.normalized, &e.source))
+                        .collect::<Vec<_>>(),
+                    dense
+                        .endings
+                        .iter()
+                        .map(|e| (&e.normalized, &e.source))
+                        .collect::<Vec<_>>()
+                );
                 for run in compact.unit_runs() {
-                    let start = dense.unit_partition_point(|unit| unit.normalized.start < run.normalized.start);
-                    let end = dense.unit_partition_point(|unit| unit.normalized.end <= run.normalized.end);
+                    let start = dense
+                        .unit_partition_point(|unit| unit.normalized.start < run.normalized.start);
+                    let end = dense
+                        .unit_partition_point(|unit| unit.normalized.end <= run.normalized.end);
                     assert_eq!(dense.unit(start).unwrap().source.start, run.source.start);
                     assert_eq!(dense.unit(end - 1).unwrap().source.end, run.source.end);
                 }

@@ -22,7 +22,10 @@ pub(super) struct MatchRules {
 
 impl MatchRules {
     pub(super) fn from_cpoptions(cpoptions: &str) -> Self {
-        Self { vi_compatible: cpoptions.contains('%'), ignore_backslashes: cpoptions.contains('M') }
+        Self {
+            vi_compatible: cpoptions.contains('%'),
+            ignore_backslashes: cpoptions.contains('M'),
+        }
     }
 }
 
@@ -87,12 +90,19 @@ pub(super) fn find_delimiter(
             } else {
                 let ends_continued = last_byte(lines, &range) == Some(b'\\');
                 let follows_continued = line.index() > 0
-                    && lines.line(line.index() - 1).is_some_and(|previous| last_byte(lines, &previous.content_range()) == Some(b'\\'));
+                    && lines.line(line.index() - 1).is_some_and(|previous| {
+                        last_byte(lines, &previous.content_range()) == Some(b'\\')
+                    });
                 if ends_continued || follows_continued {
                     // Vim's position for the start's quote parity: the step
                     // itself forward, one byte after it backward.
-                    let probe = (start_in_quotes == StartInQuotes::Maybe)
-                        .then(|| if search.forward { at } else { at + 1 });
+                    let probe = (start_in_quotes == StartInQuotes::Maybe).then(|| {
+                        if search.forward {
+                            at
+                        } else {
+                            at + 1
+                        }
+                    });
                     let (even, at_start) = count_quotes(lines, &range, probe);
                     toggles = Some(even);
                     if !even {
@@ -114,7 +124,9 @@ pub(super) fn find_delimiter(
                             toggles = Some(true);
                             if start_in_quotes == StartInQuotes::Maybe {
                                 inquote = at_start;
-                                if inquote { start_in_quotes = StartInQuotes::Yes; }
+                                if inquote {
+                                    start_in_quotes = StartInQuotes::Yes;
+                                }
                             } else if search.forward {
                                 inquote = true;
                             }
@@ -155,7 +167,9 @@ pub(super) fn find_delimiter(
                 if inquote && start_in_quotes != StartInQuotes::Yes {
                     continue;
                 }
-                if !rules.ignore_backslashes && (backslashes_before(lines, at, range.start) % 2 == 1) != search.escaped {
+                if !rules.ignore_backslashes
+                    && (backslashes_before(lines, at, range.start) % 2 == 1) != search.escaped
+                {
                     continue;
                 }
                 if character == search.nested {
@@ -173,9 +187,17 @@ pub(super) fn find_delimiter(
 
 /// Vim's skip over `'x'` and `'\x'` from either quote, compared bytewise as
 /// Vim does. Returns the other quote, where the scan resumes.
-fn character_literal(lines: &HardLineSnapshot, at: usize, range: &Range<usize>, forward: bool) -> Option<usize> {
-    let byte = |offset: usize| (range.start <= offset && offset < range.end)
-        .then(|| lines.byte_chunk_at(offset).first().copied()).flatten();
+fn character_literal(
+    lines: &HardLineSnapshot,
+    at: usize,
+    range: &Range<usize>,
+    forward: bool,
+) -> Option<usize> {
+    let byte = |offset: usize| {
+        (range.start <= offset && offset < range.end)
+            .then(|| lines.byte_chunk_at(offset).first().copied())
+            .flatten()
+    };
     let target = if forward {
         byte(at + 1)?;
         if byte(at + 1) == Some(b'\\') && byte(at + 2).is_some() && byte(at + 3) == Some(b'\'') {
@@ -191,7 +213,8 @@ fn character_literal(lines: &HardLineSnapshot, at: usize, range: &Range<usize>, 
         }
         if byte(at - 2) == Some(b'\'') {
             at - 2
-        } else if byte(at - 2) == Some(b'\\') && at - range.start > 2 && byte(at - 3) == Some(b'\'') {
+        } else if byte(at - 2) == Some(b'\\') && at - range.start > 2 && byte(at - 3) == Some(b'\'')
+        {
             at - 3
         } else {
             return None;
@@ -203,7 +226,11 @@ fn character_literal(lines: &HardLineSnapshot, at: usize, range: &Range<usize>, 
 
 /// Whether the line holds an even number of double quotes, skipping `\"`,
 /// `\\` and `'"'`, and that parity just before `probe` when the scan reaches it.
-fn count_quotes(lines: &HardLineSnapshot, range: &Range<usize>, probe: Option<usize>) -> (bool, Option<bool>) {
+fn count_quotes(
+    lines: &HardLineSnapshot,
+    range: &Range<usize>,
+    probe: Option<usize>,
+) -> (bool, Option<bool>) {
     // Vim starts this count at -1, so an odd running count means even quotes.
     let mut count = -1i64;
     let mut at_start = None;
@@ -221,15 +248,23 @@ fn count_quotes(lines: &HardLineSnapshot, range: &Range<usize>, probe: Option<us
             let position = at + offset;
             if quote_after_apostrophe {
                 // A quote between apostrophes, as in '"', is not counted.
-                if byte != b'\'' { count += 1; }
+                if byte != b'\'' {
+                    count += 1;
+                }
                 quote_after_apostrophe = false;
             }
             if skip {
                 skip = false;
             } else {
-                if probe == Some(position) { at_start = Some(count & 1 == 1); }
+                if probe == Some(position) {
+                    at_start = Some(count & 1 == 1);
+                }
                 if byte == b'"' {
-                    if previous == Some(b'\'') { quote_after_apostrophe = true; } else { count += 1; }
+                    if previous == Some(b'\'') {
+                        quote_after_apostrophe = true;
+                    } else {
+                        count += 1;
+                    }
                 } else if byte == b'\\' {
                     skip = true;
                 }
@@ -238,7 +273,9 @@ fn count_quotes(lines: &HardLineSnapshot, range: &Range<usize>, probe: Option<us
         }
         at += length;
     }
-    if quote_after_apostrophe { count += 1; }
+    if quote_after_apostrophe {
+        count += 1;
+    }
     (count & 1 == 1, at_start)
 }
 
@@ -247,7 +284,11 @@ fn backslashes_before(lines: &HardLineSnapshot, mut at: usize, start: usize) -> 
     while at > start {
         let chunk = lines.byte_chunk_before(at);
         let available = chunk.len().min(at - start);
-        let run = chunk[chunk.len() - available..].iter().rev().take_while(|byte| **byte == b'\\').count();
+        let run = chunk[chunk.len() - available..]
+            .iter()
+            .rev()
+            .take_while(|byte| **byte == b'\\')
+            .count();
         count += run;
         if run < available || available == 0 {
             break;
@@ -258,14 +299,17 @@ fn backslashes_before(lines: &HardLineSnapshot, mut at: usize, start: usize) -> 
 }
 
 fn last_byte(lines: &HardLineSnapshot, range: &Range<usize>) -> Option<u8> {
-    (!range.is_empty()).then(|| lines.byte_chunk_before(range.end).last().copied()).flatten()
+    (!range.is_empty())
+        .then(|| lines.byte_chunk_before(range.end).last().copied())
+        .flatten()
 }
 
 /// Leaves are scalar-aligned, so the first scalar is within the chunk.
 fn first_char(lines: &HardLineSnapshot, at: usize) -> Option<char> {
     let chunk = lines.byte_chunk_at(at);
     let prefix = &chunk[..chunk.len().min(4)];
-    let valid = std::str::from_utf8(prefix).map_or_else(|error| error.valid_up_to(), |_| prefix.len());
+    let valid =
+        std::str::from_utf8(prefix).map_or_else(|error| error.valid_up_to(), |_| prefix.len());
     std::str::from_utf8(&prefix[..valid]).ok()?.chars().next()
 }
 
@@ -283,12 +327,31 @@ pub(super) fn delimiter_pair(delimiter: char) -> Option<(char, char, bool)> {
 }
 
 /// Vim's `%` from a delimiter at `at`: the partner with the same escaping.
-pub(super) fn matching_delimiter(lines: &HardLineSnapshot, at: usize, rules: MatchRules) -> Option<usize> {
+pub(super) fn matching_delimiter(
+    lines: &HardLineSnapshot,
+    at: usize,
+    rules: MatchRules,
+) -> Option<usize> {
     let line: HardLineInfo = lines.line_at_offset(at).ok()?;
     let (opening, closing, opens) = delimiter_pair(first_char(lines, at)?)?;
-    let escaped = !rules.ignore_backslashes && backslashes_before(lines, at, line.content_range().start) % 2 == 1;
-    let (target, nested) = if opens { (closing, opening) } else { (opening, closing) };
-    find_delimiter(lines, at, DelimiterSearch { target, nested, forward: opens, escaped }, rules)
+    let escaped = !rules.ignore_backslashes
+        && backslashes_before(lines, at, line.content_range().start) % 2 == 1;
+    let (target, nested) = if opens {
+        (closing, opening)
+    } else {
+        (opening, closing)
+    };
+    find_delimiter(
+        lines,
+        at,
+        DelimiterSearch {
+            target,
+            nested,
+            forward: opens,
+            escaped,
+        },
+        rules,
+    )
 }
 
 #[cfg(test)]

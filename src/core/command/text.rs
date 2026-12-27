@@ -165,7 +165,8 @@ pub(crate) fn last_non_blank(text: &str, lines: &HardLineSnapshot, offset: usize
     let start = line_start(lines, offset);
     let end = line_end(lines, offset);
     text[start..end]
-        .grapheme_indices(true).rfind(|(_, grapheme)| !grapheme.chars().all(char::is_whitespace))
+        .grapheme_indices(true)
+        .rfind(|(_, grapheme)| !grapheme.chars().all(char::is_whitespace))
         .map_or(start, |(relative, _)| start + relative)
 }
 
@@ -212,33 +213,46 @@ pub(crate) fn normalize_normal_cursor_snapshot(lines: &HardLineSnapshot, offset:
     offset
 }
 
-pub(crate) fn move_horizontal(
-    lines: &HardLineSnapshot,
-    offset: usize,
-    amount: isize,
-) -> usize {
+pub(crate) fn move_horizontal(lines: &HardLineSnapshot, offset: usize, amount: isize) -> usize {
     // Compatibility callers can supply a stale byte ordinal. Floor once using
     // local tree boundaries, then keep every step inside this exact hard line.
     let mut offset = offset.min(lines.text_length());
-    while lines.byte_chunk_at(offset).first().is_some_and(|byte| byte & 0xc0 == 0x80) {
+    while lines
+        .byte_chunk_at(offset)
+        .first()
+        .is_some_and(|byte| byte & 0xc0 == 0x80)
+    {
         offset -= 1;
     }
     if !lines.is_grapheme_boundary(offset) {
         offset = lines.previous_grapheme_boundary(offset).unwrap_or(0);
     }
     let mut position = normalize_normal_cursor_snapshot(lines, offset);
-    let range = lines.line_at_offset(position).expect("normalized command boundary").content_range();
+    let range = lines
+        .line_at_offset(position)
+        .expect("normalized command boundary")
+        .content_range();
     if amount > 0 {
         for _ in 0..amount as usize {
-            let Some(next) = lines.next_grapheme_boundary(position) else { break; };
-            if next >= range.end { break; }
+            let Some(next) = lines.next_grapheme_boundary(position) else {
+                break;
+            };
+            if next >= range.end {
+                break;
+            }
             position = next;
         }
     } else {
         for _ in 0..amount.unsigned_abs() {
-            if position <= range.start { break; }
-            let Some(previous) = lines.previous_grapheme_boundary(position) else { break; };
-            if previous < range.start { break; }
+            if position <= range.start {
+                break;
+            }
+            let Some(previous) = lines.previous_grapheme_boundary(position) else {
+                break;
+            };
+            if previous < range.start {
+                break;
+            }
             position = previous;
         }
     }
@@ -254,24 +268,40 @@ pub(crate) fn move_arrow_horizontal(
 ) -> usize {
     let mut position = normalize_normal_cursor_snapshot(lines, offset);
     for _ in 0..amount.unsigned_abs() {
-        let line = lines.line_at_offset(position).expect("normalized command boundary");
+        let line = lines
+            .line_at_offset(position)
+            .expect("normalized command boundary");
         let range = line.content_range();
         let target = if amount > 0 {
             match lines.next_grapheme_boundary(position) {
                 Some(next) if next < range.end => Some(next),
-                _ => lines.line(line.index().saturating_add(1)).map(|next| next.content_range().start),
+                _ => lines
+                    .line(line.index().saturating_add(1))
+                    .map(|next| next.content_range().start),
             }
         } else if position > range.start {
             lines.previous_grapheme_boundary(position)
         } else {
-            line.index().checked_sub(1).and_then(|index| lines.line(index)).map(|previous| {
-                let range = previous.content_range();
-                if range.is_empty() { range.start }
-                else { lines.previous_grapheme_boundary(range.end).unwrap_or(range.start) }
-            })
+            line.index()
+                .checked_sub(1)
+                .and_then(|index| lines.line(index))
+                .map(|previous| {
+                    let range = previous.content_range();
+                    if range.is_empty() {
+                        range.start
+                    } else {
+                        lines
+                            .previous_grapheme_boundary(range.end)
+                            .unwrap_or(range.start)
+                    }
+                })
         };
-        let Some(target) = target else { break; };
-        if target == position { break; }
+        let Some(target) = target else {
+            break;
+        };
+        if target == position {
+            break;
+        }
         position = target;
     }
     position
@@ -346,10 +376,14 @@ pub(crate) fn move_word_forward(text: &str, offset: usize, big_word: bool, count
         if index >= items.len() {
             return text.len();
         }
-        let empty_line = |index: usize| text[items[index].0..items[index].1] == *"\n"
-            && (index == 0 || text[items[index - 1].0..items[index - 1].1] == *"\n");
+        let empty_line = |index: usize| {
+            text[items[index].0..items[index].1] == *"\n"
+                && (index == 0 || text[items[index - 1].0..items[index - 1].1] == *"\n")
+        };
         let class = class_for(big_word, items[index].2);
-        if empty_line(index) { index += 1; }
+        if empty_line(index) {
+            index += 1;
+        }
         if class != WordClass::White {
             while index < items.len() && class_for(big_word, items[index].2) == class {
                 index += 1;
@@ -368,25 +402,38 @@ pub(crate) fn move_word_end(text: &str, offset: usize, big_word: bool, count: us
 
 fn word_end(text: &str, offset: usize, big_word: bool, count: usize, stop: bool) -> usize {
     let items = graphemes(text);
-    if items.is_empty() { return 0; }
-    let mut index = items.iter().position(|(start, end, _)| *start <= offset && offset < *end)
+    if items.is_empty() {
+        return 0;
+    }
+    let mut index = items
+        .iter()
+        .position(|(start, end, _)| *start <= offset && offset < *end)
         .unwrap_or(items.len() - 1);
     let mut last_nonwhite = index;
     for iteration in 0..count.max(1).min(items.len().saturating_add(1)) {
-        if iteration > 0 || !stop { index += 1; }
-        while index < items.len() && items[index].2 == WordClass::White { index += 1; }
+        if iteration > 0 || !stop {
+            index += 1;
+        }
+        while index < items.len() && items[index].2 == WordClass::White {
+            index += 1;
+        }
         // A final file terminator is not a word. Exhausting a motion still
         // consumes trailing spaces and real empty rows, but keeps a lone
         // final line ending outside its inclusive endpoint.
         if index >= items.len() {
             let mut last = items.len() - 1;
-            if &text[items[last].0..items[last].1] == "\n" && last > 0
+            if &text[items[last].0..items[last].1] == "\n"
+                && last > 0
                 && &text[items[last - 1].0..items[last - 1].1] != "\n"
-            { last -= 1; }
+            {
+                last -= 1;
+            }
             return items[last.max(last_nonwhite)].0;
         }
         let class = class_for(big_word, items[index].2);
-        while index + 1 < items.len() && class_for(big_word, items[index + 1].2) == class { index += 1; }
+        while index + 1 < items.len() && class_for(big_word, items[index + 1].2) == class {
+            index += 1;
+        }
         last_nonwhite = index;
     }
     items[index].0
@@ -405,12 +452,16 @@ pub(crate) fn move_word_backward(text: &str, offset: usize, big_word: bool, coun
         if iteration > 0 && index > 0 {
             index -= 1;
         }
-        let empty_line = |index: usize| text[items[index].0..items[index].1] == *"\n"
-            && (index == 0 || text[items[index - 1].0..items[index - 1].1] == *"\n");
+        let empty_line = |index: usize| {
+            text[items[index].0..items[index].1] == *"\n"
+                && (index == 0 || text[items[index - 1].0..items[index - 1].1] == *"\n")
+        };
         while index > 0 && items[index].2 == WordClass::White && !empty_line(index) {
             index -= 1;
         }
-        if empty_line(index) { continue; }
+        if empty_line(index) {
+            continue;
+        }
         let class = class_for(big_word, items[index].2);
         while index > 0 && class_for(big_word, items[index - 1].2) == class {
             index -= 1;
@@ -564,22 +615,35 @@ fn find_character_impl(
 /// is intentionally absent from their logical text. Reuse that ownership
 /// instead of interpreting the entire projection as one blank-line paragraph.
 pub(crate) fn move_document_paragraph(
-    document: &crate::document::Document, offset: usize, forward: bool, count: usize,
+    document: &crate::document::Document,
+    offset: usize,
+    forward: bool,
+    count: usize,
 ) -> usize {
     let lines = document.hard_line_snapshot();
-    if !document.format().is_markdown() { return move_paragraph(&lines, offset, forward, count); }
+    if !document.format().is_markdown() {
+        return move_paragraph(&lines, offset, forward, count);
+    }
     let mut at = offset;
     for _ in 0..count.max(1) {
-        let Ok(paragraph) = document.paragraph_range_at(at) else { break; };
+        let Ok(paragraph) = document.paragraph_range_at(at) else {
+            break;
+        };
         let next = if forward {
-            lines.next_grapheme_boundary(paragraph.end).unwrap_or(lines.text_length())
-        } else if at > paragraph.start { paragraph.start }
-        else {
-            lines.previous_grapheme_boundary(paragraph.start)
+            lines
+                .next_grapheme_boundary(paragraph.end)
+                .unwrap_or(lines.text_length())
+        } else if at > paragraph.start {
+            paragraph.start
+        } else {
+            lines
+                .previous_grapheme_boundary(paragraph.start)
                 .and_then(|previous| document.paragraph_range_at(previous).ok())
                 .map_or(0, |previous| previous.start)
         };
-        if next == at { break; }
+        if next == at {
+            break;
+        }
         at = next;
     }
     at
@@ -728,7 +792,8 @@ pub(crate) fn move_sentence(
             starts.sort_unstable();
             starts.dedup();
             position = starts
-                .into_iter().rfind(|start| *start < position)
+                .into_iter()
+                .rfind(|start| *start < position)
                 .unwrap_or(0);
         }
         if position == previous_position {

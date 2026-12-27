@@ -21,9 +21,14 @@ impl<P: TextMeasurementProvider> Core<P> {
         demand: &LayoutDemand,
         requested: Range<usize>,
     ) -> InputLayoutRequestIdentity {
-        let materialized_text = self.views.get(&view_id).and_then(|view| view.layout.snapshot())
+        let materialized_text = self
+            .views
+            .get(&view_id)
+            .and_then(|view| view.layout.snapshot())
             .map(|snapshot| match &snapshot.coverage {
-                LayoutCoverage::FullDocument { .. } => vec![0..self.document.projection().text_tree().byte_len()],
+                LayoutCoverage::FullDocument { .. } => {
+                    vec![0..self.document.projection().text_tree().byte_len()]
+                }
                 LayoutCoverage::PartialHardLines { text_ranges, .. } => text_ranges.clone(),
             });
         InputLayoutRequestIdentity {
@@ -46,7 +51,9 @@ impl<P: TextMeasurementProvider> Core<P> {
         self.focus_view(view_id);
         if !matches!(
             event,
-            CoreEvent::Input(_) | CoreEvent::InputWithClipboard { .. } | CoreEvent::PasteAtPointer { .. }
+            CoreEvent::Input(_)
+                | CoreEvent::InputWithClipboard { .. }
+                | CoreEvent::PasteAtPointer { .. }
         ) {
             return self.handle(view_id, event);
         }
@@ -69,7 +76,8 @@ impl<P: TextMeasurementProvider> Core<P> {
             let Some(requested) = self.input_layout_region(view_id, &demand)? else {
                 return Err(LayoutMotionError::OutsideMaterializedCoverage(demand).into());
             };
-            let request_identity = self.input_layout_request_identity(view_id, &demand, requested.clone());
+            let request_identity =
+                self.input_layout_request_identity(view_id, &demand, requested.clone());
             if previous_request.as_ref() == Some(&request_identity) {
                 // Preserve the typed failure if a provider cannot make more
                 // geometry available; never publish the tentative command.
@@ -140,36 +148,47 @@ impl<P: TextMeasurementProvider> Core<P> {
         // Diff mode's collapsed context hides zero-height runs, which these
         // counts cross without including.
         let layout = &view.layout;
-        let additional_lines = demand.minimum_additional_visual_rows()
+        let additional_lines = demand
+            .minimum_additional_visual_rows()
             .saturating_mul(visible_lines.map_or(1, |lines| layout.visible_line_count(lines)))
             .div_ceil(visible_rows.max(1));
-        let extension = layout.visible_line_count(needed.clone())
+        let extension = layout
+            .visible_line_count(needed.clone())
             .max(additional_lines)
             .clamp(MIN_OVERSCAN_LINES, MAX_EXTENSION_LINES);
         let materialized = demand.materialized_hard_lines();
         let count = snapshot.coverage.document_hard_line_count();
         let mut requested = layout.step_visible_lines(needed.start, MIN_OVERSCAN_LINES, false)
-            ..layout.step_visible_lines(needed.end.min(count), MIN_OVERSCAN_LINES, true).min(count);
+            ..layout
+                .step_visible_lines(needed.end.min(count), MIN_OVERSCAN_LINES, true)
+                .min(count);
         if matches!(
             demand.edge(),
             LayoutDemandEdge::Before | LayoutDemandEdge::Both
         ) {
-            requested.start = requested
-                .start
-                .min(layout.step_visible_lines(materialized.start, extension, false));
+            requested.start = requested.start.min(layout.step_visible_lines(
+                materialized.start,
+                extension,
+                false,
+            ));
         }
         if matches!(
             demand.edge(),
             LayoutDemandEdge::After | LayoutDemandEdge::Both
         ) {
-            requested.end = requested
-                .end
-                .max(layout.step_visible_lines(materialized.end.min(count), extension, true).min(count));
+            requested.end = requested.end.max(
+                layout
+                    .step_visible_lines(materialized.end.min(count), extension, true)
+                    .min(count),
+            );
         }
         // A viewport scrolled far from its caret or an extreme counted motion
         // can require two distant bands. Report the structured layout error
         // instead of capturing their whole hull on a synchronous host turn.
-        Ok((layout.visible_line_count(requested.clone()) <= MAX_INPUT_LAYOUT_LINES).then_some(requested))
+        Ok(
+            (layout.visible_line_count(requested.clone()) <= MAX_INPUT_LAYOUT_LINES)
+                .then_some(requested),
+        )
     }
 
     pub(super) fn satisfy_input_layout_demand(
@@ -188,14 +207,19 @@ impl<P: TextMeasurementProvider> Core<P> {
         // continuation checkpoint laid out for a stale configuration.
         self.poll_syntax();
         let deferred = std::mem::replace(&mut self.syntax_poll_deferred, true);
-        let satisfied = self.satisfy_long_line_input_demand(view_id, demand, top, height, preserved_anchor);
+        let satisfied =
+            self.satisfy_long_line_input_demand(view_id, demand, top, height, preserved_anchor);
         self.syntax_poll_deferred = deferred;
         if satisfied? {
             return Ok(());
         }
         let mut region = ViewportLayoutRegion::new(requested, top, height)?;
-        if let Some((offset, x)) = demand.horizontal_focus() { region = region.with_horizontal_focus(offset, x); }
-        if demand.requires_complete_horizontal_geometry() { region = region.with_complete_horizontal_geometry(); }
+        if let Some((offset, x)) = demand.horizontal_focus() {
+            region = region.with_horizontal_focus(offset, x);
+        }
+        if demand.requires_complete_horizontal_geometry() {
+            region = region.with_complete_horizontal_geometry();
+        }
         let request = self.prepare_view_layout_job(
             view_id,
             LayoutJobPriority::NewlyExposedRows,
@@ -209,9 +233,15 @@ impl<P: TextMeasurementProvider> Core<P> {
         self.install_view_layout_job(view_id, candidate)?;
         let view = self.views.get_mut(&view_id).expect("validated view");
         view.viewport_anchor = preserved_anchor;
-        if demand.horizontal_focus().is_some() && preserved_anchor.is_some_and(|anchor|
-            view.layout.snapshot().is_some_and(|snapshot|
-                !snapshot.coverage.contains_text_offset(anchor.anchor.offset()))) {
+        if demand.horizontal_focus().is_some()
+            && preserved_anchor.is_some_and(|anchor| {
+                view.layout.snapshot().is_some_and(|snapshot| {
+                    !snapshot
+                        .coverage
+                        .contains_text_offset(anchor.anchor.offset())
+                })
+            })
+        {
             // A distant Ex endpoint is temporary preparation geometry. Keep
             // the old viewport until submission chooses its final presentation.
             view.layout.set_viewport_top(top)?;
@@ -239,20 +269,43 @@ impl<P: TextMeasurementProvider> Core<P> {
         }
         let (line, hard_line, required) = {
             let view = &self.views[&view_id];
-            if !view.layout.wrap() { return Ok(false); }
+            if !view.layout.wrap() {
+                return Ok(false);
+            }
             let snapshot = view.layout.snapshot().ok_or(LayoutError::NoRows)?;
-            let before = matches!(demand.edge(), LayoutDemandEdge::Before | LayoutDemandEdge::Both)
-                .then(|| snapshot.rows.first()).flatten()
-                .filter(|row| row.text_range.start > row.hard_line_range.start)
-                .and_then(|row| self.document.previous_grapheme_boundary(row.text_range.start)
-                    .map(|focus| (row.hard_line_range.clone(), row.hard_line_index, focus)));
-            let after = matches!(demand.edge(), LayoutDemandEdge::After | LayoutDemandEdge::Both)
-                .then(|| snapshot.rows.last()).flatten()
-                .filter(|row| row.text_range.end < row.hard_line_range.end)
-                .and_then(|row| self.document.next_grapheme_boundary(row.text_range.end)
-                    .map(|focus| (row.hard_line_range.clone(), row.hard_line_index, focus)));
-            let Some((line, hard_line, focus)) = before.or(after) else { return Ok(false); };
-            if !self.lays_out_in_slices(&view.layout, inspect_layout_provider(&view.engine), hard_line, &line) {
+            let before = matches!(
+                demand.edge(),
+                LayoutDemandEdge::Before | LayoutDemandEdge::Both
+            )
+            .then(|| snapshot.rows.first())
+            .flatten()
+            .filter(|row| row.text_range.start > row.hard_line_range.start)
+            .and_then(|row| {
+                self.document
+                    .previous_grapheme_boundary(row.text_range.start)
+                    .map(|focus| (row.hard_line_range.clone(), row.hard_line_index, focus))
+            });
+            let after = matches!(
+                demand.edge(),
+                LayoutDemandEdge::After | LayoutDemandEdge::Both
+            )
+            .then(|| snapshot.rows.last())
+            .flatten()
+            .filter(|row| row.text_range.end < row.hard_line_range.end)
+            .and_then(|row| {
+                self.document
+                    .next_grapheme_boundary(row.text_range.end)
+                    .map(|focus| (row.hard_line_range.clone(), row.hard_line_index, focus))
+            });
+            let Some((line, hard_line, focus)) = before.or(after) else {
+                return Ok(false);
+            };
+            if !self.lays_out_in_slices(
+                &view.layout,
+                inspect_layout_provider(&view.engine),
+                hard_line,
+                &line,
+            ) {
                 return Ok(false);
             }
             let mut required = focus..focus;
@@ -263,41 +316,65 @@ impl<P: TextMeasurementProvider> Core<P> {
             for offset in std::iter::once(view.commands.cursor())
                 .filter(|offset| snapshot.coverage.contains_text_offset(*offset))
                 .chain(preserved_anchor.map(|anchor| anchor.anchor.offset()))
-                .chain(view.commands.active_visual_block_endpoint_offsets()
-                    .into_iter().flat_map(|(anchor, active)| [anchor, active]))
-                .chain(snapshot.rows.iter()
-                    .filter(|row| row.y < top + height && row.y + row.height() > top)
-                    .flat_map(|row| [row.text_range.start, row.text_range.end]))
+                .chain(
+                    view.commands
+                        .active_visual_block_endpoint_offsets()
+                        .into_iter()
+                        .flat_map(|(anchor, active)| [anchor, active]),
+                )
+                .chain(
+                    snapshot
+                        .rows
+                        .iter()
+                        .filter(|row| row.y < top + height && row.y + row.height() > top)
+                        .flat_map(|row| [row.text_range.start, row.text_range.end]),
+                )
             {
                 required.start = required.start.min(offset);
                 required.end = required.end.max(offset);
             }
             // The ordinary multi-line path owns requests whose live command
             // geometry also spans another hard line.
-            if required.start < line.start || required.end > line.end { return Ok(false); }
+            if required.start < line.start || required.end > line.end {
+                return Ok(false);
+            }
             (line, hard_line, required)
         };
         let mut checkpoint = {
             let view = self.views.get_mut(&view_id).expect("validated view");
             let requirements = inspect_layout_provider(&view.engine);
-            view.long_line_checkpoints.discard_stale(&self.document, &view.layout, requirements);
-            view.long_line_checkpoints.before(line.clone(), required.start)
+            view.long_line_checkpoints
+                .discard_stale(&self.document, &view.layout, requirements);
+            view.long_line_checkpoints
+                .before(line.clone(), required.start)
         };
         let cold = checkpoint.is_none();
-        let relative_top = top - self.views[&view_id].layout.hard_line_prefix_height(hard_line)
-            .map_err(LayoutError::from)?.height() as f32;
+        let relative_top = top
+            - self.views[&view_id]
+                .layout
+                .hard_line_prefix_height(hard_line)
+                .map_err(LayoutError::from)?
+                .height() as f32;
         let mut preceding: Option<crate::layout::RegionalLayoutSnapshot> = None;
         // Ordinary paging needs at most the current and adjacent slices. Keep
         // pathological counted motions bounded, as for multi-line input demands.
         const MAX_INPUT_LAYOUT_SLICES: usize = 4;
         for _ in 0..MAX_INPUT_LAYOUT_SLICES {
-            let work_start = checkpoint.as_ref().map_or(line.start, LongLineLayoutCheckpoint::next_text_offset);
+            let work_start = checkpoint
+                .as_ref()
+                .map_or(line.start, LongLineLayoutCheckpoint::next_text_offset);
             let region = match checkpoint.take() {
-                Some(checkpoint) => ViewportLayoutRegion::resume_long_line(checkpoint, top, height)?,
+                Some(checkpoint) => {
+                    ViewportLayoutRegion::resume_long_line(checkpoint, top, height)?
+                }
                 None => ViewportLayoutRegion::new(hard_line..hard_line + 1, top, height)?,
             };
-            let request = self.prepare_view_layout_job(view_id, LayoutJobPriority::NewlyExposedRows,
-                LayoutJobRegion::Viewport(region), LayoutCancellationToken::new())?;
+            let request = self.prepare_view_layout_job(
+                view_id,
+                LayoutJobPriority::NewlyExposedRows,
+                LayoutJobRegion::Viewport(region),
+                LayoutCancellationToken::new(),
+            )?;
             let mut candidate = {
                 let view = self.views.get_mut(&view_id).expect("validated view");
                 compute_layout_job(&mut view.engine, &request, view.immediate_layout_context)?
@@ -306,13 +383,19 @@ impl<P: TextMeasurementProvider> Core<P> {
             // A cache miss may discover earlier chunks before reaching the
             // required band. Keep only their latest checkpoint and slice;
             // joining and trimming them against a distant viewport is invalid.
-            if let Some(previous) = preceding.as_ref()
+            if let Some(previous) = preceding
+                .as_ref()
                 .filter(|previous| previous.lines()[0].text_coverage().end >= required.start)
             {
                 let current = candidate.regional_snapshot();
                 let mut retained = relative_top..relative_top + height;
-                for row in previous.lines()[0].rows().iter().chain(current.lines()[0].rows())
-                    .filter(|row| row.text_range.end >= required.start && row.text_range.start <= required.end)
+                for row in previous.lines()[0]
+                    .rows()
+                    .iter()
+                    .chain(current.lines()[0].rows())
+                    .filter(|row| {
+                        row.text_range.end >= required.start && row.text_range.start <= required.end
+                    })
                 {
                     let bounds = row.reveal_bounds();
                     retained.start = retained.start.min(bounds.start);
@@ -324,7 +407,9 @@ impl<P: TextMeasurementProvider> Core<P> {
                 // required text is available, with one screen of overscan.
                 retained.end = if current.lines()[0].text_coverage().end < required.end {
                     f32::MAX
-                } else { retained.end + height };
+                } else {
+                    retained.end + height
+                };
                 candidate.prepend_long_line_slice_in_range(previous, retained);
             }
             let coverage = candidate.regional_snapshot().lines()[0].text_coverage();
@@ -336,15 +421,20 @@ impl<P: TextMeasurementProvider> Core<P> {
                 update_viewport_anchor(&self.document, view);
                 return Ok(true);
             }
-            let Some(next) = next.filter(|next| next.next_text_offset() > work_start) else { break; };
+            let Some(next) = next.filter(|next| next.next_text_offset() > work_start) else {
+                break;
+            };
             let view = self.views.get_mut(&view_id).expect("validated view");
-            view.long_line_checkpoints.insert(&self.document, &view.layout, next.clone());
+            view.long_line_checkpoints
+                .insert(&self.document, &view.layout, next.clone());
             preceding = Some(candidate.regional_snapshot().clone());
             checkpoint = Some(next);
         }
         // Without a cached continuation (a geometry change retired them all),
         // the ordinary path lays out the line up to the demanded rows.
-        if cold { return Ok(false); }
+        if cold {
+            return Ok(false);
+        }
         Err(LayoutMotionError::OutsideMaterializedCoverage(demand.clone()).into())
     }
 }
@@ -371,8 +461,14 @@ mod tests {
     fn assert_source(core: &Core<MockTextMeasurementProvider>, expected: &str) {
         let actual = core.document().source_bytes();
         assert_eq!(actual.len(), expected.len(), "source byte length");
-        assert_eq!(actual.iter().zip(expected.bytes()).position(|(left, right)| *left != right), None,
-            "first differing source byte");
+        assert_eq!(
+            actual
+                .iter()
+                .zip(expected.bytes())
+                .position(|(left, right)| *left != right),
+            None,
+            "first differing source byte"
+        );
     }
 
     #[test]
@@ -383,25 +479,41 @@ mod tests {
         let revision = core.document.revision();
         let calls = core.views[&view].engine.provider().request_calls();
         core.handle(view, key(Key::Char(':'))).unwrap();
-        core.handle(view, CoreEvent::Input(InputEvent::Text("$".into()))).unwrap();
+        core.handle(view, CoreEvent::Input(InputEvent::Text("$".into())))
+            .unwrap();
         let pending = core.handle(view, key(Key::Enter)).unwrap().command.unwrap();
-        let CommandStatus::NeedsMoreLayout(LayoutMotionError::OutsideMaterializedCoverage(demand)) = pending.status
-            else { panic!("offscreen contextual endpoint must demand exact geometry"); };
+        let CommandStatus::NeedsMoreLayout(LayoutMotionError::OutsideMaterializedCoverage(demand)) =
+            pending.status
+        else {
+            panic!("offscreen contextual endpoint must demand exact geometry");
+        };
         assert_eq!(demand.requested_hard_lines(), 99_999..100_000);
         assert_eq!(core.command_state(view).unwrap().command_line(), Some("$"));
         assert_eq!(core.command_state(view).unwrap().cursor(), 0);
         assert_eq!(core.document.revision(), revision);
         let result = core.handle_with_layout(view, key(Key::Enter)).unwrap();
         assert_eq!(result.command.unwrap().status, CommandStatus::Complete);
-        assert_eq!(core.command_state(view).unwrap().cursor(), core.document.line_start(99_999).unwrap());
-        assert!(core.views[&view].engine.provider().request_calls() - calls < 128,
-            "the last endpoint must not shape preceding lines");
+        assert_eq!(
+            core.command_state(view).unwrap().cursor(),
+            core.document.line_start(99_999).unwrap()
+        );
+        assert!(
+            core.views[&view].engine.provider().request_calls() - calls < 128,
+            "the last endpoint must not shape preceding lines"
+        );
         core.handle(view, key(Key::Char(':'))).unwrap();
-        core.handle(view, CoreEvent::Input(InputEvent::Text("$-2".into()))).unwrap();
+        core.handle(view, CoreEvent::Input(InputEvent::Text("$-2".into())))
+            .unwrap();
         let result = core.handle_with_layout(view, key(Key::Enter)).unwrap();
         assert_eq!(result.command.unwrap().status, CommandStatus::Complete);
-        assert_eq!(core.command_state(view).unwrap().cursor(), core.document.line_start(99_997).unwrap());
-        assert!(!core.document.projection().compatibility_text_is_materialized());
+        assert_eq!(
+            core.command_state(view).unwrap().cursor(),
+            core.document.line_start(99_997).unwrap()
+        );
+        assert!(!core
+            .document
+            .projection()
+            .compatibility_text_is_materialized());
     }
 
     #[test]
@@ -410,12 +522,19 @@ mod tests {
         let view = core.add_view(MockTextMeasurementProvider::new(), 300.0, 120.0);
         let calls = core.views[&view].engine.provider().request_calls();
         core.handle(view, key(Key::Char(':'))).unwrap();
-        core.handle(view, CoreEvent::Input(InputEvent::Text("90000".into()))).unwrap();
+        core.handle(view, CoreEvent::Input(InputEvent::Text("90000".into())))
+            .unwrap();
         let result = core.handle_with_layout(view, key(Key::Enter)).unwrap();
         assert_eq!(result.command.unwrap().status, CommandStatus::Complete);
-        assert_eq!(core.command_state(view).unwrap().cursor(), core.document.line_start(89_999).unwrap());
+        assert_eq!(
+            core.command_state(view).unwrap().cursor(),
+            core.document.line_start(89_999).unwrap()
+        );
         assert!(core.views[&view].engine.provider().request_calls() - calls < 128);
-        assert!(!core.document.projection().compatibility_text_is_materialized());
+        assert!(!core
+            .document
+            .projection()
+            .compatibility_text_is_materialized());
     }
 
     #[test]
@@ -423,16 +542,32 @@ mod tests {
         let mut core = Core::new(Document::new(format!("{}tail", "line\n".repeat(999))));
         let view = core.add_view(MockTextMeasurementProvider::new(), 300.0, 120.0);
         core.handle(view, key(Key::Char(':'))).unwrap();
-        core.handle(view, CoreEvent::Input(InputEvent::Text(".,$p".into()))).unwrap();
+        core.handle(view, CoreEvent::Input(InputEvent::Text(".,$p".into())))
+            .unwrap();
         let pending = core.handle(view, key(Key::Enter)).unwrap().command.unwrap();
         assert!(matches!(pending.status, CommandStatus::NeedsMoreLayout(_)));
-        let result = core.handle_with_layout(view, key(Key::Enter)).unwrap().command.unwrap();
+        let result = core
+            .handle_with_layout(view, key(Key::Enter))
+            .unwrap()
+            .command
+            .unwrap();
         assert_eq!(result.status, CommandStatus::Complete);
         let outcome = result.ex_outcome.unwrap();
-        let ExFrontendRequest::Info(crate::command::ex_execute::ExInfoRequest::PrintLines { range, .. }) =
-            &outcome.frontend_requests[0] else { panic!("print request"); };
-        assert_eq!(range.text, 0..core.document.projection().text_tree().byte_len());
-        assert!(range.lines.is_empty(), "printing an endpoint range needs no interior layout");
+        let ExFrontendRequest::Info(crate::command::ex_execute::ExInfoRequest::PrintLines {
+            range,
+            ..
+        }) = &outcome.frontend_requests[0]
+        else {
+            panic!("print request");
+        };
+        assert_eq!(
+            range.text,
+            0..core.document.projection().text_tree().byte_len()
+        );
+        assert!(
+            range.lines.is_empty(),
+            "printing an endpoint range needs no interior layout"
+        );
     }
 
     #[test]
@@ -442,14 +577,27 @@ mod tests {
         // Model a scrollbar's distant materialized viewport while leaving the
         // editing caret at zero. Its next page crosses another chunk boundary.
         for _ in 0..4 {
-            let checkpoint = core.views[&view].long_line_checkpoints.values().last().unwrap().clone();
+            let checkpoint = core.views[&view]
+                .long_line_checkpoints
+                .values()
+                .last()
+                .unwrap()
+                .clone();
             let top = checkpoint.completed_height();
-            let request = core.prepare_view_layout_job(view, LayoutJobPriority::NewlyExposedRows,
-                LayoutJobRegion::Viewport(ViewportLayoutRegion::resume_long_line(checkpoint, top, 120.0).unwrap()),
-                LayoutCancellationToken::new()).unwrap();
+            let request = core
+                .prepare_view_layout_job(
+                    view,
+                    LayoutJobPriority::NewlyExposedRows,
+                    LayoutJobRegion::Viewport(
+                        ViewportLayoutRegion::resume_long_line(checkpoint, top, 120.0).unwrap(),
+                    ),
+                    LayoutCancellationToken::new(),
+                )
+                .unwrap();
             let candidate = {
                 let view = core.views.get_mut(&view).unwrap();
-                compute_layout_job(&mut view.engine, &request, view.immediate_layout_context).unwrap()
+                compute_layout_job(&mut view.engine, &request, view.immediate_layout_context)
+                    .unwrap()
             };
             core.install_view_layout_job(view, candidate).unwrap();
         }
@@ -462,17 +610,27 @@ mod tests {
         update_viewport_anchor(&core.document, state);
         let calls = state.engine.provider().request_calls();
         let result = core.handle(view, key(Key::PageDown)).unwrap();
-        let Some(CommandStatus::NeedsMoreLayout(LayoutMotionError::OutsideMaterializedCoverage(demand))) =
-            result.command.as_ref().map(|command| &command.status) else { panic!("fixture must cross a slice boundary"); };
+        let Some(CommandStatus::NeedsMoreLayout(LayoutMotionError::OutsideMaterializedCoverage(
+            demand,
+        ))) = result.command.as_ref().map(|command| &command.status)
+        else {
+            panic!("fixture must cross a slice boundary");
+        };
         let requested = core.input_layout_region(view, demand).unwrap().unwrap();
-        core.satisfy_input_layout_demand(view, demand, requested).unwrap();
+        core.satisfy_input_layout_demand(view, demand, requested)
+            .unwrap();
         assert_eq!(core.command_state(view).unwrap().cursor(), 0);
         assert!((core.layout(view).unwrap().viewport_top() - top).abs() < 0.01);
         let snapshot = core.layout(view).unwrap().snapshot().unwrap();
         assert!(!snapshot.coverage.contains_text_offset(0));
-        assert!(snapshot.rows.len() < 100, "refill retains only the local viewport and overscan");
-        assert!(core.views[&view].engine.provider().request_calls() - calls < 64,
-            "an absent old caret must not trigger shaping from the document start");
+        assert!(
+            snapshot.rows.len() < 100,
+            "refill retains only the local viewport and overscan"
+        );
+        assert!(
+            core.views[&view].engine.provider().request_calls() - calls < 64,
+            "an absent old caret must not trigger shaping from the document start"
+        );
         let result = core.handle_with_layout(view, key(Key::PageDown)).unwrap();
         assert_eq!(result.command.unwrap().status, CommandStatus::Complete);
         assert!(core.layout(view).unwrap().viewport_top() > top);
@@ -486,24 +644,50 @@ mod tests {
             let source = "word ".repeat(80_000);
             let mut core = Core::new(Document::new(source.clone()));
             let view = core.add_view(MockTextMeasurementProvider::new(), 300.0, 120.0);
-            for input in [Key::Char('q'), Key::Char('a'), Key::Char('4'), motion, Key::Char('q')] {
+            for input in [
+                Key::Char('q'),
+                Key::Char('a'),
+                Key::Char('4'),
+                motion,
+                Key::Char('q'),
+            ] {
                 let result = core.handle_with_layout(view, key(input)).unwrap();
-                assert!(matches!(result.command.unwrap().status, CommandStatus::Complete | CommandStatus::Pending));
+                assert!(matches!(
+                    result.command.unwrap().status,
+                    CommandStatus::Complete | CommandStatus::Pending
+                ));
             }
             if motion == Key::PageUp {
-                let checkpoint = core.views[&view].long_line_checkpoints.values().next().unwrap().clone();
+                let checkpoint = core.views[&view]
+                    .long_line_checkpoints
+                    .values()
+                    .next()
+                    .unwrap()
+                    .clone();
                 let top = checkpoint.completed_height();
-                let request = core.prepare_view_layout_job(view, LayoutJobPriority::NewlyExposedRows,
-                    LayoutJobRegion::Viewport(ViewportLayoutRegion::resume_long_line(checkpoint, top, 120.0).unwrap()),
-                    LayoutCancellationToken::new()).unwrap();
+                let request = core
+                    .prepare_view_layout_job(
+                        view,
+                        LayoutJobPriority::NewlyExposedRows,
+                        LayoutJobRegion::Viewport(
+                            ViewportLayoutRegion::resume_long_line(checkpoint, top, 120.0).unwrap(),
+                        ),
+                        LayoutCancellationToken::new(),
+                    )
+                    .unwrap();
                 let candidate = {
                     let view = core.views.get_mut(&view).unwrap();
-                    compute_layout_job(&mut view.engine, &request, view.immediate_layout_context).unwrap()
+                    compute_layout_job(&mut view.engine, &request, view.immediate_layout_context)
+                        .unwrap()
                 };
                 core.install_view_layout_job(view, candidate).unwrap();
             }
             let snapshot = core.layout(view).unwrap().snapshot().unwrap();
-            let index = if motion == Key::PageDown { snapshot.rows.len() - 8 } else { 4 };
+            let index = if motion == Key::PageDown {
+                snapshot.rows.len() - 8
+            } else {
+                4
+            };
             let top = snapshot.rows[index].y;
             let cursor = snapshot.rows[index + 1].text_range.start;
             let state = core.views.get_mut(&view).unwrap();
@@ -516,41 +700,68 @@ mod tests {
                 let before_cursor = core.command_state(view).unwrap().cursor();
                 let before_top = core.layout(view).unwrap().viewport_top();
                 let result = core.handle(view, key(motion)).unwrap();
-                if let Some(CommandStatus::NeedsMoreLayout(LayoutMotionError::OutsideMaterializedCoverage(demand))) =
-                    result.command.as_ref().map(|command| &command.status)
+                if let Some(CommandStatus::NeedsMoreLayout(
+                    LayoutMotionError::OutsideMaterializedCoverage(demand),
+                )) = result.command.as_ref().map(|command| &command.status)
                 {
                     assert_eq!(core.command_state(view).unwrap().cursor(), before_cursor);
                     assert_eq!(core.layout(view).unwrap().viewport_top(), before_top);
-                    let previous = core.layout(view).unwrap().snapshot().unwrap().coverage.clone();
+                    let previous = core
+                        .layout(view)
+                        .unwrap()
+                        .snapshot()
+                        .unwrap()
+                        .coverage
+                        .clone();
                     let requested = core.input_layout_region(view, demand).unwrap().unwrap();
-                    assert_eq!(requested, 0..1, "the next rows remain in the same hard line");
-                    core.satisfy_input_layout_demand(view, demand, requested).unwrap();
+                    assert_eq!(
+                        requested,
+                        0..1,
+                        "the next rows remain in the same hard line"
+                    );
+                    core.satisfy_input_layout_demand(view, demand, requested)
+                        .unwrap();
                     assert_eq!(core.command_state(view).unwrap().cursor(), before_cursor);
                     assert!((core.layout(view).unwrap().viewport_top() - before_top).abs() < 0.01);
                     let snapshot = core.layout(view).unwrap().snapshot().unwrap();
                     assert_ne!(snapshot.coverage, previous);
                     assert!(snapshot.coverage.contains_text_offset(before_cursor));
                     let covered_bytes = match &snapshot.coverage {
-                        LayoutCoverage::PartialHardLines { text_ranges, .. } => text_ranges.iter().map(Range::len).sum::<usize>(),
+                        LayoutCoverage::PartialHardLines { text_ranges, .. } => {
+                            text_ranges.iter().map(Range::len).sum::<usize>()
+                        }
                         _ => panic!("long-line paging must remain partial"),
                     };
                     assert!(covered_bytes <= MAX_LONG_LINE_LAYOUT_SLICE_BYTES * 4);
                     let result = core.handle_with_layout(view, key(motion)).unwrap();
                     assert_eq!(result.command.unwrap().status, CommandStatus::Complete);
                     let after = core.layout(view).unwrap().viewport_top();
-                    assert!(if motion == Key::PageDown { after > before_top } else { after < before_top });
+                    assert!(if motion == Key::PageDown {
+                        after > before_top
+                    } else {
+                        after < before_top
+                    });
                     // Counted recorded pages use the compound replay loop,
                     // whose progress check must also accept same-line refills.
                     for input in "3@a".chars() {
-                        let result = core.handle_with_layout(view, key(Key::Char(input))).unwrap();
-                        assert!(matches!(result.command.unwrap().status, CommandStatus::Complete | CommandStatus::Pending));
+                        let result = core
+                            .handle_with_layout(view, key(Key::Char(input)))
+                            .unwrap();
+                        assert!(matches!(
+                            result.command.unwrap().status,
+                            CommandStatus::Complete | CommandStatus::Pending
+                        ));
                     }
                     for _ in 0..12 {
                         let old_top = core.layout(view).unwrap().viewport_top();
                         let outcome = core.handle_with_layout(view, key(motion)).unwrap();
                         assert_eq!(outcome.command.unwrap().status, CommandStatus::Complete);
                         let new_top = core.layout(view).unwrap().viewport_top();
-                        assert!(if motion == Key::PageDown { new_top > old_top } else { new_top < old_top });
+                        assert!(if motion == Key::PageDown {
+                            new_top > old_top
+                        } else {
+                            new_top < old_top
+                        });
                     }
                     crossed = true;
                     break;
@@ -570,14 +781,20 @@ mod tests {
         document.insert(1, "\n").unwrap();
         let expected_len = document.projection().text_tree().byte_len();
         let mut core = Core::new(document);
-        let views = [core.add_view(MockTextMeasurementProvider::new(), 320.0, 100.0),
-            core.add_view(MockTextMeasurementProvider::new(), 220.0, 100.0)];
+        let views = [
+            core.add_view(MockTextMeasurementProvider::new(), 320.0, 100.0),
+            core.add_view(MockTextMeasurementProvider::new(), 220.0, 100.0),
+        ];
         for view in views {
             let layout = core.layout(view).unwrap();
             assert!(layout.wrap());
             assert!(layout.last_error().is_none(), "{:?}", layout.last_error());
             let snapshot = layout.snapshot().unwrap();
-            assert_eq!(snapshot.rows.len(), 4, "short line, prefix, overflow word, and tail");
+            assert_eq!(
+                snapshot.rows.len(),
+                4,
+                "short line, prefix, overflow word, and tail"
+            );
             assert_eq!(snapshot.rows.last().unwrap().text_range.end, expected_len);
             assert!(snapshot.rows.iter().all(|row| row.clusters.len() < 5_000));
         }
@@ -587,13 +804,23 @@ mod tests {
             let snapshot = core.layout(view).unwrap().snapshot().unwrap();
             assert!(snapshot.rows.iter().all(|row| row.clusters.len() < 5_000));
         }
-        core.handle(view, CoreEvent::SetLineMode(LineMode::PhysicalSource)).unwrap();
+        core.handle(view, CoreEvent::SetLineMode(LineMode::PhysicalSource))
+            .unwrap();
         for character in "j$".chars() {
-            let result = core.handle_with_layout(view, key(Key::Char(character))).unwrap();
+            let result = core
+                .handle_with_layout(view, key(Key::Char(character)))
+                .unwrap();
             assert_eq!(result.command.unwrap().status, CommandStatus::Complete);
         }
         assert_eq!(core.command_state(view).unwrap().cursor(), expected_len - 1);
-        assert!(core.layout(view).unwrap().snapshot().unwrap().rows.iter().all(|row| row.clusters.len() < 5_000));
+        assert!(core
+            .layout(view)
+            .unwrap()
+            .snapshot()
+            .unwrap()
+            .rows
+            .iter()
+            .all(|row| row.clusters.len() < 5_000));
     }
 
     #[test]
@@ -605,24 +832,49 @@ mod tests {
         let second = core.add_view(MockTextMeasurementProvider::new(), 220.0, 100.0);
         core.handle(second, CoreEvent::SetWrap(false)).unwrap();
         for left in [100_000.0, 500_000.0, 0.0] {
-            core.handle(view, CoreEvent::SetViewportOrigin { left, top: None }).unwrap();
+            core.handle(view, CoreEvent::SetViewportOrigin { left, top: None })
+                .unwrap();
             let snapshot = core.layout(view).unwrap().snapshot().unwrap();
             assert!(snapshot.rows.iter().all(|row| row.clusters.len() < 6_000));
-            assert!(snapshot.hit_test(crate::layout::LayoutPoint { x: left + 100.0, y: snapshot.rows[0].y + 1.0 }).is_ok());
+            assert!(snapshot
+                .hit_test(crate::layout::LayoutPoint {
+                    x: left + 100.0,
+                    y: snapshot.rows[0].y + 1.0
+                })
+                .is_ok());
             assert_eq!(core.layout(second).unwrap().viewport_left(), 0.0);
         }
         for motion in ["60000l", "gj", "gk", "$", "0"] {
             for character in motion.chars() {
-                let outcome = core.handle_with_layout(view, key(Key::Char(character))).unwrap();
-                assert!(matches!(outcome.command.unwrap().status, CommandStatus::Complete | CommandStatus::Pending));
+                let outcome = core
+                    .handle_with_layout(view, key(Key::Char(character)))
+                    .unwrap();
+                assert!(matches!(
+                    outcome.command.unwrap().status,
+                    CommandStatus::Complete | CommandStatus::Pending
+                ));
             }
             let commands = core.command_state(view).unwrap();
-            let position = commands.visual_position().unwrap_or(crate::command::layout_motion::VisualPosition { text_offset: commands.cursor(), affinity: commands.boundary_affinity() });
+            let position = commands.visual_position().unwrap_or(
+                crate::command::layout_motion::VisualPosition {
+                    text_offset: commands.cursor(),
+                    affinity: commands.boundary_affinity(),
+                },
+            );
             let snapshot = core.layout(view).unwrap().snapshot().unwrap();
-            assert!(snapshot.logical_endpoint_geometry(position.text_offset, position.affinity).is_ok(), "{motion}: {}", position.text_offset);
+            assert!(
+                snapshot
+                    .logical_endpoint_geometry(position.text_offset, position.affinity)
+                    .is_ok(),
+                "{motion}: {}",
+                position.text_offset
+            );
             assert!(snapshot.rows.iter().all(|row| row.clusters.len() < 6_000));
         }
-        for character in "iX".chars() { core.handle_with_layout(view, key(Key::Char(character))).unwrap(); }
+        for character in "iX".chars() {
+            core.handle_with_layout(view, key(Key::Char(character)))
+                .unwrap();
+        }
         core.handle_with_layout(view, key(Key::Escape)).unwrap();
         core.handle_with_layout(view, key(Key::Char('u'))).unwrap();
         assert_source(&core, &format!("{line}\n{line}\nshort"));
@@ -637,18 +889,31 @@ mod tests {
         let mut core = Core::new(Document::new(source.clone()));
         let view = core.add_view(MockTextMeasurementProvider::new(), 320.0, 100.0);
         core.handle(view, CoreEvent::SetWrap(false)).unwrap();
-        assert!(core.layout(view).unwrap().snapshot().unwrap().has_horizontal_materialization());
+        assert!(core
+            .layout(view)
+            .unwrap()
+            .snapshot()
+            .unwrap()
+            .has_horizontal_materialization());
         core.handle_with_layout(view, key(Key::Ctrl('v'))).unwrap();
         for character in "6000ljd".chars() {
-            let output = core.handle_with_layout(view, key(Key::Char(character))).unwrap();
+            let output = core
+                .handle_with_layout(view, key(Key::Char(character)))
+                .unwrap();
             let status = output.command.unwrap().status;
-            assert!(matches!(status, CommandStatus::Complete | CommandStatus::Pending), "{character}: {status:?}");
+            assert!(
+                matches!(status, CommandStatus::Complete | CommandStatus::Pending),
+                "{character}: {status:?}"
+            );
         }
         let suffix = &line[6001..];
         assert_source(&core, &format!("{suffix}\n{suffix}"));
         core.handle_with_layout(view, key(Key::Char('u'))).unwrap();
         assert_source(&core, &source);
-        for character in "gg0".chars() { core.handle_with_layout(view, key(Key::Char(character))).unwrap(); }
+        for character in "gg0".chars() {
+            core.handle_with_layout(view, key(Key::Char(character)))
+                .unwrap();
+        }
         // Normal-mode block put must also refine the full destination geometry,
         // even though no active Visual Block state remains to request it.
         let output = core.handle_with_layout(view, key(Key::Char('P'))).unwrap();
@@ -660,10 +925,18 @@ mod tests {
     #[test]
     fn pages_at_resting_document_edges_move_the_caret_to_the_extreme_rows() {
         use crate::document::{Document, Encoding, Format};
-        let text = (0..40).map(|line| format!("line {line}")).collect::<Vec<_>>().join("\n");
-        let mut core = Core::new(Document::from_bytes(text.clone().into_bytes(), Encoding::Utf8, Format::PlainText).unwrap());
+        let text = (0..40)
+            .map(|line| format!("line {line}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut core = Core::new(
+            Document::from_bytes(text.clone().into_bytes(), Encoding::Utf8, Format::PlainText)
+                .unwrap(),
+        );
         let view = core.add_view(MockTextMeasurementProvider::new(), 300.0, 80.0);
-        for _ in 0..2 { core.handle_with_layout(view, key(Key::Char('l'))).unwrap(); }
+        for _ in 0..2 {
+            core.handle_with_layout(view, key(Key::Char('l'))).unwrap();
+        }
         let last = text.rfind("line 39").unwrap();
         for (motion, target) in [(Key::PageDown, last + 2), (Key::PageUp, 2)] {
             let mut rested = false;
@@ -674,10 +947,21 @@ mod tests {
                 if (core.layout(view).unwrap().viewport_top() - top).abs() < 0.01 {
                     // The first page that cannot scroll reaches the extreme row
                     // at the desired column, and a further page stays there.
-                    assert_ne!(before, target, "{motion:?} reached the edge row before resting");
-                    assert_eq!(core.command_state(view).unwrap().cursor(), target, "{motion:?}");
+                    assert_ne!(
+                        before, target,
+                        "{motion:?} reached the edge row before resting"
+                    );
+                    assert_eq!(
+                        core.command_state(view).unwrap().cursor(),
+                        target,
+                        "{motion:?}"
+                    );
                     core.handle_with_layout(view, key(motion)).unwrap();
-                    assert_eq!(core.command_state(view).unwrap().cursor(), target, "{motion:?}");
+                    assert_eq!(
+                        core.command_state(view).unwrap().cursor(),
+                        target,
+                        "{motion:?}"
+                    );
                     rested = true;
                     break;
                 }
@@ -685,11 +969,21 @@ mod tests {
             assert!(rested, "{motion:?} never rested at a document edge");
         }
         // A document that fits one screen pages straight to its edge rows.
-        let mut short = Core::new(Document::from_bytes(b"alpha\nbeta\ngamma".to_vec(), Encoding::Utf8, Format::PlainText).unwrap());
+        let mut short = Core::new(
+            Document::from_bytes(
+                b"alpha\nbeta\ngamma".to_vec(),
+                Encoding::Utf8,
+                Format::PlainText,
+            )
+            .unwrap(),
+        );
         let view = short.add_view(MockTextMeasurementProvider::new(), 300.0, 400.0);
         short.handle_with_layout(view, key(Key::Char('l'))).unwrap();
         short.handle_with_layout(view, key(Key::PageDown)).unwrap();
-        assert_eq!(short.command_state(view).unwrap().cursor(), "alpha\nbeta\n".len() + 1);
+        assert_eq!(
+            short.command_state(view).unwrap().cursor(),
+            "alpha\nbeta\n".len() + 1
+        );
         short.handle_with_layout(view, key(Key::PageUp)).unwrap();
         assert_eq!(short.command_state(view).unwrap().cursor(), 1);
     }
@@ -697,7 +991,8 @@ mod tests {
     #[test]
     fn repeated_host_pages_slide_bounded_coverage_in_both_directions() {
         // This tests the incremental cache, beyond complete-document retention.
-        let text = "line 00000\n".repeat(super::super::prelayout::FULL_PRELAYOUT_SOURCE_BYTES / 11 + 1);
+        let text =
+            "line 00000\n".repeat(super::super::prelayout::FULL_PRELAYOUT_SOURCE_BYTES / 11 + 1);
         let mut core = Core::new(Document::new(text));
         let view = core.add_view(MockTextMeasurementProvider::new(), 300.0, 80.0);
         core.views
@@ -762,15 +1057,25 @@ mod tests {
         // Absolute y at line 10,000 differs by float summation order between
         // a spliced and a freshly built height index; compare the geometry
         // relative to the first compared row.
-        fn rows(core: &Core<MockTextMeasurementProvider>, view: ViewId) -> Vec<(usize, Range<usize>, f32)> {
-            core.layout(view).unwrap().snapshot().unwrap().rows.iter()
+        fn rows(
+            core: &Core<MockTextMeasurementProvider>,
+            view: ViewId,
+        ) -> Vec<(usize, Range<usize>, f32)> {
+            core.layout(view)
+                .unwrap()
+                .snapshot()
+                .unwrap()
+                .rows
+                .iter()
                 .map(|row| (row.hard_line_index, row.text_range.clone(), row.y))
                 .collect()
         }
         let mut core = Core::new(long_document());
         let view = core.add_view(MockTextMeasurementProvider::new(), 400.0, 600.0);
-        core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(Key::Char(':')))).unwrap();
-        core.handle_with_layout(view, CoreEvent::Input(InputEvent::text("10000"))).unwrap();
+        core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(Key::Char(':'))))
+            .unwrap();
+        core.handle_with_layout(view, CoreEvent::Input(InputEvent::text("10000")))
+            .unwrap();
         core.handle_with_layout(view, key(Key::Enter)).unwrap();
         core.handle_with_layout(view, key(Key::Char('A'))).unwrap();
         let steps: Vec<CoreEvent> = vec![
@@ -786,7 +1091,11 @@ mod tests {
             key(Key::Enter),
         ];
         for step in steps {
-            let lines_before = core.layout(view).unwrap().regional_cache_statistics().hard_line_count();
+            let lines_before = core
+                .layout(view)
+                .unwrap()
+                .regional_cache_statistics()
+                .hard_line_count();
             core.handle_with_layout(view, step).unwrap();
             let layout = core.layout(view).unwrap();
             assert!(layout.regional_cache_is_consistent());
@@ -796,15 +1105,32 @@ mod tests {
             let mut fresh = Core::new(Document::new(core.document().text().to_owned()));
             let fresh_view = fresh.add_view(MockTextMeasurementProvider::new(), 400.0, 600.0);
             let top = core.layout(view).unwrap().viewport_top();
-            fresh.handle(fresh_view, CoreEvent::SetViewportOrigin { left: 0.0, top: Some(top) }).unwrap();
-            fresh.materialize_requested_viewport(fresh_view, 0.0, top).unwrap();
+            fresh
+                .handle(
+                    fresh_view,
+                    CoreEvent::SetViewportOrigin {
+                        left: 0.0,
+                        top: Some(top),
+                    },
+                )
+                .unwrap();
+            fresh
+                .materialize_requested_viewport(fresh_view, 0.0, top)
+                .unwrap();
             let visible = |rows: Vec<(usize, Range<usize>, f32)>| {
-                let rows = rows.into_iter()
-                    .filter(|(line, _, _)| (9_990..10_020).contains(line)).collect::<Vec<_>>();
+                let rows = rows
+                    .into_iter()
+                    .filter(|(line, _, _)| (9_990..10_020).contains(line))
+                    .collect::<Vec<_>>();
                 let origin = rows.first().map_or(0.0, |row| row.2);
-                rows.into_iter().map(|(line, range, y)| (line, range, y - origin)).collect::<Vec<_>>()
+                rows.into_iter()
+                    .map(|(line, range, y)| (line, range, y - origin))
+                    .collect::<Vec<_>>()
             };
-            let (rebased, fresh) = (visible(rows(&core, view)), visible(rows(&fresh, fresh_view)));
+            let (rebased, fresh) = (
+                visible(rows(&core, view)),
+                visible(rows(&fresh, fresh_view)),
+            );
             assert_eq!(rebased.len(), fresh.len());
             assert!(!rebased.is_empty());
             for (a, b) in rebased.iter().zip(&fresh) {
@@ -817,35 +1143,73 @@ mod tests {
 
     #[test]
     fn wrapped_page_refill_estimates_hard_lines_from_visual_row_density() {
-        let paragraph = "Words in a paragraph that occupies several wrapped visual rows. ".repeat(12);
-        let document = Document::from_bytes_detect_encoding(format!("{paragraph}\n\n").repeat(400).into_bytes(), Format::Markdown).unwrap();
+        let paragraph =
+            "Words in a paragraph that occupies several wrapped visual rows. ".repeat(12);
+        let document = Document::from_bytes_detect_encoding(
+            format!("{paragraph}\n\n").repeat(400).into_bytes(),
+            Format::Markdown,
+        )
+        .unwrap();
         let mut core = Core::new(document);
         let view = core.add_view(MockTextMeasurementProvider::new(), 300.0, 1_000.0);
         let mut checked = false;
         for _ in 0..8 {
             let outcome = core.handle(view, key(Key::PageDown)).unwrap();
-            if let Some(CommandStatus::NeedsMoreLayout(LayoutMotionError::OutsideMaterializedCoverage(demand))) = outcome.command.as_ref().map(|command| &command.status) {
+            if let Some(CommandStatus::NeedsMoreLayout(
+                LayoutMotionError::OutsideMaterializedCoverage(demand),
+            )) = outcome.command.as_ref().map(|command| &command.status)
+            {
                 let requested = core.input_layout_region(view, demand).unwrap().unwrap();
-                assert!(requested.end - demand.materialized_hard_lines().end <= 8,
-                    "wrapped missing rows must not be treated as whole missing paragraphs");
+                assert!(
+                    requested.end - demand.materialized_hard_lines().end <= 8,
+                    "wrapped missing rows must not be treated as whole missing paragraphs"
+                );
                 checked = true;
                 break;
             }
         }
         assert!(checked);
-        for _ in 0..10 { core.handle_with_layout(view, key(Key::PageDown)).unwrap(); }
+        for _ in 0..10 {
+            core.handle_with_layout(view, key(Key::PageDown)).unwrap();
+        }
         let calls = core.views[&view].engine.provider().request_calls();
-        for _ in 0..5 { core.handle_with_layout(view, key(Key::PageUp)).unwrap(); }
+        for _ in 0..5 {
+            core.handle_with_layout(view, key(Key::PageUp)).unwrap();
+        }
         assert_eq!(core.views[&view].engine.provider().request_calls(), calls);
-        let configuration = core.layout(view).unwrap().snapshot().unwrap().configuration_generation;
-        core.handle(view, CoreEvent::Resize { width: 600.0, height: 1_000.0 }).unwrap();
+        let configuration = core
+            .layout(view)
+            .unwrap()
+            .snapshot()
+            .unwrap()
+            .configuration_generation;
+        core.handle(
+            view,
+            CoreEvent::Resize {
+                width: 600.0,
+                height: 1_000.0,
+            },
+        )
+        .unwrap();
         core.handle_with_layout(view, key(Key::PageDown)).unwrap();
         let snapshot = core.layout(view).unwrap().snapshot().unwrap();
         assert_eq!(snapshot.viewport_width, 600.0);
         assert_ne!(snapshot.configuration_generation, configuration);
-        core.views.get_mut(&view).unwrap().engine.provider_mut().set_metrics_generation(MetricsGeneration(2));
+        core.views
+            .get_mut(&view)
+            .unwrap()
+            .engine
+            .provider_mut()
+            .set_metrics_generation(MetricsGeneration(2));
         core.handle_with_layout(view, key(Key::PageDown)).unwrap();
-        assert_eq!(core.layout(view).unwrap().snapshot().unwrap().metrics_generation, MetricsGeneration(2));
+        assert_eq!(
+            core.layout(view)
+                .unwrap()
+                .snapshot()
+                .unwrap()
+                .metrics_generation,
+            MetricsGeneration(2)
+        );
         assert!(core.views[&view].engine.provider().request_calls() > calls);
     }
 

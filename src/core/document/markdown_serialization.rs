@@ -155,7 +155,9 @@ pub(super) fn markdown_document(document: &FormattedDocument) -> String {
             output.push_str("> ");
         }
         output.push_str(&open);
-        if let Some(checked) = block.task_checkbox { output.push_str(if checked { "[x] " } else { "[ ] " }); }
+        if let Some(checked) = block.task_checkbox {
+            output.push_str(if checked { "[x] " } else { "[ ] " });
+        }
         // Container syntax (especially >) does not make its first visible
         // text safe from Markdown's paragraph/list marker grammar.
         output.line_prefix = MarkdownLinePrefix::Empty;
@@ -225,8 +227,13 @@ fn markdown_inline_text(
         (properties.superscript == Some(true), "sup"),
         (properties.subscript == Some(true), "sub"),
         (properties.strikethrough == Some(true), "del"),
-    ].into_iter().filter_map(|(on, name)| on.then_some(name)).collect();
-    for tag in &decorations { output.push_str(&format!("<{tag}>")); }
+    ]
+    .into_iter()
+    .filter_map(|(on, name)| on.then_some(name))
+    .collect();
+    for tag in &decorations {
+        output.push_str(&format!("<{tag}>"));
+    }
     if code {
         let visible = text;
         let marker = "`".repeat(longest_run(visible, '`') + 1);
@@ -257,16 +264,22 @@ fn markdown_inline_text(
         output.text(text, at, TextSpelling::Markdown);
         output.push_str(marker);
     }
-    for tag in decorations.into_iter().rev() { output.push_str(&format!("</{tag}>")); }
+    for tag in decorations.into_iter().rev() {
+        output.push_str(&format!("</{tag}>"));
+    }
 }
 
 /// Re-spelling a code block as a fence (a passive `<pre lang>` exposed as
 /// Markdown before a join, for example) keeps its language. A backtick
 /// fence's info string cannot contain a backtick.
 fn fence_language(block: &crate::document::Block) -> &str {
-    block.code_language.as_deref().filter(|language| {
-        block.code_kind.language_editable() && !language.contains(['`', '\n', '\r'])
-    }).unwrap_or("")
+    block
+        .code_language
+        .as_deref()
+        .filter(|language| {
+            block.code_kind.language_editable() && !language.contains(['`', '\n', '\r'])
+        })
+        .unwrap_or("")
 }
 
 fn longest_run(text: &str, delimiter: char) -> usize {

@@ -4,9 +4,9 @@ use crate::command::composition::{
     CompositionRestoration, CompositionSession, CompositionTarget,
 };
 use crate::command::ex_execute::{
-    CompletedExArtifactWrite, ExFileRequest, ExFrontendRequest, ExOptionName, ExOptionValue, ExOutcome,
-    ExPostWriteDisposition, ExRequestTag, PreparedExArtifactWrite, PreparedExFileRequest,
-    TaggedExFileRequest,
+    CompletedExArtifactWrite, ExFileRequest, ExFrontendRequest, ExOptionName, ExOptionValue,
+    ExOutcome, ExPostWriteDisposition, ExRequestTag, PreparedExArtifactWrite,
+    PreparedExFileRequest, TaggedExFileRequest,
 };
 use crate::command::layout_motion::{LayoutDemand, LayoutMotionError, Viewport};
 use crate::command::{
@@ -19,33 +19,34 @@ use crate::document::StyleProperty;
 use crate::document::{
     ArtifactOverwrite, ArtifactPath, ArtifactWriteCompletion, ArtifactWriteCompletionStatus,
     ArtifactWriteIntent, ArtifactWriteScope, ArtifactWriteToken, Association, BoundaryAffinity,
-    CommittedModelTransaction, ConfigurationStyleIntent, DeletionRecovery, Document, DocumentError, DocumentId, Encoding,
-    FileFormat, Format, HardLineSourceRangeError, HistoryError, HistoryLocation,
-    HistoryNavigationRequest, HistoryRestoration, HistoryRestorationSnapshot, MappingOutcome,
-    ModelRequest, ModelTransactionError, PersistenceError, PositionError,
-    PositionMap, PreparedArtifactWrite, PreparedModelTransaction, Revision, SemanticInlineStyle, StyleApplication,
-    StyleDefinitionFieldEdit, StyleId, StyleModelIntent, StyleModelRequest, StyleNamespace,
-    StyleSheetRevision, TextAnchor,
+    CommittedModelTransaction, ConfigurationStyleIntent, DeletionRecovery, Document, DocumentError,
+    DocumentId, Encoding, FileFormat, Format, HardLineSourceRangeError, HistoryError,
+    HistoryLocation, HistoryNavigationRequest, HistoryRestoration, HistoryRestorationSnapshot,
+    MappingOutcome, ModelRequest, ModelTransactionError, PersistenceError, PositionError,
+    PositionMap, PreparedArtifactWrite, PreparedModelTransaction, Revision, SemanticInlineStyle,
+    StyleApplication, StyleDefinitionFieldEdit, StyleId, StyleModelIntent, StyleModelRequest,
+    StyleNamespace, StyleSheetRevision, TextAnchor,
 };
 use crate::layout::{
-    compute_layout_job, hard_line_ranges, inspect_layout_provider, install_layout_job, DocumentLayoutChange,
-    prepare_layout_job, DocumentLayoutStyles, InstalledLayoutJob, LayoutCancellationToken, LayoutComputationError,
-    LayoutCoverage, LayoutEngine, LayoutError, LayoutExecutionContext, LayoutInstallTarget,
-    LayoutJobCandidate, LayoutJobError, LayoutJobId, LayoutJobInstallRejection, LayoutJobPriority,
-    LayoutJobRegion, LayoutProviderRequirements, LayoutRevision, LongLineCheckpointCache,
-    LongLineLayoutCheckpoint, MeasurementEnvironmentId, MetricsGeneration, PaintStyleRun,
-    ParagraphLayoutStyle, ShapeStyleRun, TextMeasurementProvider, ViewConfigurationGeneration,
-    ViewLayout, ViewportLayoutRegion, MAX_LONG_LINE_LAYOUT_SLICE_BYTES,
+    compute_layout_job, hard_line_ranges, inspect_layout_provider, install_layout_job,
+    prepare_layout_job, DocumentLayoutChange, DocumentLayoutStyles, InstalledLayoutJob,
+    LayoutCancellationToken, LayoutComputationError, LayoutCoverage, LayoutEngine, LayoutError,
+    LayoutExecutionContext, LayoutInstallTarget, LayoutJobCandidate, LayoutJobError, LayoutJobId,
+    LayoutJobInstallRejection, LayoutJobPriority, LayoutJobRegion, LayoutProviderRequirements,
+    LayoutRevision, LongLineCheckpointCache, LongLineLayoutCheckpoint, MeasurementEnvironmentId,
+    MetricsGeneration, PaintStyleRun, ParagraphLayoutStyle, ShapeStyleRun, TextMeasurementProvider,
+    ViewConfigurationGeneration, ViewLayout, ViewportLayoutRegion,
+    MAX_LONG_LINE_LAYOUT_SLICE_BYTES,
 };
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 mod registers;
 pub(crate) use registers::FileMarkTarget;
-mod input_layout;
-mod prelayout;
 mod formatting;
 mod formatting_actions;
+mod input_layout;
+mod prelayout;
 pub use formatting_actions::{FormattingAction, FormattingActionSet, FormattingActions};
 mod tables;
 pub use tables::TableSelectionAction;
@@ -53,18 +54,20 @@ mod links;
 pub use links::LinkContext;
 mod images;
 pub use images::ImageContext;
-mod startup;
-mod ex_files;
+mod autocmds;
 mod completion;
 mod completion_layout;
-mod search;
+mod ex_files;
 mod scripting;
-mod autocmds;
+mod search;
+mod startup;
 pub use completion_layout::CompletionPopupAnchor;
-mod viewport;
-mod line_numbers;
 mod diff;
-pub use diff::{ChangeDirection, ChangeNavigation, DiffSession, DiffSync, DocumentLines, ScrollbarMark};
+mod line_numbers;
+mod viewport;
+pub use diff::{
+    ChangeDirection, ChangeNavigation, DiffSession, DiffSync, DocumentLines, ScrollbarMark,
+};
 mod pointer_rows;
 pub use line_numbers::LineNumberRegion;
 mod restoration;
@@ -312,11 +315,20 @@ pub enum StyleEditGroupError {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum CoreEvent {
-    ReadFile { document: DocumentId, revision: Revision, after: crate::command::ex_execute::ExInsertionPoint, bytes: Vec<u8> },
+    ReadFile {
+        document: DocumentId,
+        revision: Revision,
+        after: crate::command::ex_execute::ExInsertionPoint,
+        bytes: Vec<u8>,
+    },
     FlushMappingPrefix,
     FlushMappingPrefixWithClipboard(ClipboardCommandContext),
     EditCommandLine(crate::command::CommandLineEditRequest),
-    SetInlineProperty { expected: LogicalSelectionIdentity, property: StyleProperty, enabled: bool },
+    SetInlineProperty {
+        expected: LogicalSelectionIdentity,
+        property: StyleProperty,
+        enabled: bool,
+    },
     SetStrikethrough {
         expected: LogicalSelectionIdentity,
         enabled: bool,
@@ -936,7 +948,9 @@ impl ViewportTextAnchor {
     fn viewport_top(self, row: &crate::layout::VisualRow) -> f32 {
         match self.reference {
             ViewportAnchorReference::RowTop => row.y + self.offset_from_reference,
-            ViewportAnchorReference::RowFraction => row.y + self.offset_from_reference * row.height(),
+            ViewportAnchorReference::RowFraction => {
+                row.y + self.offset_from_reference * row.height()
+            }
             ViewportAnchorReference::Baseline => row.baseline + self.offset_from_reference,
         }
     }
@@ -976,9 +990,9 @@ fn allocate_style_edit_group_id() -> Option<StyleEditGroupId> {
 /// Serial composition root for one buffer and its attached views.
 mod syntax;
 pub use syntax::CodeLanguagePolicy;
-mod markdown_code;
-mod document_mode;
 mod background_work;
+mod document_mode;
+mod markdown_code;
 pub use background_work::BackgroundWorkStatus;
 #[cfg(test)]
 mod presentation_tests;
@@ -1030,7 +1044,11 @@ pub struct Core<P: TextMeasurementProvider> {
 
 #[cfg(test)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum InputPanicStage { BeforeDispatch, AfterDispatch, NestedAfterDispatch }
+enum InputPanicStage {
+    BeforeDispatch,
+    AfterDispatch,
+    NestedAfterDispatch,
+}
 
 #[derive(Clone, Debug)]
 struct OpenGroupRestoration {
@@ -1079,7 +1097,10 @@ struct OpenStyleEditGroup {
 
 #[derive(Debug)]
 enum ReplayFrame {
-    Mapping { plan: crate::command::mappings::MappingReplayPlan, event: usize },
+    Mapping {
+        plan: crate::command::mappings::MappingReplayPlan,
+        event: usize,
+    },
     Macro {
         plan: MacroReplayPlan,
         iteration: usize,
@@ -1096,7 +1117,11 @@ enum ReplayFrame {
 
 #[derive(Debug)]
 enum ReplayAction {
-    Input { event: InputEvent, ex_normal: bool, remap: bool },
+    Input {
+        event: InputEvent,
+        ex_normal: bool,
+        remap: bool,
+    },
     RunScript,
     BeginExNormalLine(ExNormalTarget),
     FinishExNormalLine,
@@ -1160,9 +1185,13 @@ impl CoreOutcomeAccumulator {
 }
 
 impl<P: TextMeasurementProvider> Core<P> {
-    pub fn selection_options(&self) -> &crate::command::SelectionOptions { &self.buffer_commands.selection_options }
+    pub fn selection_options(&self) -> &crate::command::SelectionOptions {
+        &self.buffer_commands.selection_options
+    }
     pub fn set_selection_option(&mut self, keymodel: bool, value: &str) -> bool {
-        if !self.buffer_commands.selection_options.set(keymodel, value) { return false; }
+        if !self.buffer_commands.selection_options.set(keymodel, value) {
+            return false;
+        }
         self.install_buffer_commands_everywhere();
         true
     }
@@ -1178,11 +1207,25 @@ impl<P: TextMeasurementProvider> Core<P> {
     }
 
     /// Apply the configured initiation policy to an existing exact selection.
-    pub fn set_selection_origin(&mut self, view_id: ViewId, origin: crate::command::SelectionOrigin, return_mode: Mode) -> Result<(), CoreError> {
+    pub fn set_selection_origin(
+        &mut self,
+        view_id: ViewId,
+        origin: crate::command::SelectionOrigin,
+        return_mode: Mode,
+    ) -> Result<(), CoreError> {
         self.focus_view(view_id);
-        let view = self.views.get_mut(&view_id).ok_or(CoreError::UnknownView(view_id))?;
-        if !matches!(view.commands.mode(), Mode::VisualCharacter | Mode::VisualLine | Mode::VisualBlock) { return Err(CoreError::NoVisualSelection); }
-        view.commands.set_native_selection_origin(&self.document, origin, return_mode);
+        let view = self
+            .views
+            .get_mut(&view_id)
+            .ok_or(CoreError::UnknownView(view_id))?;
+        if !matches!(
+            view.commands.mode(),
+            Mode::VisualCharacter | Mode::VisualLine | Mode::VisualBlock
+        ) {
+            return Err(CoreError::NoVisualSelection);
+        }
+        view.commands
+            .set_native_selection_origin(&self.document, origin, return_mode);
         Ok(())
     }
 
@@ -1228,7 +1271,10 @@ impl<P: TextMeasurementProvider> Core<P> {
         self.document.initialize_style_defaults(json)
     }
 
-    pub fn replace_style_defaults(&mut self, json: &[u8]) -> Result<Vec<String>, crate::document::StyleDefaultsError> {
+    pub fn replace_style_defaults(
+        &mut self,
+        json: &[u8],
+    ) -> Result<Vec<String>, crate::document::StyleDefaultsError> {
         // A view switch back to the configured format has already reinstalled
         // these defaults; keep layout work and syntax presentation.
         if self.document.style_defaults_installed(json) {
@@ -1272,13 +1318,12 @@ impl<P: TextMeasurementProvider> Core<P> {
             } else {
                 view.commands.boundary_affinity()
             } == BoundaryAffinity::Upstream;
-        let mut first =
-            if range.is_none() && view.commands.typing_link_disabled() {
-                DocumentLayoutStyles::semantic_character_at(self.document.projection(), at, upstream)
-            } else {
-                DocumentLayoutStyles::character_at(self.document.projection(), at, upstream)
-            }
-                .map_err(LayoutError::from)?;
+        let mut first = if range.is_none() && view.commands.typing_link_disabled() {
+            DocumentLayoutStyles::semantic_character_at(self.document.projection(), at, upstream)
+        } else {
+            DocumentLayoutStyles::character_at(self.document.projection(), at, upstream)
+        }
+        .map_err(LayoutError::from)?;
         if range.is_none() {
             view.commands
                 .apply_typing_presentation(&self.document, &mut first)?;
@@ -1295,7 +1340,9 @@ impl<P: TextMeasurementProvider> Core<P> {
         style: SemanticInlineStyle,
     ) -> Result<SemanticStylePresentation, CoreError> {
         self.focus_view(view_id);
-        if let Some(presentation) = self.table_semantic_style_presentation(view_id, style)? { return Ok(presentation); }
+        if let Some(presentation) = self.table_semantic_style_presentation(view_id, style)? {
+            return Ok(presentation);
+        }
         let view = self
             .views
             .get(&view_id)
@@ -1309,7 +1356,10 @@ impl<P: TextMeasurementProvider> Core<P> {
             }
         };
         if selection_kind == LogicalSelectionKind::None
-            && matches!(view.commands.mode(), Mode::Normal | Mode::Insert | Mode::Replace)
+            && matches!(
+                view.commands.mode(),
+                Mode::Normal | Mode::Insert | Mode::Replace
+            )
         {
             let values = match style {
                 SemanticInlineStyle::Strong => vec![(
@@ -1325,9 +1375,18 @@ impl<P: TextMeasurementProvider> Core<P> {
                 _ => Vec::new(),
             };
             let supported = !values.is_empty()
-                && self.document.validate_typing_properties_at(view.commands.cursor(),
-                    if view.commands.mode() == Mode::Normal { BoundaryAffinity::Downstream } else { view.commands.insertion_boundary_affinity() }, &values).is_ok()
-;
+                && self
+                    .document
+                    .validate_typing_properties_at(
+                        view.commands.cursor(),
+                        if view.commands.mode() == Mode::Normal {
+                            BoundaryAffinity::Downstream
+                        } else {
+                            view.commands.insertion_boundary_affinity()
+                        },
+                        &values,
+                    )
+                    .is_ok();
             let current = self.selected_character_style(view_id)?;
             let on = match style {
                 SemanticInlineStyle::Strong => current.bold,
@@ -1388,11 +1447,16 @@ impl<P: TextMeasurementProvider> Core<P> {
             })
             .collect::<Vec<_>>();
         covered.sort_by_key(|segment| (segment.start, segment.end));
-        let inside_cell = self.document.projection().table_cell_at(range.start)
+        let inside_cell = self
+            .document
+            .projection()
+            .table_cell_at(range.start)
             .is_some_and(|(_, _, cell)| range.end <= cell.range.end);
         let state = if inside_cell {
             ranged_boolean_style_state(
-                self.document.projection().text_tree(), range.clone(), false,
+                self.document.projection().text_tree(),
+                range.clone(),
+                false,
                 covered.iter().cloned().map(|range| (range, true)),
             )
         } else if covered.is_empty() {
@@ -1439,10 +1503,18 @@ impl<P: TextMeasurementProvider> Core<P> {
         view_id: ViewId,
     ) -> Result<SemanticStyleState, CoreError> {
         self.focus_view(view_id);
-        if let Some(state) = self.table_strikethrough_state(view_id)? { return Ok(state); }
+        if let Some(state) = self.table_strikethrough_state(view_id)? {
+            return Ok(state);
+        }
         if self.active_linear_selection_identity(view_id)?.is_none() {
-            let view = self.views.get(&view_id).ok_or(CoreError::UnknownView(view_id))?;
-            if !matches!(view.commands.mode(), Mode::Normal | Mode::Insert | Mode::Replace) {
+            let view = self
+                .views
+                .get(&view_id)
+                .ok_or(CoreError::UnknownView(view_id))?;
+            if !matches!(
+                view.commands.mode(),
+                Mode::Normal | Mode::Insert | Mode::Replace
+            ) {
                 return Err(CoreError::StaleLogicalSelection);
             }
             return Ok(if self.selected_character_style(view_id)?.strikethrough {
@@ -1451,47 +1523,69 @@ impl<P: TextMeasurementProvider> Core<P> {
                 SemanticStyleState::Off
             });
         }
-        let selection = self.active_linear_selection_identity(view_id)?
+        let selection = self
+            .active_linear_selection_identity(view_id)?
             .ok_or(CoreError::StaleLogicalSelection)?;
         let range = selection.range();
-        let resolved = DocumentLayoutStyles::resolve_region(self.document.projection(), range.clone())
-            .map_err(LayoutError::from)?;
+        let resolved =
+            DocumentLayoutStyles::resolve_region(self.document.projection(), range.clone())
+                .map_err(LayoutError::from)?;
         Ok(ranged_boolean_style_state(
             self.document.projection().text_tree(),
             range,
             resolved.default_paint.strikethrough,
-            resolved.paint_runs.iter().map(|run| (run.text_range.clone(), run.paint.strikethrough)),
+            resolved
+                .paint_runs
+                .iter()
+                .map(|run| (run.text_range.clone(), run.paint.strikethrough)),
         ))
     }
 
     pub fn can_insert_list_paragraph(&self, view_id: ViewId) -> Result<bool, CoreError> {
         self.focus_view(view_id);
-        let view = self.views.get(&view_id).ok_or(CoreError::UnknownView(view_id))?;
-        Ok(self.document.is_modifiable() && !self.document.is_read_only() && view.composition.is_none() && view.commands.can_insert_list_paragraph(&self.document)
-            && self.list_selection_identity(view_id).is_ok_and(|selection|
-                selection.kind() == LogicalSelectionKind::None && selection.range().is_empty()))
+        let view = self
+            .views
+            .get(&view_id)
+            .ok_or(CoreError::UnknownView(view_id))?;
+        Ok(self.document.is_modifiable()
+            && !self.document.is_read_only()
+            && view.composition.is_none()
+            && view.commands.can_insert_list_paragraph(&self.document)
+            && self
+                .list_selection_identity(view_id)
+                .is_ok_and(|selection| {
+                    selection.kind() == LogicalSelectionKind::None && selection.range().is_empty()
+                }))
     }
 
     /// Structural toolbar/menu query, like `can_set_task_list`.
     pub fn can_set_alert(&self, view_id: ViewId) -> Result<bool, CoreError> {
         self.focus_view(view_id);
-        let view = self.views.get(&view_id).ok_or(CoreError::UnknownView(view_id))?;
+        let view = self
+            .views
+            .get(&view_id)
+            .ok_or(CoreError::UnknownView(view_id))?;
         if view.composition.is_some() || !self.document.is_modifiable() {
             return Ok(false);
         }
-        Ok(self.list_selection_identity(view_id).is_ok_and(|selection|
-            self.document.can_set_alert(selection.range())))
+        Ok(self
+            .list_selection_identity(view_id)
+            .is_ok_and(|selection| self.document.can_set_alert(selection.range())))
     }
 
     /// Structural toolbar/menu query: no layout, source parsing or trial edit.
     pub fn can_set_task_list(&self, view_id: ViewId) -> Result<bool, CoreError> {
         self.focus_view(view_id);
-        let view = self.views.get(&view_id).ok_or(CoreError::UnknownView(view_id))?;
+        let view = self
+            .views
+            .get(&view_id)
+            .ok_or(CoreError::UnknownView(view_id))?;
         if view.composition.is_some() || !self.document.is_modifiable() {
             return Ok(false);
         }
-        Ok(self.list_selection_identity(view_id).is_ok_and(|selection|
-            self.document.can_set_task_list(selection.range())))
+        Ok(self
+            .list_selection_identity(view_id)
+            .is_ok_and(|selection| self.document.can_set_task_list(selection.range())))
     }
 
     pub fn list_selection_identity(
@@ -1499,7 +1593,9 @@ impl<P: TextMeasurementProvider> Core<P> {
         view_id: ViewId,
     ) -> Result<LogicalSelectionIdentity, CoreError> {
         self.focus_view(view_id);
-        if let Some(selection) = self.table_logical_selection(view_id)? { return Ok(selection); }
+        if let Some(selection) = self.table_logical_selection(view_id)? {
+            return Ok(selection);
+        }
         if let Some(selection) = self.active_linear_selection_identity(view_id)? {
             return Ok(selection);
         }
@@ -1529,34 +1625,49 @@ impl<P: TextMeasurementProvider> Core<P> {
         view_id: ViewId,
     ) -> Result<crate::document::SelectedNamedStyles, CoreError> {
         self.focus_view(view_id);
-        if let Some(styles) = self.table_named_styles(view_id)? { return Ok(styles); }
+        if let Some(styles) = self.table_named_styles(view_id)? {
+            return Ok(styles);
+        }
         let selection = self.list_selection_identity(view_id)?;
         let commands = &self.views[&view_id].commands;
         let typing = selection.kind() == LogicalSelectionKind::None
             && matches!(commands.mode(), Mode::Insert | Mode::Replace);
-        let affinity = if commands.mode() == Mode::Normal { BoundaryAffinity::Downstream }
-            else if typing { commands.insertion_boundary_affinity() }
-            else { selection.active_affinity() };
+        let affinity = if commands.mode() == Mode::Normal {
+            BoundaryAffinity::Downstream
+        } else if typing {
+            commands.insertion_boundary_affinity()
+        } else {
+            selection.active_affinity()
+        };
         let mut selected = if self.document.format().is_code() {
-            self.document.projection().selected_code_named_styles(
-                selection.range(),
-                affinity,
-            )
+            self.document
+                .projection()
+                .selected_code_named_styles(selection.range(), affinity)
         } else {
             self.document.projection().selected_display_styles(
                 selection.range(),
                 affinity,
                 commands.typing_link_disabled(),
-                selection.kind() == LogicalSelectionKind::None && commands.typing_named_style().is_some_and(|id| id.0.is_empty()),
+                selection.kind() == LogicalSelectionKind::None
+                    && commands
+                        .typing_named_style()
+                        .is_some_and(|id| id.0.is_empty()),
             )
         };
-        if typing && selected.character.as_ref().is_some_and(|style| self.document.character_style_is_code(style))
-            && !self.document.is_code_at(commands.cursor(), affinity)? {
+        if typing
+            && selected
+                .character
+                .as_ref()
+                .is_some_and(|style| self.document.character_style_is_code(style))
+            && !self.document.is_code_at(commands.cursor(), affinity)?
+        {
             selected.character = None;
             selected.character_mixed = false;
         }
         if !self.document.format().is_code() && selection.kind() == LogicalSelectionKind::None {
-            if commands.typing_link_disabled() && selected.character.as_ref().is_some_and(|id| id.0 == "Link") {
+            if commands.typing_link_disabled()
+                && selected.character.as_ref().is_some_and(|id| id.0 == "Link")
+            {
                 selected.character = None;
             }
             if let Some(named) = self.views[&view_id].commands.typing_named_style() {
@@ -1788,12 +1899,23 @@ impl<P: TextMeasurementProvider> Core<P> {
         let tag = ExRequestTag::new(self.document.id(), self.document.revision());
         let tagged = |request| TaggedExFileRequest::new(tag, request);
 
-        if let ExFileRequest::NavigateArgument { target, force, write_first: true, path, line } = request {
+        if let ExFileRequest::NavigateArgument {
+            target,
+            force,
+            write_first: true,
+            path,
+            line,
+        } = request
+        {
             self.document.validate_write_policy(*force)?;
             let intent = self.ex_artifact_write_intent(path.as_deref(), *force, None)?;
             let write = self.prepare_artifact_write_with_force(intent, *force)?;
             let after_success = tagged(ExFileRequest::NavigateArgument {
-                target: *target, force: *force, write_first: false, path: None, line: *line,
+                target: *target,
+                force: *force,
+                write_first: false,
+                path: None,
+                line: *line,
             });
             return Ok(PreparedExFileRequest::ArtifactWrite(
                 PreparedExArtifactWrite::new(tag, write, Some(after_success)),
@@ -1801,7 +1923,9 @@ impl<P: TextMeasurementProvider> Core<P> {
         }
 
         let (path, force, range, quit_after_success) = match request {
-            ExFileRequest::Write { path, force, range } => (path.as_deref(), *force, range.as_ref(), false),
+            ExFileRequest::Write { path, force, range } => {
+                (path.as_deref(), *force, range.as_ref(), false)
+            }
             ExFileRequest::WriteQuit { path, force, range } => {
                 (path.as_deref(), *force, range.as_ref(), true)
             }
@@ -1889,21 +2013,32 @@ impl<P: TextMeasurementProvider> Core<P> {
         range: Option<&crate::command::ex_execute::ResolvedExRange>,
     ) -> Result<ArtifactWriteIntent, CoreError> {
         if let Some(range) = range {
-            if range.document != self.document.id() { return Err(DocumentError::WrongDocument.into()); }
+            if range.document != self.document.id() {
+                return Err(DocumentError::WrongDocument.into());
+            }
             if range.revision != self.document.revision() {
-                return Err(DocumentError::WrongSnapshot { expected: range.revision,
-                    actual: self.document.revision() }.into());
+                return Err(DocumentError::WrongSnapshot {
+                    expected: range.revision,
+                    actual: self.document.revision(),
+                }
+                .into());
             }
         }
         let source_range = match range {
-            Some(range) => Some(self.document.addressed_source_range(range.text.clone(),
+            Some(range) => Some(self.document.addressed_source_range(
+                range.text.clone(),
                 range.start.source.as_ref().map(|source| source.start),
-                range.end.source.as_ref().map(|source| source.end))?),
+                range.end.source.as_ref().map(|source| source.end),
+            )?),
             None => None,
         };
         let range_is_whole_document = source_range.as_ref().is_some_and(|range| {
             // The first editable source boundary may follow an encoding BOM.
-            range.start == self.document.physical_line_ranges(0).map_or(0, |(line, _)| line.start)
+            range.start
+                == self
+                    .document
+                    .physical_line_ranges(0)
+                    .map_or(0, |(line, _)| line.start)
                 && range.end == self.document.source_byte_len()
         });
         let ranged_scope = source_range.map(ArtifactWriteScope::PrimarySourceBytes);
@@ -1921,7 +2056,8 @@ impl<P: TextMeasurementProvider> Core<P> {
             let range = range.expect("partial current write has an explicit range");
             return Err(CoreError::PartialCurrentWriteRequiresForce {
                 range: crate::command::ex_execute::HardLineRange {
-                    start: range.start.index, end: range.end.index,
+                    start: range.start.index,
+                    end: range.end.index,
                 },
             });
         }
@@ -2002,7 +2138,11 @@ impl<P: TextMeasurementProvider> Core<P> {
         height: f32,
         immediate_layout_context: LayoutExecutionContext,
     ) -> Result<ViewId, CoreError> {
-        self.try_add_view_with_initial_layout(provider, ViewLayout::new(width, height), immediate_layout_context)
+        self.try_add_view_with_initial_layout(
+            provider,
+            ViewLayout::new(width, height),
+            immediate_layout_context,
+        )
     }
 
     pub(crate) fn try_add_view_with_initial_layout(
@@ -2012,7 +2152,12 @@ impl<P: TextMeasurementProvider> Core<P> {
         immediate_layout_context: LayoutExecutionContext,
     ) -> Result<ViewId, CoreError> {
         let presentation = self.document.default_presentation();
-        self.try_add_view_with_presentation(provider, layout, immediate_layout_context, presentation)
+        self.try_add_view_with_presentation(
+            provider,
+            layout,
+            immediate_layout_context,
+            presentation,
+        )
     }
 
     /// Attach a view that shows the buffer with `presentation`, for example
@@ -2028,11 +2173,14 @@ impl<P: TextMeasurementProvider> Core<P> {
         // the current history node, before its first layout.
         let wanted = self.document.wanted_kind(presentation);
         if !self.document.has_lineage(wanted) {
-            self.document.add_lineage(wanted).map_err(command_model_transaction_error)?;
+            self.document
+                .add_lineage(wanted)
+                .map_err(command_model_transaction_error)?;
         }
         let previous_focus = self.document.focus();
         self.document.set_focus(presentation);
-        let result = self.try_add_view_focused(provider, layout, immediate_layout_context, presentation);
+        let result =
+            self.try_add_view_focused(provider, layout, immediate_layout_context, presentation);
         self.document.set_focus(previous_focus);
         result
     }
@@ -2055,8 +2203,12 @@ impl<P: TextMeasurementProvider> Core<P> {
             commands.install_startup_view_options(options);
             layout.set_wrap(options.0);
         }
-        layout.set_regional_cache_retains_document(prelayout::retains_complete_presentation(&self.document));
-        if presentation.diff { self.document.set_code_views(true); }
+        layout.set_regional_cache_retains_document(prelayout::retains_complete_presentation(
+            &self.document,
+        ));
+        if presentation.diff {
+            self.document.set_code_views(true);
+        }
         let engine = LayoutEngine::new(provider);
         let observed_metrics_generation = inspect_layout_provider(&engine).metrics_generation;
         self.views.insert(
@@ -2126,7 +2278,8 @@ impl<P: TextMeasurementProvider> Core<P> {
             .views
             .remove(&view_id)
             .expect("view existence checked before style-group finalization");
-        self.document.set_code_views(self.views.values().any(|view| view.presentation.diff));
+        self.document
+            .set_code_views(self.views.values().any(|view| view.presentation.diff));
         let layout_work_cancelled = cancel_active_layout_work(&mut view);
         let composition_discarded = view.composition.take().is_some();
         let command_group_closed = self.edit_group_owner == Some(view_id);
@@ -2144,11 +2297,15 @@ impl<P: TextMeasurementProvider> Core<P> {
 
     fn install_buffer_commands(&mut self, view_id: ViewId) {
         self.sync_register_filename();
-        let state = self.buffer_state_for(self.views[&view_id].presentation).into_owned_if_translated();
-        let view = self.views
+        let state = self
+            .buffer_state_for(self.views[&view_id].presentation)
+            .into_owned_if_translated();
+        let view = self
+            .views
             .get_mut(&view_id)
             .expect("view existence checked by serial coordinator");
-        view.commands.install_buffer_state(state.as_ref().unwrap_or(&self.buffer_commands));
+        view.commands
+            .install_buffer_state(state.as_ref().unwrap_or(&self.buffer_commands));
     }
 
     fn publish_buffer_commands(&mut self, source: ViewId) {
@@ -2167,16 +2324,26 @@ impl<P: TextMeasurementProvider> Core<P> {
     /// it: marks are offsets in the projection that published them, so a
     /// view of the other projection receives them translated through their
     /// source boundaries.
-    pub(super) fn buffer_state_for(&self, presentation: crate::document::ViewPresentation) -> std::borrow::Cow<'_, BufferCommandState> {
+    pub(super) fn buffer_state_for(
+        &self,
+        presentation: crate::document::ViewPresentation,
+    ) -> std::borrow::Cow<'_, BufferCommandState> {
         let kind = self.document.kind_for(presentation);
-        if kind == self.buffer_marks_kind || self.buffer_commands.marks.is_empty()
-            || !self.document.has_lineage(self.buffer_marks_kind) {
+        if kind == self.buffer_marks_kind
+            || self.buffer_commands.marks.is_empty()
+            || !self.document.has_lineage(self.buffer_marks_kind)
+        {
             return std::borrow::Cow::Borrowed(&self.buffer_commands);
         }
         let mut state = self.buffer_commands.clone();
-        state.marks = state.marks.iter()
-            .filter_map(|(name, offset)| self.document.translate_offset(self.buffer_marks_kind, kind, *offset)
-                .map(|offset| (*name, offset)))
+        state.marks = state
+            .marks
+            .iter()
+            .filter_map(|(name, offset)| {
+                self.document
+                    .translate_offset(self.buffer_marks_kind, kind, *offset)
+                    .map(|offset| (*name, offset))
+            })
             .collect();
         std::borrow::Cow::Owned(state)
     }
@@ -2184,9 +2351,16 @@ impl<P: TextMeasurementProvider> Core<P> {
     fn install_buffer_commands_everywhere(&mut self) {
         let ids = self.views.keys().copied().collect::<Vec<_>>();
         for id in ids {
-            let state = self.buffer_state_for(self.views[&id].presentation).into_owned_if_translated();
+            let state = self
+                .buffer_state_for(self.views[&id].presentation)
+                .into_owned_if_translated();
             match &state {
-                Some(state) => self.views.get_mut(&id).expect("listed view").commands.install_buffer_state(state),
+                Some(state) => self
+                    .views
+                    .get_mut(&id)
+                    .expect("listed view")
+                    .commands
+                    .install_buffer_state(state),
                 None => {
                     let view = self.views.get_mut(&id).expect("listed view");
                     view.commands.install_buffer_state(&self.buffer_commands);
@@ -2203,7 +2377,10 @@ impl<P: TextMeasurementProvider> Core<P> {
     /// Answer document queries for `view`'s presentation. An unknown view
     /// leaves the buffer default.
     pub(crate) fn focus_view(&self, view: ViewId) {
-        let presentation = self.views.get(&view).map(|view| view.presentation)
+        let presentation = self
+            .views
+            .get(&view)
+            .map(|view| view.presentation)
             .unwrap_or_else(|| self.document.default_presentation());
         self.document.set_focus(presentation);
     }
@@ -2212,12 +2389,17 @@ impl<P: TextMeasurementProvider> Core<P> {
     /// presentation. Source-level identities (save, source copies, read-only
     /// and recovery) use this revision, whatever view was addressed last.
     pub fn focus_buffer(&self) {
-        self.document.set_focus(self.document.default_presentation());
+        self.document
+            .set_focus(self.document.default_presentation());
     }
 
     /// Run `work` for `view`'s presentation, then restore the previous focus,
     /// so a pass over other views never leaves the acting view misfocused.
-    pub(crate) fn with_view_focus<R>(&mut self, view: ViewId, work: impl FnOnce(&mut Self) -> R) -> R {
+    pub(crate) fn with_view_focus<R>(
+        &mut self,
+        view: ViewId,
+        work: impl FnOnce(&mut Self) -> R,
+    ) -> R {
         let previous = self.document.focus();
         self.focus_view(view);
         let result = work(self);
@@ -2227,9 +2409,14 @@ impl<P: TextMeasurementProvider> Core<P> {
 
     /// Rebase views of a follower lineage that a native edit deferred, now
     /// that their lineage has followed the commit.
-    pub(crate) fn rebase_deferred_follower_views(&mut self, acting: &PositionMap) -> Result<(), CoreError> {
+    pub(crate) fn rebase_deferred_follower_views(
+        &mut self,
+        acting: &PositionMap,
+    ) -> Result<(), CoreError> {
         for (id, anchors) in std::mem::take(&mut self.deferred_follower_anchors) {
-            if !self.views.contains_key(&id) { continue; }
+            if !self.views.contains_key(&id) {
+                continue;
+            }
             let transition = self.view_transition(id, acting, anchors.revision());
             let mut commands = self.views[&id].commands.clone();
             if !commands.apply_position_map(&anchors, &transition)? {
@@ -2253,13 +2440,20 @@ impl<P: TextMeasurementProvider> Core<P> {
     pub(crate) fn capture_view_anchors(
         &self,
         views: impl Iterator<Item = ViewId>,
-        capture: fn(&CommandInterpreter, &Document) -> Result<crate::command::CommandPositionAnchors, DocumentError>,
+        capture: fn(
+            &CommandInterpreter,
+            &Document,
+        ) -> Result<crate::command::CommandPositionAnchors, DocumentError>,
     ) -> Result<Vec<(ViewId, crate::command::CommandPositionAnchors)>, CoreError> {
         let previous = self.document.focus();
-        let result = views.map(|id| {
-            self.focus_view(id);
-            capture(&self.views[&id].commands, &self.document).map(|anchors| (id, anchors)).map_err(CoreError::from)
-        }).collect();
+        let result = views
+            .map(|id| {
+                self.focus_view(id);
+                capture(&self.views[&id].commands, &self.document)
+                    .map(|anchors| (id, anchors))
+                    .map_err(CoreError::from)
+            })
+            .collect();
         self.document.set_focus(previous);
         result
     }
@@ -2268,20 +2462,42 @@ impl<P: TextMeasurementProvider> Core<P> {
     /// across the last publication: the acting lineage's `acting` map, or the
     /// map its own lineage followed by (the composed per-event capture or the
     /// last single commit), or identity when its lineage did not move.
-    pub(crate) fn view_transition(&self, view: ViewId, acting: &PositionMap, from: Revision) -> PositionMap {
-        let Some(kind) = self.views.get(&view).map(|view| self.document.kind_for(view.presentation)) else {
+    pub(crate) fn view_transition(
+        &self,
+        view: ViewId,
+        acting: &PositionMap,
+        from: Revision,
+    ) -> PositionMap {
+        let Some(kind) = self
+            .views
+            .get(&view)
+            .map(|view| self.document.kind_for(view.presentation))
+        else {
             return acting.clone();
         };
         let current = self.document.revision_of(kind);
-        let exact = |map: &&PositionMap| map.source_revision() == from && map.target_revision() == current;
-        if exact(&acting) { return acting.clone(); }
-        if let Some(map) = self.document.last_captured_map(kind).filter(exact)
-            .or_else(|| self.document.last_follow_map(kind).filter(exact)) {
+        let exact =
+            |map: &&PositionMap| map.source_revision() == from && map.target_revision() == current;
+        if exact(&acting) {
+            return acting.clone();
+        }
+        if let Some(map) = self
+            .document
+            .last_captured_map(kind)
+            .filter(exact)
+            .or_else(|| self.document.last_follow_map(kind).filter(exact))
+        {
             return map.clone();
         }
         if from == current {
-            return self.document.with_lineage_focus(kind, |document| PositionMap::identity(document.id(),
-                crate::document::PositionDomain::FormattedText, current, document.projection().text_tree().byte_len()));
+            return self.document.with_lineage_focus(kind, |document| {
+                PositionMap::identity(
+                    document.id(),
+                    crate::document::PositionDomain::FormattedText,
+                    current,
+                    document.projection().text_tree().byte_len(),
+                )
+            });
         }
         acting.clone()
     }
@@ -2293,8 +2509,14 @@ impl<P: TextMeasurementProvider> Core<P> {
         &self.document
     }
 
-    pub fn view_presentation(&self, view: ViewId) -> Result<crate::document::ViewPresentation, CoreError> {
-        self.views.get(&view).map(|view| view.presentation).ok_or(CoreError::UnknownView(view))
+    pub fn view_presentation(
+        &self,
+        view: ViewId,
+    ) -> Result<crate::document::ViewPresentation, CoreError> {
+        self.views
+            .get(&view)
+            .map(|view| view.presentation)
+            .ok_or(CoreError::UnknownView(view))
     }
 
     /// The format `view` shows: the buffer's, except that a diff view of a
@@ -2305,29 +2527,50 @@ impl<P: TextMeasurementProvider> Core<P> {
 
     /// Change what one view shows. No source, revision, history, dirty
     /// state or other view changes; this view lays out again.
-    pub fn set_view_presentation(&mut self, view_id: ViewId, presentation: crate::document::ViewPresentation) -> Result<CoreOutcome, CoreError> {
-        let view = self.views.get(&view_id).ok_or(CoreError::UnknownView(view_id))?;
-        if view.presentation == presentation { return Ok(CoreOutcome::default()); }
+    pub fn set_view_presentation(
+        &mut self,
+        view_id: ViewId,
+        presentation: crate::document::ViewPresentation,
+    ) -> Result<CoreOutcome, CoreError> {
+        let view = self
+            .views
+            .get(&view_id)
+            .ok_or(CoreError::UnknownView(view_id))?;
+        if view.presentation == presentation {
+            return Ok(CoreOutcome::default());
+        }
         let before = self.capture_presentations()?;
-        self.views.get_mut(&view_id).expect("validated view").presentation = presentation;
+        self.views
+            .get_mut(&view_id)
+            .expect("validated view")
+            .presentation = presentation;
         let changed = self.reconcile_presentations(before)?;
-        Ok(CoreOutcome { layout_changed: changed, ..Default::default() })
+        Ok(CoreOutcome {
+            layout_changed: changed,
+            ..Default::default()
+        })
     }
 
     /// Every view's projection, format and positions before a presentation
     /// change, captured under its own presentation.
     pub(crate) fn capture_presentations(&self) -> Result<Vec<PresentationBefore>, CoreError> {
         let ids = self.views.keys().copied().collect::<Vec<_>>();
-        let anchors = self.capture_view_anchors(ids.into_iter(), CommandInterpreter::capture_format_position_anchors)?;
-        Ok(anchors.into_iter().map(|(id, anchors)| {
-            let presentation = self.views[&id].presentation;
-            PresentationBefore {
-                id,
-                kind: self.document.kind_for(presentation),
-                format: self.document.format_for(presentation),
-                anchors,
-            }
-        }).collect())
+        let anchors = self.capture_view_anchors(
+            ids.into_iter(),
+            CommandInterpreter::capture_format_position_anchors,
+        )?;
+        Ok(anchors
+            .into_iter()
+            .map(|(id, anchors)| {
+                let presentation = self.views[&id].presentation;
+                PresentationBefore {
+                    id,
+                    kind: self.document.kind_for(presentation),
+                    format: self.document.format_for(presentation),
+                    anchors,
+                }
+            })
+            .collect())
     }
 
     /// After view presentations or the buffer's format choice changed, carry
@@ -2336,18 +2579,25 @@ impl<P: TextMeasurementProvider> Core<P> {
     /// between two live projections of the same source. Release lineages no
     /// view shows. No source, revision of another lineage, history, dirty
     /// state or register changes. Returns whether any view changed.
-    pub(crate) fn reconcile_presentations(&mut self, before: Vec<PresentationBefore>) -> Result<bool, CoreError> {
+    pub(crate) fn reconcile_presentations(
+        &mut self,
+        before: Vec<PresentationBefore>,
+    ) -> Result<bool, CoreError> {
         let mut changed = Vec::new();
         for entry in &before {
-            let Some(view) = self.views.get(&entry.id) else { continue };
+            let Some(view) = self.views.get(&entry.id) else {
+                continue;
+            };
             let wanted = self.document.wanted_kind(view.presentation);
             if wanted != entry.kind {
                 let map = if self.document.has_lineage(wanted) {
                     self.document.lineage_translation_from(entry.kind, wanted)
                 } else {
-                    self.document.add_lineage_from(entry.kind, wanted)
+                    self.document
+                        .add_lineage_from(entry.kind, wanted)
                         .map(|map| map.expect("a missing lineage is built"))
-                }.map_err(command_model_transaction_error)?;
+                }
+                .map_err(command_model_transaction_error)?;
                 let mut commands = self.views[&entry.id].commands.clone();
                 if !commands.apply_position_map(&entry.anchors, &map)? {
                     return Err(CoreError::Position(PositionError::WrongSnapshot {
@@ -2356,11 +2606,16 @@ impl<P: TextMeasurementProvider> Core<P> {
                     }));
                 }
                 let view = self.views.get_mut(&entry.id).expect("listed view");
-                view.viewport_anchor = view.viewport_anchor.and_then(|current| match map.map_text_anchor(current.anchor) {
-                    Ok(MappingOutcome::Exact(anchor) | MappingOutcome::Moved(anchor)
-                        | MappingOutcome::CollapsedByDeletion(anchor) | MappingOutcome::RecoveredFromProvenance(anchor)) =>
-                        Some(ViewportTextAnchor { anchor, ..current }),
-                    _ => None,
+                view.viewport_anchor = view.viewport_anchor.and_then(|current| {
+                    match map.map_text_anchor(current.anchor) {
+                        Ok(
+                            MappingOutcome::Exact(anchor)
+                            | MappingOutcome::Moved(anchor)
+                            | MappingOutcome::CollapsedByDeletion(anchor)
+                            | MappingOutcome::RecoveredFromProvenance(anchor),
+                        ) => Some(ViewportTextAnchor { anchor, ..current }),
+                        _ => None,
+                    }
                 });
                 view.commands = commands;
                 view.fresh_projection = true;
@@ -2369,19 +2624,37 @@ impl<P: TextMeasurementProvider> Core<P> {
                 changed.push(entry.id);
             }
         }
-        let shown = self.views.values().map(|view| self.document.kind_for(view.presentation)).collect::<Vec<_>>();
+        let shown = self
+            .views
+            .values()
+            .map(|view| self.document.kind_for(view.presentation))
+            .collect::<Vec<_>>();
         if !self.views.is_empty() {
             // Shared marks are offsets in the projection that published them;
             // move them to a surviving one before that lineage is released.
-            if !shown.contains(&self.buffer_marks_kind) && self.document.has_lineage(self.buffer_marks_kind) {
+            if !shown.contains(&self.buffer_marks_kind)
+                && self.document.has_lineage(self.buffer_marks_kind)
+            {
                 let (from, to) = (self.buffer_marks_kind, shown[0]);
-                self.buffer_commands.marks = self.buffer_commands.marks.iter()
-                    .filter_map(|(name, offset)| self.document.translate_offset(from, to, *offset).map(|offset| (*name, offset)))
+                self.buffer_commands.marks = self
+                    .buffer_commands
+                    .marks
+                    .iter()
+                    .filter_map(|(name, offset)| {
+                        self.document
+                            .translate_offset(from, to, *offset)
+                            .map(|offset| (*name, offset))
+                    })
                     .collect();
                 self.buffer_marks_kind = to;
             }
-            for kind in [crate::document::ProjectionKind::Literal, crate::document::ProjectionKind::Preview] {
-                if !shown.contains(&kind) { self.document.release_lineage(kind); }
+            for kind in [
+                crate::document::ProjectionKind::Literal,
+                crate::document::ProjectionKind::Preview,
+            ] {
+                if !shown.contains(&kind) {
+                    self.document.release_lineage(kind);
+                }
             }
         }
         self.restyle_views(|id| changed.contains(&id));
@@ -2390,9 +2663,12 @@ impl<P: TextMeasurementProvider> Core<P> {
             self.with_view_focus(id, |core| {
                 let view = core.views.get_mut(&id).expect("listed view");
                 view.commands.retire_table_selection(&core.document);
-                view.commands.follow_format_line_mode(core.document.format());
+                view.commands
+                    .follow_format_line_mode(core.document.format());
             });
-            if let Err(error) = self.materialize_immediate_viewport(id, ImmediateLayoutIntent::PreserveViewport) {
+            if let Err(error) =
+                self.materialize_immediate_viewport(id, ImmediateLayoutIntent::PreserveViewport)
+            {
                 self.record_presentation_error(id, error);
             }
         }
@@ -2402,12 +2678,17 @@ impl<P: TextMeasurementProvider> Core<P> {
     /// Discard the styled layout of the selected views after their styling
     /// changed without a new revision. Geometry is rebuilt on the next frame.
     pub(crate) fn restyle_views(&mut self, mut selected: impl FnMut(ViewId) -> bool) {
-        self.document.set_code_views(self.views.values().any(|view| view.presentation.diff));
+        self.document
+            .set_code_views(self.views.values().any(|view| view.presentation.diff));
         for (id, view) in &mut self.views {
-            if !selected(*id) { continue; }
+            if !selected(*id) {
+                continue;
+            }
             update_viewport_anchor(&self.document, view);
             cancel_active_layout_work(view);
-            if let Some(previous) = view.active_prelayout_work.take() { previous.cancellation.cancel(); }
+            if let Some(previous) = view.active_prelayout_work.take() {
+                previous.cancellation.cancel();
+            }
             view.layout.invalidate_syntax_presentation(true);
             view.long_line_checkpoints = LongLineCheckpointCache::default();
             view.fresh_projection = true;
@@ -2440,7 +2721,10 @@ impl<P: TextMeasurementProvider> Core<P> {
     }
 
     /// Status coordinates always refer to the physical source artifact.
-    pub fn physical_line_location(&self, view: ViewId) -> Result<crate::command::LineLocation, CoreError> {
+    pub fn physical_line_location(
+        &self,
+        view: ViewId,
+    ) -> Result<crate::command::LineLocation, CoreError> {
         self.focus_view(view);
         let state = self.views.get(&view).ok_or(CoreError::UnknownView(view))?;
         state.commands.physical_line_location(&self.document)
@@ -2485,7 +2769,13 @@ impl<P: TextMeasurementProvider> Core<P> {
         view.layout.set_insets(insets);
         if before != view.layout.configuration_generation() {
             cancel_active_layout_work(view);
-        } else if current_snapshot_for_layout(&self.document, &view.layout, inspect_layout_provider(&view.engine)).is_some() {
+        } else if current_snapshot_for_layout(
+            &self.document,
+            &view.layout,
+            inspect_layout_provider(&view.engine),
+        )
+        .is_some()
+        {
             return Ok(());
         }
         self.materialize_immediate_viewport(view_id, ImmediateLayoutIntent::PreserveViewport)?;
@@ -2566,10 +2856,19 @@ impl<P: TextMeasurementProvider> Core<P> {
         self.focus_view(view_id);
         let (style, _) = self.default_paragraph_metrics()?;
         let (document, revision) = (self.document.id(), self.document.revision());
-        let view = self.views.get_mut(&view_id).ok_or(CoreError::UnknownView(view_id))?;
+        let view = self
+            .views
+            .get_mut(&view_id)
+            .ok_or(CoreError::UnknownView(view_id))?;
         let scale = view.layout.scale();
-        crate::layout::default_column_width(view.engine.provider_mut(), document, revision, &style, scale)
-            .map_err(|error| CoreError::Layout(LayoutError::Measurement(error)))
+        crate::layout::default_column_width(
+            view.engine.provider_mut(),
+            document,
+            revision,
+            &style,
+            scale,
+        )
+        .map_err(|error| CoreError::Layout(LayoutError::Measurement(error)))
     }
 
     /// The measured height of one default row in layout units, at the view's
@@ -2577,14 +2876,22 @@ impl<P: TextMeasurementProvider> Core<P> {
     pub(crate) fn default_row_height(&mut self, view_id: ViewId) -> Result<f32, CoreError> {
         let (style, spacing) = self.default_paragraph_metrics()?;
         let (document, revision) = (self.document.id(), self.document.revision());
-        let view = self.views.get_mut(&view_id).ok_or(CoreError::UnknownView(view_id))?;
+        let view = self
+            .views
+            .get_mut(&view_id)
+            .ok_or(CoreError::UnknownView(view_id))?;
         let scale = view.layout.scale();
-        Ok(view.engine.measured_row_advance(document, revision, &style, spacing, scale)?)
+        Ok(view
+            .engine
+            .measured_row_advance(document, revision, &style, spacing, scale)?)
     }
 
     /// Read the sheet that styles the default paragraph: the application's
     /// Code sheet in Code, else the document's own.
-    pub(crate) fn with_default_style_sheet<R>(&self, read: impl FnOnce(&crate::document::StyleSheet) -> R) -> R {
+    pub(crate) fn with_default_style_sheet<R>(
+        &self,
+        read: impl FnOnce(&crate::document::StyleSheet) -> R,
+    ) -> R {
         if self.document.format().is_code() {
             read(&crate::document::code_style::snapshot())
         } else {
@@ -2593,11 +2900,23 @@ impl<P: TextMeasurementProvider> Core<P> {
     }
 
     /// The default paragraph's shaping style and line spacing.
-    fn default_paragraph_metrics(&self) -> Result<(crate::layout::ResolvedTextStyle, crate::document::LineSpacing), CoreError> {
-        let malformed = |message: &'static str| CoreError::Layout(LayoutError::MalformedMeasurement(message));
+    fn default_paragraph_metrics(
+        &self,
+    ) -> Result<
+        (
+            crate::layout::ResolvedTextStyle,
+            crate::document::LineSpacing,
+        ),
+        CoreError,
+    > {
+        let malformed =
+            |message: &'static str| CoreError::Layout(LayoutError::MalformedMeasurement(message));
         self.with_default_style_sheet(|sheet| {
-            let paragraph = sheet.default_paragraph_style().map_err(|_| malformed("Invalid default paragraph style"))?;
-            let style = crate::layout::shaping_style(&paragraph.character).map_err(|_| malformed("Invalid default paragraph font"))?;
+            let paragraph = sheet
+                .default_paragraph_style()
+                .map_err(|_| malformed("Invalid default paragraph style"))?;
+            let style = crate::layout::shaping_style(&paragraph.character)
+                .map_err(|_| malformed("Invalid default paragraph font"))?;
             Ok((style, paragraph.line_spacing))
         })
     }
@@ -2631,24 +2950,40 @@ impl<P: TextMeasurementProvider> Core<P> {
             if viewport.needs_automatic_horizontal_focus() {
                 let view = &self.views[&view_id];
                 let position = view.commands.visual_position();
-                let offset = view.search_preview_destination(&self.document)
-                    .unwrap_or_else(|| position.map_or(view.commands.cursor(), |position| position.text_offset));
+                let offset = view
+                    .search_preview_destination(&self.document)
+                    .unwrap_or_else(|| {
+                        position.map_or(view.commands.cursor(), |position| position.text_offset)
+                    });
                 let desired_x = view.commands.desired_x().or_else(|| {
-                    view.layout.snapshot()?.logical_endpoint_geometry(offset, view.commands.boundary_affinity()).ok().map(|geometry| geometry.rect.x)
+                    view.layout
+                        .snapshot()?
+                        .logical_endpoint_geometry(offset, view.commands.boundary_affinity())
+                        .ok()
+                        .map(|geometry| geometry.rect.x)
                 });
                 let retain_focus = priority != LayoutJobPriority::Background
                     || view.layout.snapshot().is_some_and(|snapshot| {
                         snapshot.document_revision == self.document.revision()
-                            && snapshot.logical_endpoint_geometry(offset, view.commands.boundary_affinity())
+                            && snapshot
+                                .logical_endpoint_geometry(
+                                    offset,
+                                    view.commands.boundary_affinity(),
+                                )
                                 .is_ok_and(|geometry| {
                                     geometry.rect.x >= view.layout.viewport_left()
-                                        && geometry.rect.x <= view.layout.viewport_left() + view.layout.width()
-                                        && geometry.rect.y + geometry.rect.height >= view.layout.viewport_top()
-                                        && geometry.rect.y <= view.layout.viewport_top() + view.layout.height()
+                                        && geometry.rect.x
+                                            <= view.layout.viewport_left() + view.layout.width()
+                                        && geometry.rect.y + geometry.rect.height
+                                            >= view.layout.viewport_top()
+                                        && geometry.rect.y
+                                            <= view.layout.viewport_top() + view.layout.height()
                                 })
                     });
                 if retain_focus {
-                    region = LayoutJobRegion::Viewport(viewport.clone().with_horizontal_focus(offset, desired_x));
+                    region = LayoutJobRegion::Viewport(
+                        viewport.clone().with_horizontal_focus(offset, desired_x),
+                    );
                 }
             }
         }
@@ -2669,7 +3004,14 @@ impl<P: TextMeasurementProvider> Core<P> {
         if let Some(active) = self
             .views
             .values()
-            .flat_map(|view| [view.active_layout_work.as_ref(), view.active_prelayout_work.as_ref()].into_iter().flatten())
+            .flat_map(|view| {
+                [
+                    view.active_layout_work.as_ref(),
+                    view.active_prelayout_work.as_ref(),
+                ]
+                .into_iter()
+                .flatten()
+            })
             .find(|active| active.cancellation.shares_state_with(&cancellation))
         {
             // One token represents exactly one request. Sharing it across
@@ -2736,8 +3078,12 @@ impl<P: TextMeasurementProvider> Core<P> {
             viewport_top,
             viewport_height,
         )?;
-        if let Some((offset, x)) = demand.horizontal_focus() { viewport = viewport.with_horizontal_focus(offset, x); }
-        if demand.requires_complete_horizontal_geometry() { viewport = viewport.with_complete_horizontal_geometry(); }
+        if let Some((offset, x)) = demand.horizontal_focus() {
+            viewport = viewport.with_horizontal_focus(offset, x);
+        }
+        if demand.requires_complete_horizontal_geometry() {
+            viewport = viewport.with_complete_horizontal_geometry();
+        }
         let region = LayoutJobRegion::Viewport(viewport);
         self.prepare_view_layout_job(view_id, priority, region, cancellation)
     }
@@ -2834,7 +3180,9 @@ impl<P: TextMeasurementProvider> Core<P> {
                 && anchor.anchor.document() == self.document.id()
                 && anchor.anchor.revision() == self.document.revision()
                 && view.layout.snapshot().is_some_and(|snapshot| {
-                    snapshot.coverage.contains_text_offset(anchor.anchor.offset())
+                    snapshot
+                        .coverage
+                        .contains_text_offset(anchor.anchor.offset())
                 })
         }) {
             if let Err(error) = restore_viewport_anchor(view) {
@@ -2879,7 +3227,13 @@ impl<P: TextMeasurementProvider> Core<P> {
         // Publishing syntax between the regions of one viewport would leave
         // the earlier regions laid out for a stale configuration.
         let deferred = std::mem::replace(&mut self.syntax_poll_deferred, true);
-        let result = self.with_view_focus(view_id, |core| core.materialize_immediate_viewport_focused(view_id, intent, allow_automatic_horizontal_focus));
+        let result = self.with_view_focus(view_id, |core| {
+            core.materialize_immediate_viewport_focused(
+                view_id,
+                intent,
+                allow_automatic_horizontal_focus,
+            )
+        });
         self.syntax_poll_deferred = deferred;
         result
     }
@@ -2898,17 +3252,29 @@ impl<P: TextMeasurementProvider> Core<P> {
         for attempt in 0..3 {
             let before = self.layout_provider_requirements(view_id)?;
             let configuration = self.views[&view_id].layout.configuration_generation();
-            let result = self.materialize_immediate_viewport_once(view_id, intent, allow_automatic_horizontal_focus);
+            let result = self.materialize_immediate_viewport_once(
+                view_id,
+                intent,
+                allow_automatic_horizontal_focus,
+            );
             // A compound edit can place the caret far beyond the preserved
             // editing row. Its exact new location takes priority over that
             // old viewport anchor; acquire one bounded band around the caret.
             let result = if intent == ImmediateLayoutIntent::PreserveViewportAndRevealCaret
-                && matches!(result, Err(CoreError::Layout(LayoutError::OutsideMaterializedCoverage)))
-            {
-                self.materialize_immediate_viewport_once(view_id, ImmediateLayoutIntent::RevealCaret,
-                    allow_automatic_horizontal_focus)
-            } else { result };
-            let result = result.and_then(|()| self.materialize_revealed_horizontal_viewport(view_id));
+                && matches!(
+                    result,
+                    Err(CoreError::Layout(LayoutError::OutsideMaterializedCoverage))
+                ) {
+                self.materialize_immediate_viewport_once(
+                    view_id,
+                    ImmediateLayoutIntent::RevealCaret,
+                    allow_automatic_horizontal_focus,
+                )
+            } else {
+                result
+            };
+            let result =
+                result.and_then(|()| self.materialize_revealed_horizontal_viewport(view_id));
             if result.is_ok() || attempt == 2 {
                 return result;
             }
@@ -2925,16 +3291,24 @@ impl<P: TextMeasurementProvider> Core<P> {
 
     /// Revealing a caret can leave the old horizontal band on giant rows.
     /// Refill only the resulting viewport, preserving the published target.
-    fn materialize_revealed_horizontal_viewport(&mut self, view_id: ViewId) -> Result<(), CoreError> {
+    fn materialize_revealed_horizontal_viewport(
+        &mut self,
+        view_id: ViewId,
+    ) -> Result<(), CoreError> {
         let view = &self.views[&view_id];
         let layout = &view.layout;
         let (left, top) = (layout.viewport_left(), layout.viewport_top());
-        if layout.snapshot().is_some_and(|snapshot| !snapshot.covers_horizontal_viewport(left, layout.width())) {
+        if layout
+            .snapshot()
+            .is_some_and(|snapshot| !snapshot.covers_horizontal_viewport(left, layout.width()))
+        {
             let caret = (view.commands.cursor(), view.commands.boundary_affinity());
             let retain_caret = layout.snapshot().is_some_and(|snapshot| {
-                snapshot.logical_endpoint_geometry(caret.0, caret.1).is_ok_and(|geometry| {
-                    geometry.rect.x >= left && geometry.rect.x <= left + layout.width()
-                })
+                snapshot
+                    .logical_endpoint_geometry(caret.0, caret.1)
+                    .is_ok_and(|geometry| {
+                        geometry.rect.x >= left && geometry.rect.x <= left + layout.width()
+                    })
             });
             self.materialize_requested_viewport(view_id, left, top)?;
             // Refilling a table band can refine provisional column coordinates.
@@ -2942,11 +3316,15 @@ impl<P: TextMeasurementProvider> Core<P> {
             // undoing a manual vertical or horizontal scroll away from it.
             if retain_caret {
                 let view = self.views.get_mut(&view_id).expect("validated view");
-                if let Some(geometry) = view.layout.snapshot().and_then(|snapshot| {
-                    snapshot.logical_endpoint_geometry(caret.0, caret.1).ok()
-                }) {
+                if let Some(geometry) = view
+                    .layout
+                    .snapshot()
+                    .and_then(|snapshot| snapshot.logical_endpoint_geometry(caret.0, caret.1).ok())
+                {
                     let left = view.layout.reveal_viewport_left(
-                        geometry.rect.x..geometry.rect.x + geometry.rect.width.max(crate::layout::CARET_REVEAL_WIDTH),
+                        geometry.rect.x
+                            ..geometry.rect.x
+                                + geometry.rect.width.max(crate::layout::CARET_REVEAL_WIDTH),
                         geometry.rect.x,
                     );
                     view.layout.set_viewport_left(left)?;
@@ -2967,7 +3345,14 @@ impl<P: TextMeasurementProvider> Core<P> {
 
         let hard_line_count = self.document.projection().presentation_line_count();
         let document_revision = self.document.revision();
-        let (focus_offset, viewport_top, viewport_height, preserved_anchor, visual_block_endpoints, fresh_projection) = {
+        let (
+            focus_offset,
+            viewport_top,
+            viewport_height,
+            preserved_anchor,
+            visual_block_endpoints,
+            fresh_projection,
+        ) = {
             let view = self
                 .views
                 .get_mut(&view_id)
@@ -2981,16 +3366,25 @@ impl<P: TextMeasurementProvider> Core<P> {
             cancel_obsolete_layout_work(view, document_revision, requirements);
             let rebased = view.layout.is_rebased_to(self.document.revision());
             view.layout
-                .synchronize_document_hard_line_count(hard_line_count, document_is_stale && !rebased)
+                .synchronize_document_hard_line_count(
+                    hard_line_count,
+                    document_is_stale && !rebased,
+                )
                 .map_err(LayoutError::from)?;
-            let caret_offset = view.search_preview_destination(&self.document).unwrap_or_else(|| view
-                .commands
-                .visual_position()
-                .map_or(view.commands.cursor(), |position| position.text_offset));
+            let caret_offset = view
+                .search_preview_destination(&self.document)
+                .unwrap_or_else(|| {
+                    view.commands
+                        .visual_position()
+                        .map_or(view.commands.cursor(), |position| position.text_offset)
+                });
             let focus_offset = match (intent, view.viewport_anchor) {
-                (ImmediateLayoutIntent::PreserveViewport | ImmediateLayoutIntent::PreserveViewportAndRevealCaret, Some(anchor))
-                    if anchor.anchor.document() == self.document.id()
-                        && anchor.anchor.revision() == self.document.revision() =>
+                (
+                    ImmediateLayoutIntent::PreserveViewport
+                    | ImmediateLayoutIntent::PreserveViewportAndRevealCaret,
+                    Some(anchor),
+                ) if anchor.anchor.document() == self.document.id()
+                    && anchor.anchor.revision() == self.document.revision() =>
                 {
                     anchor.anchor.offset()
                 }
@@ -3022,9 +3416,12 @@ impl<P: TextMeasurementProvider> Core<P> {
         let requested_top = {
             let view = self.views.get(&view_id).expect("view was validated above");
             match (intent, preserved_anchor) {
-                (ImmediateLayoutIntent::PreserveViewport | ImmediateLayoutIntent::PreserveViewportAndRevealCaret, Some(anchor))
-                    if anchor.anchor.document() == self.document.id()
-                        && anchor.anchor.revision() == self.document.revision() =>
+                (
+                    ImmediateLayoutIntent::PreserveViewport
+                    | ImmediateLayoutIntent::PreserveViewportAndRevealCaret,
+                    Some(anchor),
+                ) if anchor.anchor.document() == self.document.id()
+                    && anchor.anchor.revision() == self.document.revision() =>
                 {
                     let focus_top = view
                         .layout
@@ -3054,10 +3451,15 @@ impl<P: TextMeasurementProvider> Core<P> {
                         (focus_top - viewport_height / 2.0).max(0.0)
                     }
                 }
-                (ImmediateLayoutIntent::PreserveViewport | ImmediateLayoutIntent::PreserveViewportAndRevealCaret, _) => viewport_top,
+                (
+                    ImmediateLayoutIntent::PreserveViewport
+                    | ImmediateLayoutIntent::PreserveViewportAndRevealCaret,
+                    _,
+                ) => viewport_top,
             }
         };
-        let initial_layout = self.views[&view_id].layout.snapshot().is_none() && preserved_anchor.is_none();
+        let initial_layout =
+            self.views[&view_id].layout.snapshot().is_none() && preserved_anchor.is_none();
         let (visible_start, visible_end) = {
             let view = self.views.get(&view_id).expect("view was validated above");
             // A width change resets offscreen heights to estimates. In prose,
@@ -3066,35 +3468,46 @@ impl<P: TextMeasurementProvider> Core<P> {
             // Seed work from the previously visible lines instead. This is
             // only a work hint; the extension loop below still requires exact
             // coverage at the new size before publishing the presentation.
-            let previous_visible = view.layout.snapshot().filter(|snapshot| {
-                intent == ImmediateLayoutIntent::PreserveViewport
-                    && snapshot.document_id == self.document.id()
-                    && snapshot.document_revision == document_revision
-                    && (snapshot.viewport_width != view.layout.width()
-                        || snapshot.viewport_height != viewport_height)
-            }).and_then(|snapshot| {
-                let mut rows = snapshot.rows.iter().filter(|row| {
-                    row.y + row.height() > viewport_top
-                        && row.y < viewport_top + snapshot.viewport_height
+            let previous_visible = view
+                .layout
+                .snapshot()
+                .filter(|snapshot| {
+                    intent == ImmediateLayoutIntent::PreserveViewport
+                        && snapshot.document_id == self.document.id()
+                        && snapshot.document_revision == document_revision
+                        && (snapshot.viewport_width != view.layout.width()
+                            || snapshot.viewport_height != viewport_height)
+                })
+                .and_then(|snapshot| {
+                    let mut rows = snapshot.rows.iter().filter(|row| {
+                        row.y + row.height() > viewport_top
+                            && row.y < viewport_top + snapshot.viewport_height
+                    });
+                    let first = rows.next()?;
+                    let last = rows.next_back().unwrap_or(first);
+                    Some((first.hard_line_index, last.hard_line_index + 1))
                 });
-                let first = rows.next()?;
-                let last = rows.next_back().unwrap_or(first);
-                Some((first.hard_line_index, last.hard_line_index + 1))
-            });
             let (start, end) = if initial_layout {
                 // Unmeasured prose heights describe hard lines, not wrapped
                 // screens. Start small and let the exact coverage loop extend
                 // only as far as the first viewport needs. Speculation can fill
                 // the neighboring pages after the first correct presentation.
-                (focus_line, view.layout.step_visible_lines(focus_line, 4, true))
+                (
+                    focus_line,
+                    view.layout.step_visible_lines(focus_line, 4, true),
+                )
             } else if let Some(previous) = previous_visible {
                 previous
             } else {
-                let start = view.layout.first_line_reaching_y(f64::from(requested_top))
+                let start = view
+                    .layout
+                    .first_line_reaching_y(f64::from(requested_top))
                     .map_err(LayoutError::from)?
                     .unwrap_or(hard_line_count - 1);
                 let bottom = requested_top + viewport_height.max(f32::EPSILON);
-                let end = view.layout.hard_line_at_y(f64::from(bottom))
+                let end = view
+                    .layout
+                    .hard_line_at_y(f64::from(bottom))
                     .map_err(LayoutError::from)?
                     .map_or(hard_line_count, |hit| hit.hard_line() + 1);
                 (start, end)
@@ -3107,8 +3520,13 @@ impl<P: TextMeasurementProvider> Core<P> {
         // Diff mode's collapsed context hides runs of zero height, which
         // overscan and growth cross without counting.
         let layout = &self.views[&view_id].layout;
-        let overscan = if initial_layout || fresh_projection { 0 }
-            else { layout.visible_line_count(visible_start..visible_end).max(MIN_OVERSCAN_LINES) };
+        let overscan = if initial_layout || fresh_projection {
+            0
+        } else {
+            layout
+                .visible_line_count(visible_start..visible_end)
+                .max(MIN_OVERSCAN_LINES)
+        };
         let mut start = layout.step_visible_lines(visible_start, overscan, false);
         let mut end = layout.step_visible_lines(visible_end.min(hard_line_count), overscan, true);
         if let Some((anchor, active)) = visual_block_endpoints {
@@ -3134,8 +3552,14 @@ impl<P: TextMeasurementProvider> Core<P> {
             let sliced_line = {
                 let view = &self.views[&view_id];
                 let requirements = inspect_layout_provider(&view.engine);
-                (start..focus_line).rev().find(|&line| self.document.projection().presentation_line_range(line)
-                    .is_some_and(|range| self.lays_out_in_slices(&view.layout, requirements, line, &range)))
+                (start..focus_line).rev().find(|&line| {
+                    self.document
+                        .projection()
+                        .presentation_line_range(line)
+                        .is_some_and(|range| {
+                            self.lays_out_in_slices(&view.layout, requirements, line, &range)
+                        })
+                })
             };
             let band_start = sliced_line.map_or(start, |line| line + 1);
             let mut region = ViewportLayoutRegion::new(
@@ -3165,7 +3589,12 @@ impl<P: TextMeasurementProvider> Core<P> {
                 compute_layout_job(&mut view.engine, &request, view.immediate_layout_context)?
             };
             let candidate = if sliced_line.is_some() {
-                viewport::include_preceding_rows(self, view_id, candidate, viewport_height.max(f32::EPSILON))?
+                viewport::include_preceding_rows(
+                    self,
+                    view_id,
+                    candidate,
+                    viewport_height.max(f32::EPSILON),
+                )?
             } else {
                 candidate
             };
@@ -3201,7 +3630,9 @@ impl<P: TextMeasurementProvider> Core<P> {
                 start = layout.step_visible_lines(start, growth, false);
             }
             if extend_after {
-                end = layout.step_visible_lines(end, growth, true).min(hard_line_count);
+                end = layout
+                    .step_visible_lines(end, growth, true)
+                    .min(hard_line_count);
             }
             if start == previous.start && end == previous.end {
                 return Ok(());
@@ -3219,11 +3650,22 @@ impl<P: TextMeasurementProvider> Core<P> {
     /// a wrapped giant hard line that is not retained whole and exact. A
     /// pre-rendered document's prepared giant lines take the ordinary path,
     /// which reuses their cached rows without shaping.
-    pub(super) fn lays_out_in_slices(&self, layout: &ViewLayout, requirements: LayoutProviderRequirements,
-                                     line: usize, range: &std::ops::Range<usize>) -> bool {
-        layout.wrap() && range.len() > MAX_LONG_LINE_LAYOUT_SLICE_BYTES
-            && !layout.regional_line_prepared_whole(self.document.id(), self.document.revision(), requirements,
-                self.document.projection().presentation_line_count(), line)
+    pub(super) fn lays_out_in_slices(
+        &self,
+        layout: &ViewLayout,
+        requirements: LayoutProviderRequirements,
+        line: usize,
+        range: &std::ops::Range<usize>,
+    ) -> bool {
+        layout.wrap()
+            && range.len() > MAX_LONG_LINE_LAYOUT_SLICE_BYTES
+            && !layout.regional_line_prepared_whole(
+                self.document.id(),
+                self.document.revision(),
+                requirements,
+                self.document.projection().presentation_line_count(),
+                line,
+            )
     }
 
     /// Reach a distant caret or viewport anchor by resuming exact wrap state.
@@ -3244,7 +3686,10 @@ impl<P: TextMeasurementProvider> Core<P> {
             .presentation_line_range(focus_line)
             .ok_or(LayoutError::InvalidTextOffset(focus_offset))?;
         let (line_start, line_end) = (line.start, line.end);
-        let view = self.views.get(&view_id).ok_or(CoreError::UnknownView(view_id))?;
+        let view = self
+            .views
+            .get(&view_id)
+            .ok_or(CoreError::UnknownView(view_id))?;
         let requirements = inspect_layout_provider(&view.engine);
         if !self.lays_out_in_slices(&view.layout, requirements, focus_line, &line) {
             return Ok(false);
@@ -3301,14 +3746,25 @@ impl<P: TextMeasurementProvider> Core<P> {
             if coverage.start <= focus_offset && focus_offset <= coverage.end {
                 if let Some(preceding) = &preceding_tail {
                     let rows = candidate.regional_snapshot().lines()[0].rows();
-                    let row = rows.iter().find(|row| row.text_range.start <= focus_offset
-                        && focus_offset <= row.text_range.end).expect("focus lies in the candidate");
+                    let row = rows
+                        .iter()
+                        .find(|row| {
+                            row.text_range.start <= focus_offset
+                                && focus_offset <= row.text_range.end
+                        })
+                        .expect("focus lies in the candidate");
                     let view = &self.views[&view_id];
                     let desired_top = if intent != ImmediateLayoutIntent::RevealCaret {
                         preserved_anchor.map(|anchor| anchor.viewport_top(row))
-                    } else { None }.unwrap_or_else(|| {
-                        let prefix = view.layout.hard_line_prefix_height(focus_line)
-                            .expect("validated focus line").height() as f32;
+                    } else {
+                        None
+                    }
+                    .unwrap_or_else(|| {
+                        let prefix = view
+                            .layout
+                            .hard_line_prefix_height(focus_line)
+                            .expect("validated focus line")
+                            .height() as f32;
                         view.layout.reveal_viewport_top(row, top - prefix)
                     });
                     if rows[0].y > desired_top {
@@ -3320,7 +3776,10 @@ impl<P: TextMeasurementProvider> Core<P> {
                 let following_line = focus_line + 1;
                 if intent == ImmediateLayoutIntent::PreserveViewportAndRevealCaret
                     && coverage.end < caret
-                    && self.document.projection().presentation_line_range(following_line)
+                    && self
+                        .document
+                        .projection()
+                        .presentation_line_range(following_line)
                         .is_some_and(|line| line.start <= caret && caret <= line.end)
                 {
                     // Enter can split a giant paragraph. Preserve the saved
@@ -3333,24 +3792,37 @@ impl<P: TextMeasurementProvider> Core<P> {
                         view_id,
                         LayoutJobPriority::ChangedVisibleRows,
                         LayoutJobRegion::Viewport(ViewportLayoutRegion::new(
-                            following_line..following_line + 1, top, height,
+                            following_line..following_line + 1,
+                            top,
+                            height,
                         )?),
                         LayoutCancellationToken::new(),
                     )?;
                     let view = self.views.get_mut(&view_id).expect("validated edit view");
-                    candidate = compute_layout_job(&mut view.engine, &request, view.immediate_layout_context)?;
+                    candidate = compute_layout_job(
+                        &mut view.engine,
+                        &request,
+                        view.immediate_layout_context,
+                    )?;
                     require_joinable_configuration(&candidate, &preceding)?;
                     candidate.prepend_adjacent_region(&preceding);
                 }
                 if intent != ImmediateLayoutIntent::RevealCaret {
                     if let Some(anchor) = preserved_anchor {
-                        let relative_reference = candidate.regional_snapshot().lines()[0].rows()
-                            .iter().find(|row| row.text_range.start <= focus_offset && focus_offset <= row.text_range.end)
+                        let relative_reference = candidate.regional_snapshot().lines()[0]
+                            .rows()
+                            .iter()
+                            .find(|row| {
+                                row.text_range.start <= focus_offset
+                                    && focus_offset <= row.text_range.end
+                            })
                             .map(|row| anchor.viewport_top(row));
                         if let Some(reference) = relative_reference {
                             let required = -reference;
                             if required > 0. {
-                                candidate = viewport::include_preceding_rows(self, view_id, candidate, required)?;
+                                candidate = viewport::include_preceding_rows(
+                                    self, view_id, candidate, required,
+                                )?;
                             }
                         }
                     }
@@ -3359,7 +3831,10 @@ impl<P: TextMeasurementProvider> Core<P> {
                     let preceding = candidate.regional_snapshot().clone();
                     let continuation = candidate.next_long_line_checkpoint().cloned();
                     self.install_view_layout_job(view_id, candidate)?;
-                    let view = self.views.get_mut(&view_id).expect("layout view remains attached");
+                    let view = self
+                        .views
+                        .get_mut(&view_id)
+                        .expect("layout view remains attached");
                     if intent != ImmediateLayoutIntent::RevealCaret {
                         view.viewport_anchor = preserved_anchor;
                         restore_viewport_anchor(view)?;
@@ -3371,23 +3846,38 @@ impl<P: TextMeasurementProvider> Core<P> {
                     let top = view.layout.viewport_top();
                     let bottom = top + view.layout.height();
                     let snapshot = view.layout.snapshot().expect("installed long-line layout");
-                    if snapshot.coverage.vertical_range().is_none_or(|coverage| bottom <= coverage.end) {
+                    if snapshot
+                        .coverage
+                        .vertical_range()
+                        .is_none_or(|coverage| bottom <= coverage.end)
+                    {
                         break;
                     }
                     let region = if let Some(checkpoint) = continuation {
                         ViewportLayoutRegion::resume_long_line(checkpoint, top, height)?
                     } else {
                         let following = preceding.hard_lines().end;
-                        if following >= self.document.projection().presentation_line_count() { break; }
+                        if following >= self.document.projection().presentation_line_count() {
+                            break;
+                        }
                         ViewportLayoutRegion::new(following..following + 1, top, height)?
                     };
                     let same_line = region.long_line_checkpoint().is_some();
                     let request = self.prepare_view_layout_job(
-                        view_id, LayoutJobPriority::ChangedVisibleRows,
-                        LayoutJobRegion::Viewport(region), LayoutCancellationToken::new(),
+                        view_id,
+                        LayoutJobPriority::ChangedVisibleRows,
+                        LayoutJobRegion::Viewport(region),
+                        LayoutCancellationToken::new(),
                     )?;
-                    let view = self.views.get_mut(&view_id).expect("validated editing view");
-                    candidate = compute_layout_job(&mut view.engine, &request, view.immediate_layout_context)?;
+                    let view = self
+                        .views
+                        .get_mut(&view_id)
+                        .expect("validated editing view");
+                    candidate = compute_layout_job(
+                        &mut view.engine,
+                        &request,
+                        view.immediate_layout_context,
+                    )?;
                     require_joinable_configuration(&candidate, &preceding)?;
                     if same_line {
                         candidate.prepend_long_line_slice(&preceding);
@@ -3404,8 +3894,12 @@ impl<P: TextMeasurementProvider> Core<P> {
                 .ok_or(LayoutJobError::InvalidLongLineCheckpoint(
                     "continuation did not reach or advance toward the requested caret",
                 ))?;
-            let view = self.views.get_mut(&view_id).expect("layout view remains attached");
-            view.long_line_checkpoints.insert(&self.document, &view.layout, next.clone());
+            let view = self
+                .views
+                .get_mut(&view_id)
+                .expect("layout view remains attached");
+            view.long_line_checkpoints
+                .insert(&self.document, &view.layout, next.clone());
             candidate.retain_viewport_tail(preceding_tail.as_ref());
             preceding_tail = Some(candidate.regional_snapshot().clone());
             checkpoint = Some(next);
@@ -3434,7 +3928,9 @@ impl<P: TextMeasurementProvider> Core<P> {
                 .document
                 .projection()
                 .presentation_line_range(line)
-                .ok_or(LayoutError::InvalidTextOffset(self.document.projection().text_tree().byte_len()))?;
+                .ok_or(LayoutError::InvalidTextOffset(
+                    self.document.projection().text_tree().byte_len(),
+                ))?;
             let long = self.lays_out_in_slices(staged_layout, requirements, line, &range);
             let mut checkpoint = if long {
                 let view = self.views.get_mut(&view_id).expect("view was validated");
@@ -3540,31 +4036,56 @@ impl<P: TextMeasurementProvider> Core<P> {
     ) -> Result<Option<Vec<LongLineLayoutCheckpoint>>, CoreError> {
         let projection = self.document.projection();
         let count = projection.presentation_line_count();
-        let range = projection.presentation_line_range(target_line)
-            .ok_or(LayoutError::InvalidTextOffset(projection.text_tree().byte_len()))?;
+        let range = projection.presentation_line_range(target_line).ok_or(
+            LayoutError::InvalidTextOffset(projection.text_tree().byte_len()),
+        )?;
         if !self.lays_out_in_slices(staged_layout, requirements, target_line, &range) {
             return Ok(None);
         }
         let height = staged_layout.height().max(f32::EPSILON);
         let mut checkpoint = {
-            let view = self.views.get_mut(&view_id).expect("validated scrolling view");
-            view.long_line_checkpoints.discard_stale(&self.document, staged_layout, requirements);
-            view.long_line_checkpoints.before_height(range, (offset as f32 - height).max(0.))
+            let view = self
+                .views
+                .get_mut(&view_id)
+                .expect("validated scrolling view");
+            view.long_line_checkpoints
+                .discard_stale(&self.document, staged_layout, requirements);
+            view.long_line_checkpoints
+                .before_height(range, (offset as f32 - height).max(0.))
         };
         let mut line = target_line;
         let mut preceding: Option<crate::layout::RegionalLayoutSnapshot> = None;
         let mut checkpoints = Vec::new();
         loop {
-            let target_prefix = staged_layout.hard_line_prefix_height(target_line).map_err(LayoutError::from)?.height();
-            let target_height = staged_layout.hard_line_range_height(target_line..target_line + 1).map_err(LayoutError::from)?;
-            let effective_offset = if target_height.is_exact() { offset.min(target_height.height()) } else { offset };
-            let top = if staged_layout.has_shared_scroll_range() { requested_top }
-                else { (target_prefix + effective_offset).min(f64::from(f32::MAX)) as f32 };
-            let line_prefix = staged_layout.hard_line_prefix_height(line).map_err(LayoutError::from)?.height() as f32;
+            let target_prefix = staged_layout
+                .hard_line_prefix_height(target_line)
+                .map_err(LayoutError::from)?
+                .height();
+            let target_height = staged_layout
+                .hard_line_range_height(target_line..target_line + 1)
+                .map_err(LayoutError::from)?;
+            let effective_offset = if target_height.is_exact() {
+                offset.min(target_height.height())
+            } else {
+                offset
+            };
+            let top = if staged_layout.has_shared_scroll_range() {
+                requested_top
+            } else {
+                (target_prefix + effective_offset).min(f64::from(f32::MAX)) as f32
+            };
+            let line_prefix = staged_layout
+                .hard_line_prefix_height(line)
+                .map_err(LayoutError::from)?
+                .height() as f32;
             let relative_top = top - line_prefix;
-            let work_start = checkpoint.as_ref().map(LongLineLayoutCheckpoint::next_text_offset);
+            let work_start = checkpoint
+                .as_ref()
+                .map(LongLineLayoutCheckpoint::next_text_offset);
             let region = match checkpoint.take() {
-                Some(checkpoint) => ViewportLayoutRegion::resume_long_line(checkpoint, top, height)?,
+                Some(checkpoint) => {
+                    ViewportLayoutRegion::resume_long_line(checkpoint, top, height)?
+                }
                 None => ViewportLayoutRegion::new(line..line + 1, top, height)?,
             };
             let region = match horizontal_focus {
@@ -3572,69 +4093,133 @@ impl<P: TextMeasurementProvider> Core<P> {
                 None => region,
             };
             let job = self.allocate_layout_job_id()?;
-            let request = prepare_layout_job(&self.document, staged_layout, requirements, job,
-                LayoutJobPriority::NewlyExposedRows, LayoutJobRegion::Viewport(region),
-                LayoutCancellationToken::new())?;
+            let request = prepare_layout_job(
+                &self.document,
+                staged_layout,
+                requirements,
+                job,
+                LayoutJobPriority::NewlyExposedRows,
+                LayoutJobRegion::Viewport(region),
+                LayoutCancellationToken::new(),
+            )?;
             let mut candidate = {
-                let view = self.views.get_mut(&view_id).expect("scrolling view remains attached");
+                let view = self
+                    .views
+                    .get_mut(&view_id)
+                    .expect("scrolling view remains attached");
                 compute_layout_job(&mut view.engine, &request, context)?
             };
             let next = candidate.next_long_line_checkpoint().cloned();
             if let Some(next) = &next {
-                let start = work_start.unwrap_or(candidate.regional_snapshot().lines()[0].hard_line_range().start);
+                let start = work_start.unwrap_or(
+                    candidate.regional_snapshot().lines()[0]
+                        .hard_line_range()
+                        .start,
+                );
                 if next.next_text_offset() <= start {
-                    return Err(LayoutJobError::InvalidLongLineCheckpoint("finite-scroll continuation did not advance").into());
+                    return Err(LayoutJobError::InvalidLongLineCheckpoint(
+                        "finite-scroll continuation did not advance",
+                    )
+                    .into());
                 }
                 checkpoints.push(next.clone());
-                if checkpoints.len() > 256 { checkpoints.remove(0); }
+                if checkpoints.len() > 256 {
+                    checkpoints.remove(0);
+                }
             }
             let current = &candidate.regional_snapshot().lines()[0];
-            let ends_before_target = current.rows().last().is_some_and(|row| row.y + row.height() < relative_top);
-            let reaches_end = next.is_none() && line + 1 == count
-                && current.rows().last().is_some_and(|row| row.y + row.height() < relative_top + height);
+            let ends_before_target = current
+                .rows()
+                .last()
+                .is_some_and(|row| row.y + row.height() < relative_top);
+            let reaches_end = next.is_none()
+                && line + 1 == count
+                && current
+                    .rows()
+                    .last()
+                    .is_some_and(|row| row.y + row.height() < relative_top + height);
             if past_estimated_end && reaches_end {
                 // The request lies beyond the measured end, so it shows the
                 // document end exactly as document-end materialization would.
-                if current.rows().last().is_some_and(|row| row.y + row.height() < height) { return Ok(None); }
-                candidate.retain_viewport_tail(preceding.as_ref().filter(|previous|
-                    previous.lines().len() == 1 && previous.hard_lines().end == line + 1));
-                install_layout_job(staged_layout, LayoutInstallTarget {
-                    document_id: self.document.id(), document_revision: self.document.revision(),
-                    measurement_environment_id: requirements.measurement_environment_id,
-                    metrics_generation: requirements.metrics_generation,
-                }, candidate)?;
-                staged_layout.set_viewport_top(if staged_layout.has_shared_scroll_range() { requested_top } else { f32::MAX })?;
+                if current
+                    .rows()
+                    .last()
+                    .is_some_and(|row| row.y + row.height() < height)
+                {
+                    return Ok(None);
+                }
+                candidate.retain_viewport_tail(preceding.as_ref().filter(|previous| {
+                    previous.lines().len() == 1 && previous.hard_lines().end == line + 1
+                }));
+                install_layout_job(
+                    staged_layout,
+                    LayoutInstallTarget {
+                        document_id: self.document.id(),
+                        document_revision: self.document.revision(),
+                        measurement_environment_id: requirements.measurement_environment_id,
+                        metrics_generation: requirements.metrics_generation,
+                    },
+                    candidate,
+                )?;
+                staged_layout.set_viewport_top(if staged_layout.has_shared_scroll_range() {
+                    requested_top
+                } else {
+                    f32::MAX
+                })?;
                 return Ok(Some(checkpoints));
             }
             if ends_before_target && next.is_some() {
-                candidate.retain_viewport_tail(preceding.as_ref().filter(|previous|
-                    previous.lines().len() == 1 && previous.hard_lines().end == line + 1));
+                candidate.retain_viewport_tail(preceding.as_ref().filter(|previous| {
+                    previous.lines().len() == 1 && previous.hard_lines().end == line + 1
+                }));
                 preceding = Some(candidate.regional_snapshot().clone());
                 checkpoint = next;
                 continue;
             }
             if let Some(previous) = &preceding {
                 if previous.hard_lines().end == line + 1 {
-                    candidate.prepend_long_line_slice_in_range(previous, relative_top..relative_top + height);
+                    candidate.prepend_long_line_slice_in_range(
+                        previous,
+                        relative_top..relative_top + height,
+                    );
                 } else {
                     candidate.prepend_adjacent_region(previous);
                 }
             }
             let retained = candidate.regional_snapshot().clone();
-            install_layout_job(staged_layout, LayoutInstallTarget {
-                document_id: self.document.id(), document_revision: self.document.revision(),
-                measurement_environment_id: requirements.measurement_environment_id,
-                metrics_generation: requirements.metrics_generation,
-            }, candidate)?;
-            let target_prefix = staged_layout.hard_line_prefix_height(target_line).map_err(LayoutError::from)?.height();
-            let target_height = staged_layout.hard_line_range_height(target_line..target_line + 1).map_err(LayoutError::from)?;
-            let effective_offset = if target_height.is_exact() { offset.min(target_height.height()) } else { offset };
-            let top = if staged_layout.has_shared_scroll_range() { requested_top }
-                else { (target_prefix + effective_offset).min(f64::from(f32::MAX)) as f32 };
+            install_layout_job(
+                staged_layout,
+                LayoutInstallTarget {
+                    document_id: self.document.id(),
+                    document_revision: self.document.revision(),
+                    measurement_environment_id: requirements.measurement_environment_id,
+                    metrics_generation: requirements.metrics_generation,
+                },
+                candidate,
+            )?;
+            let target_prefix = staged_layout
+                .hard_line_prefix_height(target_line)
+                .map_err(LayoutError::from)?
+                .height();
+            let target_height = staged_layout
+                .hard_line_range_height(target_line..target_line + 1)
+                .map_err(LayoutError::from)?;
+            let effective_offset = if target_height.is_exact() {
+                offset.min(target_height.height())
+            } else {
+                offset
+            };
+            let top = if staged_layout.has_shared_scroll_range() {
+                requested_top
+            } else {
+                (target_prefix + effective_offset).min(f64::from(f32::MAX)) as f32
+            };
             staged_layout.set_viewport_top(top)?;
             let snapshot = staged_layout.snapshot().ok_or(LayoutError::NoRows)?;
             let missing = snapshot.missing_viewport_edges(staged_layout.viewport_top(), height);
-            if !missing.0 && !missing.1 { return Ok(Some(checkpoints)); }
+            if !missing.0 && !missing.1 {
+                return Ok(Some(checkpoints));
+            }
             if missing.0 {
                 return Err(LayoutError::OutsideMaterializedCoverage.into());
             }
@@ -3643,7 +4228,9 @@ impl<P: TextMeasurementProvider> Core<P> {
                 checkpoint = Some(next);
             } else {
                 line += 1;
-                if line >= count { return Ok(Some(checkpoints)); }
+                if line >= count {
+                    return Ok(Some(checkpoints));
+                }
             }
         }
     }
@@ -3672,7 +4259,14 @@ impl<P: TextMeasurementProvider> Core<P> {
         requested_top: f32,
         horizontal_focus: Option<(usize, Option<f32>)>,
     ) -> Result<(), CoreError> {
-        self.with_view_focus(view_id, |core| core.materialize_requested_viewport_focused(view_id, left, requested_top, horizontal_focus))
+        self.with_view_focus(view_id, |core| {
+            core.materialize_requested_viewport_focused(
+                view_id,
+                left,
+                requested_top,
+                horizontal_focus,
+            )
+        })
     }
 
     fn materialize_requested_viewport_focused(
@@ -3686,16 +4280,20 @@ impl<P: TextMeasurementProvider> Core<P> {
         // Reuse that exact document-coordinate geometry without cloning caches,
         // publishing another layout revision or cancelling its background job.
         let already_covered = {
-            let view = self.views.get(&view_id).ok_or(CoreError::UnknownView(view_id))?;
+            let view = self
+                .views
+                .get(&view_id)
+                .ok_or(CoreError::UnknownView(view_id))?;
             let requirements = inspect_layout_provider(&view.engine);
-            current_snapshot_for_layout(&self.document, &view.layout, requirements)
-                .is_some_and(|snapshot| {
+            current_snapshot_for_layout(&self.document, &view.layout, requirements).is_some_and(
+                |snapshot| {
                     !snapshot.has_horizontal_materialization()
                         && snapshot.missing_viewport_edges(
                             snapshot.clamp_viewport_top(requested_top, view.layout.height()),
                             view.layout.height(),
                         ) == (false, false)
-                })
+                },
+            )
         };
         if already_covered {
             let view = self.views.get_mut(&view_id).expect("view was validated");
@@ -3707,12 +4305,19 @@ impl<P: TextMeasurementProvider> Core<P> {
         // Keep the content location resolved from the caller's geometry even
         // if a retry retires exact heights and replaces them with estimates.
         // None is the explicit end-of-document refinement intent.
-        let layout = &self.views.get(&view_id).ok_or(CoreError::UnknownView(view_id))?.layout;
+        let layout = &self
+            .views
+            .get(&view_id)
+            .ok_or(CoreError::UnknownView(view_id))?
+            .layout;
         let y = f64::from(requested_top.max(0.0));
         let mut target_hit = layout.hard_line_at_y(y).map_err(LayoutError::from)?;
         if target_hit.is_none() {
             if let Some(line) = layout.first_line_reaching_y(y).map_err(LayoutError::from)? {
-                let top = layout.hard_line_prefix_height(line).map_err(LayoutError::from)?.height();
+                let top = layout
+                    .hard_line_prefix_height(line)
+                    .map_err(LayoutError::from)?
+                    .height();
                 target_hit = layout.hard_line_at_y(top).map_err(LayoutError::from)?;
             }
         }
@@ -3723,8 +4328,13 @@ impl<P: TextMeasurementProvider> Core<P> {
         // invalidation and unrelated provider failures must still terminate.
         for attempt in 0..3 {
             let before = self.layout_provider_requirements(view_id)?;
-            let result =
-                self.materialize_requested_viewport_once(view_id, left, requested_top, target_hit, horizontal_focus);
+            let result = self.materialize_requested_viewport_once(
+                view_id,
+                left,
+                requested_top,
+                target_hit,
+                horizontal_focus,
+            );
             if result.is_ok() || attempt == 2 {
                 return result;
             }
@@ -3765,7 +4375,8 @@ impl<P: TextMeasurementProvider> Core<P> {
             )
         };
         let dependency_changed = !staged_layout.height_metrics_match(
-            requirements.measurement_environment_id, requirements.metrics_generation,
+            requirements.measurement_environment_id,
+            requirements.metrics_generation,
         ) && staged_layout.snapshot().is_some_and(|snapshot| {
             snapshot.measurement_environment_id != requirements.measurement_environment_id
                 || snapshot.metrics_generation != requirements.metrics_generation
@@ -3804,8 +4415,15 @@ impl<P: TextMeasurementProvider> Core<P> {
         // its estimated height is only a placeholder until measured.
         let long_last_line = if target_hit.is_none() {
             self.materialize_long_line_requested_viewport(
-                view_id, &mut staged_layout, requirements, immediate_layout_context,
-                target_line, offset_from_target_line, requested_top, horizontal_focus, true,
+                view_id,
+                &mut staged_layout,
+                requirements,
+                immediate_layout_context,
+                target_line,
+                offset_from_target_line,
+                requested_top,
+                horizontal_focus,
+                true,
             )?
         } else {
             None
@@ -3824,8 +4442,15 @@ impl<P: TextMeasurementProvider> Core<P> {
                 staged_layout.set_viewport_top(requested_top)?;
             }
         } else if let Some(checkpoints) = self.materialize_long_line_requested_viewport(
-            view_id, &mut staged_layout, requirements, immediate_layout_context,
-            target_line, offset_from_target_line, requested_top, horizontal_focus, false,
+            view_id,
+            &mut staged_layout,
+            requirements,
+            immediate_layout_context,
+            target_line,
+            offset_from_target_line,
+            requested_top,
+            horizontal_focus,
+            false,
         )? {
             new_checkpoints = checkpoints;
         } else {
@@ -3833,8 +4458,8 @@ impl<P: TextMeasurementProvider> Core<P> {
                 .hard_line_prefix_height(target_line)
                 .map_err(LayoutError::from)?
                 .height();
-            let estimated_target_top = (estimated_line_top + offset_from_target_line)
-                .min(f64::from(f32::MAX)) as f32;
+            let estimated_target_top =
+                (estimated_line_top + offset_from_target_line).min(f64::from(f32::MAX)) as f32;
             // A metric retry can replace a tall wrapped line with a short
             // estimate. Its retained within-line offset still belongs to that
             // line, not to hundreds of later estimated lines. Bound only the
@@ -3850,18 +4475,23 @@ impl<P: TextMeasurementProvider> Core<P> {
                 .hard_line_at_y(estimated_visible_bottom)
                 .map_err(LayoutError::from)?
                 .map_or(hard_line_count, |hit| hit.hard_line().saturating_add(1));
-            let visible_start = staged_layout.first_line_reaching_y(f64::from(estimated_target_top))
-                .map_err(LayoutError::from)?.unwrap_or(target_line).min(target_line);
+            let visible_start = staged_layout
+                .first_line_reaching_y(f64::from(estimated_target_top))
+                .map_err(LayoutError::from)?
+                .unwrap_or(target_line)
+                .min(target_line);
             let visible_end = visible_end.max(target_line.saturating_add(1));
-            let overscan = staged_layout.visible_line_count(visible_start..visible_end).max(MIN_OVERSCAN_LINES);
+            let overscan = staged_layout
+                .visible_line_count(visible_start..visible_end)
+                .max(MIN_OVERSCAN_LINES);
             let mut start = staged_layout.step_visible_lines(visible_start, overscan, false);
-            let mut end = staged_layout.step_visible_lines(visible_end.min(hard_line_count), overscan, true);
+            let mut end =
+                staged_layout.step_visible_lines(visible_end.min(hard_line_count), overscan, true);
             let mut next_requested_top = estimated_target_top;
 
             loop {
-                let region = ViewportLayoutRegion::new(
-                    start..end, next_requested_top, viewport_height,
-                )?;
+                let region =
+                    ViewportLayoutRegion::new(start..end, next_requested_top, viewport_height)?;
                 let region = LayoutJobRegion::Viewport(match horizontal_focus {
                     Some((offset, desired_x)) => region.with_horizontal_focus(offset, desired_x),
                     None => region,
@@ -3904,7 +4534,11 @@ impl<P: TextMeasurementProvider> Core<P> {
                     .height();
                 let anchored_top =
                     refined_line_top + offset_from_target_line.min(refined_line_height);
-                let top = if staged_layout.has_shared_scroll_range() { requested_top } else { anchored_top.min(f64::from(f32::MAX)) as f32 };
+                let top = if staged_layout.has_shared_scroll_range() {
+                    requested_top
+                } else {
+                    anchored_top.min(f64::from(f32::MAX)) as f32
+                };
                 staged_layout.set_viewport_top(top)?;
 
                 let (extend_before, extend_after) =
@@ -3918,7 +4552,9 @@ impl<P: TextMeasurementProvider> Core<P> {
                     start = staged_layout.step_visible_lines(start, growth, false);
                 }
                 if extend_after {
-                    end = staged_layout.step_visible_lines(end, growth, true).min(hard_line_count);
+                    end = staged_layout
+                        .step_visible_lines(end, growth, true)
+                        .min(hard_line_count);
                 }
                 if start == previous.start && end == previous.end {
                     break;
@@ -3963,7 +4599,9 @@ impl<P: TextMeasurementProvider> Core<P> {
             .views
             .get_mut(&view_id)
             .expect("view remains attached for atomic layout publication");
-        if let Some(active) = view.active_layout_work.take() { active.cancellation.cancel(); }
+        if let Some(active) = view.active_layout_work.take() {
+            active.cancellation.cancel();
+        }
         view.layout = staged_layout;
         cancel_obsolete_layout_work(view, document_revision, requirements);
         for checkpoint in new_checkpoints {
@@ -4002,14 +4640,17 @@ impl<P: TextMeasurementProvider> Core<P> {
                         || snapshot.measurement_environment_id
                             != requirements.measurement_environment_id
                         || snapshot.metrics_generation != requirements.metrics_generation
-                        || (!target_geometry_only && intent != ImmediateLayoutIntent::PreserveViewport
+                        || (!target_geometry_only
+                            && intent != ImmediateLayoutIntent::PreserveViewport
                             && (!snapshot.coverage.contains_text_offset(cursor)
                                 || !snapshot.horizontal_text_is_materialized(cursor)))
                         || visual_block_endpoints.is_some_and(|(anchor, active)| {
                             !snapshot.coverage.contains_text_offset(anchor)
                                 || !snapshot.coverage.contains_text_offset(active)
                         })
-                        || (!target_geometry_only && snapshot.missing_viewport_edges(top, view.layout.height()) != (false, false))
+                        || (!target_geometry_only
+                            && snapshot.missing_viewport_edges(top, view.layout.height())
+                                != (false, false))
                 })
         };
         if needs_layout {
@@ -4038,19 +4679,30 @@ impl<P: TextMeasurementProvider> Core<P> {
         for id in ids {
             // Each view follows its own lineage's transition, under its own
             // presentation.
-            let from = self.views[&id].layout.snapshot().map(|snapshot| snapshot.document_revision)
-                .or_else(|| self.views[&id].viewport_anchor.map(|anchor| anchor.anchor.revision()))
+            let from = self.views[&id]
+                .layout
+                .snapshot()
+                .map(|snapshot| snapshot.document_revision)
+                .or_else(|| {
+                    self.views[&id]
+                        .viewport_anchor
+                        .map(|anchor| anchor.anchor.revision())
+                })
                 .unwrap_or_else(|| acting.source_revision());
             let map = &self.view_transition(id, acting, from);
             self.focus_view(id);
             let local_change = (map.source_revision() != map.target_revision())
-                .then(|| self.document.layout_change_between(map.source_revision(), map.target_revision()))
+                .then(|| {
+                    self.document
+                        .layout_change_between(map.source_revision(), map.target_revision())
+                })
                 .flatten();
             let view = self.views.get_mut(&id).expect("listed view");
             if map.source_revision() != map.target_revision() {
                 // Only checkpoints current before the edit may be carried
                 // across it.
-                view.long_line_checkpoints.retain_current_configuration(&view.layout);
+                view.long_line_checkpoints
+                    .retain_current_configuration(&view.layout);
                 if let Some(edit) = view.diff_edit_viewport.take() {
                     edit.continue_edit(view, map)?;
                 }
@@ -4060,15 +4712,26 @@ impl<P: TextMeasurementProvider> Core<P> {
                     map,
                     local_change.as_ref(),
                 );
-                let indent_dirty = view.layout.synchronize_indent_projection(std::sync::Arc::new(self.document.projection().clone()));
+                let indent_dirty = view
+                    .layout
+                    .synchronize_indent_projection(std::sync::Arc::new(
+                        self.document.projection().clone(),
+                    ));
                 view.layout.rebase_document_change(&change);
                 if self.document.format().is_code() {
-                    if let Some(local) = &local_change { view.syntax_wait.rebase_visible_edit(map, local); }
+                    if let Some(local) = &local_change {
+                        view.syntax_wait.rebase_visible_edit(map, local);
+                    }
                 }
                 if let Some(typing) = &view.diff_typing_line {
                     typing.rebase(&self.document, &change, &mut view.layout);
                 }
-                if !indent_dirty.is_empty() && view.layout.whitespace_presentation().align_indents_to_previous_line {
+                if !indent_dirty.is_empty()
+                    && view
+                        .layout
+                        .whitespace_presentation()
+                        .align_indents_to_previous_line
+                {
                     // A line's alignment depends on preceding lines, so an
                     // edit leaves its own line's alignment unchanged; the
                     // rebase below verifies that line's text before each
@@ -4078,12 +4741,18 @@ impl<P: TextMeasurementProvider> Core<P> {
                     // still names the first changed offset.
                     let edited_start = match &change {
                         DocumentLayoutChange::Local { new_hull, .. } => Some(new_hull.start),
-                        DocumentLayoutChange::Full => map.replacements().map(|(_, new)| new.start).min(),
+                        DocumentLayoutChange::Full => {
+                            map.replacements().map(|(_, new)| new.start).min()
+                        }
                     };
-                    let edited_line = edited_start
-                        .and_then(|start| self.document.projection().presentation_line_at_offset(start));
+                    let edited_line = edited_start.and_then(|start| {
+                        self.document
+                            .projection()
+                            .presentation_line_at_offset(start)
+                    });
                     if edited_line == Some(indent_dirty.start) {
-                        view.long_line_checkpoints.retire_lines(indent_dirty.start + 1..indent_dirty.end);
+                        view.long_line_checkpoints
+                            .retire_lines(indent_dirty.start + 1..indent_dirty.end);
                     } else {
                         view.long_line_checkpoints = LongLineCheckpointCache::default();
                     }
@@ -4091,7 +4760,8 @@ impl<P: TextMeasurementProvider> Core<P> {
                 }
                 view.engine.rebase_document_change(&change);
             }
-            view.long_line_checkpoints.rebase(&self.document, map, &view.layout);
+            view.long_line_checkpoints
+                .rebase(&self.document, map, &view.layout);
             let Some(current) = view.viewport_anchor else {
                 continue;
             };
@@ -4135,14 +4805,19 @@ impl<P: TextMeasurementProvider> Core<P> {
                 ImmediateLayoutIntent::PreserveViewport
             };
             let view = &self.views[&view_id];
-            let diff_anchor = view.viewport_anchor.filter(|_| intent != ImmediateLayoutIntent::RevealCaret
-                && view.layout.awaits_live_diff(self.document.id(), self.document.revision()));
+            let diff_anchor = view.viewport_anchor.filter(|_| {
+                intent != ImmediateLayoutIntent::RevealCaret
+                    && view
+                        .layout
+                        .awaits_live_diff(self.document.id(), self.document.revision())
+            });
             let left = view.layout.viewport_left();
             if let Err(error) = self.materialize_immediate_viewport(view_id, intent) {
                 self.record_presentation_error(view_id, error);
             }
             let view = self.views.get_mut(&view_id).expect("attached view");
-            view.diff_edit_viewport = diff_anchor.and_then(|anchor| diff::DiffEditViewport::capture(view, anchor, left, intent));
+            view.diff_edit_viewport = diff_anchor
+                .and_then(|anchor| diff::DiffEditViewport::capture(view, anchor, left, intent));
         }
     }
 
@@ -4160,12 +4835,17 @@ impl<P: TextMeasurementProvider> Core<P> {
         self.focus_view(view);
         let view = self.views.get(&view).ok_or(CoreError::UnknownView(view))?;
         if let Some(session) = &view.composition {
-            return session.overlay(&self.document).map(Some).map_err(CoreError::from);
+            return session
+                .overlay(&self.document)
+                .map(Some)
+                .map_err(CoreError::from);
         }
-        view.completion.as_ref()
+        view.completion
+            .as_ref()
             .filter(|session| session.is_current(&self.document, &view.commands))
             .map(|session| session.overlay(&self.document).map_err(CoreError::from))
-            .transpose().map(Option::flatten)
+            .transpose()
+            .map(Option::flatten)
     }
 
     /// Shape and wrap the active composition through the same provider and
@@ -4185,7 +4865,8 @@ impl<P: TextMeasurementProvider> Core<P> {
                 .views
                 .get(&view_id)
                 .ok_or(CoreError::UnknownView(view_id))?;
-            let overlay = self.composition_overlay(view_id)?
+            let overlay = self
+                .composition_overlay(view_id)?
                 .ok_or(CoreError::Composition(CompositionError::NoActiveSession))?;
             (
                 overlay,
@@ -4302,9 +4983,21 @@ impl<P: TextMeasurementProvider> Core<P> {
             .transpose()
             .map_err(DocumentError::FormattedTextStorage)?
             .unwrap_or(base_text_end);
-        let styles = DocumentLayoutStyles::resolve_region_for_presentation(self.document.projection(), base_text_start..style_end, self.views[&view_id].layout.presentation_overlays(self.document.id(), self.document.revision()), self.document.format())
+        let styles = DocumentLayoutStyles::resolve_region_for_presentation(
+            self.document.projection(),
+            base_text_start..style_end,
+            self.views[&view_id]
+                .layout
+                .presentation_overlays(self.document.id(), self.document.revision()),
+            self.document.format(),
+        )
         .map_err(LayoutError::from)?;
-        let indent_marked_style = resolved_composition_shaping_style(&styles, overlay.replacement_range().start, overlay.base_utf8_len(), affinity);
+        let indent_marked_style = resolved_composition_shaping_style(
+            &styles,
+            overlay.replacement_range().start,
+            overlay.base_utf8_len(),
+            affinity,
+        );
         let styles = composition_layout_styles(styles, &overlay, affinity)?;
         composed_layout
             .synchronize_document_hard_line_count(overlay_line_count, true)
@@ -4321,10 +5014,22 @@ impl<P: TextMeasurementProvider> Core<P> {
             .views
             .get_mut(&view_id)
             .expect("composition view remains attached during synchronous layout");
-        if self.document.format().is_code() && composed_layout.whitespace_presentation().align_indents_to_previous_line {
-            view.engine.prepare_indent_composition(std::sync::Arc::new(self.document.projection().clone()),
-                overlay.layout_text_tree().map_err(DocumentError::FormattedTextStorage)?, overlay.replacement_range(), overlay.marked_text(), indent_marked_style.clone(),
-                composed_layout.indent_index.clone(), composed_layout.whitespace_tabstop())?;
+        if self.document.format().is_code()
+            && composed_layout
+                .whitespace_presentation()
+                .align_indents_to_previous_line
+        {
+            view.engine.prepare_indent_composition(
+                std::sync::Arc::new(self.document.projection().clone()),
+                overlay
+                    .layout_text_tree()
+                    .map_err(DocumentError::FormattedTextStorage)?,
+                overlay.replacement_range(),
+                overlay.marked_text(),
+                indent_marked_style.clone(),
+                composed_layout.indent_index.clone(),
+                composed_layout.whitespace_tabstop(),
+            )?;
         }
         let region = view.engine.layout_hard_line_region_cancellable(
             self.document.id(),
@@ -4348,7 +5053,11 @@ impl<P: TextMeasurementProvider> Core<P> {
         composed_layout
             .publish_layout_job_viewport(job_id, region, requested_top)
             .map_err(LayoutError::from)?;
-        viewport::restore_composition_viewport(&mut composed_layout, &overlay, view.viewport_anchor)?;
+        viewport::restore_composition_viewport(
+            &mut composed_layout,
+            &overlay,
+            view.viewport_anchor,
+        )?;
         if reveal_selection {
             viewport::reveal_layout_row_at(
                 &mut composed_layout,
@@ -4448,11 +5157,8 @@ impl<P: TextMeasurementProvider> Core<P> {
                 capture.clone()
             };
             if let Some(tree) = &indentation_tree {
-                let indentation_end = crate::layout::ascii_indentation_end(
-                    tree,
-                    full_range.clone(),
-                    &cancellation,
-                )?;
+                let indentation_end =
+                    crate::layout::ascii_indentation_end(tree, full_range.clone(), &cancellation)?;
                 style_capture.end = style_capture.end.max(indentation_end);
             }
             let following_base = ((work_end == full_range.end || stream_overflow)
@@ -4479,10 +5185,22 @@ impl<P: TextMeasurementProvider> Core<P> {
                 .transpose()
                 .map_err(DocumentError::FormattedTextStorage)?
                 .unwrap_or_else(|| to_base(style_capture.end, true));
-            let styles = DocumentLayoutStyles::resolve_region_for_presentation(self.document.projection(), to_base(capture.start, false)..style_end, self.views[&view_id].layout.presentation_overlays(self.document.id(), self.document.revision()), self.document.format())
+            let styles = DocumentLayoutStyles::resolve_region_for_presentation(
+                self.document.projection(),
+                to_base(capture.start, false)..style_end,
+                self.views[&view_id]
+                    .layout
+                    .presentation_overlays(self.document.id(), self.document.revision()),
+                self.document.format(),
+            )
             .map_err(LayoutError::from)?;
-            let indent_marked_style = resolved_composition_shaping_style(&styles, overlay.replacement_range().start, overlay.base_utf8_len(), affinity);
-        let styles = composition_layout_styles(styles, &overlay, affinity)?;
+            let indent_marked_style = resolved_composition_shaping_style(
+                &styles,
+                overlay.replacement_range().start,
+                overlay.base_utf8_len(),
+                affinity,
+            );
+            let styles = composition_layout_styles(styles, &overlay, affinity)?;
             let mut captured_view = composed_layout.capture_for_regional_layout_job(style_capture);
             if stream_overflow {
                 captured_view.set_horizontal_focus(focus);
@@ -4497,10 +5215,22 @@ impl<P: TextMeasurementProvider> Core<P> {
                 .views
                 .get_mut(&view_id)
                 .ok_or(CoreError::UnknownView(view_id))?;
-            if self.document.format().is_code() && composed_layout.whitespace_presentation().align_indents_to_previous_line {
-                view.engine.prepare_indent_composition(std::sync::Arc::new(self.document.projection().clone()),
-                overlay.layout_text_tree().map_err(DocumentError::FormattedTextStorage)?, overlay.replacement_range(), overlay.marked_text(), indent_marked_style.clone(),
-                    composed_layout.indent_index.clone(), composed_layout.whitespace_tabstop())?;
+            if self.document.format().is_code()
+                && composed_layout
+                    .whitespace_presentation()
+                    .align_indents_to_previous_line
+            {
+                view.engine.prepare_indent_composition(
+                    std::sync::Arc::new(self.document.projection().clone()),
+                    overlay
+                        .layout_text_tree()
+                        .map_err(DocumentError::FormattedTextStorage)?,
+                    overlay.replacement_range(),
+                    overlay.marked_text(),
+                    indent_marked_style.clone(),
+                    composed_layout.indent_index.clone(),
+                    composed_layout.whitespace_tabstop(),
+                )?;
             }
             let slice = crate::layout::HardLineLayoutSlice {
                 indentation_tree,
@@ -4549,7 +5279,11 @@ impl<P: TextMeasurementProvider> Core<P> {
                 composed_layout
                     .publish_layout_job_viewport(job_id, region, top)
                     .map_err(LayoutError::from)?;
-                viewport::restore_composition_viewport(&mut composed_layout, &overlay, view.viewport_anchor)?;
+                viewport::restore_composition_viewport(
+                    &mut composed_layout,
+                    &overlay,
+                    view.viewport_anchor,
+                )?;
                 if reveal_selection {
                     viewport::reveal_layout_row_at(
                         &mut composed_layout,
@@ -4578,11 +5312,13 @@ impl<P: TextMeasurementProvider> Core<P> {
         reveal_selection: bool,
     ) -> Result<(), CoreError> {
         self.refresh_completion_preview_policy(view_id)?;
-        if self
-            .views
-            .get(&view_id)
-            .is_some_and(|view| view.composition.is_some() || view.completion.as_ref().is_some_and(|session| session.has_inline_preview()))
-        {
+        if self.views.get(&view_id).is_some_and(|view| {
+            view.composition.is_some()
+                || view
+                    .completion
+                    .as_ref()
+                    .is_some_and(|session| session.has_inline_preview())
+        }) {
             self.materialize_composition_layout(view_id, reveal_selection)?;
         }
         Ok(())
@@ -4608,9 +5344,16 @@ impl<P: TextMeasurementProvider> Core<P> {
         self.document.text_point(text_offset)?;
 
         let keep_pointer_viewport = row_selection.is_some();
-        let word = if keep_pointer_viewport { row_selection } else if word_selection {
-            Some(CommandInterpreter::pointer_word_range(&self.document, text_offset)?)
-        } else { None };
+        let word = if keep_pointer_viewport {
+            row_selection
+        } else if word_selection {
+            Some(CommandInterpreter::pointer_word_range(
+                &self.document,
+                text_offset,
+            )?)
+        } else {
+            None
+        };
 
         let mut composition_changes = Vec::new();
         if self
@@ -4627,7 +5370,11 @@ impl<P: TextMeasurementProvider> Core<P> {
         // moving the invoking view.
         self.finalize_open_edit_group(view_id)?;
 
-        let commands = &mut self.views.get_mut(&view_id).expect("view existence checked above").commands;
+        let commands = &mut self
+            .views
+            .get_mut(&view_id)
+            .expect("view existence checked above")
+            .commands;
         if let Some(word) = word {
             if keep_pointer_viewport {
                 commands.select_pointer_row_range(&self.document, word, extend_selection);
@@ -4635,9 +5382,16 @@ impl<P: TextMeasurementProvider> Core<P> {
                 commands.select_pointer_range(&self.document, word, extend_selection);
             }
         } else {
-            let placed = commands.set_cursor_from_pointer(&self.document, text_offset, affinity, extend_selection);
+            let placed = commands.set_cursor_from_pointer(
+                &self.document,
+                text_offset,
+                affinity,
+                extend_selection,
+            );
             debug_assert!(placed, "the boundary was validated before placement");
-            if begin_pointer_gesture { commands.begin_pointer_gesture(&self.document); }
+            if begin_pointer_gesture {
+                commands.begin_pointer_gesture(&self.document);
+            }
         }
 
         // A gutter gesture already names an exact displayed row. Its complete
@@ -4646,8 +5400,8 @@ impl<P: TextMeasurementProvider> Core<P> {
         // drag autoscroll supplies subsequent explicit viewport requests.
         if keep_pointer_viewport {
             return Ok(CoreOutcome {
- layout_changed: true,
- composition_changes,
+                layout_changed: true,
+                composition_changes,
                 ..CoreOutcome::default()
             });
         }
@@ -4662,8 +5416,8 @@ impl<P: TextMeasurementProvider> Core<P> {
         let reuse_visible = !opened_collapsed && {
             let view = &self.views[&view_id];
             let requirements = inspect_layout_provider(&view.engine);
-            current_snapshot_for_layout(&self.document, &view.layout, requirements)
-                .is_some_and(|snapshot| {
+            current_snapshot_for_layout(&self.document, &view.layout, requirements).is_some_and(
+                |snapshot| {
                     !snapshot.has_horizontal_materialization()
                         && viewport_extension_needed(view) == (false, false)
                         && viewport::capture_caret_baseline_anchor(&self.document, view)
@@ -4671,9 +5425,11 @@ impl<P: TextMeasurementProvider> Core<P> {
                             .is_some_and(|geometry| {
                                 let bounds = snapshot.rows[geometry.row_index].reveal_bounds();
                                 bounds.start >= view.layout.viewport_top()
-                                    && bounds.end <= view.layout.viewport_top() + view.layout.height()
+                                    && bounds.end
+                                        <= view.layout.viewport_top() + view.layout.height()
                             })
-                })
+                },
+            )
         };
         if reuse_visible {
             let view = self.views.get_mut(&view_id).expect("validated view");
@@ -4720,7 +5476,8 @@ impl<P: TextMeasurementProvider> Core<P> {
         }
         // The dedicated input intention is recordable and replayable without
         // depending on the original document's final visual row or byte length.
-        let mut outcome = self.handle(view_id, CoreEvent::Input(InputEvent::Key(Key::SelectAll)))?;
+        let mut outcome =
+            self.handle(view_id, CoreEvent::Input(InputEvent::Key(Key::SelectAll)))?;
         outcome.composition_changes.extend(composition_changes);
         Ok(outcome)
     }
@@ -4878,12 +5635,17 @@ impl<P: TextMeasurementProvider> Core<P> {
         if let Some(open) = self.edit_group_restoration.as_ref() {
             let current = self.document.history_status().current;
             if current != open.parent {
-                let owner_view = self.views.get(&owner).ok_or(CoreError::UnknownView(owner))?;
+                let owner_view = self
+                    .views
+                    .get(&owner)
+                    .ok_or(CoreError::UnknownView(owner))?;
                 // Host boundaries such as Save answer for the buffer's default
                 // projection, which can differ from the typing view (a Markdown
                 // diff is literal). Its restoration must use its own lineage.
-                let after = self.document.with_lineage_focus(self.document.kind_for(owner_view.presentation),
-                    |document| owner_view.commands.capture_history_restoration(document))?;
+                let after = self.document.with_lineage_focus(
+                    self.document.kind_for(owner_view.presentation),
+                    |document| owner_view.commands.capture_history_restoration(document),
+                )?;
                 self.document.attach_history_restoration(
                     current.node,
                     HistoryRestoration::new(open.before.clone(), after),
@@ -4905,7 +5667,13 @@ impl<P: TextMeasurementProvider> Core<P> {
     ) -> Result<CoreOutcome, CoreError> {
         let previous_cursor = self.views[&view_id].commands.cursor();
         let normal = self.views[&view_id].commands.mode() == Mode::Normal;
-        let before = normal.then(|| self.views[&view_id].commands.capture_history_restoration(&self.document)).transpose()?;
+        let before = normal
+            .then(|| {
+                self.views[&view_id]
+                    .commands
+                    .capture_history_restoration(&self.document)
+            })
+            .transpose()?;
         if normal {
             self.finalize_open_edit_group(view_id)?;
         }
@@ -4927,7 +5695,9 @@ impl<P: TextMeasurementProvider> Core<P> {
             .cursor()
             != previous_cursor;
         if moved {
-            if let Err(error) = self.materialize_immediate_viewport(view_id, ImmediateLayoutIntent::RevealCaret) {
+            if let Err(error) =
+                self.materialize_immediate_viewport(view_id, ImmediateLayoutIntent::RevealCaret)
+            {
                 self.record_presentation_error(view_id, error);
             }
         }
@@ -4941,7 +5711,10 @@ impl<P: TextMeasurementProvider> Core<P> {
     /// Capture the displayed viewport while its source revision is still current.
     fn retire_syntax_baseline_anchors(&mut self) {
         for view in self.views.values_mut() {
-            if view.viewport_anchor.is_some_and(|anchor| anchor.reference == ViewportAnchorReference::Baseline) {
+            if view
+                .viewport_anchor
+                .is_some_and(|anchor| anchor.reference == ViewportAnchorReference::Baseline)
+            {
                 update_viewport_anchor(&self.document, view);
             }
         }
@@ -4956,9 +5729,13 @@ impl<P: TextMeasurementProvider> Core<P> {
         capture_anchors: fn(
             &CommandInterpreter,
             &Document,
-        ) -> Result<crate::command::CommandPositionAnchors, DocumentError>,
+        )
+            -> Result<crate::command::CommandPositionAnchors, DocumentError>,
     ) -> Result<BTreeMap<ViewId, CommandInterpreter>, CoreError> {
-        let anchors = self.capture_view_anchors(self.views.keys().copied().collect::<Vec<_>>().into_iter(), capture_anchors)?;
+        let anchors = self.capture_view_anchors(
+            self.views.keys().copied().collect::<Vec<_>>().into_iter(),
+            capture_anchors,
+        )?;
         let mut next_commands = self
             .views
             .iter()
@@ -4966,7 +5743,8 @@ impl<P: TextMeasurementProvider> Core<P> {
             .collect::<BTreeMap<_, _>>();
         // Views of another live lineage follow it, whose map exists only
         // once the transaction publishes.
-        let (anchors, deferred): (Vec<_>, Vec<_>) = anchors.into_iter()
+        let (anchors, deferred): (Vec<_>, Vec<_>) = anchors
+            .into_iter()
             .partition(|(_, captured)| captured.revision() == map.source_revision());
         self.deferred_follower_anchors = deferred;
         for (id, captured) in &anchors {
@@ -5002,7 +5780,8 @@ impl<P: TextMeasurementProvider> Core<P> {
         capture_anchors: fn(
             &CommandInterpreter,
             &Document,
-        ) -> Result<crate::command::CommandPositionAnchors, DocumentError>,
+        )
+            -> Result<crate::command::CommandPositionAnchors, DocumentError>,
         mut install: impl FnMut(&mut Self, ViewId, &mut CommandInterpreter),
         finish: impl FnOnce(&mut Self) -> bool,
     ) -> Result<(PositionMap, CommittedModelTransaction), CoreError> {
@@ -5104,7 +5883,9 @@ impl<P: TextMeasurementProvider> Core<P> {
         let previous_focus = self.document.focus();
         for (id, view) in &mut self.views {
             self.document.set_focus(view.presentation);
-            let recovered = view.commands.recover_physical_cursor_display(&self.document);
+            let recovered = view
+                .commands
+                .recover_physical_cursor_display(&self.document);
             self.document.set_focus(previous_focus);
             recovered?;
             if let Some(session) = view.composition.take() {
@@ -5135,11 +5916,24 @@ impl<P: TextMeasurementProvider> Core<P> {
         enabled: bool,
     ) -> Result<CoreOutcome, CoreError> {
         if expected.kind() == LogicalSelectionKind::Cells {
-            if self.list_selection_identity(view_id)? != expected { return Err(CoreError::StaleLogicalSelection); }
-            let selection = self.table_selection(view_id)?.ok_or(CoreError::StaleLogicalSelection)?;
-            return self.apply_table_edit(view_id, expected.document(), expected.revision(), crate::document::TableEditIntent::SetCellsSemanticStyle {
-                table: selection.table, rows: selection.rows(), columns: selection.columns(), style, enabled,
-            });
+            if self.list_selection_identity(view_id)? != expected {
+                return Err(CoreError::StaleLogicalSelection);
+            }
+            let selection = self
+                .table_selection(view_id)?
+                .ok_or(CoreError::StaleLogicalSelection)?;
+            return self.apply_table_edit(
+                view_id,
+                expected.document(),
+                expected.revision(),
+                crate::document::TableEditIntent::SetCellsSemanticStyle {
+                    table: selection.table,
+                    rows: selection.rows(),
+                    columns: selection.columns(),
+                    style,
+                    enabled,
+                },
+            );
         }
         if expected.kind() == LogicalSelectionKind::None {
             if self.list_selection_identity(view_id)? != expected {
@@ -5194,10 +5988,8 @@ impl<P: TextMeasurementProvider> Core<P> {
             .expect("view existence checked before native semantic style change")
             .commands
             .capture_history_restoration(&self.document)?;
-        let next_commands = self.prepare_mapped_commands(
-            &expected_map,
-            CommandInterpreter::capture_position_anchors,
-        )?;
+        let next_commands = self
+            .prepare_mapped_commands(&expected_map, CommandInterpreter::capture_position_anchors)?;
         drop(preflight);
 
         self.finalize_open_edit_group(view_id)?;
@@ -5217,7 +6009,9 @@ impl<P: TextMeasurementProvider> Core<P> {
         debug_assert!(changed);
 
         for (id, mut commands) in next_commands {
-            if id != view_id { commands.recover_physical_cursor_display(&self.document)?; }
+            if id != view_id {
+                commands.recover_physical_cursor_display(&self.document)?;
+            }
             self.views
                 .get_mut(&id)
                 .expect("prepared view remains attached during serial dispatch")
@@ -5235,7 +6029,9 @@ impl<P: TextMeasurementProvider> Core<P> {
         )?;
 
         let composition_changes = self.refresh_views_after_native_change(
-            view_id, &expected_map, ImmediateLayoutIntent::PreserveViewport,
+            view_id,
+            &expected_map,
+            ImmediateLayoutIntent::PreserveViewport,
         )?;
         Ok(CoreOutcome {
             document_changed: changed,
@@ -5259,7 +6055,9 @@ impl<P: TextMeasurementProvider> Core<P> {
         view_id: ViewId,
         request: ModelRequest,
     ) -> Result<CoreOutcome, CoreError> {
-        self.with_view_focus(view_id, |core| core.apply_native_model_request_focused(view_id, request))
+        self.with_view_focus(view_id, |core| {
+            core.apply_native_model_request_focused(view_id, request)
+        })
     }
 
     fn apply_native_model_request_focused(
@@ -5268,37 +6066,63 @@ impl<P: TextMeasurementProvider> Core<P> {
         request: ModelRequest,
     ) -> Result<CoreOutcome, CoreError> {
         let pending_typing = match &request {
-            ModelRequest::SetInlineProperty { property, enabled, .. } => self.select_typing_after_character_property(view_id, *property, crate::document::StylePropertyValue::Boolean(*enabled)),
-            ModelRequest::SetStrikethrough { enabled, .. } => self.select_typing_after_character_property(
-                view_id, StyleProperty::CharacterStrikethrough,
+            ModelRequest::SetInlineProperty {
+                property, enabled, ..
+            } => self.select_typing_after_character_property(
+                view_id,
+                *property,
                 crate::document::StylePropertyValue::Boolean(*enabled),
             ),
+            ModelRequest::SetStrikethrough { enabled, .. } => self
+                .select_typing_after_character_property(
+                    view_id,
+                    StyleProperty::CharacterStrikethrough,
+                    crate::document::StylePropertyValue::Boolean(*enabled),
+                ),
             _ => None,
         };
         let quote_at_end = match &request {
-            ModelRequest::AssignNamedStyle { range, namespace: StyleNamespace::Block, style, .. }
+            ModelRequest::AssignNamedStyle {
+                range,
+                namespace: StyleNamespace::Block,
+                style,
+                ..
+            }
             | ModelRequest::SetParagraphStyle { range, style, .. }
-                if range.is_empty() && style.is_block_quote()
-                    && self.list_selection_identity(view_id)?.kind() == LogicalSelectionKind::None =>
+                if range.is_empty()
+                    && style.is_block_quote()
+                    && self.list_selection_identity(view_id)?.kind()
+                        == LogicalSelectionKind::None =>
             {
-                self.document.prepare_quote_after_paragraph(range.start)
+                self.document
+                    .prepare_quote_after_paragraph(range.start)
                     .map_err(command_model_transaction_error)?
             }
             _ => None,
         };
         let empty_comment = match &request {
-            ModelRequest::AssignNamedStyle { range, namespace: StyleNamespace::Character, style, .. }
-                if range.is_empty() && style.is_comment() =>
-                Some(self.document.prepare_empty_comment(range.start).map_err(command_model_transaction_error)?),
+            ModelRequest::AssignNamedStyle {
+                range,
+                namespace: StyleNamespace::Character,
+                style,
+                ..
+            } if range.is_empty() && style.is_comment() => Some(
+                self.document
+                    .prepare_empty_comment(range.start)
+                    .map_err(command_model_transaction_error)?,
+            ),
             _ => None,
         };
         let comment_caret = empty_comment.as_ref().map(|(_, caret)| *caret);
         let mut preflight = match empty_comment.map(|(prepared, _)| prepared).or(quote_at_end) {
             Some(prepared) => prepared,
-            None => self.document.prepare_model_request(request.clone())
+            None => self
+                .document
+                .prepare_model_request(request.clone())
                 .map_err(command_model_transaction_error)?,
         };
-        self.document.attach_prepared_source_map(&mut preflight)
+        self.document
+            .attach_prepared_source_map(&mut preflight)
             .map_err(command_model_transaction_error)?;
         if preflight.is_no_op() {
             self.publish_select_typing(view_id, pending_typing);
@@ -5307,9 +6131,12 @@ impl<P: TextMeasurementProvider> Core<P> {
 
         let projection_change = matches!(request, ModelRequest::SetViewFormat { .. });
         let insertion_caret = if preflight.insertion_caret.is_some()
-            && self.list_selection_identity(view_id)?.kind() == LogicalSelectionKind::None {
+            && self.list_selection_identity(view_id)?.kind() == LogicalSelectionKind::None
+        {
             preflight.insertion_caret
-        } else { None };
+        } else {
+            None
+        };
         let capture_anchors = if projection_change {
             CommandInterpreter::capture_format_position_anchors
         } else {
@@ -5326,11 +6153,15 @@ impl<P: TextMeasurementProvider> Core<P> {
                 if projection_change {
                     commands.retire_table_selection(&core.document);
                     commands.follow_format_line_mode(core.document.format());
-                    if let Some(view) = core.views.get_mut(&id) { view.fresh_projection = true; }
+                    if let Some(view) = core.views.get_mut(&id) {
+                        view.fresh_projection = true;
+                    }
                 }
             },
             |core| {
-                let Some(caret) = comment_caret else { return false };
+                let Some(caret) = comment_caret else {
+                    return false;
+                };
                 core.views
                     .get_mut(&view_id)
                     .expect("prepared view")
@@ -5342,9 +6173,13 @@ impl<P: TextMeasurementProvider> Core<P> {
         debug_assert_eq!(committed.text_position_map(), &expected_map);
         let changed = committed.after_revision() != committed.before_revision();
 
-        let intent = if comment_caret.is_some() { ImmediateLayoutIntent::PreserveViewportAndRevealCaret }
-            else { ImmediateLayoutIntent::PreserveViewport };
-        let composition_changes = self.refresh_views_after_native_change(view_id, &expected_map, intent)?;
+        let intent = if comment_caret.is_some() {
+            ImmediateLayoutIntent::PreserveViewportAndRevealCaret
+        } else {
+            ImmediateLayoutIntent::PreserveViewport
+        };
+        let composition_changes =
+            self.refresh_views_after_native_change(view_id, &expected_map, intent)?;
         let warnings = committed.summary().conversion_warnings();
         let command = if warnings.is_empty() {
             None
@@ -5501,10 +6336,8 @@ impl<P: TextMeasurementProvider> Core<P> {
                     .capture_history_restoration(&self.document)?,
             )
         };
-        let next_commands = self.prepare_mapped_commands(
-            &expected_map,
-            CommandInterpreter::capture_position_anchors,
-        )?;
+        let next_commands = self
+            .prepare_mapped_commands(&expected_map, CommandInterpreter::capture_position_anchors)?;
         let prepared = if grouped {
             preflight
         } else {
@@ -5555,7 +6388,9 @@ impl<P: TextMeasurementProvider> Core<P> {
         }
 
         let composition_changes = self.refresh_views_after_native_change(
-            view_id, &expected_map, ImmediateLayoutIntent::PreserveViewport,
+            view_id,
+            &expected_map,
+            ImmediateLayoutIntent::PreserveViewport,
         )?;
         Ok(CoreOutcome {
             document_changed: changed,
@@ -5626,9 +6461,19 @@ impl<P: TextMeasurementProvider> Core<P> {
                 .commands;
             (commands.cursor(), commands.mode())
         };
-        let invoking_positions = self.views[&view_id].commands.capture_position_anchors(&self.document)?;
-        let others = self.views.keys().copied().filter(|id| *id != view_id).collect::<Vec<_>>();
-        let inactive_positions = self.capture_view_anchors(others.into_iter(), CommandInterpreter::capture_position_anchors)?;
+        let invoking_positions = self.views[&view_id]
+            .commands
+            .capture_position_anchors(&self.document)?;
+        let others = self
+            .views
+            .keys()
+            .copied()
+            .filter(|id| *id != view_id)
+            .collect::<Vec<_>>();
+        let inactive_positions = self.capture_view_anchors(
+            others.into_iter(),
+            CommandInterpreter::capture_position_anchors,
+        )?;
         let request = ModelRequest::NavigateHistory {
             document: self.document.id(),
             revision: before_revision,
@@ -5729,7 +6574,10 @@ impl<P: TextMeasurementProvider> Core<P> {
                 });
             }
         }
-        self.materialize_views_after_document_change(view_id, ImmediateLayoutIntent::PreserveViewport);
+        self.materialize_views_after_document_change(
+            view_id,
+            ImmediateLayoutIntent::PreserveViewport,
+        );
         if let Err(error) = self.reveal_history_change(view_id, &map, history_before.node) {
             self.record_presentation_error(view_id, error);
         }
@@ -5789,7 +6637,8 @@ impl<P: TextMeasurementProvider> Core<P> {
     #[cfg(test)]
     fn inject_input_panic(&mut self, event: &CoreEvent, stage: InputPanicStage) {
         if !matches!((event, self.input_panic.as_ref()),
-            (CoreEvent::Input(input), Some((expected, requested))) if input == expected && stage == *requested) {
+            (CoreEvent::Input(input), Some((expected, requested))) if input == expected && stage == *requested)
+        {
             return;
         }
         self.input_panic = None;
@@ -5813,7 +6662,12 @@ impl<P: TextMeasurementProvider> Core<P> {
             .unwrap_or(Err(CoreError::InputPanic));
         match &result {
             Ok(_) => self.document.commit_command_checkpoint(checkpoint.document),
-            Err(error) => self.rollback_input_publication(view_id, checkpoint, true, *error == CoreError::InputPanic),
+            Err(error) => self.rollback_input_publication(
+                view_id,
+                checkpoint,
+                true,
+                *error == CoreError::InputPanic,
+            ),
         }
         result
     }
@@ -5826,9 +6680,11 @@ impl<P: TextMeasurementProvider> Core<P> {
         interrupted: bool,
     ) {
         if interrupted {
-            self.document.rollback_interrupted_command_checkpoint(checkpoint.document);
+            self.document
+                .rollback_interrupted_command_checkpoint(checkpoint.document);
         } else {
-            self.document.rollback_command_checkpoint(checkpoint.document);
+            self.document
+                .rollback_command_checkpoint(checkpoint.document);
         }
         self.buffer_commands = checkpoint.buffer_commands;
         self.edit_group_owner = checkpoint.edit_group_owner;
@@ -5842,8 +6698,12 @@ impl<P: TextMeasurementProvider> Core<P> {
                 .get_mut(&id)
                 .expect("input does not detach views");
             if id == invoking && !interrupted {
-                if failed { view.commands.restore_failed_command(saved.commands); }
-                else { view.commands.restore_pending_layout_checkpoint(&saved.commands); }
+                if failed {
+                    view.commands.restore_failed_command(saved.commands);
+                } else {
+                    view.commands
+                        .restore_pending_layout_checkpoint(&saved.commands);
+                }
             } else {
                 view.commands = saved.commands;
             }
@@ -5869,7 +6729,11 @@ impl<P: TextMeasurementProvider> Core<P> {
                 view.long_line_checkpoints = LongLineCheckpointCache::default();
             } else {
                 let requirements = inspect_layout_provider(&view.engine);
-                view.long_line_checkpoints.discard_stale(&self.document, &view.layout, requirements);
+                view.long_line_checkpoints.discard_stale(
+                    &self.document,
+                    &view.layout,
+                    requirements,
+                );
             }
         }
     }
@@ -5879,39 +6743,80 @@ impl<P: TextMeasurementProvider> Core<P> {
         self.with_view_focus(view_id, |core| core.handle_focused(view_id, event))
     }
 
-    fn handle_focused(&mut self, view_id: ViewId, event: CoreEvent) -> Result<CoreOutcome, CoreError> {
+    fn handle_focused(
+        &mut self,
+        view_id: ViewId,
+        event: CoreEvent,
+    ) -> Result<CoreOutcome, CoreError> {
         let autocmd_clipboard = match &event {
-            CoreEvent::InputWithClipboard { clipboard, .. } | CoreEvent::PasteAtPointer { clipboard, .. }
+            CoreEvent::InputWithClipboard { clipboard, .. }
+            | CoreEvent::PasteAtPointer { clipboard, .. }
             | CoreEvent::FlushMappingPrefixWithClipboard(clipboard) => Some(clipboard.clone()),
             _ => None,
         };
         let cancelled = if self.replay_undo_floor.is_none()
-            && matches!(&event, CoreEvent::Input(_) | CoreEvent::InputWithClipboard { .. } | CoreEvent::PasteAtPointer { .. }) {
-            let token = self.pending_scripts.get(&view_id).map(|pending| pending.token);
-            token.map(|token| self.resume_script(view_id, token, false, autocmd_clipboard.clone())).transpose()?
-        } else { None };
+            && matches!(
+                &event,
+                CoreEvent::Input(_)
+                    | CoreEvent::InputWithClipboard { .. }
+                    | CoreEvent::PasteAtPointer { .. }
+            ) {
+            let token = self
+                .pending_scripts
+                .get(&view_id)
+                .map(|pending| pending.token);
+            token
+                .map(|token| self.resume_script(view_id, token, false, autocmd_clipboard.clone()))
+                .transpose()?
+        } else {
+            None
+        };
         let autocmd_generation = self.autocmd_input_generation;
-        let mode_before = self.views.get(&view_id).filter(|view| !view.commands.has_staged_script_action()).map(|view| view.commands.mode());
-        let explicit_navigation = matches!(&event, CoreEvent::SetViewportOrigin { .. } | CoreEvent::PlaceCursor { .. }
-            | CoreEvent::BeginPointerGesture { .. } | CoreEvent::SelectPointerWord { .. } | CoreEvent::SelectPointerRow { .. }
-            | CoreEvent::SelectAll { .. } | CoreEvent::GoToLine { .. } | CoreEvent::RevealSelection);
+        let mode_before = self
+            .views
+            .get(&view_id)
+            .filter(|view| !view.commands.has_staged_script_action())
+            .map(|view| view.commands.mode());
+        let explicit_navigation = matches!(
+            &event,
+            CoreEvent::SetViewportOrigin { .. }
+                | CoreEvent::PlaceCursor { .. }
+                | CoreEvent::BeginPointerGesture { .. }
+                | CoreEvent::SelectPointerWord { .. }
+                | CoreEvent::SelectPointerRow { .. }
+                | CoreEvent::SelectAll { .. }
+                | CoreEvent::GoToLine { .. }
+                | CoreEvent::RevealSelection
+        );
         // List actions can fail while resolving hidden source syntax. Their
         // checkpoint must precede retiring completion and closing style groups.
-        let result = if matches!(&event, CoreEvent::SetListStyle { .. } | CoreEvent::ToggleCheckbox { .. }) {
-            self.publish_atomically(view_id, |core| core.handle_without_search_presentation(view_id, event))
+        let result = if matches!(
+            &event,
+            CoreEvent::SetListStyle { .. } | CoreEvent::ToggleCheckbox { .. }
+        ) {
+            self.publish_atomically(view_id, |core| {
+                core.handle_without_search_presentation(view_id, event)
+            })
         } else {
             self.handle_without_search_presentation(view_id, event)
         };
         let mut outcome = match result {
-            Err(CoreError::Document(DocumentError::NotModifiable)
-                | CoreError::ModelTransaction(ModelTransactionError::Document(DocumentError::NotModifiable))) => CoreOutcome {
+            Err(
+                CoreError::Document(DocumentError::NotModifiable)
+                | CoreError::ModelTransaction(ModelTransactionError::Document(
+                    DocumentError::NotModifiable,
+                )),
+            ) => CoreOutcome {
                 command: Some(CommandOutput::not_modifiable()),
-                    ..CoreOutcome::default()
-                },
+                ..CoreOutcome::default()
+            },
             result => result?,
         };
         if explicit_navigation {
-            self.views.get_mut(&view_id).expect("validated view").diff_edit_viewport = None;
+            self.views
+                .get_mut(&view_id)
+                .expect("validated view")
+                .diff_edit_viewport = None;
         }
         if let Some(cancelled) = cancelled {
             let mut accumulator = CoreOutcomeAccumulator::new(cancelled);
@@ -5925,16 +6830,22 @@ impl<P: TextMeasurementProvider> Core<P> {
             // Child replay inputs already emitted their individual transitions.
             let before = if autocmd_generation != self.autocmd_input_generation {
                 self.views[&view_id].commands.mode()
-            } else { before };
+            } else {
+                before
+            };
             self.fire_input_events(view_id, before, &mut outcome, autocmd_clipboard)?;
         }
 
-        let revealed_match = outcome.command.as_ref()
+        let revealed_match = outcome
+            .command
+            .as_ref()
             .and_then(|command| command.revealed_search_match.clone())
-            .filter(|matched| !outcome.document_changed
-                && matched.document == self.document.id()
-                && matched.revision == self.document.revision()
-                && matched.range.start == self.views[&view_id].commands.cursor());
+            .filter(|matched| {
+                !outcome.document_changed
+                    && matched.document == self.document.id()
+                    && matched.revision == self.document.revision()
+                    && matched.range.start == self.views[&view_id].commands.cursor()
+            });
         // Search is disposable presentation work. A failed bounded query or
         // shaper cannot turn a committed edit into a failed command.
         match self.poll_search_with_match(view_id, revealed_match.clone()) {
@@ -5944,7 +6855,9 @@ impl<P: TextMeasurementProvider> Core<P> {
         let reveal = (|| -> Result<(), CoreError> {
             if let Some(matched) = revealed_match {
                 let range = matched.range;
-                if self.views[&view_id].layout.snapshot()
+                if self.views[&view_id]
+                    .layout
+                    .snapshot()
                     .is_some_and(|snapshot| snapshot.has_horizontal_materialization())
                 {
                     // A fitting match can extend beyond the centered viewport
@@ -5953,7 +6866,11 @@ impl<P: TextMeasurementProvider> Core<P> {
                     let view = self.views.get_mut(&view_id).expect("validated view");
                     viewport::reveal_search_match(&mut view.layout, range.start..range.start)?;
                     let layout = &view.layout;
-                    let (left, top, width) = (layout.viewport_left(), layout.viewport_top(), layout.width());
+                    let (left, top, width) = (
+                        layout.viewport_left(),
+                        layout.viewport_top(),
+                        layout.width(),
+                    );
                     if layout.snapshot().is_some_and(|snapshot| {
                         !snapshot.covers_horizontal_viewport(left - width / 2.0, width * 2.0)
                     }) {
@@ -5967,41 +6884,63 @@ impl<P: TextMeasurementProvider> Core<P> {
             }
             self.materialize_revealed_horizontal_viewport(view_id)
         })();
-        if let Err(error) = reveal { self.record_presentation_error(view_id, error); }
+        if let Err(error) = reveal {
+            self.record_presentation_error(view_id, error);
+        }
         Ok(outcome)
     }
 
-    fn handle_without_search_presentation(&mut self, view_id: ViewId, event: CoreEvent) -> Result<CoreOutcome, CoreError> {
+    fn handle_without_search_presentation(
+        &mut self,
+        view_id: ViewId,
+        event: CoreEvent,
+    ) -> Result<CoreOutcome, CoreError> {
         if !self.views.contains_key(&view_id) {
             return Err(CoreError::UnknownView(view_id));
         }
-        if let CoreEvent::PasteAtPointer { document, revision, offset, .. } = &event {
+        if let CoreEvent::PasteAtPointer {
+            document,
+            revision,
+            offset,
+            ..
+        } = &event
+        {
             if *document != self.document.id() {
                 return Err(DocumentError::WrongDocument.into());
             }
             if *revision != self.document.revision() {
                 return Err(DocumentError::WrongSnapshot {
-                    expected: self.document.revision(), actual: *revision,
-                }.into());
+                    expected: self.document.revision(),
+                    actual: *revision,
+                }
+                .into());
             }
             self.document.text_point(*offset)?;
         }
         // Reject this native edit before retiring its completion preview or
         // closing an existing edit group; failures leave view state unchanged.
         if let CoreEvent::InsertListParagraph { expected } = &event {
-            if self.list_selection_identity(view_id)? != *expected { return Err(CoreError::StaleLogicalSelection); }
+            if self.list_selection_identity(view_id)? != *expected {
+                return Err(CoreError::StaleLogicalSelection);
+            }
             if !self.can_insert_list_paragraph(view_id)? {
                 return Err(CoreError::Document(DocumentError::UnsupportedFormatting));
             }
         }
         if let CoreEvent::SetListStyle { expected, style } = &event {
-            if self.list_selection_identity(view_id)? != *expected { return Err(CoreError::StaleLogicalSelection); }
+            if self.list_selection_identity(view_id)? != *expected {
+                return Err(CoreError::StaleLogicalSelection);
+            }
             self.document.require_modifiable()?;
-            if *style == Some(crate::document::ListStyle::Task) && !self.can_set_task_list(view_id)? {
+            if *style == Some(crate::document::ListStyle::Task)
+                && !self.can_set_task_list(view_id)?
+            {
                 return Err(CoreError::Document(DocumentError::UnsupportedFormatting));
             }
         }
-        if matches!(&event, CoreEvent::ToggleCheckbox { .. }) && self.views[&view_id].composition.is_some() {
+        if matches!(&event, CoreEvent::ToggleCheckbox { .. })
+            && self.views[&view_id].composition.is_some()
+        {
             return Err(CoreError::Document(DocumentError::UnsupportedFormatting));
         }
         self.retire_stale_completion(view_id)?;
@@ -6009,10 +6948,17 @@ impl<P: TextMeasurementProvider> Core<P> {
             if let CoreEvent::Composition(CompositionEvent::Begin(target)) = &event {
                 return self.begin_composition_after_completion(view_id, target.clone());
             }
-            if !matches!(&event, CoreEvent::Input(_) | CoreEvent::InputWithClipboard { .. } | CoreEvent::PasteAtPointer { .. }
-                | CoreEvent::Resize { .. } | CoreEvent::SetScale(_) | CoreEvent::SetWrap(_)
-                | CoreEvent::SetViewportOrigin { .. }
-                | CoreEvent::RevealSelection) {
+            if !matches!(
+                &event,
+                CoreEvent::Input(_)
+                    | CoreEvent::InputWithClipboard { .. }
+                    | CoreEvent::PasteAtPointer { .. }
+                    | CoreEvent::Resize { .. }
+                    | CoreEvent::SetScale(_)
+                    | CoreEvent::SetWrap(_)
+                    | CoreEvent::SetViewportOrigin { .. }
+                    | CoreEvent::RevealSelection
+            ) {
                 self.discard_completion(view_id);
             }
         }
@@ -6026,14 +6972,37 @@ impl<P: TextMeasurementProvider> Core<P> {
         }
         let event = match event {
             CoreEvent::FlushMappingPrefix | CoreEvent::FlushMappingPrefixWithClipboard(_) => {
-                let clipboard = match event { CoreEvent::FlushMappingPrefixWithClipboard(value) => Some(value), _ => None };
+                let clipboard = match event {
+                    CoreEvent::FlushMappingPrefixWithClipboard(value) => Some(value),
+                    _ => None,
+                };
                 self.install_buffer_commands(view_id);
-                let plan = self.views.get_mut(&view_id).expect("validated view").commands.flush_mapping(&mut self.document);
-                let initial = CoreOutcome { command: Some(crate::command::mappings::empty_mapping_output()), ..CoreOutcome::default() };
-                let Some(plan) = plan else { return Ok(initial); };
-                return self.run_compound_replay(view_id, clipboard, initial, ReplayPlan::Mapping(plan));
+                let plan = self
+                    .views
+                    .get_mut(&view_id)
+                    .expect("validated view")
+                    .commands
+                    .flush_mapping(&mut self.document);
+                let initial = CoreOutcome {
+                    command: Some(crate::command::mappings::empty_mapping_output()),
+                    ..CoreOutcome::default()
+                };
+                let Some(plan) = plan else {
+                    return Ok(initial);
+                };
+                return self.run_compound_replay(
+                    view_id,
+                    clipboard,
+                    initial,
+                    ReplayPlan::Mapping(plan),
+                );
             }
-            CoreEvent::ReadFile { document, revision, after, bytes } => {
+            CoreEvent::ReadFile {
+                document,
+                revision,
+                after,
+                bytes,
+            } => {
                 return self.complete_read_file(view_id, document, revision, after, &bytes);
             }
             CoreEvent::EditCommandLine(request) => {
@@ -6050,47 +7019,87 @@ impl<P: TextMeasurementProvider> Core<P> {
                     ..CoreOutcome::default()
                 });
             }
-            CoreEvent::SetInlineProperty { expected, property, enabled } => {
-                if self.list_selection_identity(view_id)? != expected { return Err(CoreError::StaleLogicalSelection); }
+            CoreEvent::SetInlineProperty {
+                expected,
+                property,
+                enabled,
+            } => {
+                if self.list_selection_identity(view_id)? != expected {
+                    return Err(CoreError::StaleLogicalSelection);
+                }
                 if let Some(selection) = self.table_selection(view_id)? {
-                    return self.apply_table_edit(view_id, expected.document(), expected.revision(),
+                    return self.apply_table_edit(
+                        view_id,
+                        expected.document(),
+                        expected.revision(),
                         crate::document::TableEditIntent::SetCellsInlineProperty {
-                            table: selection.table, rows: selection.rows(), columns: selection.columns(), property, enabled,
-                        });
+                            table: selection.table,
+                            rows: selection.rows(),
+                            columns: selection.columns(),
+                            property,
+                            enabled,
+                        },
+                    );
                 }
                 if expected.kind() == LogicalSelectionKind::None {
                     let mut candidate = self.views[&view_id].commands.clone();
-                    candidate.set_typing_properties(&self.document, vec![(property, crate::document::StylePropertyValue::Boolean(enabled))])?;
+                    candidate.set_typing_properties(
+                        &self.document,
+                        vec![(
+                            property,
+                            crate::document::StylePropertyValue::Boolean(enabled),
+                        )],
+                    )?;
                     return self.publish_pending_typing(view_id, candidate);
                 }
-                return self.apply_native_model_request(view_id, ModelRequest::SetInlineProperty {
-                    document: expected.document(), revision: expected.revision(), range: expected.range(), property, enabled,
-                });
+                return self.apply_native_model_request(
+                    view_id,
+                    ModelRequest::SetInlineProperty {
+                        document: expected.document(),
+                        revision: expected.revision(),
+                        range: expected.range(),
+                        property,
+                        enabled,
+                    },
+                );
             }
             CoreEvent::SetStrikethrough { expected, enabled } => {
                 if self.list_selection_identity(view_id)? != expected {
                     return Err(CoreError::StaleLogicalSelection);
                 }
                 if let Some(selection) = self.table_selection(view_id)? {
-                    return self.apply_table_edit(view_id, expected.document(), expected.revision(),
+                    return self.apply_table_edit(
+                        view_id,
+                        expected.document(),
+                        expected.revision(),
                         crate::document::TableEditIntent::SetCellsStrikethrough {
-                            table: selection.table, rows: selection.rows(), columns: selection.columns(), enabled,
-                        });
+                            table: selection.table,
+                            rows: selection.rows(),
+                            columns: selection.columns(),
+                            enabled,
+                        },
+                    );
                 }
                 if expected.kind() == LogicalSelectionKind::None {
                     let mut candidate = self.views[&view_id].commands.clone();
-                    candidate.set_typing_properties(&self.document, vec![(
-                        StyleProperty::CharacterStrikethrough,
-                        crate::document::StylePropertyValue::Boolean(enabled),
-                    )])?;
+                    candidate.set_typing_properties(
+                        &self.document,
+                        vec![(
+                            StyleProperty::CharacterStrikethrough,
+                            crate::document::StylePropertyValue::Boolean(enabled),
+                        )],
+                    )?;
                     return self.publish_pending_typing(view_id, candidate);
                 }
-                return self.apply_native_model_request(view_id, ModelRequest::SetStrikethrough {
-                    document: expected.document(),
-                    revision: expected.revision(),
-                    range: expected.range(),
-                    enabled,
-                });
+                return self.apply_native_model_request(
+                    view_id,
+                    ModelRequest::SetStrikethrough {
+                        document: expected.document(),
+                        revision: expected.revision(),
+                        range: expected.range(),
+                        enabled,
+                    },
+                );
             }
             CoreEvent::Composition(event) => {
                 return self.handle_composition_event(view_id, event);
@@ -6112,16 +7121,57 @@ impl<P: TextMeasurementProvider> Core<P> {
                     None,
                 );
             }
-            CoreEvent::BeginPointerGesture { document_revision, text_offset, affinity } => {
-                return self.place_cursor(view_id, document_revision, text_offset, affinity, false, false, true, None);
+            CoreEvent::BeginPointerGesture {
+                document_revision,
+                text_offset,
+                affinity,
+            } => {
+                return self.place_cursor(
+                    view_id,
+                    document_revision,
+                    text_offset,
+                    affinity,
+                    false,
+                    false,
+                    true,
+                    None,
+                );
             }
-            CoreEvent::SelectPointerWord { document_revision, text_offset, affinity, extend_selection } => {
-                return self.place_cursor(view_id, document_revision, text_offset, affinity, extend_selection, true, false, None);
+            CoreEvent::SelectPointerWord {
+                document_revision,
+                text_offset,
+                affinity,
+                extend_selection,
+            } => {
+                return self.place_cursor(
+                    view_id,
+                    document_revision,
+                    text_offset,
+                    affinity,
+                    extend_selection,
+                    true,
+                    false,
+                    None,
+                );
             }
-            CoreEvent::SelectPointerRow { document_revision, layout_revision, y, extend_selection } => {
-                let range = self.pointer_row_range(view_id, document_revision, layout_revision, y)?;
-                return self.place_cursor(view_id, document_revision, range.start, BoundaryAffinity::Downstream,
-                    extend_selection, false, false, Some(range));
+            CoreEvent::SelectPointerRow {
+                document_revision,
+                layout_revision,
+                y,
+                extend_selection,
+            } => {
+                let range =
+                    self.pointer_row_range(view_id, document_revision, layout_revision, y)?;
+                return self.place_cursor(
+                    view_id,
+                    document_revision,
+                    range.start,
+                    BoundaryAffinity::Downstream,
+                    extend_selection,
+                    false,
+                    false,
+                    Some(range),
+                );
             }
             CoreEvent::SelectAll { document, revision } => {
                 return self.select_all(view_id, document, revision);
@@ -6134,7 +7184,9 @@ impl<P: TextMeasurementProvider> Core<P> {
                 return self.go_to_line(view_id, document, revision, line);
             }
             CoreEvent::NavigateHistory(navigation) => {
-                return self.publish_atomically(view_id, |core| core.navigate_history(view_id, navigation));
+                return self.publish_atomically(view_id, |core| {
+                    core.navigate_history(view_id, navigation)
+                });
             }
             CoreEvent::SetFileFormat {
                 document,
@@ -6150,7 +7202,11 @@ impl<P: TextMeasurementProvider> Core<P> {
                     },
                 );
             }
-            CoreEvent::SetDocumentMode { document, revision, mode } => {
+            CoreEvent::SetDocumentMode {
+                document,
+                revision,
+                mode,
+            } => {
                 return self.set_document_mode(view_id, document, revision, mode);
             }
             CoreEvent::SetEncoding {
@@ -6167,32 +7223,74 @@ impl<P: TextMeasurementProvider> Core<P> {
                     },
                 );
             }
-            CoreEvent::TableEdit { document, revision, intent } => {
-                return self.publish_atomically(view_id, |core| core.apply_table_edit(view_id, document, revision, intent));
+            CoreEvent::TableEdit {
+                document,
+                revision,
+                intent,
+            } => {
+                return self.publish_atomically(view_id, |core| {
+                    core.apply_table_edit(view_id, document, revision, intent)
+                });
             }
-            CoreEvent::ToggleCheckbox { document, revision, at, block_id } => {
-                return self.apply_native_model_request(view_id,
-                    ModelRequest::ToggleCheckbox { document, revision, at, block_id });
+            CoreEvent::ToggleCheckbox {
+                document,
+                revision,
+                at,
+                block_id,
+            } => {
+                return self.apply_native_model_request(
+                    view_id,
+                    ModelRequest::ToggleCheckbox {
+                        document,
+                        revision,
+                        at,
+                        block_id,
+                    },
+                );
             }
             CoreEvent::TableSelectionEdit { expected, action } => {
-                return self.publish_atomically(view_id, |core| core.apply_table_selection_edit(view_id, expected, action));
+                return self.publish_atomically(view_id, |core| {
+                    core.apply_table_selection_edit(view_id, expected, action)
+                });
             }
             CoreEvent::IndentList { expected, unindent } => {
-                if self.list_selection_identity(view_id)? != expected { return Err(CoreError::StaleLogicalSelection); }
+                if self.list_selection_identity(view_id)? != expected {
+                    return Err(CoreError::StaleLogicalSelection);
+                }
                 self.reject_table_block_formatting(&expected)?;
                 if let Some(lines) = self.document.preview_code_lines(&expected.range())? {
                     // Code shifts its literal indentation by the view's 'shiftwidth'.
-                    let commands = &self.views.get(&view_id).ok_or(CoreError::UnknownView(view_id))?.commands;
-                    let edits = self.document.preview_code_shift_edits(&lines, commands.indentation_options(),
-                        |old| commands.shifted_indent_columns(old, 1, !unindent))?;
-                    if edits.is_empty() { return Ok(CoreOutcome::default()); }
-                    return self.apply_native_model_request(view_id, ModelRequest::ApplyTextEdits {
-                        document: expected.document(), revision: expected.revision(), edits,
-                    });
+                    let commands = &self
+                        .views
+                        .get(&view_id)
+                        .ok_or(CoreError::UnknownView(view_id))?
+                        .commands;
+                    let edits = self.document.preview_code_shift_edits(
+                        &lines,
+                        commands.indentation_options(),
+                        |old| commands.shifted_indent_columns(old, 1, !unindent),
+                    )?;
+                    if edits.is_empty() {
+                        return Ok(CoreOutcome::default());
+                    }
+                    return self.apply_native_model_request(
+                        view_id,
+                        ModelRequest::ApplyTextEdits {
+                            document: expected.document(),
+                            revision: expected.revision(),
+                            edits,
+                        },
+                    );
                 }
-                return self.apply_native_model_request(view_id, ModelRequest::IndentList {
-                    document: expected.document(), revision: expected.revision(), range: expected.range(), unindent,
-                });
+                return self.apply_native_model_request(
+                    view_id,
+                    ModelRequest::IndentList {
+                        document: expected.document(),
+                        revision: expected.revision(),
+                        range: expected.range(),
+                        unindent,
+                    },
+                );
             }
             CoreEvent::SetListStyle { expected, style } => {
                 if self.list_selection_identity(view_id)? != expected {
@@ -6214,18 +7312,30 @@ impl<P: TextMeasurementProvider> Core<P> {
                     return Err(CoreError::StaleLogicalSelection);
                 }
                 self.reject_table_block_formatting(&expected)?;
-                return self.apply_native_model_request(view_id, ModelRequest::SetBlockQuote {
-                    document: expected.document(), revision: expected.revision(), range: expected.range(), enabled,
-                });
+                return self.apply_native_model_request(
+                    view_id,
+                    ModelRequest::SetBlockQuote {
+                        document: expected.document(),
+                        revision: expected.revision(),
+                        range: expected.range(),
+                        enabled,
+                    },
+                );
             }
             CoreEvent::SetAlert { expected, kind } => {
                 if self.list_selection_identity(view_id)? != expected {
                     return Err(CoreError::StaleLogicalSelection);
                 }
                 self.reject_table_block_formatting(&expected)?;
-                return self.apply_native_model_request(view_id, ModelRequest::SetAlert {
-                    document: expected.document(), revision: expected.revision(), range: expected.range(), kind,
-                });
+                return self.apply_native_model_request(
+                    view_id,
+                    ModelRequest::SetAlert {
+                        document: expected.document(),
+                        revision: expected.revision(),
+                        range: expected.range(),
+                        kind,
+                    },
+                );
             }
             CoreEvent::SetParagraphStyle { expected, style } => {
                 if self.list_selection_identity(view_id)? != expected {
@@ -6249,16 +7359,38 @@ impl<P: TextMeasurementProvider> Core<P> {
                 style,
             } => {
                 if expected.kind() == LogicalSelectionKind::Cells {
-                    if self.list_selection_identity(view_id)? != expected { return Err(CoreError::StaleLogicalSelection); }
-                    self.validate_style_sheet_identity(expected.document(), expected.revision(), style_sheet_revision)?;
-                    if namespace != StyleNamespace::Character { return Err(DocumentError::UnsupportedTableEdit("Table cells retain their structural paragraph style.").into()); }
-                    let selection = self.table_selection(view_id)?.ok_or(CoreError::StaleLogicalSelection)?;
-                    return self.apply_table_edit(view_id, expected.document(), expected.revision(),
+                    if self.list_selection_identity(view_id)? != expected {
+                        return Err(CoreError::StaleLogicalSelection);
+                    }
+                    self.validate_style_sheet_identity(
+                        expected.document(),
+                        expected.revision(),
+                        style_sheet_revision,
+                    )?;
+                    if namespace != StyleNamespace::Character {
+                        return Err(DocumentError::UnsupportedTableEdit(
+                            "Table cells retain their structural paragraph style.",
+                        )
+                        .into());
+                    }
+                    let selection = self
+                        .table_selection(view_id)?
+                        .ok_or(CoreError::StaleLogicalSelection)?;
+                    return self.apply_table_edit(
+                        view_id,
+                        expected.document(),
+                        expected.revision(),
                         crate::document::TableEditIntent::AssignCellsNamedStyle {
-                            table: selection.table, rows: selection.rows(), columns: selection.columns(), style,
-                        });
+                            table: selection.table,
+                            rows: selection.rows(),
+                            columns: selection.columns(),
+                            style,
+                        },
+                    );
                 }
-                if namespace != StyleNamespace::Character { self.reject_table_block_formatting(&expected)?; }
+                if namespace != StyleNamespace::Character {
+                    self.reject_table_block_formatting(&expected)?;
+                }
                 let actual = if namespace == StyleNamespace::Character
                     && expected.kind() != LogicalSelectionKind::None
                 {
@@ -6279,9 +7411,15 @@ impl<P: TextMeasurementProvider> Core<P> {
                     && expected.range().is_empty()
                     && !style.is_comment()
                 {
-                    self.document.validate_typing_named_style_at(self.views[&view_id].commands.cursor(),
-                        if self.views[&view_id].commands.mode() == Mode::Normal { BoundaryAffinity::Downstream }
-                        else { self.views[&view_id].commands.insertion_boundary_affinity() }, &style)?;
+                    self.document.validate_typing_named_style_at(
+                        self.views[&view_id].commands.cursor(),
+                        if self.views[&view_id].commands.mode() == Mode::Normal {
+                            BoundaryAffinity::Downstream
+                        } else {
+                            self.views[&view_id].commands.insertion_boundary_affinity()
+                        },
+                        &style,
+                    )?;
                     let mut candidate = self.views[&view_id].commands.clone();
                     // A collapsed native selection remains in its selection
                     // mode, but chooses future typing just like an ordinary caret.
@@ -6293,8 +7431,13 @@ impl<P: TextMeasurementProvider> Core<P> {
                     return self.publish_pending_typing(view_id, candidate);
                 }
                 let pending_choice = (namespace == StyleNamespace::Character
-                    && self.views.get(&view_id).expect("view checked").commands.is_text_selection())
-                    .then(|| style.clone());
+                    && self
+                        .views
+                        .get(&view_id)
+                        .expect("view checked")
+                        .commands
+                        .is_text_selection())
+                .then(|| style.clone());
                 let outcome = self.apply_native_model_request(
                     view_id,
                     ModelRequest::AssignNamedStyle {
@@ -6309,7 +7452,10 @@ impl<P: TextMeasurementProvider> Core<P> {
                     // Select replacement deletes the selected source scopes
                     // before inserting. Retain the explicit choice so the new
                     // text cannot inherit the unselected adjacent character.
-                    self.views.get_mut(&view_id).expect("view checked").commands
+                    self.views
+                        .get_mut(&view_id)
+                        .expect("view checked")
+                        .commands
                         .install_typing_style(Some(style), Vec::new());
                 }
                 return Ok(outcome);
@@ -6320,18 +7466,25 @@ impl<P: TextMeasurementProvider> Core<P> {
                 enabled,
             } => {
                 let value = match style {
-                    SemanticInlineStyle::Strong => Some((StyleProperty::CharacterBold,
-                        crate::document::StylePropertyValue::Boolean(enabled))),
-                    SemanticInlineStyle::Emphasis => Some((StyleProperty::CharacterSlant,
+                    SemanticInlineStyle::Strong => Some((
+                        StyleProperty::CharacterBold,
+                        crate::document::StylePropertyValue::Boolean(enabled),
+                    )),
+                    SemanticInlineStyle::Emphasis => Some((
+                        StyleProperty::CharacterSlant,
                         crate::document::StylePropertyValue::FontSlant(if enabled {
                             crate::document::FontSlant::Italic
-                        } else { crate::document::FontSlant::Upright }))),
+                        } else {
+                            crate::document::FontSlant::Upright
+                        }),
+                    )),
                     _ => None,
                 };
                 let pending_typing = value.and_then(|(property, value)| {
                     self.select_typing_after_character_property(view_id, property, value)
                 });
-                let outcome = self.set_selection_semantic_style(view_id, expected, style, enabled)?;
+                let outcome =
+                    self.set_selection_semantic_style(view_id, expected, style, enabled)?;
                 self.publish_select_typing(view_id, pending_typing);
                 return Ok(outcome);
             }
@@ -6362,7 +7515,9 @@ impl<P: TextMeasurementProvider> Core<P> {
             event => (event, None),
         };
         if let CoreEvent::Input(input) = &event {
-            if let Some(outcome) = self.handle_completion_input(view_id, input, clipboard_context.as_ref())? {
+            if let Some(outcome) =
+                self.handle_completion_input(view_id, input, clipboard_context.as_ref())?
+            {
                 return Ok(outcome);
             }
         }
@@ -6408,21 +7563,31 @@ impl<P: TextMeasurementProvider> Core<P> {
         }
         let mut emitted_replay = None;
         let pointer_paste = matches!(&event, CoreEvent::PasteAtPointer { .. });
-        let checkpoint = (pointer_paste || matches!(&event, CoreEvent::Input(_) | CoreEvent::InsertListParagraph { .. }))
-            .then(|| self.begin_input_publication());
+        let checkpoint = (pointer_paste
+            || matches!(
+                &event,
+                CoreEvent::Input(_) | CoreEvent::InsertListParagraph { .. }
+            ))
+        .then(|| self.begin_input_publication());
         let mut result = if checkpoint.is_some() {
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 #[cfg(test)]
                 let panic_event = event.clone();
                 #[cfg(test)]
                 self.inject_input_panic(&panic_event, InputPanicStage::BeforeDispatch);
-                let result = self.dispatch_core_event(view_id, event, &clipboard_context, &mut emitted_replay);
+                let result = self.dispatch_core_event(
+                    view_id,
+                    event,
+                    &clipboard_context,
+                    &mut emitted_replay,
+                );
                 #[cfg(test)]
                 self.inject_input_panic(&panic_event, InputPanicStage::AfterDispatch);
                 #[cfg(test)]
                 self.inject_input_panic(&panic_event, InputPanicStage::NestedAfterDispatch);
                 result
-            })).unwrap_or(Err(CoreError::InputPanic))
+            }))
+            .unwrap_or(Err(CoreError::InputPanic))
         } else {
             self.dispatch_core_event(view_id, event, &clipboard_context, &mut emitted_replay)
         };
@@ -6431,7 +7596,9 @@ impl<P: TextMeasurementProvider> Core<P> {
                 Ok(outcome)
                     if outcome.command.as_ref().is_some_and(|command| {
                         matches!(command.status, CommandStatus::NeedsMoreLayout(_))
-                            || pointer_paste && (command.status != CommandStatus::Complete || !command.cursor_moved)
+                            || pointer_paste
+                                && (command.status != CommandStatus::Complete
+                                    || !command.cursor_moved)
                     }) =>
                 {
                     self.rollback_input_publication(view_id, checkpoint, false, false);
@@ -6440,7 +7607,12 @@ impl<P: TextMeasurementProvider> Core<P> {
                     }
                 }
                 Ok(_) => self.document.commit_command_checkpoint(checkpoint.document),
-                Err(error) => self.rollback_input_publication(view_id, checkpoint, !pointer_paste, *error == CoreError::InputPanic),
+                Err(error) => self.rollback_input_publication(
+                    view_id,
+                    checkpoint,
+                    !pointer_paste,
+                    *error == CoreError::InputPanic,
+                ),
             }
         }
         let outcome = result?;
@@ -6454,11 +7626,18 @@ impl<P: TextMeasurementProvider> Core<P> {
             // It is still the same physical key and must not be recorded twice
             // or introduce a compound-replay undo boundary.
             let mut accumulator = CoreOutcomeAccumulator::new(outcome);
-            let recording_was_suppressed = self.views.get_mut(&view_id).expect("input view remains attached")
-                .commands.set_macro_recording_suppressed(true);
+            let recording_was_suppressed = self
+                .views
+                .get_mut(&view_id)
+                .expect("input view remains attached")
+                .commands
+                .set_macro_recording_suppressed(true);
             let continued = self.dispatch_replay_input(view_id, input, clipboard_context.as_ref());
-            self.views.get_mut(&view_id).expect("input view remains attached")
-                .commands.set_macro_recording_suppressed(recording_was_suppressed);
+            self.views
+                .get_mut(&view_id)
+                .expect("input view remains attached")
+                .commands
+                .set_macro_recording_suppressed(recording_was_suppressed);
             accumulator.merge(continued)?;
             return Ok(accumulator.finish());
         }
@@ -6483,13 +7662,19 @@ impl<P: TextMeasurementProvider> Core<P> {
         if matches!(&event, CoreEvent::PasteAtPointer { .. }) {
             self.finalize_style_edit_group()?;
         }
-        let parked = if matches!(&event, CoreEvent::Input(_) | CoreEvent::InsertListParagraph { .. } | CoreEvent::PasteAtPointer { .. }) {
+        let parked = if matches!(
+            &event,
+            CoreEvent::Input(_)
+                | CoreEvent::InsertListParagraph { .. }
+                | CoreEvent::PasteAtPointer { .. }
+        ) {
             self.install_buffer_commands(view_id);
             self.prepare_input_edit_group(view_id)
         } else {
             None
         };
-        let result = self.dispatch_grouped_core_event(view_id, event, clipboard_context, emitted_replay);
+        let result =
+            self.dispatch_grouped_core_event(view_id, event, clipboard_context, emitted_replay);
         // A failed event is rolled back to its checkpoint afterwards, which
         // restores the parked unit's open state either way.
         self.restore_parked_edit_group(parked);
@@ -6503,7 +7688,12 @@ impl<P: TextMeasurementProvider> Core<P> {
         clipboard_context: &Option<ClipboardCommandContext>,
         emitted_replay: &mut Option<ReplayPlan>,
     ) -> Result<CoreOutcome, CoreError> {
-        let changes_text = matches!(&event, CoreEvent::Input(_) | CoreEvent::InsertListParagraph { .. } | CoreEvent::PasteAtPointer { .. });
+        let changes_text = matches!(
+            &event,
+            CoreEvent::Input(_)
+                | CoreEvent::InsertListParagraph { .. }
+                | CoreEvent::PasteAtPointer { .. }
+        );
         let history_before = changes_text.then(|| self.document.history_status().current);
         let edit_group_depth_before = self.document.edit_group_depth();
         let edit_group_generation_before = self.document.edit_group_generation();
@@ -6519,13 +7709,24 @@ impl<P: TextMeasurementProvider> Core<P> {
         } else {
             None
         };
-        let invoking_restoration_before = active_position_state
-            .as_ref()
-            .map(|(commands, anchors)| commands.substitute_confirmation_history(&self.document)
-                .cloned().unwrap_or_else(|| anchors.history_snapshot()));
+        let invoking_restoration_before =
+            active_position_state.as_ref().map(|(commands, anchors)| {
+                commands
+                    .substitute_confirmation_history(&self.document)
+                    .cloned()
+                    .unwrap_or_else(|| anchors.history_snapshot())
+            });
         let inactive_positions = if changes_text {
-            let others = self.views.keys().copied().filter(|id| *id != view_id).collect::<Vec<_>>();
-            self.capture_view_anchors(others.into_iter(), CommandInterpreter::capture_position_anchors)?
+            let others = self
+                .views
+                .keys()
+                .copied()
+                .filter(|id| *id != view_id)
+                .collect::<Vec<_>>();
+            self.capture_view_anchors(
+                others.into_iter(),
+                CommandInterpreter::capture_position_anchors,
+            )?
         } else {
             Vec::new()
         };
@@ -6584,23 +7785,27 @@ impl<P: TextMeasurementProvider> Core<P> {
                     // Growing an image must preserve the visible row's top,
                     // even if its old placeholder happened to fit at EOF.
                     let image_resource_refresh = same_size
-                        && view.layout.height_metrics_match(requirements.measurement_environment_id,
-                            requirements.metrics_generation)
-                        && view.layout.snapshot().is_some_and(|snapshot|
-                            snapshot.metrics_generation != requirements.metrics_generation);
+                        && view.layout.height_metrics_match(
+                            requirements.measurement_environment_id,
+                            requirements.metrics_generation,
+                        )
+                        && view.layout.snapshot().is_some_and(|snapshot| {
+                            snapshot.metrics_generation != requirements.metrics_generation
+                        });
                     let top = view.layout.viewport_top();
-                    let at_end = !image_resource_refresh && view.layout.snapshot().is_some_and(|snapshot| {
-                        snapshot.document_id == self.document.id()
-                            && snapshot.document_revision == self.document.revision()
-                            && snapshot
-                                .rows
-                                .last()
-                                .is_some_and(|row| row.text_range.end == text_len)
-                            && snapshot.coverage.vertical_range().is_some_and(|coverage| {
-                                view.layout.viewport_top() + view.layout.height()
-                                    >= coverage.end - 0.5
-                            })
-                    });
+                    let at_end = !image_resource_refresh
+                        && view.layout.snapshot().is_some_and(|snapshot| {
+                            snapshot.document_id == self.document.id()
+                                && snapshot.document_revision == self.document.revision()
+                                && snapshot
+                                    .rows
+                                    .last()
+                                    .is_some_and(|row| row.text_range.end == text_len)
+                                && snapshot.coverage.vertical_range().is_some_and(|coverage| {
+                                    view.layout.viewport_top() + view.layout.height()
+                                        >= coverage.end - 0.5
+                                })
+                        });
                     let (left, before) = (
                         view.layout.viewport_left(),
                         view.layout.configuration_generation(),
@@ -6608,8 +7813,11 @@ impl<P: TextMeasurementProvider> Core<P> {
                     // The shorter pane's last row can be on screen anywhere
                     // in the shared track. Resize against the pair's extent.
                     let resize_origin = if view.layout.has_shared_scroll_range() {
-                        let at_shared_end = top > 0.0 && view.layout.maximum_viewport_top()
-                            .is_some_and(|maximum| (maximum - top).abs() <= 0.5);
+                        let at_shared_end = top > 0.0
+                            && view
+                                .layout
+                                .maximum_viewport_top()
+                                .is_some_and(|maximum| (maximum - top).abs() <= 0.5);
                         Some(if at_shared_end { f32::MAX } else { top })
                     } else {
                         at_end.then_some(if top == 0.0 { 0.0 } else { f32::MAX })
@@ -6740,11 +7948,19 @@ impl<P: TextMeasurementProvider> Core<P> {
                 })
             }
             CoreEvent::SetMarkdownAutodetect(enabled) => {
-                self.views.get_mut(&view_id).expect("view checked").commands.set_markdown_autodetect(enabled);
+                self.views
+                    .get_mut(&view_id)
+                    .expect("view checked")
+                    .commands
+                    .set_markdown_autodetect(enabled);
                 Ok(CoreOutcome::default())
             }
             CoreEvent::SetSmartHome(enabled) => {
-                self.views.get_mut(&view_id).expect("view checked").commands.set_smart_home(enabled);
+                self.views
+                    .get_mut(&view_id)
+                    .expect("view checked")
+                    .commands
+                    .set_smart_home(enabled);
                 Ok(CoreOutcome::default())
             }
             CoreEvent::SetSmartQuotes(enabled) => {
@@ -6773,8 +7989,7 @@ impl<P: TextMeasurementProvider> Core<P> {
                 }
                 let before = view.layout.configuration_generation();
                 view.layout.set_wrap(wrap);
-                view.commands
-                    .set_layout_options(view.layout.wrap());
+                view.commands.set_layout_options(view.layout.wrap());
                 if view.layout.configuration_generation() != before {
                     cancel_active_layout_work(view);
                 }
@@ -6809,13 +8024,21 @@ impl<P: TextMeasurementProvider> Core<P> {
                 if let Some(top) = top {
                     self.materialize_requested_viewport(view_id, left, top)?;
                     let layout = &mut self.views.get_mut(&view_id).expect("validated view").layout;
-                    layout.diff_scroll_request = layout.has_shared_scroll_range().then_some(top.max(0.0));
+                    layout.diff_scroll_request =
+                        layout.has_shared_scroll_range().then_some(top.max(0.0));
                 } else {
-                    let sparse = self.views[&view_id].layout.snapshot().is_some_and(|snapshot| snapshot.has_horizontal_materialization());
+                    let sparse = self.views[&view_id]
+                        .layout
+                        .snapshot()
+                        .is_some_and(|snapshot| snapshot.has_horizontal_materialization());
                     if sparse {
                         self.materialize_requested_viewport(view_id, left, previous_top)?;
                     } else {
-                        self.views.get_mut(&view_id).expect("view existence checked above").layout.set_viewport_left(left)?;
+                        self.views
+                            .get_mut(&view_id)
+                            .expect("view existence checked above")
+                            .layout
+                            .set_viewport_left(left)?;
                     }
                 }
                 self.rematerialize_active_composition(view_id, false)?;
@@ -6831,35 +8054,67 @@ impl<P: TextMeasurementProvider> Core<P> {
                     ..CoreOutcome::default()
                 })
             }
-            event @ (CoreEvent::Input(_) | CoreEvent::InsertListParagraph { .. } | CoreEvent::PasteAtPointer { .. }) => {
+            event @ (CoreEvent::Input(_)
+            | CoreEvent::InsertListParagraph { .. }
+            | CoreEvent::PasteAtPointer { .. }) => {
                 let (input, pointer_paste) = match event {
                     CoreEvent::Input(input) => (Some(input), None),
-                    CoreEvent::PasteAtPointer { offset, affinity, clipboard, .. } => (None, Some(((offset, affinity), clipboard))),
+                    CoreEvent::PasteAtPointer {
+                        offset,
+                        affinity,
+                        clipboard,
+                        ..
+                    } => (None, Some(((offset, affinity), clipboard))),
                     _ => (None, None),
                 };
                 let mut composition_changes = Vec::new();
                 if pointer_paste.is_some() {
                     self.discard_completion(view_id);
                     if self.views[&view_id].composition.is_some() {
-                        composition_changes = self.handle_composition_event(view_id, CompositionEvent::Cancel)?.composition_changes;
+                        composition_changes = self
+                            .handle_composition_event(view_id, CompositionEvent::Cancel)?
+                            .composition_changes;
                     }
                 }
-                let was_visual_block = self.views[&view_id].commands.active_visual_block_endpoint_offsets().is_some();
+                let was_visual_block = self.views[&view_id]
+                    .commands
+                    .active_visual_block_endpoint_offsets()
+                    .is_some();
                 let (requires_layout, layout_intent, target_geometry_only) = {
                     let target_view = self
                         .views
                         .get(&view_id)
                         .expect("view existence checked above");
-                    let requires_layout = input.as_ref().is_some_and(|input| target_view.commands.requires_layout_for_input(
-                        &self.document, input, clipboard_context.as_ref()))
-                        || pointer_paste.as_ref().is_some_and(|(_, clipboard)| target_view.commands.pointer_paste_requires_layout(&self.document, clipboard));
-                    let intent = if pointer_paste.is_some() || input.as_ref().is_some_and(|input| target_view.commands.layout_input_preserves_viewport(input)) {
+                    let requires_layout =
+                        input.as_ref().is_some_and(|input| {
+                            target_view.commands.requires_layout_for_input(
+                                &self.document,
+                                input,
+                                clipboard_context.as_ref(),
+                            )
+                        }) || pointer_paste.as_ref().is_some_and(|(_, clipboard)| {
+                            target_view
+                                .commands
+                                .pointer_paste_requires_layout(&self.document, clipboard)
+                        });
+                    let intent = if pointer_paste.is_some()
+                        || input.as_ref().is_some_and(|input| {
+                            target_view.commands.layout_input_preserves_viewport(input)
+                        }) {
                         ImmediateLayoutIntent::PreserveViewport
                     } else {
                         ImmediateLayoutIntent::RevealCaret
                     };
-                    (requires_layout, intent, input.as_ref().is_some_and(|input| target_view.commands.is_ex_address_layout_input(input)
-                        || target_view.commands.is_counted_viewport_alignment_input(input)))
+                    (
+                        requires_layout,
+                        intent,
+                        input.as_ref().is_some_and(|input| {
+                            target_view.commands.is_ex_address_layout_input(input)
+                                || target_view
+                                    .commands
+                                    .is_counted_viewport_alignment_input(input)
+                        }),
+                    )
                 };
                 let layout_is_stale = if requires_layout {
                     self.ensure_command_layout(view_id, layout_intent, target_geometry_only)?
@@ -6872,7 +8127,15 @@ impl<P: TextMeasurementProvider> Core<P> {
                     .get_mut(&view_id)
                     .expect("view existence checked above");
                 update_viewport_anchor(&self.document, target_view);
-                if pointer_paste.is_some() || matches!(input, Some(InputEvent::Key(crate::command::Key::PasteClipboard | crate::command::Key::PasteClipboardMatchingStyle))) {
+                if pointer_paste.is_some()
+                    || matches!(
+                        input,
+                        Some(InputEvent::Key(
+                            crate::command::Key::PasteClipboard
+                                | crate::command::Key::PasteClipboardMatchingStyle
+                        ))
+                    )
+                {
                     if let Some(viewport) = &mut target_view.viewport_anchor {
                         // A paste at the first visible boundary should grow
                         // down the page, like incremental typing. Other views
@@ -6887,38 +8150,58 @@ impl<P: TextMeasurementProvider> Core<P> {
                 }
                 let before = self.document.revision();
                 let old_viewport_top = target_view.layout.viewport_top();
-                let (command_result, committed_position_map) = self.document.capture_position_maps(
-                    |document| -> Result<_, CoreError> {
-                        let mut context = if requires_layout {
-                            let snapshot = target_view
-                                .layout
-                                .snapshot()
-                                .expect("required layout was just made exact");
-                            let viewport = Viewport::new(
-                                target_view.layout.viewport_top(),
-                                target_view.layout.height(),
-                            )?;
-                            Some(LayoutCommandContext::new(
-                                snapshot,
-                                target_view.layout.wrap(),
-                                viewport,
-                            ).with_viewport_left(target_view.layout.viewport_left()))
-                        } else {
-                            None
-                        };
-                        let step = if let Some(input) = input {
-                            target_view.commands.handle_for_core(document, input, context.as_mut(), clipboard_context.as_ref())?
-                        } else if let Some((point, clipboard)) = &pointer_paste {
-                            target_view.commands.paste_at_pointer_for_core(document, context.as_ref(), *point, clipboard)?
-                        } else {
-                            target_view.commands.insert_list_paragraph_for_core(document)?
-                        };
-                        Ok(match context {
-                            Some(context) => (step, context.viewport().top, context.viewport_command(), context.requested_viewport_left()),
-                            None => (step, old_viewport_top, false, None),
-                        })
-                    },
-                );
+                let (command_result, committed_position_map) =
+                    self.document
+                        .capture_position_maps(|document| -> Result<_, CoreError> {
+                            let mut context = if requires_layout {
+                                let snapshot = target_view
+                                    .layout
+                                    .snapshot()
+                                    .expect("required layout was just made exact");
+                                let viewport = Viewport::new(
+                                    target_view.layout.viewport_top(),
+                                    target_view.layout.height(),
+                                )?;
+                                Some(
+                                    LayoutCommandContext::new(
+                                        snapshot,
+                                        target_view.layout.wrap(),
+                                        viewport,
+                                    )
+                                    .with_viewport_left(target_view.layout.viewport_left()),
+                                )
+                            } else {
+                                None
+                            };
+                            let step = if let Some(input) = input {
+                                target_view.commands.handle_for_core(
+                                    document,
+                                    input,
+                                    context.as_mut(),
+                                    clipboard_context.as_ref(),
+                                )?
+                            } else if let Some((point, clipboard)) = &pointer_paste {
+                                target_view.commands.paste_at_pointer_for_core(
+                                    document,
+                                    context.as_ref(),
+                                    *point,
+                                    clipboard,
+                                )?
+                            } else {
+                                target_view
+                                    .commands
+                                    .insert_list_paragraph_for_core(document)?
+                            };
+                            Ok(match context {
+                                Some(context) => (
+                                    step,
+                                    context.viewport().top,
+                                    context.viewport_command(),
+                                    context.requested_viewport_left(),
+                                ),
+                                None => (step, old_viewport_top, false, None),
+                            })
+                        });
                 // Always finish the capture before propagating a controller
                 // error. A failed model operation contributes no transition;
                 // a compound command which deliberately retains earlier
@@ -6933,7 +8216,9 @@ impl<P: TextMeasurementProvider> Core<P> {
                 if matches!(command.status, CommandStatus::NeedsMoreLayout(_)) {
                     debug_assert_eq!(self.document.revision(), before);
                     if let Some((checkpoint, _)) = active_position_state.as_ref() {
-                        target_view.commands.restore_pending_layout_checkpoint(checkpoint);
+                        target_view
+                            .commands
+                            .restore_pending_layout_checkpoint(checkpoint);
                     }
                     target_view.layout.set_viewport_top(old_viewport_top)?;
                     return Ok(CoreOutcome {
@@ -6953,7 +8238,8 @@ impl<P: TextMeasurementProvider> Core<P> {
                             }
                             (_, ExOptionValue::Indentation(value)) => {
                                 if let ExOptionValue::Indentation(old) = &effect.old_value {
-                                    buffer_whitespace_changed |= old.effective().tabstop != value.effective().tabstop;
+                                    buffer_whitespace_changed |=
+                                        old.effective().tabstop != value.effective().tabstop;
                                     option_layout_changed |= buffer_whitespace_changed;
                                 }
                             }
@@ -6974,7 +8260,9 @@ impl<P: TextMeasurementProvider> Core<P> {
                 // editing baseline would turn intentional paragraph/font changes
                 // into scrolling of otherwise unchanged surrounding content.
                 let cursor_moved = command.cursor_moved;
-                if !changed && (cursor_moved || viewport_command || command.revealed_search_match.is_some()) {
+                if !changed
+                    && (cursor_moved || viewport_command || command.revealed_search_match.is_some())
+                {
                     target_view.diff_edit_viewport = None;
                 }
                 let history_navigation = command.history_navigation;
@@ -6993,7 +8281,8 @@ impl<P: TextMeasurementProvider> Core<P> {
                     ImmediateLayoutIntent::PreserveViewport
                 };
                 let viewport_changed = target_view.layout.viewport_top() != old_viewport_top;
-                let mut remains_in_edit = target_view.commands.holds_input_edit_group(&self.document);
+                let mut remains_in_edit =
+                    target_view.commands.holds_input_edit_group(&self.document);
                 if let Some(floor) = self.replay_undo_floor {
                     debug_assert!(
                         history_navigation || self.document.edit_group_depth() >= floor,
@@ -7039,10 +8328,14 @@ impl<P: TextMeasurementProvider> Core<P> {
                     if map.domain() == crate::document::PositionDomain::FormattedText {
                         let mut ranges = map.replacements().map(|(_, new)| new);
                         if let Some(first) = ranges.next() {
-                            affected_range = Some(ranges.fold(first, |all, next| all.start.min(next.start)..all.end.max(next.end)));
+                            affected_range = Some(ranges.fold(first, |all, next| {
+                                all.start.min(next.start)..all.end.max(next.end)
+                            }));
                         }
                     }
-                    if !history_navigation && map.domain() == crate::document::PositionDomain::FormattedText {
+                    if !history_navigation
+                        && map.domain() == crate::document::PositionDomain::FormattedText
+                    {
                         change_offset = map.replacements().last().map(|(_, new)| new.start);
                     }
                     if let Some((checkpoint, anchors)) = active_position_state {
@@ -7084,13 +8377,20 @@ impl<P: TextMeasurementProvider> Core<P> {
                         }
                         let previous = self.document.focus();
                         self.focus_view(id);
-                        let recovered = commands.recover_physical_cursor_display(&self.document)
-                            .and_then(|_| commands.capture_position_anchors(&self.document).map(|_| ()))
-                            .and_then(|()| commands.recover_physical_cursor_display(&self.document));
+                        let recovered = commands
+                            .recover_physical_cursor_display(&self.document)
+                            .and_then(|_| {
+                                commands
+                                    .capture_position_anchors(&self.document)
+                                    .map(|_| ())
+                            })
+                            .and_then(|()| {
+                                commands.recover_physical_cursor_display(&self.document)
+                            });
                         commands.follow_format_line_mode(self.document.format());
                         self.document.set_focus(previous);
                         recovered?;
-            rebased.push((id, commands));
+                        rebased.push((id, commands));
                     }
                     let history_after = self.document.history_status().current;
                     if history_navigation {
@@ -7250,21 +8550,40 @@ impl<P: TextMeasurementProvider> Core<P> {
                 let previous_focus = self.document.focus();
                 if let Some(range) = affected_range {
                     let semantic_marks = (!history_navigation)
-                        .then(|| self.views[&view_id].commands.affected_change_marks(&self.document)).flatten();
+                        .then(|| {
+                            self.views[&view_id]
+                                .commands
+                                .affected_change_marks(&self.document)
+                        })
+                        .flatten();
                     let continuing = edit_group_depth_before > 0
                         && self.document.edit_group_generation() == edit_group_generation_before
-                        && matches!(self.views[&view_id].commands.mode(), Mode::Insert | Mode::Replace);
+                        && matches!(
+                            self.views[&view_id].commands.mode(),
+                            Mode::Insert | Mode::Replace
+                        );
                     for view in self.views.values_mut() {
                         let kind = self.document.kind_for(view.presentation);
-                        let translate = |offset| self.document.translate_offset(acting_kind, kind, offset);
-                        let (Some(start), Some(end)) = (translate(range.start), translate(range.end)) else { continue };
+                        let translate =
+                            |offset| self.document.translate_offset(acting_kind, kind, offset);
+                        let (Some(start), Some(end)) =
+                            (translate(range.start), translate(range.end))
+                        else {
+                            continue;
+                        };
                         let semantic_marks = semantic_marks.as_ref().and_then(|range| {
                             Some(crate::command::AffectedMarks {
-                                start: translate(range.start)?, end: translate(range.end)?,
+                                start: translate(range.start)?,
+                                end: translate(range.end)?,
                             })
                         });
                         self.document.set_focus(view.presentation);
-                        view.commands.note_affected_range(&self.document, start.min(end)..start.max(end), continuing, !history_navigation);
+                        view.commands.note_affected_range(
+                            &self.document,
+                            start.min(end)..start.max(end),
+                            continuing,
+                            !history_navigation,
+                        );
                         if let Some(range) = semantic_marks {
                             view.commands.publish_affected_change_marks(range);
                         }
@@ -7275,12 +8594,23 @@ impl<P: TextMeasurementProvider> Core<P> {
                     // Every view of the buffer shares the change list (`g;`).
                     // Typing that continues an open edit group stays one unit.
                     let generation = self.document.edit_group_generation();
-                    let new_unit = !(edit_group_depth_before > 0 && generation == edit_group_generation_before);
+                    let new_unit = !(edit_group_depth_before > 0
+                        && generation == edit_group_generation_before);
                     for (id, view) in &mut self.views {
                         let kind = self.document.kind_for(view.presentation);
-                        let Some(offset) = self.document.translate_offset(acting_kind, kind, offset) else { continue };
+                        let Some(offset) =
+                            self.document.translate_offset(acting_kind, kind, offset)
+                        else {
+                            continue;
+                        };
                         self.document.set_focus(view.presentation);
-                        view.commands.note_change(&self.document, offset, *id == view_id, generation, new_unit);
+                        view.commands.note_change(
+                            &self.document,
+                            offset,
+                            *id == view_id,
+                            generation,
+                            new_unit,
+                        );
                     }
                     self.document.set_focus(previous_focus);
                 }
@@ -7309,30 +8639,60 @@ impl<P: TextMeasurementProvider> Core<P> {
                     let top = self.views[&view_id].layout.viewport_top();
                     let previous = self.views[&view_id].layout.viewport_left();
                     match self.materialize_requested_viewport(view_id, left, top) {
-                        Ok(()) => outcome.layout_changed |= self.views[&view_id].layout.viewport_left() != previous,
+                        Ok(()) => {
+                            outcome.layout_changed |=
+                                self.views[&view_id].layout.viewport_left() != previous
+                        }
                         Err(error) => self.record_presentation_error(view_id, error),
                     }
                 }
                 if buffer_whitespace_changed && !changed {
-                    for id in self.views.keys().copied().filter(|id| *id != view_id).collect::<Vec<_>>() {
-                        let result = self.materialize_immediate_viewport(id, ImmediateLayoutIntent::PreserveViewport)
+                    for id in self
+                        .views
+                        .keys()
+                        .copied()
+                        .filter(|id| *id != view_id)
+                        .collect::<Vec<_>>()
+                    {
+                        let result = self
+                            .materialize_immediate_viewport(
+                                id,
+                                ImmediateLayoutIntent::PreserveViewport,
+                            )
                             .and_then(|_| self.rematerialize_active_composition(id, false));
-                        if let Err(error) = result { self.record_presentation_error(id, error); }
+                        if let Err(error) = result {
+                            self.record_presentation_error(id, error);
+                        }
                     }
                 }
                 let presentation_result = if changed {
                     self.materialize_views_after_document_change(
                         view_id,
-                        if history_navigation { ImmediateLayoutIntent::PreserveViewport } else { command_presentation_intent },
+                        if history_navigation {
+                            ImmediateLayoutIntent::PreserveViewport
+                        } else {
+                            command_presentation_intent
+                        },
                     );
                     if history_navigation {
-                        self.reveal_history_change(view_id,
-                            outcome.position_map.as_ref().expect("changed history has a position map"),
-                            history_before.expect("history input captures its starting node").node)
-                    } else { Ok(()) }
+                        self.reveal_history_change(
+                            view_id,
+                            outcome
+                                .position_map
+                                .as_ref()
+                                .expect("changed history has a position map"),
+                            history_before
+                                .expect("history input captures its starting node")
+                                .node,
+                        )
+                    } else {
+                        Ok(())
+                    }
                 } else if option_layout_changed || command_requests_relayout {
                     self.materialize_immediate_viewport(view_id, command_presentation_intent)
-                } else if command_requests_reveal && self.open_collapsed_at_caret(view_id).unwrap_or(false) {
+                } else if command_requests_reveal
+                    && self.open_collapsed_at_caret(view_id).unwrap_or(false)
+                {
                     // The caret moved onto collapsed context, which is now shown.
                     self.materialize_immediate_viewport(view_id, ImmediateLayoutIntent::RevealCaret)
                 } else if command_requests_reveal {
@@ -7359,10 +8719,22 @@ impl<P: TextMeasurementProvider> Core<P> {
                             ),
                         Err(error) => Err(CoreError::Layout(error)),
                     }
-                } else if target_geometry_only && !viewport_command && self.views[&view_id].layout.snapshot().is_some_and(|snapshot|
-                    snapshot.missing_viewport_edges(old_viewport_top, self.views[&view_id].layout.height())
-                        != (false, false)) {
-                    self.materialize_immediate_viewport(view_id, ImmediateLayoutIntent::PreserveViewport)
+                } else if target_geometry_only
+                    && !viewport_command
+                    && self.views[&view_id]
+                        .layout
+                        .snapshot()
+                        .is_some_and(|snapshot| {
+                            snapshot.missing_viewport_edges(
+                                old_viewport_top,
+                                self.views[&view_id].layout.height(),
+                            ) != (false, false)
+                        })
+                {
+                    self.materialize_immediate_viewport(
+                        view_id,
+                        ImmediateLayoutIntent::PreserveViewport,
+                    )
                 } else {
                     let view = self
                         .views
@@ -7383,7 +8755,10 @@ impl<P: TextMeasurementProvider> Core<P> {
             CoreEvent::Composition(_) => {
                 unreachable!("composition events return before ordinary dispatch")
             }
-            CoreEvent::PlaceCursor { .. } | CoreEvent::BeginPointerGesture { .. } | CoreEvent::SelectPointerWord { .. } | CoreEvent::SelectPointerRow { .. } => {
+            CoreEvent::PlaceCursor { .. }
+            | CoreEvent::BeginPointerGesture { .. }
+            | CoreEvent::SelectPointerWord { .. }
+            | CoreEvent::SelectPointerRow { .. } => {
                 unreachable!("pointer placements return before ordinary dispatch")
             }
             CoreEvent::SelectAll { .. } => {
@@ -7417,7 +8792,9 @@ impl<P: TextMeasurementProvider> Core<P> {
             CoreEvent::EditGeneratedStyle { .. } => {
                 unreachable!("native style edits return before ordinary dispatch")
             }
-            CoreEvent::FlushMappingPrefix | CoreEvent::FlushMappingPrefixWithClipboard(_) => unreachable!("mapping flush handled before dispatch"),
+            CoreEvent::FlushMappingPrefix | CoreEvent::FlushMappingPrefixWithClipboard(_) => {
+                unreachable!("mapping flush handled before dispatch")
+            }
             CoreEvent::InputWithClipboard { .. } => {
                 unreachable!("clipboard input is normalized before ordinary dispatch")
             }
@@ -7509,10 +8886,18 @@ impl<P: TextMeasurementProvider> Core<P> {
         pending: Option<scripting::PendingReplay>,
     ) -> Result<CoreOutcome, CoreError> {
         let mapping_replay = pending.as_ref().map_or_else(
-            || matches!(&initial_plan, Some(ReplayPlan::Mapping(_))), |pending| pending.mapping_replay);
-        let editing = matches!(self.views[&view_id].commands.mode(), Mode::Insert | Mode::Replace);
-        if mapping_replay && editing && self.edit_group_owner == Some(view_id)
-            && self.document.edit_group_depth() > 0 {
+            || matches!(&initial_plan, Some(ReplayPlan::Mapping(_))),
+            |pending| pending.mapping_replay,
+        );
+        let editing = matches!(
+            self.views[&view_id].commands.mode(),
+            Mode::Insert | Mode::Replace
+        );
+        if mapping_replay
+            && editing
+            && self.edit_group_owner == Some(view_id)
+            && self.document.edit_group_depth() > 0
+        {
             // An Insert mapping belongs to the existing typing undo group.
             // Reserve a nesting level above the replay floor for Escape to
             // close without consuming the coordinator-owned group.
@@ -7525,22 +8910,44 @@ impl<P: TextMeasurementProvider> Core<P> {
             }
             self.edit_group_restoration = None;
             self.begin_replay_undo_segment(view_id)?;
-            if mapping_replay && editing { self.document.begin_edit_group(); }
+            if mapping_replay && editing {
+                self.document.begin_edit_group();
+            }
         }
 
         let mut accumulator = CoreOutcomeAccumulator::new(initial);
         let mut terminal_status = None;
         let mut suspended_for_host = false;
-        let (mut frames, mut dispatched_events, mut global_error,
-            mut global_started, mut completed_global_targets) = match pending {
-            Some(pending) => (pending.frames, pending.dispatched_events, pending.global_error,
-                pending.global_started, pending.completed_global_targets),
+        let (
+            mut frames,
+            mut dispatched_events,
+            mut global_error,
+            mut global_started,
+            mut completed_global_targets,
+        ) = match pending {
+            Some(pending) => (
+                pending.frames,
+                pending.dispatched_events,
+                pending.global_error,
+                pending.global_started,
+                pending.completed_global_targets,
+            ),
             None => (Vec::new(), 0, None, None, 0),
         };
         if let Some(initial_plan) = initial_plan {
-            if self.views.get_mut(&view_id).expect("replay view remains attached").commands.begin_replay_frame() {
+            if self
+                .views
+                .get_mut(&view_id)
+                .expect("replay view remains attached")
+                .commands
+                .begin_replay_frame()
+            {
                 if matches!(&initial_plan, ReplayPlan::ExNormal(plan) if plan.global) {
-                    self.views.get_mut(&view_id).unwrap().commands.global_replay_depth += 1;
+                    self.views
+                        .get_mut(&view_id)
+                        .unwrap()
+                        .commands
+                        .global_replay_depth += 1;
                 }
                 frames.push(replay_frame(initial_plan, &self.views[&view_id].commands));
             } else {
@@ -7559,37 +8966,66 @@ impl<P: TextMeasurementProvider> Core<P> {
                 // emit automatic event frames just like ordinary replay keys.
                 if let Some(nested) = self.queued_replay.take() {
                     if frames.len() >= COMPOUND_REPLAY_LIMIT
-                        || !self.views.get_mut(&view_id).expect("replay view").commands.begin_replay_frame() {
-                        terminal_status = Some(CommandStatus::Error(format!("compound replay recursion limit ({COMPOUND_REPLAY_LIMIT}) reached")));
+                        || !self
+                            .views
+                            .get_mut(&view_id)
+                            .expect("replay view")
+                            .commands
+                            .begin_replay_frame()
+                    {
+                        terminal_status = Some(CommandStatus::Error(format!(
+                            "compound replay recursion limit ({COMPOUND_REPLAY_LIMIT}) reached"
+                        )));
                         continue;
                     }
                     frames.push(replay_frame(nested, &self.views[&view_id].commands));
                 }
                 self.firing_autocmds = previous_autocmd_guard || frames.iter().any(|frame| matches!(frame, ReplayFrame::Script(script) if script.suppress_input_events));
                 let commands = &mut self.views.get_mut(&view_id).expect("replay view").commands;
-                if let Some(register) = commands.script_requested_register().or(commands.script_register_context) {
+                if let Some(register) = commands
+                    .script_requested_register()
+                    .or(commands.script_register_context)
+                {
                     // An explicit register chosen by a RHS remains current
                     // when a nested mapping returns to its caller.
                     for frame in &mut frames {
-                        if let ReplayFrame::Mapping { plan, .. } = frame { plan.register = Some(register); }
+                        if let ReplayFrame::Mapping { plan, .. } = frame {
+                            plan.register = Some(register);
+                        }
                     }
                 }
-                commands.executing_macro = frames.iter().rev().find_map(|frame| match frame {
-                    ReplayFrame::Macro { plan, .. } => Some(plan.register), _ => None,
-                }).or(previous_macro);
-                commands.script_register_context = frames.iter().rev().find_map(|frame| match frame {
-                    ReplayFrame::Mapping { plan, .. } => plan.register, _ => None,
-                }).or(previous_register);
+                commands.executing_macro = frames
+                    .iter()
+                    .rev()
+                    .find_map(|frame| match frame {
+                        ReplayFrame::Macro { plan, .. } => Some(plan.register),
+                        _ => None,
+                    })
+                    .or(previous_macro);
+                commands.script_register_context = frames
+                    .iter()
+                    .rev()
+                    .find_map(|frame| match frame {
+                        ReplayFrame::Mapping { plan, .. } => plan.register,
+                        _ => None,
+                    })
+                    .or(previous_register);
                 let action = loop {
                     let Some(frame) = frames.last_mut() else {
                         break ReplayAction::PopFrame;
                     };
                     match frame {
                         ReplayFrame::Mapping { plan, event } => {
-                            if *event >= plan.events.len() { break ReplayAction::PopFrame; }
+                            if *event >= plan.events.len() {
+                                break ReplayAction::PopFrame;
+                            }
                             let (next, remap) = plan.events[*event].clone();
                             *event += 1;
-                            break ReplayAction::Input { event: next, ex_normal: false, remap };
+                            break ReplayAction::Input {
+                                event: next,
+                                ex_normal: false,
+                                remap,
+                            };
                         }
                         ReplayFrame::Macro {
                             plan,
@@ -7622,7 +9058,8 @@ impl<P: TextMeasurementProvider> Core<P> {
                                 break ReplayAction::PopFrame;
                             }
                             if !*line_started {
-                                let Some(bound) = plan.bound_target(&self.document, *target)? else {
+                                let Some(bound) = plan.bound_target(&self.document, *target)?
+                                else {
                                     *target += 1;
                                     continue;
                                 };
@@ -7642,7 +9079,11 @@ impl<P: TextMeasurementProvider> Core<P> {
                             break ReplayAction::FinishExNormalLine;
                         }
                         ReplayFrame::Script(frame) => {
-                            break if frame.finished { ReplayAction::PopFrame } else { ReplayAction::RunScript };
+                            break if frame.finished {
+                                ReplayAction::PopFrame
+                            } else {
+                                ReplayAction::RunScript
+                            };
                         }
                     }
                 };
@@ -7686,11 +9127,21 @@ impl<P: TextMeasurementProvider> Core<P> {
                     }
                     ReplayAction::PopFrame => {
                         let popped = frames.pop();
-                        if matches!(&popped, Some(ReplayFrame::Mapping { plan, .. }) if plan.restore_select) {
-                            self.views.get_mut(&view_id).unwrap().commands.finish_select_mapping();
+                        if matches!(&popped, Some(ReplayFrame::Mapping { plan, .. }) if plan.restore_select)
+                        {
+                            self.views
+                                .get_mut(&view_id)
+                                .unwrap()
+                                .commands
+                                .finish_select_mapping();
                         }
-                        if matches!(&popped, Some(ReplayFrame::ExNormal { plan, .. }) if plan.global) {
-                            self.views.get_mut(&view_id).unwrap().commands.global_replay_depth -= 1;
+                        if matches!(&popped, Some(ReplayFrame::ExNormal { plan, .. }) if plan.global)
+                        {
+                            self.views
+                                .get_mut(&view_id)
+                                .unwrap()
+                                .commands
+                                .global_replay_depth -= 1;
                             if !frames.iter().any(|frame| matches!(frame, ReplayFrame::ExNormal { plan, .. } if plan.global)) {
                                 global_started = None;
                                 completed_global_targets = 0;
@@ -7803,14 +9254,24 @@ impl<P: TextMeasurementProvider> Core<P> {
                             *line_started = false;
                             if plan.global {
                                 completed_global_targets += 1;
-                                if *target < plan.targets.len() && global_started
-                                    .is_some_and(|started| started.elapsed() >= self.global_replay_time_limit) {
-                                    terminal_status = Some(crate::command::ex_global::work_budget_status(completed_global_targets));
+                                if *target < plan.targets.len()
+                                    && global_started.is_some_and(|started| {
+                                        started.elapsed() >= self.global_replay_time_limit
+                                    })
+                                {
+                                    terminal_status =
+                                        Some(crate::command::ex_global::work_budget_status(
+                                            completed_global_targets,
+                                        ));
                                 }
                             }
                         }
                     }
-                    ReplayAction::Input { event, ex_normal, remap } => {
+                    ReplayAction::Input {
+                        event,
+                        ex_normal,
+                        remap,
+                    } => {
                         if dispatched_events >= self.compound_replay_event_limit {
                             terminal_status = Some(CommandStatus::CountError(
                                 CountError::ReplayEventBudgetExceeded {
@@ -7830,14 +9291,31 @@ impl<P: TextMeasurementProvider> Core<P> {
                                 .commands
                                 .rejects_ex_normal_macro_recording(&event)
                         {
-                            terminal_status = self.fail_into_script(view_id, clipboard.as_ref(), &mut frames, &mut accumulator,
-                                CommandStatus::Unsupported(":normal macro recording is not supported".into()))?;
+                            terminal_status = self.fail_into_script(
+                                view_id,
+                                clipboard.as_ref(),
+                                &mut frames,
+                                &mut accumulator,
+                                CommandStatus::Unsupported(
+                                    ":normal macro recording is not supported".into(),
+                                ),
+                            )?;
                             continue;
                         }
 
-                        let old_suppressed = self.views.get_mut(&view_id).expect("replay view").commands.set_mapping_suppressed(!remap);
-                        let outcome = self.dispatch_replay_input(view_id, event, clipboard.as_ref());
-                        self.views.get_mut(&view_id).expect("replay view").commands.set_mapping_suppressed(old_suppressed);
+                        let old_suppressed = self
+                            .views
+                            .get_mut(&view_id)
+                            .expect("replay view")
+                            .commands
+                            .set_mapping_suppressed(!remap);
+                        let outcome =
+                            self.dispatch_replay_input(view_id, event, clipboard.as_ref());
+                        self.views
+                            .get_mut(&view_id)
+                            .expect("replay view")
+                            .commands
+                            .set_mapping_suppressed(old_suppressed);
                         let status = outcome
                             .command
                             .as_ref()
@@ -7884,7 +9362,10 @@ impl<P: TextMeasurementProvider> Core<P> {
                             continue;
                         }
                         if host_action {
-                            if frames.iter().any(|frame| matches!(frame, ReplayFrame::Script(_))) {
+                            if frames
+                                .iter()
+                                .any(|frame| matches!(frame, ReplayFrame::Script(_)))
+                            {
                                 suspended_for_host = true;
                                 break;
                             }
@@ -7894,7 +9375,9 @@ impl<P: TextMeasurementProvider> Core<P> {
                             terminal_status = Some(if mapping_finished {
                                 status
                             } else {
-                                CommandStatus::Unsupported("compound replay stopped at a host action".into())
+                                CommandStatus::Unsupported(
+                                    "compound replay stopped at a host action".into(),
+                                )
                             });
                             continue;
                         }
@@ -7921,7 +9404,11 @@ impl<P: TextMeasurementProvider> Core<P> {
                                 continue;
                             }
                             if matches!(&nested, ReplayPlan::ExNormal(plan) if plan.global) {
-                                self.views.get_mut(&view_id).unwrap().commands.global_replay_depth += 1;
+                                self.views
+                                    .get_mut(&view_id)
+                                    .unwrap()
+                                    .commands
+                                    .global_replay_depth += 1;
                             }
                             frames.push(replay_frame(nested, &self.views[&view_id].commands));
                         }
@@ -7948,31 +9435,62 @@ impl<P: TextMeasurementProvider> Core<P> {
         })();
 
         self.firing_autocmds = previous_autocmd_guard;
-        self.views.get_mut(&view_id).expect("replay view").commands.executing_macro = previous_macro;
-        self.views.get_mut(&view_id).expect("replay view").commands.script_register_context = previous_register;
+        self.views
+            .get_mut(&view_id)
+            .expect("replay view")
+            .commands
+            .executing_macro = previous_macro;
+        self.views
+            .get_mut(&view_id)
+            .expect("replay view")
+            .commands
+            .script_register_context = previous_register;
 
         if suspended_for_host && run_result.is_ok() {
             // Never keep a mutable transaction open across a native callback.
             // Each completed prefix remains committed if the host cancels.
             self.finish_replay_undo_segment(view_id)?;
-            let token = scripting::allocate_continuation_token().ok_or(CoreError::StaleScriptContinuation)?;
-            self.pending_scripts.insert(view_id, scripting::PendingReplay {
-                token, frames, dispatched_events, mapping_replay, global_error,
-                global_started, completed_global_targets,
-            });
-            accumulator.command_mut().ex_outcome.get_or_insert_with(ExOutcome::default)
-                .frontend_requests.push(ExFrontendRequest::ScriptContinuation(token));
+            let token = scripting::allocate_continuation_token()
+                .ok_or(CoreError::StaleScriptContinuation)?;
+            self.pending_scripts.insert(
+                view_id,
+                scripting::PendingReplay {
+                    token,
+                    frames,
+                    dispatched_events,
+                    mapping_replay,
+                    global_error,
+                    global_started,
+                    completed_global_targets,
+                },
+            );
+            accumulator
+                .command_mut()
+                .ex_outcome
+                .get_or_insert_with(ExOutcome::default)
+                .frontend_requests
+                .push(ExFrontendRequest::ScriptContinuation(token));
             self.publish_buffer_commands(view_id);
             return Ok(accumulator.finish());
         }
 
         while let Some(frame) = frames.pop() {
-            if matches!(&frame, ReplayFrame::Mapping { plan, .. } if plan.restore_select) { self.views.get_mut(&view_id).unwrap().commands.finish_select_mapping(); }
+            if matches!(&frame, ReplayFrame::Mapping { plan, .. } if plan.restore_select) {
+                self.views
+                    .get_mut(&view_id)
+                    .unwrap()
+                    .commands
+                    .finish_select_mapping();
+            }
             if let ReplayFrame::Script(script) = &frame {
                 self.release_script_frame(view_id, script);
             }
             if matches!(&frame, ReplayFrame::ExNormal { plan, .. } if plan.global) {
-                self.views.get_mut(&view_id).unwrap().commands.global_replay_depth -= 1;
+                self.views
+                    .get_mut(&view_id)
+                    .unwrap()
+                    .commands
+                    .global_replay_depth -= 1;
             }
             self.views
                 .get_mut(&view_id)
@@ -7987,7 +9505,10 @@ impl<P: TextMeasurementProvider> Core<P> {
         // earlier segments already; each segment retains its own restoration
         // endpoints and undo grouping.
         let mapping_continues_edit = mapping_replay
-            && matches!(self.views[&view_id].commands.mode(), Mode::Insert | Mode::Replace);
+            && matches!(
+                self.views[&view_id].commands.mode(),
+                Mode::Insert | Mode::Replace
+            );
         let restoration_result = if mapping_continues_edit {
             if let Some(floor) = self.replay_undo_floor.take() {
                 self.document.restore_edit_group_depth(floor);
@@ -8163,11 +9684,22 @@ impl<P: TextMeasurementProvider> Core<P> {
                 // the exact semantic rectangle retained by the controller.
                 let target = if let Some(selection) = self.table_selection(view_id)? {
                     CompositionSession::begin(&self.document, target)?;
-                    let table = self.document.projection().tables().iter()
-                        .find(|table| table.id == selection.table).expect("validated table selection");
-                    CompositionTarget::at_offsets(&self.document,
-                        table.rows[selection.anchor_row].cells[selection.anchor_column].range.clone())?
-                } else { target };
+                    let table = self
+                        .document
+                        .projection()
+                        .tables()
+                        .iter()
+                        .find(|table| table.id == selection.table)
+                        .expect("validated table selection");
+                    CompositionTarget::at_offsets(
+                        &self.document,
+                        table.rows[selection.anchor_row].cells[selection.anchor_column]
+                            .range
+                            .clone(),
+                    )?
+                } else {
+                    target
+                };
                 let session = CompositionSession::begin(&self.document, target)?;
                 let overlay = session.overlay(&self.document)?;
                 if self.edit_group_owner.take().is_some() {
@@ -8293,13 +9825,18 @@ impl<P: TextMeasurementProvider> Core<P> {
             .expect("composition view remains attached")
             .commands;
         let table_commit = invoking_commands.table_selection(&self.document).is_some();
-        let select_commit = (!table_commit).then(|| invoking_commands.select_composition_commit(&self.document)).flatten();
+        let select_commit = (!table_commit)
+            .then(|| invoking_commands.select_composition_commit(&self.document))
+            .flatten();
         let typing_properties = invoking_commands.typing_properties().to_vec();
         let typing_named = invoking_commands.typing_named_style().cloned();
         let typing_link_disabled = invoking_commands.typing_link_disabled();
-        let typing_inherited = self.document.replacement_typing_context(session.replacement_range())?
+        let typing_inherited = self
+            .document
+            .replacement_typing_context(session.replacement_range())?
             .or_else(|| invoking_commands.typing_inherited_context().cloned());
-        let request = session.prepare_commit_with_input_policy(&self.document, invoking_commands)?;
+        let request =
+            session.prepare_commit_with_input_policy(&self.document, invoking_commands)?;
         let replaced_empty_range = request.edit().range.is_empty();
         let inserted_text = request.edit().replacement.clone();
         let caret_offset = request.caret_offset();
@@ -8312,10 +9849,13 @@ impl<P: TextMeasurementProvider> Core<P> {
             .prepared_model_transaction()
             .text_position_map()
             .clone();
-        let anchors = self.capture_view_anchors(self.views.keys().copied().collect::<Vec<_>>().into_iter(),
-            CommandInterpreter::capture_position_anchors)?;
+        let anchors = self.capture_view_anchors(
+            self.views.keys().copied().collect::<Vec<_>>().into_iter(),
+            CommandInterpreter::capture_position_anchors,
+        )?;
         // Views of another live lineage follow it after the commit.
-        let (anchors, deferred): (Vec<_>, Vec<_>) = anchors.into_iter()
+        let (anchors, deferred): (Vec<_>, Vec<_>) = anchors
+            .into_iter()
             .partition(|(_, captured)| captured.revision() == exact_position_map.source_revision());
         self.deferred_follower_anchors = deferred;
 
@@ -8365,7 +9905,12 @@ impl<P: TextMeasurementProvider> Core<P> {
             )
             .expect("composition preparation validated the committed caret boundary");
         if let Some(select_commit) = select_commit {
-            target_commands.finish_select_composition_commit(&mut self.document, select_commit, caret_offset, &inserted_text);
+            target_commands.finish_select_composition_commit(
+                &mut self.document,
+                select_commit,
+                caret_offset,
+                &inserted_text,
+            );
         }
         if table_commit {
             target_commands.finish_native_table_edit(&mut self.document, caret_offset, true);
@@ -8379,9 +9924,14 @@ impl<P: TextMeasurementProvider> Core<P> {
         target_commands.restore_typing_style(typing_named, typing_properties, typing_inherited);
         target_commands.restore_typing_link_disabled(typing_link_disabled);
         if let Some((authored_start, source_caret)) = source_insertion {
-            target_commands.accept_external_source_insertion(&self.document, authored_start, source_caret);
+            target_commands.accept_external_source_insertion(
+                &self.document,
+                authored_start,
+                source_caret,
+            );
         }
-        target_commands.note_markdown_typing_exit(&self.document, markdown_exit)
+        target_commands
+            .note_markdown_typing_exit(&self.document, markdown_exit)
             .expect("Markdown preparation validated the committed syntax boundary");
         for (id, commands) in next_commands {
             self.views
@@ -8485,18 +10035,31 @@ fn composition_layout_styles(
     if let Some(search) = &mut styles.search_paint_overlay {
         search.remap_ranges(|range| map_base_range_to_overlay(overlay, &range).ok());
     }
-    styles.inline_images = styles.inline_images.into_iter()
-        .filter(|image| !(image.text_range.start < replaced.end && replaced.start < image.text_range.end))
+    styles.inline_images = styles
+        .inline_images
+        .into_iter()
+        .filter(|image| {
+            !(image.text_range.start < replaced.end && replaced.start < image.text_range.end)
+        })
         .map(|mut image| {
             // An image remains one object. Adjacent marked text belongs
             // outside it, including insertion exactly at its trailing edge.
-            let start = overlay.overlay_offset_for_base_boundary(image.text_range.start, Association::AfterInsertion)
+            let start = overlay
+                .overlay_offset_for_base_boundary(
+                    image.text_range.start,
+                    Association::AfterInsertion,
+                )
                 .ok_or(LayoutError::InvalidTextOffset(image.text_range.start))?;
-            let end = overlay.overlay_offset_for_base_boundary(image.text_range.end, Association::BeforeInsertion)
+            let end = overlay
+                .overlay_offset_for_base_boundary(
+                    image.text_range.end,
+                    Association::BeforeInsertion,
+                )
                 .ok_or(LayoutError::InvalidTextOffset(image.text_range.end))?;
             image.text_range = start..end;
             Ok(image)
-        }).collect::<Result<_, LayoutError>>()?;
+        })
+        .collect::<Result<_, LayoutError>>()?;
     styles.paragraphs = splice_paragraph_styles(styles.paragraphs, &replaced, &inserted, affinity)?;
     Ok(styles)
 }
@@ -8726,8 +10289,13 @@ fn splice_paragraph_styles(
 
 fn replay_frame(plan: ReplayPlan, commands: &CommandInterpreter) -> ReplayFrame {
     match plan {
-        ReplayPlan::Script(plan) => ReplayFrame::Script(Box::new(scripting::ScriptFrame::new(plan, commands.script_state().clone()))),
-        ReplayPlan::ContinueAfterPublication(_) => unreachable!("continued input runs before compound replay"),
+        ReplayPlan::Script(plan) => ReplayFrame::Script(Box::new(scripting::ScriptFrame::new(
+            plan,
+            commands.script_state().clone(),
+        ))),
+        ReplayPlan::ContinueAfterPublication(_) => {
+            unreachable!("continued input runs before compound replay")
+        }
         ReplayPlan::Mapping(plan) => ReplayFrame::Mapping { plan, event: 0 },
         ReplayPlan::Macro(plan) => ReplayFrame::Macro {
             plan,
@@ -8759,7 +10327,10 @@ fn rebase_replay_ex_normal_targets(
             continue;
         };
         if plan.global {
-            let composed = plan.global_map.as_ref().map_or_else(|| Ok(map.clone()), |previous| previous.then(map))?;
+            let composed = plan
+                .global_map
+                .as_ref()
+                .map_or_else(|| Ok(map.clone()), |previous| previous.then(map))?;
             plan.global_map = Some(Box::new(composed));
             continue;
         }
@@ -8784,8 +10355,14 @@ fn replay_error_outcome(message: String) -> CoreOutcome {
 
 fn cancel_active_layout_work<P: TextMeasurementProvider>(view: &mut View<P>) -> bool {
     let mut cancelled = false;
-    for slot in [&mut view.active_layout_work, &mut view.active_prelayout_work] {
-        if let Some(active) = slot.take() { active.cancellation.cancel(); cancelled = true; }
+    for slot in [
+        &mut view.active_layout_work,
+        &mut view.active_prelayout_work,
+    ] {
+        if let Some(active) = slot.take() {
+            active.cancellation.cancel();
+            cancelled = true;
+        }
     }
     cancelled
 }
@@ -8797,10 +10374,22 @@ fn cancel_obsolete_layout_work<P: TextMeasurementProvider>(
 ) -> bool {
     let layout = &view.layout;
     let mut cancelled = false;
-    for slot in [&mut view.active_layout_work, &mut view.active_prelayout_work] {
-        if slot.as_ref().is_some_and(|active| active.is_obsolete(document_revision, layout,
-            requirements.measurement_environment_id, requirements.metrics_generation)) {
-            slot.take().expect("obsolete job exists").cancellation.cancel();
+    for slot in [
+        &mut view.active_layout_work,
+        &mut view.active_prelayout_work,
+    ] {
+        if slot.as_ref().is_some_and(|active| {
+            active.is_obsolete(
+                document_revision,
+                layout,
+                requirements.measurement_environment_id,
+                requirements.metrics_generation,
+            )
+        }) {
+            slot.take()
+                .expect("obsolete job exists")
+                .cancellation
+                .cancel();
             cancelled = true;
         }
     }
@@ -8842,8 +10431,12 @@ fn layout_origin_has_exact_geometry(
     };
     match &snapshot.coverage {
         LayoutCoverage::FullDocument { .. } => true,
-        LayoutCoverage::PartialHardLines { prefix_is_exact, .. } => *prefix_is_exact
-            && snapshot.missing_viewport_edges(top, viewport_height) == (false, false),
+        LayoutCoverage::PartialHardLines {
+            prefix_is_exact, ..
+        } => {
+            *prefix_is_exact
+                && snapshot.missing_viewport_edges(top, viewport_height) == (false, false)
+        }
     }
 }
 
@@ -8997,7 +10590,9 @@ mod tests {
             // default-font recovery, rather than a single transient failure.
             if self.decline_font_retry {
                 self.decline_font_retry = false;
-                return Err(MeasurementError::Provider("injected post-commit failure".into()));
+                return Err(MeasurementError::Provider(
+                    "injected post-commit failure".into(),
+                ));
             }
             if self.fail_next.swap(false, Ordering::AcqRel) {
                 self.decline_font_retry = true;
@@ -9637,7 +11232,8 @@ mod tests {
         core.handle(reader, key('u')).unwrap();
         assert_eq!(core.document().text(), "abc\ndef");
         core.handle(writer, key('2')).unwrap();
-        core.handle(writer, CoreEvent::Input(InputEvent::Key(Key::Ctrl('r')))).unwrap();
+        core.handle(writer, CoreEvent::Input(InputEvent::Key(Key::Ctrl('r'))))
+            .unwrap();
         assert_eq!(core.document().text(), "aXY\ndef");
     }
 
@@ -9961,11 +11557,24 @@ mod tests {
         assert!(mixed.can_set());
         assert!(!mixed.can_clear());
         let expected = markdown.list_selection_identity(markdown_view).unwrap();
-        markdown.handle(markdown_view, CoreEvent::SetSelectionSemanticStyle {
-            expected, style: SemanticInlineStyle::Strong, enabled: true,
-        }).unwrap();
+        markdown
+            .handle(
+                markdown_view,
+                CoreEvent::SetSelectionSemanticStyle {
+                    expected,
+                    style: SemanticInlineStyle::Strong,
+                    enabled: true,
+                },
+            )
+            .unwrap();
         assert_eq!(markdown.document().text(), "bold plain");
-        assert_eq!(markdown.selection_semantic_style_presentation(markdown_view, SemanticInlineStyle::Strong).unwrap().state(), SemanticStyleState::On);
+        assert_eq!(
+            markdown
+                .selection_semantic_style_presentation(markdown_view, SemanticInlineStyle::Strong)
+                .unwrap()
+                .state(),
+            SemanticStyleState::On
+        );
     }
 
     #[test]
@@ -10410,7 +12019,10 @@ mod tests {
         assert_eq!(calls.load(Ordering::Acquire) - before_calls, 3);
         assert_eq!(generation.load(Ordering::Acquire), 4);
         assert_eq!(core.layout(view).unwrap(), &before_layout);
-        assert_eq!(core.views.get(&view).unwrap().viewport_anchor, before_anchor);
+        assert_eq!(
+            core.views.get(&view).unwrap().viewport_anchor,
+            before_anchor
+        );
         assert_eq!(core.command_state(view).unwrap().cursor(), before_cursor);
         assert_eq!(core.document().revision(), Revision(0));
         assert!(!core.document.undo());
@@ -10432,8 +12044,11 @@ mod tests {
             "the exact wrapped prefix must differ substantially from estimates"
         );
         let target_line = 4_000;
-        let requested_top =
-            before.hard_line_prefix_height(target_line).unwrap().height() as f32 + 5.0;
+        let requested_top = before
+            .hard_line_prefix_height(target_line)
+            .unwrap()
+            .height() as f32
+            + 5.0;
         let original_hit = before
             .hard_line_at_y(f64::from(requested_top))
             .unwrap()
@@ -10492,9 +12107,22 @@ mod tests {
         // Move the installed viewport away first: scrolling inside its exact
         // coverage now correctly bypasses shaping altogether. Evict disposable
         // geometry and shapes while retaining this paragraph's exact height.
-        core.handle(view, CoreEvent::SetViewportOrigin { left: 0.0, top: Some(100_000.0) }).unwrap();
-        core.views.get_mut(&view).unwrap().layout.set_regional_cache_limits(
-            crate::layout::RegionalLayoutCacheLimits { max_hard_lines: 0, ..Default::default() });
+        core.handle(
+            view,
+            CoreEvent::SetViewportOrigin {
+                left: 0.0,
+                top: Some(100_000.0),
+            },
+        )
+        .unwrap();
+        core.views
+            .get_mut(&view)
+            .unwrap()
+            .layout
+            .set_regional_cache_limits(crate::layout::RegionalLayoutCacheLimits {
+                max_hard_lines: 0,
+                ..Default::default()
+            });
         core.views.get_mut(&view).unwrap().engine.clear_caches();
         changes.store(1, Ordering::Release);
 
@@ -10529,16 +12157,49 @@ mod tests {
         let source = "wrapped word ".repeat(30_000);
         let mut core = Core::new(Document::new(&source));
         let view = core.add_view(provider, 400.0, 100.0);
-        core.handle(view, CoreEvent::SetViewportOrigin { left: 0.0, top: Some(f32::MAX) }).unwrap();
-        let top = core.layout(view).unwrap().hard_line_range_height(0..1).unwrap().height() as f32 * 0.75;
-        core.handle(view, CoreEvent::SetViewportOrigin { left: 0.0, top: Some(0.0) }).unwrap();
-        core.views.get_mut(&view).unwrap().layout.set_regional_cache_limits(
-            crate::layout::RegionalLayoutCacheLimits { max_hard_lines: 0, ..Default::default() });
+        core.handle(
+            view,
+            CoreEvent::SetViewportOrigin {
+                left: 0.0,
+                top: Some(f32::MAX),
+            },
+        )
+        .unwrap();
+        let top = core
+            .layout(view)
+            .unwrap()
+            .hard_line_range_height(0..1)
+            .unwrap()
+            .height() as f32
+            * 0.75;
+        core.handle(
+            view,
+            CoreEvent::SetViewportOrigin {
+                left: 0.0,
+                top: Some(0.0),
+            },
+        )
+        .unwrap();
+        core.views
+            .get_mut(&view)
+            .unwrap()
+            .layout
+            .set_regional_cache_limits(crate::layout::RegionalLayoutCacheLimits {
+                max_hard_lines: 0,
+                ..Default::default()
+            });
         core.views.get_mut(&view).unwrap().engine.clear_caches();
         let before_calls = calls.load(Ordering::Acquire);
         changes.store(1, Ordering::Release);
 
-        core.handle(view, CoreEvent::SetViewportOrigin { left: 0.0, top: Some(top) }).unwrap();
+        core.handle(
+            view,
+            CoreEvent::SetViewportOrigin {
+                left: 0.0,
+                top: Some(top),
+            },
+        )
+        .unwrap();
 
         let layout = core.layout(view).unwrap();
         let snapshot = layout.snapshot().unwrap();
@@ -10964,19 +12625,29 @@ mod tests {
 
     #[test]
     fn input_panic_restores_model_shared_views_and_composition() {
-        for stage in [InputPanicStage::BeforeDispatch, InputPanicStage::AfterDispatch,
-            InputPanicStage::NestedAfterDispatch] {
+        for stage in [
+            InputPanicStage::BeforeDispatch,
+            InputPanicStage::AfterDispatch,
+            InputPanicStage::NestedAfterDispatch,
+        ] {
             let mut core = Core::new(Document::new("abc"));
             let writer = core.add_view(MockTextMeasurementProvider::new(), 300.0, 100.0);
             let observer = core.add_view(MockTextMeasurementProvider::new(), 300.0, 100.0);
             core.handle(writer, key('m')).unwrap();
             core.handle(writer, key('a')).unwrap();
             core.handle(writer, key('i')).unwrap();
-            core.handle(observer, begin_composition(&core, 1..2)).unwrap();
-            core.handle(observer, CoreEvent::Composition(CompositionEvent::Update(
-                CompositionUpdate::new("é", 2..2)))).unwrap();
-            let commands = core.views.iter().map(|(id, view)|
-                (*id, format!("{:?}", view.commands))).collect::<BTreeMap<_, _>>();
+            core.handle(observer, begin_composition(&core, 1..2))
+                .unwrap();
+            core.handle(
+                observer,
+                CoreEvent::Composition(CompositionEvent::Update(CompositionUpdate::new("é", 2..2))),
+            )
+            .unwrap();
+            let commands = core
+                .views
+                .iter()
+                .map(|(id, view)| (*id, format!("{:?}", view.commands)))
+                .collect::<BTreeMap<_, _>>();
             let composition = core.views[&observer].composition.clone();
             let shared = format!("{:?}", core.buffer_commands);
             let revision = core.document.revision();
@@ -10984,7 +12655,10 @@ mod tests {
             let group_depth = core.document.edit_group_depth();
             core.input_panic = Some((InputEvent::Text("X".into()), stage));
 
-            assert!(matches!(core.handle(writer, text("X")), Err(CoreError::InputPanic)));
+            assert!(matches!(
+                core.handle(writer, text("X")),
+                Err(CoreError::InputPanic)
+            ));
             assert_eq!(core.document.source_bytes(), b"abc");
             assert_eq!(core.document.revision(), revision);
             assert_eq!(core.document.history_status(), history);
@@ -10994,7 +12668,10 @@ mod tests {
             assert_eq!(core.views[&observer].composition, composition);
             for (id, expected) in commands {
                 assert_eq!(format!("{:?}", core.views[&id].commands), expected);
-                core.views[&id].commands.capture_position_anchors(&core.document).unwrap();
+                core.views[&id]
+                    .commands
+                    .capture_position_anchors(&core.document)
+                    .unwrap();
                 assert!(core.views[&id].layout.snapshot().is_none());
             }
 
@@ -11002,10 +12679,13 @@ mod tests {
             // still one complete unit rather than an abandoned nested group.
             core.handle(writer, text("Y")).unwrap();
             if stage != InputPanicStage::BeforeDispatch {
-                assert!(core.document.revision().0 > revision.0 + 1,
-                    "an interrupted publication's revision cannot identify new source");
+                assert!(
+                    core.document.revision().0 > revision.0 + 1,
+                    "an interrupted publication's revision cannot identify new source"
+                );
             }
-            core.handle(writer, CoreEvent::Input(InputEvent::Key(Key::Escape))).unwrap();
+            core.handle(writer, CoreEvent::Input(InputEvent::Key(Key::Escape)))
+                .unwrap();
             assert_eq!(core.document.text(), "Yabc");
             core.handle(writer, key('u')).unwrap();
             assert_eq!(core.document.source_bytes(), b"abc");
@@ -11019,11 +12699,18 @@ mod tests {
         let mut core = Core::new(Document::new("alpha\nalpha\nalpha"));
         let view = core.add_view(MockTextMeasurementProvider::new(), 300.0, 100.0);
         core.global_replay_time_limit = std::time::Duration::ZERO;
-        for character in ":g/alpha/normal! x".chars() { core.handle(view, key(character)).unwrap(); }
-        let result = core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Enter))).unwrap();
+        for character in ":g/alpha/normal! x".chars() {
+            core.handle(view, key(character)).unwrap();
+        }
+        let result = core
+            .handle(view, CoreEvent::Input(InputEvent::Key(Key::Enter)))
+            .unwrap();
         let status = result.command.unwrap().status;
-        assert!(matches!(&status, CommandStatus::Unsupported(message)
-            if message.contains("work limit") && message.contains("1 completed targets")), "{status:?}");
+        assert!(
+            matches!(&status, CommandStatus::Unsupported(message)
+            if message.contains("work limit") && message.contains("1 completed targets")),
+            "{status:?}"
+        );
         assert_eq!(core.document.text(), "lpha\nalpha\nalpha");
         assert_eq!(core.document.edit_group_depth(), 0);
         assert!(core.replay_undo_floor.is_none());
@@ -11042,21 +12729,35 @@ mod tests {
         }
         assert_eq!(core.document.text(), "abc");
         let observer = core.add_view(MockTextMeasurementProvider::new(), 300.0, 100.0);
-        assert!(core.views.get_mut(&observer).unwrap().commands.set_cursor(&core.document, 2));
-        core.input_panic = Some((InputEvent::Key(Key::Char('~')), InputPanicStage::NestedAfterDispatch));
+        assert!(core
+            .views
+            .get_mut(&observer)
+            .unwrap()
+            .commands
+            .set_cursor(&core.document, 2));
+        core.input_panic = Some((
+            InputEvent::Key(Key::Char('~')),
+            InputPanicStage::NestedAfterDispatch,
+        ));
 
         core.handle(view, key('@')).unwrap();
         let replay = core.handle(view, key('a')).unwrap();
         let status = replay.command.unwrap().status;
-        assert!(matches!(&status, CommandStatus::Unsupported(message)
-            if message.contains("successful prefix") && message.contains("InputPanic")), "{status:?}");
+        assert!(
+            matches!(&status, CommandStatus::Unsupported(message)
+            if message.contains("successful prefix") && message.contains("InputPanic")),
+            "{status:?}"
+        );
         assert_eq!(core.document.text(), "bc");
         assert_eq!(core.views[&observer].commands.cursor(), 1);
         assert_eq!(core.document.edit_group_depth(), 0);
         assert!(!core.document.has_command_checkpoint());
         assert!(core.replay_undo_floor.is_none());
         assert!(core.queued_replay.is_none());
-        core.views[&observer].commands.capture_position_anchors(&core.document).unwrap();
+        core.views[&observer]
+            .commands
+            .capture_position_anchors(&core.document)
+            .unwrap();
         core.handle(view, key('u')).unwrap();
         assert_eq!(core.document.source_bytes(), b"abc");
         core.handle(view, key('x')).unwrap();
@@ -11221,24 +12922,29 @@ mod tests {
                 assert_eq!(outcome.frontend_requests.len(), 1, "replaying {name}");
             }
             // :set also lists changed compatibility/script options.
-            assert!(outcome.frontend_requests.iter().all(|request| matches!(request, ExFrontendRequest::Info(_))));
-            let matches_expected = outcome.frontend_requests.iter().any(|request| matches!(
-                (expected, request),
-                ("marks", ExFrontendRequest::Info(ExInfoRequest::Marks(_)))
-                    | (
-                        "registers",
-                        ExFrontendRequest::Info(ExInfoRequest::Registers(_))
-                    )
-                    | ("jumps", ExFrontendRequest::Info(ExInfoRequest::Jumps))
-                    | (
-                        "options",
-                        ExFrontendRequest::Info(ExInfoRequest::Options(_))
-                    )
-                    | (
-                        "print",
-                        ExFrontendRequest::Info(ExInfoRequest::PrintLines { .. })
-                    )
-            ));
+            assert!(outcome
+                .frontend_requests
+                .iter()
+                .all(|request| matches!(request, ExFrontendRequest::Info(_))));
+            let matches_expected = outcome.frontend_requests.iter().any(|request| {
+                matches!(
+                    (expected, request),
+                    ("marks", ExFrontendRequest::Info(ExInfoRequest::Marks(_)))
+                        | (
+                            "registers",
+                            ExFrontendRequest::Info(ExInfoRequest::Registers(_))
+                        )
+                        | ("jumps", ExFrontendRequest::Info(ExInfoRequest::Jumps))
+                        | (
+                            "options",
+                            ExFrontendRequest::Info(ExInfoRequest::Options(_))
+                        )
+                        | (
+                            "print",
+                            ExFrontendRequest::Info(ExInfoRequest::PrintLines { .. })
+                        )
+                )
+            });
             assert!(matches_expected, "replaying {name}");
             assert_eq!(core.document().text(), "bc", "later edit after {name}");
             core.handle(view, key('u')).unwrap();
@@ -11754,17 +13460,13 @@ mod tests {
             assert_eq!(core.document().source_bytes(), source.as_bytes());
             assert!(!core.document.undo());
         }
-
     }
 
     #[test]
     fn giant_word_composition_streams_geometry_and_invalidates_overlay_caches() {
         // Several long-line slices, and far more clusters than the sparse bound.
         let word_bytes = 4 * MAX_LONG_LINE_LAYOUT_SLICE_BYTES;
-        let source = format!(
-            "{}**bold** tail\n\nfollowing",
-            "a".repeat(word_bytes)
-        );
+        let source = format!("{}**bold** tail\n\nfollowing", "a".repeat(word_bytes));
         let document = Document::from_bytes(
             source.as_bytes().to_vec(),
             crate::document::Encoding::Utf8,
@@ -13604,40 +15306,100 @@ mod tests {
         let view = core.add_view(MockTextMeasurementProvider::new(), 600.0, 400.0);
         let shaped = core.views[&view].engine.provider().request_calls();
         for width in [590.0, 550.0, 450.0, 700.0] {
-            core.handle(view, CoreEvent::Resize { width, height: 400.0 }).unwrap();
+            core.handle(
+                view,
+                CoreEvent::Resize {
+                    width,
+                    height: 400.0,
+                },
+            )
+            .unwrap();
             let layout = core.layout(view).unwrap();
             let snapshot = layout.snapshot().unwrap();
-            assert!(snapshot.coverage.hard_lines().len() < 32,
-                "resize must not turn estimated hard-line heights into screens of overscan");
+            assert!(
+                snapshot.coverage.hard_lines().len() < 32,
+                "resize must not turn estimated hard-line heights into screens of overscan"
+            );
             assert_eq!(viewport_layout_extension_needed(layout), (false, false));
             assert_eq!(snapshot.viewport_width, width);
-            assert_eq!(core.views[&view].engine.provider().request_calls(), shaped,
-                "width changes must reuse shaped text");
+            assert_eq!(
+                core.views[&view].engine.provider().request_calls(),
+                shaped,
+                "width changes must reuse shaped text"
+            );
 
             let mut fresh = Core::new(Document::new(paragraph.repeat(100)));
             let fresh_view = fresh.add_view(MockTextMeasurementProvider::new(), width, 400.0);
-            let visible_rows = |snapshot: &crate::layout::LayoutSnapshot| snapshot.rows.iter()
-                .filter(|row| row.y < 400.0)
-                .map(|row| (row.text_range.clone(), row.y, row.baseline, row.width))
-                .collect::<Vec<_>>();
-            assert_eq!(visible_rows(snapshot), visible_rows(fresh.layout(fresh_view).unwrap().snapshot().unwrap()),
-                "the old geometry is a hint, never the new wrapping result");
+            let visible_rows = |snapshot: &crate::layout::LayoutSnapshot| {
+                snapshot
+                    .rows
+                    .iter()
+                    .filter(|row| row.y < 400.0)
+                    .map(|row| (row.text_range.clone(), row.y, row.baseline, row.width))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(
+                visible_rows(snapshot),
+                visible_rows(fresh.layout(fresh_view).unwrap().snapshot().unwrap()),
+                "the old geometry is a hint, never the new wrapping result"
+            );
         }
 
         // A much larger viewport needs more lines than the old hint provides.
-        core.handle(view, CoreEvent::Resize { width: 4_000.0, height: 2_000.0 }).unwrap();
-        assert_eq!(viewport_layout_extension_needed(core.layout(view).unwrap()), (false, false));
-        assert!(core.layout(view).unwrap().snapshot().unwrap().coverage.hard_lines().len() > 32);
+        core.handle(
+            view,
+            CoreEvent::Resize {
+                width: 4_000.0,
+                height: 2_000.0,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            viewport_layout_extension_needed(core.layout(view).unwrap()),
+            (false, false)
+        );
+        assert!(
+            core.layout(view)
+                .unwrap()
+                .snapshot()
+                .unwrap()
+                .coverage
+                .hard_lines()
+                .len()
+                > 32
+        );
 
-        core.views.get_mut(&view).unwrap().engine.provider_mut().set_metrics_generation(MetricsGeneration(2));
-        core.handle(view, CoreEvent::Resize { width: 550.0, height: 400.0 }).unwrap();
+        core.views
+            .get_mut(&view)
+            .unwrap()
+            .engine
+            .provider_mut()
+            .set_metrics_generation(MetricsGeneration(2));
+        core.handle(
+            view,
+            CoreEvent::Resize {
+                width: 550.0,
+                height: 400.0,
+            },
+        )
+        .unwrap();
         let layout = core.layout(view).unwrap();
-        assert_eq!(layout.snapshot().unwrap().metrics_generation, MetricsGeneration(2));
+        assert_eq!(
+            layout.snapshot().unwrap().metrics_generation,
+            MetricsGeneration(2)
+        );
         assert_eq!(viewport_layout_extension_needed(layout), (false, false));
         assert!(core.views[&view].engine.provider().request_calls() > shaped);
 
         core.document.insert(0, "new paragraph\n").unwrap();
-        core.handle(view, CoreEvent::Resize { width: 600.0, height: 400.0 }).unwrap();
+        core.handle(
+            view,
+            CoreEvent::Resize {
+                width: 600.0,
+                height: 400.0,
+            },
+        )
+        .unwrap();
         let snapshot = core.layout(view).unwrap().snapshot().unwrap();
         assert_eq!(snapshot.document_revision, core.document.revision());
         assert_eq!(snapshot.rows[0].text_range, 0..13);
@@ -13649,21 +15411,45 @@ mod tests {
         let mut core = Core::new(Document::new(source));
         let view = core.add_view(MockTextMeasurementProvider::new(), 240.0, 100.0);
         let revision = core.document().revision();
-        core.handle(view, CoreEvent::BeginPointerGesture { document_revision: revision,
-            text_offset: 2, affinity: BoundaryAffinity::Downstream }).unwrap();
+        core.handle(
+            view,
+            CoreEvent::BeginPointerGesture {
+                document_revision: revision,
+                text_offset: 2,
+                affinity: BoundaryAffinity::Downstream,
+            },
+        )
+        .unwrap();
         let end = 2 + "👩‍💻".len();
-        for (offset, expected) in [(end + 2, 2..end + 3), (1, 1..end), (2, 2..end), (end + 1, 2..end + 2)] {
-            core.handle(view, CoreEvent::PlaceCursor { document_revision: revision,
-                text_offset: offset, affinity: BoundaryAffinity::Downstream, extend_selection: true }).unwrap();
+        for (offset, expected) in [
+            (end + 2, 2..end + 3),
+            (1, 1..end),
+            (2, 2..end),
+            (end + 1, 2..end + 2),
+        ] {
+            core.handle(
+                view,
+                CoreEvent::PlaceCursor {
+                    document_revision: revision,
+                    text_offset: offset,
+                    affinity: BoundaryAffinity::Downstream,
+                    extend_selection: true,
+                },
+            )
+            .unwrap();
             let commands = core.command_state(view).unwrap();
             assert_eq!(commands.mode(), Mode::VisualCharacter);
             assert!(!commands.is_text_selection());
-            assert_eq!(core.list_selection_identity(view).unwrap().range(), expected);
+            assert_eq!(
+                core.list_selection_identity(view).unwrap().range(),
+                expected
+            );
         }
         core.handle(view, key('c')).unwrap();
         core.handle(view, text("X")).unwrap();
         assert_eq!(core.document().text(), "abXe");
-        core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape))).unwrap();
+        core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape)))
+            .unwrap();
         core.handle(view, key('u')).unwrap();
         assert_eq!(core.document().text(), source);
     }
@@ -13674,14 +15460,37 @@ mod tests {
         let view = core.add_view(MockTextMeasurementProvider::new(), 240.0, 100.0);
         let other = core.add_view(MockTextMeasurementProvider::new(), 240.0, 100.0);
         let old = core.document().revision();
-        core.handle(view, CoreEvent::BeginPointerGesture { document_revision: old,
-            text_offset: 2, affinity: BoundaryAffinity::Downstream }).unwrap();
+        core.handle(
+            view,
+            CoreEvent::BeginPointerGesture {
+                document_revision: old,
+                text_offset: 2,
+                affinity: BoundaryAffinity::Downstream,
+            },
+        )
+        .unwrap();
         core.handle(other, key('i')).unwrap();
         core.handle(other, text("XX")).unwrap();
-        assert!(core.handle(view, CoreEvent::BeginPointerGesture { document_revision: old,
-            text_offset: 0, affinity: BoundaryAffinity::Downstream }).is_err());
-        core.handle(view, CoreEvent::PlaceCursor { document_revision: core.document().revision(),
-            text_offset: 3, affinity: BoundaryAffinity::Downstream, extend_selection: true }).unwrap();
+        assert!(core
+            .handle(
+                view,
+                CoreEvent::BeginPointerGesture {
+                    document_revision: old,
+                    text_offset: 0,
+                    affinity: BoundaryAffinity::Downstream
+                }
+            )
+            .is_err());
+        core.handle(
+            view,
+            CoreEvent::PlaceCursor {
+                document_revision: core.document().revision(),
+                text_offset: 3,
+                affinity: BoundaryAffinity::Downstream,
+                extend_selection: true,
+            },
+        )
+        .unwrap();
         let commands = core.command_state(view).unwrap();
         assert_eq!(commands.mode(), Mode::VisualCharacter);
         assert!(!commands.is_text_selection());
@@ -13696,11 +15505,26 @@ mod tests {
         let view = core.add_view(MockTextMeasurementProvider::new(), 240.0, 100.0);
         core.handle(view, key('i')).unwrap();
         let revision = core.document().revision();
-        core.handle(view, CoreEvent::BeginPointerGesture { document_revision: revision,
-            text_offset: 3, affinity: BoundaryAffinity::Upstream }).unwrap();
+        core.handle(
+            view,
+            CoreEvent::BeginPointerGesture {
+                document_revision: revision,
+                text_offset: 3,
+                affinity: BoundaryAffinity::Upstream,
+            },
+        )
+        .unwrap();
         for offset in [1, 4] {
-            core.handle(view, CoreEvent::PlaceCursor { document_revision: revision,
-                text_offset: offset, affinity: BoundaryAffinity::Downstream, extend_selection: true }).unwrap();
+            core.handle(
+                view,
+                CoreEvent::PlaceCursor {
+                    document_revision: revision,
+                    text_offset: offset,
+                    affinity: BoundaryAffinity::Downstream,
+                    extend_selection: true,
+                },
+            )
+            .unwrap();
             assert_eq!(core.command_state(view).unwrap().visual_anchor(), Some(3));
             assert_eq!(core.command_state(view).unwrap().cursor(), offset);
         }
@@ -13713,30 +15537,55 @@ mod tests {
         let revision = core.document().revision();
         let jobs = core.next_layout_job;
         let layout_revision = core.layout(view).unwrap().snapshot().unwrap().revision;
-        core.handle(view, CoreEvent::BeginPointerGesture { document_revision: revision,
-            text_offset: 0, affinity: BoundaryAffinity::Downstream }).unwrap();
-        for offset in (1..100).chain((0..100).rev()) {
-            core.handle(view, CoreEvent::PlaceCursor {
+        core.handle(
+            view,
+            CoreEvent::BeginPointerGesture {
                 document_revision: revision,
-                text_offset: offset,
+                text_offset: 0,
                 affinity: BoundaryAffinity::Downstream,
-                extend_selection: true,
-            }).unwrap();
+            },
+        )
+        .unwrap();
+        for offset in (1..100).chain((0..100).rev()) {
+            core.handle(
+                view,
+                CoreEvent::PlaceCursor {
+                    document_revision: revision,
+                    text_offset: offset,
+                    affinity: BoundaryAffinity::Downstream,
+                    extend_selection: true,
+                },
+            )
+            .unwrap();
         }
-        assert_eq!(core.next_layout_job, jobs, "dragging must not schedule visible reflow");
-        assert_eq!(core.layout(view).unwrap().snapshot().unwrap().revision, layout_revision);
+        assert_eq!(
+            core.next_layout_job, jobs,
+            "dragging must not schedule visible reflow"
+        );
+        assert_eq!(
+            core.layout(view).unwrap().snapshot().unwrap().revision,
+            layout_revision
+        );
         assert_eq!(core.document().revision(), revision);
 
         // A destination outside coverage still materializes and reveals its row.
-        core.handle(view, CoreEvent::PlaceCursor {
-            document_revision: revision,
-            text_offset: 200_000,
-            affinity: BoundaryAffinity::Downstream,
-            extend_selection: true,
-        }).unwrap();
+        core.handle(
+            view,
+            CoreEvent::PlaceCursor {
+                document_revision: revision,
+                text_offset: 200_000,
+                affinity: BoundaryAffinity::Downstream,
+                extend_selection: true,
+            },
+        )
+        .unwrap();
         assert!(core.next_layout_job > jobs);
         let layout = core.layout(view).unwrap();
-        assert!(layout.snapshot().unwrap().coverage.contains_text_offset(200_000));
+        assert!(layout
+            .snapshot()
+            .unwrap()
+            .coverage
+            .contains_text_offset(200_000));
         assert!(layout.viewport_top() > 0.0);
     }
 
@@ -13747,42 +15596,79 @@ mod tests {
         for invalidation in 0..3 {
             let previous = core.layout(view).unwrap().snapshot().unwrap().revision;
             match invalidation {
-                0 => { core.document.insert(0, "new ").unwrap(); }
-                1 => { core.views.get_mut(&view).unwrap().layout.resize(180.0, 200.0); }
-                _ => core.views.get_mut(&view).unwrap().engine.provider_mut().set_metrics_generation(MetricsGeneration(2)),
+                0 => {
+                    core.document.insert(0, "new ").unwrap();
+                }
+                1 => {
+                    core.views
+                        .get_mut(&view)
+                        .unwrap()
+                        .layout
+                        .resize(180.0, 200.0);
+                }
+                _ => core
+                    .views
+                    .get_mut(&view)
+                    .unwrap()
+                    .engine
+                    .provider_mut()
+                    .set_metrics_generation(MetricsGeneration(2)),
             }
-            core.handle(view, CoreEvent::PlaceCursor {
-                document_revision: core.document().revision(),
-                text_offset: 0,
-                affinity: BoundaryAffinity::Downstream,
-                extend_selection: false,
-            }).unwrap();
+            core.handle(
+                view,
+                CoreEvent::PlaceCursor {
+                    document_revision: core.document().revision(),
+                    text_offset: 0,
+                    affinity: BoundaryAffinity::Downstream,
+                    extend_selection: false,
+                },
+            )
+            .unwrap();
             let snapshot = core.layout(view).unwrap().snapshot().unwrap();
             assert_ne!(snapshot.revision, previous);
             assert_eq!(snapshot.document_revision, core.document().revision());
         }
-        assert_eq!(core.layout(view).unwrap().snapshot().unwrap().metrics_generation, MetricsGeneration(2));
+        assert_eq!(
+            core.layout(view)
+                .unwrap()
+                .snapshot()
+                .unwrap()
+                .metrics_generation,
+            MetricsGeneration(2)
+        );
     }
 
     #[test]
     fn native_undo_publishes_restored_marks_before_typing_in_a_new_view() {
         let mut core = Core::new(Document::new("alpha beta"));
         let first = core.add_view(MockTextMeasurementProvider::new(), 240.0, 120.0);
-        core.handle(first, CoreEvent::SelectAll {
-            document: core.document().id(), revision: core.document().revision(),
-        }).unwrap();
-        core.handle(first, CoreEvent::Input(InputEvent::Key(Key::Escape))).unwrap();
+        core.handle(
+            first,
+            CoreEvent::SelectAll {
+                document: core.document().id(),
+                revision: core.document().revision(),
+            },
+        )
+        .unwrap();
+        core.handle(first, CoreEvent::Input(InputEvent::Key(Key::Escape)))
+            .unwrap();
         core.handle(first, key('g')).unwrap();
         core.handle(first, key('g')).unwrap();
         core.handle(first, key('i')).unwrap();
         core.handle(first, text("extra ")).unwrap();
-        core.handle(first, CoreEvent::Input(InputEvent::Key(Key::Escape))).unwrap();
-        core.handle(first, CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo)).unwrap();
+        core.handle(first, CoreEvent::Input(InputEvent::Key(Key::Escape)))
+            .unwrap();
+        core.handle(
+            first,
+            CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo),
+        )
+        .unwrap();
         assert_eq!(core.document().text(), "alpha beta");
         let second = core.add_view(MockTextMeasurementProvider::new(), 240.0, 120.0);
         core.handle(second, key('i')).unwrap();
         core.handle(second, text("new ")).unwrap();
-        core.handle(second, CoreEvent::Input(InputEvent::Key(Key::Escape))).unwrap();
+        core.handle(second, CoreEvent::Input(InputEvent::Key(Key::Escape)))
+            .unwrap();
         assert_eq!(core.document().text(), "new alpha beta");
     }
 
@@ -14245,22 +16131,38 @@ mod long_line_focus_tests {
     fn paint_only_changes_keep_long_line_checkpoints_and_geometry_changes_retire_them() {
         let mut core = Core::new(Document::new("abcdef ".repeat(30_000)));
         let view = core.add_view(MockTextMeasurementProvider::new(), 90.0, 200.0);
-        core.handle(view, CoreEvent::SetLineMode(LineMode::PhysicalSource)).unwrap();
+        core.handle(view, CoreEvent::SetLineMode(LineMode::PhysicalSource))
+            .unwrap();
         keys(&mut core, view, "$0");
         let checkpoints = core.views[&view].long_line_checkpoints.len();
         assert!(checkpoints >= 3);
-        core.views.get_mut(&view).unwrap().layout.invalidate_syntax_presentation(false);
+        core.views
+            .get_mut(&view)
+            .unwrap()
+            .layout
+            .invalidate_syntax_presentation(false);
         let jobs = core.next_layout_job.unwrap();
         keys(&mut core, view, "$");
         assert_caret_visible(&core, view);
-        assert!(core.next_layout_job.unwrap() - jobs <= 2, "new colors do not rewrap the line");
+        assert!(
+            core.next_layout_job.unwrap() - jobs <= 2,
+            "new colors do not rewrap the line"
+        );
         assert!(core.views[&view].long_line_checkpoints.len() >= checkpoints);
         keys(&mut core, view, "0");
-        assert!(core.views.get_mut(&view).unwrap().layout.invalidate_geometry_lines(0..1));
+        assert!(core
+            .views
+            .get_mut(&view)
+            .unwrap()
+            .layout
+            .invalidate_geometry_lines(0..1));
         let jobs = core.next_layout_job.unwrap();
         keys(&mut core, view, "$");
         assert_caret_visible(&core, view);
-        assert!(core.next_layout_job.unwrap() - jobs > checkpoints as u64, "changed geometry wraps the line again");
+        assert!(
+            core.next_layout_job.unwrap() - jobs > checkpoints as u64,
+            "changed geometry wraps the line again"
+        );
     }
 
     #[test]
@@ -14268,38 +16170,88 @@ mod long_line_focus_tests {
         let source = "word ".repeat(60_000) + "\nlast";
         let mut core = Core::new(Document::new(source));
         let view = core.add_view(MockTextMeasurementProvider::new(), 400.0, 300.0);
-        let estimate = core.views[&view].layout.hard_line_range_height(0..1).unwrap();
+        let estimate = core.views[&view]
+            .layout
+            .hard_line_range_height(0..1)
+            .unwrap();
         assert!(!estimate.is_exact());
         let jobs = core.next_layout_job.unwrap();
-        core.handle(view, CoreEvent::SetViewportOrigin { left: 0.0, top: Some(estimate.height() as f32 / 2.0) }).unwrap();
+        core.handle(
+            view,
+            CoreEvent::SetViewportOrigin {
+                left: 0.0,
+                top: Some(estimate.height() as f32 / 2.0),
+            },
+        )
+        .unwrap();
         assert!(core.next_layout_job.unwrap() - jobs <= 4,
             "the middle of the line is reached through the checkpoints before it, not by wrapping to the end");
-        assert!(core.layout(view).unwrap().snapshot().unwrap().rows.last().unwrap().text_range.end < 200_000);
-        core.handle(view, CoreEvent::SetViewportOrigin { left: 0.0, top: Some(f32::MAX) }).unwrap();
-        let exact = core.views[&view].layout.hard_line_range_height(0..1).unwrap();
+        assert!(
+            core.layout(view)
+                .unwrap()
+                .snapshot()
+                .unwrap()
+                .rows
+                .last()
+                .unwrap()
+                .text_range
+                .end
+                < 200_000
+        );
+        core.handle(
+            view,
+            CoreEvent::SetViewportOrigin {
+                left: 0.0,
+                top: Some(f32::MAX),
+            },
+        )
+        .unwrap();
+        let exact = core.views[&view]
+            .layout
+            .hard_line_range_height(0..1)
+            .unwrap();
         assert!(exact.is_exact());
         let ratio = estimate.height() / exact.height();
-        assert!((0.9..1.1).contains(&ratio), "estimate {} for exact height {}", estimate.height(), exact.height());
+        assert!(
+            (0.9..1.1).contains(&ratio),
+            "estimate {} for exact height {}",
+            estimate.height(),
+            exact.height()
+        );
     }
 
     #[test]
     fn undo_at_the_end_of_a_long_code_line_resumes_from_earlier_checkpoints() {
         let source = "let a = 1; ".repeat(24_000);
-        let document = Document::from_bytes(source.clone().into_bytes(), crate::document::Encoding::Utf8,
-            crate::document::Format::Code).unwrap();
+        let document = Document::from_bytes(
+            source.clone().into_bytes(),
+            crate::document::Encoding::Utf8,
+            crate::document::Format::Code,
+        )
+        .unwrap();
         let mut core = Core::new(document);
         let view = core.add_view(MockTextMeasurementProvider::new(), 90.0, 200.0);
-        assert!(core.views[&view].layout.whitespace_presentation().align_indents_to_previous_line);
-        core.handle(view, CoreEvent::SetLineMode(LineMode::PhysicalSource)).unwrap();
+        assert!(
+            core.views[&view]
+                .layout
+                .whitespace_presentation()
+                .align_indents_to_previous_line
+        );
+        core.handle(view, CoreEvent::SetLineMode(LineMode::PhysicalSource))
+            .unwrap();
         keys(&mut core, view, "$axy");
-        core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape))).unwrap();
+        core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape)))
+            .unwrap();
         let checkpoints = core.views[&view].long_line_checkpoints.len();
         assert!(checkpoints >= 3);
         let jobs = core.next_layout_job.unwrap();
         keys(&mut core, view, "u");
         assert_eq!(core.document().source_bytes(), source.as_bytes());
         assert_caret_visible(&core, view);
-        assert!(core.next_layout_job.unwrap() - jobs <= 3, "undo resumes before the change instead of wrapping the line again");
+        assert!(
+            core.next_layout_job.unwrap() - jobs <= 3,
+            "undo resumes before the change instead of wrapping the line again"
+        );
         assert!(core.views[&view].long_line_checkpoints.len() >= checkpoints - 1);
     }
 }
@@ -14317,7 +16269,8 @@ fn require_joinable_configuration(
         return Err(LayoutJobInstallRejection::StaleConfiguration {
             expected: current,
             actual: preceding.configuration_generation(),
-        }.into());
+        }
+        .into());
     }
     Ok(())
 }

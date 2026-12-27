@@ -1,14 +1,14 @@
 //! Content-sized table geometry. Source alignment changes advances only; rich
 //! tables retain one presentation band per row and independent cell caret stops.
 mod bidi;
+mod html;
 mod progress;
 mod sizing;
-mod html;
-use sizing::Track;
 use super::*;
 use crate::document::{FormattedDocument, MarkdownTable, TableAlignment};
 use crate::layout::persistent_map::PersistentMap;
 use progress::CellProgress;
+use sizing::Track;
 
 const DISCOVERY_CELLS: usize = 128;
 /// Measured widths retained per engine. Exact widths let a table row reuse its
@@ -90,35 +90,66 @@ impl TableLayoutContext {
         use crate::document::{Block, BlockKind, HtmlTableBlockKind as Kind};
         let table = self.table_at(range.start)?;
         let (row, cell) = table.cell_at(range.start)?;
-        if range.end > cell.range.end { return None; }
-        let children = cell.html.as_ref().map_or(&[][..], |html| html.blocks.as_ref());
-        if children.is_empty() && self.nested.is_none() { return None; }
-        let header = cell.html.as_ref().map_or(row.id == table.rows[0].id, |html| html.header);
+        if range.end > cell.range.end {
+            return None;
+        }
+        let children = cell
+            .html
+            .as_ref()
+            .map_or(&[][..], |html| html.blocks.as_ref());
+        if children.is_empty() && self.nested.is_none() {
+            return None;
+        }
+        let header = cell
+            .html
+            .as_ref()
+            .map_or(row.id == table.rows[0].id, |html| html.header);
         let style = if header { "Table header" } else { "Table cell" };
         let mut blocks = Vec::new();
         let mut ordinal = 0;
         for child in children {
             let start = cell.range.start + child.range.start;
             let end = cell.range.start + child.range.end;
-            if end < range.start || start > range.end { continue; }
+            if end < range.start || start > range.end {
+                continue;
+            }
             let covered = start.max(range.start)..end.min(range.end);
             let (kind, role) = match child.kind {
                 Kind::Paragraph => (BlockKind::Paragraph, style.into()),
-                Kind::Heading(level) => (BlockKind::Heading(level), crate::document::StyleId(format!("Heading{level}"))),
+                Kind::Heading(level) => (
+                    BlockKind::Heading(level),
+                    crate::document::StyleId(format!("Heading{level}")),
+                ),
                 Kind::Quote => (BlockKind::Paragraph, "Block quote".into()),
                 Kind::Code => (BlockKind::Paragraph, "Code Block".into()),
                 Kind::Item { ordered } => {
                     ordinal += 1;
-                    (BlockKind::ListItem { ordered, ordinal, level: 0, container_start: ordinal == 1,
-                        item_start: start >= range.start, marker_is_decoration: true },
-                        self.projection.style_sheet().list_style_id(ordered, 0))
+                    (
+                        BlockKind::ListItem {
+                            ordered,
+                            ordinal,
+                            level: 0,
+                            container_start: ordinal == 1,
+                            item_start: start >= range.start,
+                            marker_is_decoration: true,
+                        },
+                        self.projection.style_sheet().list_style_id(ordered, 0),
+                    )
                 }
             };
-            if !matches!(child.kind, Kind::Item { .. }) { ordinal = 0; }
+            if !matches!(child.kind, Kind::Item { .. }) {
+                ordinal = 0;
+            }
             blocks.push(Block::new(cell.id, covered, kind, role, None));
         }
         if blocks.is_empty() {
-            blocks.push(Block::new(cell.id, range.clone(), BlockKind::Paragraph, style.into(), None));
+            blocks.push(Block::new(
+                cell.id,
+                range.clone(),
+                BlockKind::Paragraph,
+                style.into(),
+                None,
+            ));
         }
         Some(blocks)
     }
@@ -132,7 +163,6 @@ impl TableLayoutContext {
             .take_while(|&i| table.rows[i].range.start == range.start)
             .find(|&i| table.rows[i].range == *range && table.rows[i].has_content_cells())?;
         Some((table, row))
-    
     }
     pub(super) fn table_style(
         &self,
@@ -363,7 +393,9 @@ impl Widths {
             self.aggregate_only = true;
             self.contributions.clear();
             for maxima in &mut self.maxima {
-                for map in maxima { map.clear(); }
+                for map in maxima {
+                    map.clear();
+                }
             }
         }
         if self.aggregate_only {
@@ -396,10 +428,16 @@ impl Widths {
         }
     }
     fn refresh_widths(&mut self) {
-        if self.aggregate_only { return; }
+        if self.aggregate_only {
+            return;
+        }
         for (track, [min, pref]) in self.tracks.iter_mut().zip(&self.maxima) {
-            track.minimum = min.last_key_value().map_or(0., |(bits, _)| f32::from_bits(*bits));
-            track.preferred = pref.last_key_value().map_or(0., |(bits, _)| f32::from_bits(*bits));
+            track.minimum = min
+                .last_key_value()
+                .map_or(0., |(bits, _)| f32::from_bits(*bits));
+            track.preferred = pref
+                .last_key_value()
+                .map_or(0., |(bits, _)| f32::from_bits(*bits));
         }
     }
 }
@@ -418,9 +456,17 @@ impl TableMeasurementCache {
     /// entries become the most recent; the table budget still applies.
     pub(super) fn merge_from(&mut self, other: Self) {
         for entry in other.entries {
-            match self.entries.iter().position(|existing| existing.key == entry.key) {
-                Some(index) if self.entries[index].measured.count >= entry.measured.count => continue,
-                Some(index) => { self.entries.remove(index); }
+            match self
+                .entries
+                .iter()
+                .position(|existing| existing.key == entry.key)
+            {
+                Some(index) if self.entries[index].measured.count >= entry.measured.count => {
+                    continue
+                }
+                Some(index) => {
+                    self.entries.remove(index);
+                }
                 None => {}
             }
             self.entries.push_back(entry);
@@ -431,39 +477,67 @@ impl TableMeasurementCache {
     }
 
     pub(super) fn rebase_document_change(&mut self, change: &DocumentLayoutChange) {
-        let DocumentLayoutChange::Local { old_revision, old_hull, .. } = change else {
-            self.clear(); return;
+        let DocumentLayoutChange::Local {
+            old_revision,
+            old_hull,
+            ..
+        } = change
+        else {
+            self.clear();
+            return;
         };
         self.progress.clear();
         self.html.clear();
         // Each entry owns an exact projection. Obsolete entries cannot be
         // compared to this transaction's coordinates and are disposable.
         self.entries.retain(|entry| {
-            entry.key.revision == *old_revision && entry.projection.table_at(entry.source_range_start)
-                .is_some_and(|table| table.id == entry.key.table)
+            entry.key.revision == *old_revision
+                && entry
+                    .projection
+                    .table_at(entry.source_range_start)
+                    .is_some_and(|table| table.id == entry.key.table)
         });
         for entry in &mut self.entries {
-            let Some(table) = entry.projection.table_at(entry.source_range_start) else { continue; };
-            if old_hull.end < table.range.start || table.range.end < old_hull.start { continue; }
+            let Some(table) = entry.projection.table_at(entry.source_range_start) else {
+                continue;
+            };
+            if old_hull.end < table.range.start || table.range.end < old_hull.start {
+                continue;
+            }
             if entry.aggregate_only {
                 // An aggregate has intentionally discarded cell identities.
                 // Reset its finite discovery rather than retaining a stale max.
                 let widths = Arc::make_mut(entry);
-                widths.measured = MeasuredCells::default(); widths.next = 0;
-                widths.widths.fill(0.); widths.tracks.fill(Track::default()); widths.row_heights.clear();
+                widths.measured = MeasuredCells::default();
+                widths.next = 0;
+                widths.widths.fill(0.);
+                widths.tracks.fill(Track::default());
+                widths.row_heights.clear();
                 continue;
             }
             let mut changed = Vec::new();
-            let first = table.rows.partition_point(|row| row.range.end < old_hull.start);
-            for (row, value) in table.rows.iter().enumerate().skip(first)
-                .take_while(|(_, row)| row.range.start <= old_hull.end) {
+            let first = table
+                .rows
+                .partition_point(|row| row.range.end < old_hull.start);
+            for (row, value) in table
+                .rows
+                .iter()
+                .enumerate()
+                .skip(first)
+                .take_while(|(_, row)| row.range.start <= old_hull.end)
+            {
                 for (column, cell) in value.cells.iter().enumerate() {
-                    if cell.range.start <= old_hull.end && old_hull.start <= cell.range.end { changed.push((row,column)); }
+                    if cell.range.start <= old_hull.end && old_hull.start <= cell.range.end {
+                        changed.push((row, column));
+                    }
                 }
             }
-        
+
             let widths = Arc::make_mut(entry);
-            for (row,column) in changed { widths.remove(row,column); widths.dirty.push_back((row,column)); }
+            for (row, column) in changed {
+                widths.remove(row, column);
+                widths.dirty.push_back((row, column));
+            }
         }
     }
     pub(super) fn clear(&mut self) {
@@ -478,7 +552,9 @@ pub(super) fn collect_cells(rows: &[VisualRow]) -> Vec<TableCellGeometry> {
     let mut cells = Vec::new();
     for cell in rows.iter().filter_map(|row| row.table_cell.as_ref()) {
         for owner in std::iter::successors(Some(cell), |item| item.parent.as_deref()) {
-            if !seen.insert((owner.table_id, owner.row, owner.column)) { break; }
+            if !seen.insert((owner.table_id, owner.row, owner.column)) {
+                break;
+            }
             cells.push(owner.clone());
         }
     }
@@ -487,35 +563,48 @@ pub(super) fn collect_cells(rows: &[VisualRow]) -> Vec<TableCellGeometry> {
 }
 pub(super) fn collect_tables(rows: &[VisualRow]) -> Vec<TableGeometry> {
     let cells = collect_cells(rows);
-    cells.chunk_by(|left, right| left.table_id == right.table_id).map(|cells| {
-        let first = &cells[0];
-        let mut columns = BTreeMap::new();
-        let mut rows = BTreeMap::new();
-        let mut rect = first.table_row_rect;
-        let mut exact = true;
-        for cell in cells {
-            let row = cell.table_row_rect;
-            let bottom = (rect.y + rect.height).max(row.y + row.height);
-            rect.y = rect.y.min(row.y);
-            rect.height = bottom - rect.y;
-            if let Some(tracks) = &cell.span_tracks {
-                let (widths, heights) = tracks.split_at(cell.column_span);
-                columns.extend(widths.iter().enumerate().map(|(i, &width)| (cell.column + i, width)));
-                rows.extend(heights.iter().enumerate().map(|(i, &height)| (cell.row + i, height)));
-            } else {
-                columns.entry(cell.column).or_insert(cell.rect.width);
-                rows.entry(cell.row).or_insert(cell.rect.height);
+    cells
+        .chunk_by(|left, right| left.table_id == right.table_id)
+        .map(|cells| {
+            let first = &cells[0];
+            let mut columns = BTreeMap::new();
+            let mut rows = BTreeMap::new();
+            let mut rect = first.table_row_rect;
+            let mut exact = true;
+            for cell in cells {
+                let row = cell.table_row_rect;
+                let bottom = (rect.y + rect.height).max(row.y + row.height);
+                rect.y = rect.y.min(row.y);
+                rect.height = bottom - rect.y;
+                if let Some(tracks) = &cell.span_tracks {
+                    let (widths, heights) = tracks.split_at(cell.column_span);
+                    columns.extend(
+                        widths
+                            .iter()
+                            .enumerate()
+                            .map(|(i, &width)| (cell.column + i, width)),
+                    );
+                    rows.extend(
+                        heights
+                            .iter()
+                            .enumerate()
+                            .map(|(i, &height)| (cell.row + i, height)),
+                    );
+                } else {
+                    columns.entry(cell.column).or_insert(cell.rect.width);
+                    rows.entry(cell.row).or_insert(cell.rect.height);
+                }
+                exact &= cell.exact;
             }
-            exact &= cell.exact;
-        }
-        TableGeometry {
-            table_id: first.table_id,
-            rect,
-            column_widths: columns.into_iter().collect(),
-            row_heights: rows.into_iter().collect(),
-            exact,
-        }
-    }).collect()
+            TableGeometry {
+                table_id: first.table_id,
+                rect,
+                column_widths: columns.into_iter().collect(),
+                row_heights: rows.into_iter().collect(),
+                exact,
+            }
+        })
+        .collect()
 }
 
 fn place_in_cell(row: &mut VisualRow, geometry: &TableCellGeometry, start: f32, width: f32) {
@@ -533,9 +622,16 @@ fn place_in_cell(row: &mut VisualRow, geometry: &TableCellGeometry, start: f32, 
 }
 
 fn cell_content_height(rows: &[VisualRow], fallback: f32) -> f32 {
-    rows.iter().map(|line| line.table_cell.as_ref().map_or(
-        line.y + line.natural_height(), |cell| cell.table_row_rect.y + cell.table_row_rect.height
-    )).reduce(f32::max).unwrap_or(fallback)
+    rows.iter()
+        .map(|line| {
+            line.table_cell
+                .as_ref()
+                .map_or(line.y + line.natural_height(), |cell| {
+                    cell.table_row_rect.y + cell.table_row_rect.height
+                })
+        })
+        .reduce(f32::max)
+        .unwrap_or(fallback)
 }
 
 fn translate_x(row: &mut VisualRow, delta: f32) {
@@ -564,7 +660,9 @@ fn translate_x(row: &mut VisualRow, delta: f32) {
 fn span_width(rows: &[VisualRow]) -> f32 {
     rows.iter()
         .map(|row| {
-            if let Some(cell) = &row.table_cell { return cell.table_width; }
+            if let Some(cell) = &row.table_cell {
+                return cell.table_width;
+            }
             let width = row.width + row.paragraph_content_x;
             row.ink_bounds().map_or(width, |ink| {
                 width.max(ink.x + ink.width).max(width - ink.x.min(0.))
@@ -633,7 +731,8 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
             .text_tree()
             .slice(range.clone())
             .map_err(|_| LayoutError::InvalidTextOffset(range.start))?;
-        let direction = context.table_at(range.start)
+        let direction = context
+            .table_at(range.start)
             .and_then(|table| table.cell_at(range.start))
             .and_then(|(_, cell)| cell.html.as_ref()?.direction)
             .or(direction);
@@ -643,8 +742,13 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
             DocumentLayoutStyles::resolve_cell_blocks(&context.projection, range.clone(), blocks)
         } else {
             DocumentLayoutStyles::resolve_region_for_presentation(
-                &context.projection, range.clone(), &[], crate::document::Format::Markdown)
-        }.map_err(LayoutError::from)?;
+                &context.projection,
+                range.clone(),
+                &[],
+                crate::document::Format::Markdown,
+            )
+        }
+        .map_err(LayoutError::from)?;
         styles.table_context = context.children(&range).map(|tables| TableLayoutContext {
             projection: Arc::clone(&context.projection),
             nested: Some(Arc::clone(tables)),
@@ -655,7 +759,9 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
             paragraph.containers = Arc::from([]);
             paragraph.margin_top = 0.;
             paragraph.margin_bottom = 0.;
-            if !local_blocks || paragraph.list_marker_decoration.is_none() && !paragraph.quote_border {
+            if !local_blocks
+                || paragraph.list_marker_decoration.is_none() && !paragraph.quote_border
+            {
                 paragraph.leading_indent = 0.;
             }
             paragraph.trailing_indent = 0.;
@@ -691,10 +797,16 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                     result.push(lines[next].clone());
                     next += 1;
                 }
-                result.extend(child.rows.iter().filter(|row|
-                    row.has_content_cells()
-                ).map(|row| row.range.clone()));
-                while next < lines.len() && lines[next].start <= child.range.end { next += 1; }
+                result.extend(
+                    child
+                        .rows
+                        .iter()
+                        .filter(|row| row.has_content_cells())
+                        .map(|row| row.range.clone()),
+                );
+                while next < lines.len() && lines[next].start <= child.range.end {
+                    next += 1;
+                }
             }
             result.extend_from_slice(&lines[next..]);
             lines = result;
@@ -744,23 +856,36 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
         view: &LayoutJobViewConfiguration,
         cached: &RegionalHardLineLayout,
     ) -> bool {
-        let Some((table, row_index)) = context.row(range) else { return false; };
+        let Some((table, row_index)) = context.row(range) else {
+            return false;
+        };
         let column_count = table.columns.len();
         // A long cell materializes a vertical band around the viewport.
-        if column_count == 0 || cached.rows.is_empty()
-            || table.rows[row_index].cells.iter().any(|cell| cell.range.len() > progress::PROGRESS_FRAGMENT) {
+        if column_count == 0
+            || cached.rows.is_empty()
+            || table.rows[row_index]
+                .cells
+                .iter()
+                .any(|cell| cell.range.len() > progress::PROGRESS_FRAGMENT)
+        {
             return false;
         }
         let key = WidthKey {
             document: document_id,
             revision,
             table: table.id,
-            image_max_width: if context.projection.has_inline_images_in_region(&table.range) { view.width.to_bits() } else { 0 },
+            image_max_width: if context.projection.has_inline_images_in_region(&table.range) {
+                view.width.to_bits()
+            } else {
+                0
+            },
             metrics: self.provider.metrics_generation(),
             environment: self.provider.measurement_environment_id(),
             scale: view.scale,
             style_revision: context.projection.style_sheet().revision,
-            override_style: view.default_style_is_override.then(|| view.default_style.clone()),
+            override_style: view
+                .default_style_is_override
+                .then(|| view.default_style.clone()),
         };
         let Some(index) = self.table_cache.entries.iter().position(|entry| {
             let mut previous = entry.key.clone();
@@ -770,16 +895,25 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
             return false;
         };
         let entry = &self.table_cache.entries[index];
-        if entry.aggregate_only || entry.measured.count != entry.total
-            || entry.total != table.rows.len() * column_count || entry.widths.len() != column_count {
+        if entry.aggregate_only
+            || entry.measured.count != entry.total
+            || entry.total != table.rows.len() * column_count
+            || entry.widths.len() != column_count
+        {
             return false;
         }
         if entry.key.revision != revision {
             // Widths measured for an older revision hold while no change
             // reached this table since; adopt them for this revision, as a
             // table layout would, so the comparison runs once per table.
-            if let Some((old, _)) = entry.projection.text_tree().changed_extent(context.projection.text_tree()) {
-                let Some(previous) = entry.projection.table_at(entry.source_range_start) else { return false; };
+            if let Some((old, _)) = entry
+                .projection
+                .text_tree()
+                .changed_extent(context.projection.text_tree())
+            {
+                let Some(previous) = entry.projection.table_at(entry.source_range_start) else {
+                    return false;
+                };
                 if old.start <= previous.range.end && previous.range.start <= old.end {
                     return false;
                 }
@@ -796,8 +930,13 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
             if row.table_widths_are_exact != Some(true) {
                 return false;
             }
-            let Some(cell) = &row.table_cell else { continue; };
-            if cell.table_id != table.id || cell.column >= column_count || cell.rect.width != entry.widths[cell.column] {
+            let Some(cell) = &row.table_cell else {
+                continue;
+            };
+            if cell.table_id != table.id
+                || cell.column >= column_count
+                || cell.rect.width != entry.widths[cell.column]
+            {
                 return false;
             }
             materialized[cell.column] = true;
@@ -825,9 +964,15 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
         };
         let nested_view;
         let view = if context.nested.is_some() {
-            nested_view = LayoutJobViewConfiguration { wrap: false, complete_table_columns: true, ..view.clone() };
+            nested_view = LayoutJobViewConfiguration {
+                wrap: false,
+                complete_table_columns: true,
+                ..view.clone()
+            };
             &nested_view
-        } else { view };
+        } else {
+            view
+        };
         let complete_columns = view.complete_horizontal_geometry || view.complete_table_columns;
         if context.nested.is_none() && self.table_cache.current_layout != Some(layout_revision) {
             self.table_cache.current_layout = Some(layout_revision);
@@ -839,8 +984,10 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
         }
         // Cell boxes belong to the grid. Only enclosing list/quote boxes
         // constrain the table's canvas; source markers retain literal geometry.
-        let (left, right) = block_box::horizontal_insets(paragraph,
-            paragraph.base_direction == WritingDirection::RightToLeft);
+        let (left, right) = block_box::horizontal_insets(
+            paragraph,
+            paragraph.base_direction == WritingDirection::RightToLeft,
+        );
         let x = content_insets.left + left * view.scale;
         let right_inset = content_insets.right + right * view.scale;
         let cell_style = context.resolved_style("Table cell")?;
@@ -877,11 +1024,28 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
             .first()
             .map_or(em, |fragment| fragment.default_metrics.height());
         if let Some(html) = &table.html {
-            return self.html_table_line(
-                context, table, html, row_index, &boxes, x, right_inset,
-                document_id, revision, view, line_index, layout_revision, y,
-                complete_columns, discover_only, minimum_height, em, control,
-            ).map(Some);
+            return self
+                .html_table_line(
+                    context,
+                    table,
+                    html,
+                    row_index,
+                    &boxes,
+                    x,
+                    right_inset,
+                    document_id,
+                    revision,
+                    view,
+                    line_index,
+                    layout_revision,
+                    y,
+                    complete_columns,
+                    discover_only,
+                    minimum_height,
+                    em,
+                    control,
+                )
+                .map(Some);
         }
         let min_width = 4. * em;
         let row_count = table.rows.len();
@@ -889,13 +1053,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
             min_width
                 + boxes
                     .horizontal_insets(0, column, row_count, column_count)
-                    .max(boxes.horizontal_insets(
-                        row_count - 1,
-                        column,
-                        row_count,
-                        column_count,
-                    ))
-        
+                    .max(boxes.horizontal_insets(row_count - 1, column, row_count, column_count))
         };
         let measure = |row, column, cell: &[VisualRow], progress: Option<(f32, f32)>| {
             let (minimum, preferred) = match progress {
@@ -917,7 +1075,11 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
             document: document_id,
             revision,
             table: table.id,
-            image_max_width: if context.projection.has_inline_images_in_region(&table.range) { view.width.to_bits() } else { 0 },
+            image_max_width: if context.projection.has_inline_images_in_region(&table.range) {
+                view.width.to_bits()
+            } else {
+                0
+            },
             metrics: self.provider.metrics_generation(),
             environment: self.provider.measurement_environment_id(),
             scale: view.scale,
@@ -930,7 +1092,8 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
             let mut previous = entry.key.clone();
             previous.revision = revision;
             previous == key
-                && ((!entry.aggregate_only && context.nested.is_none()) || entry.key.revision == revision)
+                && ((!entry.aggregate_only && context.nested.is_none())
+                    || entry.key.revision == revision)
                 && entry.total == row_count * column_count
                 && entry.widths.len() == column_count
         };
@@ -982,7 +1145,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                             }
                         }
                     }
-                
+
                     for (row, column) in changed {
                         widths.remove(row, column);
                         widths.dirty.push_back((row, column));
@@ -1012,11 +1175,13 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                 .cells
                 .get(column)
                 .map(|cell| cell.range.clone())
-        
         };
         let focused_column = view.horizontal_focus_offset.and_then(|at| {
             let (owner, row, cell) = context.projection.table_cell_at(at)?;
-            (owner.id == table.id).then(|| row.cells.partition_point(|candidate| candidate.range.start < cell.range.start))
+            (owner.id == table.id).then(|| {
+                row.cells
+                    .partition_point(|candidate| candidate.range.start < cell.range.start)
+            })
         });
         // Exact active-row geometry is always measured first. Additional cold
         // work is limited independently of the number of rows in the table.
@@ -1029,11 +1194,12 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
             let owns_anchor = view.horizontal_anchor_offset.is_some_and(|at| {
                 ranges(row_index, column).is_some_and(|range| range.start <= at && at <= range.end)
             });
-            let owns_focus = owns_anchor || focused_column == Some(column) || view.horizontal_focus_offset.is_some_and(|at| {
-                ranges(row_index, column).is_some_and(|range| {
-                    range.start <= at && at <= range.end
-                })
-            });
+            let owns_focus = owns_anchor
+                || focused_column == Some(column)
+                || view.horizontal_focus_offset.is_some_and(|at| {
+                    ranges(row_index, column)
+                        .is_some_and(|range| range.start <= at && at <= range.end)
+                });
             // Insets may consume a very narrow pane. Keep the nearest edge
             // cell editable even when its border is outside the viewport.
             let visible = (column_right >= view.viewport_left || column + 1 == column_count)
@@ -1048,9 +1214,13 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
             } else {
                 Vec::new()
             };
-            let progress = ranges(row_index, column)
-                .and_then(|range| self.table_cell_width(&range, revision));
-            widths.record(row_index, column, measure(row_index, column, &cell, progress)?);
+            let progress =
+                ranges(row_index, column).and_then(|range| self.table_cell_width(&range, revision));
+            widths.record(
+                row_index,
+                column,
+                measure(row_index, column, &cell, progress)?,
+            );
             let complete = ranges(row_index, column)
                 .is_none_or(|range| self.table_cell_complete(&range, revision));
             let height = ranges(row_index, column)
@@ -1060,7 +1230,7 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                         .map_or(minimum_height, |row| row.y + row.natural_height())
                 });
             row_heights.record(column, height, complete);
-        
+
             if !complete {
                 widths.measured.remove(row_index * column_count + column);
             }
@@ -1098,9 +1268,13 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                     cell.last()
                         .map_or(minimum_height, |row| row.y + row.natural_height())
                 });
-            let progress = ranges(row_index, column)
-                .and_then(|range| self.table_cell_width(&range, revision));
-            widths.record(row_index, column, measure(row_index, column, &cell, progress)?);
+            let progress =
+                ranges(row_index, column).and_then(|range| self.table_cell_width(&range, revision));
+            widths.record(
+                row_index,
+                column,
+                measure(row_index, column, &cell, progress)?,
+            );
             row_heights.record(column, height, complete);
             measured_cells[column] = cell;
             if !complete {
@@ -1127,8 +1301,8 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
             } else {
                 Vec::new()
             };
-            let progress = ranges(row, column)
-                .and_then(|range| self.table_cell_width(&range, revision));
+            let progress =
+                ranges(row, column).and_then(|range| self.table_cell_width(&range, revision));
             widths.record(row, column, measure(row, column, &cell, progress)?);
             let complete =
                 ranges(row, column).is_none_or(|range| self.table_cell_complete(&range, revision));
@@ -1141,10 +1315,13 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
             if row == row_index {
                 row_heights.record(column, height, complete);
                 measured_cells[column] = cell;
-            } else if !view.wrap || span_width(&cell) + boxes.horizontal_insets(row, column, row_count, column_count) <= widths.widths[column] {
+            } else if !view.wrap
+                || span_width(&cell) + boxes.horizontal_insets(row, column, row_count, column_count)
+                    <= widths.widths[column]
+            {
                 widths.record_height(row, column, height, complete);
             }
-        
+
             if !complete {
                 widths.measured.remove(row * column_count + column);
                 widths.dirty.push_back((row, column));
@@ -1169,7 +1346,8 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                 track.minimum = track.preferred;
             }
         }
-        let column_widths = sizing::allocate(&mut tracks, available - table_left - table_right, view.wrap);
+        let column_widths =
+            sizing::allocate(&mut tracks, available - table_left - table_right, view.wrap);
         if widths.widths != column_widths {
             widths.widths.clone_from(&column_widths);
             // A height measured without soft wrapping is independent of
@@ -1177,35 +1355,65 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
             // offscreen heights as well as the currently visible columns.
             if view.wrap {
                 widths.row_heights.clear();
-                row_heights = RowHeights { row: row_index, ..Default::default() };
+                row_heights = RowHeights {
+                    row: row_index,
+                    ..Default::default()
+                };
             }
         }
         for (column, cell) in measured_cells.iter_mut().enumerate() {
-            if cell.is_empty() { continue; }
+            if cell.is_empty() {
+                continue;
+            }
             let inset = boxes.horizontal_insets(row_index, column, row_count, column_count);
             let range = &table.rows[row_index].cells[column].range;
             if range.len() > progress::PROGRESS_FRAGMENT {
-                self.wrap_long_cell(context, range, document_id, revision, view, control,
-                    view.wrap.then_some((column_widths[column] - inset).max(1.)), cell)?;
-            } else if view.wrap && sizing::needs_wrap(column_widths[column], span_width(cell) + inset) {
-                *cell = self.shape_table_cell_piece(context, range.clone(), document_id, revision,
-                    view, control, None, Some(column_widths[column] - inset))?;
+                self.wrap_long_cell(
+                    context,
+                    range,
+                    document_id,
+                    revision,
+                    view,
+                    control,
+                    view.wrap.then_some((column_widths[column] - inset).max(1.)),
+                    cell,
+                )?;
+            } else if view.wrap
+                && sizing::needs_wrap(column_widths[column], span_width(cell) + inset)
+            {
+                *cell = self.shape_table_cell_piece(
+                    context,
+                    range.clone(),
+                    document_id,
+                    revision,
+                    view,
+                    control,
+                    None,
+                    Some(column_widths[column] - inset),
+                )?;
             }
-            let height = self.table_cell_height(range, revision).unwrap_or_else(|| {
-                cell_content_height(cell, minimum_height)
-            });
-            row_heights.record(column, height, self.table_cell_height_complete(range, revision));
-            if !materialize[column] { cell.clear(); }
+            let height = self
+                .table_cell_height(range, revision)
+                .unwrap_or_else(|| cell_content_height(cell, minimum_height));
+            row_heights.record(
+                column,
+                height,
+                self.table_cell_height_complete(range, revision),
+            );
+            if !materialize[column] {
+                cell.clear();
+            }
         }
-        let exact = widths.measured.count == widths.total
-            && row_heights.measured.count == column_count;
+        let exact =
+            widths.measured.count == widths.total && row_heights.measured.count == column_count;
         let retained_row_height = row_heights.height();
         widths.row_heights.push_back(Arc::new(row_heights));
         while widths.row_heights.len() > 256 {
             widths.row_heights.pop_front();
         }
         let total_width = column_widths.iter().sum::<f32>() + table_left + table_right;
-        let x = x + table_style.margin_left * view.scale
+        let x = x
+            + table_style.margin_left * view.scale
             + match table_style.alignment {
                 ParagraphAlignment::Center => ((available - total_width) / 2.).max(0.),
                 ParagraphAlignment::End => (available - total_width).max(0.),
@@ -1290,15 +1498,21 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                     rows: row_count,
                     table_x: 0.,
                     table_width: total_width,
-                    table_row_rect: LayoutRect { x: 0., y: 0., ..table_row_rect },
+                    table_row_rect: LayoutRect {
+                        x: 0.,
+                        y: 0.,
+                        ..table_row_rect
+                    },
                     exact,
                 };
                 for (fragment, row) in cell_rows.iter_mut().enumerate() {
-                    row.fragment_index = row.fragment_index.max(fragment).max(context
-                        .projection
-                        .hard_line_at_offset(row.text_range.start)
-                        .unwrap_or(cell_line)
-                        .saturating_sub(cell_line));
+                    row.fragment_index = row.fragment_index.max(fragment).max(
+                        context
+                            .projection
+                            .hard_line_at_offset(row.text_range.start)
+                            .unwrap_or(cell_line)
+                            .saturating_sub(cell_line),
+                    );
                     let extra =
                         alignment_extra(table.columns[column], (content_width - row.width).max(0.));
                     translate_x(row, left + inset_left + extra);
@@ -1327,15 +1541,17 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                 );
             }
             result
-        
         };
-        let height = rows.first()
-            .and_then(|row| row.table_cell.as_ref())
-            .map_or(em * 1.12, |cell| {
-                let mut outer = cell;
-                while let Some(parent) = outer.parent.as_deref() { outer = parent; }
-                outer.table_row_rect.height
-            });
+        let height =
+            rows.first()
+                .and_then(|row| row.table_cell.as_ref())
+                .map_or(em * 1.12, |cell| {
+                    let mut outer = cell;
+                    while let Some(parent) = outer.parent.as_deref() {
+                        outer = parent;
+                    }
+                    outer.table_row_rect.height
+                });
         for row in &mut rows {
             translate_x(row, x);
             translate_row_vertically(row, y).map_err(LayoutError::from)?;
@@ -1349,7 +1565,6 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
         });
         Ok(Some((rows, height)))
     }
-
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1572,7 +1787,9 @@ impl TableNavigationIndex {
     pub(super) fn new(rows: &[VisualRow]) -> Self {
         let mut cells: BTreeMap<_, Vec<_>> = BTreeMap::new();
         for (index, row) in rows.iter().enumerate() {
-            for cell in std::iter::successors(row.table_cell.as_ref(), |cell| cell.parent.as_deref()) {
+            for cell in
+                std::iter::successors(row.table_cell.as_ref(), |cell| cell.parent.as_deref())
+            {
                 cells
                     .entry((cell.table_id, cell.row, cell.column))
                     .or_default()
@@ -1586,26 +1803,53 @@ impl LayoutSnapshot {
     /// A neighboring table band can be present while this column is outside
     /// the horizontal materialization. It is not a document boundary.
     pub(crate) fn adjacent_table_column_is_missing(&self, index: usize, down: bool) -> bool {
-        let Some(cell) = self.rows.get(index).and_then(|row| row.table_cell.as_ref()) else { return false; };
-        let adjacent = if down { cell.row.checked_add(cell.row_span).filter(|row| *row < cell.rows) }
-            else { cell.row.checked_sub(1) };
-        let Some(adjacent) = adjacent else { return false; };
-        self.table_cells.iter().any(|candidate| candidate.table_id == cell.table_id && candidate.row == adjacent)
-            && !self.table_cells.iter().any(|candidate| candidate.table_id == cell.table_id
-                && (candidate.row..candidate.row + candidate.row_span).contains(&adjacent)
-                && (candidate.column..candidate.column + candidate.column_span).contains(&cell.column))
+        let Some(cell) = self.rows.get(index).and_then(|row| row.table_cell.as_ref()) else {
+            return false;
+        };
+        let adjacent = if down {
+            cell.row
+                .checked_add(cell.row_span)
+                .filter(|row| *row < cell.rows)
+        } else {
+            cell.row.checked_sub(1)
+        };
+        let Some(adjacent) = adjacent else {
+            return false;
+        };
+        self.table_cells
+            .iter()
+            .any(|candidate| candidate.table_id == cell.table_id && candidate.row == adjacent)
+            && !self.table_cells.iter().any(|candidate| {
+                candidate.table_id == cell.table_id
+                    && (candidate.row..candidate.row + candidate.row_span).contains(&adjacent)
+                    && (candidate.column..candidate.column + candidate.column_span)
+                        .contains(&cell.column)
+            })
     }
 
-    fn neighboring_html_cell(&self, cell: &TableCellGeometry, row: usize, x: f32) -> Option<&TableCellGeometry> {
-        let first = self.table_cells.partition_point(|item| item.table_id < cell.table_id);
-        let end = self.table_cells.partition_point(|item| item.table_id <= cell.table_id);
-        self.table_cells[first..end].iter().filter(|candidate|
-            (candidate.row..candidate.row + candidate.row_span).contains(&row)
-        ).min_by(|a,b| {
-            let distance = |other: &TableCellGeometry| (other.rect.x - x).max(0.)
-                + (x - other.rect.x - other.rect.width).max(0.);
-            distance(a).total_cmp(&distance(b)).then_with(|| b.rect.x.total_cmp(&a.rect.x))
-        })
+    fn neighboring_html_cell(
+        &self,
+        cell: &TableCellGeometry,
+        row: usize,
+        x: f32,
+    ) -> Option<&TableCellGeometry> {
+        let first = self
+            .table_cells
+            .partition_point(|item| item.table_id < cell.table_id);
+        let end = self
+            .table_cells
+            .partition_point(|item| item.table_id <= cell.table_id);
+        self.table_cells[first..end]
+            .iter()
+            .filter(|candidate| (candidate.row..candidate.row + candidate.row_span).contains(&row))
+            .min_by(|a, b| {
+                let distance = |other: &TableCellGeometry| {
+                    (other.rect.x - x).max(0.) + (x - other.rect.x - other.rect.width).max(0.)
+                };
+                distance(a)
+                    .total_cmp(&distance(b))
+                    .then_with(|| b.rect.x.total_cmp(&a.rect.x))
+            })
     }
 
     /// Geometric vertical movement visits soft and explicit lines inside a cell, then
@@ -1614,16 +1858,22 @@ impl LayoutSnapshot {
     pub fn adjacent_visual_row(&self, index: usize, down: bool, x: f32) -> Option<usize> {
         let current = self.rows.get(index)?;
         let mut child = None;
-        for cell in std::iter::successors(current.table_cell.as_ref(), |owner| owner.parent.as_deref()) {
+        for cell in
+            std::iter::successors(current.table_cell.as_ref(), |owner| owner.parent.as_deref())
+        {
             let lines = self
                 .table_navigation
                 .cells
                 .get(&(cell.table_id, cell.row, cell.column))?;
             let local = lines.binary_search(&index).ok()?;
-            let sibling = |index: &&usize| child.is_none_or(|nested| {
-                !std::iter::successors(self.rows[**index].table_cell.as_ref(), |owner| owner.parent.as_deref())
+            let sibling = |index: &&usize| {
+                child.is_none_or(|nested| {
+                    !std::iter::successors(self.rows[**index].table_cell.as_ref(), |owner| {
+                        owner.parent.as_deref()
+                    })
                     .any(|candidate| candidate.table_id == nested)
-            });
+                })
+            };
             if down {
                 if let Some(next) = lines[local + 1..].iter().find(sibling) {
                     return Some(*next);
@@ -1633,7 +1883,9 @@ impl LayoutSnapshot {
             }
             child = Some(cell.table_id);
             let adjacent = if down {
-                cell.row.checked_add(cell.row_span).filter(|row| *row < cell.rows)
+                cell.row
+                    .checked_add(cell.row_span)
+                    .filter(|row| *row < cell.rows)
             } else {
                 cell.row.checked_sub(1)
             };
@@ -1654,11 +1906,13 @@ impl LayoutSnapshot {
             }
         }
         // Crossing the table perimeter skips every other cell at this y.
-        let candidate = if let Some(cell) = std::iter::successors(current.table_cell.as_ref(), |owner| owner.parent.as_deref()).last() {
+        let candidate = if let Some(cell) =
+            std::iter::successors(current.table_cell.as_ref(), |owner| owner.parent.as_deref())
+                .last()
+        {
             if down {
                 let last = current.hard_line_index + cell.line_span - 1;
-                self.rows
-                    .partition_point(|row| row.hard_line_index <= last)
+                self.rows.partition_point(|row| row.hard_line_index <= last)
             } else {
                 self.rows
                     .partition_point(|row| row.hard_line_index < current.hard_line_index)
@@ -1670,7 +1924,9 @@ impl LayoutSnapshot {
             index.checked_sub(1)?
         };
         let row = self.rows.get(candidate)?;
-        let Some(cell) = std::iter::successors(row.table_cell.as_ref(), |owner| owner.parent.as_deref()).last() else {
+        let Some(cell) =
+            std::iter::successors(row.table_cell.as_ref(), |owner| owner.parent.as_deref()).last()
+        else {
             return Some(candidate);
         };
         let first = self.table_cells.partition_point(|candidate| {
@@ -1737,8 +1993,12 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
         for (index, range) in ranges.iter().enumerate() {
             control.checkpoint()?;
             if context.contains_line(range) {
-                let paragraph = resolve_flow_line_paragraph(range, &styles.paragraphs,
-                    &styles.default_shaping_style, Some(context))?;
+                let paragraph = resolve_flow_line_paragraph(
+                    range,
+                    &styles.paragraphs,
+                    &styles.default_shaping_style,
+                    Some(context),
+                )?;
                 self.table_line(
                     context,
                     range,
@@ -1805,10 +2065,23 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
                     view.scale,
                 );
                 if let Some(row) = rows.first_mut().filter(|row| row.table_cell.is_some()) {
-                    decorate_block_row(row, &paragraph.style, gap, content_insets.left,
+                    decorate_block_row(
+                        row,
+                        &paragraph.style,
+                        gap,
+                        content_insets.left,
                         usable_width(view.width, content_insets),
-                        view.scale, paragraph.style.base_direction == WritingDirection::RightToLeft);
-                    self.shape_alert_titles(row, &paragraph.style, document_id, document_revision, view.scale, &control)?;
+                        view.scale,
+                        paragraph.style.base_direction == WritingDirection::RightToLeft,
+                    );
+                    self.shape_alert_titles(
+                        row,
+                        &paragraph.style,
+                        document_id,
+                        document_revision,
+                        view.scale,
+                        &control,
+                    )?;
                 }
                 lines.push(RegionalHardLineLayout {
                     layout_revision: revision,
@@ -1853,10 +2126,18 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
             }
         }
         let default_row_advance = self.default_row_advance(
-            document_id, document_revision,
-            if view.default_style_is_override { &view.default_style } else { &styles.whitespace_shaping_style },
-            styles.default_line_spacing, view.scale,
-            measurement_environment_id, metrics_generation, &control,
+            document_id,
+            document_revision,
+            if view.default_style_is_override {
+                &view.default_style
+            } else {
+                &styles.whitespace_shaping_style
+            },
+            styles.default_line_spacing,
+            view.scale,
+            measurement_environment_id,
+            metrics_generation,
+            &control,
         )?;
         if self.provider.measurement_environment_id() != measurement_environment_id {
             return Err(LayoutError::MeasurementEnvironmentChangedDuringShape.into());
@@ -1888,7 +2169,10 @@ impl<P: TextMeasurementProvider> LayoutEngine<P> {
             canvas_background_is_default: styles.canvas_background_is_default,
             default_paint: styles.default_paint.clone(),
             paint_runs: styles.paint_runs.clone(),
-            lines: lines.into_iter().map(RegionalHardLineLayout::into_retained).collect(),
+            lines: lines
+                .into_iter()
+                .map(RegionalHardLineLayout::into_retained)
+                .collect(),
             diagnostics: styles.recovery_diagnostic.iter().cloned().collect(),
             grapheme_boundaries: Vec::new(),
             work_statistics: LayoutWorkStatistics {

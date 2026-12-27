@@ -9,7 +9,9 @@
 //! from inside an expression runs synchronously to completion.
 use super::error::{EvalResult, Exception, Fail, VimError};
 use super::expr::Eval;
-use super::state::{FunctionBody, FunctionFlags, FunctionScope, Param, ScriptState, SourceLine, UserFunction};
+use super::state::{
+    FunctionBody, FunctionFlags, FunctionScope, Param, ScriptState, SourceLine, UserFunction,
+};
 use super::value::{Dict, DictItem, Funcref, List, Lock, VStr, Value};
 use std::sync::Arc;
 
@@ -48,7 +50,9 @@ impl ScriptError {
     /// "file.vim:3: E492: ..." or "function Foo, line 2: E..." context.
     pub fn display(&self) -> String {
         match (&self.file, &self.function, self.lnum) {
-            (_, Some(function), Some(lnum)) => format!("function {function}, line {lnum}: {}", self.error.text()),
+            (_, Some(function), Some(lnum)) => {
+                format!("function {function}, line {lnum}: {}", self.error.text())
+            }
             (Some(file), None, Some(lnum)) => format!("{file}:{lnum}: {}", self.error.text()),
             _ => self.error.text(),
         }
@@ -113,27 +117,49 @@ pub struct Modifiers {
 pub trait ScriptHost {
     /// A confined host may replace builtins that otherwise inspect ambient
     /// files, environment or editor state. Checked before engine dispatch.
-    fn override_builtin(&mut self, _rt: &mut Runtime, _name: &str, _args: &[Value]) -> Option<EvalResult<Value>> {
+    fn override_builtin(
+        &mut self,
+        _rt: &mut Runtime,
+        _name: &str,
+        _args: &[Value],
+    ) -> Option<EvalResult<Value>> {
         None
     }
     /// Syntax hosts resolve runtime imports within their pinned resources.
-    fn handles_runtime_commands(&self) -> bool { false }
+    fn handles_runtime_commands(&self) -> bool {
+        false
+    }
     /// Load an autoload namespace before resolving a missing global or function.
     /// Ordinary editor hosts may decline; confined hosts account for the import.
-    fn autoload(&mut self, _rt: &mut Runtime, _name: &[u8]) -> EvalResult<bool> { Ok(false) }
+    fn autoload(&mut self, _rt: &mut Runtime, _name: &[u8]) -> EvalResult<bool> {
+        Ok(false)
+    }
     /// Built-in runtime events supplied by a host without sourcing editor plugins.
-    fn runtime_event(&mut self, _rt: &mut Runtime, _event: &str, _matched: &str) -> EvalResult<()> { Ok(()) }
+    fn runtime_event(&mut self, _rt: &mut Runtime, _event: &str, _matched: &str) -> EvalResult<()> {
+        Ok(())
+    }
     /// Execute an Ex command that is not part of the scripting language.
     fn execute(&mut self, rt: &mut Runtime, command: &HostCommand) -> EvalResult<()>;
     fn get_option(&mut self, name: &str, scope: OptionScope) -> Result<Value, VimError>;
     /// `:let &opt = value`.
-    fn set_option(&mut self, rt: &mut Runtime, name: &str, scope: OptionScope, value: &Value) -> EvalResult<()>;
+    fn set_option(
+        &mut self,
+        rt: &mut Runtime,
+        name: &str,
+        scope: OptionScope,
+        value: &Value,
+    ) -> EvalResult<()>;
     /// `exists('&name')` (`working == false`) and `exists('+name')`.
     fn option_exists(&self, name: &str, working: bool) -> bool;
     fn get_register(&mut self, name: char) -> Result<Value, VimError>;
     fn set_register(&mut self, name: char, value: &Value, append: bool) -> Result<(), VimError>;
     /// Editor builtins such as `getline()`; None if `name` is not one.
-    fn call_function(&mut self, rt: &mut Runtime, name: &str, args: &[Value]) -> Option<EvalResult<Value>>;
+    fn call_function(
+        &mut self,
+        rt: &mut Runtime,
+        name: &str,
+        args: &[Value],
+    ) -> Option<EvalResult<Value>>;
     fn has_function(&self, name: &str) -> bool;
     /// `has()` host answers; None falls back to the engine's table.
     fn feature(&self, name: &str) -> Option<bool>;
@@ -157,8 +183,17 @@ pub trait ScriptHost {
     }
     /// Confined hosts load modules through their resource resolver, preserving
     /// dependency identities and budgets. Others use their read_file service.
-    fn import_module(&mut self, _rt: &mut Runtime, _path: &str) -> Option<EvalResult<()>> {None}
-    fn resolve_import(&mut self, _from: &str, _name: &str, _autoload: bool) -> Option<EvalResult<String>> {None}
+    fn import_module(&mut self, _rt: &mut Runtime, _path: &str) -> Option<EvalResult<()>> {
+        None
+    }
+    fn resolve_import(
+        &mut self,
+        _from: &str,
+        _name: &str,
+        _autoload: bool,
+    ) -> Option<EvalResult<String>> {
+        None
+    }
     /// Checked between commands; true asks the runtime to stop at the next
     /// command boundary where it can resume later.
     fn should_suspend(&mut self) -> bool {
@@ -175,7 +210,9 @@ pub trait ScriptHost {
         std::env::var(name).ok()
     }
     fn setenv(&mut self, _name: &str, _value: Option<&str>) -> Result<(), VimError> {
-        Err(VimError::plain("Viem scripts cannot change environment variables"))
+        Err(VimError::plain(
+            "Viem scripts cannot change environment variables",
+        ))
     }
 }
 
@@ -357,7 +394,10 @@ impl Frame {
         matches!(self.kind, FrameKind::Function)
     }
     fn active_trys(&self, from: usize) -> usize {
-        self.cstack[from.min(self.cstack.len())..].iter().filter(|cond| cond.counts_for_trylevel()).count()
+        self.cstack[from.min(self.cstack.len())..]
+            .iter()
+            .filter(|cond| cond.counts_for_trylevel())
+            .count()
     }
 }
 
@@ -370,8 +410,17 @@ pub(crate) struct Capture {
 
 #[derive(Clone, Debug)]
 pub(crate) enum Redirect {
-    Variable { name: Vec<u8>, append: bool, text: Vec<u8>, limit: usize },
-    Register { name: char, text: Vec<u8>, limit: usize },
+    Variable {
+        name: Vec<u8>,
+        append: bool,
+        text: Vec<u8>,
+        limit: usize,
+    },
+    Register {
+        name: char,
+        text: Vec<u8>,
+        limit: usize,
+    },
 }
 
 pub struct Runtime {
@@ -483,19 +532,38 @@ impl Runtime {
         }
         let lines = super::source::script_lines(text);
         let sid = self.state.script_id(path);
-        self.frames.push(Frame::new(FrameKind::Script { path: path.to_string() }, lines.into(), sid));
+        self.frames.push(Frame::new(
+            FrameKind::Script {
+                path: path.to_string(),
+            },
+            lines.into(),
+            sid,
+        ));
         Ok(())
     }
 
     /// Execute an already decoded script synchronously while preserving its
     /// physical source locations and the calling runtime's scopes and budget.
-    pub(crate) fn source_lines_now(&mut self, host: &mut dyn ScriptHost, path: &str, lines: Vec<SourceLine>) -> EvalResult<()> {
-        if self.nested == 0 { self.interrupt_context = None; }
+    pub(crate) fn source_lines_now(
+        &mut self,
+        host: &mut dyn ScriptHost,
+        path: &str,
+        lines: Vec<SourceLine>,
+    ) -> EvalResult<()> {
+        if self.nested == 0 {
+            self.interrupt_context = None;
+        }
         if self.frames.len() >= MAX_NESTING {
             return Err(Fail::Error(VimError::new(169, "Command too recursive")));
         }
         let sid = self.state.script_id(path);
-        let mut frame = Frame::new(FrameKind::Script { path: path.to_owned() }, lines.into(), sid);
+        let mut frame = Frame::new(
+            FrameKind::Script {
+                path: path.to_owned(),
+            },
+            lines.into(),
+            sid,
+        );
         frame.boundary = true;
         let base = self.frames.len();
         self.frames.push(frame);
@@ -504,8 +572,10 @@ impl Runtime {
 
     /// Queue one command line (as typed after `:`) as a frame.
     pub fn push_command_line(&mut self, text: &str, sid: usize) {
-        let lines: Arc<[SourceLine]> = super::source::split_command_lines(text.as_bytes(), 1).into();
-        self.frames.push(Frame::new(FrameKind::CommandLine, lines, sid));
+        let lines: Arc<[SourceLine]> =
+            super::source::split_command_lines(text.as_bytes(), 1).into();
+        self.frames
+            .push(Frame::new(FrameKind::CommandLine, lines, sid));
     }
 
     /// Run frames until none remain or the host asks to suspend.
@@ -532,10 +602,16 @@ impl Runtime {
     /// returned it: `:try` catches it, and otherwise it is reported and the
     /// script continues.
     pub fn fail_suspended_command(&mut self, host: &mut dyn ScriptHost, fail: Fail) {
-        let Some(index) = self.frames.len().checked_sub(1) else { return };
+        let Some(index) = self.frames.len().checked_sub(1) else {
+            return;
+        };
         self.did_emsg = false;
         let result = self.handle_failure(host, index, fail);
-        let result = if result.is_ok() && self.did_emsg { self.after_error(index) } else { result };
+        let result = if result.is_ok() && self.did_emsg {
+            self.after_error(index)
+        } else {
+            result
+        };
         if let Err(fail) = result {
             self.abort_with(host, fail);
         }
@@ -549,7 +625,12 @@ impl Runtime {
     }
 
     /// Execute a command line synchronously to completion (no suspension).
-    pub fn execute_now(&mut self, host: &mut dyn ScriptHost, text: &str, sid: usize) -> EvalResult<()> {
+    pub fn execute_now(
+        &mut self,
+        host: &mut dyn ScriptHost,
+        text: &str,
+        sid: usize,
+    ) -> EvalResult<()> {
         self.push_command_line(text, sid);
         let base = self.frames.len() - 1;
         self.frames[base].boundary = true;
@@ -557,7 +638,11 @@ impl Runtime {
     }
 
     /// Run until the boundary frame at `base` is popped, returning its value.
-    pub(crate) fn run_nested(&mut self, host: &mut dyn ScriptHost, base: usize) -> EvalResult<Value> {
+    pub(crate) fn run_nested(
+        &mut self,
+        host: &mut dyn ScriptHost,
+        base: usize,
+    ) -> EvalResult<Value> {
         self.nested += 1;
         let result = loop {
             if self.frames.len() <= base {
@@ -587,7 +672,12 @@ impl Runtime {
     }
 
     /// Evaluate one expression, e.g. for `<expr>` mappings or `eval()`.
-    pub fn eval_expression(&mut self, host: &mut dyn ScriptHost, text: &[u8], sid: usize) -> EvalResult<Value> {
+    pub fn eval_expression(
+        &mut self,
+        host: &mut dyn ScriptHost,
+        text: &[u8],
+        sid: usize,
+    ) -> EvalResult<Value> {
         let scope = self.frames.last().and_then(|frame| frame.scope.clone());
         self.with_context(scope, sid, |rt| {
             let mut eval = Eval::new(rt, host, text, 0, true);
@@ -602,7 +692,12 @@ impl Runtime {
     }
 
     /// Run `f` with a placeholder frame supplying a script context and scope.
-    pub(crate) fn with_context<T>(&mut self, scope: Option<Arc<FunctionScope>>, sid: usize, f: impl FnOnce(&mut Self) -> EvalResult<T>) -> EvalResult<T> {
+    pub(crate) fn with_context<T>(
+        &mut self,
+        scope: Option<Arc<FunctionScope>>,
+        sid: usize,
+        f: impl FnOnce(&mut Self) -> EvalResult<T>,
+    ) -> EvalResult<T> {
         let lines: Arc<[SourceLine]> = Vec::new().into();
         let mut frame = Frame::new(FrameKind::Execute, lines, sid);
         frame.scope = scope;
@@ -654,7 +749,8 @@ impl Runtime {
         }
         let executing = frame.executing();
         self.did_emsg = false;
-        let CommandOutcome { next, result } = super::commands::execute_command(self, host, &line, col, executing);
+        let CommandOutcome { next, result } =
+            super::commands::execute_command(self, host, &line, col, executing);
         let result = self.output_failure.take().map_or(result, Err);
         if index < self.frames.len() {
             let frame = &mut self.frames[index];
@@ -685,7 +781,9 @@ impl Runtime {
     /// return from a function defined with `abort` (or a lambda).
     fn after_error(&mut self, index: usize) -> EvalResult<()> {
         self.skip_rest_of_line(index);
-        let Some(frame) = self.frames.get_mut(index) else { return Ok(()) };
+        let Some(frame) = self.frames.get_mut(index) else {
+            return Ok(());
+        };
         frame.had_error = true;
         if frame.abort_on_error && self.emsg_silent == 0 {
             while self.frames.len() > index + 1 {
@@ -698,7 +796,12 @@ impl Runtime {
 
     /// Errors become exceptions inside `:try`, are reported otherwise, and
     /// exceptions unwind to the nearest matching `:catch`.
-    pub(crate) fn handle_failure(&mut self, host: &mut dyn ScriptHost, index: usize, fail: Fail) -> EvalResult<()> {
+    pub(crate) fn handle_failure(
+        &mut self,
+        host: &mut dyn ScriptHost,
+        index: usize,
+        fail: Fail,
+    ) -> EvalResult<()> {
         match fail {
             Fail::Error(error) => {
                 if self.emsg_silent > 0 {
@@ -743,7 +846,12 @@ impl Runtime {
     }
 
     /// Throw from the frame at `index`, discarding frames it pushed.
-    fn throw_from(&mut self, host: &mut dyn ScriptHost, index: usize, exception: Exception) -> EvalResult<()> {
+    fn throw_from(
+        &mut self,
+        host: &mut dyn ScriptHost,
+        index: usize,
+        exception: Exception,
+    ) -> EvalResult<()> {
         while self.frames.len() > index + 1 {
             self.pop_frame_silently();
         }
@@ -751,7 +859,11 @@ impl Runtime {
     }
 
     pub(crate) fn error_exception(&self, error: &VimError) -> Exception {
-        let command = if self.current_command.is_empty() { String::new() } else { format!("({})", self.current_command) };
+        let command = if self.current_command.is_empty() {
+            String::new()
+        } else {
+            format!("({})", self.current_command)
+        };
         Exception {
             value: Value::String(format!("Vim{command}:{}", error.text()).into()),
             throwpoint: self.throwpoint(),
@@ -762,10 +874,18 @@ impl Runtime {
 
     pub(crate) fn throwpoint(&self) -> String {
         for frame in self.frames.iter().rev() {
-            let lnum = frame.lines.get(frame.command_line.min(frame.lines.len().saturating_sub(1))).map_or(0, |line| line.lnum);
+            let lnum = frame
+                .lines
+                .get(frame.command_line.min(frame.lines.len().saturating_sub(1)))
+                .map_or(0, |line| line.lnum);
             match &frame.kind {
                 FrameKind::Function => {
-                    let name = frame.function.as_ref().map_or_else(String::new, |function| function.name.to_str_lossy().into_owned());
+                    let name = frame
+                        .function
+                        .as_ref()
+                        .map_or_else(String::new, |function| {
+                            function.name.to_str_lossy().into_owned()
+                        });
                     return format!("function {name}, line {lnum}");
                 }
                 FrameKind::Script { path } => return format!("{path}, line {lnum}"),
@@ -777,12 +897,23 @@ impl Runtime {
 
     /// The context of the innermost function or script frame.
     pub(crate) fn error_context(&self) -> ScriptError {
-        let mut context = ScriptError { error: VimError::plain(""), file: None, function: None, lnum: None };
+        let mut context = ScriptError {
+            error: VimError::plain(""),
+            file: None,
+            function: None,
+            lnum: None,
+        };
         for frame in self.frames.iter().rev() {
-            let lnum = frame.lines.get(frame.command_line.min(frame.lines.len().saturating_sub(1))).map(|line| line.lnum);
+            let lnum = frame
+                .lines
+                .get(frame.command_line.min(frame.lines.len().saturating_sub(1)))
+                .map(|line| line.lnum);
             match &frame.kind {
                 FrameKind::Function if context.function.is_none() && context.file.is_none() => {
-                    context.function = frame.function.as_ref().map(|function| function.name.to_str_lossy().into_owned());
+                    context.function = frame
+                        .function
+                        .as_ref()
+                        .map(|function| function.name.to_str_lossy().into_owned());
                     context.lnum = lnum;
                 }
                 FrameKind::Script { path } if context.file.is_none() => {
@@ -814,19 +945,29 @@ impl Runtime {
     /// Send a message to the host, an active capture or a redirection.
     pub(crate) fn emit(&mut self, host: &mut dyn ScriptHost, message: Message) {
         let (newline, text) = match &message {
-            Message::Echo(text) | Message::EchoMsg(text) | Message::Output(text) => (true, text.clone()),
+            Message::Echo(text) | Message::EchoMsg(text) | Message::Output(text) => {
+                (true, text.clone())
+            }
             Message::Echon(text) => (false, text.clone()),
             Message::Error(error) => (true, error.error.text()),
         };
         if let Some(mut redirect) = self.state.take_redirect() {
             let (buffer, limit) = match &mut redirect {
-                Redirect::Variable { text, limit, .. } | Redirect::Register { text, limit, .. } => (text, *limit),
+                Redirect::Variable { text, limit, .. } | Redirect::Register { text, limit, .. } => {
+                    (text, *limit)
+                }
             };
-            if buffer.len().saturating_add(text.len()).saturating_add(newline as usize) > limit {
+            if buffer
+                .len()
+                .saturating_add(text.len())
+                .saturating_add(newline as usize)
+                > limit
+            {
                 // Dropping the taken redirection disables capture. Its live
                 // register retains the last complete message, with no partial
                 // write from the message that exhausted the budget.
-                self.output_failure = Some(Fail::Interrupt("redirection output limit exceeded".into()));
+                self.output_failure =
+                    Some(Fail::Interrupt("redirection output limit exceeded".into()));
                 return;
             }
             if newline {
@@ -836,7 +977,9 @@ impl Runtime {
             if let Redirect::Register { name, text, .. } = &redirect {
                 // Register redirection is visible immediately, including while
                 // the next command in the same script is being evaluated.
-                if let Err(error) = host.set_register(*name, &Value::String(text.clone().into()), false) {
+                if let Err(error) =
+                    host.set_register(*name, &Value::String(text.clone().into()), false)
+                {
                     self.state.set_vvar("errmsg", error.text().into());
                 }
             }
@@ -887,8 +1030,12 @@ impl Runtime {
 
     /// Pop the top frame normally, delivering a boundary frame's value.
     pub(crate) fn pop_frame(&mut self, mut host: Option<&mut dyn ScriptHost>) {
-        if let Some(host) = host.as_deref_mut() {self.run_defers(host);}
-        let Some(frame) = self.frames.pop() else { return };
+        if let Some(host) = host.as_deref_mut() {
+            self.run_defers(host);
+        }
+        let Some(frame) = self.frames.pop() else {
+            return;
+        };
         self.release_frame(&frame);
         if frame.boundary && self.nested_result.is_none() {
             self.nested_result = Some(Ok(frame.result.clone().unwrap_or(Value::Number(0))));
@@ -902,16 +1049,22 @@ impl Runtime {
     }
 
     fn run_defers(&mut self, host: &mut dyn ScriptHost) {
-        let Some(frame) = self.frames.last_mut() else {return;};
+        let Some(frame) = self.frames.last_mut() else {
+            return;
+        };
         let calls = std::mem::take(&mut frame.deferred);
-        if calls.is_empty() {return;}
+        if calls.is_empty() {
+            return;
+        }
         let saved_result = self.nested_result.take();
         let saved = (self.did_emsg, self.call_aborted);
         for callee in calls.into_iter().rev() {
             match self.call_funcref(host, &callee.funcref, callee.args, None) {
-                Ok(_) => {}, Err(Fail::Error(error)) => self.report(host, error),
+                Ok(_) => {}
+                Err(Fail::Error(error)) => self.report(host, error),
                 Err(Fail::Exception(exception)) => self.report(host, uncaught_error(&exception)),
-                Err(Fail::Interrupt(_)) => break, Err(Fail::Aborted) => {},
+                Err(Fail::Interrupt(_)) => break,
+                Err(Fail::Aborted) => {}
             }
         }
         self.nested_result = saved_result;
@@ -936,10 +1089,17 @@ impl Runtime {
     }
 
     fn release_frame(&mut self, frame: &Frame) {
-        if matches!(frame.kind, FrameKind::Script { .. }) && frame.vim9 && self.state.module_status(frame.sid).1 {
+        if matches!(frame.kind, FrameKind::Script { .. })
+            && frame.vim9
+            && self.state.module_status(frame.sid).1
+        {
             self.state.module_loading(frame.sid, false, false);
         }
-        for _ in frame.cstack.iter().filter(|cond| cond.kind == CondKind::Try && cond.in_catch) {
+        for _ in frame
+            .cstack
+            .iter()
+            .filter(|cond| cond.kind == CondKind::Try && cond.in_catch)
+        {
             self.leave_catch();
         }
         self.trylevel = self.trylevel.saturating_sub(frame.active_trys(0));
@@ -976,7 +1136,9 @@ impl Runtime {
 
     /// Pop a `:try` at `endtry`.
     pub(crate) fn pop_try(&mut self) {
-        let Some(frame) = self.frames.last_mut() else { return };
+        let Some(frame) = self.frames.last_mut() else {
+            return;
+        };
         if let Some(cond) = frame.cstack.pop() {
             if cond.counts_for_trylevel() {
                 self.trylevel = self.trylevel.saturating_sub(1);
@@ -986,7 +1148,11 @@ impl Runtime {
 
     /// Unwind control flow: `:break`, `:continue`, `:return`, `:finish`,
     /// exceptions and aborted functions. `:finally` blocks run first.
-    pub(crate) fn unwind(&mut self, mut host: Option<&mut dyn ScriptHost>, mut action: Unwind) -> EvalResult<()> {
+    pub(crate) fn unwind(
+        &mut self,
+        mut host: Option<&mut dyn ScriptHost>,
+        mut action: Unwind,
+    ) -> EvalResult<()> {
         loop {
             let Some(index) = self.frames.len().checked_sub(1) else {
                 return match action {
@@ -1062,8 +1228,18 @@ impl Runtime {
             }
             // The action leaves this frame.
             match action {
-                Unwind::Break => return Err(Fail::Error(VimError::new(587, ":break without :while or :for"))),
-                Unwind::Continue => return Err(Fail::Error(VimError::new(586, ":continue without :while or :for"))),
+                Unwind::Break => {
+                    return Err(Fail::Error(VimError::new(
+                        587,
+                        ":break without :while or :for",
+                    )))
+                }
+                Unwind::Continue => {
+                    return Err(Fail::Error(VimError::new(
+                        586,
+                        ":continue without :while or :for",
+                    )))
+                }
                 Unwind::Return(value) => {
                     let frame = &mut self.frames[index];
                     if !frame.is_function() {
@@ -1071,7 +1247,10 @@ impl Runtime {
                         frame.finished = true;
                         let boundary = frame.boundary;
                         self.truncate_conds(index, 0);
-                        self.pop_frame(host.as_mut().map(|host| -> &mut dyn ScriptHost { &mut **host }));
+                        self.pop_frame(
+                            host.as_mut()
+                                .map(|host| -> &mut dyn ScriptHost { &mut **host }),
+                        );
                         if boundary {
                             return Ok(());
                         }
@@ -1094,7 +1273,10 @@ impl Runtime {
                         return Ok(());
                     }
                     let boundary = frame.boundary;
-                    self.pop_frame(host.as_mut().map(|host| -> &mut dyn ScriptHost { &mut **host }));
+                    self.pop_frame(
+                        host.as_mut()
+                            .map(|host| -> &mut dyn ScriptHost { &mut **host }),
+                    );
                     if boundary {
                         return Ok(());
                     }
@@ -1106,8 +1288,12 @@ impl Runtime {
                     frame.finished = true;
                     let boundary = frame.boundary;
                     let function = frame.is_function();
-                    if let Some(host) = host.as_deref_mut() {self.run_defers(host);}
-                    if let Some(frame) = self.frames.pop() { self.release_frame(&frame) }
+                    if let Some(host) = host.as_deref_mut() {
+                        self.run_defers(host);
+                    }
+                    if let Some(frame) = self.frames.pop() {
+                        self.release_frame(&frame)
+                    }
                     if boundary {
                         // The caller's expression continues with -1.
                         self.nested_result = Some(Ok(Value::Number(-1)));
@@ -1130,8 +1316,12 @@ impl Runtime {
                 Unwind::Exception(exception) => {
                     self.truncate_conds(index, 0);
                     let boundary = self.frames[index].boundary;
-                    if let Some(host) = host.as_deref_mut() {self.run_defers(host);}
-                    if let Some(frame) = self.frames.pop() { self.release_frame(&frame) }
+                    if let Some(host) = host.as_deref_mut() {
+                        self.run_defers(host);
+                    }
+                    if let Some(frame) = self.frames.pop() {
+                        self.release_frame(&frame)
+                    }
                     if boundary {
                         self.nested_result = Some(Err(Fail::Exception(exception)));
                         return Ok(());
@@ -1158,10 +1348,17 @@ impl Runtime {
         self.frames.last().map_or(0, |frame| frame.sid)
     }
     pub(crate) fn current_class(&self) -> Option<Arc<super::objects::Class>> {
-        self.current_frame().and_then(|f|f.class_context.clone().or_else(||f.function.as_ref().and_then(|f|f.signature.as_ref()).and_then(|s|s.owner.clone())))
+        self.current_frame().and_then(|f| {
+            f.class_context.clone().or_else(|| {
+                f.function
+                    .as_ref()
+                    .and_then(|f| f.signature.as_ref())
+                    .and_then(|s| s.owner.clone())
+            })
+        })
     }
     pub(crate) fn vim9(&self) -> bool {
-        self.current_frame().is_some_and(|frame|frame.vim9)
+        self.current_frame().is_some_and(|frame| frame.vim9)
     }
 
     pub(crate) fn current_scope(&self) -> Option<Arc<FunctionScope>> {
@@ -1170,7 +1367,12 @@ impl Runtime {
 
     /// Mark frames pushed since `before` with the silent modifiers of the
     /// command that pushed them, keeping the counters raised until they pop.
-    pub(crate) fn transfer_silence(&mut self, before: usize, silent: bool, silent_errors: bool) -> bool {
+    pub(crate) fn transfer_silence(
+        &mut self,
+        before: usize,
+        silent: bool,
+        silent_errors: bool,
+    ) -> bool {
         if self.frames.len() <= before {
             return false;
         }
@@ -1183,15 +1385,21 @@ impl Runtime {
     // ----- autocommands ---------------------------------------------------
 
     pub fn text_locked(&self) -> bool {
-        self.frames.iter().any(|frame| matches!(&frame.kind, FrameKind::Autocmd { event, .. }
-            if super::autocmd::event_name(*event) == "TextYankPost"))
+        self.frames.iter().any(|frame| {
+            matches!(&frame.kind, FrameKind::Autocmd { event, .. }
+            if super::autocmd::event_name(*event) == "TextYankPost")
+        })
     }
 
     /// Whether editor work caused by the current command may trigger events.
     /// Ordinary autocommands suppress recursion unless declared ++nested.
     pub fn automatic_events_allowed(&self) -> bool {
         !self.frames.iter().any(|frame| frame.noautocmd)
-            && self.frames.iter().rev().find(|frame| frame.autocmd)
+            && self
+                .frames
+                .iter()
+                .rev()
+                .find(|frame| frame.autocmd)
                 .is_none_or(|frame| frame.autocmd_nested && frame.autocmd_level < 10)
     }
 
@@ -1220,7 +1428,10 @@ impl Runtime {
         }
         for frame in frames.into_iter().rev() {
             if self.frames.len() >= MAX_NESTING {
-                return Err(Fail::Error(VimError::new(218, "Autocommand nesting too deep")));
+                return Err(Fail::Error(VimError::new(
+                    218,
+                    "Autocommand nesting too deep",
+                )));
             }
             self.autocmd_depth += 1;
             self.frames.push(frame);
@@ -1228,34 +1439,83 @@ impl Runtime {
         Ok(())
     }
 
-    pub(crate) fn autocmd_frames(&mut self, event: usize, matched: &str, group: Option<usize>) -> Vec<Frame> {
+    pub(crate) fn autocmd_frames(
+        &mut self,
+        event: usize,
+        matched: &str,
+        group: Option<usize>,
+    ) -> Vec<Frame> {
         self.autocmd_frames_impl(event, matched, group, false)
     }
 
-    pub(crate) fn explicit_autocmd_frames(&mut self, event: usize, matched: &str, group: Option<usize>) -> Vec<Frame> {
+    pub(crate) fn explicit_autocmd_frames(
+        &mut self,
+        event: usize,
+        matched: &str,
+        group: Option<usize>,
+    ) -> Vec<Frame> {
         self.autocmd_frames_impl(event, matched, group, true)
     }
 
-    fn autocmd_frames_impl(&mut self, event: usize, matched: &str, group: Option<usize>, explicit: bool) -> Vec<Frame> {
-        if self.frames.iter().any(|frame| frame.noautocmd) { return Vec::new(); }
+    fn autocmd_frames_impl(
+        &mut self,
+        event: usize,
+        matched: &str,
+        group: Option<usize>,
+        explicit: bool,
+    ) -> Vec<Frame> {
+        if self.frames.iter().any(|frame| frame.noautocmd) {
+            return Vec::new();
+        }
         // Before the first command runs, frames are only queued siblings.
-        let parent = (!self.current_command.is_empty()).then(|| self.frames.iter().rev().find(|frame| frame.autocmd)).flatten();
+        let parent = (!self.current_command.is_empty())
+            .then(|| self.frames.iter().rev().find(|frame| frame.autocmd))
+            .flatten();
         let level = parent.map_or(0, |frame| frame.autocmd_level);
-        if level >= 10 || !explicit && parent.is_some_and(|frame| !frame.autocmd_nested) { return Vec::new(); }
+        if level >= 10 || !explicit && parent.is_some_and(|frame| !frame.autocmd_nested) {
+            return Vec::new();
+        }
         let file_event = !matches!(
             super::autocmd::event_name(event),
-            "FileType" | "Syntax" | "ColorScheme" | "ColorSchemePre" | "User" | "OptionSet"
-                | "SourcePre" | "SourcePost" | "TextYankPost" | "InsertEnter" | "InsertLeave"
-                | "InsertLeavePre" | "VimEnter" | "GUIEnter" | "FocusGained" | "FocusLost"
-        ) || matches!(super::autocmd::event_name(event), "SourcePre" | "SourcePost");
-        let matching = self.state.autocmds().matching(event, group, matched, file_event);
+            "FileType"
+                | "Syntax"
+                | "ColorScheme"
+                | "ColorSchemePre"
+                | "User"
+                | "OptionSet"
+                | "SourcePre"
+                | "SourcePost"
+                | "TextYankPost"
+                | "InsertEnter"
+                | "InsertLeave"
+                | "InsertLeavePre"
+                | "VimEnter"
+                | "GUIEnter"
+                | "FocusGained"
+                | "FocusLost"
+        ) || matches!(
+            super::autocmd::event_name(event),
+            "SourcePre" | "SourcePost"
+        );
+        let matching = self
+            .state
+            .autocmds()
+            .matching(event, group, matched, file_event);
         let mut frames = Vec::new();
         for autocmd in matching {
             if autocmd.once {
                 self.state.autocmds().remove_id(autocmd.id);
             }
-            let lines: Arc<[SourceLine]> = super::source::split_command_lines(autocmd.command.as_bytes(), 1).into();
-            let mut frame = Frame::new(FrameKind::Autocmd { event, matched: matched.to_string() }, lines, autocmd.sid);
+            let lines: Arc<[SourceLine]> =
+                super::source::split_command_lines(autocmd.command.as_bytes(), 1).into();
+            let mut frame = Frame::new(
+                FrameKind::Autocmd {
+                    event,
+                    matched: matched.to_string(),
+                },
+                lines,
+                autocmd.sid,
+            );
             frame.vim9 = self.state.script_is_vim9(autocmd.sid);
             frame.autocmd_nested = autocmd.nested;
             frame.autocmd_level = level + 1;
@@ -1265,8 +1525,15 @@ impl Runtime {
     }
 
     /// Fire an event and run its autocommands synchronously to completion.
-    pub fn fire_event_now(&mut self, host: &mut dyn ScriptHost, event: &str, matched: &str) -> EvalResult<()> {
-        let Some(event) = super::autocmd::event_index(event) else { return Ok(()) };
+    pub fn fire_event_now(
+        &mut self,
+        host: &mut dyn ScriptHost,
+        event: &str,
+        matched: &str,
+    ) -> EvalResult<()> {
+        let Some(event) = super::autocmd::event_index(event) else {
+            return Ok(());
+        };
         let frames = self.autocmd_frames(event, matched, None);
         for mut frame in frames {
             frame.boundary = true;
@@ -1283,7 +1550,9 @@ impl Runtime {
 
     /// Queue an event's autocommands as resumable frames.
     pub fn push_event(&mut self, event: &str, matched: &str) -> bool {
-        let Some(event) = super::autocmd::event_index(event) else { return false };
+        let Some(event) = super::autocmd::event_index(event) else {
+            return false;
+        };
         let frames = self.autocmd_frames(event, matched, None);
         let pushed = !frames.is_empty();
         for frame in frames.into_iter().rev() {
@@ -1297,9 +1566,18 @@ impl Runtime {
 
     /// Resolve a variable name (with optional scope) to its scope dictionary
     /// and key. Unprefixed names are local in functions, global elsewhere.
-    pub(crate) fn variable_slot(&self, host: &dyn ScriptHost, name: &[u8]) -> Result<(Dict, Vec<u8>, char), VimError> {
+    pub(crate) fn variable_slot(
+        &self,
+        host: &dyn ScriptHost,
+        name: &[u8],
+    ) -> Result<(Dict, Vec<u8>, char), VimError> {
         super::vim9::validate_namespace(self, name)?;
-        let illegal = || VimError::new(461, format!("Illegal variable name: {}", String::from_utf8_lossy(name)));
+        let illegal = || {
+            VimError::new(
+                461,
+                format!("Illegal variable name: {}", String::from_utf8_lossy(name)),
+            )
+        };
         if name.len() >= 2 && name[1] == b':' {
             let key = name[2..].to_vec();
             let dict = match name[0] {
@@ -1308,9 +1586,18 @@ impl Runtime {
                 b'b' => self.state.buffer_vars().clone(),
                 b't' => self.state.tab_vars().clone(),
                 b'w' => self.state.window_vars(host.view_id()),
-                b's' => self.state.script_vars(self.current_sid()).ok_or_else(illegal)?,
+                b's' => self
+                    .state
+                    .script_vars(self.current_sid())
+                    .ok_or_else(illegal)?,
                 b'l' | b'a' => match self.current_scope() {
-                    Some(scope) => if name[0] == b'l' { scope.locals.clone() } else { scope.args.clone() },
+                    Some(scope) => {
+                        if name[0] == b'l' {
+                            scope.locals.clone()
+                        } else {
+                            scope.args.clone()
+                        }
+                    }
                     None => return Err(VimError::undefined_variable(name)),
                 },
                 _ => return Err(illegal()),
@@ -1320,13 +1607,21 @@ impl Runtime {
         if self.vim9() {
             if let Some(frame) = self.current_frame() {
                 for cond in frame.cstack.iter().rev() {
-                    if cond.locals.contains(name) {return Ok((cond.locals.clone(), name.to_vec(), 'l'));}
+                    if cond.locals.contains(name) {
+                        return Ok((cond.locals.clone(), name.to_vec(), 'l'));
+                    }
                 }
             }
         }
         match self.current_scope() {
             Some(scope) => Ok((scope.locals.clone(), name.to_vec(), 'l')),
-            None if self.vim9() => Ok((self.state.script_vars(self.current_sid()).ok_or_else(illegal)?, name.to_vec(), 's')),
+            None if self.vim9() => Ok((
+                self.state
+                    .script_vars(self.current_sid())
+                    .ok_or_else(illegal)?,
+                name.to_vec(),
+                's',
+            )),
             None => Ok((self.state.globals().clone(), name.to_vec(), 'g')),
         }
     }
@@ -1334,14 +1629,26 @@ impl Runtime {
     pub fn get_variable(&mut self, host: &mut dyn ScriptHost, name: &[u8]) -> EvalResult<Value> {
         self.lookup_variable(host, name, true)
     }
-    pub(crate) fn lookup_variable(&mut self, host: &mut dyn ScriptHost, name: &[u8], autoload: bool) -> EvalResult<Value> {
+    pub(crate) fn lookup_variable(
+        &mut self,
+        host: &mut dyn ScriptHost,
+        name: &[u8],
+        autoload: bool,
+    ) -> EvalResult<Value> {
         super::vim9::validate_namespace(self, name)?;
-        if let Some(path) = self.state.import(self.current_sid(), name.strip_prefix(b"s:").unwrap_or(name)) {
-            if autoload {return super::vim9::module(self, host, &path);}
+        if let Some(path) = self
+            .state
+            .import(self.current_sid(), name.strip_prefix(b"s:").unwrap_or(name))
+        {
+            if autoload {
+                return super::vim9::module(self, host, &path);
+            }
             return Ok(Value::Number(1));
         }
         if !self.vim9() || name.get(1) == Some(&b':') || name.starts_with(b"<") {
-            if let Some(value) = host.dynamic_variable(name) {return Ok(value);}
+            if let Some(value) = host.dynamic_variable(name) {
+                return Ok(value);
+            }
         }
         if name.len() == 2 && name[1] == b':' {
             let (dict, _, _) = self.variable_slot(host, name)?;
@@ -1351,19 +1658,37 @@ impl Runtime {
             let mut scope = self.current_scope();
             while let Some(current) = scope {
                 if let Some(object) = &current.self_object {
-                    if name == b"this" {return Ok(Value::Object(object.clone()));}
-                    let base = self.current_frame().and_then(|f|f.function.as_ref()).and_then(|f|f.signature.as_ref())
-                        .and_then(|s|s.owner.as_ref()).and_then(|c|c.base.as_ref());
+                    if name == b"this" {
+                        return Ok(Value::Object(object.clone()));
+                    }
+                    let base = self
+                        .current_frame()
+                        .and_then(|f| f.function.as_ref())
+                        .and_then(|f| f.signature.as_ref())
+                        .and_then(|s| s.owner.as_ref())
+                        .and_then(|c| c.base.as_ref());
                     if let Some(base) = base {
-                        return Ok(Value::Dict(Dict::from_pairs(base.methods.iter().map(|(key, function)|
-                            (key.clone().into(), Value::Funcref(Funcref::object_method(function.clone(), object.clone())))))));
+                        return Ok(Value::Dict(Dict::from_pairs(base.methods.iter().map(
+                            |(key, function)| {
+                                (
+                                    key.clone().into(),
+                                    Value::Funcref(Funcref::object_method(
+                                        function.clone(),
+                                        object.clone(),
+                                    )),
+                                )
+                            },
+                        ))));
                     }
                 }
                 scope = current.outer.clone();
             }
         }
         if name == b"self" {
-            if let Some(dict) = self.current_scope().and_then(|scope| scope.self_dict.clone()) {
+            if let Some(dict) = self
+                .current_scope()
+                .and_then(|scope| scope.self_dict.clone())
+            {
                 return Ok(Value::Dict(dict));
             }
         }
@@ -1373,11 +1698,15 @@ impl Runtime {
             return Ok(value);
         }
         if autoload && scope == 'g' && key.contains(&b'#') && host.autoload(self, &key)? {
-            if let Some(value) = dict.get(&key) { return Ok(value); }
+            if let Some(value) = dict.get(&key) {
+                return Ok(value);
+            }
         }
         // Old names for v: variables ("count") come before closure scopes.
         if !explicit && !self.vim9() {
-            if let Some(value) = compat_vvar(name).and_then(|vname| self.state.vim_vars().get(vname.as_bytes())) {
+            if let Some(value) =
+                compat_vvar(name).and_then(|vname| self.state.vim_vars().get(vname.as_bytes()))
+            {
                 return Ok(value);
             }
         }
@@ -1385,7 +1714,11 @@ impl Runtime {
         if scope == 'l' || scope == 'a' {
             let mut outer = self.current_scope().and_then(|scope| scope.outer.clone());
             while let Some(found) = outer {
-                let dict = if scope == 'a' { &found.args } else { &found.locals };
+                let dict = if scope == 'a' {
+                    &found.args
+                } else {
+                    &found.locals
+                };
                 if let Some(value) = dict.get(&key) {
                     return Ok(value);
                 }
@@ -1394,42 +1727,97 @@ impl Runtime {
         }
         if self.vim9() && !explicit {
             if let Some(owner) = self.current_class() {
-                if let Some(value) = owner.statics.get(name) {return Ok(value);}
-                if let Some(method) = owner.static_methods.get(String::from_utf8_lossy(name).as_ref()) {return Ok(Value::Funcref(Funcref::named(method.clone())));}
+                if let Some(value) = owner.statics.get(name) {
+                    return Ok(value);
+                }
+                if let Some(method) = owner
+                    .static_methods
+                    .get(String::from_utf8_lossy(name).as_ref())
+                {
+                    return Ok(Value::Funcref(Funcref::named(method.clone())));
+                }
             }
-            if let Some(value) = self.state.script_vars(self.current_sid()).and_then(|s|s.get(name)) {return Ok(value);}
+            if let Some(value) = self
+                .state
+                .script_vars(self.current_sid())
+                .and_then(|s| s.get(name))
+            {
+                return Ok(value);
+            }
             match name {
-                b"true" => return Ok(Value::Bool(true)), b"false" => return Ok(Value::Bool(false)),
+                b"true" => return Ok(Value::Bool(true)),
+                b"false" => return Ok(Value::Bool(false)),
                 b"null" => return Ok(Value::Null),
-                b"null_list" => {let value = List::new(vec![]); value.data().null = true; return Ok(Value::List(value));},
-                b"null_dict" => {let value = Dict::new(); value.data().null = true; return Ok(Value::Dict(value));},
-                b"null_blob" => {let value = super::value::Blob::new(vec![]); value.data().null = true; return Ok(Value::Blob(value));},
+                b"null_list" => {
+                    let value = List::new(vec![]);
+                    value.data().null = true;
+                    return Ok(Value::List(value));
+                }
+                b"null_dict" => {
+                    let value = Dict::new();
+                    value.data().null = true;
+                    return Ok(Value::Dict(value));
+                }
+                b"null_blob" => {
+                    let value = super::value::Blob::new(vec![]);
+                    value.data().null = true;
+                    return Ok(Value::Blob(value));
+                }
                 b"null_string" => return Ok(Value::null_typed(super::types::Type::String)),
-                b"null_tuple" => return Ok(Value::null_typed(super::types::Type::Tuple(vec![], None))),
-                b"null_function" | b"null_partial" => return Ok(Value::null_typed(super::types::Type::Func {args:vec![],optional:0,rest:Some(Box::new(super::types::Type::Any)),result:Box::new(super::types::Type::Any)})),
+                b"null_tuple" => {
+                    return Ok(Value::null_typed(super::types::Type::Tuple(vec![], None)))
+                }
+                b"null_function" | b"null_partial" => {
+                    return Ok(Value::null_typed(super::types::Type::Func {
+                        args: vec![],
+                        optional: 0,
+                        rest: Some(Box::new(super::types::Type::Any)),
+                        result: Box::new(super::types::Type::Any),
+                    }))
+                }
                 b"null_job" => return Ok(Value::null_typed(super::types::Type::Job)),
                 b"null_channel" => return Ok(Value::null_typed(super::types::Type::Channel)),
-                b"null_class" => return Ok(Value::null_typed(super::types::Type::Named("class".into()))),
-                b"null_object" => return Ok(Value::null_typed(super::types::Type::Named("object".into()))),
+                b"null_class" => {
+                    return Ok(Value::null_typed(super::types::Type::Named("class".into())))
+                }
+                b"null_object" => {
+                    return Ok(Value::null_typed(super::types::Type::Named(
+                        "object".into(),
+                    )))
+                }
                 _ => {}
             }
             let function = self.canonical_function_name(name);
-            if let Some(definition) = self.state.function(function.as_bytes()) {return Ok(Value::Funcref(Funcref::named(function).with_type(super::compiler::signature(&definition))));}
+            if let Some(definition) = self.state.function(function.as_bytes()) {
+                return Ok(Value::Funcref(
+                    Funcref::named(function).with_type(super::compiler::signature(&definition)),
+                ));
+            }
         }
         Err(Fail::Error(VimError::undefined_variable(name)))
     }
 
     pub(crate) fn declaration_scope(&self) -> Dict {
-        self.current_frame().and_then(|f|f.cstack.last()).map(|c|c.locals.clone())
-            .or_else(||self.current_scope().map(|s|s.locals.clone()))
-            .or_else(||self.state.script_vars(self.current_sid())).unwrap_or_else(||self.state.globals().clone())
+        self.current_frame()
+            .and_then(|f| f.cstack.last())
+            .map(|c| c.locals.clone())
+            .or_else(|| self.current_scope().map(|s| s.locals.clone()))
+            .or_else(|| self.state.script_vars(self.current_sid()))
+            .unwrap_or_else(|| self.state.globals().clone())
     }
     pub(crate) fn capture_scope(&self) -> Option<Arc<FunctionScope>> {
         let mut outer = self.current_scope();
         if self.vim9() {
             if let Some(frame) = self.current_frame() {
                 for cond in &frame.cstack {
-                    outer = Some(Arc::new(FunctionScope {locals: cond.locals.clone(), args: Dict::new(), self_dict: None, self_object: None, outer, function: VStr::empty()}));
+                    outer = Some(Arc::new(FunctionScope {
+                        locals: cond.locals.clone(),
+                        args: Dict::new(),
+                        self_dict: None,
+                        self_object: None,
+                        outer,
+                        function: VStr::empty(),
+                    }));
                 }
             }
         }
@@ -1438,15 +1826,29 @@ impl Runtime {
 
     /// Assign a variable, honoring locks, read-only `v:` variables and the
     /// Funcref naming rule. `lock` makes the binding constant (`:const`).
-    pub fn set_variable(&mut self, host: &mut dyn ScriptHost, name: &[u8], value: Value, lock: bool) -> EvalResult<()> {
-        if matches!(value, Value::Void | Value::TypeAlias(_)) {super::types::Type::Any.check(value.clone())?;}
+    pub fn set_variable(
+        &mut self,
+        host: &mut dyn ScriptHost,
+        name: &[u8],
+        value: Value,
+        lock: bool,
+    ) -> EvalResult<()> {
+        if matches!(value, Value::Void | Value::TypeAlias(_)) {
+            super::types::Type::Any.check(value.clone())?;
+        }
         let (mut dict, key, mut scope) = self.variable_slot(host, name)?;
         let explicit = name.len() >= 2 && name[1] == b':';
         if !explicit && !dict.contains(&key) {
-            if let Some(vname) = (!self.vim9()).then(||compat_vvar(name)).flatten() {
+            if let Some(vname) = (!self.vim9()).then(|| compat_vvar(name)).flatten() {
                 // "count" names v:count, which is read-only.
                 if !super::vvars::writable(vname) {
-                    return Err(Fail::Error(VimError::new(46, format!("Cannot change read-only variable \"{}\"", String::from_utf8_lossy(name)))));
+                    return Err(Fail::Error(VimError::new(
+                        46,
+                        format!(
+                            "Cannot change read-only variable \"{}\"",
+                            String::from_utf8_lossy(name)
+                        ),
+                    )));
                 }
                 return self.set_variable(host, format!("v:{vname}").as_bytes(), value, lock);
             }
@@ -1467,41 +1869,87 @@ impl Runtime {
                 }
             }
         }
-        if key.is_empty() || !key.iter().all(|b| super::expr::is_name_char(*b) || *b == b'#') || key[0].is_ascii_digit() && scope != 'a' {
-            return Err(Fail::Error(VimError::new(461, format!("Illegal variable name: {}", String::from_utf8_lossy(name)))));
+        if key.is_empty()
+            || !key
+                .iter()
+                .all(|b| super::expr::is_name_char(*b) || *b == b'#')
+            || key[0].is_ascii_digit() && scope != 'a'
+        {
+            return Err(Fail::Error(VimError::new(
+                461,
+                format!("Illegal variable name: {}", String::from_utf8_lossy(name)),
+            )));
         }
         if scope == 'a' {
-            return Err(Fail::Error(VimError::new(46, format!("Cannot change read-only variable \"{}\"", String::from_utf8_lossy(name)))));
+            return Err(Fail::Error(VimError::new(
+                46,
+                format!(
+                    "Cannot change read-only variable \"{}\"",
+                    String::from_utf8_lossy(name)
+                ),
+            )));
         }
         if scope == 'v' {
             let key_text = String::from_utf8_lossy(&key).into_owned();
             if !super::vvars::writable(&key_text) {
-                return Err(Fail::Error(VimError::new(46, format!("Cannot change read-only variable \"{}\"", String::from_utf8_lossy(name)))));
+                return Err(Fail::Error(VimError::new(
+                    46,
+                    format!(
+                        "Cannot change read-only variable \"{}\"",
+                        String::from_utf8_lossy(name)
+                    ),
+                )));
             }
             let value = super::vvars::assignment(&key_text, &self.state.vvar(&key_text), value)?;
             self.state.set_vvar(&key_text, value);
             return Ok(());
         }
         if let Value::Funcref(_) = &value {
-            if !self.vim9() {check_funcref_name(name, scope)?;}
+            if !self.vim9() {
+                check_funcref_name(name, scope)?;
+            }
             if matches!(scope, 'g' | 'l') && self.state.function(&key).is_some() {
-                return Err(Fail::Error(VimError::new(705, format!("Variable name conflicts with existing function: {}", String::from_utf8_lossy(name)))));
+                return Err(Fail::Error(VimError::new(
+                    705,
+                    format!(
+                        "Variable name conflicts with existing function: {}",
+                        String::from_utf8_lossy(name)
+                    ),
+                )));
             }
         }
         if self.vim9() && !explicit && !dict.contains(&key) {
-            if let Some(script) = self.state.script_vars(self.current_sid()).filter(|s|s.contains(&key)) {dict = script;}
-            else if let Some(class) = self.current_class().filter(|c|c.statics.contains(&key)) {
-                return super::objects::assign(self, &Value::Class(class), &String::from_utf8_lossy(&key), value);
+            if let Some(script) = self
+                .state
+                .script_vars(self.current_sid())
+                .filter(|s| s.contains(&key))
+            {
+                dict = script;
+            } else if let Some(class) = self.current_class().filter(|c| c.statics.contains(&key)) {
+                return super::objects::assign(
+                    self,
+                    &Value::Class(class),
+                    &String::from_utf8_lossy(&key),
+                    value,
+                );
+            } else {
+                return Err(VimError::undefined_variable(name).into());
             }
-            else {return Err(VimError::undefined_variable(name).into());}
         }
         let declared = dict.data().declarations.get(key.as_slice()).cloned();
-        let value = if let Some(ty) = declared {ty.check(value)?} else {value};
+        let value = if let Some(ty) = declared {
+            ty.check(value)?
+        } else {
+            value
+        };
         let mut data = dict.data();
         match data.items.get_mut(key.as_slice()) {
             Some(item) => {
                 if item.lock.is_locked() {
-                    return Err(Fail::Error(VimError::new(741, format!("Value is locked: {}", String::from_utf8_lossy(name)))));
+                    return Err(Fail::Error(VimError::new(
+                        741,
+                        format!("Value is locked: {}", String::from_utf8_lossy(name)),
+                    )));
                 }
                 item.value = value;
                 if lock {
@@ -1510,9 +1958,18 @@ impl Runtime {
             }
             None => {
                 if data.lock.is_locked() {
-                    return Err(Fail::Error(VimError::new(741, format!("Value is locked: {}", String::from_utf8_lossy(name)))));
+                    return Err(Fail::Error(VimError::new(
+                        741,
+                        format!("Value is locked: {}", String::from_utf8_lossy(name)),
+                    )));
                 }
-                data.items.insert(VStr::from(key), DictItem { value, lock: if lock { Lock::Fixed } else { Lock::Unlocked } });
+                data.items.insert(
+                    VStr::from(key),
+                    DictItem {
+                        value,
+                        lock: if lock { Lock::Fixed } else { Lock::Unlocked },
+                    },
+                );
             }
         }
         Ok(())
@@ -1524,14 +1981,22 @@ impl Runtime {
 
     // ----- functions --------------------------------------------------------
 
-    pub(crate) fn define_lambda(&mut self, params: Vec<Param>, varargs: bool, body: VStr) -> EvalResult<VStr> {
+    pub(crate) fn define_lambda(
+        &mut self,
+        params: Vec<Param>,
+        varargs: bool,
+        body: VStr,
+    ) -> EvalResult<VStr> {
         let name = self.state.next_lambda_name();
         let function = UserFunction {
             name: name.clone(),
             params,
             varargs,
             body: FunctionBody::Lambda(body),
-            flags: FunctionFlags { closure: true, ..Default::default() },
+            flags: FunctionFlags {
+                closure: true,
+                ..Default::default()
+            },
             sid: self.current_sid(),
             def_lnum: 0,
             outer: self.current_scope(),
@@ -1543,12 +2008,22 @@ impl Runtime {
 
     /// Resolve a function name used in a call: a Funcref variable, a script
     /// function, a user function or a builtin.
-    pub fn resolve_function_name(&mut self, host: &mut dyn ScriptHost, name: &[u8]) -> EvalResult<Funcref> {
+    pub fn resolve_function_name(
+        &mut self,
+        host: &mut dyn ScriptHost,
+        name: &[u8],
+    ) -> EvalResult<Funcref> {
         let scoped = name.len() > 2 && name[1] == b':';
         let first = if scoped { name[2] } else { name[0] };
-        let could_be_variable = self.vim9() || !name.starts_with(b"<SNR>")
-            && !name.contains(&b'#')
-            && (first.is_ascii_uppercase() || (scoped && matches!(name[0], b'l' | b'a' | b'g' | b's' | b'b' | b'w' | b't' | b'v')));
+        let could_be_variable = self.vim9()
+            || !name.starts_with(b"<SNR>")
+                && !name.contains(&b'#')
+                && (first.is_ascii_uppercase()
+                    || (scoped
+                        && matches!(
+                            name[0],
+                            b'l' | b'a' | b'g' | b's' | b'b' | b'w' | b't' | b'v'
+                        )));
         if could_be_variable {
             if let Ok(Value::Funcref(funcref)) = self.get_variable(host, name) {
                 return Ok(funcref);
@@ -1556,48 +2031,106 @@ impl Runtime {
         }
         let name = self.canonical_function_name(name);
         let reference = Funcref::named(name.clone());
-        Ok(self.state.function(name.as_bytes()).map_or(reference.clone(), |f|reference.with_type(super::compiler::signature(&f))))
+        Ok(self
+            .state
+            .function(name.as_bytes())
+            .map_or(reference.clone(), |f| {
+                reference.with_type(super::compiler::signature(&f))
+            }))
     }
 
     /// `s:Foo` and `<SID>Foo` become `<SNR>{sid}_Foo`; `g:Foo` becomes `Foo`.
     pub fn canonical_function_name(&self, name: &[u8]) -> VStr {
         if name.len() > 2 && name[1] == b':' {
             match name[0] {
-                b's' => return format!("<SNR>{}_{}", self.current_sid(), String::from_utf8_lossy(&name[2..])).into(),
+                b's' => {
+                    return format!(
+                        "<SNR>{}_{}",
+                        self.current_sid(),
+                        String::from_utf8_lossy(&name[2..])
+                    )
+                    .into()
+                }
                 b'g' => return VStr::from(&name[2..]),
                 _ => {}
             }
         }
         if name.len() > 5 && name[..5].eq_ignore_ascii_case(b"<SID>") {
-            return format!("<SNR>{}_{}", self.current_sid(), String::from_utf8_lossy(&name[5..])).into();
+            return format!(
+                "<SNR>{}_{}",
+                self.current_sid(),
+                String::from_utf8_lossy(&name[5..])
+            )
+            .into();
         }
-        if self.vim9() && !name.starts_with(b"<") && !is_builtin_name(name) && !name.contains(&b'#') {
-            let local: VStr = format!("<SNR>{}_{}", self.current_sid(), String::from_utf8_lossy(name)).into();
-            if self.state.function(local.as_bytes()).is_some() {return local;}
+        if self.vim9() && !name.starts_with(b"<") && !is_builtin_name(name) && !name.contains(&b'#')
+        {
+            let local: VStr = format!(
+                "<SNR>{}_{}",
+                self.current_sid(),
+                String::from_utf8_lossy(name)
+            )
+            .into();
+            if self.state.function(local.as_bytes()).is_some() {
+                return local;
+            }
         }
         VStr::from(name)
     }
 
     /// Call a Funcref (user function, lambda or builtin) synchronously.
-    pub fn call_funcref(&mut self, host: &mut dyn ScriptHost, funcref: &Funcref, args: Vec<Value>, self_dict: Option<Dict>) -> EvalResult<Value> {
+    pub fn call_funcref(
+        &mut self,
+        host: &mut dyn ScriptHost,
+        funcref: &Funcref,
+        args: Vec<Value>,
+        self_dict: Option<Dict>,
+    ) -> EvalResult<Value> {
         let mut all = funcref.args().to_vec();
         all.extend(args);
-        if let Some(class) = funcref.class() {return super::objects::construct(self, host, class, &funcref.name().to_str_lossy(), all, funcref.specialization());}
+        if let Some(class) = funcref.class() {
+            return super::objects::construct(
+                self,
+                host,
+                class,
+                &funcref.name().to_str_lossy(),
+                all,
+                funcref.specialization(),
+            );
+        }
         let dict = match (funcref.dict(), self_dict) {
             (Some(bound), _) if !funcref.auto_bound() => Some(bound.clone()),
             (_, Some(dict)) => Some(dict),
             (Some(bound), None) => Some(bound.clone()),
             (None, None) => None,
         };
-        if let Some(function) = funcref.specialization() {return self.call_user_function_inner(host, function, all, dict, None, funcref.receiver());}
+        if let Some(function) = funcref.specialization() {
+            return self.call_user_function_inner(
+                host,
+                function,
+                all,
+                dict,
+                None,
+                funcref.receiver(),
+            );
+        }
         if let Some(receiver) = funcref.receiver() {
-            let function = self.state.function(funcref.name().as_bytes()).ok_or_else(||VimError::unknown_function(funcref.name().as_bytes()))?;
+            let function = self
+                .state
+                .function(funcref.name().as_bytes())
+                .ok_or_else(|| VimError::unknown_function(funcref.name().as_bytes()))?;
             return self.call_user_function_receiver(host, function, all, Some(receiver));
         }
         self.call_function(host, funcref.name().as_bytes(), all, dict)
     }
 
-    pub fn call_function(&mut self, host: &mut dyn ScriptHost, name: &[u8], args: Vec<Value>, self_dict: Option<Dict>) -> EvalResult<Value> {
+    pub fn call_function(
+        &mut self,
+        host: &mut dyn ScriptHost,
+        name: &[u8],
+        args: Vec<Value>,
+        self_dict: Option<Dict>,
+    ) -> EvalResult<Value> {
         self.charge(10)?;
         if name.contains(&b'#') && self.state.function(name).is_none() {
             host.autoload(self, name)?;
@@ -1607,8 +2140,18 @@ impl Runtime {
         }
         if is_builtin_name(name) {
             let text = String::from_utf8_lossy(name).into_owned();
-            let result_type = if self.vim9() {super::builtins::signatures::check(self, &text, &args, false)?} else {super::types::Type::Any};
-            let normalize = |value| if result_type == super::types::Type::Void {Value::Void} else {value};
+            let result_type = if self.vim9() {
+                super::builtins::signatures::check(self, &text, &args, false)?
+            } else {
+                super::types::Type::Any
+            };
+            let normalize = |value| {
+                if result_type == super::types::Type::Void {
+                    Value::Void
+                } else {
+                    value
+                }
+            };
             if let Some(result) = host.override_builtin(self, &text, &args) {
                 return result.map(normalize);
             }
@@ -1619,7 +2162,10 @@ impl Runtime {
                 return result.map(normalize);
             }
             if super::builtins::is_vim_builtin(&text) {
-                return Err(Fail::Error(VimError::new(117, format!("Unknown function: {text} (not supported by Viem)"))));
+                return Err(Fail::Error(VimError::new(
+                    117,
+                    format!("Unknown function: {text} (not supported by Viem)"),
+                )));
             }
         }
         Err(Fail::Error(VimError::unknown_function(name)))
@@ -1647,13 +2193,26 @@ impl Runtime {
         self_dict: Option<Dict>,
         range: Option<(i64, i64)>,
     ) -> EvalResult<Arc<FunctionScope>> {
-        if function.signature.as_ref().is_some_and(|s|!s.generics.is_empty()) {return Err(VimError::new(1559, "Generic function requires type arguments").into());}
+        if function
+            .signature
+            .as_ref()
+            .is_some_and(|s| !s.generics.is_empty())
+        {
+            return Err(VimError::new(1559, "Generic function requires type arguments").into());
+        }
         super::compiler::ensure(self, host, function)?;
         let name = function.name.to_str_lossy().into_owned();
         if function.flags.dict && self_dict.is_none() {
-            return Err(Fail::Error(VimError::new(725, format!("Calling dict function without Dictionary: {name}"))));
+            return Err(Fail::Error(VimError::new(
+                725,
+                format!("Calling dict function without Dictionary: {name}"),
+            )));
         }
-        let required = function.params.iter().filter(|param| param.default.is_none()).count();
+        let required = function
+            .params
+            .iter()
+            .filter(|param| param.default.is_none())
+            .count();
         if args.len() < required {
             return Err(Fail::Error(VimError::argument(119, &name)));
         }
@@ -1661,7 +2220,10 @@ impl Runtime {
             return Err(Fail::Error(VimError::argument(118, &name)));
         }
         if self.call_depth >= MAX_FUNC_DEPTH {
-            return Err(Fail::Error(VimError::new(132, "Function call depth is higher than 'maxfuncdepth'")));
+            return Err(Fail::Error(VimError::new(
+                132,
+                "Function call depth is higher than 'maxfuncdepth'",
+            )));
         }
         let is_lambda = matches!(function.body, FunctionBody::Lambda(_));
         let locals = Dict::new();
@@ -1669,8 +2231,16 @@ impl Runtime {
         let scope = Arc::new(FunctionScope {
             locals,
             args: arguments.clone(),
-            self_dict: if function.flags.dict || is_lambda || self_dict.is_some() { self_dict } else { None },
-            outer: if function.flags.closure || is_lambda { function.outer.clone() } else { None },
+            self_dict: if function.flags.dict || is_lambda || self_dict.is_some() {
+                self_dict
+            } else {
+                None
+            },
+            outer: if function.flags.closure || is_lambda {
+                function.outer.clone()
+            } else {
+                None
+            },
             function: function.name.clone(),
             self_object: None,
         });
@@ -1678,7 +2248,10 @@ impl Runtime {
             let (first, last) = match range {
                 Some(range) => range,
                 None => {
-                    let line = host.dynamic_variable(b"<cursor-line>").and_then(|v| v.to_number().ok()).unwrap_or(1);
+                    let line = host
+                        .dynamic_variable(b"<cursor-line>")
+                        .and_then(|v| v.to_number().ok())
+                        .unwrap_or(1);
                     (line, line)
                 }
             };
@@ -1687,7 +2260,11 @@ impl Runtime {
         }
         let mut args = args.into_iter();
         // Lambda arguments are local variables; a: holds only a:0/a:000.
-        let parameters = if is_lambda || function.signature.is_some() { scope.locals.clone() } else { arguments.clone() };
+        let parameters = if is_lambda || function.signature.is_some() {
+            scope.locals.clone()
+        } else {
+            arguments.clone()
+        };
         for (index, param) in function.params.iter().enumerate() {
             let value = match args.next() {
                 Some(Value::None) | None if param.default.is_some() => {
@@ -1707,16 +2284,24 @@ impl Runtime {
                 let ty = &signature.parameters[index];
                 let value = ty.check(value)?;
                 ty.attach(&value);
-                parameters.data().declarations.insert(param.name.clone(), ty.clone());
+                parameters
+                    .data()
+                    .declarations
+                    .insert(param.name.clone(), ty.clone());
                 value
-            } else {value};
+            } else {
+                value
+            };
             parameters.insert(param.name.clone(), value);
         }
         let rest: Vec<Value> = args.collect();
-        if let Some((name, ty)) = function.signature.as_ref().and_then(|s|s.rest.as_ref()) {
+        if let Some((name, ty)) = function.signature.as_ref().and_then(|s| s.rest.as_ref()) {
             let value = ty.check(Value::list(rest.clone()))?;
             parameters.insert(name.clone(), value);
-            parameters.data().declarations.insert(name.clone(), ty.clone());
+            parameters
+                .data()
+                .declarations
+                .insert(name.clone(), ty.clone());
         }
         {
             arguments.insert("0", (rest.len() as i64).into());
@@ -1738,32 +2323,48 @@ impl Runtime {
     }
 
     /// Build the frame for a user function call.
-    pub(crate) fn function_frame(&mut self, function: Arc<UserFunction>, scope: Arc<FunctionScope>) -> Frame {
+    pub(crate) fn function_frame(
+        &mut self,
+        function: Arc<UserFunction>,
+        scope: Arc<FunctionScope>,
+    ) -> Frame {
         let lines = match &function.body {
             FunctionBody::Lines(lines) => lines.clone(),
             FunctionBody::Lambda(body) => {
                 let mut text = b"return ".to_vec();
                 text.extend_from_slice(body.as_bytes());
-                vec![SourceLine { text: text.into(), lnum: 1 }].into()
+                vec![SourceLine {
+                    text: text.into(),
+                    lnum: 1,
+                }]
+                .into()
             }
         };
         let mut frame = Frame::new(FrameKind::Function, lines, function.sid);
         frame.scope = Some(scope);
         frame.vim9 = function.signature.is_some();
-        frame.abort_on_error = function.flags.abort || matches!(function.body, FunctionBody::Lambda(_));
+        frame.abort_on_error =
+            function.flags.abort || matches!(function.body, FunctionBody::Lambda(_));
         frame.function = Some(function);
         frame
     }
 
     /// Call a user function synchronously and return its value.
     pub fn call_user_function(
-        &mut self, host: &mut dyn ScriptHost, function: Arc<UserFunction>, args: Vec<Value>,
-        self_dict: Option<Dict>, range: Option<(i64, i64)>,
+        &mut self,
+        host: &mut dyn ScriptHost,
+        function: Arc<UserFunction>,
+        args: Vec<Value>,
+        self_dict: Option<Dict>,
+        range: Option<(i64, i64)>,
     ) -> EvalResult<Value> {
         self.call_user_function_inner(host, function, args, self_dict, range, None)
     }
     pub(crate) fn call_user_function_receiver(
-        &mut self, host: &mut dyn ScriptHost, function: Arc<UserFunction>, args: Vec<Value>,
+        &mut self,
+        host: &mut dyn ScriptHost,
+        function: Arc<UserFunction>,
+        args: Vec<Value>,
         receiver: Option<Arc<super::objects::Object>>,
     ) -> EvalResult<Value> {
         self.call_user_function_inner(host, function, args, None, None, receiver)
@@ -1778,7 +2379,9 @@ impl Runtime {
         receiver: Option<Arc<super::objects::Object>>,
     ) -> EvalResult<Value> {
         let mut scope = self.prepare_call(host, &function, args, self_dict, range)?;
-        if let Some(receiver) = receiver {Arc::make_mut(&mut scope).self_object = Some(receiver);}
+        if let Some(receiver) = receiver {
+            Arc::make_mut(&mut scope).self_object = Some(receiver);
+        }
         let mut frame = self.function_frame(function, scope);
         frame.boundary = true;
         self.call_depth += 1;
@@ -1786,8 +2389,12 @@ impl Runtime {
         let base = self.frames.len() - 1;
         let saved = (self.did_emsg, self.call_aborted);
         self.call_aborted = false;
-        let result_type = self.frames[base].function.as_ref().and_then(|f|f.signature.as_ref()).map(|s|s.result.clone());
-        let result = self.run_nested(host, base).and_then(|v|match result_type {
+        let result_type = self.frames[base]
+            .function
+            .as_ref()
+            .and_then(|f| f.signature.as_ref())
+            .map(|s| s.result.clone());
+        let result = self.run_nested(host, base).and_then(|v| match result_type {
             Some(super::types::Type::Void) => Ok(Value::Void),
             None => Ok(v),
             Some(t) => t.check(v).map_err(Fail::from),
@@ -1837,7 +2444,8 @@ pub fn uncaught_error(exception: &Exception) -> VimError {
 }
 
 pub(crate) fn is_builtin_name(name: &[u8]) -> bool {
-    name.first().is_some_and(|b| b.is_ascii_lowercase()) && name.iter().all(|b| super::expr::is_name_char(*b))
+    name.first().is_some_and(|b| b.is_ascii_lowercase())
+        && name.iter().all(|b| super::expr::is_name_char(*b))
 }
 
 /// Non-local exits handled by `Runtime::unwind`.
@@ -1880,9 +2488,19 @@ fn check_funcref_name(name: &[u8], scope: char) -> Result<(), Fail> {
     if matches!(scope, 's' | 'w' | 'b' | 't') && name.len() > 2 && name[1] == b':' {
         return Ok(());
     }
-    let first = if name.len() > 2 && name[1] == b':' { name[2] } else { name[0] };
+    let first = if name.len() > 2 && name[1] == b':' {
+        name[2]
+    } else {
+        name[0]
+    };
     if !first.is_ascii_uppercase() {
-        return Err(Fail::Error(VimError::new(704, format!("Funcref variable name must start with a capital: {}", String::from_utf8_lossy(name)))));
+        return Err(Fail::Error(VimError::new(
+            704,
+            format!(
+                "Funcref variable name must start with a capital: {}",
+                String::from_utf8_lossy(name)
+            ),
+        )));
     }
     Ok(())
 }
@@ -1903,33 +2521,69 @@ mod redirect_tests {
     fn register_capture_budget_survives_runtimes_and_preserves_complete_messages() {
         let state = ScriptState::new();
         let mut host = MemoryHost::new();
-        state.set_redirect(Some(Redirect::Register { name: 'q', text: Vec::new(), limit: 5 }));
+        state.set_redirect(Some(Redirect::Register {
+            name: 'q',
+            text: Vec::new(),
+            limit: 5,
+        }));
         assert!(command(&state, &mut host, "echon 'abc'").errors.is_empty());
         assert!(command(&state, &mut host, "echon 'de'").errors.is_empty());
-        assert_eq!(host.get_register('q').unwrap().to_bytes().unwrap(), b"abcde");
+        assert_eq!(
+            host.get_register('q').unwrap().to_bytes().unwrap(),
+            b"abcde"
+        );
 
         let failed = command(&state, &mut host, "echo 'X' | let g:ran = 1");
         assert!(failed.aborted);
         assert_eq!(failed.errors.len(), 1);
-        assert_eq!(failed.errors[0].error.message, "redirection output limit exceeded");
+        assert_eq!(
+            failed.errors[0].error.message,
+            "redirection output limit exceeded"
+        );
         assert!(state.globals().get_str("ran").is_none());
-        assert_eq!(host.get_register('q').unwrap().to_bytes().unwrap(), b"abcde");
+        assert_eq!(
+            host.get_register('q').unwrap().to_bytes().unwrap(),
+            b"abcde"
+        );
         assert!(state.take_redirect().is_none());
 
-        assert!(command(&state, &mut host, "echo 'available'").errors.is_empty());
-        assert_eq!(host.get_register('q').unwrap().to_bytes().unwrap(), b"abcde");
+        assert!(command(&state, &mut host, "echo 'available'")
+            .errors
+            .is_empty());
+        assert_eq!(
+            host.get_register('q').unwrap().to_bytes().unwrap(),
+            b"abcde"
+        );
     }
 
     #[test]
     fn variable_capture_append_checks_the_combined_output_before_publication() {
         let state = ScriptState::new();
         let mut host = MemoryHost::new();
-        assert!(command(&state, &mut host, "let g:captured = 'old'").errors.is_empty());
-        state.set_redirect(Some(Redirect::Variable { name: b"g:captured".to_vec(), append: true, text: b"new".to_vec(), limit: 5 }));
+        assert!(command(&state, &mut host, "let g:captured = 'old'")
+            .errors
+            .is_empty());
+        state.set_redirect(Some(Redirect::Variable {
+            name: b"g:captured".to_vec(),
+            append: true,
+            text: b"new".to_vec(),
+            limit: 5,
+        }));
         let failed = command(&state, &mut host, "redir END");
         assert!(failed.aborted);
-        assert_eq!(failed.errors[0].error.message, "redirection output limit exceeded");
-        assert_eq!(state.globals().get_str("captured").unwrap().to_bytes().unwrap(), b"old");
+        assert_eq!(
+            failed.errors[0].error.message,
+            "redirection output limit exceeded"
+        );
+        assert_eq!(
+            state
+                .globals()
+                .get_str("captured")
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            b"old"
+        );
         assert!(state.take_redirect().is_none());
     }
 }

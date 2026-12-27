@@ -251,7 +251,9 @@ impl Eq for FormattedTextSnapshotIdentity {}
 
 impl FormattedTextSnapshotIdentity {
     pub(crate) fn retained_identity_bytes(&self) -> usize {
-        self.0.as_ref().map_or(0, |_| std::mem::size_of::<Node>() + 2 * std::mem::size_of::<usize>())
+        self.0.as_ref().map_or(0, |_| {
+            std::mem::size_of::<Node>() + 2 * std::mem::size_of::<usize>()
+        })
     }
 }
 
@@ -259,7 +261,10 @@ impl FormattedTextTree {
     pub(crate) fn snapshot_identity(&self) -> FormattedTextSnapshotIdentity {
         FormattedTextSnapshotIdentity(self.root.as_ref().map(Arc::downgrade))
     }
-    pub(super) fn visit_retained_memory(&self, visitor: &mut super::history_memory::MemoryVisitor<'_>) {
+    pub(super) fn visit_retained_memory(
+        &self,
+        visitor: &mut super::history_memory::MemoryVisitor<'_>,
+    ) {
         fn visit(node: &Arc<Node>, visitor: &mut super::history_memory::MemoryVisitor<'_>) {
             visitor.arc(node, |visitor| match node.view() {
                 View::Leaf(leaf) => visitor.arc(&leaf.buffer, |_| {}),
@@ -269,7 +274,9 @@ impl FormattedTextTree {
                 }
             });
         }
-        if let Some(root) = &self.root { visit(root, visitor); }
+        if let Some(root) = &self.root {
+            visit(root, visitor);
+        }
     }
 }
 
@@ -334,8 +341,12 @@ impl FormattedTextTree {
         let mut leaves = Vec::with_capacity(text.len().div_ceil(FORMATTED_TEXT_LEAF_BYTES));
         let mut buffer_start = 0;
         while buffer_start < text.len() {
-            let mut buffer_end = buffer_start.saturating_add(FORMATTED_TEXT_BUFFER_BYTES).min(text.len());
-            while !text.is_char_boundary(buffer_end) { buffer_end -= 1; }
+            let mut buffer_end = buffer_start
+                .saturating_add(FORMATTED_TEXT_BUFFER_BYTES)
+                .min(text.len());
+            while !text.is_char_boundary(buffer_end) {
+                buffer_end -= 1;
+            }
             // A small caller-owned buffer can be shared directly; large inputs
             // are detached into bounded allocations before publication.
             let buffer: Arc<str> = if buffer_start == 0 && buffer_end == text.len() {
@@ -346,8 +357,12 @@ impl FormattedTextTree {
             let buffer_id = next_buffer_id()?;
             let mut start = 0;
             while start < buffer.len() {
-                let mut end = start.saturating_add(FORMATTED_TEXT_LEAF_BYTES).min(buffer.len());
-                while !buffer.is_char_boundary(end) { end -= 1; }
+                let mut end = start
+                    .saturating_add(FORMATTED_TEXT_LEAF_BYTES)
+                    .min(buffer.len());
+                while !buffer.is_char_boundary(end) {
+                    end -= 1;
+                }
                 leaves.push(new_leaf(buffer_id, buffer.clone(), start..end)?);
                 start = end;
             }
@@ -378,7 +393,9 @@ impl FormattedTextTree {
     }
 
     pub fn height(&self) -> u32 {
-        self.root.as_ref().map_or(0, |root| u32::from(root.height()))
+        self.root
+            .as_ref()
+            .map_or(0, |root| u32::from(root.height()))
     }
 
     /// Whether two immutable snapshots share the exact persistent root.
@@ -424,11 +441,15 @@ impl FormattedTextTree {
     /// Replace a verified range with existing immutable text storage. Moving
     /// a source contributor must preserve its allocation coordinates, so old
     /// anchors can recover through slices after its leaf has been split.
-    pub(crate) fn splice_subrope(&self, range: Range<usize>, replacement: &Self)
-        -> Result<Self, FormattedTextError> {
+    pub(crate) fn splice_subrope(
+        &self,
+        range: Range<usize>,
+        replacement: &Self,
+    ) -> Result<Self, FormattedTextError> {
         self.validate_range(&range, false)?;
         let mut stats = FormattedTextSpliceStats::default();
-        let (before, tail) = split_optional(self.root.clone(), range.start, Retain::Left, &mut stats)?;
+        let (before, tail) =
+            split_optional(self.root.clone(), range.start, Retain::Left, &mut stats)?;
         let (_, after) = split_optional(tail, range.len(), Retain::Right, &mut stats)?;
         let root = join_optional(before, replacement.root.clone(), &mut stats)?;
         let root = join_optional(root, after, &mut stats)?;
@@ -711,7 +732,9 @@ impl FormattedTextTree {
     /// Borrow the remainder of one immutable leaf, without allocating or
     /// flattening a line. Parser byte callbacks may start inside a UTF-8 scalar.
     pub fn byte_chunk_at(&self, offset: usize) -> &[u8] {
-        if offset >= self.byte_len() { return &[]; }
+        if offset >= self.byte_len() {
+            return &[];
+        }
         let (leaf, start) = leaf_at_or_after(self.root.as_ref().unwrap(), offset, 0);
         &leaf.text().as_bytes()[offset - start..]
     }
@@ -719,13 +742,19 @@ impl FormattedTextTree {
     /// Byte equality without flattening either text. Unlike
     /// [`Self::changed_extent`], separately allocated equal text is equal.
     pub(crate) fn content_eq(&self, other: &Self) -> bool {
-        if self.byte_len() != other.byte_len() { return false; }
-        if self.shares_root_with(other) { return true; }
+        if self.byte_len() != other.byte_len() {
+            return false;
+        }
+        if self.shares_root_with(other) {
+            return true;
+        }
         let mut at = 0;
         while at < self.byte_len() {
             let (left, right) = (self.byte_chunk_at(at), other.byte_chunk_at(at));
             let length = left.len().min(right.len());
-            if length == 0 || left[..length] != right[..length] { return false; }
+            if length == 0 || left[..length] != right[..length] {
+                return false;
+            }
             at += length;
         }
         true
@@ -734,7 +763,9 @@ impl FormattedTextTree {
     /// Borrow the prefix of the leaf immediately before an offset. Reverse
     /// snapshot cursors retain this bounded slice while traversing that leaf.
     pub(crate) fn byte_chunk_before(&self, offset: usize) -> &[u8] {
-        if offset == 0 || offset > self.byte_len() { return &[]; }
+        if offset == 0 || offset > self.byte_len() {
+            return &[];
+        }
         let (leaf, start) = leaf_before_or_at(self.root.as_ref().unwrap(), offset, 0);
         &leaf.text().as_bytes()[..offset - start]
     }
@@ -746,17 +777,33 @@ impl FormattedTextTree {
         self.changed_extent_with_stats(next).0
     }
 
-    pub fn changed_extent_with_stats(&self, next: &Self) -> (Option<(Range<usize>, Range<usize>)>, FormattedTextDiffStats) {
-        let mut stats=FormattedTextDiffStats::default();
-        if self.shares_root_with(next) { return (None,stats); }
-        let prefix = shared_edge_bytes(self, next, false,&mut stats);
-        if prefix == self.byte_len() && prefix == next.byte_len() { return (None,stats); }
-        let suffix = shared_edge_bytes(self, next, true,&mut stats).min(self.byte_len().min(next.byte_len()) - prefix);
+    pub fn changed_extent_with_stats(
+        &self,
+        next: &Self,
+    ) -> (Option<(Range<usize>, Range<usize>)>, FormattedTextDiffStats) {
+        let mut stats = FormattedTextDiffStats::default();
+        if self.shares_root_with(next) {
+            return (None, stats);
+        }
+        let prefix = shared_edge_bytes(self, next, false, &mut stats);
+        if prefix == self.byte_len() && prefix == next.byte_len() {
+            return (None, stats);
+        }
+        let suffix = shared_edge_bytes(self, next, true, &mut stats)
+            .min(self.byte_len().min(next.byte_len()) - prefix);
         let mut start = prefix;
-        while start > 0 && (!self.is_char_boundary(start).unwrap_or(false) || !next.is_char_boundary(start).unwrap_or(false)) { start -= 1; }
-        let (mut end, mut next_end) = (self.byte_len()-suffix, next.byte_len()-suffix);
-        while end < self.byte_len() && !self.is_char_boundary(end).unwrap_or(false) { end+=1;next_end+=1; }
-        (Some((start..end, start..next_end)),stats)
+        while start > 0
+            && (!self.is_char_boundary(start).unwrap_or(false)
+                || !next.is_char_boundary(start).unwrap_or(false))
+        {
+            start -= 1;
+        }
+        let (mut end, mut next_end) = (self.byte_len() - suffix, next.byte_len() - suffix);
+        while end < self.byte_len() && !self.is_char_boundary(end).unwrap_or(false) {
+            end += 1;
+            next_end += 1;
+        }
+        (Some((start..end, start..next_end)), stats)
     }
 
     /// Resolve an extended-grapheme boundary without flattening the rope.
@@ -1181,8 +1228,14 @@ fn new_leaf(
     buffer: Arc<str>,
     range: Range<usize>,
 ) -> Result<Arc<Node>, FormattedTextError> {
-    leaf_with_identity(next_leaf_id()?, FormattedLeafRevision(0), buffer_id, buffer, range)
-        .map(Node::new_leaf)
+    leaf_with_identity(
+        next_leaf_id()?,
+        FormattedLeafRevision(0),
+        buffer_id,
+        buffer,
+        range,
+    )
+    .map(Node::new_leaf)
 }
 
 fn leaf_with_identity(
@@ -1371,12 +1424,7 @@ fn append_range(node: &Node, start: usize, range: &Range<usize>, output: &mut St
         }
         View::Branch(lhs, rhs) => {
             append_range(lhs, start, range, output);
-            append_range(
-                rhs,
-                start + lhs.aggregate().bytes,
-                range,
-                output,
-            );
+            append_range(rhs, start + lhs.aggregate().bytes, range, output);
         }
     }
 }
@@ -1405,13 +1453,7 @@ fn append_range_with_stats(
         }
         View::Branch(lhs, rhs) => {
             append_range_with_stats(lhs, start, range, output, stats);
-            append_range_with_stats(
-                rhs,
-                start + lhs.aggregate().bytes,
-                range,
-                output,
-                stats,
-            );
+            append_range_with_stats(rhs, start + lhs.aggregate().bytes, range, output, stats);
         }
     }
 }
@@ -1478,40 +1520,82 @@ fn byte_offset_for_utf16(
     }
 }
 
-fn shared_edge_bytes(a: &FormattedTextTree, b: &FormattedTextTree, reverse: bool, stats:&mut FormattedTextDiffStats) -> usize {
+fn shared_edge_bytes(
+    a: &FormattedTextTree,
+    b: &FormattedTextTree,
+    reverse: bool,
+    stats: &mut FormattedTextDiffStats,
+) -> usize {
     fn expand(stack: &mut Vec<(&Node, usize)>, reverse: bool) -> bool {
-        let Some((node, _)) = stack.last() else { return false; };
-        let View::Branch(lhs, rhs) = node.view() else { return false; };
+        let Some((node, _)) = stack.last() else {
+            return false;
+        };
+        let View::Branch(lhs, rhs) = node.view() else {
+            return false;
+        };
         stack.pop();
-        if reverse { stack.push((lhs,0)); stack.push((rhs,0)); }
-        else { stack.push((rhs,0)); stack.push((lhs,0)); }
+        if reverse {
+            stack.push((lhs, 0));
+            stack.push((rhs, 0));
+        } else {
+            stack.push((rhs, 0));
+            stack.push((lhs, 0));
+        }
         true
     }
-    let mut left = a.root.as_deref().map(|n|vec![(n,0)]).unwrap_or_default();
-    let mut right = b.root.as_deref().map(|n|vec![(n,0)]).unwrap_or_default();
+    let mut left = a.root.as_deref().map(|n| vec![(n, 0)]).unwrap_or_default();
+    let mut right = b.root.as_deref().map(|n| vec![(n, 0)]).unwrap_or_default();
     let mut count = 0;
-    while let (Some(&(l,lo)),Some(&(r,ro))) = (left.last(),right.last()) {
-        stats.nodes_visited+=1;
-        if lo == 0 && ro == 0 && std::ptr::eq(l,r) { count+=l.aggregate().bytes;left.pop();right.pop();continue; }
-        match (l.view(),r.view()) {
-            (View::Branch(..),View::Branch(..)) => {
-                if l.aggregate().bytes >= r.aggregate().bytes { expand(&mut left,reverse); }
-                else { expand(&mut right,reverse); }
+    while let (Some(&(l, lo)), Some(&(r, ro))) = (left.last(), right.last()) {
+        stats.nodes_visited += 1;
+        if lo == 0 && ro == 0 && std::ptr::eq(l, r) {
+            count += l.aggregate().bytes;
+            left.pop();
+            right.pop();
+            continue;
+        }
+        match (l.view(), r.view()) {
+            (View::Branch(..), View::Branch(..)) => {
+                if l.aggregate().bytes >= r.aggregate().bytes {
+                    expand(&mut left, reverse);
+                } else {
+                    expand(&mut right, reverse);
+                }
                 continue;
             }
-            (View::Branch(..),_) => { expand(&mut left,reverse);continue; }
-            (_,View::Branch(..)) => { expand(&mut right,reverse);continue; }
-            (View::Leaf(l),View::Leaf(r)) => {
-                let n=(l.byte_len()-lo).min(r.byte_len()-ro);
-                let (li,ri)=if reverse {(l.range.end-lo,r.range.end-ro)} else {(l.range.start+lo,r.range.start+ro)};
+            (View::Branch(..), _) => {
+                expand(&mut left, reverse);
+                continue;
+            }
+            (_, View::Branch(..)) => {
+                expand(&mut right, reverse);
+                continue;
+            }
+            (View::Leaf(l), View::Leaf(r)) => {
+                let n = (l.byte_len() - lo).min(r.byte_len() - ro);
+                let (li, ri) = if reverse {
+                    (l.range.end - lo, r.range.end - ro)
+                } else {
+                    (l.range.start + lo, r.range.start + ro)
+                };
                 // Treat any loss of backing identity as the conservative
                 // boundary, including equal text in separately allocated
                 // leaves. Searching for byte equality can scan an entire
                 // repeated suffix after a one-leaf insertion or deletion.
-                if !Arc::ptr_eq(&l.buffer,&r.buffer) || li!=ri {return count;}
-                count+=n;
-                if lo+n==l.byte_len() {left.pop();} else {left.last_mut().unwrap().1+=n;}
-                if ro+n==r.byte_len() {right.pop();} else {right.last_mut().unwrap().1+=n;}
+                if !Arc::ptr_eq(&l.buffer, &r.buffer) || li != ri {
+                    return count;
+                }
+                count += n;
+                if lo + n == l.byte_len() {
+                    left.pop();
+                } else {
+                    left.last_mut().unwrap().1 += n;
+                }
+                if ro + n == r.byte_len() {
+                    right.pop();
+                } else {
+                    right.last_mut().unwrap().1 += n;
+                }
             }
         }
     }
@@ -1697,7 +1781,10 @@ mod tests {
         let original = super::FormattedTextTree::try_from_text("x".repeat(1_048_576)).unwrap();
         let identity = original.snapshot_identity();
         assert_eq!(identity, original.clone().snapshot_identity());
-        assert_eq!(std::sync::Arc::strong_count(original.root.as_ref().unwrap()), 1);
+        assert_eq!(
+            std::sync::Arc::strong_count(original.root.as_ref().unwrap()),
+            1
+        );
         let replacement = original.splice(500_000..500_001, "y").unwrap();
         assert_ne!(identity, replacement.snapshot_identity());
         drop(original);
@@ -1713,13 +1800,24 @@ mod tests {
         let mut buffers = std::collections::HashMap::new();
         fn visit(node: &super::Node, buffers: &mut std::collections::HashMap<usize, usize>) {
             match node.view() {
-                super::View::Leaf(leaf) => { buffers.insert(std::sync::Arc::as_ptr(&leaf.buffer).cast::<u8>() as usize, leaf.buffer.len()); }
-                super::View::Branch(lhs, rhs) => { visit(lhs, buffers); visit(rhs, buffers); }
+                super::View::Leaf(leaf) => {
+                    buffers.insert(
+                        std::sync::Arc::as_ptr(&leaf.buffer).cast::<u8>() as usize,
+                        leaf.buffer.len(),
+                    );
+                }
+                super::View::Branch(lhs, rhs) => {
+                    visit(lhs, buffers);
+                    visit(rhs, buffers);
+                }
             }
         }
         visit(surviving.root.as_ref().unwrap(), &mut buffers);
         assert_eq!(surviving.slice(0..2).unwrap(), "xx");
-        assert_eq!(buffers.values().sum::<usize>(), super::FORMATTED_TEXT_BUFFER_BYTES * 2);
+        assert_eq!(
+            buffers.values().sum::<usize>(),
+            super::FORMATTED_TEXT_BUFFER_BYTES * 2
+        );
     }
 
     use super::*;
@@ -1749,7 +1847,11 @@ mod tests {
     fn repeated_text_diff_preserves_locality_in_million_line_and_giant_line_trees() {
         for (unit, count) in [("é🙂x\n", 1_000_000), ("x", 8 * 1024 * 1024)] {
             let original = FormattedTextTree::try_from_text(unit.repeat(count)).unwrap();
-            for at in [0, unit.len() * (count / 2), original.byte_len() - unit.len()] {
+            for at in [
+                0,
+                unit.len() * (count / 2),
+                original.byte_len() - unit.len(),
+            ] {
                 for (remove, insert) in [(0, unit), (unit.len(), ""), (unit.len(), "λ")] {
                     let next = original.splice(at..at + remove, insert).unwrap();
                     for (old, new) in [(&original, &next), (&next, &original)] {
@@ -1762,10 +1864,21 @@ mod tests {
                         assert!(new.is_char_boundary(inserted.start).unwrap());
                         assert!(new.is_char_boundary(inserted.end).unwrap());
                         assert!(stats.nodes_visited < 200, "{count}: {stats:?}");
-                        assert!(stats.bytes_compared <= FORMATTED_TEXT_LEAF_BYTES * 4, "{count}: {stats:?}");
+                        assert!(
+                            stats.bytes_compared <= FORMATTED_TEXT_LEAF_BYTES * 4,
+                            "{count}: {stats:?}"
+                        );
                     }
-                    let retained = next.leaves().into_iter().map(|leaf| (leaf.id, leaf.revision)).collect::<std::collections::BTreeSet<_>>();
-                    let shared = original.leaves().into_iter().filter(|leaf| retained.contains(&(leaf.id, leaf.revision))).count();
+                    let retained = next
+                        .leaves()
+                        .into_iter()
+                        .map(|leaf| (leaf.id, leaf.revision))
+                        .collect::<std::collections::BTreeSet<_>>();
+                    let shared = original
+                        .leaves()
+                        .into_iter()
+                        .filter(|leaf| retained.contains(&(leaf.id, leaf.revision)))
+                        .count();
                     assert!(shared >= original.leaf_count().saturating_sub(2));
                 }
             }
@@ -1777,7 +1890,9 @@ mod tests {
         for count in [1024, 16_384] {
             let mut original = FormattedTextTree::default();
             for _ in 0..count {
-                original = original.splice(original.byte_len()..original.byte_len(), "same\n").unwrap();
+                original = original
+                    .splice(original.byte_len()..original.byte_len(), "same\n")
+                    .unwrap();
             }
             for at in [0, original.byte_len() / 2, original.byte_len() - 10] {
                 let next = original.splice(at..at + 10, "same\n").unwrap();
@@ -1795,7 +1910,14 @@ mod tests {
 
     #[test]
     fn utf8_diff_reconstructs_history_branches_and_scalar_prefix_suffix_overlaps() {
-        for (old, new) in [("é", "ê"), ("🙂", "🙃"), ("é🙂é", "ê🙃ê"), ("e\u{301}", "e\u{302}"), ("", "🙂"), ("🙂", "")] {
+        for (old, new) in [
+            ("é", "ê"),
+            ("🙂", "🙃"),
+            ("é🙂é", "ê🙃ê"),
+            ("e\u{301}", "e\u{302}"),
+            ("", "🙂"),
+            ("🙂", ""),
+        ] {
             let original = FormattedTextTree::try_from_text(old).unwrap();
             let next = original.splice(0..old.len(), new).unwrap();
             assert_diff_reconstructs(&original, &next);
@@ -1808,11 +1930,17 @@ mod tests {
         let mut random = 0x837b_d06f_u64;
         for step in 0..600 {
             random = random.wrapping_mul(6364136223846793005).wrapping_add(1);
-            let boundaries = text.grapheme_indices(true).map(|(at, _)| at).chain(std::iter::once(text.len())).collect::<Vec<_>>();
+            let boundaries = text
+                .grapheme_indices(true)
+                .map(|(at, _)| at)
+                .chain(std::iter::once(text.len()))
+                .collect::<Vec<_>>();
             let index = random as usize % boundaries.len();
             let start = boundaries[index];
             let end = boundaries[(index + step % 5).min(boundaries.len() - 1)];
-            let next = tree.splice(start..end, inserts[step % inserts.len()]).unwrap();
+            let next = tree
+                .splice(start..end, inserts[step % inserts.len()])
+                .unwrap();
             let mut next_text = text.clone();
             next_text.replace_range(start..end, inserts[step % inserts.len()]);
             assert_eq!(next.flatten(), next_text);
@@ -1821,48 +1949,67 @@ mod tests {
             let ancestor = history[random as usize % history.len()].clone();
             assert_diff_reconstructs(&ancestor.0, &next);
             assert_diff_reconstructs(&next, &ancestor.0);
-            if step % 31 == 0 { history.push((next.clone(), next_text.clone())); }
-            (tree, text) = if step % 47 == 0 { ancestor } else { (next, next_text) };
+            if step % 31 == 0 {
+                history.push((next.clone(), next_text.clone()));
+            }
+            (tree, text) = if step % 47 == 0 {
+                ancestor
+            } else {
+                (next, next_text)
+            };
         }
     }
 
     #[test]
     fn syntax_diff_is_scalar_aligned_and_skips_unchanged_subtrees() {
-        for lines in [10_000,100_000,1_000_000] {
-            let old=FormattedTextTree::try_from_text("fn x(){}\n".repeat(lines)).unwrap();
-            for at in [0,old.byte_len()/2,old.byte_len()] {
-                let new=old.splice(at..at,"λ\n").unwrap();
-                let (change,stats)=old.changed_extent_with_stats(&new);
-                assert_eq!(change,Some((at..at,at..at+3)));
-                assert!(stats.nodes_visited<160,"{lines}: {stats:?}");
-                assert!(stats.bytes_compared<=FORMATTED_TEXT_LEAF_BYTES*4,"{lines}: {stats:?}");
+        for lines in [10_000, 100_000, 1_000_000] {
+            let old = FormattedTextTree::try_from_text("fn x(){}\n".repeat(lines)).unwrap();
+            for at in [0, old.byte_len() / 2, old.byte_len()] {
+                let new = old.splice(at..at, "λ\n").unwrap();
+                let (change, stats) = old.changed_extent_with_stats(&new);
+                assert_eq!(change, Some((at..at, at..at + 3)));
+                assert!(stats.nodes_visited < 160, "{lines}: {stats:?}");
+                assert!(
+                    stats.bytes_compared <= FORMATTED_TEXT_LEAF_BYTES * 4,
+                    "{lines}: {stats:?}"
+                );
             }
         }
-        let mut flat="a🙂λe\u{301}\n".repeat(1000);
-        let mut tree=FormattedTextTree::try_from_text(flat.as_str()).unwrap();
-        let replacements=["λ","🙂","e\u{301}","\n","","\u{301}","a\nλ"];
-        let mut seed=123u64;
+        let mut flat = "a🙂λe\u{301}\n".repeat(1000);
+        let mut tree = FormattedTextTree::try_from_text(flat.as_str()).unwrap();
+        let replacements = ["λ", "🙂", "e\u{301}", "\n", "", "\u{301}", "a\nλ"];
+        let mut seed = 123u64;
         for iteration in 0..500 {
-            seed=seed.wrapping_mul(6364136223846793005).wrapping_add(1);
-            let boundaries=flat.grapheme_indices(true).map(|(at,_)|at).chain(std::iter::once(flat.len())).collect::<Vec<_>>();
-            let index=seed as usize%boundaries.len();
-            let start=boundaries[index];
-            let end=boundaries[(index+iteration%4).min(boundaries.len()-1)];
-            let replacement=replacements[iteration%replacements.len()];
-            let next=tree.splice(start..end,replacement).unwrap();
-            let mut expected=flat.clone();expected.replace_range(start..end,replacement);
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let boundaries = flat
+                .grapheme_indices(true)
+                .map(|(at, _)| at)
+                .chain(std::iter::once(flat.len()))
+                .collect::<Vec<_>>();
+            let index = seed as usize % boundaries.len();
+            let start = boundaries[index];
+            let end = boundaries[(index + iteration % 4).min(boundaries.len() - 1)];
+            let replacement = replacements[iteration % replacements.len()];
+            let next = tree.splice(start..end, replacement).unwrap();
+            let mut expected = flat.clone();
+            expected.replace_range(start..end, replacement);
             match tree.changed_extent(&next) {
-                None=>assert_eq!(flat,expected),
-                Some((old,new))=>{
-                    assert!(flat.is_char_boundary(old.start)&&flat.is_char_boundary(old.end));
-                    assert!(expected.is_char_boundary(new.start)&&expected.is_char_boundary(new.end));
-                    assert_eq!(old.start,new.start);
-                    assert_eq!(&flat[..old.start],&expected[..new.start]);
-                    assert_eq!(&flat[old.end..],&expected[new.end..]);
-                    let mut repaired=flat.clone();repaired.replace_range(old,&expected[new]);assert_eq!(repaired,expected);
+                None => assert_eq!(flat, expected),
+                Some((old, new)) => {
+                    assert!(flat.is_char_boundary(old.start) && flat.is_char_boundary(old.end));
+                    assert!(
+                        expected.is_char_boundary(new.start) && expected.is_char_boundary(new.end)
+                    );
+                    assert_eq!(old.start, new.start);
+                    assert_eq!(&flat[..old.start], &expected[..new.start]);
+                    assert_eq!(&flat[old.end..], &expected[new.end..]);
+                    let mut repaired = flat.clone();
+                    repaired.replace_range(old, &expected[new]);
+                    assert_eq!(repaired, expected);
                 }
             }
-            tree=next;flat=expected;
+            tree = next;
+            flat = expected;
         }
     }
 
@@ -2096,10 +2243,7 @@ mod tests {
 
     #[test]
     fn utf8_and_utf16_boundaries_map_through_tree_aggregates() {
-        let text = format!(
-            "{}Aé👩‍💻e\u{301}Z",
-            "x".repeat(FORMATTED_TEXT_LEAF_BYTES - 2)
-        );
+        let text = format!("{}Aé👩‍💻e\u{301}Z", "x".repeat(FORMATTED_TEXT_LEAF_BYTES - 2));
         let tree = FormattedTextTree::try_from_text(text.as_str()).unwrap();
         assert!(tree.leaf_count() > 1);
         assert_eq!(tree.utf16_len(), text.encode_utf16().count());

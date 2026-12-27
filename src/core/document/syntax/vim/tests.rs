@@ -84,11 +84,7 @@ fn proven_start_anchors_avoid_full_attempts_and_preserve_sliced_output() {
             pattern.start_anchor = None;
         }
     }
-    let text = format!(
-        "{}target\ntarget\n{}",
-        "é".repeat(1024),
-        "λ".repeat(1024)
-    );
+    let text = format!("{}target\ntarget\n{}", "é".repeat(1024), "λ".repeat(1024));
     let input = input(&text, 1);
     let budget = VimBudget {
         instructions: 1_000_000,
@@ -269,10 +265,7 @@ hi link bAR Comment
         10000,
     );
     assert_eq!(
-        (
-            &*result.runs[0].origin,
-            result.runs[0].name.as_str()
-        ),
+        (&*result.runs[0].origin, result.runs[0].name.as_str()),
         ("First", "CustomStyle")
     );
     for source in [
@@ -408,9 +401,9 @@ fn inactive_throw_messages_preserve_following_inline_endif() {
     )
     .unwrap_err();
     assert!(
-        errors.iter().any(|error| error
-            .message
-            .contains("uncaught exception: old | version")),
+        errors
+            .iter()
+            .any(|error| error.message.contains("uncaught exception: old | version")),
         "{errors:?}"
     );
     assert!(
@@ -555,12 +548,9 @@ fn zero_width_end_finishes_before_the_real_newline() {
 
 #[test]
 fn bundled_conf_file_loads_without_partial_translation() {
-    let p = VimProgram::load_directory(
-        bundled_syntax_directory(),
-        "conf",
-        VimLoadLimits::default(),
-    )
-    .unwrap();
+    let p =
+        VimProgram::load_directory(bundled_syntax_directory(), "conf", VimLoadLimits::default())
+            .unwrap();
     assert_eq!(p.rule_count(), 5);
     let input = input("# TODO\nx # FIXME\n\"literal\"\n", 1);
     let result = finish(&mut VimSession::new(p), &input, 0..input.byte_len(), 1000);
@@ -597,14 +587,19 @@ fn bundled_debsources_loads_nested_shared_runtime_and_highlights_versions() {
         VimLoadLimits::default(),
     )
     .unwrap();
-    assert!(p.source_files.iter().any(|file| {
-        Path::new(file).ends_with(Path::new("shared").join("debversions.vim"))
-    }));
+    assert!(p
+        .source_files
+        .iter()
+        .any(|file| { Path::new(file).ends_with(Path::new("shared").join("debversions.vim")) }));
     let text = "deb https://deb.debian.org/debian stable main\n";
     let input = input(text, 1);
     let result = finish(&mut VimSession::new(p), &input, 0..input.byte_len(), 10000);
     let groups = names(&result, text.len());
-    for (needle, expected) in [("deb", "Statement"), ("stable", "Type"), ("main", "Statement")] {
+    for (needle, expected) in [
+        ("deb", "Statement"),
+        ("stable", "Type"),
+        ("main", "Statement"),
+    ] {
         let start = text.find(needle).unwrap();
         assert!(
             groups[start..start + needle.len()]
@@ -1186,7 +1181,8 @@ fn bundled_runtime_matches_reference_colors_byte_for_byte() {
     let executable = std::env::var_os("VIEM_VIM_REGEX_ORACLE")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {
-            let macvim = Path::new("/opt/homebrew/Cellar/macvim/9.1.1887/MacVim.app/Contents/MacOS/Vim");
+            let macvim =
+                Path::new("/opt/homebrew/Cellar/macvim/9.1.1887/MacVim.app/Contents/MacOS/Vim");
             if macvim.exists() {
                 macvim.to_path_buf()
             } else {
@@ -1298,11 +1294,13 @@ fn zero_width_region_start_allows_contained_match_to_obscure_end() {
         ("syn match File /^diff.*/ contained", "keepend", "", ""),
         ("", "", "", ""),
     ] {
-        let p = program(&format!(r"
+        let p = program(&format!(
+            r"
 {extra}
 syn match Added /^+.*/ contained
 syn region Diff start=/\%(^diff --\)\@=/ end=/^\%(diff --\|$\)\@=/ {options} contains=Added,File
-"));
+"
+        ));
         let text = "diff --git a/file b/file\n+new\n\nafter\n";
         let input = input(text, 1);
         let result = finish(&mut VimSession::new(p), &input, 0..text.len(), 100);
@@ -1325,7 +1323,10 @@ fn transparent_region_retains_parent_color_past_parent_match_and_paint_offsets()
         let groups = names(&result, text.len());
         let start = text.find("plain").unwrap();
         let end = text.find("\noutside").unwrap();
-        assert!(groups[start..end].iter().all(|name| name == "Comment"), "{offset}: {groups:?}");
+        assert!(
+            groups[start..end].iter().all(|name| name == "Comment"),
+            "{offset}: {groups:?}"
+        );
         assert_eq!(groups[text.find("outside").unwrap()], "");
     }
 }

@@ -197,16 +197,29 @@ impl Document {
         // edit covers the complete wrapper. The unchanged visible body still
         // retains its identity for selections and other inward-facing anchors.
         if let PreparedPublication::State(candidate) = &prepared.publication {
-            let start = range.start.checked_add(5).ok_or(PositionError::ArithmeticOverflow)?;
-            let end = start.checked_add(range.len()).ok_or(PositionError::ArithmeticOverflow)?;
-            let body = self.projection().text_tree().slice(range.clone())
+            let start = range
+                .start
+                .checked_add(5)
+                .ok_or(PositionError::ArithmeticOverflow)?;
+            let end = start
+                .checked_add(range.len())
+                .ok_or(PositionError::ArithmeticOverflow)?;
+            let body = self
+                .projection()
+                .text_tree()
+                .slice(range.clone())
                 .map_err(DocumentError::FormattedTextStorage)?;
-            let relocated = candidate.projection.text_tree().slice(start..end)
+            let relocated = candidate
+                .projection
+                .text_tree()
+                .slice(start..end)
                 .map_err(DocumentError::FormattedTextStorage)?;
             if body != relocated {
                 return Err(DocumentError::VerificationFailed.into());
             }
-            prepared.text_position_map = prepared.text_position_map.clone()
+            prepared.text_position_map = prepared
+                .text_position_map
+                .clone()
                 .with_relocated_content(vec![(range, start)])?;
         }
         Ok(prepared)
@@ -232,31 +245,52 @@ impl Document {
         // A comment is its own literal scope. When inline delimiters meet
         // the caret, close and reopen them around the comment just as for a
         // paragraph boundary. This also keeps the caret outside HTML code.
-        if let Some(block) = crate::document::edit_boundary::paragraph_at(self, at)?
-            .filter(|b| !b.markdown_html && !b.style.is_code_block() && !b.is_front_matter()
-                && self.projection().table_cell_at(at).is_none())
-        {
-            let point = self.insertion_site(&block, at, BoundaryAffinity::Downstream, super::InsertionKind::Inline)?;
-            if !block.range.is_empty() && !block.thematic_break && !self.unfinished_comment_contains(&(at..at)) {
+        if let Some(block) = crate::document::edit_boundary::paragraph_at(self, at)?.filter(|b| {
+            !b.markdown_html
+                && !b.style.is_code_block()
+                && !b.is_front_matter()
+                && self.projection().table_cell_at(at).is_none()
+        }) {
+            let point = self.insertion_site(
+                &block,
+                at,
+                BoundaryAffinity::Downstream,
+                super::InsertionKind::Inline,
+            )?;
+            if !block.range.is_empty()
+                && !block.thematic_break
+                && !self.unfinished_comment_contains(&(at..at))
+            {
                 // A bare comment at a line start would turn the rest of
                 // the line into an HTML block. The span keeps it inline.
-                let syntax = if at == block.range.start || block.quote_depth > 0
-                    || block.list_level().is_some() || block.syntax.is_some()
+                let syntax = if at == block.range.start
+                    || block.quote_depth > 0
+                    || block.list_level().is_some()
+                    || block.syntax.is_some()
                 {
                     "<span><!--  --></span>"
                 } else {
                     "<!--  -->"
                 };
                 let patches = super::markdown_split::separator_patches(
-                    self, &(at..at), point..point, syntax,
+                    self,
+                    &(at..at),
+                    point..point,
+                    syntax,
                 )?;
                 let prepared = self.prepare_text_edits_with_patch_policy(
-                    vec![TextEdit::new(at..at, "<!--  -->")], Some(patches), true,
+                    vec![TextEdit::new(at..at, "<!--  -->")],
+                    Some(patches),
+                    true,
                 )?;
                 if let PreparedPublication::State(candidate) = &prepared.publication {
                     let target = at..at + "<!--  -->".len();
-                    if candidate.projection.style_spans_for_region(&target).iter()
-                        .any(|span| is_comment(span) && span.range == target) {
+                    if candidate
+                        .projection
+                        .style_spans_for_region(&target)
+                        .iter()
+                        .any(|span| is_comment(span) && span.range == target)
+                    {
                         super::markdown_split::verify_survivors(self, &prepared, &(at..at))?;
                         return Ok((prepared, at + 5));
                     }
@@ -311,7 +345,8 @@ impl Document {
         let visible = format!("<!-- {body} -->");
         // A comment at a physical line start otherwise makes the rest of that
         // line an HTML block. Keep any unselected suffix in its prose context.
-        let (_, line) = self.physical_line_ranges(self.physical_line_index_at_source(source.start)?)?;
+        let (_, line) =
+            self.physical_line_ranges(self.physical_line_index_at_source(source.start)?)?;
         // A hidden suffix is just as vulnerable to block HTML parsing as
         // visible prose, even when the comment fills the projected paragraph.
         let source_line_start = line.start == source.start;

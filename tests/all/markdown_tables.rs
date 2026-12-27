@@ -8,39 +8,110 @@ fn doc(source: &str, format: Format) -> Document {
 #[test]
 fn table_insertion_at_paragraph_boundaries_preserves_neighbors_and_history() {
     let mut failures = Vec::new();
-    for source in ["", "\n\n", "\n\n\n\n", "## H\n\nP", "H\n---\n\nP",
-        "\n\n## H\n\n\n\nP", "one\n\n\n\ntwo", "> H\n>\n>\n>\n> P",
-        "- H\n\n  P", "- H\n\n  \n\n  P", "- H\n\n\n\n  P",
-        "12. H\n\n    \n\n    P", "> - H\n>\n>   \n>\n>   P",
-        "- > H\n  >\n  >\n  >\n  > P", "- H\n  - I\n\n    \n\n    P", "---\n\nP", "![alt](image.png)\n\nP",
-        "-", "1.", "- *word*", "- **word**", "> -\tword",
-        "- a\n\n  > q\n\n  ```\n  c\n  ```\n\n- b", "- > q\n\n  a",
-        "**bold**\n\nP", "é猫\n\n\n\n終", "## \n\nP", "> ## \n>\n> P"] {
+    for source in [
+        "",
+        "\n\n",
+        "\n\n\n\n",
+        "## H\n\nP",
+        "H\n---\n\nP",
+        "\n\n## H\n\n\n\nP",
+        "one\n\n\n\ntwo",
+        "> H\n>\n>\n>\n> P",
+        "- H\n\n  P",
+        "- H\n\n  \n\n  P",
+        "- H\n\n\n\n  P",
+        "12. H\n\n    \n\n    P",
+        "> - H\n>\n>   \n>\n>   P",
+        "- > H\n  >\n  >\n  >\n  > P",
+        "- H\n  - I\n\n    \n\n    P",
+        "---\n\nP",
+        "![alt](image.png)\n\nP",
+        "-",
+        "1.",
+        "- *word*",
+        "- **word**",
+        "> -\tword",
+        "- a\n\n  > q\n\n  ```\n  c\n  ```\n\n- b",
+        "- > q\n\n  a",
+        "**bold**\n\nP",
+        "é猫\n\n\n\n終",
+        "## \n\nP",
+        "> ## \n>\n> P",
+    ] {
         let original = doc(source, Format::Markdown);
         let text = original.text().to_string();
-        let offsets: Vec<_> = text.char_indices().map(|(at, _)| at).chain(std::iter::once(text.len())).collect();
+        let offsets: Vec<_> = text
+            .char_indices()
+            .map(|(at, _)| at)
+            .chain(std::iter::once(text.len()))
+            .collect();
         for at in offsets {
             let mut document = doc(source, Format::Markdown);
-            if !document.can_insert_table(at..at) { continue; }
-            let owner = document.projection().blocks().iter().find(|block|
-                block.range.start <= at && at <= block.range.end).unwrap().clone();
-            let result = document.prepare_table_edit(document.id(), document.revision(),
-                TableEditIntent::Insert { range: at..at, columns: 2, body_rows: 1 });
+            if !document.can_insert_table(at..at) {
+                continue;
+            }
+            let owner = document
+                .projection()
+                .blocks()
+                .iter()
+                .find(|block| block.range.start <= at && at <= block.range.end)
+                .unwrap()
+                .clone();
+            let result = document.prepare_table_edit(
+                document.id(),
+                document.revision(),
+                TableEditIntent::Insert {
+                    range: at..at,
+                    columns: 2,
+                    body_rows: 1,
+                },
+            );
             let (prepared, _) = match result {
                 Ok(prepared) => prepared,
-                Err(error) => { failures.push(format!("{source:?} at {at}: {error:?}")); continue; }
+                Err(error) => {
+                    failures.push(format!("{source:?} at {at}: {error:?}"));
+                    continue;
+                }
             };
             document.commit_model_transaction(prepared).unwrap();
             let table_start = document.projection().tables()[0].range.start;
-            let header = document.projection().blocks().iter().find(|block|
-                block.range.start == table_start).unwrap();
-            assert_eq!(header.quote_depth, owner.quote_depth, "{source:?} at {at}: table quote owner");
-            let list_depth = |block: &viem_core::document::Block| block.containers.iter()
-                .filter(|container| matches!(container.container.kind, viem_core::document::ContainerKind::List { .. })).count();
-            assert_eq!(list_depth(header), list_depth(&owner), "{source:?} at {at}: table list owner");
-            assert_eq!(document.text().replace('\n', ""), text.replace('\n', ""), "{source:?} at {at}");
+            let header = document
+                .projection()
+                .blocks()
+                .iter()
+                .find(|block| block.range.start == table_start)
+                .unwrap();
+            assert_eq!(
+                header.quote_depth, owner.quote_depth,
+                "{source:?} at {at}: table quote owner"
+            );
+            let list_depth = |block: &viem_core::document::Block| {
+                block
+                    .containers
+                    .iter()
+                    .filter(|container| {
+                        matches!(
+                            container.container.kind,
+                            viem_core::document::ContainerKind::List { .. }
+                        )
+                    })
+                    .count()
+            };
+            assert_eq!(
+                list_depth(header),
+                list_depth(&owner),
+                "{source:?} at {at}: table list owner"
+            );
+            assert_eq!(
+                document.text().replace('\n', ""),
+                text.replace('\n', ""),
+                "{source:?} at {at}"
+            );
             let saved = document.source_bytes();
-            assert_eq!(doc(std::str::from_utf8(&saved).unwrap(), Format::Markdown).text(), document.text());
+            assert_eq!(
+                doc(std::str::from_utf8(&saved).unwrap(), Format::Markdown).text(),
+                document.text()
+            );
             assert!(document.undo());
             assert_eq!(document.source_bytes(), source.as_bytes());
             assert!(document.redo());
@@ -168,25 +239,40 @@ fn rows_columns_and_alignment_survive_header_removal() {
     let table = document.projection().tables()[0].id;
     action(
         &mut document,
-        TableEditIntent::DeleteColumns { table, columns: 1..2 },
+        TableEditIntent::DeleteColumns {
+            table,
+            columns: 1..2,
+        },
     );
     assert_eq!(document.text(), "A\nB\nx\ny");
     let table = document.projection().tables()[0].id;
-    action(&mut document, TableEditIntent::DeleteRows { table, rows: 0..1 });
+    action(
+        &mut document,
+        TableEditIntent::DeleteRows { table, rows: 0..1 },
+    );
     assert_eq!(document.text(), "x\ny");
     let grid = &document.projection().tables()[0];
     assert_eq!(grid.rows.len(), 1);
     assert_eq!(grid.columns, [TableAlignment::Left, TableAlignment::Right]);
-    assert!(grid.rows[0].cells.iter().all(|cell| !cell.html.as_ref().unwrap().header));
+    assert!(grid.rows[0]
+        .cells
+        .iter()
+        .all(|cell| !cell.html.as_ref().unwrap().header));
     let table = grid.id;
     action(
         &mut document,
-        TableEditIntent::DeleteColumns { table, columns: 1..2 },
+        TableEditIntent::DeleteColumns {
+            table,
+            columns: 1..2,
+        },
     );
     let table = document.projection().tables()[0].id;
     action(
         &mut document,
-        TableEditIntent::DeleteColumns { table, columns: 0..1 },
+        TableEditIntent::DeleteColumns {
+            table,
+            columns: 0..1,
+        },
     );
     assert!(document.projection().tables().is_empty());
     assert_eq!(document.text(), "");
@@ -196,14 +282,28 @@ fn deleting_row_groups_promotes_only_when_the_header_is_removed_and_body_rows_re
     let source = "| A | B |\n| - | - |\n| c | d |\n| e | f |\n| g | h |\n";
     let mut document = doc(source, Format::Markdown);
     let table = document.projection().tables()[0].id;
-    let caret = action(&mut document, TableEditIntent::DeleteRows { table, rows: 1..3 });
-    assert_eq!(document.source_bytes(), b"| A | B |\n| - | - |\n| g | h |\n");
-    assert_eq!(document.projection().tables()[0].rows[1].cells[0].range.start, caret);
+    let caret = action(
+        &mut document,
+        TableEditIntent::DeleteRows { table, rows: 1..3 },
+    );
+    assert_eq!(
+        document.source_bytes(),
+        b"| A | B |\n| - | - |\n| g | h |\n"
+    );
+    assert_eq!(
+        document.projection().tables()[0].rows[1].cells[0]
+            .range
+            .start,
+        caret
+    );
     assert!(document.undo());
     assert_eq!(document.source_bytes(), source.as_bytes());
 
     let table = document.projection().tables()[0].id;
-    let caret = action(&mut document, TableEditIntent::DeleteRows { table, rows: 0..2 });
+    let caret = action(
+        &mut document,
+        TableEditIntent::DeleteRows { table, rows: 0..2 },
+    );
     assert_eq!(document.text(), "e\nf\ng\nh");
     let grid = &document.projection().tables()[0];
     assert_eq!(grid.rows.len(), 2);
@@ -213,7 +313,10 @@ fn deleting_row_groups_promotes_only_when_the_header_is_removed_and_body_rows_re
     assert_eq!(document.source_bytes(), source.as_bytes());
 
     let table = document.projection().tables()[0].id;
-    action(&mut document, TableEditIntent::DeleteRows { table, rows: 0..4 });
+    action(
+        &mut document,
+        TableEditIntent::DeleteRows { table, rows: 0..4 },
+    );
     assert!(document.projection().tables().is_empty());
     assert_eq!(document.source_bytes(), b"");
     assert!(document.undo());
@@ -225,7 +328,10 @@ fn deleting_an_empty_pipe_header_preserves_formatted_data_and_neighbors() {
     let source = "before\r\n\r\n| | |\r\n| :-: | -: |\r\n| **one** | [two](target) |\r\n\r\nafter";
     let mut document = doc(source, Format::Markdown);
     let table = document.projection().tables()[0].id;
-    let caret = action(&mut document, TableEditIntent::DeleteRows { table, rows: 0..1 });
+    let caret = action(
+        &mut document,
+        TableEditIntent::DeleteRows { table, rows: 0..1 },
+    );
     let edited = String::from_utf8(document.source_bytes()).unwrap();
     assert!(edited.starts_with("before\r\n\r\n<table><tbody>"));
     assert!(edited.ends_with("</tbody></table>\r\n\r\nafter"));
@@ -237,7 +343,10 @@ fn deleting_an_empty_pipe_header_preserves_formatted_data_and_neighbors() {
     assert_eq!(document.text(), reopened.text());
     let grid = &reopened.projection().tables()[0];
     assert_eq!(grid.rows[0].cells[0].range.start, caret);
-    assert_eq!(grid.columns, [TableAlignment::Center, TableAlignment::Right]);
+    assert_eq!(
+        grid.columns,
+        [TableAlignment::Center, TableAlignment::Right]
+    );
     assert!(document.undo());
     assert_eq!(document.source_bytes(), source.as_bytes());
     assert!(document.redo());
@@ -248,16 +357,40 @@ fn column_groups_delete_together_including_short_rows() {
     let source = "| A | B | C | D |\n| - | :- | -: | - |\n| a | b |\n| w | x | y | z |\n";
     let mut document = doc(source, Format::Markdown);
     let table = document.projection().tables()[0].id;
-    action(&mut document, TableEditIntent::DeleteColumns { table, columns: 1..3 });
-    assert_eq!(document.source_bytes(), b"| A | D |\n| - | - |\n| a |\n| w | z |\n");
+    action(
+        &mut document,
+        TableEditIntent::DeleteColumns {
+            table,
+            columns: 1..3,
+        },
+    );
+    assert_eq!(
+        document.source_bytes(),
+        b"| A | D |\n| - | - |\n| a |\n| w | z |\n"
+    );
     assert_eq!(document.projection().tables()[0].columns.len(), 2);
     assert!(document.undo());
     let table = document.projection().tables()[0].id;
-    action(&mut document, TableEditIntent::DeleteColumns { table, columns: 0..2 });
-    assert_eq!(document.source_bytes(), b"| C | D |\n| -: | - |\n||\n| y | z |\n");
+    action(
+        &mut document,
+        TableEditIntent::DeleteColumns {
+            table,
+            columns: 0..2,
+        },
+    );
+    assert_eq!(
+        document.source_bytes(),
+        b"| C | D |\n| -: | - |\n||\n| y | z |\n"
+    );
     assert!(document.undo());
     let table = document.projection().tables()[0].id;
-    action(&mut document, TableEditIntent::DeleteColumns { table, columns: 0..4 });
+    action(
+        &mut document,
+        TableEditIntent::DeleteColumns {
+            table,
+            columns: 0..4,
+        },
+    );
     assert!(document.projection().tables().is_empty());
     assert!(document.undo());
     assert_eq!(document.source_bytes(), source.as_bytes());
@@ -288,13 +421,22 @@ fn deleting_the_header_rejects_surplus_source_cells_only_in_surviving_rows() {
     let table = document.projection().tables()[0].id;
     let revision = document.revision();
     assert!(matches!(
-        document.prepare_table_edit(document.id(), revision, TableEditIntent::DeleteRows { table, rows: 0..1 }),
-        Err(ModelTransactionError::Document(DocumentError::UnsupportedTableEdit(_)))
+        document.prepare_table_edit(
+            document.id(),
+            revision,
+            TableEditIntent::DeleteRows { table, rows: 0..1 }
+        ),
+        Err(ModelTransactionError::Document(
+            DocumentError::UnsupportedTableEdit(_)
+        ))
     ));
     assert_eq!(document.revision(), revision);
     assert_eq!(document.source_bytes(), original);
     assert!(!document.undo());
-    action(&mut document, TableEditIntent::DeleteRows { table, rows: 0..2 });
+    action(
+        &mut document,
+        TableEditIntent::DeleteRows { table, rows: 0..2 },
+    );
     assert_eq!(document.text(), "p\nq");
     assert!(document.projection().tables()[0].html.is_some());
     assert!(document.undo());
@@ -490,21 +632,49 @@ fn insertion_preserves_split_prose_and_quote_owners() {
 
 #[test]
 fn inserting_a_table_preserves_spaces_folded_breaks_and_inline_scopes() {
-    for source in ["a b", "a\nb", "a\n b", "**a b**", "*a b*", "[a b](x 'title')", "<ins>a b</ins>", "> a b", "- a b"] {
+    for source in [
+        "a b",
+        "a\nb",
+        "a\n b",
+        "**a b**",
+        "*a b*",
+        "[a b](x 'title')",
+        "<ins>a b</ins>",
+        "> a b",
+        "- a b",
+    ] {
         for at in [1, 2] {
             let mut document = doc(source, Format::Markdown);
             let before = document.text().to_owned();
-            let (prepared, _) = document.prepare_table_edit(document.id(), document.revision(),
-                TableEditIntent::Insert { range: at..at, columns: 1, body_rows: 1 })
+            let (prepared, _) = document
+                .prepare_table_edit(
+                    document.id(),
+                    document.revision(),
+                    TableEditIntent::Insert {
+                        range: at..at,
+                        columns: 1,
+                        body_rows: 1,
+                    },
+                )
                 .unwrap_or_else(|error| panic!("{source:?} at {at}: {error:?}"));
             document.commit_model_transaction(prepared).unwrap();
             let table = &document.projection().tables()[0];
-            assert_eq!(document.text()[..table.range.start].trim_end_matches('\n'), &before[..at]);
-            assert_eq!(document.text()[table.range.end..].trim_start_matches('\n'), &before[at..]);
+            assert_eq!(
+                document.text()[..table.range.start].trim_end_matches('\n'),
+                &before[..at]
+            );
+            assert_eq!(
+                document.text()[table.range.end..].trim_start_matches('\n'),
+                &before[at..]
+            );
             let saved = document.source_bytes();
-            let reopened = Document::from_bytes(saved.clone(), Encoding::Utf8, Format::Markdown).unwrap();
+            let reopened =
+                Document::from_bytes(saved.clone(), Encoding::Utf8, Format::Markdown).unwrap();
             assert_eq!(reopened.text(), document.text());
-            assert_eq!(reopened.projection().style_spans(), document.projection().style_spans());
+            assert_eq!(
+                reopened.projection().style_spans(),
+                document.projection().style_spans()
+            );
             assert!(document.undo());
             assert_eq!(document.source_bytes(), source.as_bytes());
             assert!(document.redo());
@@ -519,16 +689,33 @@ fn table_insertion_preserves_both_heading_halves_and_has_no_empty_leading_headin
         for at in 0..=2 {
             let mut document = doc(source, Format::Markdown);
             let style = document.projection().blocks()[0].style.clone();
-            action(&mut document, TableEditIntent::Insert { range: at..at, columns: 1, body_rows: 1 });
+            action(
+                &mut document,
+                TableEditIntent::Insert {
+                    range: at..at,
+                    columns: 1,
+                    body_rows: 1,
+                },
+            );
             let table = &document.projection().tables()[0];
-            if at == 0 { assert_eq!(table.range.start, 0, "{source:?}"); }
-            for block in document.projection().blocks().iter().filter(|block|
-                !block.range.is_empty() && !block.range.start.eq(&table.rows[0].cells[0].range.start)
-                && (block.range.end <= table.range.start || table.range.end <= block.range.start)) {
+            if at == 0 {
+                assert_eq!(table.range.start, 0, "{source:?}");
+            }
+            for block in document.projection().blocks().iter().filter(|block| {
+                !block.range.is_empty()
+                    && !block.range.start.eq(&table.rows[0].cells[0].range.start)
+                    && (block.range.end <= table.range.start
+                        || table.range.end <= block.range.start)
+            }) {
                 assert_eq!(block.style, style, "{source:?} at {at}");
             }
             let saved = document.source_bytes();
-            assert_eq!(Document::from_bytes(saved.clone(), Encoding::Utf8, Format::Markdown).unwrap().text(), document.text());
+            assert_eq!(
+                Document::from_bytes(saved.clone(), Encoding::Utf8, Format::Markdown)
+                    .unwrap()
+                    .text(),
+                document.text()
+            );
             assert!(document.undo());
             assert_eq!(document.source_bytes(), source.as_bytes());
             assert!(document.redo());
@@ -541,12 +728,24 @@ fn table_insertion_preserves_both_heading_halves_and_has_no_empty_leading_headin
 fn inserting_a_table_at_a_quoted_paragraph_start_adds_no_empty_paragraph() {
     for source in ["> ab", "> **ab**", ">> ab"] {
         let mut document = doc(source, Format::Markdown);
-        action(&mut document, TableEditIntent::Insert { range: 0..0, columns: 1, body_rows: 1 });
+        action(
+            &mut document,
+            TableEditIntent::Insert {
+                range: 0..0,
+                columns: 1,
+                body_rows: 1,
+            },
+        );
         let table = &document.projection().tables()[0];
         assert_eq!(table.range.start, 0, "{source:?}");
         assert_eq!(document.text(), "\n\nab", "{source:?}");
         let saved = document.source_bytes();
-        assert_eq!(Document::from_bytes(saved.clone(), Encoding::Utf8, Format::Markdown).unwrap().text(), document.text());
+        assert_eq!(
+            Document::from_bytes(saved.clone(), Encoding::Utf8, Format::Markdown)
+                .unwrap()
+                .text(),
+            document.text()
+        );
         assert!(document.undo());
         assert_eq!(document.source_bytes(), source.as_bytes());
         assert!(document.redo());
@@ -556,22 +755,46 @@ fn inserting_a_table_at_a_quoted_paragraph_start_adds_no_empty_paragraph() {
 
 #[test]
 fn table_insertion_in_a_large_document_only_reprojects_its_local_paragraph() {
-    let source = format!("{}**a b**\n\n{}", "before\n\n".repeat(2_000), "after\n\n".repeat(2_000));
+    let source = format!(
+        "{}**a b**\n\n{}",
+        "before\n\n".repeat(2_000),
+        "after\n\n".repeat(2_000)
+    );
     let mut document = doc(&source, Format::Markdown);
     let at = document.text().find("a b").unwrap() + 1;
     let source_at = source.find("**a b**").unwrap();
     let unaffected = document.projection().blocks()[100].id;
-    let (prepared, _) = document.prepare_table_edit(document.id(), document.revision(),
-        TableEditIntent::Insert { range: at..at, columns: 2, body_rows: 1 }).unwrap();
+    let (prepared, _) = document
+        .prepare_table_edit(
+            document.id(),
+            document.revision(),
+            TableEditIntent::Insert {
+                range: at..at,
+                columns: 2,
+                body_rows: 1,
+            },
+        )
+        .unwrap();
     let work = prepared.summary().projection_work();
-    assert_eq!(work.scope(), viem_core::document::ProjectionWorkScope::RegionalHardLines);
+    assert_eq!(
+        work.scope(),
+        viem_core::document::ProjectionWorkScope::RegionalHardLines
+    );
     assert!(work.decoded_source_bytes() < 512, "{work:?}");
-    assert!(prepared.summary().source_patches().iter().all(|patch|
-        source_at <= patch.range().start && patch.range().end <= source_at + "**a b**".len()));
+    assert!(prepared
+        .summary()
+        .source_patches()
+        .iter()
+        .all(|patch| source_at <= patch.range().start
+            && patch.range().end <= source_at + "**a b**".len()));
     document.commit_model_transaction(prepared).unwrap();
     assert_eq!(document.projection().blocks()[100].id, unaffected);
-    assert!(document.source_bytes().starts_with(&source.as_bytes()[..source_at]));
-    assert!(document.source_bytes().ends_with(&source.as_bytes()[source_at + "**a b**".len()..]));
+    assert!(document
+        .source_bytes()
+        .starts_with(&source.as_bytes()[..source_at]));
+    assert!(document
+        .source_bytes()
+        .ends_with(&source.as_bytes()[source_at + "**a b**".len()..]));
     assert!(document.undo());
     assert_eq!(document.source_bytes(), source.as_bytes());
 }
@@ -584,18 +807,38 @@ fn table_insertion_into_an_empty_paragraph_keeps_local_work_and_source_patches()
     let mut document = doc(&source, Format::Markdown);
     let at = document.text().find("Heading").unwrap() + "Heading\n".len();
     assert!(document.paragraph_range_at(at).unwrap().is_empty());
-    let (prepared, _) = document.prepare_table_edit(document.id(), document.revision(),
-        TableEditIntent::Insert { range: at..at, columns: 2, body_rows: 1 }).unwrap();
+    let (prepared, _) = document
+        .prepare_table_edit(
+            document.id(),
+            document.revision(),
+            TableEditIntent::Insert {
+                range: at..at,
+                columns: 2,
+                body_rows: 1,
+            },
+        )
+        .unwrap();
     let work = prepared.summary().projection_work();
-    assert_eq!(work.scope(), viem_core::document::ProjectionWorkScope::RegionalHardLines);
+    assert_eq!(
+        work.scope(),
+        viem_core::document::ProjectionWorkScope::RegionalHardLines
+    );
     assert!(work.decoded_source_bytes() < 512, "{work:?}");
-    assert!(prepared.summary().source_patches().iter().all(|patch|
-        prefix.len() <= patch.range().start && patch.range().end <= prefix.len() + 2));
+    assert!(prepared
+        .summary()
+        .source_patches()
+        .iter()
+        .all(|patch| prefix.len() <= patch.range().start && patch.range().end <= prefix.len() + 2));
     document.commit_model_transaction(prepared).unwrap();
     let saved = document.source_bytes();
     assert!(saved.starts_with(prefix.as_bytes()));
     assert!(saved.ends_with(suffix.as_bytes()));
-    assert_eq!(Document::from_bytes(saved.clone(), Encoding::Utf8, Format::Markdown).unwrap().text(), document.text());
+    assert_eq!(
+        Document::from_bytes(saved.clone(), Encoding::Utf8, Format::Markdown)
+            .unwrap()
+            .text(),
+        document.text()
+    );
     assert!(document.undo());
     assert_eq!(document.source_bytes(), source.as_bytes());
     assert!(document.redo());
@@ -816,7 +1059,10 @@ fn missing_cells_can_clear_and_remain_empty_after_header_removal() {
     assert_eq!(document.text(), "a\nb\nc\n\n\n");
     assert!(document.undo());
     let table = document.projection().tables()[0].id;
-    action(&mut document, TableEditIntent::DeleteRows { table, rows: 0..1 });
+    action(
+        &mut document,
+        TableEditIntent::DeleteRows { table, rows: 0..1 },
+    );
     assert_eq!(document.text(), "value\n\n");
     let grid = &document.projection().tables()[0];
     assert_eq!(grid.columns.len(), 3);
@@ -906,7 +1152,10 @@ fn owned_table_row_insertion_and_header_removal_keep_list_and_quote_prefixes() {
         assert_eq!(document.projection().tables()[0].rows.len(), 3);
         assert!(document.undo());
         let table = document.projection().tables()[0].id;
-        action(&mut document, TableEditIntent::DeleteRows { table, rows: 0..1 });
+        action(
+            &mut document,
+            TableEditIntent::DeleteRows { table, rows: 0..1 },
+        );
         assert_eq!(document.text(), "c\nd");
         assert!(document.projection().tables()[0].html.is_some());
         assert!(
@@ -932,11 +1181,13 @@ fn typed_code_pipe_and_cell_break_keep_both_literal_segments() {
         .unwrap()
         .contains("`a\\|b`"));
     let before = document.source_bytes();
-    document.apply_model_request(ModelRequest::ApplyTextEdits {
-        document: document.id(),
-        revision: document.revision(),
-        edits: vec![TextEdit::new(1..1, "\n")],
-    }).unwrap();
+    document
+        .apply_model_request(ModelRequest::ApplyTextEdits {
+            document: document.id(),
+            revision: document.revision(),
+            edits: vec![TextEdit::new(1..1, "\n")],
+        })
+        .unwrap();
     assert_eq!(document.text(), "a\n|b\nplain");
     let after = document.source_bytes();
     assert_eq!(after, b"| `a`<br>`\\|b` | plain |\n| - | - |");
@@ -1118,7 +1369,14 @@ fn literal_carriage_returns_are_line_content_rather_than_grammar_breaks() {
         let wysiwyg = doc(source, Format::Markdown);
         assert!(wysiwyg.projection().tables().is_empty(), "{source:?}");
         assert!(wysiwyg.text().contains('\r'), "{source:?}");
-        assert!(!wysiwyg.projection().blocks().iter().any(|block| block.style.0.starts_with("Heading")), "{source:?}");
+        assert!(
+            !wysiwyg
+                .projection()
+                .blocks()
+                .iter()
+                .any(|block| block.style.0.starts_with("Heading")),
+            "{source:?}"
+        );
     }
 }
 
@@ -1129,13 +1387,20 @@ fn audit_empty_table_cells_keep_padding_and_quote_ownership() {
         for row in 0..2 {
             for column in 0..2 {
                 let mut document = doc(&source, Format::Markdown);
-                let at = document.projection().tables()[0].rows[row].cells[column].range.start;
+                let at = document.projection().tables()[0].rows[row].cells[column]
+                    .range
+                    .start;
                 document.insert(at, "x").unwrap();
                 let updated = String::from_utf8(document.source_bytes()).unwrap();
                 assert!(updated.contains("| x |"), "{updated}");
                 let reopened = doc(&updated, Format::Markdown);
                 assert_eq!(reopened.text(), document.text());
-                assert_eq!(reopened.projection().tables()[0].rows[row].cells[column].range.len(), 1);
+                assert_eq!(
+                    reopened.projection().tables()[0].rows[row].cells[column]
+                        .range
+                        .len(),
+                    1
+                );
                 assert!(document.undo());
                 assert_eq!(document.source_bytes(), source.as_bytes());
                 assert!(document.redo());
@@ -1150,13 +1415,22 @@ fn audit_no_op_inline_formatting_through_cell_boundary() {
     use viem_core::document::SemanticInlineStyle;
     for (source, end, style) in [
         ("| *a* | b |\n| - | - |", 2, SemanticInlineStyle::Emphasis),
-        ("| **bold** | _it_ |\n| - | - |", 5, SemanticInlineStyle::Strong),
+        (
+            "| **bold** | _it_ |\n| - | - |",
+            5,
+            SemanticInlineStyle::Strong,
+        ),
     ] {
         let mut document = doc(source, Format::Markdown);
-        document.apply_model_request(ModelRequest::SetSemanticStyle {
-            document: document.id(), revision: document.revision(), range: 0..end,
-            style, enabled: true,
-        }).unwrap();
+        document
+            .apply_model_request(ModelRequest::SetSemanticStyle {
+                document: document.id(),
+                revision: document.revision(),
+                range: 0..end,
+                style,
+                enabled: true,
+            })
+            .unwrap();
         assert_eq!(document.source_bytes(), source.as_bytes());
     }
 }
@@ -1168,28 +1442,71 @@ fn audit_no_op_inline_formatting_through_cell_boundary() {
 fn nested_table_intents_stay_regional_and_match_a_fresh_parse() {
     use viem_core::document::{ProjectionWorkScope, SemanticInlineStyle};
     fn table_shape(document: &Document) -> Vec<String> {
-        document.projection().tables().iter().map(|table| format!("{:?} {:?} {:?} {:?} {:?}",
-            table.range, table.source_range, table.columns,
-            table.rows.iter().map(|row| (row.range.clone(), row.source_range.clone(),
-                row.cells.iter().map(|cell| (cell.range.clone(), cell.source_range.clone(), cell.missing)).collect::<Vec<_>>()))
-                .collect::<Vec<_>>(),
-            table.source_rows.iter().collect::<Vec<_>>())).collect()
+        document
+            .projection()
+            .tables()
+            .iter()
+            .map(|table| {
+                format!(
+                    "{:?} {:?} {:?} {:?} {:?}",
+                    table.range,
+                    table.source_range,
+                    table.columns,
+                    table
+                        .rows
+                        .iter()
+                        .map(|row| (
+                            row.range.clone(),
+                            row.source_range.clone(),
+                            row.cells
+                                .iter()
+                                .map(|cell| (
+                                    cell.range.clone(),
+                                    cell.source_range.clone(),
+                                    cell.missing
+                                ))
+                                .collect::<Vec<_>>()
+                        ))
+                        .collect::<Vec<_>>(),
+                    table.source_rows.iter().collect::<Vec<_>>()
+                )
+            })
+            .collect()
     }
     // Owner identities are compared by first appearance, so equal owner trees
     // compare equal across independently assigned identities.
     fn block_shape(document: &Document) -> Vec<String> {
         let mut owners = Vec::new();
-        document.projection().blocks().iter().map(|block| {
-            let containers = block.containers.iter().map(|member| {
-                let owner = owners.iter().position(|id| *id == member.container.id).unwrap_or_else(|| {
-                    owners.push(member.container.id);
-                    owners.len() - 1
-                });
-                (owner, member.container.kind, member.starts_here, member.ends_here)
-            }).collect::<Vec<_>>();
-            format!("{:?} {:?} {:?} {} {} {containers:?}", block.range, block.kind, block.style,
-                block.quote_depth, block.list_loose)
-        }).collect()
+        document
+            .projection()
+            .blocks()
+            .iter()
+            .map(|block| {
+                let containers = block
+                    .containers
+                    .iter()
+                    .map(|member| {
+                        let owner = owners
+                            .iter()
+                            .position(|id| *id == member.container.id)
+                            .unwrap_or_else(|| {
+                                owners.push(member.container.id);
+                                owners.len() - 1
+                            });
+                        (
+                            owner,
+                            member.container.kind,
+                            member.starts_here,
+                            member.ends_here,
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                format!(
+                    "{:?} {:?} {:?} {} {} {containers:?}",
+                    block.range, block.kind, block.style, block.quote_depth, block.list_loose
+                )
+            })
+            .collect()
     }
     let sources = [
         "- A list item with a table\n\n  | Item | Value |\n  | --- | ---: |\n  | Inside the list | 4 |\n  | x | y |\n\nafter",
@@ -1204,56 +1521,138 @@ fn nested_table_intents_stay_regional_and_match_a_fresh_parse() {
         let table = &probe.projection().tables()[0];
         let (id, rows, columns) = (table.id, table.rows.len(), table.columns.len());
         let mut intents = vec![
-            TableEditIntent::ClearCells { table: id, rows: 0..rows, columns: 0..columns },
-            TableEditIntent::ClearCells { table: id, rows: 1..2, columns: 1..2 },
-            TableEditIntent::ReplaceCells { table: id, rows: 0..rows, columns: 0..columns,
-                text: "new".into(), anchor_row: 0, anchor_column: 0 },
-            TableEditIntent::ReplaceCells { table: id, rows: 1..rows, columns: 0..1,
-                text: "a|b\nc".into(), anchor_row: 2, anchor_column: 0 },
-            TableEditIntent::InsertColumn { table: id, column: 0, after: false },
-            TableEditIntent::InsertColumn { table: id, column: columns - 1, after: true },
-            TableEditIntent::DeleteColumns { table: id, columns: 0..1 },
-            TableEditIntent::SetAlignment { table: id, columns: 0..1, alignment: TableAlignment::Center },
-            TableEditIntent::SetCellsSemanticStyle { table: id, rows: 0..rows, columns: 0..1,
-                style: SemanticInlineStyle::Strong, enabled: true },
+            TableEditIntent::ClearCells {
+                table: id,
+                rows: 0..rows,
+                columns: 0..columns,
+            },
+            TableEditIntent::ClearCells {
+                table: id,
+                rows: 1..2,
+                columns: 1..2,
+            },
+            TableEditIntent::ReplaceCells {
+                table: id,
+                rows: 0..rows,
+                columns: 0..columns,
+                text: "new".into(),
+                anchor_row: 0,
+                anchor_column: 0,
+            },
+            TableEditIntent::ReplaceCells {
+                table: id,
+                rows: 1..rows,
+                columns: 0..1,
+                text: "a|b\nc".into(),
+                anchor_row: 2,
+                anchor_column: 0,
+            },
+            TableEditIntent::InsertColumn {
+                table: id,
+                column: 0,
+                after: false,
+            },
+            TableEditIntent::InsertColumn {
+                table: id,
+                column: columns - 1,
+                after: true,
+            },
+            TableEditIntent::DeleteColumns {
+                table: id,
+                columns: 0..1,
+            },
+            TableEditIntent::SetAlignment {
+                table: id,
+                columns: 0..1,
+                alignment: TableAlignment::Center,
+            },
+            TableEditIntent::SetCellsSemanticStyle {
+                table: id,
+                rows: 0..rows,
+                columns: 0..1,
+                style: SemanticInlineStyle::Strong,
+                enabled: true,
+            },
         ];
         for row in 0..rows {
-            intents.push(TableEditIntent::InsertRow { table: id, row, after: true });
-            intents.push(TableEditIntent::DeleteRows { table: id, rows: row..row + 1 });
+            intents.push(TableEditIntent::InsertRow {
+                table: id,
+                row,
+                after: true,
+            });
+            intents.push(TableEditIntent::DeleteRows {
+                table: id,
+                rows: row..row + 1,
+            });
             if row > 0 {
-                intents.push(TableEditIntent::InsertRow { table: id, row, after: false });
+                intents.push(TableEditIntent::InsertRow {
+                    table: id,
+                    row,
+                    after: false,
+                });
             }
         }
         for intent in intents {
             let mut document = doc(source, Format::Markdown);
-            let (prepared, _) = match document.prepare_table_edit(document.id(), document.revision(), intent.clone()) {
+            let (prepared, _) = match document.prepare_table_edit(
+                document.id(),
+                document.revision(),
+                intent.clone(),
+            ) {
                 Ok(prepared) => prepared,
-                Err(error) => { failures.push(format!("{source:?} {intent:?}: {error:?}")); continue; }
+                Err(error) => {
+                    failures.push(format!("{source:?} {intent:?}: {error:?}"));
+                    continue;
+                }
             };
             // Changing the final ending or converting the whole table to HTML
             // can affect the ownership of the following block.
             let changes_boundary = match &intent {
-                TableEditIntent::InsertRow { row, after: true, .. } => row + 1 == rows,
-                TableEditIntent::DeleteRows { rows: deleted, .. } => deleted.start == 0 || deleted.end == rows,
+                TableEditIntent::InsertRow {
+                    row, after: true, ..
+                } => row + 1 == rows,
+                TableEditIntent::DeleteRows { rows: deleted, .. } => {
+                    deleted.start == 0 || deleted.end == rows
+                }
                 _ => false,
             };
             if !changes_boundary
-                && prepared.summary().projection_work().scope() != ProjectionWorkScope::RegionalHardLines {
-                failures.push(format!("{source:?} {intent:?}: {:?}", prepared.summary().projection_work().scope()));
+                && prepared.summary().projection_work().scope()
+                    != ProjectionWorkScope::RegionalHardLines
+            {
+                failures.push(format!(
+                    "{source:?} {intent:?}: {:?}",
+                    prepared.summary().projection_work().scope()
+                ));
             }
             document.commit_model_transaction(prepared).unwrap();
-            let fresh = doc(&String::from_utf8(document.source_bytes()).unwrap(), Format::Markdown);
+            let fresh = doc(
+                &String::from_utf8(document.source_bytes()).unwrap(),
+                Format::Markdown,
+            );
             if matches!(&intent, TableEditIntent::DeleteRows { rows, .. } if rows.start == 0) {
                 let grid = &fresh.projection().tables()[0];
                 assert!(grid.html.is_some(), "{source:?} {intent:?}");
                 assert_eq!(grid.rows.len(), rows - 1, "{source:?} {intent:?}");
             }
             assert_eq!(document.text(), fresh.text(), "{source:?} {intent:?}");
-            assert_eq!(table_shape(&document), table_shape(&fresh), "{source:?} {intent:?}");
-            assert_eq!(block_shape(&document), block_shape(&fresh), "{source:?} {intent:?}");
+            assert_eq!(
+                table_shape(&document),
+                table_shape(&fresh),
+                "{source:?} {intent:?}"
+            );
+            assert_eq!(
+                block_shape(&document),
+                block_shape(&fresh),
+                "{source:?} {intent:?}"
+            );
             let edited = document.source_bytes();
             assert!(document.undo());
-            assert_eq!(document.source_bytes(), source.as_bytes(), "{source:?} {intent:?}");
+            assert_eq!(
+                document.source_bytes(),
+                source.as_bytes(),
+                "{source:?} {intent:?}"
+            );
             assert!(document.redo());
             assert_eq!(document.source_bytes(), edited, "{source:?} {intent:?}");
         }
@@ -1284,11 +1683,20 @@ fn text_edits_reaching_exactly_a_whole_table_edge_remove_the_table() {
                         revision: document.revision(),
                         edits: vec![TextEdit::new(range.clone(), replacement)],
                     })
-                    .unwrap_or_else(|error| panic!("{source:?} {range:?} {replacement:?}: {error:?}"));
+                    .unwrap_or_else(|error| {
+                        panic!("{source:?} {range:?} {replacement:?}: {error:?}")
+                    });
                 assert_eq!(document.text(), expected, "{source:?} {range:?}");
                 assert!(document.projection().tables().is_empty());
                 let edited = document.source_bytes();
-                assert_eq!(doc(&String::from_utf8(edited.clone()).unwrap(), Format::Markdown).text(), expected);
+                assert_eq!(
+                    doc(
+                        &String::from_utf8(edited.clone()).unwrap(),
+                        Format::Markdown
+                    )
+                    .text(),
+                    expected
+                );
                 assert!(document.undo());
                 assert_eq!(document.source_bytes(), source.as_bytes());
                 assert!(document.redo());
@@ -1311,7 +1719,11 @@ fn text_edits_covering_a_whole_one_cell_table_remove_it_like_any_table() {
             let source = format!("{prefix}{cells}\n{delimiter}{suffix}");
             let mut document = doc(&source, Format::Markdown);
             let table = document.projection().tables()[0].range.clone();
-            let range = if before { 0..table.end } else { table.start..document.text().len() };
+            let range = if before {
+                0..table.end
+            } else {
+                table.start..document.text().len()
+            };
             document
                 .apply_model_request(ModelRequest::ApplyTextEdits {
                     document: document.id(),
@@ -1342,19 +1754,25 @@ fn html_grid_tracks_origins_group_boundaries_and_effective_hints() {
     let html = grid.html.as_ref().unwrap();
     assert!(html.editable && html.rtl && html.centered);
     assert_eq!((grid.rows.len(), grid.columns.len()), (4, 2));
-    let info = |r:usize,c:usize| grid.rows[r].cells[c].html.as_ref().unwrap();
-    assert_eq!(info(0,1).alignment, TableAlignment::Right);
-    assert_eq!(info(1,1).vertical, TableVerticalAlignment::Top);
-    assert_eq!(info(1,1).width, Some(TableWidth::PercentMillionths(25_000_000)));
-    assert!(info(2,1).nowrap);
-    assert_eq!(info(1,0).rowspan, 2);
-    assert_eq!(info(3,0).colspan, 2);
+    let info = |r: usize, c: usize| grid.rows[r].cells[c].html.as_ref().unwrap();
+    assert_eq!(info(0, 1).alignment, TableAlignment::Right);
+    assert_eq!(info(1, 1).vertical, TableVerticalAlignment::Top);
+    assert_eq!(
+        info(1, 1).width,
+        Some(TableWidth::PercentMillionths(25_000_000))
+    );
+    assert!(info(2, 1).nowrap);
+    assert_eq!(info(1, 0).rowspan, 2);
+    assert_eq!(info(3, 0).colspan, 2);
     assert!(grid.rows[2].cells[0].missing);
     assert!(grid.rows[3].cells[1].missing);
-    let (_, _, origin) = d.projection().table_cell_at(grid.rows[2].cells[0].range.start).unwrap();
+    let (_, _, origin) = d
+        .projection()
+        .table_cell_at(grid.rows[2].cells[0].range.start)
+        .unwrap();
     assert_eq!(&text[origin.source_range.clone()], "2");
     assert_eq!(d.text(), "Name\nCost\nA\n1\n2\nsubtotal");
-    assert_eq!(&text[info(1,0).element.clone()], "<td rowspan='0'>A</td>");
+    assert_eq!(&text[info(1, 0).element.clone()], "<td rowspan='0'>A</td>");
 }
 
 #[test]
@@ -1368,7 +1786,10 @@ fn html_grid_respects_markdown_boundaries_and_raw_html_whitespace() {
     let cells = &d.projection().tables()[0].rows[0].cells;
     assert!(!cells[0].html.as_ref().unwrap().markdown);
     assert!(cells[1].html.as_ref().unwrap().markdown);
-    assert_eq!(&source[cells[1].source_range.clone()], "\n\n**bold**\n\nnext\n\n");
+    assert_eq!(
+        &source[cells[1].source_range.clone()],
+        "\n\n**bold**\n\nnext\n\n"
+    );
     assert_eq!(&d.text()[cells[1].range.clone()], "bold\nnext");
 }
 
@@ -1405,7 +1826,10 @@ fn html_grid_quoted_utf16_retains_physical_source_ranges() {
     let d = Document::from_bytes(source.clone(), Encoding::Utf16Le, Format::Markdown).unwrap();
     let cells = &d.projection().tables()[0].rows[0].cells;
     assert_eq!(d.text(), "猫\n");
-    assert_eq!(source[cells[0].source_range.clone()], ('猫' as u16).to_le_bytes());
+    assert_eq!(
+        source[cells[0].source_range.clone()],
+        ('猫' as u16).to_le_bytes()
+    );
     assert!(cells[1].source_range.is_empty());
     assert_eq!(source, d.source_bytes());
 }
@@ -1422,23 +1846,42 @@ fn promotion_preserves_inline_styles_and_live_links_inside_and_outside_a_merge()
     let check = |d: &Document, page: &str| {
         for (label, expected) in [("outside", "x\\|y"), ("direct", "x|y"), ("label", page)] {
             let point = d.text_point(d.text().find(label).unwrap()).unwrap();
-            assert_eq!(d.link_at(point).unwrap().as_deref(), Some(expected), "{label}");
+            assert_eq!(
+                d.link_at(point).unwrap().as_deref(),
+                Some(expected),
+                "{label}"
+            );
         }
         let at = d.text().find("bold").unwrap();
-        assert!(d.projection().style_spans().iter().any(|span|
-            span.range == (at..at + 4)
-                && span.application == StyleApplication::Semantic(SemanticInlineStyle::Strong)
-        ));
+        assert!(d
+            .projection()
+            .style_spans()
+            .iter()
+            .any(|span| span.range == (at..at + 4)
+                && span.application == StyleApplication::Semantic(SemanticInlineStyle::Strong)));
     };
     check(&d, "page.md");
     let table = d.projection().tables()[0].id;
-    action(&mut d, TableEditIntent::Merge { table, rows: 1..2, columns: 0..2 });
+    action(
+        &mut d,
+        TableEditIntent::Merge {
+            table,
+            rows: 1..2,
+            columns: 0..2,
+        },
+    );
     let merged = String::from_utf8(d.source_bytes()).unwrap();
     assert!(merged.contains("<a href=\"x\\|y\">outside</a>"));
     assert!(merged.contains("[label][ref]"));
     check(&d, "page.md");
     check(&doc(&merged, Format::Markdown), "page.md");
-    check(&doc(&merged.replace("[ref]: page.md", "[ref]: new.md"), Format::Markdown), "new.md");
+    check(
+        &doc(
+            &merged.replace("[ref]: page.md", "[ref]: new.md"),
+            Format::Markdown,
+        ),
+        "new.md",
+    );
     assert!(d.undo());
     assert_eq!(d.source_bytes(), source.as_bytes());
     assert!(d.redo());
@@ -1452,11 +1895,18 @@ fn merge_rejects_a_link_that_would_spread_to_the_next_cell() {
     let mut d = doc(source, Format::Markdown);
     let table = d.projection().tables()[0].id;
     let revision = d.revision();
-    let intent = TableEditIntent::Merge { table, rows: 0..1, columns: 0..2 };
+    let intent = TableEditIntent::Merge {
+        table,
+        rows: 0..1,
+        columns: 0..2,
+    };
     assert!(d.prepare_table_edit(d.id(), revision, intent).is_err());
     assert_eq!(d.source_bytes(), source.as_bytes());
     assert_eq!(d.revision(), revision);
-    assert_eq!(d.link_at(d.text_point(0).unwrap()).unwrap().as_deref(), Some("page"));
+    assert_eq!(
+        d.link_at(d.text_point(0).unwrap()).unwrap().as_deref(),
+        Some("page")
+    );
     assert_eq!(d.link_at(d.text_point(6).unwrap()).unwrap(), None);
     assert!(!d.undo());
 }
@@ -1519,7 +1969,14 @@ fn html_grid_export_uses_roles_spans_and_safe_semantic_attributes() {
     assert!(!html.contains("<thead>"));
     assert!(html.find("<tbody>").unwrap() < html.find("<tfoot>").unwrap());
     assert_eq!(html.matches("<td ").count(), 3);
-    for attr in ["scope=\"row\"", "headers=\"name\"", "rowspan=\"2\"", "colspan=\"2\"", "width:33%", "<br>"] {
+    for attr in [
+        "scope=\"row\"",
+        "headers=\"name\"",
+        "rowspan=\"2\"",
+        "colspan=\"2\"",
+        "width:33%",
+        "<br>",
+    ] {
         assert!(html.contains(attr), "{attr}");
     }
     assert!(!html.contains("onclick"));
@@ -1528,22 +1985,34 @@ fn html_grid_export_uses_roles_spans_and_safe_semantic_attributes() {
 
 #[test]
 fn html_grid_column_headers_use_agreement_below_them_but_row_labels_do_not() {
-    let d = doc(concat!(
-        "<table><tr><td align=left>before</td><td>before</td></tr>",
-        "<tr><th>total</th><th scope=ROW>label</th></tr>",
-        "<tr align=right><td>20</td><td>30</td></tr></table>"
-    ), Format::Markdown);
+    let d = doc(
+        concat!(
+            "<table><tr><td align=left>before</td><td>before</td></tr>",
+            "<tr><th>total</th><th scope=ROW>label</th></tr>",
+            "<tr align=right><td>20</td><td>30</td></tr></table>"
+        ),
+        Format::Markdown,
+    );
     let row = &d.projection().tables()[0].rows[1];
-    assert_eq!(row.cells[0].html.as_ref().unwrap().alignment, TableAlignment::Right);
-    assert_eq!(row.cells[1].html.as_ref().unwrap().alignment, TableAlignment::Unspecified);
+    assert_eq!(
+        row.cells[0].html.as_ref().unwrap().alignment,
+        TableAlignment::Right
+    );
+    assert_eq!(
+        row.cells[1].html.as_ref().unwrap().alignment,
+        TableAlignment::Unspecified
+    );
 }
 
 #[test]
 fn html_grid_covered_slots_and_holes_never_create_logical_lines_or_caret_stops() {
-    let d = doc(concat!(
-        "<table><tr></tr><tr><td rowspan=2 colspan=2>one</td></tr>",
-        "<tr></tr><tr><td>two</td><td></td><td>three</td></tr></table>"
-    ), Format::Markdown);
+    let d = doc(
+        concat!(
+            "<table><tr></tr><tr><td rowspan=2 colspan=2>one</td></tr>",
+            "<tr></tr><tr><td>two</td><td></td><td>three</td></tr></table>"
+        ),
+        Format::Markdown,
+    );
     assert_eq!(d.text(), "one\ntwo\n\nthree");
     let grid = &d.projection().tables()[0];
     assert_eq!(grid.rows.len(), 4);
@@ -1567,9 +2036,11 @@ fn html_grid_typing_in_empty_wrappers_keeps_the_innermost_context() {
         ("<pre>&#10;", "</pre>"),
         ("<table><tr><td><b>", "</b></td></tr></table>"),
     ] {
-        let table = |content: &str| format!(
+        let table = |content: &str| {
+            format!(
             "<table><tr><td>left</td><td>{opening}{content}{closing}</td><td>right</td></tr></table>"
-        );
+        )
+        };
         let source = table("");
         let mut d = doc(&source, Format::Markdown);
         let cell = &d.projection().tables()[0].rows[0].cells[1];
@@ -1589,20 +2060,28 @@ fn html_grid_typing_in_empty_wrappers_keeps_the_innermost_context() {
 
 #[test]
 fn mixed_html_join_preserves_inline_styles_links_and_neighbors() {
-    let table = |body: &str| format!(
-        "<table><tr><td>left</td><td align='right'>{body}</td><td>right</td></tr></table>"
-    );
+    let table = |body: &str| {
+        format!("<table><tr><td>left</td><td align='right'>{body}</td><td>right</td></tr></table>")
+    };
     for (body, separator, joined) in [
         ("one\n\n**two**\n\n", " ", "one <strong>two</strong>\n\n"),
-        ("<p><b>one</b></p>\n\n[two](page.md)\n\n", "",
-            "<p><b>one</b><a href=\"page.md\">two</a></p>\n\n"),
-        ("\n\n*one*\n\n<p>two</p>", " ", "\n\n<p><em>one</em> two</p>"),
+        (
+            "<p><b>one</b></p>\n\n[two](page.md)\n\n",
+            "",
+            "<p><b>one</b><a href=\"page.md\">two</a></p>\n\n",
+        ),
+        (
+            "\n\n*one*\n\n<p>two</p>",
+            " ",
+            "\n\n<p><em>one</em> two</p>",
+        ),
     ] {
         let source = table(body);
         let mut d = doc(&source, Format::Markdown);
         assert_eq!(d.text(), "left\none\ntwo\nright");
         let at = d.text().find("\ntwo").unwrap();
-        d.replace(at..at + 1, separator).unwrap_or_else(|e| panic!("{body:?}: {e:?}"));
+        d.replace(at..at + 1, separator)
+            .unwrap_or_else(|e| panic!("{body:?}: {e:?}"));
         let expected = table(joined);
         assert_eq!(d.source_bytes(), expected.as_bytes());
         let reopened = doc(&expected, Format::Markdown);
@@ -1610,9 +2089,16 @@ fn mixed_html_join_preserves_inline_styles_links_and_neighbors() {
             assert_eq!(current.text(), format!("left\none{separator}two\nright"));
             let two = current.text().find("two").unwrap();
             let link = current.link_at(current.text_point(two).unwrap()).unwrap();
-            assert_eq!(link.as_deref(), body.contains("page.md").then_some("page.md"));
+            assert_eq!(
+                link.as_deref(),
+                body.contains("page.md").then_some("page.md")
+            );
             let styled = if body.starts_with("one") { two } else { at - 3 };
-            assert!(current.projection().style_spans().iter().any(|span| span.range.contains(&styled)));
+            assert!(current
+                .projection()
+                .style_spans()
+                .iter()
+                .any(|span| span.range.contains(&styled)));
         }
         assert!(d.undo());
         assert_eq!(d.source_bytes(), source.as_bytes());
@@ -1646,11 +2132,20 @@ fn html_grid_mixed_regions_reuse_markdown_block_grammar_within_a_single_cell() {
     let d = doc(source, Format::Markdown);
     let cells = &d.projection().tables()[0].rows[0].cells;
     let first = cells[0].html.as_ref().unwrap();
-    assert_eq!(&d.text()[cells[0].range.clone()],
-        "**literal**\nformatted\nfirst\nsecond\nquote\nlet x = \"</td>\";");
+    assert_eq!(
+        &d.text()[cells[0].range.clone()],
+        "**literal**\nformatted\nfirst\nsecond\nquote\nlet x = \"</td>\";"
+    );
     assert!(!first.markdown_at(0..2));
     assert!(first.markdown_at(12..14));
-    assert_eq!(first.blocks.iter().filter(|b| matches!(b.kind, HtmlTableBlockKind::Item { .. })).count(), 2);
+    assert_eq!(
+        first
+            .blocks
+            .iter()
+            .filter(|b| matches!(b.kind, HtmlTableBlockKind::Item { .. }))
+            .count(),
+        2
+    );
     assert_eq!(first.blocks.last().unwrap().kind, HtmlTableBlockKind::Code);
     let second = cells[1].html.as_ref().unwrap();
     assert_eq!(&d.text()[cells[1].range.clone()], "  raw\n  spacing");
@@ -1660,9 +2155,12 @@ fn html_grid_mixed_regions_reuse_markdown_block_grammar_within_a_single_cell() {
 
 #[test]
 fn html_grid_caption_without_cells_and_unclosed_neighbor_stay_in_order() {
-    for (source,text) in [
+    for (source, text) in [
         ("<table></table>", ""),
-        ("<table><caption>Only <b>caption</b></caption></table>", "Only caption")
+        (
+            "<table><caption>Only <b>caption</b></caption></table>",
+            "Only caption",
+        ),
     ] {
         let d = doc(source, Format::Markdown);
         assert_eq!(d.text(), text);
@@ -1688,8 +2186,16 @@ fn table_insertion_that_a_comment_absorbs_fails_verification() {
     let document = doc(source, Format::Markdown);
     assert!(document.can_insert_table(5..5));
     for intent in [
-        TableEditIntent::Insert { range: 5..5, columns: 2, body_rows: 1 },
-        TableEditIntent::InsertHeaderless { range: 5..5, columns: 2, body_rows: 1 },
+        TableEditIntent::Insert {
+            range: 5..5,
+            columns: 2,
+            body_rows: 1,
+        },
+        TableEditIntent::InsertHeaderless {
+            range: 5..5,
+            columns: 2,
+            body_rows: 1,
+        },
     ] {
         let error = document
             .prepare_table_edit(document.id(), document.revision(), intent.clone())

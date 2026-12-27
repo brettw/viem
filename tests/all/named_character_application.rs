@@ -1,5 +1,5 @@
-use viem_core::document::*;
 use std::ops::Range;
+use viem_core::document::*;
 
 fn open(source: &[u8], format: Format) -> Document {
     Document::from_bytes(source.to_vec(), Encoding::Utf8, format).unwrap()
@@ -34,7 +34,6 @@ fn named(document: &Document, at: usize) -> StyleId {
         .unwrap_or_else(|| "".into())
 }
 
-
 #[test]
 fn markdown_code_assignment_splits_blocks_and_clears_nested_emphasis() {
     let source = b"# Heading\n\na **bold** c\n\n- item\n- tail\n\n```\ncode body\n```";
@@ -46,8 +45,11 @@ fn markdown_code_assignment_splits_blocks_and_clears_nested_emphasis() {
     let syntax = String::from_utf8(after.clone()).unwrap();
     assert!(!syntax.contains("**"), "{syntax}");
     assert!(syntax.ends_with("```\ncode body\n```"), "{syntax}");
-    assert!(!document.projection().style_spans().iter().any(|span|
-        span.application == StyleApplication::Semantic(SemanticInlineStyle::Strong)));
+    assert!(!document
+        .projection()
+        .style_spans()
+        .iter()
+        .any(|span| span.application == StyleApplication::Semantic(SemanticInlineStyle::Strong)));
     assert_eq!(open(&after, Format::Markdown).text(), text);
     assert!(document.undo());
     assert_eq!(document.source_bytes(), source);
@@ -146,7 +148,11 @@ fn default_paragraph_clears_inline_code_without_changing_code_paragraphs() {
     assign(&mut document, 0..end, "").unwrap();
     assert_eq!(document.text(), "inline\nblock");
     assert_eq!(document.source_bytes(), b"inline\n\n```\nblock\n```");
-    assert!(!document.projection().style_spans().iter().any(|span| matches!(span.application, StyleApplication::Named(_))));
+    assert!(!document
+        .projection()
+        .style_spans()
+        .iter()
+        .any(|span| matches!(span.application, StyleApplication::Named(_))));
     assert!(document.undo());
     assert_eq!(document.source_bytes(), b"`inline`\n\n```\nblock\n```");
 }
@@ -160,13 +166,17 @@ fn markdown_partial_style_choice_clears_emphasis_only_in_selection() {
         let start = document.text().find("word").unwrap() + 1;
         assign(&mut document, start..start + 2, chosen).unwrap();
         for at in [start, start + 1] {
-            let value = DocumentLayoutStyles::semantic_character_at(document.projection(), at, false).unwrap();
+            let value =
+                DocumentLayoutStyles::semantic_character_at(document.projection(), at, false)
+                    .unwrap();
             assert!(!value.bold);
             assert_eq!(value.slant, FontSlant::Upright);
             assert_eq!(named(&document, at).0, chosen);
         }
         for at in [start - 1, start + 2] {
-            let value = DocumentLayoutStyles::semantic_character_at(document.projection(), at, false).unwrap();
+            let value =
+                DocumentLayoutStyles::semantic_character_at(document.projection(), at, false)
+                    .unwrap();
             assert!(value.bold);
             assert_eq!(value.slant, FontSlant::Italic);
         }
@@ -175,4 +185,3 @@ fn markdown_partial_style_choice_clears_emphasis_only_in_selection() {
         assert_eq!(document.source_bytes(), source);
     }
 }
-

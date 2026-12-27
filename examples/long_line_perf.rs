@@ -29,7 +29,10 @@ impl Series {
         let mut sorted = self.0.clone();
         sorted.sort_by(f64::total_cmp);
         let at = |fraction: f64| {
-            sorted.get(((sorted.len() as f64 - 1.) * fraction).round() as usize).copied().unwrap_or(0.)
+            sorted
+                .get(((sorted.len() as f64 - 1.) * fraction).round() as usize)
+                .copied()
+                .unwrap_or(0.)
         };
         json!({"count": sorted.len(), "p50_ms": at(0.5), "p95_ms": at(0.95),
                "max_ms": sorted.last().copied().unwrap_or(0.), "total_ms": sorted.iter().sum::<f64>()})
@@ -86,9 +89,17 @@ fn settle_all_syntax(core: &mut Editor) -> (f64, u64) {
     let before = core.syntax_statistics().publications;
     let mut idle = 0;
     while started.elapsed() < Duration::from_secs(60) && idle < 500 {
-        if core.poll_syntax() { idle = 0 } else { idle += 1; std::thread::sleep(Duration::from_millis(1)) }
+        if core.poll_syntax() {
+            idle = 0
+        } else {
+            idle += 1;
+            std::thread::sleep(Duration::from_millis(1))
+        }
     }
-    (started.elapsed().as_secs_f64() * 1000., core.syntax_statistics().publications - before)
+    (
+        started.elapsed().as_secs_f64() * 1000.,
+        core.syntax_statistics().publications - before,
+    )
 }
 
 fn fill(target: usize, mut piece: impl FnMut(usize) -> String) -> String {
@@ -102,21 +113,46 @@ fn fill(target: usize, mut piece: impl FnMut(usize) -> String) -> String {
 }
 
 fn fixture(scenario: &str, size: usize) -> (String, Format, &'static str) {
-    const WORDS: [&str; 12] = ["lorem", "ipsum", "dolor", "sit", "amet,", "consectetur",
-        "adipiscing", "elit.", "Sed", "do", "eiusmod", "tempor"];
+    const WORDS: [&str; 12] = [
+        "lorem",
+        "ipsum",
+        "dolor",
+        "sit",
+        "amet,",
+        "consectetur",
+        "adipiscing",
+        "elit.",
+        "Sed",
+        "do",
+        "eiusmod",
+        "tempor",
+    ];
     match scenario {
-        "prose" => (fill(size, |i| format!("{} ", WORDS[i % WORDS.len()])) + "\n", Format::PlainText, "probe.txt"),
+        "prose" => (
+            fill(size, |i| format!("{} ", WORDS[i % WORDS.len()])) + "\n",
+            Format::PlainText,
+            "probe.txt",
+        ),
         "word" => ("x".repeat(size) + "\n", Format::PlainText, "probe.txt"),
         "json" => {
-            let body = fill(size, |i| format!(
-                "{{\"id\":{i},\"name\":\"item {i}\",\"tags\":[\"a\",\"b\"],\"value\":{}.5,\"ok\":true}},", i % 97));
+            let body = fill(size, |i| {
+                format!(
+                "{{\"id\":{i},\"name\":\"item {i}\",\"tags\":[\"a\",\"b\"],\"value\":{}.5,\"ok\":true}},", i % 97)
+            });
             (format!("[{}{{}}]\n", body), Format::Code, "probe.json")
         }
-        "js" => (fill(size, |i| format!(
-            "function f{i}(a,b){{var s=\"str{i}\";return a+b*{i}/2;}}if(x>{i}){{y=f{i}(x,{i});}}")) + "\n",
-            Format::Code, "probe.js"),
+        "js" => (
+            fill(size, |i| {
+                format!(
+            "function f{i}(a,b){{var s=\"str{i}\";return a+b*{i}/2;}}if(x>{i}){{y=f{i}(x,{i});}}")
+            }) + "\n",
+            Format::Code,
+            "probe.js",
+        ),
         "mixed" => {
-            let short: String = (0..500).map(|i| format!("const line{i} = {i}; // ordinary\n")).collect();
+            let short: String = (0..500)
+                .map(|i| format!("const line{i} = {i}; // ordinary\n"))
+                .collect();
             let long = fill(size, |i| format!("f{i}(a,b);"));
             (format!("{short}{long}\n{short}"), Format::Code, "probe.js")
         }
@@ -138,7 +174,10 @@ fn main() {
 
     let started = Instant::now();
     let document = Document::from_bytes(source.into_bytes(), Encoding::Utf8, format).unwrap();
-    report.insert("open_ms".into(), json!(started.elapsed().as_secs_f64() * 1000.));
+    report.insert(
+        "open_ms".into(),
+        json!(started.elapsed().as_secs_f64() * 1000.),
+    );
     let mut core = Core::new(document);
     core.initialize_code_detection(filename, false).unwrap();
     if !syntax {
@@ -162,9 +201,15 @@ fn main() {
             text(&mut core, view, &(long_line + 1).to_string());
             key(&mut core, view, Key::Enter);
         }
-        section.insert("first_view_ms".into(), json!(started.elapsed().as_secs_f64() * 1000.));
+        section.insert(
+            "first_view_ms".into(),
+            json!(started.elapsed().as_secs_f64() * 1000.),
+        );
         if syntax {
-            section.insert("first_visible_syntax_ms".into(), json!(settle_visible_syntax(&mut core, view)));
+            section.insert(
+                "first_visible_syntax_ms".into(),
+                json!(settle_visible_syntax(&mut core, view)),
+            );
         }
 
         if !wrap {
@@ -173,20 +218,33 @@ fn main() {
             let mut left = 0.;
             for _ in 0..300 {
                 left += 60.;
-                time(&mut wheel, "wheel", || core.handle(view, CoreEvent::SetViewportOrigin { left, top: None }).unwrap());
+                time(&mut wheel, "wheel", || {
+                    core.handle(view, CoreEvent::SetViewportOrigin { left, top: None })
+                        .unwrap()
+                });
             }
             section.insert("horizontal_wheel".into(), wheel.summary());
             let state = core.viewport_state(view).unwrap();
-            let maximum = state.maximum_left().unwrap_or(state.estimated_maximum_left());
+            let maximum = state
+                .maximum_left()
+                .unwrap_or(state.estimated_maximum_left());
             section.insert("maximum_left".into(), json!(maximum));
-            section.insert("maximum_left_exact".into(), json!(state.maximum_left().is_some()));
+            section.insert(
+                "maximum_left_exact".into(),
+                json!(state.maximum_left().is_some()),
+            );
             let mut jumps = Series::default();
             let mut visible_syntax = Series::default();
             for fraction in [0.5, 1.0, 0.25, 0.75, 0.0, 1.0] {
                 let left = maximum * fraction;
-                time(&mut jumps, "scrollbar jump", || core.handle(view, CoreEvent::SetViewportOrigin { left, top: None }).unwrap());
+                time(&mut jumps, "scrollbar jump", || {
+                    core.handle(view, CoreEvent::SetViewportOrigin { left, top: None })
+                        .unwrap()
+                });
                 if syntax {
-                    visible_syntax.0.push(settle_visible_syntax(&mut core, view));
+                    visible_syntax
+                        .0
+                        .push(settle_visible_syntax(&mut core, view));
                 }
             }
             section.insert("horizontal_jump".into(), jumps.summary());
@@ -198,7 +256,10 @@ fn main() {
             let mut left = maximum;
             for _ in 0..100 {
                 left -= 60.;
-                time(&mut wheel_end, "wheel end", || core.handle(view, CoreEvent::SetViewportOrigin { left, top: None }).unwrap());
+                time(&mut wheel_end, "wheel end", || {
+                    core.handle(view, CoreEvent::SetViewportOrigin { left, top: None })
+                        .unwrap()
+                });
             }
             section.insert("horizontal_wheel_near_end".into(), wheel_end.summary());
         } else {
@@ -206,17 +267,38 @@ fn main() {
             let mut top = 0.;
             for _ in 0..300 {
                 top += 60.;
-                time(&mut wheel, "wheel", || core.handle(view, CoreEvent::SetViewportOrigin { left: 0., top: Some(top) }).unwrap());
+                time(&mut wheel, "wheel", || {
+                    core.handle(
+                        view,
+                        CoreEvent::SetViewportOrigin {
+                            left: 0.,
+                            top: Some(top),
+                        },
+                    )
+                    .unwrap()
+                });
             }
             section.insert("vertical_wheel".into(), wheel.summary());
             let state = core.viewport_state(view).unwrap();
             let maximum = state.maximum_top().unwrap_or(state.estimated_maximum_top());
             section.insert("maximum_top".into(), json!(maximum));
-            section.insert("maximum_top_exact".into(), json!(state.maximum_top().is_some()));
+            section.insert(
+                "maximum_top_exact".into(),
+                json!(state.maximum_top().is_some()),
+            );
             let mut jumps = Series::default();
             for fraction in [0.5, 1.0, 0.25, 0.75, 0.0, 1.0] {
                 let top = maximum * fraction;
-                time(&mut jumps, "scrollbar jump", || core.handle(view, CoreEvent::SetViewportOrigin { left: 0., top: Some(top) }).unwrap());
+                time(&mut jumps, "scrollbar jump", || {
+                    core.handle(
+                        view,
+                        CoreEvent::SetViewportOrigin {
+                            left: 0.,
+                            top: Some(top),
+                        },
+                    )
+                    .unwrap()
+                });
             }
             section.insert("vertical_jump".into(), jumps.summary());
             let mut page = Series::default();
@@ -247,7 +329,10 @@ fn main() {
         if wrap {
             let mut rows = Series::default();
             for _ in 0..50 {
-                time(&mut rows, "gj", || { key(&mut core, view, Key::Char('g')); key(&mut core, view, Key::Char('j')) });
+                time(&mut rows, "gj", || {
+                    key(&mut core, view, Key::Char('g'));
+                    key(&mut core, view, Key::Char('j'))
+                });
             }
             section.insert("row_motion".into(), rows.summary());
         }
@@ -261,20 +346,30 @@ fn main() {
         text(&mut core, view, &middle);
         key(&mut core, view, Key::Char('0'));
         key(&mut core, view, Key::Char('i'));
-        let repeat = std::env::var("VIEM_LLP_TYPE_REPEAT").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
+        let repeat = std::env::var("VIEM_LLP_TYPE_REPEAT")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1);
         for character in "quick brown fox ".repeat(repeat).chars() {
-            time(&mut typing, "type", || text(&mut core, view, &character.to_string()));
+            time(&mut typing, "type", || {
+                text(&mut core, view, &character.to_string())
+            });
         }
         key(&mut core, view, Key::Escape);
         key(&mut core, view, Key::Char('A'));
         for character in "jumps over ".repeat(repeat).chars() {
-            time(&mut typing_end, "type end", || text(&mut core, view, &character.to_string()));
+            time(&mut typing_end, "type end", || {
+                text(&mut core, view, &character.to_string())
+            });
         }
         key(&mut core, view, Key::Escape);
         section.insert("type_line_start".into(), typing.summary());
         section.insert("type_line_end".into(), typing_end.summary());
         if syntax {
-            section.insert("edit_visible_syntax_ms".into(), json!(settle_visible_syntax(&mut core, view)));
+            section.insert(
+                "edit_visible_syntax_ms".into(),
+                json!(settle_visible_syntax(&mut core, view)),
+            );
         }
         let mut undo = Series::default();
         for _ in 0..2 {
@@ -286,7 +381,10 @@ fn main() {
     }
     if syntax {
         let (ms, publications) = settle_all_syntax(&mut core);
-        report.insert("syntax_settle_all".into(), json!({"ms": ms, "publications": publications}));
+        report.insert(
+            "syntax_settle_all".into(),
+            json!({"ms": ms, "publications": publications}),
+        );
         let statistics = core.syntax_statistics();
         report.insert("syntax_statistics".into(), json!({"requests": statistics.requests,
             "publications": statistics.publications, "stale_rejections": statistics.stale_rejections}));
@@ -294,7 +392,8 @@ fn main() {
     let output = serde_json::to_string_pretty(&json!({
         "scenario": scenario, "source_bytes": source_bytes,
         "total_ms": total.elapsed().as_secs_f64() * 1000., "results": report,
-    })).unwrap();
+    }))
+    .unwrap();
     if let Some(path) = args.get(3) {
         std::fs::write(path, &output).unwrap();
     }

@@ -6,14 +6,46 @@ use crate::vimscript::exec::{Capture, Runtime, ScriptHost};
 use crate::vimscript::value::{values_equal, Funcref, Value};
 
 pub(super) const NAMES: &[&str] = &[
-    "exists", "has", "function", "funcref", "call", "execute", "eval", "confirm", "input",
-    "inputlist", "inputsecret", "inputdialog", "inputsave", "inputrestore", "getchar", "getcharstr",
-    "getcharmod", "assert_equal", "assert_notequal", "assert_true", "assert_false", "assert_match",
-    "assert_notmatch", "assert_report", "assert_inrange", "assert_exception", "assert_fails",
-    "getscriptinfo", "exists_compiled", "test_null_list", "test_null_dict", "test_null_string",
+    "exists",
+    "has",
+    "function",
+    "funcref",
+    "call",
+    "execute",
+    "eval",
+    "confirm",
+    "input",
+    "inputlist",
+    "inputsecret",
+    "inputdialog",
+    "inputsave",
+    "inputrestore",
+    "getchar",
+    "getcharstr",
+    "getcharmod",
+    "assert_equal",
+    "assert_notequal",
+    "assert_true",
+    "assert_false",
+    "assert_match",
+    "assert_notmatch",
+    "assert_report",
+    "assert_inrange",
+    "assert_exception",
+    "assert_fails",
+    "getscriptinfo",
+    "exists_compiled",
+    "test_null_list",
+    "test_null_dict",
+    "test_null_string",
 ];
 
-pub(super) fn call(rt: &mut Runtime, host: &mut dyn ScriptHost, name: &str, args: &[Value]) -> Option<EvalResult<Value>> {
+pub(super) fn call(
+    rt: &mut Runtime,
+    host: &mut dyn ScriptHost,
+    name: &str,
+    args: &[Value],
+) -> Option<EvalResult<Value>> {
     Some(match name {
         "exists" | "exists_compiled" => arity(name, args, 1, 1).and_then(|()| exists(rt, host, &text(args, 0)?).map(Value::Number)),
         "has" => arity(name, args, 1, 2).and_then(|()| {
@@ -198,7 +230,11 @@ fn assert_failure(rt: &mut Runtime, message: Option<&Value>, default: String) ->
         None => default,
     };
     let point = rt.throwpoint();
-    let entry = if point.is_empty() { text } else { format!("{point}: {text}") };
+    let entry = if point.is_empty() {
+        text
+    } else {
+        format!("{point}: {text}")
+    };
     if let Value::List(errors) = rt.state.vvar("errors") {
         errors.push(Value::String(entry.into()));
     }
@@ -207,7 +243,11 @@ fn assert_failure(rt: &mut Runtime, message: Option<&Value>, default: String) ->
 
 fn execute(rt: &mut Runtime, host: &mut dyn ScriptHost, args: &[Value]) -> EvalResult<Value> {
     let commands: Vec<String> = match &args[0] {
-        Value::List(list) => list.snapshot().iter().map(|item| item.to_text()).collect::<Result<_, _>>()?,
+        Value::List(list) => list
+            .snapshot()
+            .iter()
+            .map(|item| item.to_text())
+            .collect::<Result<_, _>>()?,
         other => other.to_text()?.split('\n').map(str::to_string).collect(),
     };
     let mode = match args.get(1) {
@@ -215,7 +255,10 @@ fn execute(rt: &mut Runtime, host: &mut dyn ScriptHost, args: &[Value]) -> EvalR
         None => "silent".into(),
     };
     let silent_errors = mode == "silent!";
-    rt.captures.push(Capture { text: Vec::new(), silent: !mode.is_empty() });
+    rt.captures.push(Capture {
+        text: Vec::new(),
+        silent: !mode.is_empty(),
+    });
     if silent_errors {
         rt.emsg_silent += 1;
     }
@@ -239,13 +282,23 @@ fn execute(rt: &mut Runtime, host: &mut dyn ScriptHost, args: &[Value]) -> EvalR
     Ok(Value::String(capture.text.into()))
 }
 
-fn function(rt: &mut Runtime, host: &mut dyn ScriptHost, args: &[Value], capture: bool) -> EvalResult<Value> {
+fn function(
+    rt: &mut Runtime,
+    host: &mut dyn ScriptHost,
+    args: &[Value],
+    capture: bool,
+) -> EvalResult<Value> {
     let (mut bound_args, mut bound_dict) = (Vec::new(), None);
     for extra in &args[1..] {
         match extra {
             Value::List(list) => bound_args = list.snapshot(),
             Value::Dict(dict) => bound_dict = Some(dict.clone()),
-            _ => return Err(Fail::Error(VimError::new(923, "Second argument of function() must be a list or a dict"))),
+            _ => {
+                return Err(Fail::Error(VimError::new(
+                    923,
+                    "Second argument of function() must be a list or a dict",
+                )))
+            }
         }
     }
     let base = match &args[0] {
@@ -256,19 +309,32 @@ fn function(rt: &mut Runtime, host: &mut dyn ScriptHost, args: &[Value], capture
             }
             let canonical = rt.canonical_function_name(name.as_bytes());
             let exists = rt.state.function(canonical.as_bytes()).is_some()
-                || (crate::vimscript::exec::is_builtin_name(name.as_bytes()) && (super::is_implemented(&name.to_str_lossy()) || host.has_function(&name.to_str_lossy()) || super::is_vim_builtin(&name.to_str_lossy())))
+                || (crate::vimscript::exec::is_builtin_name(name.as_bytes())
+                    && (super::is_implemented(&name.to_str_lossy())
+                        || host.has_function(&name.to_str_lossy())
+                        || super::is_vim_builtin(&name.to_str_lossy())))
                 || name.as_bytes().contains(&b'#');
             if !exists || (capture && rt.state.function(canonical.as_bytes()).is_none()) {
-                return Err(Fail::Error(VimError::new(700, format!("Unknown function: {}", name.to_str_lossy()))));
+                return Err(Fail::Error(VimError::new(
+                    700,
+                    format!("Unknown function: {}", name.to_str_lossy()),
+                )));
             }
             Funcref::named(canonical)
         }
         _ => return Err(Fail::Error(VimError::new(129, "Function name required"))),
     };
     let base = if capture && base.specialization().is_none() {
-        let function = rt.state.function(base.name().as_bytes()).ok_or_else(|| VimError::new(700, format!("Unknown function: {}", base.name().to_str_lossy())))?;
+        let function = rt.state.function(base.name().as_bytes()).ok_or_else(|| {
+            VimError::new(
+                700,
+                format!("Unknown function: {}", base.name().to_str_lossy()),
+            )
+        })?;
         base.specialized(function)
-    } else { base };
+    } else {
+        base
+    };
     if bound_args.is_empty() && bound_dict.is_none() {
         return Ok(Value::Funcref(base));
     }
@@ -321,9 +387,18 @@ pub(crate) fn exists(rt: &mut Runtime, host: &mut dyn ScriptHost, query: &str) -
                 return Ok(1);
             }
         }
-        let Some(full) = crate::vimscript::excmds::lookup(name) else { return Ok(0) };
-        let implemented = crate::vimscript::commands::engine_command(full) || host.command_exists(full);
-        return Ok(if !implemented { 0 } else if full == name { 2 } else { 1 });
+        let Some(full) = crate::vimscript::excmds::lookup(name) else {
+            return Ok(0);
+        };
+        let implemented =
+            crate::vimscript::commands::engine_command(full) || host.command_exists(full);
+        return Ok(if !implemented {
+            0
+        } else if full == name {
+            2
+        } else {
+            1
+        });
     }
     if let Some(rest) = query.strip_prefix('#') {
         return Ok(autocmd_exists(rt, rest) as i64);
@@ -337,7 +412,9 @@ pub(crate) fn exists(rt: &mut Runtime, host: &mut dyn ScriptHost, query: &str) -
         rt.emsg_silent += 1;
         let mut eval = crate::vimscript::expr::Eval::new(rt, host, bytes, 0, true);
         let result: EvalResult<bool> = (|| {
-            let Some(name) = eval.parse_name()? else { return Ok(false) };
+            let Some(name) = eval.parse_name()? else {
+                return Ok(false);
+            };
             if name.is_empty() {
                 return Ok(false);
             }
@@ -358,7 +435,8 @@ pub(crate) fn exists(rt: &mut Runtime, host: &mut dyn ScriptHost, query: &str) -
 fn autocmd_exists(rt: &mut Runtime, query: &str) -> bool {
     // "#event", "#group", "#group#event", "#group#event#pattern", "##event"
     if let Some(event) = query.strip_prefix('#') {
-        return crate::vimscript::autocmd::event_index(event).is_some_and(crate::vimscript::autocmd::is_fired);
+        return crate::vimscript::autocmd::event_index(event)
+            .is_some_and(crate::vimscript::autocmd::is_fired);
     }
     let parts: Vec<&str> = query.split('#').collect();
     let table = rt.state.autocmds();
@@ -369,12 +447,16 @@ fn autocmd_exists(rt: &mut Runtime, query: &str) -> bool {
     if rest.is_empty() {
         return group.is_some();
     }
-    let Some(event) = crate::vimscript::autocmd::event_index(rest[0]) else { return false };
+    let Some(event) = crate::vimscript::autocmd::event_index(rest[0]) else {
+        return false;
+    };
     table.entries().iter().any(|entry| {
         entry.event == event
             && group.is_none_or(|group| entry.group == group)
             && rest.get(1).is_none_or(|pattern| match &entry.pattern {
-                crate::vimscript::autocmd::AutocmdPattern::Pattern(own) => crate::vimscript::autocmd::pattern_matches(own, pattern, true),
+                crate::vimscript::autocmd::AutocmdPattern::Pattern(own) => {
+                    crate::vimscript::autocmd::pattern_matches(own, pattern, true)
+                }
                 crate::vimscript::autocmd::AutocmdPattern::Buffer => *pattern == "<buffer>",
             })
     })
@@ -387,10 +469,17 @@ pub(crate) fn has(host: &dyn ScriptHost, feature: &str) -> bool {
     }
     let lower = feature.to_ascii_lowercase();
     if let Some(patch) = lower.strip_prefix("patch-") {
-        let mut parts = patch.split('.').map(|part| part.parse::<i64>().unwrap_or(i64::MAX));
-        let (major, minor, number) = (parts.next().unwrap_or(0), parts.next().unwrap_or(0), parts.next().unwrap_or(0));
+        let mut parts = patch
+            .split('.')
+            .map(|part| part.parse::<i64>().unwrap_or(i64::MAX));
+        let (major, minor, number) = (
+            parts.next().unwrap_or(0),
+            parts.next().unwrap_or(0),
+            parts.next().unwrap_or(0),
+        );
         let version = major * 100 + minor;
-        return version < crate::vimscript::vvars::VERSION || (version == crate::vimscript::vvars::VERSION && number == 0);
+        return version < crate::vimscript::vvars::VERSION
+            || (version == crate::vimscript::vvars::VERSION && number == 0);
     }
     if let Some(number) = lower.strip_prefix("patch") {
         return number.parse::<i64>().is_ok_and(|number| number == 0);
@@ -398,34 +487,91 @@ pub(crate) fn has(host: &dyn ScriptHost, feature: &str) -> bool {
     let macos = cfg!(target_os = "macos");
     let windows = cfg!(windows);
     match lower.as_str() {
-        "vim9script" | "eval" | "autocmd" | "syntax" | "user_commands" | "lambda" | "float" | "num64" | "multi_byte"
-        | "multi_byte_encoding" | "insert_expand" | "listcmds" | "localmap" | "modify_fname" | "mouse"
-        | "path_extra" | "reltime" | "vertsplit" | "windows" | "cmdline_compl" | "cmdline_hist"
-        | "comments" | "extra_search" | "file_in_path" | "find_in_path" | "jumplist" | "linebreak"
-        | "clipboard" | "clipboard_working" | "gui" | "gui_running" | "iconv" | "wildignore"
-        | "byte_offset" | "termguicolors" | "smartindent" | "textobjects" | "visual" | "visualextra"
-        | "virtualedit" | "wildmenu" | "keymap" | "title" | "statusline" | "user-commands" | "vreplace"
-        | "unicode" | "emacs_tags" | "dialog_con" | "builtin_terms" | "gettext" | "modify-fname"
-        | "fork" | "startuptime" | "viem" | "digraphs" | "scrollbind" | "cursorbind" | "autochdir"
-        | "smarttab" | "mksession" | "quickfix" | "postscript" => !matches!(lower.as_str(), "quickfix" | "postscript" | "mksession"),
+        "vim9script"
+        | "eval"
+        | "autocmd"
+        | "syntax"
+        | "user_commands"
+        | "lambda"
+        | "float"
+        | "num64"
+        | "multi_byte"
+        | "multi_byte_encoding"
+        | "insert_expand"
+        | "listcmds"
+        | "localmap"
+        | "modify_fname"
+        | "mouse"
+        | "path_extra"
+        | "reltime"
+        | "vertsplit"
+        | "windows"
+        | "cmdline_compl"
+        | "cmdline_hist"
+        | "comments"
+        | "extra_search"
+        | "file_in_path"
+        | "find_in_path"
+        | "jumplist"
+        | "linebreak"
+        | "clipboard"
+        | "clipboard_working"
+        | "gui"
+        | "gui_running"
+        | "iconv"
+        | "wildignore"
+        | "byte_offset"
+        | "termguicolors"
+        | "smartindent"
+        | "textobjects"
+        | "visual"
+        | "visualextra"
+        | "virtualedit"
+        | "wildmenu"
+        | "keymap"
+        | "title"
+        | "statusline"
+        | "user-commands"
+        | "vreplace"
+        | "unicode"
+        | "emacs_tags"
+        | "dialog_con"
+        | "builtin_terms"
+        | "gettext"
+        | "modify-fname"
+        | "fork"
+        | "startuptime"
+        | "viem"
+        | "digraphs"
+        | "scrollbind"
+        | "cursorbind"
+        | "autochdir"
+        | "smarttab"
+        | "mksession"
+        | "quickfix"
+        | "postscript" => !matches!(lower.as_str(), "quickfix" | "postscript" | "mksession"),
         "mac" | "macunix" | "osx" | "osxdarwin" | "bsd" => macos,
         "unix" => !windows,
-        "win32" | "win64" | "win95" | "win16" | "win32unix" | "gui_win32" | "gui_win64" => windows && lower != "win32unix",
+        "win32" | "win64" | "win95" | "win16" | "win32unix" | "gui_win32" | "gui_win64" => {
+            windows && lower != "win32unix"
+        }
         "fname_case" => !macos && !windows,
-        "gui_macvim" | "gui_gtk" | "gui_gtk2" | "gui_gtk3" | "gui_gnome" | "gui_kde" | "gui_motif" | "gui_athena" | "gui_photon"
-        | "gui_haiku" | "nvim" | "terminal" | "job" | "channel" | "timers" | "python"
-        | "python3" | "pythonx" | "python_compiled" | "python3_compiled" | "perl" | "lua" | "ruby"
-        | "tcl" | "mzscheme" | "spell" | "conceal" | "signs" | "folding" | "diff" | "cscope"
-        | "netbeans_intg" | "netbeans_enabled" | "balloon_eval" | "balloon_eval_term" | "balloon_multiline"
+        "gui_macvim" | "gui_gtk" | "gui_gtk2" | "gui_gtk3" | "gui_gnome" | "gui_kde"
+        | "gui_motif" | "gui_athena" | "gui_photon" | "gui_haiku" | "nvim" | "terminal" | "job"
+        | "channel" | "timers" | "python" | "python3" | "pythonx" | "python_compiled"
+        | "python3_compiled" | "perl" | "lua" | "ruby" | "tcl" | "mzscheme" | "spell"
+        | "conceal" | "signs" | "folding" | "diff" | "cscope" | "netbeans_intg"
+        | "netbeans_enabled" | "balloon_eval" | "balloon_eval_term" | "balloon_multiline"
         | "dialog_gui" | "menu" | "toolbar" | "xterm_clipboard" | "clientserver" | "sound"
         | "popupwin" | "textprop" | "langmap" | "persistent_undo" | "viminfo" | "writebackup"
         | "arabic" | "rightleft" | "farsi" | "crypt" | "sodium" | "acl" | "beval" | "browse"
-        | "cindent" | "lispindent" | "libcall" | "printer" | "profile" | "vertsplit_bar" | "wayland"
-        | "x11" | "xim" | "xfontset" | "xpm" | "xsmp" | "tabpanel" | "tag_binary" | "tag_old_static"
-        | "cmdwin" | "ole" | "gui_tabline" | "showcmd" | "ruler" | "spell_suggest" | "vim_starting"
-        | "hangul_input" | "mouse_dec" | "mouse_gpm" | "mouse_jsbterm" | "mouse_netterm"
-        | "mouse_pterm" | "mouse_sgr" | "mouse_sysmouse" | "mouse_urxvt" | "mouse_xterm" | "mouseshape"
-        | "multi_lang" | "ttyin" | "ttyout" | "xattr" | "vtp" | "filterpipe" | "dnd" | "eval_quoted" => false,
+        | "cindent" | "lispindent" | "libcall" | "printer" | "profile" | "vertsplit_bar"
+        | "wayland" | "x11" | "xim" | "xfontset" | "xpm" | "xsmp" | "tabpanel" | "tag_binary"
+        | "tag_old_static" | "cmdwin" | "ole" | "gui_tabline" | "showcmd" | "ruler"
+        | "spell_suggest" | "vim_starting" | "hangul_input" | "mouse_dec" | "mouse_gpm"
+        | "mouse_jsbterm" | "mouse_netterm" | "mouse_pterm" | "mouse_sgr" | "mouse_sysmouse"
+        | "mouse_urxvt" | "mouse_xterm" | "mouseshape" | "multi_lang" | "ttyin" | "ttyout"
+        | "xattr" | "vtp" | "filterpipe" | "dnd" | "eval_quoted" => false,
         _ => false,
     }
 }

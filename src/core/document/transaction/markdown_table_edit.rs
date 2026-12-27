@@ -478,11 +478,7 @@ impl Document {
                 target_column = columns.start;
             }
             TableEditIntent::ClearCells { rows, columns, .. }
-            | TableEditIntent::ReplaceCells {
-                rows,
-                columns,
-                ..
-            }
+            | TableEditIntent::ReplaceCells { rows, columns, .. }
             | TableEditIntent::SetCellsSemanticStyle { rows, columns, .. }
             | TableEditIntent::SetCellsInlineProperty { rows, columns, .. }
             | TableEditIntent::SetCellsStrikethrough { rows, columns, .. }

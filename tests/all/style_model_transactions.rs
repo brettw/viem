@@ -1,12 +1,12 @@
+use std::collections::BTreeSet;
 use viem_core::document::{
     BlockProperties, BlockRole, BlockStyle, CharacterProperties, CharacterStyle,
     ConfigurationStyleIntent, Document, Encoding, FileFormat, Format, ModelChangeKind,
     ModelTransactionError, PersistedStyleIntent, PipelineCapabilityDecision, PipelineEditIntent,
-    StyleDefinitionEdit, StyleDefinitionMetadata,
-    StyleError, StyleId, StyleInvalidationEffect, StyleModelIntent, StyleModelRequest,
-    StyleProperty, StyleTransactionError, TextEdit, TextRange, UnsupportedEditReason,
+    StyleDefinitionEdit, StyleDefinitionMetadata, StyleError, StyleId, StyleInvalidationEffect,
+    StyleModelIntent, StyleModelRequest, StyleProperty, StyleTransactionError, TextEdit, TextRange,
+    UnsupportedEditReason,
 };
-use std::collections::BTreeSet;
 
 fn request(document: &Document, intent: StyleModelIntent) -> StyleModelRequest {
     StyleModelRequest::new(document.id(), document.revision(), intent)
@@ -645,37 +645,111 @@ fn clearing_a_character_override_reports_contextual_heading_metric_changes() {
     use viem_core::layout::DocumentLayoutStyles;
     for inherited_from_parent in [false, true] {
         let source = b"# `head`\n\n`body`";
-        let mut document = Document::from_bytes(source.to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
-        let target = if inherited_from_parent { "CodeParent" } else { "Code" };
+        let mut document =
+            Document::from_bytes(source.to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
+        let target = if inherited_from_parent {
+            "CodeParent"
+        } else {
+            "Code"
+        };
         if inherited_from_parent {
-            document.apply_style_request(configure(&document,
-                ConfigurationStyleIntent::EditDefinition(StyleDefinitionEdit::InsertCharacter {
-                    style: CharacterStyle { id: target.into(), based_on: None, properties: CharacterProperties {
-                        size: Some((14.0).into()), ..Default::default()
-                    } },
-                    metadata: StyleDefinitionMetadata::generated("Code parent"),
-                }))).unwrap();
+            document
+                .apply_style_request(configure(
+                    &document,
+                    ConfigurationStyleIntent::EditDefinition(
+                        StyleDefinitionEdit::InsertCharacter {
+                            style: CharacterStyle {
+                                id: target.into(),
+                                based_on: None,
+                                properties: CharacterProperties {
+                                    size: Some((14.0).into()),
+                                    ..Default::default()
+                                },
+                            },
+                            metadata: StyleDefinitionMetadata::generated("Code parent"),
+                        },
+                    ),
+                ))
+                .unwrap();
         }
-        let mut code = document.projection().style_sheet().character_style(&"Code".into()).unwrap().clone();
+        let mut code = document
+            .projection()
+            .style_sheet()
+            .character_style(&"Code".into())
+            .unwrap()
+            .clone();
         code.based_on = inherited_from_parent.then(|| target.into());
         code.properties.size = (!inherited_from_parent).then_some(14.0.into());
-        document.apply_style_request(configure(&document,
-            ConfigurationStyleIntent::EditDefinition(StyleDefinitionEdit::UpdateCharacter(code)))).unwrap();
-        assert_eq!(DocumentLayoutStyles::character_at(document.projection(), 0, false).unwrap().size, 14.0);
-        assert_eq!(DocumentLayoutStyles::character_at(document.projection(), 5, false).unwrap().size, 14.0);
-        let mut style = document.projection().style_sheet().character_style(&target.into()).unwrap().clone();
+        document
+            .apply_style_request(configure(
+                &document,
+                ConfigurationStyleIntent::EditDefinition(StyleDefinitionEdit::UpdateCharacter(
+                    code,
+                )),
+            ))
+            .unwrap();
+        assert_eq!(
+            DocumentLayoutStyles::character_at(document.projection(), 0, false)
+                .unwrap()
+                .size,
+            14.0
+        );
+        assert_eq!(
+            DocumentLayoutStyles::character_at(document.projection(), 5, false)
+                .unwrap()
+                .size,
+            14.0
+        );
+        let mut style = document
+            .projection()
+            .style_sheet()
+            .character_style(&target.into())
+            .unwrap()
+            .clone();
         style.properties.size = None;
-        let committed = document.apply_style_request(configure(&document,
-            ConfigurationStyleIntent::EditDefinition(StyleDefinitionEdit::UpdateCharacter(style)))).unwrap();
+        let committed = document
+            .apply_style_request(configure(
+                &document,
+                ConfigurationStyleIntent::EditDefinition(StyleDefinitionEdit::UpdateCharacter(
+                    style,
+                )),
+            ))
+            .unwrap();
         let change = committed.summary().style_change().unwrap();
-        assert_eq!(change.changed_properties(), &BTreeSet::from([StyleProperty::CharacterSize]));
-        assert_eq!(change.invalidation_effects(), &BTreeSet::from([StyleInvalidationEffect::Shaping]));
-        assert!(change.affected_character_styles().contains(&StyleId::from("Code")));
-        assert!(change.affected_ranges().iter().any(|range| range.start == 0 && range.end >= 4));
-        assert_eq!(DocumentLayoutStyles::character_at(document.projection(), 0, false).unwrap().size, 24.0);
-        assert_eq!(DocumentLayoutStyles::character_at(document.projection(), 5, false).unwrap().size, 14.0);
+        assert_eq!(
+            change.changed_properties(),
+            &BTreeSet::from([StyleProperty::CharacterSize])
+        );
+        assert_eq!(
+            change.invalidation_effects(),
+            &BTreeSet::from([StyleInvalidationEffect::Shaping])
+        );
+        assert!(change
+            .affected_character_styles()
+            .contains(&StyleId::from("Code")));
+        assert!(change
+            .affected_ranges()
+            .iter()
+            .any(|range| range.start == 0 && range.end >= 4));
+        assert_eq!(
+            DocumentLayoutStyles::character_at(document.projection(), 0, false)
+                .unwrap()
+                .size,
+            24.0
+        );
+        assert_eq!(
+            DocumentLayoutStyles::character_at(document.projection(), 5, false)
+                .unwrap()
+                .size,
+            14.0
+        );
         assert_eq!(document.source_bytes(), source);
         assert!(document.undo());
-        assert_eq!(DocumentLayoutStyles::character_at(document.projection(), 0, false).unwrap().size, 14.0);
+        assert_eq!(
+            DocumentLayoutStyles::character_at(document.projection(), 0, false)
+                .unwrap()
+                .size,
+            14.0
+        );
     }
 }

@@ -62,8 +62,12 @@ pub(crate) struct SourceSnapshot {
 struct Placeholder(Range<usize>);
 
 impl RangedItem for Placeholder {
-    fn range(&self) -> &Range<usize> { &self.0 }
-    fn with_range(&self, range: Range<usize>) -> Self { Self(range) }
+    fn range(&self) -> &Range<usize> {
+        &self.0
+    }
+    fn with_range(&self, range: Range<usize>) -> Self {
+        Self(range)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -106,8 +110,16 @@ fn split(pieces: &Tree<Piece>, at: usize) -> (Tree<Piece>, Tree<Piece>) {
         length,
         |piece, offset| {
             (
-                Piece { bytes: piece.bytes.clone(), start: piece.start, len: offset },
-                Piece { bytes: piece.bytes.clone(), start: piece.start + offset, len: piece.len - offset },
+                Piece {
+                    bytes: piece.bytes.clone(),
+                    start: piece.start,
+                    len: offset,
+                },
+                Piece {
+                    bytes: piece.bytes.clone(),
+                    start: piece.start + offset,
+                    len: piece.len - offset,
+                },
             )
         },
         &mut Work::default(),
@@ -123,7 +135,11 @@ impl SourceSnapshot {
         &self,
         visitor: &mut super::history_memory::MemoryVisitor<'_>,
     ) {
-        visitor.tree(&self.pieces, |_| 0, |piece, visitor| visitor.arc(&piece.bytes, |_| {}));
+        visitor.tree(
+            &self.pieces,
+            |_| 0,
+            |piece, visitor| visitor.arc(&piece.bytes, |_| {}),
+        );
         if let Some(index) = &self.placeholders {
             visitor.arc(index, |visitor| index.visit_retained_memory(visitor));
         }
@@ -337,7 +353,10 @@ impl SourceSnapshot {
     #[cfg(test)]
     pub(crate) fn visit_retained_buffers(&self, visitor: &mut dyn FnMut(usize, usize)) {
         for piece in self.pieces.iter() {
-            visitor(Arc::as_ptr(&piece.bytes).cast::<u8>() as usize, piece.bytes.len());
+            visitor(
+                Arc::as_ptr(&piece.bytes).cast::<u8>() as usize,
+                piece.bytes.len(),
+            );
         }
     }
 
@@ -347,7 +366,10 @@ impl SourceSnapshot {
         &self,
         visitor: &mut super::history_source::SourceRetentionVisitor<'_>,
     ) {
-        fn visit(node: &Arc<Node>, visitor: &mut super::history_source::SourceRetentionVisitor<'_>) {
+        fn visit(
+            node: &Arc<Node>,
+            visitor: &mut super::history_source::SourceRetentionVisitor<'_>,
+        ) {
             visitor.node(Arc::as_ptr(node) as usize, |visitor| match node.view() {
                 View::Leaf(piece) => visitor.buffer(
                     Arc::as_ptr(&piece.bytes).cast::<u8>() as usize,
@@ -379,8 +401,11 @@ impl SourceSnapshot {
         let marker = Placeholder(range);
         let next = if let Some(index) = &self.placeholders {
             let at = index.partition_point_start(marker.0.start);
-            if index.get(at).is_some_and(|p| p.0 == marker.0) { return; }
-            index.splice(at..at, vec![marker], 0, 0, &mut Default::default())
+            if index.get(at).is_some_and(|p| p.0 == marker.0) {
+                return;
+            }
+            index
+                .splice(at..at, vec![marker], 0, 0, &mut Default::default())
                 .expect("a newly inserted placeholder has final source coordinates")
         } else {
             OrderedRangeStore::new(vec![marker])
@@ -390,12 +415,26 @@ impl SourceSnapshot {
 
     /// Editing through a placeholder revokes its provenance. A disjoint
     /// edit shifts the suffix lazily, including an insertion at either edge.
-    fn splice_placeholders(&self, start: usize, end: usize, len: usize) -> Option<Arc<OrderedRangeStore<Placeholder>>> {
+    fn splice_placeholders(
+        &self,
+        start: usize,
+        end: usize,
+        len: usize,
+    ) -> Option<Arc<OrderedRangeStore<Placeholder>>> {
         let index = self.placeholders.as_ref()?;
         let first = index.partition_point_end(start);
-        if first == index.len() { return Some(index.clone()); }
+        if first == index.len() {
+            return Some(index.clone());
+        }
         let last = index.partition_point_start(end);
-        let next = index.splice(first..last, Vec::new(), end, start + len, &mut Default::default())
+        let next = index
+            .splice(
+                first..last,
+                Vec::new(),
+                end,
+                start + len,
+                &mut Default::default(),
+            )
             .expect("source splice preserves ordered placeholder offsets");
         (!next.is_empty()).then(|| Arc::new(next))
     }
@@ -447,8 +486,16 @@ fn shared_source_edge(
         }
         true
     }
-    let mut left = a.pieces.root().map(|n| vec![(n.as_ref(), 0)]).unwrap_or_default();
-    let mut right = b.pieces.root().map(|n| vec![(n.as_ref(), 0)]).unwrap_or_default();
+    let mut left = a
+        .pieces
+        .root()
+        .map(|n| vec![(n.as_ref(), 0)])
+        .unwrap_or_default();
+    let mut right = b
+        .pieces
+        .root()
+        .map(|n| vec![(n.as_ref(), 0)])
+        .unwrap_or_default();
     let mut count = 0;
     while let (Some(&(l, lo)), Some(&(r, ro))) = (left.last(), right.last()) {
         stats.nodes_visited += 1;
@@ -510,9 +557,11 @@ fn shared_source_edge(
 /// surviving slice does not pin a whole deleted or replaced artifact.
 fn pieces_from_bytes(bytes: &[u8]) -> Tree<Piece> {
     Tree::from_items(
-        bytes
-            .chunks(SOURCE_BUFFER_BYTES)
-            .map(|bytes| Piece { bytes: Arc::from(bytes), start: 0, len: bytes.len() }),
+        bytes.chunks(SOURCE_BUFFER_BYTES).map(|bytes| Piece {
+            bytes: Arc::from(bytes),
+            start: 0,
+            len: bytes.len(),
+        }),
         &mut Work::default(),
     )
 }
@@ -712,15 +761,21 @@ mod tests {
         let mut original = SourceSnapshot::new(vec![0; 32]);
         original.record_placeholder(20..25);
         original.record_placeholder(5..10);
-        let moved = original.replace(5, 5, vec![0; 4]).unwrap()
-            .replace(14, 18, Vec::new()).unwrap();
+        let moved = original
+            .replace(5, 5, vec![0; 4])
+            .unwrap()
+            .replace(14, 18, Vec::new())
+            .unwrap();
         assert_eq!(moved.placeholder_in(0..15), Some(9..14));
         assert_eq!(moved.placeholder_in(15..32), Some(20..25));
         let touched = moved.replace(10, 11, vec![0]).unwrap();
         assert_eq!(touched.placeholder_in(0..15), None);
         assert_eq!(touched.placeholder_in(15..32), Some(20..25));
         assert_eq!(original.placeholder_in(0..15), Some(5..10));
-        assert!(!touched.replace(23, 23, vec![1]).unwrap().has_generated_placeholders());
+        assert!(!touched
+            .replace(23, 23, vec![1])
+            .unwrap()
+            .has_generated_placeholders());
     }
 
     #[test]

@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 use viem_core::command::{InputEvent, Key};
 use viem_core::document::syntax::detection::LanguageSelection;
 use viem_core::document::HistoryRetentionPolicy;
-use viem_core::layout::MockTextMeasurementProvider;
 use viem_core::document::ThemeVariant;
+use viem_core::layout::MockTextMeasurementProvider;
 use viem_core::{Core, CoreEvent, Document, DocumentMode, Encoding, Format, ViewId};
 
 type Editor = Core<MockTextMeasurementProvider>;
@@ -39,7 +39,10 @@ fn thread_cpu_seconds() -> Option<f64> {
         fn clock_gettime(clock: i32, out: *mut Timespec) -> i32;
     }
     const CLOCK_THREAD_CPUTIME_ID: i32 = 3;
-    let mut now = Timespec { seconds: 0, nanoseconds: 0 };
+    let mut now = Timespec {
+        seconds: 0,
+        nanoseconds: 0,
+    };
     // SAFETY: a valid out-pointer for a supported POSIX clock.
     if unsafe { clock_gettime(CLOCK_THREAD_CPUTIME_ID, &mut now) } != 0 {
         return None;
@@ -89,11 +92,16 @@ fn time<T>(series: &mut Series, operation: impl FnOnce() -> T) -> T {
     let cpu_started = thread_cpu_seconds();
     let result = operation();
     let elapsed = started.elapsed();
-    let cpu_elapsed = thread_cpu_seconds().zip(cpu_started)
+    let cpu_elapsed = thread_cpu_seconds()
+        .zip(cpu_started)
         .and_then(|(end, start)| (end >= start).then_some(end - start));
     series.record_cpu(cpu_elapsed);
     if elapsed.as_millis() >= 100 && std::env::var_os("VIEM_PERF_TRACE").is_some() {
-        eprintln!("slow op #{} in series: {:.1} ms", series.samples.len(), elapsed.as_secs_f64() * 1000.);
+        eprintln!(
+            "slow op #{} in series: {:.1} ms",
+            series.samples.len(),
+            elapsed.as_secs_f64() * 1000.
+        );
     }
     series.record(elapsed);
     result
@@ -119,9 +127,14 @@ fn key(core: &mut Editor, view: ViewId, key: Key) {
 fn text(core: &mut Editor, view: ViewId, text: &str) {
     let outcome = core
         .handle_with_layout(view, CoreEvent::Input(InputEvent::text(text)))
-        .unwrap_or_else(|error| panic!("typing {text:?} in {view:?} ({:?}, cursor {:?}, length {}): {error:?}",
-            core.view_format(view), core.command_state(view).map(|state| state.cursor()),
-            core.view_document(view).text_tree_len()));
+        .unwrap_or_else(|error| {
+            panic!(
+                "typing {text:?} in {view:?} ({:?}, cursor {:?}, length {}): {error:?}",
+                core.view_format(view),
+                core.command_state(view).map(|state| state.cursor()),
+                core.view_document(view).text_tree_len()
+            )
+        });
     assert!(outcome.document_changed, "typing {text:?} changed nothing");
 }
 
@@ -159,11 +172,15 @@ fn markdown_fixture(size: usize) -> Vec<u8> {
 }
 
 fn html_fixture(size: usize) -> Vec<u8> {
-    let mut out = String::from("<!DOCTYPE html><html><head><meta charset='utf-8'><title>Probe</title></head><body>\n");
+    let mut out = String::from(
+        "<!DOCTYPE html><html><head><meta charset='utf-8'><title>Probe</title></head><body>\n",
+    );
     let mut n = 0;
     while out.len() < size {
         n += 1;
-        out.push_str(&format!("<h2 id='s{n}'>Section {n} with <em>emphasis</em></h2>\n"));
+        out.push_str(&format!(
+            "<h2 id='s{n}'>Section {n} with <em>emphasis</em></h2>\n"
+        ));
         for p in 0..6 {
             out.push_str(&format!(
                 "<p>Paragraph {p} of section {n}: <b>bold words</b> and <i>italic prose</i> with a \
@@ -173,7 +190,9 @@ fn html_fixture(size: usize) -> Vec<u8> {
             ));
         }
         out.push_str("<ul><li>first <b>item</b></li><li>second item<ul><li>nested</li></ul></li><li>third</li></ul>\n");
-        out.push_str("<blockquote><p>A quoted paragraph with <i>italic</i> text.</p></blockquote>\n");
+        out.push_str(
+            "<blockquote><p>A quoted paragraph with <i>italic</i> text.</p></blockquote>\n",
+        );
         out.push_str("<pre>fn code() {\n    let x = 1;\n}\n</pre>\n");
     }
     out.push_str("</body></html>\n");
@@ -221,7 +240,10 @@ fn main() {
     std::env::set_var("VIEM_SHADOW_PROJECTION", "off");
     let args: Vec<String> = std::env::args().collect();
     let scenario = args.get(1).map(String::as_str).unwrap_or("markdown");
-    let size: usize = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(4 * 1024 * 1024);
+    let size: usize = args
+        .get(2)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(4 * 1024 * 1024);
     let (bytes, format, filename) = match scenario {
         "markdown" => (markdown_fixture(size), Format::Markdown, "probe.md"),
         "html" => (html_fixture(size), Format::Code, "probe.html"),
@@ -248,7 +270,9 @@ fn main() {
     });
     if let Some(variants) = &theme_variants {
         if format.is_markdown() {
-            let json = viem_core::document::theme::style_defaults_json(ThemeVariant::Markdown, variants).unwrap();
+            let json =
+                viem_core::document::theme::style_defaults_json(ThemeVariant::Markdown, variants)
+                    .unwrap();
             core.initialize_style_defaults(&json).unwrap();
         }
     }
@@ -281,23 +305,52 @@ fn main() {
         core.set_code_language(LanguageSelection::Language("markdown".into()));
         let mut preview = Series::default();
         for round in 0..10 {
-            let mode = if round % 2 == 0 { DocumentMode::CodeFormat } else { DocumentMode::Markdown };
-            let (_, work) = viem_core::document::measure_document_work(|| time(&mut preview, || {
-                core.handle_with_layout(view, CoreEvent::SetDocumentMode {
-                    document: core.document().id(), revision: core.document().revision(), mode,
-                }).unwrap();
-                if let (Some(variants), true) = (&theme_variants, round % 2 == 1) {
-                    let started = Instant::now();
-                    let json = viem_core::document::theme::style_defaults_json(ThemeVariant::Markdown, variants).unwrap();
-                    core.replace_style_defaults(&json).unwrap();
-                    core.handle_with_layout(view, CoreEvent::SetViewportOrigin { left: 0., top: None }).unwrap();
-                    if std::env::var_os("VIEM_PERF_TRACE").is_some() {
-                        eprintln!("  theme styles {:.1} ms", started.elapsed().as_secs_f64() * 1000.);
+            let mode = if round % 2 == 0 {
+                DocumentMode::CodeFormat
+            } else {
+                DocumentMode::Markdown
+            };
+            let (_, work) = viem_core::document::measure_document_work(|| {
+                time(&mut preview, || {
+                    core.handle_with_layout(
+                        view,
+                        CoreEvent::SetDocumentMode {
+                            document: core.document().id(),
+                            revision: core.document().revision(),
+                            mode,
+                        },
+                    )
+                    .unwrap();
+                    if let (Some(variants), true) = (&theme_variants, round % 2 == 1) {
+                        let started = Instant::now();
+                        let json = viem_core::document::theme::style_defaults_json(
+                            ThemeVariant::Markdown,
+                            variants,
+                        )
+                        .unwrap();
+                        core.replace_style_defaults(&json).unwrap();
+                        core.handle_with_layout(
+                            view,
+                            CoreEvent::SetViewportOrigin {
+                                left: 0.,
+                                top: None,
+                            },
+                        )
+                        .unwrap();
+                        if std::env::var_os("VIEM_PERF_TRACE").is_some() {
+                            eprintln!(
+                                "  theme styles {:.1} ms",
+                                started.elapsed().as_secs_f64() * 1000.
+                            );
+                        }
                     }
-                }
-            }));
+                })
+            });
             if std::env::var_os("VIEM_PERF_TRACE").is_some() {
-                eprintln!("preview toggle {round}: {:.1} ms {work:?}", preview.samples.last().unwrap());
+                eprintln!(
+                    "preview toggle {round}: {:.1} ms {work:?}",
+                    preview.samples.last().unwrap()
+                );
             }
             settle_syntax(&mut core, &mut syntax_polls);
         }
@@ -310,7 +363,14 @@ fn main() {
     for _ in 0..300 {
         top += 60.;
         time(&mut wheel, || {
-            core.handle(view, CoreEvent::SetViewportOrigin { left: 0., top: Some(top) }).unwrap()
+            core.handle(
+                view,
+                CoreEvent::SetViewportOrigin {
+                    left: 0.,
+                    top: Some(top),
+                },
+            )
+            .unwrap()
         });
         if syntax {
             time(&mut syntax_polls, || core.poll_syntax());
@@ -383,7 +443,15 @@ fn main() {
     for i in 0..10 {
         time(&mut two_view, || {
             core.handle(second, CoreEvent::SetWrap(i % 2 == 0)).unwrap();
-            key(&mut core, second, if i % 2 == 0 { Key::Char('G') } else { Key::Ctrl('u') });
+            key(
+                &mut core,
+                second,
+                if i % 2 == 0 {
+                    Key::Char('G')
+                } else {
+                    Key::Ctrl('u')
+                },
+            );
         });
     }
     report.insert("second_view_wrap_scroll".into(), two_view.summary());
@@ -400,9 +468,17 @@ fn main() {
     // keystroke also advances the other projection (synchronous follower).
     if format.is_markdown() {
         let revision = core.view_document(view).revision();
-        core.handle(view, CoreEvent::SetDocumentMode { document: core.document().id(), revision,
-            mode: DocumentMode::Markdown }).unwrap();
-        core.set_view_presentation(second, viem_core::document::ViewPresentation::literal()).unwrap();
+        core.handle(
+            view,
+            CoreEvent::SetDocumentMode {
+                document: core.document().id(),
+                revision,
+                mode: DocumentMode::Markdown,
+            },
+        )
+        .unwrap();
+        core.set_view_presentation(second, viem_core::document::ViewPresentation::literal())
+            .unwrap();
         let mut dual = Series::default();
         key(&mut core, view, Key::Char('i'));
         let (_, work) = viem_core::document::measure_document_work(|| {
@@ -421,7 +497,10 @@ fn main() {
         key(&mut core, second, Key::Escape);
         report.insert("type_char_preview_beside_code".into(), dual.summary());
         report.insert("type_char_code_beside_preview".into(), dual_code.summary());
-        report.insert("follower_reprojections".into(), json!(work.follower_reprojections));
+        report.insert(
+            "follower_reprojections".into(),
+            json!(work.follower_reprojections),
+        );
     }
     if syntax {
         report.insert("syntax_poll".into(), syntax_polls.summary());
@@ -437,7 +516,10 @@ fn main() {
     summary.insert("scenario".into(), json!(scenario));
     summary.insert("source_bytes".into(), json!(source_bytes));
     summary.insert("hard_lines".into(), json!(hard_lines));
-    summary.insert("total_ms".into(), json!(started.elapsed().as_secs_f64() * 1000.));
+    summary.insert(
+        "total_ms".into(),
+        json!(started.elapsed().as_secs_f64() * 1000.),
+    );
     summary.insert("results".into(), Value::Object(report));
     let output = serde_json::to_string_pretty(&Value::Object(summary)).unwrap();
     if let Some(path) = args.get(3) {
@@ -447,5 +529,6 @@ fn main() {
 }
 
 fn text_prompt(core: &mut Editor, view: ViewId, text: &str) {
-    core.handle_with_layout(view, CoreEvent::Input(InputEvent::text(text))).unwrap();
+    core.handle_with_layout(view, CoreEvent::Input(InputEvent::text(text)))
+        .unwrap();
 }

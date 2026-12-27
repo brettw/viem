@@ -176,16 +176,16 @@ impl Type {
             (Self::Tuple(a, ar), Self::Tuple(b, br))
                 if b.len() >= a.len()
                     && (ar.is_some() || a.len() == b.len())
-                    && (br.is_none() || ar.is_some())
-                => {
-                    for (i, b) in b.iter().enumerate() {
-                        a.get(i).or(ar.as_deref()).unwrap().require_in(b, rt)?;
-                    }
-                    if let (Some(a), Some(b)) = (ar, br) {
-                        a.require_in(b, rt)?;
-                    }
-                    return Ok(());
+                    && (br.is_none() || ar.is_some()) =>
+            {
+                for (i, b) in b.iter().enumerate() {
+                    a.get(i).or(ar.as_deref()).unwrap().require_in(b, rt)?;
                 }
+                if let (Some(a), Some(b)) = (ar, br) {
+                    a.require_in(b, rt)?;
+                }
+                return Ok(());
+            }
             _ => {}
         }
         self.require(actual)
@@ -295,13 +295,12 @@ impl Type {
                     }
                 }
             }
-            (Self::Dict(t), Value::Dict(dict)) if **t != Self::Any
-                && seen.insert(dict.id()) => {
-                    dict.data().member_type = Some((**t).clone());
-                    for (_, value) in dict.snapshot() {
-                        t.attach_inner(&value, seen);
-                    }
+            (Self::Dict(t), Value::Dict(dict)) if **t != Self::Any && seen.insert(dict.id()) => {
+                dict.data().member_type = Some((**t).clone());
+                for (_, value) in dict.snapshot() {
+                    t.attach_inner(&value, seen);
                 }
+            }
             _ => {}
         }
     }

@@ -92,13 +92,21 @@ fn whitespace_in_large_list_preserves_unaffected_layout_and_block_identity() {
 #[test]
 fn filling_an_empty_item_among_list_siblings_keeps_projection_work_local() {
     use viem_core::document::{ModelRequest, ProjectionWorkScope, TextEdit};
-    let source = format!("{}- \n{}", "- before\n".repeat(5_000), "- after\n".repeat(5_000));
-    let mut document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
+    let source = format!(
+        "{}- \n{}",
+        "- before\n".repeat(5_000),
+        "- after\n".repeat(5_000)
+    );
+    let mut document =
+        Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
     let at = document.projection().blocks()[5_000].range.start;
-    let prepared = document.prepare_model_request(ModelRequest::ApplyTextEdits {
-        document: document.id(), revision: document.revision(),
-        edits: vec![TextEdit::new(at..at, "x")],
-    }).unwrap();
+    let prepared = document
+        .prepare_model_request(ModelRequest::ApplyTextEdits {
+            document: document.id(),
+            revision: document.revision(),
+            edits: vec![TextEdit::new(at..at, "x")],
+        })
+        .unwrap();
     let work = prepared.summary().projection_work();
     assert_eq!(work.scope(), ProjectionWorkScope::RegionalHardLines);
     assert!(work.decoded_source_bytes() < 128, "{work:?}");
@@ -112,25 +120,66 @@ fn filling_an_empty_item_among_list_siblings_keeps_projection_work_local() {
 fn filling_empty_items_beside_blank_lines_recomputes_list_looseness_and_ownership() {
     // A filled item owns the blank rows after it, up to the block that ends
     // it, unlike an empty one.
-    for source in ["- \n\n- ## ", "1. \n\n2. ## ", "> - \n>\n> - ## ", "- parent\n  - \n\n  - ## ",
+    for source in [
+        "- \n\n- ## ",
+        "1. \n\n2. ## ",
+        "> - \n>\n> - ## ",
+        "- parent\n  - \n\n  - ## ",
         "Before\n\n- parent\n  - a\n\n    <span></span>\n  - \n\n    b\n\nAfter",
-        "1. \n\n\n\n\nx", "1. \n\n\n\n   continued"] {
-        let document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
-        let empty = document.projection().blocks().iter().filter(|block| block.range.is_empty())
-            .map(|block| block.range.start).collect::<Vec<_>>();
+        "1. \n\n\n\n\nx",
+        "1. \n\n\n\n   continued",
+    ] {
+        let document =
+            Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
+                .unwrap();
+        let empty = document
+            .projection()
+            .blocks()
+            .iter()
+            .filter(|block| block.range.is_empty())
+            .map(|block| block.range.start)
+            .collect::<Vec<_>>();
         for at in empty {
-            let mut document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
-            document.insert(at, "X").unwrap_or_else(|error| panic!("{source:?} at {at}: {error:?}"));
+            let mut document =
+                Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
+                    .unwrap();
+            document
+                .insert(at, "X")
+                .unwrap_or_else(|error| panic!("{source:?} at {at}: {error:?}"));
             let changed = document.source_bytes();
-            let reopened = Document::from_bytes(changed.clone(), Encoding::Utf8, Format::Markdown).unwrap();
+            let reopened =
+                Document::from_bytes(changed.clone(), Encoding::Utf8, Format::Markdown).unwrap();
             assert_eq!(reopened.text(), document.text());
-            let structure = |document: &Document| document.projection().blocks().iter().map(|block| (block.range.clone(),
-                block.kind.clone(), block.list_loose, block.containers.iter()
-                    .map(|member| (member.container.kind, member.starts_here, member.ends_here)).collect::<Vec<_>>()))
-                .collect::<Vec<_>>();
-            assert_eq!(structure(&reopened), structure(&document), "{source:?} at {at}");
-            assert!(document.undo()); assert_eq!(document.source_bytes(), source.as_bytes());
-            assert!(document.redo()); assert_eq!(document.source_bytes(), changed);
+            let structure = |document: &Document| {
+                document
+                    .projection()
+                    .blocks()
+                    .iter()
+                    .map(|block| {
+                        (
+                            block.range.clone(),
+                            block.kind.clone(),
+                            block.list_loose,
+                            block
+                                .containers
+                                .iter()
+                                .map(|member| {
+                                    (member.container.kind, member.starts_here, member.ends_here)
+                                })
+                                .collect::<Vec<_>>(),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(
+                structure(&reopened),
+                structure(&document),
+                "{source:?} at {at}"
+            );
+            assert!(document.undo());
+            assert_eq!(document.source_bytes(), source.as_bytes());
+            assert!(document.redo());
+            assert_eq!(document.source_bytes(), changed);
         }
     }
 }
@@ -153,32 +202,58 @@ fn october11_empty_parent_indentation_and_tight_list_cleanup() {
     use viem_core::command::Key;
     for format in [Format::Markdown] {
         for source in ["- \n- ", "1. \n2. "] {
-            let mut document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, format).unwrap();
+            let mut document =
+                Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, format).unwrap();
             let mut commands = CommandInterpreter::new();
-            for event in [InputEvent::key('G'), InputEvent::key('A'), InputEvent::Key(Key::Tab)] {
+            for event in [
+                InputEvent::key('G'),
+                InputEvent::key('A'),
+                InputEvent::Key(Key::Tab),
+            ] {
                 commands.handle(&mut document, event).unwrap();
             }
-            let reopened = Document::from_bytes(document.source_bytes(), Encoding::Utf8, format).unwrap();
+            let reopened =
+                Document::from_bytes(document.source_bytes(), Encoding::Utf8, format).unwrap();
             assert_eq!(document.text(), reopened.text());
             let source = String::from_utf8(document.source_bytes()).unwrap();
             assert!(!source.contains("\n\n"), "{source:?}");
         }
     }
-    for (source, expected) in [("- a\n- b", "- a\n- b\n  - x"), ("1. a\n2. b", "1. a\n2. b\n   1. x")] {
-        let mut document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
+    for (source, expected) in [
+        ("- a\n- b", "- a\n- b\n  - x"),
+        ("1. a\n2. b", "1. a\n2. b\n   1. x"),
+    ] {
+        let mut document =
+            Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
+                .unwrap();
         let mut commands = CommandInterpreter::new();
-        for event in [InputEvent::key('G'), InputEvent::key('A'), InputEvent::Key(Key::Enter), InputEvent::Key(Key::Tab), InputEvent::text("x")] {
+        for event in [
+            InputEvent::key('G'),
+            InputEvent::key('A'),
+            InputEvent::Key(Key::Enter),
+            InputEvent::Key(Key::Tab),
+            InputEvent::text("x"),
+        ] {
             commands.handle(&mut document, event).unwrap();
         }
         assert_eq!(document.source_bytes(), expected.as_bytes());
-        assert!(document.projection().blocks().iter().all(|block| !block.list_loose));
-        commands.handle(&mut document, InputEvent::Key(Key::Escape)).unwrap();
-        commands.handle(&mut document, InputEvent::key('u')).unwrap();
+        assert!(document
+            .projection()
+            .blocks()
+            .iter()
+            .all(|block| !block.list_loose));
+        commands
+            .handle(&mut document, InputEvent::Key(Key::Escape))
+            .unwrap();
+        commands
+            .handle(&mut document, InputEvent::key('u'))
+            .unwrap();
         assert_eq!(document.source_bytes(), source.as_bytes());
     }
     // The same bytes authored in a file are not a temporary supporting edit.
     let source = "- a\n- b\n\n  - ";
-    let mut document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
+    let mut document =
+        Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
     let at = document.text().len();
     document.insert(at, "x").unwrap();
     assert_eq!(document.source_bytes(), format!("{source}x").as_bytes());

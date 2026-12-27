@@ -135,7 +135,10 @@ impl HeightChanges {
     }
 
     fn everything() -> Self {
-        Self { ranges: Vec::new(), all: true }
+        Self {
+            ranges: Vec::new(),
+            all: true,
+        }
     }
 
     /// `removed` lines were replaced by `inserted` lines with new heights.
@@ -219,12 +222,18 @@ impl ViewHeightIndex {
     /// The lines whose heights changed since the last call, while tracking.
     /// Retiring certainty alone changes no height.
     pub(crate) fn take_changes(&mut self) -> HeightChanges {
-        self.changes.as_mut().map(std::mem::take).unwrap_or_default()
+        self.changes
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
     }
 
     /// The runs of equal height covering `range`, clipped to it and in
     /// order. O(log n + k) for `k` runs.
-    pub(crate) fn runs_in(&self, range: Range<usize>) -> Result<Vec<(Range<usize>, f64)>, ViewHeightIndexError> {
+    pub(crate) fn runs_in(
+        &self,
+        range: Range<usize>,
+    ) -> Result<Vec<(Range<usize>, f64)>, ViewHeightIndexError> {
         self.validate_range(&range)?;
         let mut runs: Vec<(Range<usize>, f64)> = Vec::new();
         if let Some(root) = self.runs.root() {
@@ -291,7 +300,9 @@ impl ViewHeightIndex {
         if !y.is_finite() || y < 0.0 {
             return Err(ViewHeightIndexError::InvalidVerticalCoordinate);
         }
-        let Some(mut node) = self.runs.root().map(Arc::as_ref) else { return Ok(None) };
+        let Some(mut node) = self.runs.root().map(Arc::as_ref) else {
+            return Ok(None);
+        };
         if y >= node.summary().height {
             return Ok(None);
         }
@@ -317,7 +328,8 @@ impl ViewHeightIndex {
                     node = right;
                 }
                 View::Leaf(run) => {
-                    let offset = ((remaining_y / run.height).floor() as usize).min(run.line_count - 1);
+                    let offset =
+                        ((remaining_y / run.height).floor() as usize).min(run.line_count - 1);
                     let offset_height = checked_height_product(run.height, offset)
                         .expect("a run prefix cannot exceed its validated height");
                     if offset > 0 {
@@ -345,7 +357,9 @@ impl ViewHeightIndex {
         if !y.is_finite() || y < 0. {
             return Err(ViewHeightIndexError::InvalidVerticalCoordinate);
         }
-        let Some(mut node) = self.runs.root().map(Arc::as_ref) else { return Ok(None) };
+        let Some(mut node) = self.runs.root().map(Arc::as_ref) else {
+            return Ok(None);
+        };
         if y >= node.summary().extent {
             return Ok(None);
         }
@@ -429,7 +443,12 @@ impl ViewHeightIndex {
         }
         let line_count = range.end - range.start;
         self.validate_replacement(&range, line_count, 0.0)?;
-        let replacement = Self::one(HeightRun { line_count, height: 0.0, extent: 0.0, exact: true });
+        let replacement = Self::one(HeightRun {
+            line_count,
+            height: 0.0,
+            extent: 0.0,
+            exact: true,
+        });
         self.replace_range(range, replacement)
     }
 
@@ -489,7 +508,10 @@ impl ViewHeightIndex {
     /// estimate change, while measured lines, including retained estimates of
     /// earlier measurements, keep their heights. Later invalidations and
     /// insertions use `height` too. O(runs).
-    pub(crate) fn set_estimated_line_height(&mut self, height: f64) -> Result<(), ViewHeightIndexError> {
+    pub(crate) fn set_estimated_line_height(
+        &mut self,
+        height: f64,
+    ) -> Result<(), ViewHeightIndexError> {
         validate_height(height)?;
         let old = self.estimated_line_height;
         if old.to_bits() == height.to_bits() {
@@ -499,7 +521,10 @@ impl ViewHeightIndex {
         let mut total = 0.0;
         let mut merged: Vec<HeightRun> = Vec::with_capacity(runs.len());
         for mut run in runs {
-            if !run.exact && run.height.to_bits() == old.to_bits() && run.extent.to_bits() == old.to_bits() {
+            if !run.exact
+                && run.height.to_bits() == old.to_bits()
+                && run.extent.to_bits() == old.to_bits()
+            {
                 run.height = height;
                 run.extent = height;
             }
@@ -521,41 +546,91 @@ impl ViewHeightIndex {
     /// Estimate one line still at this index's estimate at `height`. A line
     /// that is measured, or retains an earlier measurement, keeps its height.
     /// O(log n).
-    pub(crate) fn estimate_line(&mut self, hard_line: usize, height: f64) -> Result<(), ViewHeightIndexError> {
+    pub(crate) fn estimate_line(
+        &mut self,
+        hard_line: usize,
+        height: f64,
+    ) -> Result<(), ViewHeightIndexError> {
         validate_height(height)?;
-        let range = hard_line..hard_line.checked_add(1).ok_or(ViewHeightIndexError::LineCountOverflow)?;
+        let range = hard_line
+            ..hard_line
+                .checked_add(1)
+                .ok_or(ViewHeightIndexError::LineCountOverflow)?;
         let current = self.range_height(range.clone())?;
-        if current.is_exact() || current.height().to_bits() != self.estimated_line_height.to_bits() {
+        if current.is_exact() || current.height().to_bits() != self.estimated_line_height.to_bits()
+        {
             return Ok(());
         }
         self.validate_replacement(&range, 1, height)?;
-        self.replace_range(range, Self::one(HeightRun { line_count: 1, height, extent: height, exact: false }))
+        self.replace_range(
+            range,
+            Self::one(HeightRun {
+                line_count: 1,
+                height,
+                extent: height,
+                exact: false,
+            }),
+        )
     }
 
     /// Raise one unmeasured line's estimate to at least `height`. A measured
     /// line keeps its height, and a larger estimate is never lowered. O(log n).
-    pub(crate) fn extend_line_estimate(&mut self, hard_line: usize, height: f64) -> Result<(), ViewHeightIndexError> {
+    pub(crate) fn extend_line_estimate(
+        &mut self,
+        hard_line: usize,
+        height: f64,
+    ) -> Result<(), ViewHeightIndexError> {
         validate_height(height)?;
-        let range = hard_line..hard_line.checked_add(1).ok_or(ViewHeightIndexError::LineCountOverflow)?;
+        let range = hard_line
+            ..hard_line
+                .checked_add(1)
+                .ok_or(ViewHeightIndexError::LineCountOverflow)?;
         let current = self.range_height(range.clone())?;
         if current.is_exact() || current.height() >= height {
             return Ok(());
         }
         self.validate_replacement(&range, 1, height)?;
-        self.replace_range(range, Self::one(HeightRun { line_count: 1, height, extent: height, exact: false }))
+        self.replace_range(
+            range,
+            Self::one(HeightRun {
+                line_count: 1,
+                height,
+                extent: height,
+                exact: false,
+            }),
+        )
     }
 
     /// Grow or shrink one line by `delta`, keeping the rest of its height, as
     /// an estimate: margin added to or removed from a line keeps what was
     /// learned about its text. A line that would lose all its height takes
     /// the index's estimate instead. O(log n).
-    pub(crate) fn adjust_line(&mut self, hard_line: usize, delta: f64) -> Result<(), ViewHeightIndexError> {
-        let range = hard_line..hard_line.checked_add(1).ok_or(ViewHeightIndexError::LineCountOverflow)?;
+    pub(crate) fn adjust_line(
+        &mut self,
+        hard_line: usize,
+        delta: f64,
+    ) -> Result<(), ViewHeightIndexError> {
+        let range = hard_line
+            ..hard_line
+                .checked_add(1)
+                .ok_or(ViewHeightIndexError::LineCountOverflow)?;
         let height = self.range_height(range.clone())?.height() + delta;
-        let height = if height > 0.0 { height } else { self.estimated_line_height };
+        let height = if height > 0.0 {
+            height
+        } else {
+            self.estimated_line_height
+        };
         validate_height(height)?;
         self.validate_replacement(&range, 1, height)?;
-        self.replace_range(range, Self::one(HeightRun { line_count: 1, height, extent: height, exact: false }))
+        self.replace_range(
+            range,
+            Self::one(HeightRun {
+                line_count: 1,
+                height,
+                extent: height,
+                exact: false,
+            }),
+        )
     }
 
     /// Revert a range to this index's estimate in O(log n).
@@ -579,9 +654,14 @@ impl ViewHeightIndex {
     /// Retire certainty without discarding learned flow or painted extents.
     /// A deferred subtree flag makes whole-document retirement O(1), while a
     /// partial range touches only the logarithmic split/join paths.
-    pub(crate) fn invalidate_retaining_estimates(&mut self, range: Range<usize>) -> Result<(), ViewHeightIndexError> {
+    pub(crate) fn invalidate_retaining_estimates(
+        &mut self,
+        range: Range<usize>,
+    ) -> Result<(), ViewHeightIndexError> {
         self.validate_range(&range)?;
-        if range.is_empty() { return Ok(()); }
+        if range.is_empty() {
+            return Ok(());
+        }
         let work = &mut Work::default();
         if range == (0..self.hard_line_count()) {
             self.runs = self.runs.tagged(&Retired, work);
@@ -677,7 +757,12 @@ impl ViewHeightIndex {
         if line_count == 0 {
             return Tree::new();
         }
-        Self::one(HeightRun { line_count, height, extent: height, exact: false })
+        Self::one(HeightRun {
+            line_count,
+            height,
+            extent: height,
+            exact: false,
+        })
     }
 
     /// Every run in order, with retired certainty applied.
@@ -685,7 +770,10 @@ impl ViewHeightIndex {
         fn collect(node: &Node, stale: bool, runs: &mut Vec<HeightRun>) {
             let stale = stale || node.tag().is_some();
             match node.view() {
-                View::Leaf(run) => runs.push(HeightRun { exact: run.exact && !stale, ..*run }),
+                View::Leaf(run) => runs.push(HeightRun {
+                    exact: run.exact && !stale,
+                    ..*run
+                }),
                 View::Branch(left, right) => {
                     collect(left, stale, runs);
                     collect(right, stale, runs);
@@ -727,7 +815,12 @@ impl ViewHeightIndex {
                         result.append(measure(left, start, end.min(left_lines), stale));
                     }
                     if end > left_lines {
-                        result.append(measure(right, start.saturating_sub(left_lines), end - left_lines, stale));
+                        result.append(measure(
+                            right,
+                            start.saturating_sub(left_lines),
+                            end - left_lines,
+                            stale,
+                        ));
                     }
                     result
                 }
@@ -779,7 +872,13 @@ struct Heights {
 
 impl Default for Heights {
     fn default() -> Self {
-        Self { lines: 0, height: 0.0, extent: 0.0, exact: true, runs: 0 }
+        Self {
+            lines: 0,
+            height: 0.0,
+            extent: 0.0,
+            exact: true,
+            runs: 0,
+        }
     }
 }
 
@@ -801,7 +900,10 @@ impl Tag<HeightRun> for Retired {
     fn then(&mut self, _later: &Self) {}
 
     fn item(&self, run: &HeightRun) -> HeightRun {
-        HeightRun { exact: false, ..*run }
+        HeightRun {
+            exact: false,
+            ..*run
+        }
     }
 
     fn summary(&self, summary: &mut Heights) {
@@ -858,7 +960,12 @@ impl InternalMeasurement {
 
 /// Append the parts of `node`'s runs inside `range`, where `node` starts at
 /// line `offset`, merging equal neighbours.
-fn collect_runs_in(node: &Node, offset: usize, range: &Range<usize>, runs: &mut Vec<(Range<usize>, f64)>) {
+fn collect_runs_in(
+    node: &Node,
+    offset: usize,
+    range: &Range<usize>,
+    runs: &mut Vec<(Range<usize>, f64)>,
+) {
     let end = offset + node.summary().lines;
     if end <= range.start || offset >= range.end {
         return;
@@ -874,8 +981,11 @@ fn collect_runs_in(node: &Node, offset: usize, range: &Range<usize>, runs: &mut 
                 return;
             }
             match runs.last_mut() {
-                Some((last, last_height)) if last.end == lines.start && last_height.to_bits() == run.height.to_bits() =>
-                    last.end = lines.end,
+                Some((last, last_height))
+                    if last.end == lines.start && last_height.to_bits() == run.height.to_bits() =>
+                {
+                    last.end = lines.end
+                }
                 _ => runs.push((lines, run.height)),
             }
         }
@@ -891,7 +1001,16 @@ fn split(tree: &Tree<HeightRun>, at: usize) -> (Tree<HeightRun>, Tree<HeightRun>
         at,
         |heights| heights.lines,
         |run, offset| {
-            (HeightRun { line_count: offset, ..*run }, HeightRun { line_count: run.line_count - offset, ..*run })
+            (
+                HeightRun {
+                    line_count: offset,
+                    ..*run
+                },
+                HeightRun {
+                    line_count: run.line_count - offset,
+                    ..*run
+                },
+            )
         },
         &mut Work::default(),
     )
@@ -904,7 +1023,12 @@ fn edge_run(tree: &Tree<HeightRun>, last: bool) -> Option<HeightRun> {
     loop {
         stale |= node.tag().is_some();
         match node.view() {
-            View::Leaf(run) => return Some(HeightRun { exact: run.exact && !stale, ..*run }),
+            View::Leaf(run) => {
+                return Some(HeightRun {
+                    exact: run.exact && !stale,
+                    ..*run
+                })
+            }
             View::Branch(left, right) => node = if last { right } else { left },
         }
     }
@@ -919,7 +1043,10 @@ fn join(left: &Tree<HeightRun>, right: &Tree<HeightRun>) -> Tree<HeightRun> {
     if !before.can_merge(after) {
         return left.concat(right, work);
     }
-    let (left, _) = split(left, left.measure(|heights| heights.lines) - before.line_count);
+    let (left, _) = split(
+        left,
+        left.measure(|heights| heights.lines) - before.line_count,
+    );
     let (_, right) = split(right, after.line_count);
     let combined = HeightRun {
         line_count: before
@@ -928,7 +1055,8 @@ fn join(left: &Tree<HeightRun>, right: &Tree<HeightRun>) -> Tree<HeightRun> {
             .expect("public mutation validation prevents line-count overflow"),
         ..before
     };
-    left.concat(&ViewHeightIndex::one(combined), work).concat(&right, work)
+    left.concat(&ViewHeightIndex::one(combined), work)
+        .concat(&right, work)
 }
 
 fn validate_height(height: f64) -> Result<(), ViewHeightIndexError> {
@@ -966,8 +1094,14 @@ mod tests {
         heights.set_estimated_line_height(20.).unwrap();
         assert_eq!(heights.total_height().height(), 7. * 20. + 2. * 21. + 30.);
         assert!(heights.range_height(2..4).unwrap().is_exact());
-        assert_eq!(heights.range_height(6..7).unwrap(), HeightMeasurement { height: 30., exact: false },
-            "a retained measurement is not the old estimate");
+        assert_eq!(
+            heights.range_height(6..7).unwrap(),
+            HeightMeasurement {
+                height: 30.,
+                exact: false
+            },
+            "a retained measurement is not the old estimate"
+        );
         // Later estimates use the new height.
         heights.invalidate(2..3).unwrap();
         assert_eq!(heights.range_height(2..3).unwrap().height(), 20.);
@@ -982,8 +1116,14 @@ mod tests {
         heights.set_exact_heights(0, &measured).unwrap();
         heights.invalidate_retaining_estimates(0..1_000).unwrap();
         heights.set_estimated_line_height(18.).unwrap();
-        assert_eq!(heights.prefix_height(500).unwrap().height(), measured.iter().sum::<f64>());
-        assert_eq!(heights.range_height(500..1_000).unwrap().height(), 500. * 18.);
+        assert_eq!(
+            heights.prefix_height(500).unwrap().height(),
+            measured.iter().sum::<f64>()
+        );
+        assert_eq!(
+            heights.range_height(500..1_000).unwrap().height(),
+            500. * 18.
+        );
         assert!(!heights.range_height(0..1).unwrap().is_exact());
     }
 
@@ -993,8 +1133,20 @@ mod tests {
         heights.set_exact_height(1, 21.).unwrap();
         heights.estimate_line(1, 50.).unwrap();
         heights.estimate_line(2, 50.).unwrap();
-        assert_eq!(heights.range_height(1..2).unwrap(), HeightMeasurement { height: 21., exact: true });
-        assert_eq!(heights.range_height(2..3).unwrap(), HeightMeasurement { height: 50., exact: false });
+        assert_eq!(
+            heights.range_height(1..2).unwrap(),
+            HeightMeasurement {
+                height: 21.,
+                exact: true
+            }
+        );
+        assert_eq!(
+            heights.range_height(2..3).unwrap(),
+            HeightMeasurement {
+                height: 50.,
+                exact: false
+            }
+        );
         assert_eq!(heights.total_height().height(), 16. + 21. + 50. + 16.);
     }
 
@@ -1004,7 +1156,13 @@ mod tests {
         heights.set_exact_height(1, 63.).unwrap();
         heights.invalidate_retaining_estimates(0..3).unwrap();
         heights.estimate_line(1, 37.).unwrap();
-        assert_eq!(heights.range_height(1..2).unwrap(), HeightMeasurement { height: 63., exact: false });
+        assert_eq!(
+            heights.range_height(1..2).unwrap(),
+            HeightMeasurement {
+                height: 63.,
+                exact: false
+            }
+        );
     }
 
     #[test]
@@ -1012,7 +1170,13 @@ mod tests {
         let mut heights = ViewHeightIndex::new_estimated(3, 16.).unwrap();
         heights.set_exact_height(1, 63.).unwrap();
         heights.adjust_line(1, 21.).unwrap();
-        assert_eq!(heights.range_height(1..2).unwrap(), HeightMeasurement { height: 84., exact: false });
+        assert_eq!(
+            heights.range_height(1..2).unwrap(),
+            HeightMeasurement {
+                height: 84.,
+                exact: false
+            }
+        );
         heights.adjust_line(1, -100.).unwrap();
         assert_eq!(heights.range_height(1..2).unwrap().height(), 16.);
     }
@@ -1020,9 +1184,15 @@ mod tests {
     #[test]
     fn tracked_changes_name_the_lines_whose_heights_changed_in_current_numbering() {
         let mut heights = ViewHeightIndex::new_estimated(100, 16.).unwrap();
-        assert!(heights.take_changes().is_empty(), "nothing is recorded until tracking starts");
+        assert!(
+            heights.take_changes().is_empty(),
+            "nothing is recorded until tracking starts"
+        );
         heights.track_changes(true);
-        assert!(heights.take_changes().all, "a new consumer has seen no line");
+        assert!(
+            heights.take_changes().all,
+            "a new consumer has seen no line"
+        );
         assert!(heights.take_changes().is_empty());
         heights.set_exact_heights(10, &[20., 20.]).unwrap();
         heights.set_exact_height(50, 30.).unwrap();
@@ -1030,9 +1200,19 @@ mod tests {
         heights.invalidate_retaining_estimates(0..100).unwrap();
         // Three lines inserted before line 50 move it to 53.
         heights.splice(20..20, 3).unwrap();
-        assert_eq!(heights.take_changes(), HeightChanges { ranges: vec![10..12, 20..23, 53..54], all: false });
+        assert_eq!(
+            heights.take_changes(),
+            HeightChanges {
+                ranges: vec![10..12, 20..23, 53..54],
+                all: false
+            }
+        );
         heights.splice(5..8, 0).unwrap();
-        assert_eq!(heights.take_changes().ranges, vec![5..5], "a deletion leaves an empty range");
+        assert_eq!(
+            heights.take_changes().ranges,
+            vec![5..5],
+            "a deletion leaves an empty range"
+        );
         heights.set_estimated_line_height(18.).unwrap();
         assert!(heights.take_changes().all);
         heights.track_changes(false);
@@ -1046,7 +1226,9 @@ mod tests {
         heights.track_changes(true);
         heights.take_changes();
         for line in 0..100 {
-            heights.set_exact_height(line * 100 + if line == 7 { 50 } else { 0 }, 20.).unwrap();
+            heights
+                .set_exact_height(line * 100 + if line == 7 { 50 } else { 0 }, 20.)
+                .unwrap();
         }
         let changes = heights.take_changes();
         assert_eq!(changes.ranges.len(), HeightChanges::LIMIT);
@@ -1054,7 +1236,10 @@ mod tests {
         assert_eq!(changes.ranges.last().unwrap().end, 9_901);
         for line in 0..100 {
             let line = line * 100 + if line == 7 { 50 } else { 0 };
-            assert!(changes.ranges.iter().any(|range| range.contains(&line)), "line {line} is covered");
+            assert!(
+                changes.ranges.iter().any(|range| range.contains(&line)),
+                "line {line} is covered"
+            );
         }
     }
 
@@ -1063,14 +1248,19 @@ mod tests {
         let mut heights = ViewHeightIndex::new_estimated(10, 16.).unwrap();
         heights.set_exact_heights(2, &[20., 20., 30.]).unwrap();
         heights.set_exact_height(8, 16.).unwrap();
-        assert_eq!(heights.runs_in(1..9).unwrap(), vec![(1..2, 16.), (2..4, 20.), (4..5, 30.), (5..9, 16.)]);
+        assert_eq!(
+            heights.runs_in(1..9).unwrap(),
+            vec![(1..2, 16.), (2..4, 20.), (4..5, 30.), (5..9, 16.)]
+        );
         assert_eq!(heights.runs_in(3..3).unwrap(), vec![]);
     }
 
     #[test]
     fn resource_invalidation_retains_extents_lazily_and_remeasures_only_local_paths() {
         let mut heights = ViewHeightIndex::new_estimated(10_000, 20.).unwrap();
-        let values = (0..10_000).map(|i| (100. + (i % 2) as f64, 130. + (i % 2) as f64)).collect::<Vec<_>>();
+        let values = (0..10_000)
+            .map(|i| (100. + (i % 2) as f64, 130. + (i % 2) as f64))
+            .collect::<Vec<_>>();
         heights.set_exact_heights_with_extents(0, &values).unwrap();
         let original = heights.clone();
         let before = heights.total_extent().height();
@@ -1078,20 +1268,29 @@ mod tests {
         assert_eq!(heights.total_extent().height(), before);
         assert!(!heights.total_extent().is_exact());
         assert!(original.total_extent().is_exact());
-        let (View::Branch(retired, _), View::Branch(kept, _)) =
-            (heights.runs.root().unwrap().view(), original.runs.root().unwrap().view())
-        else {
+        let (View::Branch(retired, _), View::Branch(kept, _)) = (
+            heights.runs.root().unwrap().view(),
+            original.runs.root().unwrap().view(),
+        ) else {
             panic!("ten thousand distinct runs have a branch root");
         };
-        assert!(Arc::ptr_eq(retired, kept), "global retirement clones only the root");
+        assert!(
+            Arc::ptr_eq(retired, kept),
+            "global retirement clones only the root"
+        );
         assert!(heights.prefix_height(0).unwrap().is_exact());
         for index in [0, 4_999, 9_999] {
-            assert!(!heights.range_height(index..index+1).unwrap().is_exact());
-            let hit = heights.hard_line_at_y(heights.prefix_height(index).unwrap().height()).unwrap().unwrap();
+            assert!(!heights.range_height(index..index + 1).unwrap().is_exact());
+            let hit = heights
+                .hard_line_at_y(heights.prefix_height(index).unwrap().height())
+                .unwrap()
+                .unwrap();
             assert_eq!(hit.hard_line(), index);
             assert!(!hit.line_is_exact());
         }
-        heights.set_exact_heights_with_extents(4_999, &[values[4_999]]).unwrap();
+        heights
+            .set_exact_heights_with_extents(4_999, &[values[4_999]])
+            .unwrap();
         assert!(heights.range_height(4_999..5_000).unwrap().is_exact());
         assert!(!heights.range_height(5_000..5_001).unwrap().is_exact());
         assert!(!heights.prefix_height(4_999).unwrap().is_exact());
@@ -1113,13 +1312,19 @@ mod tests {
     }
 
     fn assert_valid_index(index: &ViewHeightIndex) {
-        assert!(index.runs.invariant_holds(), "unbalanced tree or stale aggregate");
+        assert!(
+            index.runs.invariant_holds(),
+            "unbalanced tree or stale aggregate"
+        );
         let runs = index.collect_runs();
         assert!(
             runs.windows(2).all(|pair| !pair[0].can_merge(pair[1])),
             "adjacent runs were not compacted"
         );
-        assert_eq!(runs.iter().map(|run| run.line_count).sum::<usize>(), index.hard_line_count());
+        assert_eq!(
+            runs.iter().map(|run| run.line_count).sum::<usize>(),
+            index.hard_line_count()
+        );
         assert_eq!(runs.len(), index.statistics().run_count());
     }
 
@@ -1415,10 +1620,13 @@ mod tests {
                     index.splice(start..start + removed, inserted).unwrap();
                     oracle.splice(
                         start..start + removed,
-                        std::iter::repeat_n(OracleLine {
-                            height: ESTIMATE,
-                            exact: false,
-                        }, inserted),
+                        std::iter::repeat_n(
+                            OracleLine {
+                                height: ESTIMATE,
+                                exact: false,
+                            },
+                            inserted,
+                        ),
                     );
                 }
                 3 if !oracle.is_empty() => {

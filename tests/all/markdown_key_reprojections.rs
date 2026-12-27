@@ -161,8 +161,15 @@ fn opening_a_paragraph_after_a_thematic_rule_keeps_the_rule() {
         editor.place_at("para");
         editor.type_keys(keys);
         assert_eq!(editor.source(), "---\n\n\n\npara", "{keys:?}");
-        assert!(editor.document().projection().blocks()[0].thematic_break, "{keys:?}");
-        assert_eq!(editor.core.command_state(editor.view).unwrap().cursor(), caret, "{keys:?}");
+        assert!(
+            editor.document().projection().blocks()[0].thematic_break,
+            "{keys:?}"
+        );
+        assert_eq!(
+            editor.core.command_state(editor.view).unwrap().cursor(),
+            caret,
+            "{keys:?}"
+        );
         crate::support::assert_reopens_as_displayed(editor.document(), keys);
         crate::support::assert_exact_undo_redo(&mut editor, "---\npara", "---\n\n\n\npara", keys);
     }
@@ -295,13 +302,23 @@ fn october11_typing_boundaries_reopen_and_undo_exactly() {
         ("<https://auto.link>", 17, " ", "https://auto.link "),
         ("<mailto:a@b.c>", 12, " ", "mailto:a@b.c "),
     ] {
-        let document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
+        let document =
+            Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
+                .unwrap();
         let at = at.min(document.text().len());
         let mut core = Core::new(document);
         let view = core.add_view(MockTextMeasurementProvider::new(), 600., 600.);
         input(&mut core, view, InputEvent::key('i'));
-        core.handle(view, CoreEvent::PlaceCursor { document_revision: core.document().revision(),
-            text_offset: at, affinity: BoundaryAffinity::Upstream, extend_selection: false }).unwrap();
+        core.handle(
+            view,
+            CoreEvent::PlaceCursor {
+                document_revision: core.document().revision(),
+                text_offset: at,
+                affinity: BoundaryAffinity::Upstream,
+                extend_selection: false,
+            },
+        )
+        .unwrap();
         input(&mut core, view, InputEvent::text(value));
         assert_eq!(core.document().text(), expected, "{source:?}");
         assert_reopened(core.document());
@@ -314,7 +331,10 @@ fn october11_typing_boundaries_reopen_and_undo_exactly() {
 #[test]
 fn october11_list_prefixes_and_authored_rules_reopen() {
     for source in ["0. zero", "1) a\n2) b", "- a\n1. b", "-\ta\n-\tb"] {
-        let mut core = Core::new(Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap());
+        let mut core = Core::new(
+            Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
+                .unwrap(),
+        );
         let view = core.add_view(MockTextMeasurementProvider::new(), 600., 600.);
         input(&mut core, view, InputEvent::key('i'));
         input(&mut core, view, InputEvent::text("1"));
@@ -323,7 +343,10 @@ fn october11_list_prefixes_and_authored_rules_reopen() {
         assert_reopened(core.document());
     }
     for source in ["- a\n- b", "- "] {
-        let mut core = Core::new(Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap());
+        let mut core = Core::new(
+            Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
+                .unwrap(),
+        );
         let view = core.add_view(MockTextMeasurementProvider::new(), 600., 600.);
         if source == "- " {
             input(&mut core, view, InputEvent::key('A'));
@@ -338,7 +361,8 @@ fn october11_list_prefixes_and_authored_rules_reopen() {
 
 #[test]
 fn october11_typing_after_emptied_setext_successor() {
-    let mut document = Document::from_bytes(b"a\n=\n\n".to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
+    let mut document =
+        Document::from_bytes(b"a\n=\n\n".to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
     let at = document.text().len();
     document.insert(at, "x").unwrap();
     assert_eq!(document.source_bytes(), b"a\n=\n\nx");
@@ -348,9 +372,13 @@ fn october11_typing_after_emptied_setext_successor() {
 #[test]
 fn october11_setext_successor_change_types_and_restores_exact_source() {
     let source = "a\n=\n\nb";
-    let mut core = Core::new(Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap());
+    let mut core = Core::new(
+        Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap(),
+    );
     let view = core.add_view(MockTextMeasurementProvider::new(), 600., 600.);
-    for key in "Gccx".chars() { input(&mut core, view, InputEvent::key(key)); }
+    for key in "Gccx".chars() {
+        input(&mut core, view, InputEvent::key(key));
+    }
     assert_eq!(core.document().source_bytes(), b"a\n=\n\nx");
     assert_reopened(core.document());
     input(&mut core, view, InputEvent::Key(Key::Escape));
@@ -367,21 +395,44 @@ fn october11_list_substitution_and_empty_item_break_keep_projection() {
         ("1) a\n2) b", 2),
         ("- a\n\n  continued\n- b", 2),
     ] {
-        let mut core = Core::new(Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap());
+        let mut core = Core::new(
+            Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
+                .unwrap(),
+        );
         let view = core.add_view(MockTextMeasurementProvider::new(), 600., 600.);
-        core.handle(view, CoreEvent::PlaceCursor { document_revision: core.document().revision(),
-            text_offset: at, affinity: BoundaryAffinity::Downstream, extend_selection: false }).unwrap();
-        for key in ":s/^/#/".chars() { input(&mut core, view, InputEvent::key(key)); }
+        core.handle(
+            view,
+            CoreEvent::PlaceCursor {
+                document_revision: core.document().revision(),
+                text_offset: at,
+                affinity: BoundaryAffinity::Downstream,
+                extend_selection: false,
+            },
+        )
+        .unwrap();
+        for key in ":s/^/#/".chars() {
+            input(&mut core, view, InputEvent::key(key));
+        }
         input(&mut core, view, InputEvent::Key(Key::Enter));
         assert_reopened(core.document());
         input(&mut core, view, InputEvent::key('u'));
         assert_eq!(core.document().source_bytes(), source.as_bytes());
     }
-    let mut core = Core::new(Document::from_bytes(b"- \n- \n- ".to_vec(), Encoding::Utf8, Format::Markdown).unwrap());
+    let mut core = Core::new(
+        Document::from_bytes(b"- \n- \n- ".to_vec(), Encoding::Utf8, Format::Markdown).unwrap(),
+    );
     let view = core.add_view(MockTextMeasurementProvider::new(), 600., 600.);
     input(&mut core, view, InputEvent::key('i'));
-    core.handle(view, CoreEvent::PlaceCursor { document_revision: core.document().revision(),
-        text_offset: 1, affinity: BoundaryAffinity::Downstream, extend_selection: false }).unwrap();
+    core.handle(
+        view,
+        CoreEvent::PlaceCursor {
+            document_revision: core.document().revision(),
+            text_offset: 1,
+            affinity: BoundaryAffinity::Downstream,
+            extend_selection: false,
+        },
+    )
+    .unwrap();
     input(&mut core, view, InputEvent::Key(Key::ShiftEnter));
     input(&mut core, view, InputEvent::text("x"));
     assert_eq!(core.document().source_bytes(), b"- \n- <br>x\n- ");
@@ -391,7 +442,9 @@ fn october11_list_substitution_and_empty_item_break_keep_projection() {
 #[test]
 fn october11_enter_before_image_has_ordinary_empty_paragraph() {
     let source = "![](local.png)";
-    let mut core = Core::new(Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap());
+    let mut core = Core::new(
+        Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap(),
+    );
     let view = core.add_view(MockTextMeasurementProvider::new(), 600., 600.);
     input(&mut core, view, InputEvent::key('i'));
     input(&mut core, view, InputEvent::Key(Key::Enter));
@@ -406,19 +459,34 @@ fn october11_enter_before_image_has_ordinary_empty_paragraph() {
 
 #[test]
 fn october11_nested_list_style_final_projection_stays_local() {
-    use viem_core::document::{FormattedPayloadEdit, FormattedTextPayload, StyleProperty, StylePropertyValue};
-    let source = format!("{}- a\n  - b\n    - c\n      - d\n{}", "- before\n".repeat(1_000), "- after\n".repeat(1_000));
+    use viem_core::document::{
+        FormattedPayloadEdit, FormattedTextPayload, StyleProperty, StylePropertyValue,
+    };
+    let source = format!(
+        "{}- a\n  - b\n    - c\n      - d\n{}",
+        "- before\n".repeat(1_000),
+        "- after\n".repeat(1_000)
+    );
     for code in [false, true] {
-        let mut document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
+        let mut document =
+            Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
+                .unwrap();
         let at = document.text().find("a\nb\nc\nd").unwrap() + 6;
         let untouched = document.projection().blocks()[1_500].id;
-        let payload = FormattedTextPayload::new(&document.hard_line_snapshot(), "x", vec![]).unwrap();
+        let payload =
+            FormattedTextPayload::new(&document.hard_line_snapshot(), "x", vec![]).unwrap();
         let code_style = "Code".into();
-        let values = [(StyleProperty::CharacterBold, StylePropertyValue::Boolean(true))];
-        let (prepared, _) = document.prepare_insertion_with_typing_style(
-            FormattedPayloadEdit::new(at..at, payload), code.then_some(&code_style),
-            if code { &[] } else { &values },
-        ).unwrap();
+        let values = [(
+            StyleProperty::CharacterBold,
+            StylePropertyValue::Boolean(true),
+        )];
+        let (prepared, _) = document
+            .prepare_insertion_with_typing_style(
+                FormattedPayloadEdit::new(at..at, payload),
+                code.then_some(&code_style),
+                if code { &[] } else { &values },
+            )
+            .unwrap();
         let work = prepared.summary().projection_work();
         assert_eq!(work.scope(), ProjectionWorkScope::RegionalHardLines);
         assert!(work.decoded_source_bytes() < 128, "Code={code}: {work:?}");
@@ -436,13 +504,23 @@ fn october11_removing_quote_preserves_literal_code_prefixes() {
         (">     > literal", "    > literal"),
         ("> ```\n> - > literal\n> ```", "```\n- > literal\n```"),
         ("> >     > literal", ">     > literal"),
-        ("- > ```\n  > - > literal\n  > ```", "- ```\n  - > literal\n  ```"),
+        (
+            "- > ```\n  > - > literal\n  > ```",
+            "- ```\n  - > literal\n  ```",
+        ),
     ] {
-        let mut document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
+        let mut document =
+            Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
+                .unwrap();
         let before_text = document.text().to_owned();
-        let prepared = document.prepare_model_request(ModelRequest::SetBlockQuote {
-            document: document.id(), revision: document.revision(), range: 0..0, enabled: false,
-        }).unwrap_or_else(|error| panic!("{source:?}: {error:?}"));
+        let prepared = document
+            .prepare_model_request(ModelRequest::SetBlockQuote {
+                document: document.id(),
+                revision: document.revision(),
+                range: 0..0,
+                enabled: false,
+            })
+            .unwrap_or_else(|error| panic!("{source:?}: {error:?}"));
         document.commit_model_transaction(prepared).unwrap();
         assert_eq!(document.source_bytes(), expected.as_bytes(), "{source:?}");
         assert_eq!(document.text(), before_text);
@@ -456,17 +534,29 @@ fn october11_removing_quote_preserves_literal_code_prefixes() {
 
 #[test]
 fn enter_replacing_a_folded_break_preserves_unrelated_source_and_bounded_projection() {
-    let source = format!("{}a\nb\n\n{}", "before\n\n".repeat(2_000), "after\n\n".repeat(2_000));
-    let mut document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
+    let source = format!(
+        "{}a\nb\n\n{}",
+        "before\n\n".repeat(2_000),
+        "after\n\n".repeat(2_000)
+    );
+    let mut document =
+        Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
     let at = document.text().find("a b").unwrap() + 1;
-    let prepared = document.prepare_model_request(ModelRequest::ContinueList {
-        document: document.id(), revision: document.revision(), at,
-    }).unwrap();
+    let prepared = document
+        .prepare_model_request(ModelRequest::ContinueList {
+            document: document.id(),
+            revision: document.revision(),
+            at,
+        })
+        .unwrap();
     let work = prepared.summary().projection_work();
     assert_eq!(work.scope(), ProjectionWorkScope::RegionalHardLines);
     assert!(work.decoded_source_bytes() < 128, "{work:?}");
     document.commit_model_transaction(prepared).unwrap();
-    assert_eq!(document.source_bytes(), source.replacen("a\nb", "a\n\nb", 1).as_bytes());
+    assert_eq!(
+        document.source_bytes(),
+        source.replacen("a\nb", "a\n\nb", 1).as_bytes()
+    );
     assert_reopened(&document);
     let saved = document.source_bytes();
     assert!(document.undo());
@@ -478,11 +568,17 @@ fn enter_replacing_a_folded_break_preserves_unrelated_source_and_bounded_project
 #[test]
 fn prose_splits_next_to_lists_retain_their_full_source_owner_context() {
     for source in ["- first\n\nTail", "Tail\n\n- next"] {
-        let mut document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
+        let mut document =
+            Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
+                .unwrap();
         let at = document.text().find("Tail").unwrap();
-        let prepared = document.prepare_model_request(ModelRequest::ContinueList {
-            document: document.id(), revision: document.revision(), at,
-        }).unwrap();
+        let prepared = document
+            .prepare_model_request(ModelRequest::ContinueList {
+                document: document.id(),
+                revision: document.revision(),
+                at,
+            })
+            .unwrap();
         document.commit_model_transaction(prepared).unwrap();
         assert_reopened(&document);
         let saved = document.source_bytes();

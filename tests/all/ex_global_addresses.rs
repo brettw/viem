@@ -58,16 +58,12 @@ fn parses_mark_pattern_global_grammar_and_delimiter_escapes() {
     );
     for mark in ['\'', '`', '[', ']', '.', '^', 'A', 'Z'] {
         let command = parse_ex(&format!(":'{mark}d")).unwrap();
-        let Some(ExRange::Single(address)) = command.range else { panic!("mark address") };
+        let Some(ExRange::Single(address)) = command.range else {
+            panic!("mark address")
+        };
         assert_eq!(address.base, AddressBase::Mark(mark));
     }
-    for invalid in [
-        ":g",
-        ":globalx/foo/d",
-        ":g|foo|d",
-        ":'1d",
-        ":g\\foo\\d",
-    ] {
+    for invalid in [":g", ":globalx/foo/d", ":g|foo|d", ":'1d", ":g\\foo\\d"] {
         assert!(parse_ex(invalid).is_err(), "{invalid}");
     }
 }
@@ -210,12 +206,7 @@ fn global_nested_filters_empty_patterns_print_and_per_line_errors() {
 fn invalid_global_regex_and_host_commands_do_not_edit() {
     let mut d = Document::new("x\nx\ny");
     let mut c = CommandInterpreter::new();
-    for command in [
-        ":g/[/d",
-        ":g/x/write somewhere",
-        ":g/x/undo",
-        ":g/x/1g/y/d",
-    ] {
+    for command in [":g/[/d", ":g/x/write somewhere", ":g/x/undo", ":g/x/1g/y/d"] {
         let before = d.source_bytes();
         assert_ne!(
             ex(&mut c, &mut d, command).status,
@@ -277,8 +268,9 @@ fn coordinator_global_scans_search_matches_once_for_any_number_of_targets() {
         let mut core = Core::new(Document::new("alpha\n".repeat(lines)));
         let view = core.add_view(MockTextMeasurementProvider::new(), 250., 200.);
         success(core_ex(&mut core, view, ":set hlsearch"));
-        let (output, work) = viem_core::document::measure_document_work(||
-            core_ex(&mut core, view, ":g/alpha/normal Ax"));
+        let (output, work) = viem_core::document::measure_document_work(|| {
+            core_ex(&mut core, view, ":g/alpha/normal Ax")
+        });
         success(output);
         assert_eq!(core.document().text(), "alphax\n".repeat(lines));
         work.search_scan_batches
@@ -354,7 +346,9 @@ fn global_restores_one_jump_origin_and_accepts_inherited_confirmation() {
     assert_eq!(output.status, CommandStatus::Pending);
     assert!(c.substitute_confirmation_prompt().is_some());
     assert_eq!(d.text(), "x\nx\nx");
-    for _ in 0..3 { c.handle(&mut d, InputEvent::Key(Key::Char('a'))).unwrap(); }
+    for _ in 0..3 {
+        c.handle(&mut d, InputEvent::Key(Key::Char('a'))).unwrap();
+    }
     assert_eq!(d.text(), "y\ny\ny");
     assert!(d.undo());
     assert_eq!(d.text(), "x\nx\nx");

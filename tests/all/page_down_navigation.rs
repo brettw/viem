@@ -217,9 +217,7 @@ fn page_down_demand_is_atomic_and_resumes_after_exact_layout_is_installed() {
     let source = (0..120)
         .map(|index| format!("## Section {index}\n\nA paragraph with **formatted words** that wraps across several visual rows.\n\n"))
         .collect::<String>();
-    for (format, flow) in [
-        (Format::Markdown, false),
-    ] {
+    for (format, flow) in [(Format::Markdown, false)] {
         let document =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, format).unwrap();
         let mut core = Core::new(document);

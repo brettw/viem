@@ -102,7 +102,9 @@ impl SyntaxResult {
 pub trait SyntaxProvider: Send {
     /// Conservative retained allocation charge for worker-owned state. Called
     /// outside mailbox locks; stateless providers have no retained allocations.
-    fn retained_bytes(&self) -> usize { 0 }
+    fn retained_bytes(&self) -> usize {
+        0
+    }
 
     fn analyze(&mut self, request: &SyntaxRequest, cancellation: &AtomicBool) -> SyntaxResult;
 }
@@ -142,19 +144,37 @@ pub struct SyntaxWait {
 /// another view cannot overwrite its deadline.
 #[derive(Default)]
 pub struct SyntaxWaitState {
-    target: Option<(SyntaxInputIdentity, SyntaxConfiguration, Vec<Range<usize>>, Instant)>,
+    target: Option<(
+        SyntaxInputIdentity,
+        SyntaxConfiguration,
+        Vec<Range<usize>>,
+        Instant,
+    )>,
 }
 impl SyntaxWaitState {
     /// Editing text already presented in this view does not expose a cold
     /// viewport. The worker still receives the new revision; only the wait
     /// is retired while the rebased, provisional colors are on screen.
-    pub(crate) fn rebase_visible_edit(&mut self, map: &crate::document::PositionMap,
-        change: &crate::document::LocalFormattedChange) {
-        let Some((input, _, ranges, deadline)) = &mut self.target else { return };
-        if input.document != map.document().0 || input.revision != map.source_revision().0
-            || change.old.start != change.new.start { return; }
-        let Some(index) = ranges.iter().position(|range|
-            range.start <= change.old.start && change.old.end <= range.end) else { return };
+    pub(crate) fn rebase_visible_edit(
+        &mut self,
+        map: &crate::document::PositionMap,
+        change: &crate::document::LocalFormattedChange,
+    ) {
+        let Some((input, _, ranges, deadline)) = &mut self.target else {
+            return;
+        };
+        if input.document != map.document().0
+            || input.revision != map.source_revision().0
+            || change.old.start != change.new.start
+        {
+            return;
+        }
+        let Some(index) = ranges
+            .iter()
+            .position(|range| range.start <= change.old.start && change.old.end <= range.end)
+        else {
+            return;
+        };
         ranges[index].end = ranges[index].end - change.old.len() + change.new.len();
         for range in &mut ranges[index + 1..] {
             range.start = range.start - change.old.len() + change.new.len();
@@ -164,14 +184,26 @@ impl SyntaxWaitState {
         *deadline = Instant::now();
     }
 
-    fn deadline(&mut self, input: SyntaxInputIdentity, configuration: &SyntaxConfiguration,
-        viewport: &[Range<usize>], deadline: Instant) -> Instant {
+    fn deadline(
+        &mut self,
+        input: SyntaxInputIdentity,
+        configuration: &SyntaxConfiguration,
+        viewport: &[Range<usize>],
+        deadline: Instant,
+    ) -> Instant {
         if let Some((previous, config, ranges, deadline)) = &mut self.target {
-            if *previous == input && config == configuration && viewport.iter().all(|region| {
-                let i = ranges.partition_point(|range| range.end <= region.start);
-                ranges.get(i).is_some_and(|range| range.start <= region.start && region.end <= range.end)
-            }) {
-                if ranges != viewport { *ranges = viewport.to_vec(); }
+            if *previous == input
+                && config == configuration
+                && viewport.iter().all(|region| {
+                    let i = ranges.partition_point(|range| range.end <= region.start);
+                    ranges
+                        .get(i)
+                        .is_some_and(|range| range.start <= region.start && region.end <= range.end)
+                })
+            {
+                if ranges != viewport {
+                    *ranges = viewport.to_vec();
+                }
                 return *deadline;
             }
         }
@@ -194,16 +226,24 @@ impl SyntaxWait {
         let mut slot = self.mailbox.lock().unwrap_or_else(|e| e.into_inner());
         let progress = slot.progress.clone();
         loop {
-            if slot.closed.load(Ordering::Acquire) || self.cancellation.load(Ordering::Acquire) { return false; }
-            if slot.ready.is_some() { return true; }
+            if slot.closed.load(Ordering::Acquire) || self.cancellation.load(Ordering::Acquire) {
+                return false;
+            }
+            if slot.ready.is_some() {
+                return true;
+            }
             let pending = slot.pending.as_ref().is_some_and(|r| r.same(&self.request));
             let active = slot.active.as_ref().is_some_and(|r| r.same(&self.request));
-            if !pending && !active { return false; }
+            if !pending && !active {
+                return false;
+            }
             let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
                 return false;
             };
-            slot = progress.wait_timeout(slot, remaining)
-                .unwrap_or_else(|e| e.into_inner()).0;
+            slot = progress
+                .wait_timeout(slot, remaining)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
         }
     }
 }
@@ -232,7 +272,9 @@ struct Schedule {
 impl Schedule {
     fn admit_waiters(&mut self) {
         while self.queue.len() < MAX_QUEUE_BUFFERS {
-            let Some(entry) = self.waiting.pop_front() else { break; };
+            let Some(entry) = self.waiting.pop_front() else {
+                break;
+            };
             if !entry.closed.load(Ordering::Acquire) {
                 self.queue.push_back(entry);
             }
@@ -241,7 +283,8 @@ impl Schedule {
         // scheduling allocation forever after the services settle or close.
         let capacity = self.waiting.capacity();
         if capacity > MAX_QUEUE_BUFFERS && self.waiting.len() <= capacity / 4 {
-            self.waiting.shrink_to(self.waiting.len().max(MAX_QUEUE_BUFFERS));
+            self.waiting
+                .shrink_to(self.waiting.len().max(MAX_QUEUE_BUFFERS));
         }
     }
 }
@@ -278,17 +321,30 @@ impl Pool {
         provider: Box<dyn SyntaxProvider>,
         bytes: usize,
     ) -> Vec<IdleProvider> {
-        let closed = mailbox.lock().unwrap_or_else(|e| e.into_inner()).closed.clone();
-        let entry = IdleProvider { mailbox: Arc::downgrade(mailbox), closed, provider, bytes };
+        let closed = mailbox
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .closed
+            .clone();
+        let entry = IdleProvider {
+            mailbox: Arc::downgrade(mailbox),
+            closed,
+            provider,
+            bytes,
+        };
         let mut idle = self.idle.lock().unwrap_or_else(|e| e.into_inner());
         // Check under the cache lock: a close either prevents insertion here,
         // or its durable retirement request observes the inserted session.
-        if entry.closed.load(Ordering::Acquire) { return vec![entry]; }
+        if entry.closed.load(Ordering::Acquire) {
+            return vec![entry];
+        }
         idle.push_back(entry);
         let mut retained = idle.iter().map(|entry| entry.bytes).sum::<usize>();
         let mut retired = Vec::new();
         while idle.len() > MAX_IDLE_PROVIDER_SESSIONS || retained > MAX_IDLE_PROVIDER_BYTES {
-            let Some(entry) = idle.pop_front() else { break; };
+            let Some(entry) = idle.pop_front() else {
+                break;
+            };
             retained = retained.saturating_sub(entry.bytes);
             retired.push(entry);
         }
@@ -312,8 +368,13 @@ impl Pool {
     /// admission is full. Workers promote overflow as capacity becomes free.
     fn enqueue(&self, mailbox: &Mailbox, closed: Arc<AtomicBool>) {
         let mut schedule = self.schedule.lock().unwrap_or_else(|e| e.into_inner());
-        if closed.load(Ordering::Acquire) { return; }
-        let entry = ScheduledMailbox { mailbox: Arc::downgrade(mailbox), closed };
+        if closed.load(Ordering::Acquire) {
+            return;
+        }
+        let entry = ScheduledMailbox {
+            mailbox: Arc::downgrade(mailbox),
+            closed,
+        };
         if schedule.waiting.is_empty() && schedule.queue.len() < MAX_QUEUE_BUFFERS {
             schedule.queue.push_back(entry);
         } else {
@@ -335,18 +396,28 @@ impl Pool {
     fn take_work(&self) -> (Option<Mailbox>, bool) {
         let mut schedule = self.schedule.lock().unwrap_or_else(|e| e.into_inner());
         while schedule.queue.is_empty() && !schedule.retirement_requested {
-            schedule = self.available.wait(schedule).unwrap_or_else(|e| e.into_inner());
+            schedule = self
+                .available
+                .wait(schedule)
+                .unwrap_or_else(|e| e.into_inner());
         }
         let retire = std::mem::take(&mut schedule.retirement_requested);
-        let mailbox = schedule.queue.pop_front().and_then(|entry| entry.mailbox.upgrade());
+        let mailbox = schedule
+            .queue
+            .pop_front()
+            .and_then(|entry| entry.mailbox.upgrade());
         schedule.admit_waiters();
         (mailbox, retire)
     }
     fn run(&self) {
         loop {
             let (mailbox, retire) = self.take_work();
-            if retire { self.retire_closed(); }
-            let Some(mailbox) = mailbox else { continue; };
+            if retire {
+                self.retire_closed();
+            }
+            let Some(mailbox) = mailbox else {
+                continue;
+            };
             let job = {
                 let mut slot = mailbox.lock().unwrap_or_else(|e| e.into_inner());
                 slot.queued = false;
@@ -423,18 +494,24 @@ impl Pool {
                     "Syntax provider returned invalid snapshot coverage",
                 );
             }
-            let provider_bytes = provider.as_ref().map_or(0, |provider| provider.retained_bytes());
+            let provider_bytes = provider
+                .as_ref()
+                .map_or(0, |provider| provider.retained_bytes());
             // A continuation too large to retain cannot make progress by
             // repeatedly rebuilding a fresh session on every worker slice.
             if provider_bytes > MAX_IDLE_PROVIDER_BYTES {
                 provider = None;
                 result.continuation = false;
-                result.diagnostics.push("Syntax session exceeded retained memory budget".into());
+                result
+                    .diagnostics
+                    .push("Syntax session exceeded retained memory budget".into());
             }
             // Keep running=true until the provider is retained, so another
             // request cannot admit this mailbox while its session is in transit.
             // Mailbox, pool and cache locks are never nested.
-            let retired = provider.map(|provider| self.retain_provider(&mailbox, provider, provider_bytes)).unwrap_or_default();
+            let retired = provider
+                .map(|provider| self.retain_provider(&mailbox, provider, provider_bytes))
+                .unwrap_or_default();
             let mut slot = mailbox.lock().unwrap_or_else(|e| e.into_inner());
             slot.running = false;
             slot.active = None;
@@ -448,7 +525,9 @@ impl Pool {
                     slot.continuation_slices += 1;
                     if slot.continuation_slices >= MAX_CONTINUATION_SLICES {
                         result.continuation = false;
-                        result.diagnostics.push("Shared syntax continuation budget exhausted".into());
+                        result
+                            .diagnostics
+                            .push("Shared syntax continuation budget exhausted".into());
                     }
                 }
                 if result.continuation && slot.pending.is_none() {
@@ -456,14 +535,22 @@ impl Pool {
                 }
                 slot.ready = Some(result);
                 Some(slot.wake.clone())
-            } else { None };
+            } else {
+                None
+            };
             let enqueue = slot.pending.is_some() && !slot.queued;
-            if enqueue { slot.queued = true; }
+            if enqueue {
+                slot.queued = true;
+            }
             let closed = slot.closed.clone();
             slot.progress.notify_all();
             drop(slot);
-            if enqueue { self.enqueue(&mailbox, closed); }
-            if let Some(wake) = wake { wake.signal(); }
+            if enqueue {
+                self.enqueue(&mailbox, closed);
+            }
+            if let Some(wake) = wake {
+                wake.signal();
+            }
             // Native destruction is worker-only and outside every lock.
             drop(retired);
         }
@@ -537,7 +624,9 @@ impl SyntaxService {
         let mut start = 0;
         while start < input.byte_len() {
             let mut end = (start + MAX_REGION_BYTES).min(input.byte_len());
-            while !input.text_tree().is_char_boundary(end).unwrap_or(false) { end -= 1; }
+            while !input.text_tree().is_char_boundary(end).unwrap_or(false) {
+                end -= 1;
+            }
             let mut pending = VecDeque::from([start..end]);
             let mut slices = 0;
             while let Some(range) = pending.pop_front() {
@@ -545,28 +634,47 @@ impl SyntaxService {
                 // export region into unbounded work. Unavailable coverage keeps
                 // the normal Code appearance, just as it does in the editor.
                 slices += 1;
-                if slices > MAX_CONTINUATION_SLICES { break; }
+                if slices > MAX_CONTINUATION_SLICES {
+                    break;
+                }
                 loop {
                     self.poll(input.identity());
-                    let completed = self.cache.iter().rev().find(|result|
-                        result.input == input.identity()
-                            && result.configuration == self.configuration
-                            && result.range.start >= range.start && result.range.end <= range.end
-                            && (result.range.is_empty() || result.range.start < range.end)
-                            && !result.continuation)
+                    let completed = self
+                        .cache
+                        .iter()
+                        .rev()
+                        .find(|result| {
+                            result.input == input.identity()
+                                && result.configuration == self.configuration
+                                && result.range.start >= range.start
+                                && result.range.end <= range.end
+                                && (result.range.is_empty() || result.range.start < range.end)
+                                && !result.continuation
+                        })
                         .map(|result| (result.range.clone(), result.coverage));
                     if let Some((covered, coverage)) = completed {
-                        let accepted = if coverage == Coverage::Missing { range.clone() } else { covered.clone() };
+                        let accepted = if coverage == Coverage::Missing {
+                            range.clone()
+                        } else {
+                            covered.clone()
+                        };
                         for mut run in self.run_store().runs_in(&accepted) {
-                            run.range = run.range.start.max(accepted.start)..run.range.end.min(accepted.end);
-                            if !run.range.is_empty() { output.push(run); }
+                            run.range = run.range.start.max(accepted.start)
+                                ..run.range.end.min(accepted.end);
+                            if !run.range.is_empty() {
+                                output.push(run);
+                            }
                         }
                         // Native providers may publish a final strict subset.
                         // Visit both uncovered sides rather than silently using
                         // their absent viewport styles for the rest of the file.
                         if coverage != Coverage::Missing && !covered.is_empty() {
-                            if range.start < covered.start { pending.push_back(range.start..covered.start); }
-                            if covered.end < range.end { pending.push_back(covered.end..range.end); }
+                            if range.start < covered.start {
+                                pending.push_back(range.start..covered.start);
+                            }
+                            if covered.end < range.end {
+                                pending.push_back(covered.end..range.end);
+                            }
                         }
                         break;
                     }
@@ -619,13 +727,19 @@ impl SyntaxService {
     }
 
     pub fn has_ready_work(&self) -> bool {
-        self.mailbox.lock().unwrap_or_else(|e| e.into_inner()).ready.is_some()
+        self.mailbox
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .ready
+            .is_some()
     }
 
     pub fn set_language(&mut self, language: Option<String>) {
         if self.configuration.language != language {
             // No future analysis will replace the previous language's diagnostics.
-            if language.is_none() { self.diagnostics.clear(); }
+            if language.is_none() {
+                self.diagnostics.clear();
+            }
             self.configuration.language = language;
             self.invalidate_configuration();
         }
@@ -664,13 +778,22 @@ impl SyntaxService {
         slot.progress.notify_all();
     }
     fn request_range(input: &SyntaxInputSnapshot, mut range: Range<usize>) -> Option<Range<usize>> {
-        if range.start > range.end || range.end > input.byte_len()
-            || !input.text_tree().is_char_boundary(range.start).unwrap_or(false) {
+        if range.start > range.end
+            || range.end > input.byte_len()
+            || !input
+                .text_tree()
+                .is_char_boundary(range.start)
+                .unwrap_or(false)
+        {
             return None;
         }
         range.end = range.end.min(range.start.saturating_add(MAX_REGION_BYTES));
         while range.end > range.start
-            && !input.text_tree().is_char_boundary(range.end).unwrap_or(false) {
+            && !input
+                .text_tree()
+                .is_char_boundary(range.end)
+                .unwrap_or(false)
+        {
             range.end -= 1;
         }
         Some(range)
@@ -680,27 +803,53 @@ impl SyntaxService {
     /// otherwise more simultaneous views than cache entries would continuously
     /// request and evict each other's results. Runs retain their separate budget.
     /// Only current distinct ranges are stored, with no extra text or run copies.
-    pub(crate) fn set_visible_demands(&mut self, input: &SyntaxInputSnapshot, ranges: &[Range<usize>]) {
+    pub(crate) fn set_visible_demands(
+        &mut self,
+        input: &SyntaxInputSnapshot,
+        ranges: &[Range<usize>],
+    ) {
         // Even a no-view buffer with complete analysis must notice replacement
         // packages before deciding that no new requests are necessary.
         self.refresh_registry_configuration();
-        let previous = self.visible_demands.take().filter(|previous|
-            previous.input == input.identity() && previous.configuration == self.configuration);
-        let mut ranges = ranges.iter().filter_map(|range| Self::request_range(input, range.clone())).collect::<Vec<_>>();
+        let previous = self.visible_demands.take().filter(|previous| {
+            previous.input == input.identity() && previous.configuration == self.configuration
+        });
+        let mut ranges = ranges
+            .iter()
+            .filter_map(|range| Self::request_range(input, range.clone()))
+            .collect::<Vec<_>>();
         ranges.sort_unstable_by_key(|range| (range.start, range.end));
         ranges.dedup();
-        let ranges = ranges.into_iter().map(|range| {
-            let satisfied = previous.as_ref().and_then(|previous| {
-                previous.ranges.binary_search_by_key(&(range.start, range.end), |demand| (demand.range.start, demand.range.end))
-                    .ok().map(|index| previous.ranges[index].satisfied)
-            }).unwrap_or(false) || self.has_cached_coverage(input.identity(), &range);
-            VisibleDemand { range, satisfied }
-        }).collect();
-        self.visible_demands = Some(VisibleDemands { input: input.identity(), configuration: self.configuration.clone(), ranges });
+        let ranges = ranges
+            .into_iter()
+            .map(|range| {
+                let satisfied = previous
+                    .as_ref()
+                    .and_then(|previous| {
+                        previous
+                            .ranges
+                            .binary_search_by_key(&(range.start, range.end), |demand| {
+                                (demand.range.start, demand.range.end)
+                            })
+                            .ok()
+                            .map(|index| previous.ranges[index].satisfied)
+                    })
+                    .unwrap_or(false)
+                    || self.has_cached_coverage(input.identity(), &range);
+                VisibleDemand { range, satisfied }
+            })
+            .collect();
+        self.visible_demands = Some(VisibleDemands {
+            input: input.identity(),
+            configuration: self.configuration.clone(),
+            ranges,
+        });
     }
 
     fn settle_visible_demands(&mut self) {
-        let Some(mut demands) = self.visible_demands.take() else { return; };
+        let Some(mut demands) = self.visible_demands.take() else {
+            return;
+        };
         if demands.configuration == self.configuration {
             for demand in &mut demands.ranges {
                 demand.satisfied |= self.has_cached_coverage(demands.input, &demand.range);
@@ -712,16 +861,26 @@ impl SyntaxService {
     /// Whether completed analysis of `input` covers `range`, as a request
     /// would normalize it.
     pub(crate) fn covers(&self, input: &SyntaxInputSnapshot, range: Range<usize>) -> bool {
-        Self::request_range(input, range).is_some_and(|range| self.has_coverage(input.identity(), &range))
+        Self::request_range(input, range)
+            .is_some_and(|range| self.has_coverage(input.identity(), &range))
     }
     /// A terminal failure settles only its own request. A smaller region may
     /// still fit the budget that the failed one exceeded, so it never stands in
     /// for coverage of its subranges.
     fn has_coverage(&self, input: SyntaxInputIdentity, range: &Range<usize>) -> bool {
-        let satisfied = self.visible_demands.as_ref().filter(|demands|
-            demands.input == input && demands.configuration == self.configuration)
-            .and_then(|demands| demands.ranges.binary_search_by_key(&(range.start, range.end),
-                |demand| (demand.range.start, demand.range.end)).ok().map(|index| demands.ranges[index].satisfied))
+        let satisfied = self
+            .visible_demands
+            .as_ref()
+            .filter(|demands| demands.input == input && demands.configuration == self.configuration)
+            .and_then(|demands| {
+                demands
+                    .ranges
+                    .binary_search_by_key(&(range.start, range.end), |demand| {
+                        (demand.range.start, demand.range.end)
+                    })
+                    .ok()
+                    .map(|index| demands.ranges[index].satisfied)
+            })
             .unwrap_or(false);
         satisfied || self.has_cached_coverage(input, range)
     }
@@ -732,22 +891,35 @@ impl SyntaxService {
             // The bounded cache is in eviction order. Adjacent results can
             // cover the viewport together even if neither covers it alone.
             for result in &self.cache {
-                if result.input != input || result.configuration != self.configuration { continue; }
+                if result.input != input || result.configuration != self.configuration {
+                    continue;
+                }
                 if result.coverage == Coverage::Missing {
-                    if result.range == *range { return true; }
+                    if result.range == *range {
+                        return true;
+                    }
                 } else if result.range.start <= covered {
-                    if result.range.end >= range.end { return true; }
+                    if result.range.end >= range.end {
+                        return true;
+                    }
                     covered = covered.max(result.range.end);
                 }
             }
-            if covered == before { return false; }
+            if covered == before {
+                return false;
+            }
         }
     }
     /// Request only missing visible coverage and return a detached wait handle.
     /// Exact empty captures and terminal failure both count as ready: neither
     /// should impose another grace period on subsequent frames.
-    pub fn prepare_wait(&mut self, input: SyntaxInputSnapshot, mut viewport: Vec<Range<usize>>,
-        state: &mut SyntaxWaitState, deadline: Instant) -> Option<SyntaxWait> {
+    pub fn prepare_wait(
+        &mut self,
+        input: SyntaxInputSnapshot,
+        mut viewport: Vec<Range<usize>>,
+        state: &mut SyntaxWaitState,
+        deadline: Instant,
+    ) -> Option<SyntaxWait> {
         self.configuration.language.as_ref()?;
         for range in &mut viewport {
             *range = Self::request_range(&input, range.clone())?;
@@ -755,13 +927,32 @@ impl SyntaxService {
         // Keep one deadline for the whole viewport, including regions that
         // have already published. A continuation waits on the next gap.
         let deadline = state.deadline(input.identity(), &self.configuration, &viewport, deadline);
-        let range = viewport.iter().find(|range|
-            !range.is_empty() && !self.has_coverage(input.identity(), range))?.clone();
+        let range = viewport
+            .iter()
+            .find(|range| !range.is_empty() && !self.has_coverage(input.identity(), range))?
+            .clone();
         self.request(input.clone(), range.clone());
-        if Instant::now() >= deadline { return None; }
-        let request = SyntaxRequest { input, configuration: self.configuration.clone(), range };
-        let cancellation = self.mailbox.lock().unwrap_or_else(|e| e.into_inner()).cancellation.clone();
-        Some(SyntaxWait { viewport, mailbox: self.mailbox.clone(), request, cancellation, deadline })
+        if Instant::now() >= deadline {
+            return None;
+        }
+        let request = SyntaxRequest {
+            input,
+            configuration: self.configuration.clone(),
+            range,
+        };
+        let cancellation = self
+            .mailbox
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .cancellation
+            .clone();
+        Some(SyntaxWait {
+            viewport,
+            mailbox: self.mailbox.clone(),
+            request,
+            cancellation,
+            deadline,
+        })
     }
     fn refresh_registry_configuration(&mut self) {
         let registry = super::treesitter::package_registry_generation();
@@ -773,7 +964,9 @@ impl SyntaxService {
     }
     pub fn request(&mut self, input: SyntaxInputSnapshot, range: Range<usize>) {
         self.refresh_registry_configuration();
-        let Some(range) = Self::request_range(&input, range) else { return; };
+        let Some(range) = Self::request_range(&input, range) else {
+            return;
+        };
         if self.current != Some(input.identity()) {
             self.rebase_input(input.clone(), None, None);
         }
@@ -794,8 +987,12 @@ impl SyntaxService {
                 && ready.configuration == request.configuration
                 && ready.range.start <= request.range.start
                 && ready.range.end >= request.range.end
-        }) { return; }
-        if slot.pending.as_ref().is_some_and(|r| r.same(&request)) { return; }
+        }) {
+            return;
+        }
+        if slot.pending.as_ref().is_some_and(|r| r.same(&request)) {
+            return;
+        }
         if slot.active.as_ref().is_some_and(|r| r.same(&request)) {
             return;
         }
@@ -813,14 +1010,20 @@ impl SyntaxService {
         self.statistics.requests += 1;
         self.statistics.maximum_pending = 1;
         let enqueue = !slot.running && !slot.queued;
-        if enqueue { slot.queued = true; }
+        if enqueue {
+            slot.queued = true;
+        }
         let closed = slot.closed.clone();
         slot.progress.notify_all();
         drop(slot);
-        if enqueue { pool().enqueue(&self.mailbox, closed); }
+        if enqueue {
+            pool().enqueue(&self.mailbox, closed);
+        }
     }
     pub fn poll(&mut self, input: SyntaxInputIdentity) -> bool {
-        let Some(result) = self.take_ready(input) else { return false; };
+        let Some(result) = self.take_ready(input) else {
+            return false;
+        };
         self.publish(input, result)
     }
 
@@ -843,8 +1046,10 @@ impl SyntaxService {
     }
 
     pub(crate) fn is_current(&self, result: &SyntaxResult, input: SyntaxInputIdentity) -> bool {
-        result.input == input && result.configuration == self.configuration
-            && result.configuration.registry_generation == super::treesitter::package_registry_generation()
+        result.input == input
+            && result.configuration == self.configuration
+            && result.configuration.registry_generation
+                == super::treesitter::package_registry_generation()
     }
 
     pub(crate) fn publish(&mut self, input: SyntaxInputIdentity, result: SyntaxResult) -> bool {
@@ -919,16 +1124,18 @@ impl Drop for SyntaxService {
         slot.ready = None;
         slot.progress.notify_all();
         drop(slot);
-        if let Some(pool) = POOL.get() { pool.close(&self.mailbox); }
+        if let Some(pool) = POOL.get() {
+            pool.close(&self.mailbox);
+        }
     }
 }
 
 #[cfg(test)]
-mod wait_tests;
+mod demand_tests;
 #[cfg(test)]
 mod scheduling_tests;
 #[cfg(test)]
-mod demand_tests;
+mod wait_tests;
 
 #[cfg(test)]
 mod tests {
@@ -983,7 +1190,9 @@ mod tests {
     fn retained_provider_pool_evicts_by_bytes_and_reuses_surviving_sessions() {
         struct SizedProvider(usize);
         impl SyntaxProvider for SizedProvider {
-            fn retained_bytes(&self) -> usize { self.0 }
+            fn retained_bytes(&self) -> usize {
+                self.0
+            }
             fn analyze(&mut self, request: &SyntaxRequest, _: &AtomicBool) -> SyntaxResult {
                 SyntaxResult::missing(request, "fixture")
             }
@@ -994,17 +1203,37 @@ mod tests {
         let second = SyntaxService::with_factory(factory.clone());
         let third = SyntaxService::with_factory(factory);
         let size = MAX_IDLE_PROVIDER_BYTES / 2;
-        assert!(local.retain_provider(&first.mailbox, Box::new(SizedProvider(size)), size).is_empty());
-        assert!(local.retain_provider(&second.mailbox, Box::new(SizedProvider(size)), size).is_empty());
+        assert!(local
+            .retain_provider(&first.mailbox, Box::new(SizedProvider(size)), size)
+            .is_empty());
+        assert!(local
+            .retain_provider(&second.mailbox, Box::new(SizedProvider(size)), size)
+            .is_empty());
         let evicted = local.retain_provider(&third.mailbox, Box::new(SizedProvider(1)), 1);
         assert_eq!(evicted.len(), 1);
         assert!(local.take_provider(&first.mailbox).is_none());
-        assert_eq!(local.take_provider(&second.mailbox).unwrap().retained_bytes(), size);
-        assert_eq!(local.take_provider(&third.mailbox).unwrap().retained_bytes(), 1);
+        assert_eq!(
+            local
+                .take_provider(&second.mailbox)
+                .unwrap()
+                .retained_bytes(),
+            size
+        );
+        assert_eq!(
+            local
+                .take_provider(&third.mailbox)
+                .unwrap()
+                .retained_bytes(),
+            1
+        );
         drop(evicted);
         assert!(local.idle.lock().unwrap().is_empty());
         let oversized = MAX_IDLE_PROVIDER_BYTES + 1;
-        let evicted = local.retain_provider(&first.mailbox, Box::new(SizedProvider(oversized)), oversized);
+        let evicted = local.retain_provider(
+            &first.mailbox,
+            Box::new(SizedProvider(oversized)),
+            oversized,
+        );
         assert_eq!(evicted.len(), 1);
         assert!(local.idle.lock().unwrap().is_empty());
     }
@@ -1173,7 +1402,11 @@ mod tests {
             SyntaxWait {
                 viewport: vec![0..100],
                 mailbox: service.mailbox.clone(),
-                request: SyntaxRequest { input: snapshot.clone(), configuration: service.configuration.clone(), range: 0..100 },
+                request: SyntaxRequest {
+                    input: snapshot.clone(),
+                    configuration: service.configuration.clone(),
+                    range: 0..100,
+                },
                 cancellation: slot.cancellation.clone(),
                 deadline: Instant::now() + SYNTAX_PRESENTATION_WAIT,
             }
@@ -1320,7 +1553,11 @@ mod tests {
         assert_eq!(analyzed.load(Ordering::SeqCst), 3);
         assert!(service.covers(&snapshot, 0..100));
         assert!(service.covers(&snapshot, whole));
-        let starts = service.runs(snapshot.identity()).iter().map(|run| run.range.start).collect::<Vec<_>>();
+        let starts = service
+            .runs(snapshot.identity())
+            .iter()
+            .map(|run| run.range.start)
+            .collect::<Vec<_>>();
         assert_eq!(starts, [0, 1500]);
     }
 }

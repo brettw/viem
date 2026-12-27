@@ -1386,8 +1386,7 @@ impl Document {
             .replace('"', "&quot;")
             .replace('<', "&lt;")
             .replace('>', "&gt;");
-        self
-            .encoding()
+        self.encoding()
             .encode_fragment(&format!(r#"<a href="{escaped}">"#))
     }
 

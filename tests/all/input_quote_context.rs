@@ -23,10 +23,7 @@ fn physical_source_quotes_track_encoding_and_original_line_endings() {
             (Encoding::Utf8, b"\r\n".to_vec(), 0),
             (
                 Encoding::Utf16Le,
-                "\r\n"
-                    .encode_utf16()
-                    .flat_map(u16::to_le_bytes)
-                    .collect(),
+                "\r\n".encode_utf16().flat_map(u16::to_le_bytes).collect(),
                 0,
             ),
         ] {
@@ -45,10 +42,7 @@ fn physical_source_quotes_track_encoding_and_original_line_endings() {
 
 #[test]
 fn rich_fragments_transform_prose_and_rebase_styles_without_changing_original() {
-    for (format, source) in [
-        (Format::Markdown, "**\"prose\"** `\"code\"`"),
-
-    ] {
+    for (format, source) in [(Format::Markdown, "**\"prose\"** `\"code\"`")] {
         let document = open(source, format);
         let fragment = document
             .clipboard_fragment(0..document.text().len())
@@ -66,7 +60,6 @@ fn rich_fragments_transform_prose_and_rebase_styles_without_changing_original() 
         );
         assert_eq!(after["character_runs"][0]["end"], 11);
         assert_eq!(after["source_plain_text"], text);
-
     }
 }
 
@@ -101,4 +94,3 @@ fn fragment_quotes_keep_configuration_only_typography_and_combining_graphemes() 
         .iter()
         .all(|run| run["size"] == 31.));
 }
-
