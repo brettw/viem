@@ -3142,12 +3142,8 @@ impl CommandInterpreter {
             affinity: active.point.affinity,
         };
         self.visual_block = Some(selection);
-        self.cursor = normal_offset_for_visual(
-            document.text(),
-            &document.hard_line_snapshot(),
-            snapshot,
-            active_position,
-        );
+        self.cursor =
+            normal_offset_for_visual(&document.hard_line_snapshot(), snapshot, active_position);
         self.boundary_affinity = active_position.affinity;
         self.visual_position = Some(active_position);
         self.position_revision = Some(document.revision());
@@ -6491,7 +6487,6 @@ impl CommandInterpreter {
             Key::Char('j') => {
                 let result = gj(context.snapshot, current, count, self.desired_x)?;
                 normal_offset_for_visual(
-                    document.text(),
                     &document.hard_line_snapshot(),
                     context.snapshot,
                     result.position,
@@ -6500,7 +6495,6 @@ impl CommandInterpreter {
             Key::Char('k') => {
                 let result = gk(context.snapshot, current, count, self.desired_x)?;
                 normal_offset_for_visual(
-                    document.text(),
                     &document.hard_line_snapshot(),
                     context.snapshot,
                     result.position,
@@ -6548,13 +6542,8 @@ impl CommandInterpreter {
         target: ViewportLine,
         count: usize,
     ) -> Result<(MotionExtent, usize, usize), LayoutMotionError> {
-        let destination = viewport_line(
-            context.snapshot,
-            document.text(),
-            context.viewport,
-            target,
-            count,
-        )?;
+        let destination =
+            viewport_line(context.snapshot, document, context.viewport, target, count)?;
         let lines = document.hard_line_snapshot();
         let origin = self
             .cursor
@@ -6681,7 +6670,6 @@ impl CommandInterpreter {
         self.active_visual_block = Some(persistent);
         self.visual_block_rebind_error = None;
         self.cursor = normal_offset_for_visual(
-            document.text(),
             &document.hard_line_snapshot(),
             context.snapshot,
             active_position,
@@ -7418,12 +7406,8 @@ impl CommandInterpreter {
                 };
             }
         };
-        self.cursor = normal_offset_for_visual(
-            document.text(),
-            &document.hard_line_snapshot(),
-            context.snapshot,
-            position,
-        );
+        self.cursor =
+            normal_offset_for_visual(&document.hard_line_snapshot(), context.snapshot, position);
         self.boundary_affinity = position.affinity;
         self.visual_position = Some(position);
         self.active_visual_block = Some(persistent);
@@ -7759,7 +7743,6 @@ impl CommandInterpreter {
         self.active_visual_block = Some(persistent);
         self.visual_block_rebind_error = None;
         self.cursor = normal_offset_for_visual(
-            document.text(),
             &document.hard_line_snapshot(),
             context.snapshot,
             active_position,
@@ -9047,18 +9030,10 @@ impl CommandInterpreter {
             text_offset: selection.active.text_offset,
             affinity: selection.active.affinity,
         };
-        let anchor = normal_offset_for_visual(
-            document.text(),
-            &document.hard_line_snapshot(),
-            snapshot,
-            anchor_position,
-        );
-        let active = normal_offset_for_visual(
-            document.text(),
-            &document.hard_line_snapshot(),
-            snapshot,
-            active_position,
-        );
+        let anchor =
+            normal_offset_for_visual(&document.hard_line_snapshot(), snapshot, anchor_position);
+        let active =
+            normal_offset_for_visual(&document.hard_line_snapshot(), snapshot, active_position);
         self.mode = mode;
         self.set_selection_origin(SelectionOrigin::Command);
         self.selection_exclusive = false;
@@ -9171,7 +9146,6 @@ impl CommandInterpreter {
         self.active_visual_block = Some(persistent);
         self.visual_block_rebind_error = None;
         self.cursor = normal_offset_for_visual(
-            document.text(),
             &document.hard_line_snapshot(),
             context.snapshot,
             active_position,
@@ -9372,13 +9346,8 @@ impl CommandInterpreter {
         count: usize,
     ) -> CommandOutput {
         let origin = self.cursor;
-        let output = match viewport_line(
-            context.snapshot,
-            document.text(),
-            context.viewport,
-            line,
-            count,
-        ) {
+        let output = match viewport_line(context.snapshot, document, context.viewport, line, count)
+        {
             Ok(position) => {
                 self.desired_x = None;
                 self.preferred_column = None;
@@ -10415,7 +10384,7 @@ impl CommandInterpreter {
             Key::Char('s') => {
                 let register = self.requested_register.take();
                 let lines = document.hard_line_snapshot();
-                let end = advance_graphemes(document.text(), self.cursor, count)
+                let end = advance_graphemes(&document.hard_line_snapshot(), self.cursor, count)
                     .min(line_end(&lines, self.cursor));
                 self.apply_operator_with_repeat(
                     document,
@@ -11093,7 +11062,6 @@ impl CommandInterpreter {
                 unreachable!("snapshot motions returned before materializing text")
             }
             OperatorMotion::Paragraph(forward) => Some(exclusive_motion_extent(
-                document.text(),
                 &lines,
                 origin,
                 text::move_document_paragraph(document, origin, forward, count),
@@ -11973,21 +11941,21 @@ impl CommandInterpreter {
         range: Range<usize>,
     ) -> VisualMemory {
         debug_assert!(prior.mode != Mode::VisualBlock);
-        let text = document.text();
         let lines = document.hard_line_snapshot();
-        let start = range.start.min(text.len());
-        let end = range.end.min(text.len()).max(start);
+        let start = range.start.min(lines.text_length());
+        let end = range.end.min(lines.text_length()).max(start);
         let (low, high) = if start == end {
             let point = normalize_normal_cursor(&lines, start);
             (point, point)
         } else if prior.mode == Mode::VisualLine {
             let low = line_start(&lines, start);
-            let final_item = previous_grapheme_boundary(text, end).unwrap_or(start);
+            let final_item = lines.previous_text_grapheme_boundary(end).unwrap_or(start);
             (low, line_start(&lines, final_item))
         } else {
             (
                 normalize_normal_cursor(&lines, start),
-                previous_grapheme_boundary(text, end)
+                lines
+                    .previous_text_grapheme_boundary(end)
                     .map(|offset| normalize_normal_cursor(&lines, offset))
                     .unwrap_or_else(|| normalize_normal_cursor(&lines, start)),
             )
@@ -12080,7 +12048,7 @@ impl CommandInterpreter {
             .filter(|anchor| *anchor != self.cursor && kind == TextObjectKind::Tag);
         let resolved = match selection {
             Some(anchor) => text_object::resolve_visual_tag_block(
-                document.text(),
+                &document.projection().scan_text(),
                 anchor.min(self.cursor),
                 anchor.max(self.cursor),
                 scope,
@@ -12520,11 +12488,9 @@ impl CommandInterpreter {
                         .saturating_add(relative)
                         .min(document.projection().text_tree().byte_len()),
                 ),
-                VisualPasteCursor::LastInsertedGrapheme => previous_grapheme_boundary(
-                    document.text(),
-                    mapped_start.saturating_add(inserted_len),
-                )
-                .unwrap_or(mapped_start),
+                VisualPasteCursor::LastInsertedGrapheme => new_lines
+                    .previous_text_grapheme_boundary(mapped_start.saturating_add(inserted_len))
+                    .unwrap_or(mapped_start),
             }
         };
         self.cursor = normalize_normal_cursor_document(document, &new_lines, cursor_target);
@@ -15695,7 +15661,6 @@ impl CommandInterpreter {
             RepeatTarget::Find(find) => {
                 let lines = document.hard_line_snapshot();
                 let Some(target) = find_character(
-                    document.text(),
                     &lines,
                     self.cursor,
                     &find.needle,
@@ -15709,9 +15674,9 @@ impl CommandInterpreter {
                     });
                 };
                 let range = if target < self.cursor {
-                    target..advance_graphemes(document.text(), self.cursor, 1)
+                    target..advance_graphemes(&document.hard_line_snapshot(), self.cursor, 1)
                 } else {
-                    self.cursor..advance_graphemes(document.text(), target, 1)
+                    self.cursor..advance_graphemes(&document.hard_line_snapshot(), target, 1)
                 };
                 Some(MotionExtent {
                     range,
@@ -15727,7 +15692,6 @@ impl CommandInterpreter {
                 };
                 Some(
                     operator_mark_extent(
-                        document.text(),
                         &document.hard_line_snapshot(),
                         self.cursor,
                         marked.min(document.projection().text_tree().byte_len()),
@@ -15763,7 +15727,7 @@ impl CommandInterpreter {
             },
             RepeatTarget::Characters => Some(MotionExtent {
                 range: self.cursor
-                    ..advance_graphemes(document.text(), self.cursor, count)
+                    ..advance_graphemes(&document.hard_line_snapshot(), self.cursor, count)
                         .min(line_end(&document.hard_line_snapshot(), self.cursor)),
                 kind: MotionKind::Characterwise,
             }),
@@ -15854,9 +15818,11 @@ impl CommandInterpreter {
             // hard-line separator. Normal-cursor normalization would pull
             // that endpoint back onto the preceding character and make a
             // count unable to select a newline.
-            Mode::VisualCharacter => {
-                advance_graphemes(document.text(), origin, count.saturating_sub(1))
-            }
+            Mode::VisualCharacter => advance_graphemes(
+                &document.hard_line_snapshot(),
+                origin,
+                count.saturating_sub(1),
+            ),
             Mode::VisualLine => {
                 let current = lines
                     .line_at_offset(origin)
@@ -15899,7 +15865,6 @@ impl CommandInterpreter {
         debug_assert!(memory.mode != Mode::VisualBlock);
         let count = count.max(1);
         let origin = self.cursor;
-        let text = document.text();
         let lines = document.hard_line_snapshot();
         let shape = Self::visual_repeat_shape_for(
             document,
@@ -15919,7 +15884,7 @@ impl CommandInterpreter {
                 if to_line_end {
                     last_grapheme_on_line(&lines, origin)
                 } else {
-                    advance_graphemes(text, origin, total.saturating_sub(1))
+                    advance_graphemes(&lines, origin, total.saturating_sub(1))
                 }
             }
             VisualRepeatShape::CharacterMultiLine {
@@ -15944,7 +15909,7 @@ impl CommandInterpreter {
                     last_grapheme_on_line(&lines, target.content_range().start)
                 } else {
                     advance_graphemes(
-                        text,
+                        &lines,
                         target.content_range().start,
                         last_line_grapheme_count.saturating_sub(1),
                     )
@@ -17133,7 +17098,6 @@ impl CommandInterpreter {
             self.last_find = Some(find.clone());
         }
         let Some(target) = find_character(
-            document.text(),
             &lines,
             self.cursor,
             &find.needle,
@@ -17167,7 +17131,6 @@ impl CommandInterpreter {
         let old = self.cursor;
         let lines = document.hard_line_snapshot();
         let Some(target) = repeat_find_character(
-            document.text(),
             &lines,
             self.cursor,
             &find.needle,
@@ -17205,7 +17168,6 @@ impl CommandInterpreter {
         }
         let target = if repeat {
             repeat_find_character(
-                document.text(),
                 &lines,
                 self.cursor,
                 &find.needle,
@@ -17215,7 +17177,6 @@ impl CommandInterpreter {
             )
         } else {
             find_character(
-                document.text(),
                 &lines,
                 self.cursor,
                 &find.needle,
@@ -17231,9 +17192,9 @@ impl CommandInterpreter {
             });
         };
         let range = if target < self.cursor {
-            target..advance_graphemes(document.text(), self.cursor, 1)
+            target..advance_graphemes(&document.hard_line_snapshot(), self.cursor, 1)
         } else {
-            self.cursor..advance_graphemes(document.text(), target, 1)
+            self.cursor..advance_graphemes(&document.hard_line_snapshot(), target, 1)
         };
         self.apply_operator_with_repeat(
             document,
@@ -17263,7 +17224,6 @@ impl CommandInterpreter {
             });
         };
         let (extent, destination) = operator_mark_extent(
-            document.text(),
             &document.hard_line_snapshot(),
             self.cursor,
             marked.min(document.projection().text_tree().byte_len()),
@@ -18126,14 +18086,18 @@ fn block_register_value(
     resolved: &ResolvedBlockSelection,
     requested: Option<char>,
 ) -> RegisterValue {
-    let text = document.text();
+    let tree = document.projection().text_tree();
     let mut result = String::new();
     for (index, row) in resolved.rows.iter().enumerate() {
         if index > 0 {
             result.push('\n');
         }
         for range in &row.ranges {
-            result.push_str(&text[range.clone()]);
+            result.push_str(
+                &tree
+                    .slice(range.clone())
+                    .expect("resolved block ranges are scalar aligned"),
+            );
         }
     }
     let mut value = RegisterValue::blockwise(result);
@@ -18594,7 +18558,6 @@ fn is_empty_row_at_position(snapshot: &LayoutSnapshot, position: VisualPosition)
 }
 
 fn normal_offset_for_visual(
-    text: &str,
     lines: &HardLineSnapshot,
     snapshot: &LayoutSnapshot,
     position: VisualPosition,
@@ -18602,7 +18565,9 @@ fn normal_offset_for_visual(
     if position.affinity == BoundaryAffinity::Upstream
         && !is_empty_row_at_position(snapshot, position)
     {
-        previous_grapheme_boundary(text, position.text_offset).unwrap_or(position.text_offset)
+        lines
+            .previous_text_grapheme_boundary(position.text_offset)
+            .unwrap_or(position.text_offset)
     } else {
         normalize_normal_cursor(lines, position.text_offset)
     }
@@ -18781,7 +18746,6 @@ fn effective_operator_count(pending: PendingOperator) -> Result<usize, CountErro
 }
 
 fn operator_mark_extent(
-    text: &str,
     lines: &HardLineSnapshot,
     origin: usize,
     marked: usize,
@@ -18804,7 +18768,7 @@ fn operator_mark_extent(
         )
     } else {
         (
-            exclusive_motion_extent(text, lines, origin, destination),
+            exclusive_motion_extent(lines, origin, destination),
             destination,
         )
     }
@@ -18815,7 +18779,6 @@ fn operator_mark_extent(
 /// the destination unless the start-of-line exception promotes it to a
 /// linewise motion. Backward exclusive motions use the ordinary ordered span.
 fn exclusive_motion_extent(
-    text: &str,
     lines: &HardLineSnapshot,
     origin: usize,
     destination: usize,
@@ -18828,7 +18791,10 @@ fn exclusive_motion_extent(
             };
         }
         return MotionExtent {
-            range: destination..previous_grapheme_boundary(text, origin).unwrap_or(origin),
+            range: destination
+                ..lines
+                    .previous_text_grapheme_boundary(origin)
+                    .unwrap_or(origin),
             kind: MotionKind::Characterwise,
         };
     }
@@ -18840,7 +18806,10 @@ fn exclusive_motion_extent(
             };
         }
         return MotionExtent {
-            range: origin..previous_grapheme_boundary(text, destination).unwrap_or(destination),
+            range: origin
+                ..lines
+                    .previous_text_grapheme_boundary(destination)
+                    .unwrap_or(destination),
             kind: MotionKind::Characterwise,
         };
     }
@@ -27171,7 +27140,7 @@ mod tests {
         let mut document = Document::new("αa\u{301}日bcdefghijklmnop");
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut document, "v2ly");
-        let origin = advance_graphemes(document.text(), 0, 4);
+        let origin = advance_graphemes(&document.hard_line_snapshot(), 0, 4);
         assert!(commands.set_cursor(&document, origin));
 
         keys(&mut commands, &mut document, "2V");

@@ -526,11 +526,14 @@ pub fn move_visual_rows(
 /// it and uses the middle visible row.
 pub fn viewport_line(
     snapshot: &LayoutSnapshot,
-    formatted_text: &str,
+    document: &crate::document::Document,
     viewport: Viewport,
     target: ViewportLine,
     count: usize,
 ) -> Result<VisualPosition, LayoutMotionError> {
+    if snapshot.document_id != document.id() || snapshot.document_revision != document.revision() {
+        return Err(LayoutMotionError::TextDoesNotMatchLayout);
+    }
     validate_viewport(viewport)?;
     let visible = visible_rows(snapshot, viewport)?;
     let count = count.max(1);
@@ -539,7 +542,7 @@ pub fn viewport_line(
         ViewportLine::Middle => visible[visible.len() / 2],
         ViewportLine::Bottom => visible[visible.len().saturating_sub(count)],
     };
-    first_non_blank(&snapshot.rows[row_index], formatted_text)
+    first_non_blank_for_document(document, snapshot.rows[row_index].text_range.clone())
 }
 
 /// Implements `zt`, `zz`, and `zb` without changing the caret.
@@ -1434,33 +1437,21 @@ mod tests {
         let row_height = snapshot.rows[0].height();
         let viewport = Viewport::new(snapshot.rows[1].y, row_height * 3.0).unwrap();
         assert_eq!(
-            viewport_line(&snapshot, document.text(), viewport, ViewportLine::Top, 1)
+            viewport_line(&snapshot, &document, viewport, ViewportLine::Top, 1)
                 .unwrap()
                 .text_offset,
             6
         );
         assert_eq!(
-            viewport_line(
-                &snapshot,
-                document.text(),
-                viewport,
-                ViewportLine::Middle,
-                1
-            )
-            .unwrap()
-            .text_offset,
+            viewport_line(&snapshot, &document, viewport, ViewportLine::Middle, 1)
+                .unwrap()
+                .text_offset,
             10
         );
         assert_eq!(
-            viewport_line(
-                &snapshot,
-                document.text(),
-                viewport,
-                ViewportLine::Bottom,
-                2
-            )
-            .unwrap()
-            .text_offset,
+            viewport_line(&snapshot, &document, viewport, ViewportLine::Bottom, 2)
+                .unwrap()
+                .text_offset,
             10
         );
     }
@@ -1611,9 +1602,7 @@ mod tests {
         let coverage = snapshot.coverage.vertical_range().unwrap();
         let outside = Viewport::new(coverage.end, 10.0).unwrap();
         let outside_viewport =
-            match viewport_line(&snapshot, document.text(), outside, ViewportLine::Top, 1)
-                .unwrap_err()
-            {
+            match viewport_line(&snapshot, &document, outside, ViewportLine::Top, 1).unwrap_err() {
                 LayoutMotionError::OutsideMaterializedCoverage(demand) => demand,
                 error => panic!("unexpected layout error: {error:?}"),
             };

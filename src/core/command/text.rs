@@ -546,7 +546,6 @@ pub(crate) fn move_word_end_backward(
 }
 
 pub(crate) fn find_character(
-    text: &str,
     lines: &HardLineSnapshot,
     offset: usize,
     needle: &str,
@@ -554,7 +553,7 @@ pub(crate) fn find_character(
     till: bool,
     count: usize,
 ) -> Option<usize> {
-    find_character_impl(text, lines, offset, needle, forward, till, count)
+    find_character_impl(lines, offset, needle, forward, till, count)
 }
 
 /// Repeat a prior character find. A till-find has its remembered match one
@@ -563,7 +562,6 @@ pub(crate) fn find_character(
 /// [`find_character`] instead because an adjacent first match is meaningful.
 #[allow(dead_code)] // Wired into the interpreter after its current command-state refactor lands.
 pub(crate) fn repeat_find_character(
-    text: &str,
     lines: &HardLineSnapshot,
     offset: usize,
     needle: &str,
@@ -571,7 +569,7 @@ pub(crate) fn repeat_find_character(
     till: bool,
     count: usize,
 ) -> Option<usize> {
-    let target = find_character_impl(text, lines, offset, needle, forward, till, count)?;
+    let target = find_character_impl(lines, offset, needle, forward, till, count)?;
     if !till || target != offset {
         return Some(target);
     }
@@ -579,19 +577,13 @@ pub(crate) fn repeat_find_character(
     // A count includes the adjacent occurrence. Only retry when that lookup
     // would leave a till command at the same cursor; blindly incrementing every
     // repeat would make `2;` travel one occurrence too far.
-    find_character_impl(
-        text,
-        lines,
-        offset,
-        needle,
-        forward,
-        till,
-        count.checked_add(1)?,
-    )
+    find_character_impl(lines, offset, needle, forward, till, count.checked_add(1)?)
 }
 
+/// Walk the cursor's line one grapheme at a time from the cursor, comparing
+/// only graphemes as long as the needle. A cursor that is not a grapheme
+/// start within the line searches from the line start.
 fn find_character_impl(
-    text: &str,
     lines: &HardLineSnapshot,
     offset: usize,
     needle: &str,
@@ -599,44 +591,47 @@ fn find_character_impl(
     till: bool,
     count: usize,
 ) -> Option<usize> {
-    let start = line_start(lines, offset);
-    let end = line_end(lines, offset);
-    let items: Vec<(usize, &str)> = text[start..end]
-        .grapheme_indices(true)
-        .map(|(relative, grapheme)| (start + relative, grapheme))
-        .collect();
-    let current = items
-        .iter()
-        .position(|(position, _)| *position == offset)
-        .unwrap_or(0);
-    let found = if forward {
-        items
-            .iter()
-            .enumerate()
-            .skip(current + 1)
-            .filter(|(_, (_, grapheme))| *grapheme == needle)
-            .nth(count.max(1) - 1)
-            .map(|(index, _)| index)
-    } else {
-        items
-            .iter()
-            .enumerate()
-            .take(current)
-            .rev()
-            .filter(|(_, (_, grapheme))| *grapheme == needle)
-            .nth(count.max(1) - 1)
-            .map(|(index, _)| index)
-    }?;
-    let target = if till {
-        if forward {
-            found.checked_sub(1)?
+    let (start, end) = (line_start(lines, offset), line_end(lines, offset));
+    let current =
+        if (start..end).contains(&offset) && lines.floor_text_grapheme_boundary(offset) == offset {
+            offset
         } else {
-            found + 1
+            start
+        };
+    let matches = |range: Range<usize>| {
+        range.len() == needle.len() && lines.slice_utf8(range).is_ok_and(|text| text == needle)
+    };
+    let mut remaining = count.max(1);
+    if forward {
+        let (mut previous, mut at) = (current, next_in_line(lines, current, end));
+        while at < end {
+            let next = next_in_line(lines, at, end);
+            if matches(at..next) {
+                remaining -= 1;
+                if remaining == 0 {
+                    return Some(if till { previous } else { at });
+                }
+            }
+            previous = at;
+            at = next;
         }
     } else {
-        found
-    };
-    items.get(target).map(|item| item.0)
+        let mut after = current;
+        while after > start {
+            let at = previous_in_line(lines, after, start);
+            if at >= after {
+                break;
+            }
+            if matches(at..after) {
+                remaining -= 1;
+                if remaining == 0 {
+                    return Some(if till { after } else { at });
+                }
+            }
+            after = at;
+        }
+    }
+    None
 }
 
 /// Markdown projections already identify paragraphs; source separator trivia
@@ -885,12 +880,15 @@ pub(super) fn is_blank_hard_line_boundary(lines: &HardLineSnapshot, offset: usiz
         .is_some_and(|next| next.content_range().is_empty() && next.separator_range().is_some())
 }
 
-pub(crate) fn advance_graphemes(text: &str, offset: usize, count: usize) -> usize {
-    let mut result = offset.min(text.len());
+/// Advance `count` extended graphemes of the plain text, as UAX #29 segments
+/// the flat string, stopping at EOF. Reads only the graphemes it crosses.
+pub(crate) fn advance_graphemes(lines: &HardLineSnapshot, offset: usize, count: usize) -> usize {
+    let mut result = offset.min(lines.text_length());
     for _ in 0..count {
-        let Some(next) = next_grapheme_boundary(text, result) else {
+        let next = lines.next_text_grapheme_boundary(result);
+        if next <= result {
             break;
-        };
+        }
         result = next;
     }
     result
@@ -994,45 +992,45 @@ mod tests {
         let d = text.find('d').unwrap();
 
         assert_eq!(
-            find_character(&text, &lines, a, needle, true, true, 1),
+            find_character(&lines, a, needle, true, true, 1),
             Some(a),
             "an initial t accepts an adjacent match"
         );
         assert_eq!(
-            repeat_find_character(&text, &lines, a, needle, true, true, 1),
+            repeat_find_character(&lines, a, needle, true, true, 1),
             Some(c)
         );
         assert_eq!(
-            repeat_find_character(&text, &lines, a, needle, true, true, 2),
+            repeat_find_character(&lines, a, needle, true, true, 2),
             Some(c),
             "the adjacent occurrence is included in a repeat count"
         );
         assert_eq!(
-            repeat_find_character(&text, &lines, a, needle, true, true, 3),
+            repeat_find_character(&lines, a, needle, true, true, 3),
             Some(d)
         );
         assert_eq!(
-            repeat_find_character(&text, &lines, c, needle, false, true, 1),
+            repeat_find_character(&lines, c, needle, false, true, 1),
             Some(a),
             "reversing a till repeat must not stop on the adjacent match"
         );
 
         assert_eq!(
-            find_character(&text, &lines, d, needle, false, true, 1),
+            find_character(&lines, d, needle, false, true, 1),
             Some(d),
             "an initial T accepts an adjacent match"
         );
         assert_eq!(
-            repeat_find_character(&text, &lines, d, needle, false, true, 1),
+            repeat_find_character(&lines, d, needle, false, true, 1),
             Some(c)
         );
         assert_eq!(
-            repeat_find_character(&text, &lines, d, needle, false, true, 2),
+            repeat_find_character(&lines, d, needle, false, true, 2),
             Some(c),
             "the adjacent occurrence is included in a reverse repeat count"
         );
         assert_eq!(
-            repeat_find_character(&text, &lines, d, needle, false, true, 3),
+            repeat_find_character(&lines, d, needle, false, true, 3),
             Some(a)
         );
     }

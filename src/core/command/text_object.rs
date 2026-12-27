@@ -87,8 +87,10 @@ pub(super) fn resolve_document_text_object(
     rules: MatchRules,
 ) -> Result<Range<usize>, TextObjectError> {
     if object.kind != TextObjectKind::Paragraph || !document.format().is_markdown() {
+        // These resolvers still scan the flat text; the snapshot (and history)
+        // must not retain a copy of it.
         return resolve_text_object_with_keywords(
-            document.text(),
+            &document.projection().scan_text(),
             &document.hard_line_snapshot(),
             cursor,
             object,
@@ -100,8 +102,13 @@ pub(super) fn resolve_document_text_object(
     if count == 0 {
         return Err(TextObjectError::ZeroCount);
     }
-    validate_cursor(document.text(), cursor)?;
     let lines = document.hard_line_snapshot();
+    if cursor > lines.text_length() {
+        return Err(TextObjectError::CursorOutOfBounds(cursor));
+    }
+    if lines.floor_text_grapheme_boundary(cursor) != cursor {
+        return Err(TextObjectError::CursorNotGraphemeBoundary(cursor));
+    }
     let mut range = document
         .paragraph_range_at(cursor)
         .map_err(|_| TextObjectError::NotFound)?;

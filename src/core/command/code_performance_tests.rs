@@ -181,12 +181,65 @@ fn line_helpers_match_flat_line_segmentation_across_leaf_edges() {
         for (column, (at, _)) in starts.iter().enumerate() {
             assert_eq!(grapheme_column(&lines, *at), column, "{start}+{column}");
             assert_eq!(position_at_column(&lines, start, column), *at);
+            // f/F/t/T over the flat line's graphemes, near the clusters and
+            // at sampled ASCII positions, for each distinct needle.
+            let ascii = |at: usize| starts.get(at).is_some_and(|(_, g)| g.len() == 1);
+            if column % 512 != 0
+                && ascii(column)
+                && ascii(column + 1)
+                && column > 0
+                && ascii(column - 1)
+            {
+                continue;
+            }
+            let mut needles: Vec<&str> = starts.iter().map(|(_, g)| *g).collect();
+            needles.sort_unstable();
+            needles.dedup();
+            for needle in &needles {
+                for (forward, till, count) in [
+                    (true, false, 1),
+                    (true, true, 1),
+                    (true, false, 2),
+                    (false, false, 1),
+                    (false, true, 1),
+                    (false, false, 2),
+                ] {
+                    let matches = |(_, g): &&(usize, &str)| g == needle;
+                    let found = if forward {
+                        starts[column + 1..].iter().filter(matches).nth(count - 1)
+                    } else {
+                        starts[..column].iter().rev().filter(matches).nth(count - 1)
+                    };
+                    let expected = found.and_then(|(found, _)| {
+                        let index = starts.iter().position(|(at, _)| at == found)?;
+                        match (till, forward) {
+                            (false, _) => Some(*found),
+                            (true, true) => starts.get(index.checked_sub(1)?).map(|item| item.0),
+                            (true, false) => starts.get(index + 1).map(|item| item.0),
+                        }
+                    });
+                    assert_eq!(
+                        text::find_character(&lines, *at, needle, forward, till, count),
+                        expected,
+                        "{at} {needle:?} {forward} {till} {count}"
+                    );
+                }
+            }
         }
         assert_eq!(
             position_at_column(&lines, start, starts.len() + 3),
             starts.last().map_or(start, |(at, _)| *at)
         );
         start += line.len() + 1;
+    }
+    // Whole-text advancement follows the flat segmentation, so CR LF is one
+    // step and clusters straddling leaves are never split.
+    let flat: Vec<_> = text.grapheme_indices(true).map(|(at, _)| at).collect();
+    for (index, at) in flat.iter().enumerate() {
+        let next = flat.get(index + 1).copied().unwrap_or(text.len());
+        if index % 257 == 0 || next - at > 1 {
+            assert_eq!(advance_graphemes(&lines, *at, 1), next, "{at}");
+        }
     }
     assert!(!document.projection().compatibility_text_is_materialized());
 }

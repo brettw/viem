@@ -532,6 +532,15 @@ impl FormattedDocument {
             .as_ref()
     }
 
+    /// The flat text for a whole-text scan that must not leave a copy in this
+    /// snapshot: the cached copy when there is one, otherwise a transient one.
+    pub(crate) fn scan_text(&self) -> std::borrow::Cow<'_, str> {
+        match self.flat_text.get() {
+            Some(text) => std::borrow::Cow::Borrowed(text.as_ref()),
+            None => std::borrow::Cow::Owned(self.text.flatten()),
+        }
+    }
+
     /// Canonical persistent UTF-8 tree for logarithmic text lookup. Its legacy
     /// U+000A aggregates are lexical only; pipeline-defined hard lines are
     /// exposed by [`Self::hard_line_range`] and related methods. The flat

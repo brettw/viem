@@ -1451,9 +1451,13 @@ impl FormattedDocument {
     /// Batch counterpart of `source_range` for a complete reprojection diff.
     /// Adjacent graphemes share an ordered provenance frontier, avoiding four
     /// independent interval-tree queries and temporary vectors per item.
-    pub(crate) fn source_grapheme_ranges(
-        &self,
-    ) -> impl Iterator<Item = (usize, &str, Option<Range<usize>>)> {
+    /// `text` is this projection's flat text, which the caller supplies so
+    /// that a transient copy can serve the diff without being retained.
+    pub(crate) fn source_grapheme_ranges<'a>(
+        &'a self,
+        text: &'a str,
+    ) -> impl Iterator<Item = (usize, &'a str, Option<Range<usize>>)> + 'a {
+        debug_assert_eq!(text.len(), self.text.byte_len());
         // Stream the contributors twice, for their starts and their ends,
         // rather than materializing one record per scalar.
         let mut previous_end = None;
@@ -1508,7 +1512,6 @@ impl FormattedDocument {
             last_boundary = Some((at, value));
             value
         };
-        let text = self.text();
         let mut at = 0;
         // ASCII pairs cannot join across a grapheme boundary except CRLF.
         // Ask the Unicode segmenter at every non-ASCII adjacency, preserving

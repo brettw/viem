@@ -67,3 +67,48 @@ fn opening_and_line_edits_keep_large_snapshots_tree_backed() {
         }
     }
 }
+
+#[test]
+fn common_motions_text_objects_and_visual_commands_keep_snapshots_tree_backed() {
+    let source = "Some *words* here, and (more) text. Second sentence.\n\n".repeat(2_000);
+    let commands = [
+        "v\x1b", "vlld", "Vjd", "viwd", "vipd", "vjp", "Vjp", "vjJ", "vj>", "\x16jld", "Vj~",
+        "diw", "daw", "ciwx\x1b", "yiw", "di(", "da(", "dis", "dip", "yip", "fe", "tx", "dt.",
+        "df.", "H", "M", "L", "d}", "ccx\x1b", "Sx\x1b", "==", "guu", "gUU", "g~~", ":5,10j\n",
+        ":sort\n",
+    ];
+    let mut flattened = Vec::new();
+    for format in [Format::Markdown, Format::Code] {
+        for command in commands {
+            let document =
+                Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, format).unwrap();
+            let mut core = Core::new(document);
+            let view = core.add_view(MockTextMeasurementProvider::new(), 600., 400.);
+            for key in "50jw".chars() {
+                core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Char(key))))
+                    .unwrap();
+            }
+            let opened = core.document.projection().clone();
+            for character in command.chars() {
+                let key = match character {
+                    '\n' => Key::Enter,
+                    '\x1b' => Key::Escape,
+                    '\x16' => Key::Ctrl('v'),
+                    character => Key::Char(character),
+                };
+                core.handle(view, CoreEvent::Input(InputEvent::Key(key)))
+                    .unwrap_or_else(|error| panic!("{format:?} {command:?}: {error:?}"));
+            }
+            core.layout(view).unwrap();
+            if opened.compatibility_text_is_materialized()
+                || core
+                    .document
+                    .projection()
+                    .compatibility_text_is_materialized()
+            {
+                flattened.push(format!("{format:?} {command:?}"));
+            }
+        }
+    }
+    assert!(flattened.is_empty(), "flattened a snapshot: {flattened:?}");
+}
