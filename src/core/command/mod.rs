@@ -1389,6 +1389,9 @@ pub struct CommandInterpreter {
     last_search: Option<(SearchDirection, String)>,
     last_repeat: Option<RepeatAction>,
     insert_session: Option<InsertSession>,
+    /// A paragraph that Normal-mode Down opened after a final table row.
+    /// Until it changes, moving away from it in Normal removes it again.
+    normal_table_exit: Option<TableExitRetraction>,
     typing_style: typing_style::TypingStyle,
     input_assistance: input_assistance::InputAssistance,
     literal_input: Option<literal_input::LiteralInput>,
@@ -1603,6 +1606,7 @@ impl CommandInterpreter {
             last_search: None,
             last_repeat: None,
             insert_session: None,
+            normal_table_exit: None,
             typing_style: Default::default(),
             input_assistance: Default::default(),
             literal_input: None,
@@ -3297,6 +3301,7 @@ impl CommandInterpreter {
             && matches!(event, InputEvent::Key(Key::Home | Key::End))
             || !self.handles_literal_input(&event) && Self::is_paragraph_navigation_input(&event);
         self.record_event(&event);
+        let vertical_key = Self::table_exit_key(&event);
         let result = self.handle_table_input(document, &event).and_then(|table_output| {
             if table_output.is_some() { return Ok(table_output); }
             self.handle_selection_input(document, &event, None)
@@ -3318,6 +3323,7 @@ impl CommandInterpreter {
                 self.finish_select_visual_once(&output);
                 self.finish_insert_normal_once(document, &mut output);
                 self.finish_explicit_register_prefix(&output);
+                self.finish_normal_table_exit(document, &checkpoint, vertical_key, None, &mut output);
                 self.position_revision = Some(document.revision());
                 self.finish_clipboard_writes(&mut output);
                 self.invalidate_changed_incremental_navigation();
@@ -3380,6 +3386,7 @@ impl CommandInterpreter {
         let image_navigation = self.is_inline_image_navigation(&event);
         let image_navigation_revision = document.revision();
         self.line_layout = Some(context.snapshot.clone());
+        let vertical_key = Self::table_exit_key(&event);
         let result = self.handle_with_layout_inner(document, event, context);
         self.line_layout = None;
         let result = result.and_then(|mut output| {
@@ -3396,6 +3403,7 @@ impl CommandInterpreter {
                     return Ok(output);
                 }
                 self.finish_explicit_register_prefix(&output);
+                self.finish_normal_table_exit(document, &checkpoint, vertical_key, Some(context.snapshot), &mut output);
                 self.position_revision = Some(document.revision());
                 self.finish_clipboard_writes(&mut output);
                 self.invalidate_changed_incremental_navigation();
@@ -8555,6 +8563,136 @@ impl CommandInterpreter {
         true
     }
 
+    fn table_exit_key(event: &InputEvent) -> Option<Key> {
+        match event {
+            InputEvent::Key(key @ (Key::Char('j' | 'k') | Key::Up | Key::Down)) => Some(*key),
+            _ => None,
+        }
+    }
+
+    /// Down or `j` in Normal from the last row of a table that ends the
+    /// document opens a paragraph after it, as Down does in Insert, so there
+    /// is always a line below the table. Moving away from that paragraph in
+    /// Normal before anything changes removes it again; Up or `k` returns to
+    /// the row it left.
+    fn finish_normal_table_exit(
+        &mut self,
+        document: &mut Document,
+        checkpoint: &Self,
+        key: Option<Key>,
+        layout: Option<&LayoutSnapshot>,
+        output: &mut CommandOutput,
+    ) {
+        if output.status != CommandStatus::Complete {
+            return;
+        }
+        if let Some(exit) = self.normal_table_exit.take() {
+            let unchanged = exit.revision == document.revision()
+                && document.history_status().current == exit.after;
+            if !unchanged {
+                return;
+            }
+            if self.cursor == exit.at || self.mode != Mode::Normal || self.pending != Pending::None {
+                self.normal_table_exit = Some(exit);
+                return;
+            }
+            if document.try_undo_count(1).is_err() {
+                return;
+            }
+            debug_assert_eq!(document.history_status().current, exit.before);
+            let returning = matches!(key, Some(Key::Up | Key::Char('k')))
+                && checkpoint.cursor == exit.at
+                && checkpoint.count.is_none();
+            let length = document.projection().text_tree().byte_len();
+            if returning || self.cursor > length {
+                self.cursor = exit.origin;
+                self.boundary_affinity = exit.affinity;
+            }
+            self.visual_position = None;
+            self.relocate_removed_table_exit_positions(document, &exit, length);
+            output.document_changed = true;
+            output.cursor_moved = true;
+            return;
+        }
+        if !matches!(key, Some(Key::Down | Key::Char('j')))
+            || checkpoint.mode != Mode::Normal
+            || checkpoint.pending != Pending::None
+            || checkpoint.register_pending
+            || self.mode != Mode::Normal
+            || self.pending != Pending::None
+            || output.document_changed
+            || !document.is_on_final_table_row(self.cursor)
+            || !self.vertical_motion_stopped(document, checkpoint, layout)
+        {
+            return;
+        }
+        let Some((request, cursor)) = document.table_exit_request(self.cursor, false) else {
+            return;
+        };
+        let (origin, affinity) = (self.cursor, self.boundary_affinity);
+        let before = document.history_status().current;
+        let Ok(cursor) = commit_table_exit(document, request, cursor) else {
+            return;
+        };
+        self.cursor = cursor;
+        self.boundary_affinity = BoundaryAffinity::Downstream;
+        self.visual_position = None;
+        let status = document.history_status();
+        if status.parent == Some(before) {
+            self.normal_table_exit = Some(TableExitRetraction {
+                revision: document.revision(), at: cursor, origin, affinity, before, after: status.current,
+            });
+        }
+        output.document_changed = true;
+        output.cursor_moved = true;
+    }
+
+    /// The removed paragraph was a suffix of the formatted text. Positions
+    /// this event recorded on it, such as the origin of a jump, belong to
+    /// the row the paragraph was opened from.
+    fn relocate_removed_table_exit_positions(&mut self, document: &Document, exit: &TableExitRetraction, length: usize) {
+        let relocate = |position: &mut usize| if *position > length { *position = exit.origin; };
+        self.marks.values_mut().for_each(relocate);
+        self.jumps.iter_mut().for_each(relocate);
+        self.changes.iter_mut().for_each(relocate);
+        if let Some(visual) = self.last_visual.as_mut() {
+            relocate(&mut visual.anchor);
+            relocate(&mut visual.active);
+        }
+        if self.previous_jump_anchor.is_some_and(|anchor| anchor.revision() != document.revision()) {
+            self.previous_jump_anchor = self.marks.get(&'\'').and_then(|from| document.text_point(*from).ok())
+                .and_then(|point| document.text_anchor(point, Association::AfterInsertion, BoundaryAffinity::Downstream,
+                    DeletionRecovery::PreferFollowingThenPreceding).ok());
+        }
+        if self.jumps_revision == Some(exit.revision) {
+            self.jumps_revision = Some(document.revision());
+        }
+    }
+
+    /// Whether a downward motion from `checkpoint` stopped short of its count
+    /// because nothing follows.
+    fn vertical_motion_stopped(&self, document: &Document, checkpoint: &Self, layout: Option<&LayoutSnapshot>) -> bool {
+        if self.cursor == checkpoint.cursor {
+            return true;
+        }
+        let count = checkpoint.count.unwrap_or(1).max(1);
+        if count == 1 {
+            return false;
+        }
+        if let Some(snapshot) = layout {
+            return checkpoint
+                .current_visual_position(snapshot)
+                .ok()
+                .and_then(|origin| gj(snapshot, origin, count - 1, checkpoint.desired_x).ok())
+                .is_some_and(|shorter| shorter.position.text_offset == self.cursor);
+        }
+        let lines = document.hard_line_snapshot();
+        match (lines.line_at_offset(checkpoint.cursor), lines.line_at_offset(self.cursor)) {
+            (Ok(from), Ok(to)) => to.index().saturating_sub(from.index()) < count,
+            _ => false,
+        }
+    }
+
     fn current_visual_position(
         &self,
         snapshot: &LayoutSnapshot,
@@ -12512,14 +12650,8 @@ impl CommandInterpreter {
         let mut prefix = self.continuation_indent(document, origin_end, true, above);
         let indented_code = document.preview_code_block_kind(self.cursor)
             .and_then(|(start, fenced)| (!fenced).then_some(start));
-        // Below a table's last row, `o` opens a paragraph after the table
-        // instead of another line in the cell.
-        let table_exit = if above { None } else { document.table_exit_request(self.cursor, false) };
         document.begin_edit_group();
-        if let Some((request, cursor)) = table_exit {
-            self.cursor = commit_table_exit(document, request, cursor)?;
-            prefix = indentation::GeneratedPrefix::default();
-        } else if self.line_mode == LineMode::PhysicalSource && !document.format().is_literal() {
+        if self.line_mode == LineMode::PhysicalSource && !document.format().is_literal() {
             self.open_physical_line(document, above)?;
         } else {
             let (prepared, cursor) = prepare_open_line_with_cursor(document, position, self.cursor, !above)?;

@@ -449,12 +449,14 @@ Deliberate presentation differences from GitHub:
   front-matter envelope just as it removes an empty code fence. Until exit,
   blank rows retain their code-owner caret geometry and bottom padding.
   Passive HTML preformatted blocks retain literal Enter behavior.
-  A table, pipe or HTML, is left the same way: `o` on its last row, or
-  Enter on an empty final body row (which it removes), opens a paragraph after the table in
-  the table's quote or list item; elsewhere in a table both add cell lines.
-  In Insert, Down from the last row of a table that ends the document opens
-  that paragraph too, and Escape or Up before anything else changes undoes
-  it, restoring the clean history state. Normal-mode motions never add it.
+  A table, pipe or HTML, is left the same way: Enter on an empty final body
+  row removes it and opens a paragraph after the table in the table's quote
+  or list item; elsewhere in a table Enter adds a cell line, and `o` adds
+  one on every row, including the last. Down (or `j` in Normal) from the
+  last row of a table that ends the document opens that paragraph too, so
+  a table always has a line below it. Leaving it before anything else
+  changes removes it, restoring the clean history state: Escape or Up in
+  Insert, or any motion away from it in Normal. Visual motions never add it.
   On code lines (fenced, indented, quoted or front matter), autoindent on
   Enter, `o`, `O` and `r<Enter>`, soft tabs, Backspace over soft tabs, Insert
   Ctrl-T/Ctrl-D and the indentation `cc` and `S` retain behave as in Code.

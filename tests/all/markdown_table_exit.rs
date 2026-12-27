@@ -38,23 +38,49 @@ fn table_shape(source: &str) -> (usize, usize) {
     (rows.last().unwrap().range.start, rows.len())
 }
 
+/// Normal-mode Down from the last row opens the paragraph after a table
+/// that ends the document; typing there keeps it. The exit and the typing
+/// are separate undo units.
 #[test]
-fn o_on_the_last_row_opens_a_paragraph_after_the_table() {
+fn normal_down_on_the_last_row_opens_a_paragraph_after_the_table() {
     for (original, expected) in [
         ("<table><tr><td>A</td></tr></table>", "<table><tr><td>A</td></tr></table>\n\nx\n"),
-        ("<table><tr><td>A</td></tr></table><!-- note -->",
-            "<table><tr><td>A</td></tr></table><!-- note -->\n\nx\n"),
-        ("<p><table><tr><td>A</td></tr></table></p><!-- one --><!-- two -->\r\n",
-            "<p><table><tr><td>A</td></tr></table></p><!-- one --><!-- two -->\r\n\r\nx\r\n"),
-        ("> <table><tr><td>A</td></tr></table> <!-- note -->\n",
-            "> <table><tr><td>A</td></tr></table> <!-- note -->\n>\n> x\n"),
+        ("<p><table><tr><td>A</td></tr></table></p>\r\n",
+            "<p><table><tr><td>A</td></tr></table></p>\r\n\r\nx\r\n"),
+        ("> <table><tr><td>A</td></tr></table>\n",
+            "> <table><tr><td>A</td></tr></table>\n>\n> x\n"),
         ("| a | b |\n| - | - |\n| c | d |\n", "| a | b |\n| - | - |\n| c | d |\n\nx\n"),
         ("| a | b |\n| - | - |\n| c | d |", "| a | b |\n| - | - |\n| c | d |\n\nx\n"),
         ("| a |\r\n| - |\r\n| c |\r\n", "| a |\r\n| - |\r\n| c |\r\n\r\nx\r\n"),
         ("> | a |\n> | - |\n> | c |\n", "> | a |\n> | - |\n> | c |\n>\n> x\n"),
         ("- i\n\n  | a |\n  | - |\n  | c |\n", "- i\n\n  | a |\n  | - |\n  | c |\n\n  x\n"),
-        ("| a |\n| - |\n| c |\n\nnext\n", "| a |\n| - |\n| c |\n\nx\n\nnext\n"),
         ("| a | b |\n| - | - |\n", "| a | b |\n| - | - |\n\nx\n"),
+    ] {
+        for down in [Key::Down, Key::Char('j')] {
+            let (row, rows) = table_shape(original);
+            let (mut core, view) = editor(original, row);
+            press(&mut core, view, [InputEvent::Key(down)]);
+            assert_eq!(core.command_state(view).unwrap().mode(), Mode::Normal);
+            assert!(core.document().projection().table_at(core.command_state(view).unwrap().cursor()).is_none());
+            press(&mut core, view, [InputEvent::key('i'), InputEvent::text("x"), InputEvent::Key(Key::Escape)]);
+            assert_eq!(source(&core), expected, "{original:?} {down:?}");
+            assert_eq!(core.document().projection().tables()[0].rows.len(), rows);
+            undo(&mut core, view);
+            undo(&mut core, view);
+            assert_eq!(source(&core), original, "{original:?} {down:?}");
+            assert!(!core.document().is_dirty());
+        }
+    }
+}
+
+#[test]
+fn o_on_the_last_row_adds_a_line_in_its_cell() {
+    for (original, expected) in [
+        ("| a | b |\n| - | - |\n| c | d |\n", "| a | b |\n| - | - |\n| c<br>x | d |\n"),
+        ("| a | b |\n| - | - |\n| c | d |", "| a | b |\n| - | - |\n| c<br>x | d |"),
+        ("<table><tr><td>A</td></tr></table>", "<table><tr><td>A<br>x</td></tr></table>"),
+        ("<table><tr><td>A</td></tr><tr><td>B</td></tr></table>\n\nnext\n",
+            "<table><tr><td>A</td></tr><tr><td>B<br>x</td></tr></table>\n\nnext\n"),
     ] {
         let (row, rows) = table_shape(original);
         let (mut core, view) = editor(original, row);
@@ -63,6 +89,8 @@ fn o_on_the_last_row_opens_a_paragraph_after_the_table() {
         assert_eq!(core.document().projection().tables()[0].rows.len(), rows);
         undo(&mut core, view);
         assert_eq!(source(&core), original, "{original:?}");
+        core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Redo)).unwrap();
+        assert_eq!(source(&core), expected, "{original:?}");
     }
 }
 
@@ -136,20 +164,87 @@ fn leaving_the_paragraph_down_opened_without_typing_removes_it() {
 }
 
 #[test]
-fn down_does_not_edit_when_text_follows_the_table_or_outside_insert() {
+fn down_does_not_edit_when_text_follows_the_table_or_in_visual() {
     let followed = "| a |\n| - |\n| c |\n\nnext\n";
     let (mut core, view) = editor(followed, 2);
     press(&mut core, view, [InputEvent::key('A'), InputEvent::Key(Key::Down)]);
     assert_eq!(source(&core), followed);
     assert!(core.command_state(view).unwrap().cursor() >= 4);
+    for key in [Key::Down, Key::Char('j')] {
+        let (mut core, view) = editor(followed, 2);
+        press(&mut core, view, [InputEvent::Key(key)]);
+        assert_eq!(source(&core), followed);
+        assert!(core.command_state(view).unwrap().cursor() >= 4);
+    }
 
     let last = "| a |\n| - |\n| c |\n";
     for key in [Key::Down, Key::Char('j')] {
         let (mut core, view) = editor(last, 2);
-        press(&mut core, view, [InputEvent::Key(key)]);
+        press(&mut core, view, [InputEvent::key('v'), InputEvent::Key(key)]);
         assert_eq!(source(&core), last);
-        assert_eq!(core.command_state(view).unwrap().mode(), Mode::Normal);
+        assert_eq!(core.command_state(view).unwrap().mode(), Mode::VisualCharacter);
     }
+}
+
+/// A counted `j` that runs out of rows stops on the paragraph after the
+/// table, but one that lands exactly on the last row stays there.
+#[test]
+fn counted_j_opens_the_paragraph_only_when_it_runs_out_of_rows() {
+    let original = "| a |\n| - |\n| b |\n| c |\n";
+    let (mut core, view) = editor(original, 0);
+    press(&mut core, view, [InputEvent::key('2'), InputEvent::key('j')]);
+    assert_eq!(source(&core), original);
+    assert_eq!(core.command_state(view).unwrap().cursor(), 4);
+    let (mut core, view) = editor(original, 0);
+    press(&mut core, view, [InputEvent::key('5'), InputEvent::key('j')]);
+    assert_eq!(core.document().text(), "a\nb\nc\n");
+    assert_eq!(core.command_state(view).unwrap().cursor(), 6);
+}
+
+/// Moving away from the paragraph Normal-mode Down opened, before anything
+/// changes it, removes it again and leaves the history where it was.
+#[test]
+fn leaving_the_paragraph_normal_down_opened_removes_it() {
+    for original in [
+        "| a | b |\n| - | - |\n| c | d |\n",
+        "| a | b |\n| - | - |\n| c | d |",
+        "| a |\r\n| - |\r\n| c |\r\n",
+        "<table><tr><td>A</td></tr></table>",
+    ] {
+        for leave in [vec![Key::Up], vec![Key::Char('k')], vec![Key::Char('g'), Key::Char('g')],
+                      vec![Key::Char('i'), Key::Escape, Key::Up]] {
+            let row = table_shape(original).0;
+            let (mut core, view) = editor(original, row);
+            let history = core.document().history_status().current;
+            press(&mut core, view, [InputEvent::Key(Key::Char('j'))]);
+            assert_ne!(source(&core), original);
+            press(&mut core, view, leave.iter().map(|key| InputEvent::Key(*key)));
+            assert_eq!(source(&core), original, "{original:?} {leave:?}");
+            assert!(!core.document().is_dirty());
+            assert_eq!(core.document().history_status().current, history);
+            let cursor = core.command_state(view).unwrap().cursor();
+            assert_eq!(core.command_state(view).unwrap().mode(), Mode::Normal);
+            if leave[0] == Key::Char('g') {
+                // The jump from the removed paragraph returns to its row.
+                assert_eq!(cursor, 0);
+                press(&mut core, view, [InputEvent::key('`'), InputEvent::key('`')]);
+                assert_eq!(core.command_state(view).unwrap().cursor(), row, "{original:?}");
+            } else {
+                assert_eq!(cursor, row, "{original:?} {leave:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn j_above_the_last_row_only_moves() {
+    let original = "| a |\n| - |\n| b |\n| c |\n";
+    let (mut core, view) = editor(original, 0);
+    let history = core.document().history_status().current;
+    press(&mut core, view, [InputEvent::key('j')]);
+    assert_eq!(source(&core), original);
+    assert_eq!(core.document().history_status().current, history);
+    assert_eq!(core.command_state(view).unwrap().cursor(), 2);
 }
 
 #[test]
@@ -171,7 +266,7 @@ fn another_view_keeps_its_place_while_down_opens_and_removes_the_paragraph() {
 fn nested_exit_opens_a_paragraph_in_the_parent_cell() {
     let original = "<table><tr><td><table><tr><td>A</td></tr></table></td></tr></table>";
     let (mut core, view) = editor(original, 0);
-    press(&mut core, view, [InputEvent::key('o'), InputEvent::text("x"), InputEvent::Key(Key::Escape)]);
+    press(&mut core, view, [InputEvent::key('A'), InputEvent::Key(Key::Down), InputEvent::text("x"), InputEvent::Key(Key::Escape)]);
     assert_eq!(source(&core), "<table><tr><td><table><tr><td>A</td></tr></table><p>x</p></td></tr></table>");
     undo(&mut core, view);
     assert_eq!(source(&core), original);
@@ -193,7 +288,7 @@ fn wrapped_table_exits_follow_presentation_divs_but_stay_inside_details() {
         let original = format!("{before}{table}{after}");
         let (mut core, view) = editor(&original, table_shape(&original).0);
         assert!(core.document().text().ends_with('A'), "{original}");
-        press(&mut core, view, [InputEvent::key('o'), InputEvent::text("x"), InputEvent::Key(Key::Escape)]);
+        press(&mut core, view, [InputEvent::key('A'), InputEvent::Key(Key::Down), InputEvent::text("x"), InputEvent::Key(Key::Escape)]);
         assert_eq!(source(&core), format!("{before}{table}{suffix}"), "{original}");
         assert!(core.document().text().ends_with("A\nx"));
         undo(&mut core, view);
@@ -231,8 +326,8 @@ fn down_at_a_wrapped_table_opens_and_cancels_the_temporary_paragraph() {
 fn exiting_after_a_same_line_comment_keeps_the_comment_visible_and_anchored() {
     let comment = "<!-- café <em>note</em> -->";
     let table = "<table><tr><td>A</td></tr>";
-    for remove in [false, true] {
-        let empty = if remove { "<tr><td></td><td></td></tr>" } else { "" };
+    {
+        let empty = "<tr><td></td><td></td></tr>";
         let original = format!("{table}{empty}</table>  {comment} \t\n\nnext\n");
         let (mut core, view) = editor(&original, table_shape(&original).0);
         let other = core.add_view(MockTextMeasurementProvider::new(), 600., 400.);
@@ -242,11 +337,7 @@ fn exiting_after_a_same_line_comment_keeps_the_comment_visible_and_anchored() {
             affinity: BoundaryAffinity::Downstream,
             extend_selection: false,
         }).unwrap();
-        if remove {
-            press(&mut core, view, [InputEvent::key('i'), InputEvent::Key(Key::Enter)]);
-        } else {
-            press(&mut core, view, [InputEvent::key('o')]);
-        }
+        press(&mut core, view, [InputEvent::key('i'), InputEvent::Key(Key::Enter)]);
         assert_eq!(core.document().text(), format!("A\n{comment}\n\nnext"), "{original}");
         assert_eq!(core.command_state(view).unwrap().cursor(), "A\n".len() + comment.len() + 1);
         press(&mut core, view, [InputEvent::text("x"), InputEvent::Key(Key::Escape)]);
@@ -263,11 +354,12 @@ fn exiting_after_a_same_line_comment_keeps_the_comment_visible_and_anchored() {
 
 #[test]
 fn backward_deletion_stops_at_the_paragraph_opened_after_a_table_comment() {
-    let original = "before\n\n<p><table><tr><td>solo</td></tr></table></p><!-- note -->\n\nafter";
+    let original = "before\n\n<p><table><tr><td>solo</td></tr><tr><td></td></tr></table></p><!-- note -->\n\nafter";
     let (mut core, view) = editor(original, table_shape(original).0);
-    press(&mut core, view, [InputEvent::key('o')]);
+    press(&mut core, view, [InputEvent::key('i'), InputEvent::Key(Key::Enter)]);
     let opened = source(&core);
-    assert_eq!(opened, original.replace("\n\nafter", "\n\n\n\nafter"));
+    let trimmed = original.replace("<tr><td></td></tr>", "");
+    assert_eq!(opened, trimmed.replace("\n\nafter", "\n\n\n\nafter"));
     let at = core.command_state(view).unwrap().cursor();
     let revision = core.document().revision();
     for key in [Key::Ctrl('w'), Key::Ctrl('u'), Key::Backspace] {
@@ -278,7 +370,7 @@ fn backward_deletion_stops_at_the_paragraph_opened_after_a_table_comment() {
         assert_eq!(source(&core), opened, "{key:?}");
     }
     press(&mut core, view, [InputEvent::text("x"), InputEvent::Key(Key::Escape)]);
-    assert_eq!(source(&core), original.replace("\n\nafter", "\n\nx\n\nafter"));
+    assert_eq!(source(&core), trimmed.replace("\n\nafter", "\n\nx\n\nafter"));
     undo(&mut core, view);
     assert_eq!(source(&core), original);
 }
@@ -330,12 +422,12 @@ fn table_exits_preserve_invalid_source_bytes() {
     let cases: [(&[u8], &[InputEvent], &[u8]); 3] = [
         (
             b"\xef\xbb\xbf<table><tr><td>a\xff</td></tr></table>",
-            &[InputEvent::key('o')],
+            &[InputEvent::key('A'), InputEvent::Key(Key::Down)],
             b"\xef\xbb\xbf<table><tr><td>a\xff</td></tr></table>\n\nx\n",
         ),
         (
-            b"<table><tr><td>A</td></tr></table> <!-- \xff -->\n",
-            &[InputEvent::key('o')],
+            b"<table><tr><td>A</td></tr><tr><td></td></tr></table> <!-- \xff -->\n",
+            &[InputEvent::key('i'), InputEvent::Key(Key::Enter)],
             b"<table><tr><td>A</td></tr></table> <!-- \xff -->\n\nx\n",
         ),
         (

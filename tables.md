@@ -524,14 +524,14 @@ line within one cell and a physical source line are distinct.
   text of the sole cell in a one-cell table keeps the cell. Preserve
   whole-table selection when a drag reaches into a table from outside.
 - Preserve [table exits](tests/all/markdown_table_exit.rs) and apply them
-  to HTML grids too. `o` on the last
-  grid row opens a paragraph after the table, even in a one-row grid.
-  Use Enter or Shift-Enter to add a line inside that row. Enter on an empty last
-  **body** row removes that row and exits. Elsewhere these add cell lines.
-  Shift-Enter adds a hard break where representable. Only Insert Down
-  past the final displayed line of the last row at document end can open
-  a temporary paragraph. Escape or Up before further changes restores the
-  clean state. Keep list and quote ownership. Leaving an HTML grid writes
+  to HTML grids too. `o` adds a cell line on every row, including the
+  last. Enter on an empty last
+  **body** row removes that row and exits. Elsewhere Enter adds cell lines.
+  Shift-Enter adds a hard break where representable. Down, or `j` in
+  Normal, past the final displayed line of the last row at document end
+  opens a temporary paragraph; a counted `j` stops there when it runs out
+  of rows. Leaving it before further changes restores the clean state:
+  Escape or Up in Insert, any motion away in Normal. Keep list and quote ownership. Leaving an HTML grid writes
   the paragraph after its closing tag, with the blank line that resumes
   Markdown. Pass trailing `</div>` and `</p>` wrappers but stay inside
   `<details>`. Keep complete same-line HTML comments visible and open
@@ -836,7 +836,7 @@ after reopening, undo and redo. Include these cases before shipping stage 5.
 | Reverse 2 × 2 merge with an empty cell, styled text, a hard break and a link | Same paragraph order as forward selection. No blank separator for the empty cell. Preserve the hard break inside its paragraph and the live link. Repeat in RTL and with an existing span. |
 | Select a span, two origins, a whole row, a hole or cells across a group boundary | Show exactly the applicable menu items. Test pointer inside and outside, keyboard invocation, dismissal and a selection or revision change while open. |
 | Split an ordinary body cell on either axis, then split its spanning neighbor on the same axis | First split adds one grid line. Second reuses it. One new cell per action, unchanged neighbor contents and a usable caret in each empty cell. Repeat with a header, odd spans, zero rowspan and RTL. |
-| Row and column controls and exits on an HTML grid with spans, two bodies and a head | Inserted and deleted lines grow or shrink crossing spans once and leave other cells' bytes untouched. Tab appends a row. `o`, Enter on an empty last row and Insert Down at EOF leave the table as in a pipe table, including inside a quote, list or parent cell. |
+| Row and column controls and exits on an HTML grid with spans, two bodies and a head | Inserted and deleted lines grow or shrink crossing spans once and leave other cells' bytes untouched. Tab appends a row. Enter on an empty last row and Down at EOF leave the table as in a pipe table, including inside a quote, list or parent cell. |
 | Merge then split a pipe table next to prose, with a source view open | Promotion and merge undo together. Split retains HTML and combined content. Verify anchors, exact original bytes, register stability and no mutation on failed conversion. |
 | Promote a table with a reference link, an escaped pipe in code, literal `# Title` and an empty header | Reopen and check inline semantics in selected and untouched cells. Changing the definition still updates the link. The empty header remains a compact `th`. |
 | Format raw HTML and Markdown in one cell, then merge with another cell | Commands and typed shortcuts use each region's spelling. Verify paragraph boundaries, existing tags, literal markers, straight attribute quotes and protected code after reopening. |
