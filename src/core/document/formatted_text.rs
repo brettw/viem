@@ -461,9 +461,31 @@ impl FormattedTextTree {
         self.validate_range(&range, false)?;
         let mut output = String::with_capacity(range.len());
         if let Some(root) = &self.root {
-            append_range(root, 0, &range, &mut output);
+            visit_range(root, 0, &range, &mut |chunk| {
+                output.push_str(chunk);
+                true
+            });
         }
         Ok(output)
+    }
+
+    /// Equivalent to trimming the slice and testing for emptiness, stopping
+    /// at the first non-whitespace character even in a very long paragraph.
+    pub(super) fn is_blank(&self, range: &Range<usize>) -> Result<bool, FormattedTextError> {
+        self.all_chunks(range, |chunk| chunk.trim_start().is_empty())
+    }
+
+    /// Visit the UTF-8 fragments of a range in order, stopping on the first false result.
+    pub(super) fn all_chunks(
+        &self,
+        range: &Range<usize>,
+        mut test: impl FnMut(&str) -> bool,
+    ) -> Result<bool, FormattedTextError> {
+        self.validate_range(range, false)?;
+        Ok(self
+            .root
+            .as_ref()
+            .is_none_or(|root| visit_range(root, 0, range, &mut test)))
     }
 
     #[cfg(test)]
@@ -1428,20 +1450,25 @@ fn append_text(node: &Node, output: &mut String) {
     }
 }
 
-fn append_range(node: &Node, start: usize, range: &Range<usize>, output: &mut String) {
+fn visit_range(
+    node: &Node,
+    start: usize,
+    range: &Range<usize>,
+    visit: &mut impl FnMut(&str) -> bool,
+) -> bool {
     let end = start + node.aggregate().bytes;
     if range.end <= start || end <= range.start {
-        return;
+        return true;
     }
     match node.view() {
         View::Leaf(leaf) => {
             let local_start = range.start.saturating_sub(start).min(leaf.byte_len());
             let local_end = range.end.saturating_sub(start).min(leaf.byte_len());
-            output.push_str(&leaf.text()[local_start..local_end]);
+            visit(&leaf.text()[local_start..local_end])
         }
         View::Branch(lhs, rhs) => {
-            append_range(lhs, start, range, output);
-            append_range(rhs, start + lhs.aggregate().bytes, range, output);
+            visit_range(lhs, start, range, visit)
+                && visit_range(rhs, start + lhs.aggregate().bytes, range, visit)
         }
     }
 }
@@ -1844,6 +1871,26 @@ mod tests {
 
     use super::*;
     use unicode_segmentation::UnicodeSegmentation;
+
+    #[test]
+    fn blank_ranges_match_unicode_trimming_across_leaves() {
+        let edge = FORMATTED_TEXT_LEAF_BYTES;
+        let text = format!("{}\t\u{2003} \u{a0}é", "a".repeat(edge - 1));
+        let tree = FormattedTextTree::try_from_text(text.clone()).unwrap();
+        let end = text.len() - "é".len();
+        for range in [
+            edge..edge,
+            edge - 1..end,
+            edge - 2..end,
+            edge - 1..text.len(),
+        ] {
+            assert_eq!(
+                tree.is_blank(&range).unwrap(),
+                text[range].trim().is_empty()
+            );
+        }
+        assert!(tree.is_blank(&(edge + 1..end)).is_err());
+    }
 
     fn fragmented_text(count: usize) -> FormattedTextTree {
         let mut tree = FormattedTextTree::new();

@@ -858,11 +858,14 @@ impl Document {
                     } else {
                         "~~"
                     };
+                    let body = self.formatted_slice(code.range.clone())?;
+                    let (prefix, rest) = body.split_at(range.start - code.range.start);
+                    let (selected, suffix) = rest.split_at(range.len());
                     let syntax = format!(
                         "{}{marker}{}{marker}{}",
-                        wrap_code(&self.text()[code.range.start..range.start]),
-                        wrap_code(&self.text()[range.clone()]),
-                        wrap_code(&self.text()[range.end..code.range.end])
+                        wrap_code(prefix),
+                        wrap_code(selected),
+                        wrap_code(suffix)
                     );
                     return self.prepare_source_only_patches(vec![SourcePatch::primary(
                         opening.start..closing.end,
@@ -1098,10 +1101,7 @@ impl Document {
                 patches.push(SourcePatch::primary(source.end..source.end, open));
             }
         }
-        let identity = [TextEdit::new(
-            range.clone(),
-            self.text()[range.clone()].to_owned(),
-        )];
+        let identity = [TextEdit::new(range.clone(), self.formatted_slice(range)?)];
         super::markdown_block_styles::preserve_retained_literals(self, &identity, &mut patches)?;
         super::markdown_block_styles::preserve_retained_literals(self, &identity, &mut fallback)?;
         self.prepare_source_only_patches(patches).or_else(|error| {

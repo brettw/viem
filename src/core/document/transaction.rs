@@ -113,6 +113,128 @@ use text_edits::*;
 pub use types::*;
 
 #[cfg(test)]
+mod markdown_text_tests {
+    use super::*;
+    use crate::document::{
+        measure_document_work, Encoding, StyleNamespace, FORMATTED_TEXT_BUFFER_BYTES,
+    };
+
+    fn markdown(prefix: &str) -> Document {
+        let source = format!("{prefix}\n\n{}", "x".repeat(FORMATTED_TEXT_BUFFER_BYTES));
+        Document::from_bytes(source.into_bytes(), Encoding::Utf8, Format::Markdown).unwrap()
+    }
+
+    #[test]
+    fn assigning_code_across_a_leaf_boundary_keeps_text_tree_backed() {
+        let prefix = "a".repeat(crate::document::FORMATTED_TEXT_LEAF_BYTES - "é".len());
+        let mut doc = markdown(&format!("{prefix}`é`🙂"));
+        let original = doc.source_bytes();
+        let start = prefix.len() + "é".len();
+        let (_, work) = measure_document_work(|| {
+            doc.apply_model_request(ModelRequest::AssignNamedStyle {
+                document: doc.id(),
+                revision: doc.revision(),
+                range: start..start + "🙂".len(),
+                namespace: StyleNamespace::Character,
+                style: "Code".into(),
+            })
+            .unwrap();
+        });
+        let after = doc.source_bytes();
+        assert!(after.starts_with(format!("{prefix}`é🙂`\n\n").as_bytes()));
+        assert!(doc.undo());
+        assert_eq!(doc.source_bytes(), original);
+        assert!(doc.redo());
+        assert_eq!(doc.source_bytes(), after);
+        assert_eq!(work.formatted_compatibility_materialized_bytes, 0);
+    }
+
+    #[test]
+    fn styling_part_of_inline_code_keeps_text_tree_backed() {
+        let mut doc = markdown("`é🙂z`");
+        let (_, work) = measure_document_work(|| {
+            let prepared = doc
+                .prepare_typing_markdown_style(2..6, SemanticInlineStyle::Strong, true)
+                .unwrap();
+            doc.commit_model_transaction(prepared).unwrap();
+        });
+        assert!(doc
+            .source_bytes()
+            .starts_with("`é`**`🙂`**`z`\n\n".as_bytes()));
+        assert_eq!(work.formatted_compatibility_materialized_bytes, 0);
+    }
+
+    #[test]
+    fn editing_a_reference_definition_keeps_text_tree_backed() {
+        let mut doc = markdown("[ref]: /old\n\n[label][ref]");
+        let before = doc.projection().clone();
+        doc.replace(8..11, "new").unwrap();
+        assert!(doc
+            .source_bytes()
+            .starts_with(b"[ref]: /new\n\n[label][ref]\n\n"));
+        assert!(!before.compatibility_text_is_materialized());
+    }
+
+    #[test]
+    fn reference_spelling_matches_flat_text_across_leaf_edges() {
+        let edge = crate::document::FORMATTED_TEXT_LEAF_BYTES;
+        for (prefix, tail) in [
+            (" ".repeat(edge), "\u{2003}[r]: /path"),
+            (" ".repeat(edge - 3), "[r]: /path"),
+            (" ".repeat(edge - 3), "[r] : /path"),
+            (" ".repeat(edge), "label]: /path"),
+        ] {
+            let text = format!("{prefix}{tail}");
+            let doc = Document::new(text.clone());
+            for end in [edge, text.len()] {
+                let body = &text[..end];
+                assert_eq!(
+                    doc.looks_like_reference_definition(&(0..end)).unwrap(),
+                    body.trim_start().starts_with('[') && body.contains("]:")
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn reference_batch_inspection_is_bounded_by_the_definition_prefix() {
+        let leaf = crate::document::FORMATTED_TEXT_LEAF_BYTES;
+        for count in [2, 64] {
+            let source = format!("[r]: /{}\n\n[short][r]", "a".repeat(leaf * 3));
+            let mut expected = source.as_bytes().to_vec();
+            let mut doc =
+                Document::from_bytes(expected.clone(), Encoding::Utf8, Format::Markdown).unwrap();
+            let edits = (0..count)
+                .map(|i| {
+                    let at = 7 + 3 * i;
+                    expected[at] = b'b';
+                    TextEdit::new(at..at + 1, "b")
+                })
+                .collect();
+            let (_, work) = measure_document_work(|| doc.apply_edits(edits).unwrap());
+            assert_eq!(doc.source_bytes(), expected);
+            // Paragraph boundaries and space repair each check the first leaf once.
+            assert!(
+                (1..=2 * leaf).contains(&work.markdown_reference_scan_bytes),
+                "{work:?}"
+            );
+            assert_eq!(work.formatted_compatibility_materialized_bytes, 0);
+        }
+    }
+
+    #[test]
+    fn checking_an_empty_quote_keeps_text_tree_backed() {
+        for (body, empty) in [("\u{2003}", true), ("\u{2003}é", false)] {
+            let doc = markdown(&format!("> {body}"));
+            let (request, work) =
+                measure_document_work(|| doc.paragraph_boundary_reset_request(0, true).unwrap());
+            assert_eq!(request.is_some(), empty);
+            assert_eq!(work.formatted_compatibility_materialized_bytes, 0);
+        }
+    }
+}
+
+#[cfg(test)]
 mod scratch_history_tests {
     use super::*;
 

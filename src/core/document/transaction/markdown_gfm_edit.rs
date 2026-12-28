@@ -548,6 +548,7 @@ impl Document {
     ) -> Result<(), ModelTransactionError> {
         let mut references = Vec::new();
         let mut definitions = Vec::new();
+        let mut checked = BTreeSet::new();
         for edit in edits {
             // Joining at the end of a definition can make newly authored
             // whitespace part of its literal spelling as well.
@@ -556,7 +557,9 @@ impl Document {
                     .next_grapheme_boundary(edit.range.end)
                     .unwrap_or(edit.range.end);
             for span in self.projection().style_spans_for_region(&region) {
-                if span.application != StyleApplication::Automatic("Markdown reference".into()) {
+                if span.application != StyleApplication::Automatic("Markdown reference".into())
+                    || !checked.insert((span.range.start, span.range.end))
+                {
                     continue;
                 }
                 if self
@@ -568,11 +571,7 @@ impl Document {
                     continue;
                 }
                 if let Some(source) = self.projection().source_range(span.range.clone()) {
-                    if self.text()[span.range.clone()]
-                        .trim_start()
-                        .starts_with('[')
-                        && self.text()[span.range].contains("]:")
-                    {
+                    if self.looks_like_reference_definition(&span.range)? {
                         definitions.push(source.clone());
                     }
                     references.push(source);

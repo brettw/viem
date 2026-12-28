@@ -807,10 +807,11 @@ impl Document {
                 markdown_split::repair_flanking(self, edits, patches)?;
                 return Ok(());
             }
-            let slice = |range: &Range<usize>| self.projection().text_tree().slice(range.clone());
+            let mut is_definition = self.reference_definition_checks();
             if edits.iter().all(|edit| {
                 !edit.replacement.contains('\n')
-                    && slice(&edit.range).is_ok_and(|text| !text.contains('\n'))
+                    && self.projection().text_tree()
+                        .all_chunks(&edit.range, |chunk| !chunk.contains('\n')) == Ok(true)
                     && self
                         .projection()
                         .style_spans_for_region(&edit.range)
@@ -820,9 +821,7 @@ impl Document {
                                 && edit.range.end <= span.range.end
                                 && span.application
                                     == StyleApplication::Automatic("Markdown reference".into())
-                                && slice(&span.range).is_ok_and(|text| {
-                                    text.trim_start().starts_with('[') && text.contains("]:")
-                                })
+                                && matches!(is_definition(&span.range), Ok(true))
                         })
             }) {
                 return Ok(());

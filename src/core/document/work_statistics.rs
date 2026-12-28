@@ -59,6 +59,8 @@ pub struct DocumentWorkStatistics {
     /// Bytes examined to measure Markdown container prefixes: columns before
     /// list markers, thematic-break checks after them, and quote markers.
     pub markdown_container_prefix_bytes: usize,
+    /// Total leaf bytes visited while recognizing reference definition spellings.
+    pub markdown_reference_scan_bytes: usize,
     /// Complete Markdown block grammar passes and their normalized input bytes.
     pub markdown_block_parse_calls: usize,
     pub markdown_block_parsed_bytes: usize,
@@ -113,6 +115,7 @@ impl DocumentWorkStatistics {
             clipboard_style_text_bytes,
             source_relocation_graphemes_visited,
             markdown_container_prefix_bytes,
+            markdown_reference_scan_bytes,
             markdown_block_parse_calls,
             markdown_block_parsed_bytes,
             search_scan_batches,

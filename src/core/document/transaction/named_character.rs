@@ -37,7 +37,7 @@ fn verify_assignment(
         boundaries.extend([block.range.start, block.range.end]);
     }
     for at in boundaries {
-        if at >= before.text_len() || before.text().as_bytes()[at] == b'\n' {
+        if at >= before.text_len() || before.text_tree().byte_chunk_at(at).first() == Some(&b'\n') {
             continue;
         }
         let old = before
@@ -134,7 +134,8 @@ fn code_run_patches(
         if group.iter().all(|run| run.existing) {
             continue;
         }
-        let body = &document.text()[group[0].text.start..group.last().unwrap().text.end];
+        let start = group[0].text.start;
+        let body = document.formatted_slice(start..group.last().unwrap().text.end)?;
         let mut width = body
             .split(|character| character != '`')
             .map(str::len)
@@ -188,8 +189,15 @@ fn code_run_patches(
             } else {
                 document.next_grapheme_boundary(edge).map(|end| edge..end)
             };
-            if let Some(adjacent) = adjacent.filter(|range| &document.text()[range.clone()] == "`")
-            {
+            if let Some(adjacent) = adjacent.filter(|range| {
+                range.len() == 1
+                    && document
+                        .projection()
+                        .text_tree()
+                        .byte_chunk_at(range.start)
+                        .first()
+                        == Some(&b'`')
+            }) {
                 if let Some(source) = document.projection().source_range(adjacent) {
                     if document.state().source.bytes_in(source.clone())
                         == Some(document.encoding().encode_fragment("`")?)
@@ -210,7 +218,7 @@ fn code_run_patches(
             }
         }
         for run in group.iter().filter(|run| !run.existing) {
-            let body = &document.text()[run.text.clone()];
+            let body = &body[run.text.start - start..run.text.end - start];
             let raw = document
                 .state()
                 .source
@@ -406,10 +414,10 @@ impl Document {
                     boundaries.extend([block.range.start, block.range.end]);
                 }
             }
-            for at in boundaries
-                .into_iter()
-                .filter(|at| *at < self.text_len() && self.text().as_bytes()[*at] != b'\n')
-            {
+            let text = self.projection().text_tree();
+            for at in boundaries.into_iter().filter(|at| {
+                *at < text.byte_len() && text.byte_chunk_at(*at).first() != Some(&b'\n')
+            }) {
                 let code_paragraph = self.format().is_markdown()
                     && self
                         .projection()
@@ -543,7 +551,7 @@ impl Document {
             self,
             &[TextEdit::new(
                 range.clone(),
-                self.text()[range.clone()].to_owned(),
+                self.formatted_slice(range.clone())?,
             )],
             &mut patches,
         )?;

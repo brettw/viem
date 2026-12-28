@@ -175,7 +175,9 @@ impl Document {
             if super::super::edit_boundary::is_code_paragraph(self, &block)? {
                 return Ok(None);
             }
-            if !quote || !self.text()[block.range.clone()].trim().is_empty() {
+            if !quote || !self.projection().text_tree().is_blank(&block.range)
+                .map_err(DocumentError::FormattedTextStorage)?
+            {
                 return Ok(None);
             }
             // An empty quoted list item leaves its list one level at a time
@@ -422,7 +424,8 @@ impl Document {
                 // retained space or tab instead of displaying it after the break.
                 || self.projection().text_tree().byte_chunk_at(at).first()
                     .is_some_and(|byte| matches!(byte, b' ' | b'\t'))
-                || self.text()[block.range.clone()].trim().is_empty());
+                || self.projection().text_tree().is_blank(&block.range)
+                    .map_err(DocumentError::FormattedTextStorage)?);
         let mut syntax = if inline_html {
             // An ATX heading cannot span physical lines. Bare br is also
             // stable in an empty quote/item, where blank continuation lines

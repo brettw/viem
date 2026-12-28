@@ -328,12 +328,10 @@ impl Document {
             .iter()
             .filter(|block| matches!(block.kind, super::super::BlockKind::Heading(_)))
             .map(|block| {
-                TextEdit::new(
-                    block.range.clone(),
-                    self.text()[block.range.clone()].to_owned(),
-                )
+                self.formatted_slice(block.range.clone())
+                    .map(|body| TextEdit::new(block.range.clone(), body))
             })
-            .collect::<Vec<_>>();
+            .collect::<Result<Vec<_>, _>>()?;
         self.markdown_structural_support(&identity, None)
     }
 

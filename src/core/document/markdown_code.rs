@@ -307,7 +307,7 @@ pub(super) fn patches(
         .filter(|unit| unit.source.end == source_content.end)
         .map(|unit| unit.normalized.end)
         .ok_or(DocumentError::AmbiguousProjection)?;
-    let mut body = document.text()[content.clone()].to_owned();
+    let mut body = document.formatted_slice(content.clone())?;
     body.replace_range(
         range.start - content.start..range.end - content.start,
         replacement,
@@ -1798,37 +1798,36 @@ pub(super) fn clear_patches(
             .take_while(|byte| *byte == b'`')
             .count(),
     );
-    let prefix = &document.text()[span.start..selected.start];
-    let suffix = &document.text()[selected.end..span.end];
-    let pad = |text: &str| {
-        if text.starts_with('`')
-            || text.ends_with('`')
-            || (text.starts_with(' ') && text.ends_with(' ') && !text.trim().is_empty())
+    let tree = document.projection().text_tree();
+    let pad = |range: Range<usize>| -> Result<&'static str, DocumentError> {
+        let first = tree.byte_chunk_at(range.start).first();
+        let last = tree.byte_chunk_before(range.end).last();
+        if first == Some(&b'`')
+            || last == Some(&b'`')
+            || (first == Some(&b' ')
+                && last == Some(&b' ')
+                && !tree
+                    .is_blank(&range)
+                    .map_err(DocumentError::FormattedTextStorage)?)
         {
-            " "
+            Ok(" ")
         } else {
-            ""
+            Ok("")
         }
     };
-    let open = if prefix.is_empty() {
-        String::new()
+    let prefix = span.start..selected.start;
+    let suffix = selected.end..span.end;
+    let (open, prefix_end) = if prefix.is_empty() {
+        (String::new(), String::new())
     } else {
-        format!("{marker}{}", pad(prefix))
+        let pad = pad(prefix.clone())?;
+        (format!("{marker}{pad}"), format!("{pad}{marker}"))
     };
-    let close = if suffix.is_empty() {
-        String::new()
+    let (suffix_start, close) = if suffix.is_empty() {
+        (String::new(), String::new())
     } else {
-        format!("{}{marker}", pad(suffix))
-    };
-    let prefix_end = if prefix.is_empty() {
-        String::new()
-    } else {
-        format!("{}{marker}", pad(prefix))
-    };
-    let suffix_start = if suffix.is_empty() {
-        String::new()
-    } else {
-        format!("{marker}{}", pad(suffix))
+        let pad = pad(suffix)?;
+        (format!("{marker}{pad}"), format!("{pad}{marker}"))
     };
     // A URL that is no longer code is an autolink, where escapes are text.
     let preceding = if prefix.is_empty() {
@@ -1838,7 +1837,7 @@ pub(super) fn clear_patches(
     };
     let text = super::projection::escape_markdown_prose_in_encoding(
         preceding.as_deref(),
-        &document.text()[selected.clone()],
+        &document.formatted_slice(selected.clone())?,
         document.encoding(),
     );
     Ok(vec![

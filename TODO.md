@@ -7,13 +7,10 @@ As you complete items, remove them from this file (don’t keep them marked “d
 ## Structure
 
 - **Drop `FormattedDocument`'s lazy flat-text copy** so history can't retain
-  a second copy of each flattened snapshot. There are 68 production calls
-  remaining in 52 functions across 30 files. Keep each step
+  a second copy of each flattened snapshot. There are 45 production calls
+  remaining in 39 functions across 22 files. Keep each step
   independently testable and mergeable. Remove completed steps as you go.
 
-  2. **Local Markdown queries (23 calls).** Use tree slices and byte lookups
-     for typing, named character styles, code formatting, reference edits
-     and paragraph handling. Keep the editing algorithms unchanged.
   3. **Commands and line operations (14 calls).** Migrate the eight command
      calls, line transfer and reordering, and FFI selection extraction. Reuse
      existing line and grapheme helpers. Check Unicode boundaries, Visual

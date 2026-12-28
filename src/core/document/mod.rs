@@ -1408,6 +1408,14 @@ impl Document {
         self.state().projection.text()
     }
 
+    fn formatted_slice(&self, range: Range<usize>) -> Result<String, DocumentError> {
+        self.state()
+            .projection
+            .text_tree()
+            .slice(range)
+            .map_err(DocumentError::FormattedTextStorage)
+    }
+
     /// Byte length of the formatted text, without materializing it.
     pub fn text_len(&self) -> usize {
         self.state().projection.text_len()

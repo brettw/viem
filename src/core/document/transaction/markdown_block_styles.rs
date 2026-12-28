@@ -1768,6 +1768,7 @@ pub(super) fn preserve_edited_paragraph_boundaries(
     // a structural block. Once prose is typed there, that ending can fold or
     // become a setext underline boundary. Keep the untouched logical separator.
     let mut boundaries = BTreeMap::new();
+    let mut is_definition = document.reference_definition_checks();
     for edit in edits.iter().filter(|edit| {
         (!edit.replacement.is_empty() || !edit.range.is_empty()) && !edit.replacement.contains('\n')
     }) {
@@ -1816,18 +1817,16 @@ pub(super) fn preserve_edited_paragraph_boundaries(
                     .iter()
                     .any(|block| block.thematic_break)
             });
-        let reference_definition = document
-            .projection()
-            .style_spans_for_region(&line)
-            .iter()
-            .any(|span| {
-                span.application
-                    == crate::document::StyleApplication::Automatic("Markdown reference".into())
-                    && document.text()[span.range.clone()]
-                        .trim_start()
-                        .starts_with('[')
-                    && document.text()[span.range.clone()].contains("]:")
-            });
+        let mut reference_definition = false;
+        for span in document.projection().style_spans_for_region(&line) {
+            if span.application
+                == crate::document::StyleApplication::Automatic("Markdown reference".into())
+                && is_definition(&span.range)?
+            {
+                reference_definition = true;
+                break;
+            }
+        }
         if !line.is_empty() && !next_is_rule && !reference_definition {
             continue;
         }

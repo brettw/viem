@@ -61,6 +61,50 @@ fn reference_fragment(spelling: &str, definitions: &RefDefs<'_>) -> ReferenceFra
 }
 
 impl Document {
+    /// Share classifications across edits in one pass over this snapshot.
+    pub(super) fn reference_definition_checks(
+        &self,
+    ) -> impl FnMut(&Range<usize>) -> Result<bool, DocumentError> + '_ {
+        let mut checked = BTreeMap::new();
+        move |range| {
+            let key = (range.start, range.end);
+            if let Some(&result) = checked.get(&key) {
+                return Ok(result);
+            }
+            let result = self.looks_like_reference_definition(range)?;
+            checked.insert(key, result);
+            Ok(result)
+        }
+    }
+
+    pub(super) fn looks_like_reference_definition(
+        &self,
+        range: &Range<usize>,
+    ) -> Result<bool, DocumentError> {
+        let mut leading = true;
+        let mut closing_bracket = false;
+        let mut found = false;
+        self.projection().text_tree().all_chunks(range, |chunk| {
+            super::super::work_statistics::record(|work| {
+                work.markdown_reference_scan_bytes += chunk.len();
+            });
+            if leading {
+                let body = chunk.trim_start();
+                if body.is_empty() {
+                    return true;
+                }
+                if !body.starts_with('[') {
+                    return false;
+                }
+                leading = false;
+            }
+            found = (closing_bracket && chunk.starts_with(':')) || chunk.contains("]:");
+            closing_bracket = chunk.ends_with(']');
+            !found
+        }).map_err(DocumentError::FormattedTextStorage)?;
+        Ok(found)
+    }
+
     pub(super) fn preserve_edited_reference_content(
         &self,
         edits: &[TextEdit],
@@ -75,9 +119,14 @@ impl Document {
         );
         let (_, definitions) = super::super::markdown_syntax::definitions(&input.text, super::super::markdown_syntax::ParseContext::Document);
         let mapper = super::super::rich_text::Builder::new(&input, self.revision());
+        let text = self.projection().text_tree();
         let literal_definition_edits = edits.iter().all(|edit| {
+            // This is a literal LF check, including LFs that are not logical breaks.
             !edit.replacement.contains('\n')
-                && !self.text()[edit.range.clone()].contains('\n')
+                && (edit.range.is_empty()
+                    || text.hard_line_at_byte(edit.range.start).is_ok_and(|line| {
+                        text.hard_line_at_byte(edit.range.end) == Ok(line)
+                    }))
                 && (if edit.range.is_empty() {
                     super::super::source_edit::insertion_point(
                         self.projection(),
@@ -135,7 +184,8 @@ impl Document {
                     && (self.projection().source_insertion_point(edit.range.start, true) == Some(source.start)
                         || self.projection().provenance_touching(&edit.range).iter().any(|span| {
                             source.start <= span.source.start && span.source.end <= source.end
-                                && self.text().get(span.formatted.clone()) == Some(" ")
+                                && span.formatted.len() == 1
+                                && text.byte_chunk_at(span.formatted.start).first() == Some(&b' ')
                                 && self.state().source.bytes_in(span.source.clone())
                                     .and_then(|bytes| self.encoding().decode_region(&bytes, span.source.start).ok())
                                     .is_some_and(|decoded| decoded.text.contains(['\n', '\r']))
