@@ -94,7 +94,7 @@ pub struct FormattedDocument {
 impl PartialEq for FormattedDocument {
     fn eq(&self, other: &Self) -> bool {
         self.revision == other.revision
-            && self.text() == other.text()
+            && self.same_text(other)
             && self.tables == other.tables
             && self.blocks == other.blocks
             && self.hard_lines == other.hard_lines

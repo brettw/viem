@@ -1248,7 +1248,7 @@ impl Document {
             if actual.style != style {
                 let styled = scratch.prepare_markdown_paragraph_style(actual.range, style)?;
                 if let PreparedPublication::State(candidate) = &styled.publication {
-                    if candidate.projection.text() != scratch.text() {
+                    if !candidate.projection.same_text(scratch.projection()) {
                         return Err(DocumentError::VerificationFailed.into());
                     }
                 }

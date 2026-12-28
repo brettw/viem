@@ -183,7 +183,7 @@ impl Document {
         )?;
         let source_patches = sources.source_patches();
         let edits = formatted.formatted_edits();
-        let mut prepared = if scratch.text() == self.text() {
+        let mut prepared = if scratch.projection().same_text(self.projection()) {
             self.prepare_reprojected_source_patches(source_patches)?
         } else {
             self.prepare_text_edits_with_patches(edits, Some(source_patches))?
@@ -193,7 +193,7 @@ impl Document {
         };
         let actual = &candidate.projection;
         let expected = scratch.projection();
-        if actual.text() != expected.text()
+        if !actual.same_text(expected)
             || !actual.has_same_hard_line_structure(expected)
             || actual.style_spans() != expected.style_spans()
             || actual.blocks().len() != expected.blocks().len()

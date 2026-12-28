@@ -221,7 +221,7 @@ impl Document {
             composition.splice(patch.range(), patch.replacement());
         }
         scratch.commit_model_transaction(conversion)?;
-        if scratch.text() != self.text() {
+        if !scratch.projection().same_text(self.projection()) {
             return Err(DocumentError::VerificationFailed.into());
         }
         let prepared = operation(&scratch)?;

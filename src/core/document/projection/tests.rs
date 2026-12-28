@@ -4,6 +4,20 @@ use crate::document::line_endings::{normalize, FileFormat};
 use crate::document::{Encoding, Splice};
 
 #[test]
+fn projection_equality_keeps_text_tree_backed() {
+    let prefix = "x".repeat(crate::document::FORMATTED_TEXT_BUFFER_BYTES);
+    let left = crate::document::Document::new(format!("{prefix}a"));
+    let equal = crate::document::Document::new(format!("{prefix}a"));
+    let different = crate::document::Document::new(format!("{prefix}b"));
+
+    let ((), work) = crate::document::measure_document_work(|| {
+        assert_eq!(left.projection(), equal.projection());
+        assert_ne!(left.projection(), different.projection());
+    });
+    assert_eq!(work.formatted_compatibility_materialized_bytes, 0);
+}
+
+#[test]
 fn large_block_fingerprints_are_memoized_per_text_snapshot() {
     let text = "word ".repeat(4000);
     let mut document = crate::document::Document::new(text.clone());

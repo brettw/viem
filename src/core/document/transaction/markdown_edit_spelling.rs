@@ -400,7 +400,7 @@ impl Document {
 }
 
 fn same_projection(before: &FormattedDocument, after: &FormattedDocument) -> bool {
-    before.text() == after.text()
+    before.same_text(after)
         && before.style_spans() == after.style_spans()
         && before.hard_break_offsets() == after.hard_break_offsets()
         && before.blocks().len() == after.blocks().len()

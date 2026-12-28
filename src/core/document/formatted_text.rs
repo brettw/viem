@@ -742,22 +742,25 @@ impl FormattedTextTree {
     /// Byte equality without flattening either text. Unlike
     /// [`Self::changed_extent`], separately allocated equal text is equal.
     pub(crate) fn content_eq(&self, other: &Self) -> bool {
+        self.content_eq_with_stats(other, &mut FormattedTextDiffStats::default())
+    }
+
+    fn content_eq_with_stats(&self, other: &Self, stats: &mut FormattedTextDiffStats) -> bool {
         if self.byte_len() != other.byte_len() {
             return false;
         }
         if self.shares_root_with(other) {
             return true;
         }
-        let mut at = 0;
-        while at < self.byte_len() {
-            let (left, right) = (self.byte_chunk_at(at), other.byte_chunk_at(at));
-            let length = left.len().min(right.len());
-            if length == 0 || left[..length] != right[..length] {
-                return false;
+        // Small, independently parsed fragments need no traversal stacks.
+        if let (Some(left), Some(right)) = (&self.root, &other.root) {
+            if let (View::Leaf(l), View::Leaf(r)) = (left.view(), right.view()) {
+                stats.nodes_visited += 1;
+                stats.bytes_compared += l.byte_len();
+                return l.text() == r.text();
             }
-            at += length;
         }
-        true
+        matching_edge_bytes(self, other, EdgeMatch::EqualText, stats) == self.byte_len()
     }
 
     /// Borrow the prefix of the leaf immediately before an offset. Reverse
@@ -785,11 +788,11 @@ impl FormattedTextTree {
         if self.shares_root_with(next) {
             return (None, stats);
         }
-        let prefix = shared_edge_bytes(self, next, false, &mut stats);
+        let prefix = matching_edge_bytes(self, next, EdgeMatch::SharedPrefix, &mut stats);
         if prefix == self.byte_len() && prefix == next.byte_len() {
             return (None, stats);
         }
-        let suffix = shared_edge_bytes(self, next, true, &mut stats)
+        let suffix = matching_edge_bytes(self, next, EdgeMatch::SharedSuffix, &mut stats)
             .min(self.byte_len().min(next.byte_len()) - prefix);
         let mut start = prefix;
         while start > 0
@@ -1534,10 +1537,20 @@ fn byte_offset_for_utf16(
     }
 }
 
-fn shared_edge_bytes(
+#[derive(Clone, Copy)]
+enum EdgeMatch {
+    SharedPrefix,
+    SharedSuffix,
+    EqualText,
+}
+
+/// Count complete matching runs. Each stack holds the remaining subtrees in
+/// traversal order, with a byte offset for a partially consumed leaf. Expand
+/// the larger side first so shared subtrees can meet even after rebalancing.
+fn matching_edge_bytes(
     a: &FormattedTextTree,
     b: &FormattedTextTree,
-    reverse: bool,
+    mode: EdgeMatch,
     stats: &mut FormattedTextDiffStats,
 ) -> usize {
     fn expand(stack: &mut Vec<(&Node, usize)>, reverse: bool) -> bool {
@@ -1557,8 +1570,16 @@ fn shared_edge_bytes(
         }
         true
     }
-    let mut left = a.root.as_deref().map(|n| vec![(n, 0)]).unwrap_or_default();
-    let mut right = b.root.as_deref().map(|n| vec![(n, 0)]).unwrap_or_default();
+    fn pending(tree: &FormattedTextTree) -> Vec<(&Node, usize)> {
+        let mut stack = Vec::with_capacity(tree.height() as usize);
+        if let Some(root) = tree.root.as_deref() {
+            stack.push((root, 0));
+        }
+        stack
+    }
+    let reverse = matches!(mode, EdgeMatch::SharedSuffix);
+    let mut left = pending(a);
+    let mut right = pending(b);
     let mut count = 0;
     while let (Some(&(l, lo)), Some(&(r, ro))) = (left.last(), right.last()) {
         stats.nodes_visited += 1;
@@ -1592,12 +1613,16 @@ fn shared_edge_bytes(
                 } else {
                     (l.range.start + lo, r.range.start + ro)
                 };
-                // Treat any loss of backing identity as the conservative
-                // boundary, including equal text in separately allocated
-                // leaves. Searching for byte equality can scan an entire
-                // repeated suffix after a one-leaf insertion or deletion.
                 if !Arc::ptr_eq(&l.buffer, &r.buffer) || li != ri {
-                    return count;
+                    // Diffs stop at loss of storage identity, even for a long
+                    // repeated suffix. Only equality compares independent bytes.
+                    if !matches!(mode, EdgeMatch::EqualText) {
+                        return count;
+                    }
+                    stats.bytes_compared += n;
+                    if l.buffer.as_bytes()[li..li + n] != r.buffer.as_bytes()[ri..ri + n] {
+                        return count;
+                    }
                 }
                 count += n;
                 if lo + n == l.byte_len() {
@@ -1819,6 +1844,65 @@ mod tests {
 
     use super::*;
     use unicode_segmentation::UnicodeSegmentation;
+
+    fn fragmented_text(count: usize) -> FormattedTextTree {
+        let mut tree = FormattedTextTree::new();
+        for _ in 0..count {
+            let at = tree.byte_len();
+            tree = tree.splice(at..at, "aé🙂").unwrap();
+        }
+        tree
+    }
+
+    #[test]
+    fn content_equality_traverses_uneven_leaf_boundaries_in_linear_work() {
+        for count in [64, 1024] {
+            let fragmented = fragmented_text(count);
+            let compact = FormattedTextTree::try_from_text("aé🙂".repeat(count)).unwrap();
+            assert_eq!(fragmented.leaf_count(), count);
+            for (a, b) in [(&fragmented, &compact), (&compact, &fragmented)] {
+                let mut stats = FormattedTextDiffStats::default();
+                assert!(a.content_eq_with_stats(b, &mut stats));
+                assert_eq!(stats.bytes_compared, a.byte_len());
+                // Each step expands one branch or consumes at least one leaf.
+                assert!(stats.nodes_visited <= 2 * (a.leaf_count() + b.leaf_count()));
+                assert!(a.changed_extent(b).is_some());
+            }
+            let end = fragmented.byte_len();
+            let changed = fragmented.splice(end - 4..end, "🙃").unwrap();
+            assert!(!compact.content_eq(&changed));
+            assert!(!changed.content_eq(&compact));
+        }
+    }
+
+    #[test]
+    fn content_equality_distinguishes_offsets_in_the_same_buffer() {
+        let len = FORMATTED_TEXT_LEAF_BYTES + 1;
+        let tree = FormattedTextTree::try_from_text(format!("y{}", "x".repeat(len + 1))).unwrap();
+        let first = tree.subrope(0..len).unwrap();
+        let second = tree.subrope(1..len + 1).unwrap();
+        let third = tree.subrope(2..len + 2).unwrap();
+        assert!(!first.content_eq(&second));
+        assert!(second.content_eq(&third));
+    }
+
+    #[test]
+    fn content_equality_skips_shared_subtrees_around_an_independent_replacement() {
+        for count in [128, 2048] {
+            let original = fragmented_text(count);
+            let at = original.byte_len() / 2;
+            let equal = original.splice(at..at + 1, "a").unwrap();
+            let mut stats = FormattedTextDiffStats::default();
+            assert!(original.content_eq_with_stats(&equal, &mut stats));
+            assert_eq!(stats.bytes_compared, 1);
+            assert!(
+                stats.nodes_visited <= 8 * original.height() as usize,
+                "{stats:?}"
+            );
+            let different = original.splice(at..at + 1, "b").unwrap();
+            assert!(!original.content_eq(&different));
+        }
+    }
 
     fn assert_diff_reconstructs(old: &FormattedTextTree, new: &FormattedTextTree) {
         let old_text = old.flatten();

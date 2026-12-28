@@ -404,7 +404,7 @@ impl Document {
             }
             scratch.commit_model_transaction(prepared)?;
             // Remaining runs are addressed in the unchanged formatted text.
-            if scratch.text() != self.text() {
+            if !scratch.projection().same_text(self.projection()) {
                 return Err(DocumentError::VerificationFailed.into());
             }
             changed = true;
@@ -494,7 +494,7 @@ impl Document {
             return Err(DocumentError::VerificationFailed.into());
         };
         let after = &candidate.projection;
-        if after.text() != self.text()
+        if !after.same_text(self.projection())
             || !after.has_same_hard_line_structure(self.projection())
             || after.blocks().len() != blocks.len()
         {
@@ -1005,6 +1005,28 @@ fn markdown_patches(
 mod tests {
     use super::*;
     use crate::document::Encoding;
+
+    #[test]
+    fn list_indent_verification_keeps_text_tree_backed() {
+        let tail = "x".repeat(crate::document::FORMATTED_TEXT_BUFFER_BYTES);
+        let source = format!("- a\n- b\n\n{tail}");
+        let mut document =
+            Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
+                .unwrap();
+        let before = document.projection().clone();
+        let at = before.blocks()[1].range.start;
+        let transaction = document.prepare_list_indent(at..at, false).unwrap();
+        document.commit_model_transaction(transaction).unwrap();
+
+        let indented = format!("- a\n  - b\n\n{tail}");
+        assert_eq!(document.source_bytes(), indented.as_bytes());
+        assert!(!before.compatibility_text_is_materialized());
+        assert!(!document.projection().compatibility_text_is_materialized());
+        assert!(document.undo());
+        assert_eq!(document.source_bytes(), source.as_bytes());
+        assert!(document.redo());
+        assert_eq!(document.source_bytes(), indented.as_bytes());
+    }
 
     #[test]
     fn front_matter_recognition_does_not_hide_quote_stripped_list_indentation() {

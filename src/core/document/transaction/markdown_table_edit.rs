@@ -182,7 +182,7 @@ impl Document {
         let PreparedPublication::State(candidate) = &prepared.publication else {
             return Err(DocumentError::VerificationFailed.into());
         };
-        if candidate.projection.text() != scratch.text() {
+        if !candidate.projection.same_text(scratch.projection()) {
             return Err(DocumentError::VerificationFailed.into());
         }
         Ok((prepared, caret))
@@ -1415,7 +1415,7 @@ impl Document {
             let PreparedPublication::State(candidate) = &prepared.publication else {
                 return Err(DocumentError::VerificationFailed.into());
             };
-            if candidate.projection.text() != scratch.text()
+            if !candidate.projection.same_text(scratch.projection())
                 || candidate.projection.style_spans() != scratch.projection().style_spans()
             {
                 return Err(DocumentError::VerificationFailed.into());

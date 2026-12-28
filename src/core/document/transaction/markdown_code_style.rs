@@ -284,7 +284,7 @@ impl Document {
         // The authored empty edit already verified exact text equality over
         // its dependency band. Check owner count without materializing every
         // paragraph; the target's resulting treatment is checked below.
-        if (!empty_removal && added == 0 && candidate.projection.text() != self.text())
+        if (!empty_removal && added == 0 && !candidate.projection.same_text(self.projection()))
             || candidate.projection.block_count() != self.projection().block_count() + added
         {
             return Err(DocumentError::VerificationFailed.into());
@@ -400,7 +400,7 @@ impl Document {
         let PreparedPublication::State(candidate) = &prepared.publication else {
             return Err(DocumentError::VerificationFailed.into());
         };
-        if candidate.projection.text() != self.text()
+        if !candidate.projection.same_text(self.projection())
             || !candidate.projection.blocks_for_region(&(visible.start..visible.start)).iter()
                 .any(|block| block.range == visible && block.style.is_code_block())
         {

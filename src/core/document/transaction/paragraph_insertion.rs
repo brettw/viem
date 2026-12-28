@@ -78,7 +78,7 @@ impl Document {
         // style transaction forbids that structural change, so verify this
         // explicit structural intention against the independently prepared
         // scratch result instead.
-        let prepared = if scratch.text() == self.text() {
+        let prepared = if scratch.projection().same_text(self.projection()) {
             self.prepare_reprojected_source_patches(patches)?
         } else {
             self.prepare_text_edits_with_patches(edits, Some(patches))?
@@ -88,7 +88,7 @@ impl Document {
         };
         let actual_blocks = candidate.projection.blocks();
         let expected_blocks = scratch.projection().blocks();
-        if candidate.projection.text() != scratch.text()
+        if !candidate.projection.same_text(scratch.projection())
             || candidate.projection.style_spans() != scratch.projection().style_spans()
             || !candidate
                 .projection

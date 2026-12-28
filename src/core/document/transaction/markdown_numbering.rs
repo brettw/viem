@@ -318,7 +318,7 @@ impl Document {
         let PreparedPublication::State(candidate) = &result.publication else {
             return Err(DocumentError::VerificationFailed.into());
         };
-        if candidate.projection.text() != scratch.text()
+        if !candidate.projection.same_text(scratch.projection())
             || !candidate
                 .projection
                 .has_same_hard_line_structure(scratch.projection())

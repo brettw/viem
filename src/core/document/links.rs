@@ -975,7 +975,7 @@ impl Document {
                 Format::Markdown,
                 self.file_format(),
             )?;
-            if original.text() == candidate.text()
+            if original.projection().same_text(candidate.projection())
                 && original.projection().style_spans() == candidate.projection().style_spans()
             {
                 explicit = Some(replacement);
