@@ -491,10 +491,9 @@ fn regional_text_end(
             "the regional text length differs from the target",
         ));
     }
-    if target_text
-        .slice(old_formatted.start..new_formatted_end)
+    if !target_text
+        .range_eq(&(old_formatted.start..new_formatted_end), regional.text_tree())
         .map_err(|_| BlockIdentityError::InvalidProjection)?
-        != regional.text()
     {
         return Err(SpliceError::Declined(
             "the regional text differs from the target",
@@ -1821,4 +1820,32 @@ fn shift_region_range(
         ..destination_start
             .checked_add(range.end)
             .ok_or(BlockIdentityError::InvalidProjection)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::document::{measure_document_work, Document, FORMATTED_TEXT_BUFFER_BYTES};
+
+    #[test]
+    fn regional_text_proof_checks_the_last_byte_without_flattening_the_fragment() {
+        let prefix = "x".repeat(FORMATTED_TEXT_BUFFER_BYTES);
+        let previous = Document::new("é!🙂");
+        let target = Document::new(format!("é{prefix}a🙂"));
+        let region = Document::new(format!("{prefix}a"));
+        let changed = Document::new(format!("{prefix}b"));
+        let verify = |doc: &Document| {
+            regional_text_end(
+                previous.projection(),
+                doc.projection(),
+                &(2..3),
+                target.projection().text_tree(),
+            )
+        };
+        let (_, work) = measure_document_work(|| {
+            assert_eq!(verify(&region), Ok(2 + prefix.len() + 1));
+            assert!(matches!(verify(&changed), Err(SpliceError::Declined(_))));
+        });
+        assert_eq!(work.formatted_compatibility_materialized_bytes, 0);
+    }
 }

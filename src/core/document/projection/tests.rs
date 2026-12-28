@@ -18,6 +18,25 @@ fn projection_equality_keeps_text_tree_backed() {
 }
 
 #[test]
+fn large_html_fragments_append_to_the_parent_without_flattening() {
+    use crate::document::{measure_document_work, Document, FORMATTED_TEXT_BUFFER_BYTES};
+
+    let body = format!("{}é", "a".repeat(FORMATTED_TEXT_BUFFER_BYTES - 1));
+    for source in [
+        format!("<p>{body}</p>"),
+        format!("<table><tr><td><b>{body}</b></td></tr></table>"),
+    ] {
+        let (document, work) = measure_document_work(|| {
+            Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
+                .unwrap()
+        });
+        assert_eq!(work.formatted_compatibility_materialized_bytes, 0);
+        assert!(document.projection().text_tree().content_eq_str(&body));
+        assert_eq!(document.source_bytes(), source.as_bytes());
+    }
+}
+
+#[test]
 fn large_block_fingerprints_are_memoized_per_text_snapshot() {
     let text = "word ".repeat(4000);
     let mut document = crate::document::Document::new(text.clone());

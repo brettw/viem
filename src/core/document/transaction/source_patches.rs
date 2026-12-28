@@ -68,6 +68,19 @@ pub(super) fn source_backed_reprojection_edits_with_patches(
     after: &FormattedDocument,
     patches: &[SourcePatch],
 ) -> Vec<TextEdit> {
+    source_backed_edits_from_scans(
+        (before, &before.scan_text()),
+        (after, &after.scan_text()),
+        patches,
+    )
+}
+
+/// The text paired with each projection is its complete, transient scan.
+pub(super) fn source_backed_edits_from_scans(
+    (before, before_text): (&FormattedDocument, &str),
+    (after, after_text): (&FormattedDocument, &str),
+    patches: &[SourcePatch],
+) -> Vec<TextEdit> {
     let mut deltas = Vec::with_capacity(patches.len() + 1);
     deltas.push(0i128);
     for patch in patches {
@@ -92,17 +105,6 @@ pub(super) fn source_backed_reprojection_edits_with_patches(
             (source.end as i128 + delta) as usize,
         ))
     };
-    reprojection_edits_matching_sources(before, after, rebase)
-}
-
-fn reprojection_edits_matching_sources(
-    before: &FormattedDocument,
-    after: &FormattedDocument,
-    rebase: impl Fn(Range<usize>) -> Option<(usize, usize)>,
-) -> Vec<TextEdit> {
-    // The snapshots being diffed must not retain a flat copy.
-    let before_text = before.scan_text();
-    let after_text = after.scan_text();
     let mut edits = Vec::new();
     let mut old_start = 0;
     let mut new_start = 0;
@@ -123,12 +125,12 @@ fn reprojection_edits_matching_sources(
         // Both adapters retain source order: merge the two frontiers directly.
         // Reordered or genuinely relational projections use exact-key lookup.
         let mut target = after
-            .source_grapheme_ranges(&after_text)
+            .source_grapheme_ranges(after_text)
             .filter_map(|(at, item, source)| {
                 source.map(|source| ((source.start, source.end), at, item))
             })
             .peekable();
-        for (at, item, source) in before.source_grapheme_ranges(&before_text) {
+        for (at, item, source) in before.source_grapheme_ranges(before_text) {
             let Some(key) = source.and_then(&rebase) else {
                 continue;
             };
@@ -142,12 +144,12 @@ fn reprojection_edits_matching_sources(
         }
     } else {
         let mut new_items = std::collections::HashMap::new();
-        for (offset, item, source) in after.source_grapheme_ranges(&after_text) {
+        for (offset, item, source) in after.source_grapheme_ranges(after_text) {
             if let Some(source) = source {
                 new_items.insert((source.start, source.end), (offset, item));
             }
         }
-        for (offset, item, source) in before.source_grapheme_ranges(&before_text) {
+        for (offset, item, source) in before.source_grapheme_ranges(before_text) {
             let Some(key) = source.and_then(&rebase) else {
                 continue;
             };

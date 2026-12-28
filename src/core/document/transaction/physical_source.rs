@@ -187,7 +187,7 @@ impl Document {
             .text_tree()
             .slice(owner.range.clone())
             .map_err(DocumentError::FormattedTextStorage)?;
-        if old_local.text() != old
+        if !old_local.text_tree().content_eq_str(&old)
             || old_local.block_records().len() != 1
             || old_local.block_records()[0].attributes != owner.attributes
             || markdown_region_signature(projection, &owner.range)
@@ -211,7 +211,7 @@ impl Document {
             new_end,
             at_start,
         );
-        let new = new_local.text();
+        let new = new_local.scan_text();
         if new.is_empty()
             || new.contains(['\n', '\r'])
             || new_local.blocks().len() != 1

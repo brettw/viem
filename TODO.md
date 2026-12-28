@@ -7,14 +7,10 @@ As you complete items, remove them from this file (don’t keep them marked “d
 ## Structure
 
 - **Drop `FormattedDocument`'s lazy flat-text copy** so history can't retain
-  a second copy of each flattened snapshot. There are 31 production calls
-  remaining in 27 functions across 17 files. Keep each step
+  a second copy of each flattened snapshot. There are 15 production calls
+  remaining in 13 functions across 8 files. Keep each step
   independently testable and mergeable. Remove completed steps as you go.
 
-  4. **Regional projection and verification (16 calls).** Isolate this
-     high-risk change. Migrate paragraph and table reprojection, temporary
-     HTML and Markdown fragments, structural paste and link verification.
-     Preserve every proof condition and run full consistency against `main`.
   5. **Whole-document consumers (15 calls).** Migrate HTML export, Markdown
      serialization, clipboard and encoding conversion, layout style input
      and FFI snapshot copying. Where an operation needs all the text, allow

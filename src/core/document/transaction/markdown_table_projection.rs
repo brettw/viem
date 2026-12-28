@@ -178,12 +178,11 @@ impl Document {
             || regional.tables().len() != 1
             || old_local.tables()[0].range != (0..old_local.text_tree().byte_len())
             || regional.tables()[0].range != (0..regional.text_tree().byte_len())
-            || old_local.text()
-                != self
-                    .projection()
-                    .text_tree()
-                    .slice(table.range.clone())
-                    .map_err(DocumentError::FormattedTextStorage)?
+            || !self
+                .projection()
+                .text_tree()
+                .range_eq(&table.range, old_local.text_tree())
+                .map_err(DocumentError::FormattedTextStorage)?
         {
             return Ok(Regional::Declined(
                 "table parse differs from the document or is not one table",
@@ -191,9 +190,17 @@ impl Document {
         }
         // Match source contributors inside the table so unchanged cells retain
         // their anchors even when rows or columns move to different ordinals.
-        let edits = source_backed_reprojection_edits_with_patches(&old_local, &regional, patches);
-        let edits = cell_local_edits(&old_local, &regional, &edits)
-            .unwrap_or(edits)
+        let edits = {
+            // Cell refinement needs the same contiguous text as source matching.
+            // Keep each scan only until both checks have finished.
+            let old_text = old_local.scan_text();
+            let new_text = regional.scan_text();
+            let old = (&old_local, old_text.as_ref());
+            let new = (&regional, new_text.as_ref());
+            let edits = source_backed_edits_from_scans(old, new, patches);
+            cell_local_edits(old, new, &edits).unwrap_or(edits)
+        };
+        let edits = edits
             .into_iter()
             .map(|edit| {
                 TextEdit::new(
@@ -555,10 +562,9 @@ impl Document {
             .end
             .checked_add_signed(delta)
             .ok_or(DocumentError::InternalInconsistency)?;
-        if regional.text()
-            != target_text
-                .slice(row.range.start..new_row_end)
-                .map_err(DocumentError::FormattedTextStorage)?
+        if !target_text
+            .range_eq(&(row.range.start..new_row_end), regional.text_tree())
+            .map_err(DocumentError::FormattedTextStorage)?
         {
             return Ok(Regional::Declined("row text differs from the target"));
         }
@@ -724,8 +730,8 @@ fn inherit_table_owner_context(projection: &mut FormattedDocument, old: &[Block]
 /// its shape, confine each change to its own cell so that every cell keeps its
 /// identity and anchors, as the separators between them do.
 fn cell_local_edits(
-    old: &FormattedDocument,
-    new: &FormattedDocument,
+    (old, old_text): (&FormattedDocument, &str),
+    (new, new_text): (&FormattedDocument, &str),
     edits: &[TextEdit],
 ) -> Option<Vec<TextEdit>> {
     let cells = |projection: &FormattedDocument| {
@@ -761,7 +767,6 @@ fn cell_local_edits(
     {
         return None;
     }
-    let (old_text, new_text) = (old.text(), new.text());
     let mut result = Vec::new();
     for (old_cell, new_cell) in old_cells.iter().zip(&new_cells) {
         let crossing = edits.iter().any(|edit| {
@@ -800,13 +805,13 @@ fn cell_local_edits(
     }
     // The cells changed only as these edits say, and everything between them
     // is identical, exactly when they reproduce the new table text.
-    let mut text = String::with_capacity(new_text.len());
+    let mut remaining = new_text;
     let mut at = 0;
     for edit in &result {
-        text.push_str(&old_text[at..edit.range.start]);
-        text.push_str(&edit.replacement);
+        remaining = remaining
+            .strip_prefix(&old_text[at..edit.range.start])?
+            .strip_prefix(&edit.replacement)?;
         at = edit.range.end;
     }
-    text.push_str(&old_text[at..]);
-    (text == new_text).then_some(result)
+    (remaining == &old_text[at..]).then_some(result)
 }

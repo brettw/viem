@@ -1221,7 +1221,7 @@ fn project_html_block(
         };
         let range = body_start..end;
         let fragment = markdown_html::block(normalized, range, revision);
-        builder.output.push_str(fragment.text());
+        fragment.text_tree().append_all_to(&mut builder.output);
         builder
             .blocks
             .extend(fragment.blocks().iter().cloned().map(|mut block| {

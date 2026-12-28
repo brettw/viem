@@ -1050,7 +1050,7 @@ impl Document {
                 Format::Markdown,
                 self.file_format(),
             )?;
-            if candidate.text() == expected {
+            if candidate.projection().text_tree().content_eq_str(&expected) {
                 continue;
             }
             let (canonical, _) =
@@ -1123,7 +1123,7 @@ impl Document {
             })?;
             fragment.commit_model_transaction(prepared)?;
         }
-        if fragment.text() != expected {
+        if !fragment.projection().text_tree().content_eq_str(&expected) {
             return Err(DocumentError::VerificationFailed.into());
         }
         let item = fragment

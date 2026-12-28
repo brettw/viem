@@ -800,12 +800,11 @@ impl Document {
                 Format::Markdown,
                 self.file_format(),
             )?;
-            if scratch.text()
-                != self
-                    .projection()
-                    .text_tree()
-                    .slice(start..end)
-                    .map_err(DocumentError::FormattedTextStorage)?
+            if !self
+                .projection()
+                .text_tree()
+                .range_eq(&(start..end), scratch.projection().text_tree())
+                .map_err(DocumentError::FormattedTextStorage)?
             {
                 return Ok(None);
             }

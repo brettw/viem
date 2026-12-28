@@ -31,13 +31,9 @@ fn matching_requested_edits(
     };
     if end < old.start
         || regional.text_tree().byte_len() != end - old.start
-        || target
-            .slice(old.start..end)
+        || !target
+            .range_eq(&(old.start..end), regional.text_tree())
             .map_err(DocumentError::FormattedTextStorage)?
-            != regional
-                .text_tree()
-                .slice(0..regional.text_tree().byte_len())
-                .map_err(DocumentError::FormattedTextStorage)?
     {
         return Ok(None);
     }
@@ -69,8 +65,8 @@ impl Document {
             || self
                 .projection()
                 .text_tree()
-                .slice(block.range.clone())
-                .is_ok_and(|text| text.trim().is_empty())
+                .is_blank(&block.range)
+                .unwrap_or(false)
         {
             return false;
         }
@@ -316,12 +312,11 @@ impl Document {
             end,
             start == self.projection().source_content_start(),
         );
-        if local.text()
-            != self
-                .projection()
-                .text_tree()
-                .slice(formatted.clone())
-                .map_err(DocumentError::FormattedTextStorage)?
+        if !self
+            .projection()
+            .text_tree()
+            .range_eq(&formatted, local.text_tree())
+            .map_err(DocumentError::FormattedTextStorage)?
             || markdown_region_signature(self.projection(), &formatted)
                 != markdown_region_signature(&local, &(0..local.text_tree().byte_len()))
         {
@@ -619,12 +614,11 @@ impl Document {
             .collect::<Vec<_>>();
         // Standalone parsing must reproduce the owner's complete original
         // semantics. New list/code/HTML owners require their broader grammar.
-        if old_local.text()
-            != self
-                .projection()
-                .text_tree()
-                .slice(block_range.clone())
-                .map_err(DocumentError::FormattedTextStorage)?
+        if !self
+            .projection()
+            .text_tree()
+            .range_eq(&block_range, old_local.text_tree())
+            .map_err(DocumentError::FormattedTextStorage)?
             || old_local.style_span_records() != local_styles
             || old_local.block_records().len() != run.len()
             || old_local
@@ -912,12 +906,11 @@ impl Document {
                 span
             })
             .collect::<Vec<_>>();
-        if old_local.text()
-            != self
-                .projection()
-                .text_tree()
-                .slice(block_range.clone())
-                .map_err(DocumentError::FormattedTextStorage)?
+        if !self
+            .projection()
+            .text_tree()
+            .range_eq(&block_range, old_local.text_tree())
+            .map_err(DocumentError::FormattedTextStorage)?
             || old_local.style_span_records() != local_styles
             || old_local.block_records().len() != run.len()
             || old_local
@@ -1029,13 +1022,9 @@ impl Document {
                 .ok_or(DocumentError::InternalInconsistency)?;
             if expected_end < block_range.start
                 || regional.text_tree().byte_len() != expected_end - block_range.start
-                || regional
-                    .text_tree()
-                    .slice(0..regional.text_tree().byte_len())
+                || !target_text
+                    .range_eq(&(block_range.start..expected_end), regional.text_tree())
                     .map_err(DocumentError::FormattedTextStorage)?
-                    != target_text
-                        .slice(block_range.start..expected_end)
-                        .map_err(DocumentError::FormattedTextStorage)?
             {
                 return Ok(Regional::Verified(ListParagraphReprojection::TextMismatch));
             }

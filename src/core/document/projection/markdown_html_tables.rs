@@ -742,7 +742,7 @@ impl MarkdownBuilder<'_> {
                     reference
                 }),
         );
-        self.output.push_str(fragment.text());
+        fragment.text_tree().append_all_to(&mut self.output);
         for mut span in fragment.provenance() {
             span.formatted = offset + span.formatted.start..offset + span.formatted.end;
             self.push_provenance(span);

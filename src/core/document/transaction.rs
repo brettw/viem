@@ -125,6 +125,49 @@ mod markdown_text_tests {
     }
 
     #[test]
+    fn cross_cell_reprojection_reuses_the_table_scans_and_keeps_the_separator() {
+        let large = "x".repeat(FORMATTED_TEXT_BUFFER_BYTES);
+        let source = format!("| A | B |\n| - | - |\n| {large}é | 🙂 |");
+        let mut doc =
+            Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
+        let start = source.find('é').unwrap();
+        let patch = SourcePatch::primary(start..start + "é | 🙂".len(), "ø | 🙃".as_bytes().to_vec());
+        let cells = &doc.projection().tables()[0].rows[1].cells;
+        let first = cells[0].range.end;
+        let second = cells[1].range.start;
+        let (prepared, work) = measure_document_work(|| {
+            doc.prepare_table_local_reprojection(&[patch])
+                .unwrap()
+                .verified()
+                .expect("same-shape pipe table can be proven regionally")
+        });
+        assert!(
+            work.formatted_compatibility_materialized_bytes <= 2 * doc.text_len(),
+            "{work:?}"
+        );
+        assert_eq!(
+            prepared.summary().formatted_splices(),
+            &[
+                Splice::new(first - "é".len()..first, "ø".len()).unwrap(),
+                Splice::new(second..second + "🙂".len(), "🙃".len()).unwrap(),
+            ]
+        );
+        doc.commit_model_transaction(prepared).unwrap();
+        let expected = source.replace("é | 🙂", "ø | 🙃");
+        assert_eq!(doc.source_bytes(), expected.as_bytes());
+        let reopened =
+            Document::from_bytes(doc.source_bytes(), Encoding::Utf8, Format::Markdown).unwrap();
+        assert!(doc
+            .projection()
+            .text_tree()
+            .content_eq(reopened.projection().text_tree()));
+        assert!(doc.undo());
+        assert_eq!(doc.source_bytes(), source.as_bytes());
+        assert!(doc.redo());
+        assert_eq!(doc.source_bytes(), expected.as_bytes());
+    }
+
+    #[test]
     fn assigning_code_across_a_leaf_boundary_keeps_text_tree_backed() {
         let prefix = "a".repeat(crate::document::FORMATTED_TEXT_LEAF_BYTES - "é".len());
         let mut doc = markdown(&format!("{prefix}`é`🙂"));

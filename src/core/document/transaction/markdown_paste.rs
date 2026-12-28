@@ -274,13 +274,15 @@ impl Document {
                 (scratch.insertion_site(&destination, at, BoundaryAffinity::Downstream, InsertionKind::Block)?,
                     scratch.markdown_continuation_prefix(&destination, at)?)
             };
-            let mut text = String::new();
+            let mut text = String::with_capacity(
+                expected.text_len() + usize::from(before) + usize::from(after),
+            );
             if before {
                 syntax.push_str(&markdown_split::paragraph_separator(&destination, destination.range.end, &prefix));
                 text.push('\n');
             }
             syntax.push_str(&markdown.replace('\n', &format!("\n{prefix}")));
-            text.push_str(expected.text());
+            expected.projection().text_tree().append_all_to(&mut text);
             if after {
                 syntax.push_str(&markdown_split::paragraph_separator(&destination, at, &prefix));
                 text.push('\n');
