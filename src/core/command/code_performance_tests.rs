@@ -277,7 +277,11 @@ fn line_scans_segment_a_cluster_spanning_many_leaves_once() {
             format!("{}\u{94d}क", "\u{301}".repeat(8192)).repeat(4)
         ),
     ];
-    for line in &lines_text {
+    for cluster in &lines_text {
+        // A sentinel after the cluster gives backward searches a cursor
+        // whose search range is the whole cluster.
+        let line = format!("{cluster}w");
+        let sentinel = cluster.len();
         let text = format!("{line}\nb");
         let document =
             Document::from_bytes(text.into_bytes(), Encoding::Utf8, Format::Code).unwrap();
@@ -292,6 +296,11 @@ fn line_scans_segment_a_cluster_spanning_many_leaves_once() {
             )
         };
         let linear = |name: &str, (scanned, context): (usize, usize)| {
+            assert!(
+                scanned >= cluster.len(),
+                "{name}: scanned only {scanned} of {}",
+                cluster.len()
+            );
             assert!(
                 scanned <= 2 * length,
                 "{name}: scanned {scanned} > 2 × {length}"
@@ -310,7 +319,7 @@ fn line_scans_segment_a_cluster_spanning_many_leaves_once() {
                 "F",
                 measure(&|| {
                     assert_eq!(
-                        text::find_character(&lines, length, "z", false, till, 1),
+                        text::find_character(&lines, sentinel, "z", false, till, 1),
                         None
                     )
                 }),
@@ -318,7 +327,7 @@ fn line_scans_segment_a_cluster_spanning_many_leaves_once() {
         }
         linear(
             "column",
-            measure(&|| assert_eq!(grapheme_column(&lines, length), 1)),
+            measure(&|| assert_eq!(grapheme_column(&lines, sentinel), 1)),
         );
         linear(
             "advance",
