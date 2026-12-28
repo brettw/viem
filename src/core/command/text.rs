@@ -123,15 +123,6 @@ pub(crate) fn nth_line_start(lines: &HardLineSnapshot, one_based: usize) -> usiz
 // Boundaries follow UAX #29 on the plain text, clipped to the line content,
 // exactly as segmenting that line's slice of the flat text would.
 
-fn next_in_line(lines: &HardLineSnapshot, at: usize, end: usize) -> usize {
-    let next = lines.next_text_grapheme_boundary(at);
-    if next <= at {
-        end
-    } else {
-        next.min(end)
-    }
-}
-
 fn previous_in_line(lines: &HardLineSnapshot, at: usize, start: usize) -> usize {
     lines
         .previous_text_grapheme_boundary(at)
@@ -167,37 +158,39 @@ fn is_blank(lines: &HardLineSnapshot, range: Range<usize>) -> bool {
 pub(crate) fn grapheme_column(lines: &HardLineSnapshot, offset: usize) -> usize {
     let (start, end) = (line_start(lines, offset), line_end(lines, offset));
     let target = offset.clamp(start, end);
-    let (mut at, mut column) = (start, 0);
-    while at < target {
+    let mut column = 0;
+    for_each_grapheme(lines, start..end, |at, _| {
+        if at >= target {
+            return false;
+        }
         column += 1;
-        at = next_in_line(lines, at, end);
-    }
+        true
+    });
     column
 }
 
 pub(crate) fn position_at_column(lines: &HardLineSnapshot, line: usize, column: usize) -> usize {
-    let (mut at, end) = (line_start(lines, line), line_end(lines, line));
-    for _ in 0..column {
-        let next = next_in_line(lines, at, end);
-        if next >= end {
-            break;
-        }
-        at = next;
-    }
-    at
+    let (start, end) = (line_start(lines, line), line_end(lines, line));
+    let (mut position, mut index) = (start, 0);
+    for_each_grapheme(lines, start..end, |at, _| {
+        position = at;
+        index += 1;
+        index <= column
+    });
+    position
 }
 
 pub(crate) fn first_non_blank(lines: &HardLineSnapshot, offset: usize) -> usize {
     let (start, end) = (line_start(lines, offset), line_end(lines, offset));
-    let mut at = start;
-    while at < end {
-        let next = next_in_line(lines, at, end);
-        if !is_blank(lines, at..next) {
-            return at;
+    let mut found = start;
+    for_each_grapheme(lines, start..end, |at, grapheme| {
+        if grapheme.chars().all(char::is_whitespace) {
+            return true;
         }
-        at = next;
-    }
-    start
+        found = at;
+        false
+    });
+    found
 }
 
 pub(crate) fn last_grapheme_on_line(lines: &HardLineSnapshot, offset: usize) -> usize {
@@ -580,9 +573,9 @@ pub(crate) fn repeat_find_character(
     find_character_impl(lines, offset, needle, forward, till, count.checked_add(1)?)
 }
 
-/// Walk the cursor's line one grapheme at a time from the cursor, comparing
-/// only graphemes as long as the needle. A cursor that is not a grapheme
-/// start within the line searches from the line start.
+/// Search the cursor's line for `needle` in one streaming pass. A cursor that
+/// is not a grapheme start within the line searches from the line start, as
+/// segmenting the flat line did.
 fn find_character_impl(
     lines: &HardLineSnapshot,
     offset: usize,
@@ -592,46 +585,88 @@ fn find_character_impl(
     count: usize,
 ) -> Option<usize> {
     let (start, end) = (line_start(lines, offset), line_end(lines, offset));
+    // A hard-line start always begins a grapheme, so segmentation can start
+    // there or at any grapheme start inside the line.
     let current =
         if (start..end).contains(&offset) && lines.floor_text_grapheme_boundary(offset) == offset {
             offset
         } else {
             start
         };
-    let matches = |range: Range<usize>| {
-        range.len() == needle.len() && lines.slice_utf8(range).is_ok_and(|text| text == needle)
-    };
     let mut remaining = count.max(1);
+    let mut found = None;
     if forward {
-        let (mut previous, mut at) = (current, next_in_line(lines, current, end));
-        while at < end {
-            let next = next_in_line(lines, at, end);
-            if matches(at..next) {
+        let mut previous = current;
+        for_each_grapheme(lines, current..end, |at, grapheme| {
+            if at > current && grapheme == needle {
                 remaining -= 1;
                 if remaining == 0 {
-                    return Some(if till { previous } else { at });
+                    found = Some(if till { previous } else { at });
+                    return false;
                 }
             }
             previous = at;
-            at = next;
-        }
+            true
+        });
     } else {
-        let mut after = current;
-        while after > start {
-            let at = previous_in_line(lines, after, start);
-            if at >= after {
-                break;
-            }
-            if matches(at..after) {
-                remaining -= 1;
-                if remaining == 0 {
-                    return Some(if till { after } else { at });
+        // Keep only the last `count` matches before the cursor.
+        let mut matches = std::collections::VecDeque::new();
+        for_each_grapheme(lines, start..current, |at, grapheme| {
+            if grapheme == needle {
+                if matches.len() == remaining {
+                    matches.pop_front();
                 }
+                matches.push_back(if till { at + grapheme.len() } else { at });
             }
-            after = at;
+            true
+        });
+        if matches.len() == remaining {
+            found = matches.pop_front();
         }
     }
-    None
+    found
+}
+
+/// Visit the extended graphemes of `range`, which starts at a grapheme
+/// boundary, as UAX #29 segments the flat text, until `visit` returns false.
+/// Leaves are read once, borrowed into a buffer that carries only the
+/// grapheme still open at a leaf edge, so the walk is linear in the range.
+fn for_each_grapheme(
+    lines: &HardLineSnapshot,
+    range: Range<usize>,
+    mut visit: impl FnMut(usize, &str) -> bool,
+) {
+    let mut buffer = String::new();
+    let mut buffer_start = range.start;
+    let mut at = range.start;
+    while at < range.end {
+        let chunk = lines.byte_chunk_at(at);
+        let chunk = &chunk[..chunk.len().min(range.end - at)];
+        let Ok(text) = std::str::from_utf8(chunk) else {
+            return;
+        };
+        if text.is_empty() {
+            return;
+        }
+        buffer.push_str(text);
+        at += text.len();
+        let complete = at >= range.end;
+        let mut consumed = 0;
+        let mut graphemes = buffer.grapheme_indices(true).peekable();
+        while let Some((local, grapheme)) = graphemes.next() {
+            // Restarting segmentation at a grapheme start is exact, so only
+            // the last grapheme can still grow into the next leaf.
+            if graphemes.peek().is_none() && !complete {
+                break;
+            }
+            if !visit(buffer_start + local, grapheme) {
+                return;
+            }
+            consumed = local + grapheme.len();
+        }
+        buffer.drain(..consumed);
+        buffer_start += consumed;
+    }
 }
 
 /// Markdown projections already identify paragraphs; source separator trivia

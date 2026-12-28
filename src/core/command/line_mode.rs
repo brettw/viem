@@ -1630,21 +1630,6 @@ impl CommandInterpreter {
                 retained_indent = content[..prefix].to_owned();
                 range.start += prefix;
             }
-            let replacement = match operator {
-                Operator::Delete | Operator::Change => String::new(),
-                Operator::Lowercase
-                | Operator::Uppercase
-                | Operator::ToggleCase
-                | Operator::Rot13 => change_case(
-                    &document
-                        .projection()
-                        .text_tree()
-                        .slice(range.clone())
-                        .map_err(DocumentError::FormattedTextStorage)?,
-                    operator,
-                ),
-                _ => String::new(),
-            };
             if operator == Operator::Change {
                 document.begin_edit_group();
             }
@@ -1677,7 +1662,7 @@ impl CommandInterpreter {
                     operator,
                 ))?;
             } else {
-                document.replace(range.clone(), &replacement)?;
+                document.replace(range.clone(), "")?;
             }
             if matches!(operator, Operator::Delete | Operator::Change) {
                 self.delete_register(

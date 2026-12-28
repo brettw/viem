@@ -147,6 +147,9 @@ fn line_helpers_match_flat_line_segmentation_across_leaf_edges() {
         format!("  y{}👩\u{200d}👩\u{200d}👦\r", "b".repeat(4093)),
         String::new(),
         " \t ".to_owned(),
+        // Regional-indicator pairs straddle several leaf edges, so f/t must
+        // keep the pairing parity from the line start.
+        format!("a{}🇯z{}", "🇯🇵".repeat(1500), "🇺🇸".repeat(3)),
     ];
     let text = lines_text.join("\n");
     let document =
@@ -181,15 +184,10 @@ fn line_helpers_match_flat_line_segmentation_across_leaf_edges() {
         for (column, (at, _)) in starts.iter().enumerate() {
             assert_eq!(grapheme_column(&lines, *at), column, "{start}+{column}");
             assert_eq!(position_at_column(&lines, start, column), *at);
-            // f/F/t/T over the flat line's graphemes, near the clusters and
-            // at sampled ASCII positions, for each distinct needle.
-            let ascii = |at: usize| starts.get(at).is_some_and(|(_, g)| g.len() == 1);
-            if column % 512 != 0
-                && ascii(column)
-                && ascii(column + 1)
-                && column > 0
-                && ascii(column - 1)
-            {
+            // f/F/t/T over the flat line's graphemes, at the line's ends, near
+            // leaf edges and at sampled positions, for each distinct needle.
+            let near_leaf_edge = (at.saturating_sub(8)) / 4096 != (at + 16) / 4096;
+            if column % 211 != 0 && column > 2 && column + 3 < starts.len() && !near_leaf_edge {
                 continue;
             }
             let mut needles: Vec<&str> = starts.iter().map(|(_, g)| *g).collect();
@@ -356,5 +354,64 @@ fn local_case_commands_keep_snapshots_unflattened_and_restore_exact_source() {
             InputEvent::Key(Key::Ctrl('r')),
         );
         assert_eq!(document.source_bytes(), changed);
+    }
+}
+
+#[test]
+fn visual_put_that_joins_a_combining_mark_keeps_the_last_inserted_grapheme() {
+    // The put text starts with a combining mark that joins the character
+    // before the selection, so the inserted bytes end inside the new text's
+    // final scalar once mapped back to the joined grapheme's start.
+    let source = "\u{301}é\nax";
+    let mut document =
+        Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Code).unwrap();
+    let mut commands = CommandInterpreter::new();
+    assert!(commands.set_cursor(&document, 0));
+    for key in "y$j0lvp".chars() {
+        event(&mut commands, &mut document, InputEvent::key(key));
+    }
+    let line = source.find('\n').unwrap() + 1;
+    assert_eq!(document.source_bytes(), "\u{301}é\na\u{301}é".as_bytes());
+    assert_eq!(commands.cursor(), line + "a\u{301}".len());
+    for key in "gvy".chars() {
+        event(&mut commands, &mut document, InputEvent::key(key));
+    }
+    assert_eq!(commands.register('"').unwrap().text, "a\u{301}é");
+    event(&mut commands, &mut document, InputEvent::key('u'));
+    assert_eq!(document.source_bytes(), source.as_bytes());
+}
+
+#[test]
+fn long_unsuccessful_line_scans_stay_linear_over_regional_indicators() {
+    // Each regional-indicator boundary depends on the whole run before it, so
+    // resolving boundaries one lookup at a time would rescan the run.
+    let context_bytes = |indicators: usize| {
+        let text = "🇯".repeat(indicators);
+        let document =
+            Document::from_bytes(text.into_bytes(), Encoding::Utf8, Format::Code).unwrap();
+        let lines = document.hard_line_snapshot();
+        let end = lines.text_length();
+        let last = lines.previous_text_grapheme_boundary(end).unwrap();
+        let ((), work) = crate::document::measure_document_work(|| {
+            for till in [false, true] {
+                assert_eq!(text::find_character(&lines, 0, "z", true, till, 1), None);
+                assert_eq!(
+                    text::find_character(&lines, last, "z", false, till, 1),
+                    None
+                );
+            }
+            assert_eq!(grapheme_column(&lines, last), indicators / 2 - 1);
+            assert_eq!(position_at_column(&lines, 0, indicators), last);
+            assert_eq!(first_non_blank(&lines, last), 0);
+        });
+        assert_eq!(work.formatted_compatibility_materialized_bytes, 0);
+        (end, work.grapheme_context_bytes)
+    };
+    for indicators in [4096, 16384] {
+        let (length, context) = context_bytes(indicators);
+        assert!(
+            context <= 4 * length,
+            "{indicators}: {context} > 4 × {length}"
+        );
     }
 }

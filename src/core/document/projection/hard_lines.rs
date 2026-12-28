@@ -492,12 +492,17 @@ impl HardLineSnapshot {
             .unwrap_or(offset)
     }
 
-    /// The nearest extended-grapheme start before the scalar boundary
-    /// `offset`, as UAX #29 segments the flat text, or `None` at the start.
-    /// `offset` itself need not be a grapheme boundary, so a line's content
-    /// end finds its last grapheme even when a literal CR joins its LF.
+    /// The nearest extended-grapheme start before byte `offset`, as UAX #29
+    /// segments the flat text, or `None` at the start. `offset` itself need
+    /// not be a grapheme or even a scalar boundary: a line's content end finds
+    /// its last grapheme when a literal CR joins its LF, and an end computed
+    /// from inserted byte lengths may fall inside a scalar that the insertion
+    /// joined with its neighbour.
     pub fn previous_text_grapheme_boundary(&self, offset: usize) -> Option<usize> {
         let offset = offset.min(self.text_tree.byte_len());
+        if !self.text_tree.is_char_boundary(offset).unwrap_or(true) {
+            return Some(self.floor_text_grapheme_boundary(offset));
+        }
         self.text_tree
             .previous_grapheme_boundary(offset)
             .ok()
