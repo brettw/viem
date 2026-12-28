@@ -150,6 +150,24 @@ fn line_helpers_match_flat_line_segmentation_across_leaf_edges() {
         // Regional-indicator pairs straddle several leaf edges, so f/t must
         // keep the pairing parity from the line start.
         format!("a{}🇯z{}", "🇯🇵".repeat(1500), "🇺🇸".repeat(3)),
+        // Clusters longer than a leaf: combining marks, then emoji ZWJ and
+        // Indic conjunct chains whose marks reach back across leaf edges, each
+        // with a variant whose rule does not join.
+        format!("a{}b \u{301}c", "\u{301}".repeat(5000)),
+        format!(
+            "🙂{}x",
+            format!("{}\u{200d}🙂", "\u{301}".repeat(1500)).repeat(3)
+        ),
+        format!(
+            ".{}\u{200d}🙂{}\u{200d}🙂",
+            "\u{301}".repeat(2500),
+            "\u{301}".repeat(2500)
+        ),
+        format!(
+            "क{}y",
+            format!("{}\u{94d}क", "\u{301}".repeat(1500)).repeat(3)
+        ),
+        format!("क{}क", "\u{301}".repeat(5000)),
     ];
     let text = lines_text.join("\n");
     let document =
@@ -237,9 +255,86 @@ fn line_helpers_match_flat_line_segmentation_across_leaf_edges() {
         let next = flat.get(index + 1).copied().unwrap_or(text.len());
         if index % 257 == 0 || next - at > 1 {
             assert_eq!(advance_graphemes(&lines, *at, 1), next, "{at}");
+            let far = flat.get(index + 7).copied().unwrap_or(text.len());
+            assert_eq!(advance_graphemes(&lines, *at, 7), far, "{at} + 7");
         }
     }
     assert!(!document.projection().compatibility_text_is_materialized());
+}
+
+#[test]
+fn line_scans_segment_a_cluster_spanning_many_leaves_once() {
+    // Segmentation restarted at the cluster's start for every leaf would
+    // segment it again per leaf, quadratically in its length.
+    let lines_text = [
+        format!("a{}", "\u{301}".repeat(32768)),
+        format!(
+            "🙂{}",
+            format!("{}\u{200d}🙂", "\u{301}".repeat(8192)).repeat(4)
+        ),
+        format!(
+            "क{}",
+            format!("{}\u{94d}क", "\u{301}".repeat(8192)).repeat(4)
+        ),
+    ];
+    for line in &lines_text {
+        let text = format!("{line}\nb");
+        let document =
+            Document::from_bytes(text.into_bytes(), Encoding::Utf8, Format::Code).unwrap();
+        let lines = document.hard_line_snapshot();
+        let (length, end) = (line.len(), lines.text_length());
+        let measure = |operation: &dyn Fn()| {
+            let ((), work) = crate::document::measure_document_work(operation);
+            assert_eq!(work.formatted_compatibility_materialized_bytes, 0);
+            (
+                work.command_grapheme_scan_bytes,
+                work.grapheme_context_bytes,
+            )
+        };
+        let linear = |name: &str, (scanned, context): (usize, usize)| {
+            assert!(
+                scanned <= 2 * length,
+                "{name}: scanned {scanned} > 2 × {length}"
+            );
+            assert!(
+                context <= 4 * length,
+                "{name}: context {context} > 4 × {length}"
+            );
+        };
+        for till in [false, true] {
+            linear(
+                "f",
+                measure(&|| assert_eq!(text::find_character(&lines, 0, "z", true, till, 1), None)),
+            );
+            linear(
+                "F",
+                measure(&|| {
+                    assert_eq!(
+                        text::find_character(&lines, length, "z", false, till, 1),
+                        None
+                    )
+                }),
+            );
+        }
+        linear(
+            "column",
+            measure(&|| assert_eq!(grapheme_column(&lines, length), 1)),
+        );
+        linear(
+            "advance",
+            measure(&|| assert_eq!(advance_graphemes(&lines, 0, 9), end)),
+        );
+        // `j` from the first column and `^` never segment the long cluster.
+        assert_eq!(
+            measure(&|| {
+                assert_eq!(grapheme_column(&lines, 0), 0);
+                assert_eq!(position_at_column(&lines, length + 1, 0), length + 1);
+                assert_eq!(position_at_column(&lines, 0, 0), 0);
+                assert_eq!(first_non_blank(&lines, 0), 0);
+            }),
+            (0, 0)
+        );
+    }
 }
 
 #[test]

@@ -68,6 +68,9 @@ pub struct DocumentWorkStatistics {
     /// Text copied to decide grapheme boundaries whose rules reach before
     /// their leaf, such as a long run of regional indicators.
     pub grapheme_context_bytes: usize,
+    /// Text segmented by command line scans, counting text carried across a
+    /// leaf edge each time it is segmented again.
+    pub command_grapheme_scan_bytes: usize,
 }
 
 impl DocumentWorkStatistics {
@@ -113,7 +116,8 @@ impl DocumentWorkStatistics {
             markdown_block_parse_calls,
             markdown_block_parsed_bytes,
             search_scan_batches,
-            grapheme_context_bytes
+            grapheme_context_bytes,
+            command_grapheme_scan_bytes
         );
     }
 }

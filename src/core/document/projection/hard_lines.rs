@@ -480,6 +480,13 @@ impl HardLineSnapshot {
             .unwrap_or(0)
     }
 
+    /// Whether `offset` is an extended-grapheme boundary of the plain
+    /// formatted text, as UAX #29 segments the flat string. Work is local to
+    /// the context the boundary rules need.
+    pub(crate) fn is_text_grapheme_boundary(&self, offset: usize) -> bool {
+        self.text_tree.is_grapheme_boundary(offset).unwrap_or(false)
+    }
+
     /// The extended-grapheme boundary after the grapheme starting at
     /// `offset`, as UAX #29 segments the flat text (see
     /// [`Self::floor_text_grapheme_boundary`]). EOF stays at EOF.
