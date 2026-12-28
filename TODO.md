@@ -9,10 +9,12 @@ As you complete items, remove them from this file (don’t keep them marked “d
 - **Drop `FormattedDocument`'s lazy flat-text copy** once its callers use the
   tree. Flattening is cheap (~25 µs per 342 KB); the cost is memory, because a
   snapshot that has been flattened keeps that second copy in history. New
-  snapshots no longer start with one, and `dd`, `D`, `dj`, `cw`, `x`, `p`,
-  `u`, `j`/`k` and `:%s` don't create one. Hundreds of `text()` callers
-  remain, mostly in `command` (paragraph motions, Visual put and text objects,
-  for example).
+  snapshots no longer start with one, and common Normal and Visual commands
+  (motions, `f`/`t`, `H`/`M`/`L`, Visual operators and put, text objects,
+  `cc`, case and indent operators, `:sort`, `:j`, `:%s`, `u`) don't create
+  one. Text objects and the complete-reprojection diff still scan a transient
+  whole-text copy per command. Hundreds of `text()` callers remain, mostly in
+  less common `command` paths.
 - **Reduce the remaining clippy warnings** (125, from 679). The mechanical
   ones are fixed, and four readability lints are allowed in `Cargo.toml`. The
   rest need judgment: `needless_update` in test fixtures (22, not

@@ -100,6 +100,9 @@ fn reprojection_edits_matching_sources(
     after: &FormattedDocument,
     rebase: impl Fn(Range<usize>) -> Option<(usize, usize)>,
 ) -> Vec<TextEdit> {
+    // The snapshots being diffed must not retain a flat copy.
+    let before_text = before.scan_text();
+    let after_text = after.scan_text();
     let mut edits = Vec::new();
     let mut old_start = 0;
     let mut new_start = 0;
@@ -110,7 +113,7 @@ fn reprojection_edits_matching_sources(
         if old_start != offset || new_start != new_offset {
             edits.push(TextEdit::new(
                 old_start..offset,
-                &after.text()[new_start..new_offset],
+                &after_text[new_start..new_offset],
             ));
         }
         old_start = offset + item.len();
@@ -120,12 +123,12 @@ fn reprojection_edits_matching_sources(
         // Both adapters retain source order: merge the two frontiers directly.
         // Reordered or genuinely relational projections use exact-key lookup.
         let mut target = after
-            .source_grapheme_ranges()
+            .source_grapheme_ranges(&after_text)
             .filter_map(|(at, item, source)| {
                 source.map(|source| ((source.start, source.end), at, item))
             })
             .peekable();
-        for (at, item, source) in before.source_grapheme_ranges() {
+        for (at, item, source) in before.source_grapheme_ranges(&before_text) {
             let Some(key) = source.and_then(&rebase) else {
                 continue;
             };
@@ -139,12 +142,12 @@ fn reprojection_edits_matching_sources(
         }
     } else {
         let mut new_items = std::collections::HashMap::new();
-        for (offset, item, source) in after.source_grapheme_ranges() {
+        for (offset, item, source) in after.source_grapheme_ranges(&after_text) {
             if let Some(source) = source {
                 new_items.insert((source.start, source.end), (offset, item));
             }
         }
-        for (offset, item, source) in before.source_grapheme_ranges() {
+        for (offset, item, source) in before.source_grapheme_ranges(&before_text) {
             let Some(key) = source.and_then(&rebase) else {
                 continue;
             };
@@ -156,7 +159,7 @@ fn reprojection_edits_matching_sources(
     if old_start != before.text_len() || new_start != after.text_len() {
         edits.push(TextEdit::new(
             old_start..before.text_len(),
-            &after.text()[new_start..],
+            &after_text[new_start..],
         ));
     }
     edits

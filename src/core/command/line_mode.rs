@@ -926,7 +926,11 @@ impl CommandInterpreter {
                 Key::Char('|') => {
                     layout_motion::command_row_span(&snapshot, current, 0).map(|rows| {
                         let row = &snapshot.rows[rows.start];
-                        let offset = document.text()[row.text_range.clone()]
+                        let offset = document
+                            .projection()
+                            .text_tree()
+                            .slice(row.text_range.clone())
+                            .unwrap_or_default()
                             .grapheme_indices(true)
                             .nth(count - 1)
                             .map_or(row.text_range.end, |(offset, _)| {
@@ -1601,7 +1605,12 @@ impl CommandInterpreter {
                 && extent.whole
                 && whole_hard_lines
                 && range.start < range.end
-                && document.text().as_bytes().get(range.end.saturating_sub(1)) == Some(&b'\n')
+                && document
+                    .projection()
+                    .text_tree()
+                    .byte_chunk_at(range.end - 1)
+                    .first()
+                    == Some(&b'\n')
             {
                 range.end -= 1;
             }
@@ -1621,14 +1630,6 @@ impl CommandInterpreter {
                 retained_indent = content[..prefix].to_owned();
                 range.start += prefix;
             }
-            let replacement = match operator {
-                Operator::Delete | Operator::Change => String::new(),
-                Operator::Lowercase
-                | Operator::Uppercase
-                | Operator::ToggleCase
-                | Operator::Rot13 => change_case(&document.text()[range.clone()], operator),
-                _ => String::new(),
-            };
             if operator == Operator::Change {
                 document.begin_edit_group();
             }
@@ -1652,12 +1653,16 @@ impl CommandInterpreter {
                 Operator::Lowercase | Operator::Uppercase | Operator::ToggleCase | Operator::Rot13
             ) {
                 document.apply_edits(case_edits(
-                    &document.text()[range.clone()],
+                    &document
+                        .projection()
+                        .text_tree()
+                        .slice(range.clone())
+                        .map_err(DocumentError::FormattedTextStorage)?,
                     range.start,
                     operator,
                 ))?;
             } else {
-                document.replace(range.clone(), &replacement)?;
+                document.replace(range.clone(), "")?;
             }
             if matches!(operator, Operator::Delete | Operator::Change) {
                 self.delete_register(
@@ -2558,7 +2563,12 @@ impl CommandInterpreter {
             if start > row.text_range.end {
                 continue;
             }
-            let text = &document.text()[start..row.text_range.end];
+            let text = document
+                .projection()
+                .text_tree()
+                .slice(start..row.text_range.end)
+                .map_err(DocumentError::FormattedTextStorage)?;
+            let text = text.as_str();
             let prefix = crate::document::leading_whitespace_len(text);
             let old_columns = options.columns(&text[..prefix]);
             let columns = match operator {

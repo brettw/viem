@@ -65,6 +65,12 @@ pub struct DocumentWorkStatistics {
     /// Batches advanced by the cooperative search presentation scanners
     /// (visible matches and match counts).
     pub search_scan_batches: usize,
+    /// Text copied to decide grapheme boundaries whose rules reach before
+    /// their leaf, such as a long run of regional indicators.
+    pub grapheme_context_bytes: usize,
+    /// Text segmented by command line scans, counting text carried across a
+    /// leaf edge each time it is segmented again.
+    pub command_grapheme_scan_bytes: usize,
 }
 
 impl DocumentWorkStatistics {
@@ -109,11 +115,11 @@ impl DocumentWorkStatistics {
             markdown_container_prefix_bytes,
             markdown_block_parse_calls,
             markdown_block_parsed_bytes,
-            search_scan_batches
+            search_scan_batches,
+            grapheme_context_bytes,
+            command_grapheme_scan_bytes
         );
-
     }
-
 }
 
 thread_local! {

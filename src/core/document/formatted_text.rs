@@ -839,6 +839,9 @@ impl FormattedTextTree {
                 start -= 1;
             }
             let window = self.slice(start..after)?;
+            super::work_statistics::record(|stats| {
+                stats.grapheme_context_bytes += window.len();
+            });
             let mut cursor = GraphemeCursor::new(offset, self.byte_len(), true);
             match cursor.is_boundary(&window, start) {
                 Ok(boundary) => return Ok(boundary),

@@ -132,7 +132,7 @@ fn literal_grapheme_ranges_stream_long_latin1_and_utf16_lines() {
         let projection = project_plain(&normalized, Revision(1), decoded.bom_len, bytes.len());
         let mut source = 0;
         let mut graphemes = 0;
-        for (_, item, range) in projection.source_grapheme_ranges() {
+        for (_, item, range) in projection.source_grapheme_ranges(&projection.text()) {
             let width = encoding.encoded_text_len(item);
             assert_eq!(
                 range,
@@ -582,7 +582,9 @@ fn batched_grapheme_provenance_matches_checked_point_queries() {
             .map(|(at, item)| (at, item, projection.source_range(at..at + item.len())))
             .collect::<Vec<_>>();
         assert_eq!(
-            projection.source_grapheme_ranges().collect::<Vec<_>>(),
+            projection
+                .source_grapheme_ranges(&projection.text())
+                .collect::<Vec<_>>(),
             expected,
             "{format:?}"
         );
@@ -618,7 +620,9 @@ fn batched_grapheme_provenance_matches_checked_point_queries() {
             .map(|(at, item)| (at, item, projection.source_range(at..at + item.len())))
             .collect::<Vec<_>>();
         assert_eq!(
-            projection.source_grapheme_ranges().collect::<Vec<_>>(),
+            projection
+                .source_grapheme_ranges(&projection.text())
+                .collect::<Vec<_>>(),
             expected
         );
     }
