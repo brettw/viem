@@ -109,7 +109,7 @@ use insert_motion::{
     ctrl_w_delete_range_with_keywords,
 };
 use layout_motion::{
-    align_viewport, g0, g_caret, g_dollar_for_document, gj, gk, screen_motion, viewport_line,
+    align_viewport, g0, g_caret_for_document, g_dollar_for_document, gj, gk, screen_motion, viewport_line,
     HorizontalScroll, LayoutMotionError, ScreenMotion, Viewport, ViewportAlignment, ViewportLine,
     VisualPosition,
 };
@@ -4847,10 +4847,10 @@ impl CommandInterpreter {
                     Key::Char('#') => self.search_word_at_cursor(document, false, false, count),
                     Key::Char('v') => self.restore_visual(document),
                     Key::Char('a') => info_message(normal_info::character_report(
-                        self.grapheme_at_cursor(document),
+                        &self.grapheme_at_cursor(document),
                     )),
                     Key::Char('8') => {
-                        info_message(normal_info::utf8_report(self.grapheme_at_cursor(document)))
+                        info_message(normal_info::utf8_report(&self.grapheme_at_cursor(document)))
                     }
                     Key::Char('o') => self.goto_byte(document, count),
                     Key::Char('M') => {
@@ -5934,12 +5934,11 @@ impl CommandInterpreter {
     }
 
     /// The grapheme under a Normal cursor, or the line break at an empty line.
-    fn grapheme_at_cursor<'a>(&self, document: &'a Document) -> &'a str {
-        let end = document
-            .hard_line_snapshot()
-            .next_grapheme_boundary(self.cursor)
-            .unwrap_or(self.cursor);
-        document.text().get(self.cursor..end).unwrap_or("")
+    fn grapheme_at_cursor(&self, document: &Document) -> String {
+        let lines = document.hard_line_snapshot();
+        lines.grapheme_range_at(self.cursor)
+            .and_then(|range| lines.slice_utf8(range).ok())
+            .unwrap_or_default()
     }
 
     fn file_report(&self, document: &Document) -> String {
@@ -5957,7 +5956,7 @@ impl CommandInterpreter {
             read_only: document.is_read_only(),
             line,
             line_count: document.addressable_hard_line_count(),
-            empty: document.text().is_empty(),
+            empty: document.text_len() == 0,
         })
     }
 
@@ -6513,7 +6512,9 @@ impl CommandInterpreter {
                 )?
                 .text_offset
             }
-            Key::Char('^') => g_caret(context.snapshot, document.text(), current)?.text_offset,
+            Key::Char('^') => {
+                g_caret_for_document(document, context.snapshot, current)?.text_offset
+            }
             Key::Char('$') => {
                 let row = if count > 1 {
                     gj(context.snapshot, current, count - 1, self.desired_x)?.position
@@ -9230,7 +9231,7 @@ impl CommandInterpreter {
         };
         let result = match edge {
             RowEdge::Start => g0(context.snapshot, current),
-            RowEdge::FirstNonBlank => g_caret(context.snapshot, document.text(), current),
+            RowEdge::FirstNonBlank => g_caret_for_document(document, context.snapshot, current),
         };
         match result {
             Ok(position) => {
@@ -12240,7 +12241,7 @@ impl CommandInterpreter {
         {
             if is_hard_line_separator(&lines, &range) {
                 hard_break_offsets.push(replacement.len());
-                replacement.push_str(&document.text()[range]);
+                replacement.push('\n');
             } else {
                 let base = replacement.len();
                 replacement.push_str(&replacement_value.text);
@@ -14991,10 +14992,18 @@ impl CommandInterpreter {
         }
         let mut content_start_offset = 0;
         let position = match value.kind {
-            RegisterKind::Characterwise if before => self.cursor,
-            RegisterKind::Characterwise => grapheme_range_at(document.text(), self.cursor)
-                .filter(|range| !is_hard_line_separator(&lines, range))
-                .map_or(self.cursor, |range| range.end),
+            RegisterKind::Characterwise if before || self.cursor >= lines.text_length() => self.cursor,
+            RegisterKind::Characterwise => {
+                // Preserve put's flat UAX #29 placement, including a literal CR
+                // immediately before a marked LF.
+                let start = lines.floor_text_grapheme_boundary(self.cursor);
+                let end = lines.next_text_grapheme_boundary(start);
+                if is_hard_line_separator(&lines, &(start..end)) {
+                    self.cursor
+                } else {
+                    end
+                }
+            }
             RegisterKind::Linewise if pointer_affinity.is_some() => self.cursor,
             RegisterKind::Linewise if before => line_start(&lines, self.cursor),
             RegisterKind::Linewise => {

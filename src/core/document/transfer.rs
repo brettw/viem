@@ -143,9 +143,9 @@ pub(crate) fn plan(
 
     let first_formatted = &infos[source_lines.start];
     let last_formatted = &infos[source_lines.end - 1];
-    let formatted_body = snapshot.text()
-        [first_formatted.content_range().start..last_formatted.content_range().end]
-        .to_owned();
+    let formatted_body = snapshot
+        .slice_utf8(first_formatted.content_range().start..last_formatted.content_range().end)
+        .map_err(DocumentError::FormattedTextStorage)?;
 
     let mut source_patches = source_patches(
         operation,
@@ -174,20 +174,8 @@ pub(crate) fn plan(
 
     let promoted_line = promoted_continuation.then_some(source_lines.start);
     let origins = transferred_origins(operation, line_count, source_lines, destination);
-    let contents = infos
-        .iter()
-        .map(|info| snapshot.text()[info.content_range()].to_owned())
-        .collect::<Vec<_>>();
-    let expected_text = origins
-        .iter()
-        .map(|origin| match origin {
-            TransferredLineOrigin::Existing(index) | TransferredLineOrigin::Copied(index) => {
-                contents[*index].as_str()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    let expected_hard_breaks = hard_break_offsets(&origins, &contents)?;
+    let (expected_text, expected_hard_breaks) =
+        render_transferred_lines(document.projection(), &infos, &origins)?;
     let expected_signatures: Option<Vec<LineSignature>> = signatures.map(|signatures| {
         origins
             .iter()
@@ -207,7 +195,7 @@ pub(crate) fn plan(
             .collect()
     });
 
-    if apply_text_edits(snapshot.text(), &text_edits)? != expected_text {
+    if !edits_match(document.projection(), &text_edits, &expected_text)? {
         return Err(DocumentError::HardLineTransferProjectionMismatch);
     }
     preserve_leading_thematic_rule(document, &mut source_patches, expected_signatures.as_deref())?;
@@ -296,16 +284,25 @@ pub(super) fn preserve_source_blank_rows(
     let visible = Document::from_bytes_with_file_format(
         bytes.clone(), document.encoding(), document.format(), document.file_format(),
     )?;
-    let actual = visible.text();
-    if actual == expected {
+    let actual = visible.projection().text_tree();
+    // Only omitted LFs can be repaired here. Equal-length changes and
+    // longer projections are left to the transaction verifier.
+    if actual.byte_len() >= expected.len() {
         return Ok(());
     }
+    let mut chunk = &[][..];
     let mut actual_at = 0;
     let mut missing = Vec::<(usize, usize)>::new();
-    for ch in expected.chars() {
-        if actual[actual_at..].starts_with(ch) {
-            actual_at += ch.len_utf8();
-        } else if ch == '\n' {
+    // The only permitted difference is omitted ASCII LF. Compare consecutive
+    // bytes in each leaf and record offsets only at those missing separators.
+    for byte in expected.bytes() {
+        if chunk.is_empty() && actual_at < actual.byte_len() {
+            chunk = actual.byte_chunk_at(actual_at);
+        }
+        if chunk.first() == Some(&byte) {
+            actual_at += 1;
+            chunk = &chunk[1..];
+        } else if byte == b'\n' {
             if let Some((_, count)) = missing.last_mut().filter(|(at, _)| *at == actual_at) {
                 *count += 1;
             } else {
@@ -317,7 +314,7 @@ pub(super) fn preserve_source_blank_rows(
             return Ok(());
         }
     }
-    if actual_at != actual.len() {
+    if actual_at != actual.byte_len() {
         return Ok(());
     }
     let ending = document
@@ -765,27 +762,62 @@ fn transferred_origins(
     origins
 }
 
-pub(super) fn hard_break_offsets(
-    origins: &[TransferredLineOrigin],
-    contents: &[String],
-) -> Result<Vec<usize>, DocumentError> {
-    let mut offsets = Vec::with_capacity(origins.len().saturating_sub(1));
-    let mut cursor = 0usize;
-    for (position, origin) in origins.iter().enumerate() {
-        let index = match origin {
-            TransferredLineOrigin::Existing(index) | TransferredLineOrigin::Copied(index) => *index,
-        };
-        cursor = cursor
-            .checked_add(contents[index].len())
-            .ok_or(DocumentError::HardLineTransferProjectionMismatch)?;
-        if position + 1 < origins.len() {
-            offsets.push(cursor);
-            cursor = cursor
+/// Count only the separators between rows. Literal LFs within the
+/// original ranges remain ordinary content.
+pub(super) fn transferred_line_metrics(
+    rows: impl ExactSizeIterator<Item = Range<usize>>,
+) -> Result<(usize, Vec<usize>), DocumentError> {
+    let mut breaks = Vec::with_capacity(rows.len().saturating_sub(1));
+    let mut length = 0usize;
+    for (index, row) in rows.enumerate() {
+        if index != 0 {
+            breaks.push(length);
+            length = length
                 .checked_add(1)
                 .ok_or(DocumentError::HardLineTransferProjectionMismatch)?;
         }
+        length = length
+            .checked_add(row.len())
+            .ok_or(DocumentError::HardLineTransferProjectionMismatch)?;
     }
-    Ok(offsets)
+    Ok((length, breaks))
+}
+
+/// Assemble the expected projection directly from the original hard-line
+/// ranges. Read adjacent rows as a single run, retaining explicit break
+/// offsets so literal LFs inside the rows remain ordinary content.
+fn render_transferred_lines(
+    projection: &FormattedDocument,
+    infos: &[super::HardLineInfo],
+    origins: &[TransferredLineOrigin],
+) -> Result<(String, Vec<usize>), DocumentError> {
+    let tree = projection.text_tree();
+    let rows = origins.iter().map(|origin| {
+        let index = match origin {
+            TransferredLineOrigin::Existing(index) | TransferredLineOrigin::Copied(index) => *index,
+        };
+        infos[index].content_range()
+    });
+    let (length, breaks) = transferred_line_metrics(rows.clone())?;
+    let mut text = String::with_capacity(length);
+    let mut pending: Option<Range<usize>> = None;
+    for row in rows {
+        if let Some(run) = &mut pending {
+            if run.end.checked_add(1) == Some(row.start) {
+                run.end = row.end;
+                continue;
+            }
+            tree.append_to(run.clone(), &mut text)
+                .map_err(DocumentError::FormattedTextStorage)?;
+            text.push('\n');
+        }
+        pending = Some(row);
+    }
+    if let Some(run) = pending {
+        tree.append_to(run, &mut text)
+            .map_err(DocumentError::FormattedTextStorage)?;
+    }
+    Ok((text, breaks))
 }
 
 pub(super) fn projection_signatures(
@@ -851,15 +883,42 @@ pub(super) fn projection_signatures(
         .collect()
 }
 
-fn apply_text_edits(text: &str, edits: &[TextEdit]) -> Result<String, DocumentError> {
-    let mut result = text.to_owned();
-    for edit in edits.iter().rev() {
-        if edit.range.start > edit.range.end || edit.range.end > result.len() {
-            return Err(DocumentError::HardLineTransferProjectionMismatch);
+/// Check the proposed edits independently of the line permutation, without
+/// building another full copy of the edited text.
+fn edits_match(
+    projection: &FormattedDocument,
+    edits: &[TextEdit],
+    mut expected: &str,
+) -> Result<bool, DocumentError> {
+    let tree = projection.text_tree();
+    let mut at = 0;
+    let mut consume = |piece: &str| {
+        let Some(rest) = expected.strip_prefix(piece) else {
+            return false;
+        };
+        expected = rest;
+        true
+    };
+    for edit in edits {
+        if edit.range.start < at
+            || edit.range.start > edit.range.end
+            || edit.range.end > tree.byte_len()
+        {
+            return Ok(false);
         }
-        result.replace_range(edit.range.clone(), &edit.replacement);
+        if !tree
+            .all_chunks(&(at..edit.range.start), &mut consume)
+            .map_err(DocumentError::FormattedTextStorage)?
+            || !consume(&edit.replacement)
+        {
+            return Ok(false);
+        }
+        at = edit.range.end;
     }
-    Ok(result)
+    Ok(tree
+        .all_chunks(&(at..tree.byte_len()), consume)
+        .map_err(DocumentError::FormattedTextStorage)?
+        && expected.is_empty())
 }
 
 fn concat(first: &[u8], second: &[u8]) -> Vec<u8> {

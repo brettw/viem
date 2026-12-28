@@ -117,6 +117,44 @@ fn file_requests(output: &CommandOutput) -> Vec<ExFileRequest> {
 }
 
 #[test]
+fn reports_visual_replace_and_put_do_not_flatten_the_document() {
+    use viem_core::command::CommandInterpreter;
+    use viem_core::document::measure_document_work;
+
+    for (source, keys, expected, cursor) in [
+        ("👩‍💻π", "ga", "👩‍💻π", 0),
+        ("e\u{301}z", "g8", "e\u{301}z", 0),
+        ("é\nx\ny", "vjrZ", "Z\nZ\ny", 0),
+        ("xe\u{301}z", "yllp", "xe\u{301}xz", 4),
+        // In Unix mode CR is content. Put still steps over the CRLF cluster.
+        ("x\r\ny", "yllp", "x\r\nxy", 3),
+    ] {
+        let mut document = Document::from_bytes_with_file_format(
+            source.as_bytes().to_vec(),
+            Encoding::Utf8,
+            Format::PlainText,
+            FileFormat::Unix,
+        )
+        .unwrap();
+        let mut command = CommandInterpreter::new();
+        let (_, work) = measure_document_work(|| {
+            for key in keys.chars() {
+                command.handle(&mut document, InputEvent::key(key)).unwrap();
+            }
+        });
+        assert_eq!(work.formatted_compatibility_materialized_bytes, 0, "{keys}");
+        assert_eq!(command.cursor(), cursor, "{keys}");
+        assert_eq!(document.source_bytes(), expected.as_bytes(), "{keys}");
+        if expected != source {
+            assert!(document.undo());
+            assert_eq!(document.source_bytes(), source.as_bytes());
+            assert!(document.redo());
+            assert_eq!(document.source_bytes(), expected.as_bytes());
+        }
+    }
+}
+
+#[test]
 fn ga_and_g8_report_the_grapheme_under_the_cursor() {
     let (mut core, view) = text_editor("a\u{e9}e\u{301}\n\n\tx");
     let revision = core.document().revision();

@@ -6636,14 +6636,14 @@ fn visual_selection_text(
     for (index, segment) in export.segments.iter().enumerate() {
         let start = checked_length(segment.text_start)?;
         let end = checked_length(segment.text_end)?;
-        let piece = document
-            .text()
-            .get(start..end)
-            .ok_or(ViemStatus::InvalidRange)?;
         if block && index != 0 {
             text.push('\n');
         }
-        text.push_str(piece);
+        document
+            .projection()
+            .text_tree()
+            .append_to(start..end, &mut text)
+            .map_err(|_| ViemStatus::InvalidRange)?;
     }
     if text.is_empty() {
         return Err(ViemStatus::InvalidRange);

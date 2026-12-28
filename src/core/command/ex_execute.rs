@@ -2133,18 +2133,18 @@ pub(crate) fn plan_put(
     register: &ExRegisterValue,
 ) -> Result<(FormattedPayloadEdit, usize), ExExecuteError> {
     let hard_lines = document.hard_line_snapshot();
-    let lines = logical_line_contents(&hard_lines)?;
-    if insertion_line > lines.len() {
+    let line_count = hard_lines.line_count();
+    if insertion_line > line_count {
         return Err(ExExecuteError::AddressOutOfBounds {
             value: insertion_line as i128,
-            line_count: lines.len(),
+            line_count,
             zero_allowed: true,
         });
     }
     let inserted = ex_register_logical_lines(register);
     let insertion_offset = line_insertion_offset(&hard_lines, insertion_line)?;
     let (payload, relative_content_start) =
-        line_insertion_payload(&hard_lines, &inserted, insertion_line, lines.len())?;
+        line_insertion_payload(&hard_lines, &inserted, insertion_line, line_count)?;
     let last_line_start = inserted
         .iter()
         .take(inserted.len().saturating_sub(1))
@@ -2221,61 +2221,49 @@ fn transfer_cursor_offset(
     destination: usize,
 ) -> Result<usize, ExExecuteError> {
     let hard_lines = document.hard_line_snapshot();
-    let mut lines = logical_line_contents(&hard_lines)?;
-    if source.start >= source.end || source.end > lines.len() {
+    let line_count = hard_lines.line_count();
+    if source.start >= source.end || source.end > line_count {
         return Err(ExExecuteError::AddressOutOfBounds {
             value: source.end as i128,
-            line_count: lines.len(),
+            line_count,
             zero_allowed: false,
         });
     }
-    if destination > lines.len() {
+    if destination > line_count {
         return Err(ExExecuteError::AddressOutOfBounds {
             value: destination as i128,
-            line_count: lines.len(),
+            line_count,
             zero_allowed: true,
         });
     }
 
-    let count = source.end - source.start;
     if operation == HardLineTransfer::Move && source.start < destination && destination < source.end
     {
         return Err(ExExecuteError::DestinationInsideRange);
     }
 
-    let last_line = match operation {
-        HardLineTransfer::Copy => {
-            let copied = lines[source.clone()].to_vec();
-            lines.splice(destination..destination, copied);
-            destination
-                .checked_add(count - 1)
-                .ok_or(ExExecuteError::AddressOverflow)?
-        }
-        HardLineTransfer::Move if destination == source.start || destination == source.end => {
-            source.end - 1
-        }
-        HardLineTransfer::Move => {
-            let moved = lines.drain(source.clone()).collect::<Vec<_>>();
-            let insertion = if destination > source.end {
-                destination
-                    .checked_sub(count)
-                    .ok_or(ExExecuteError::AddressOverflow)?
-            } else {
-                destination
-            };
-            lines.splice(insertion..insertion, moved);
-            insertion
-                .checked_add(count - 1)
-                .ok_or(ExExecuteError::AddressOverflow)?
-        }
-    };
-    let start = logical_line_start(&lines, last_line).ok_or(ExExecuteError::AddressOverflow)?;
-    let indentation = lines[last_line]
-        .grapheme_indices(true)
-        .find(|(_, grapheme)| !grapheme.chars().all(char::is_whitespace))
-        .map_or(0, |(offset, _)| offset);
-    start
-        .checked_add(indentation)
+    // The cursor follows the last transferred line. Its relative position
+    // inside the source span survives the transfer, including literal LFs.
+    let first = line_insertion_offset(&hard_lines, source.start)?;
+    let last = hard_lines
+        .line(source.end - 1)
+        .ok_or(ExExecuteError::AddressOverflow)?;
+    let target = super::first_nonblank_document(document, &hard_lines, last.content_range().start);
+    let mut insertion = line_insertion_offset(&hard_lines, destination)?;
+    if destination == line_count {
+        // Appending inserts a separator before the transferred rows.
+        insertion = insertion
+            .checked_add(1)
+            .ok_or(ExExecuteError::AddressOverflow)?;
+    }
+    if operation == HardLineTransfer::Move && destination >= source.end {
+        let removed = last.content_range().end - first + 1;
+        insertion = insertion
+            .checked_sub(removed)
+            .ok_or(ExExecuteError::AddressOverflow)?;
+    }
+    insertion
+        .checked_add(target - first)
         .ok_or(ExExecuteError::AddressOverflow)
 }
 
@@ -2323,18 +2311,6 @@ fn line_insertion_payload(
     ))
 }
 
-fn logical_line_contents(snapshot: &HardLineSnapshot) -> Result<Vec<String>, ExExecuteError> {
-    snapshot
-        .lines(0..snapshot.line_count())
-        .map_err(|_| ExExecuteError::AddressOverflow)
-        .map(|lines| {
-            lines
-                .into_iter()
-                .map(|line| snapshot.text()[line.content_range()].to_owned())
-                .collect()
-        })
-}
-
 fn render_logical_lines(lines: &[String]) -> Result<(String, Vec<usize>), ExExecuteError> {
     let text_length = lines
         .iter()
@@ -2353,24 +2329,6 @@ fn render_logical_lines(lines: &[String]) -> Result<(String, Vec<usize>), ExExec
         }
     }
     Ok((text, hard_breaks))
-}
-
-/// Resolve a semantic line ordinal without inspecting U+000A values inside
-/// line content. The separators introduced by `render_logical_lines` are one
-/// byte each in the normalized formatted projection.
-fn logical_line_start(lines: &[String], line: usize) -> Option<usize> {
-    if line > lines.len() {
-        return None;
-    }
-    if line == lines.len() {
-        let content = lines
-            .iter()
-            .try_fold(0usize, |total, item| total.checked_add(item.len()))?;
-        return content.checked_add(lines.len().saturating_sub(1));
-    }
-    lines.iter().take(line).try_fold(0usize, |offset, content| {
-        offset.checked_add(content.len())?.checked_add(1)
-    })
 }
 
 fn prepare_substitute(
@@ -4346,6 +4304,41 @@ mod tests {
             outcome.navigation,
             Some(ExNavigation::TextOffset(last.text().find("two").unwrap()))
         );
+    }
+
+    #[test]
+    fn formatted_line_commands_locate_the_cursor_without_copying_unrelated_rows() {
+        use crate::document::measure_document_work;
+
+        // Literal LF is part of the third line. The space plus combining
+        // mark on that line is a nonblank grapheme.
+        let document = Document::from_bytes_with_file_format(
+            "α\rb\r\t \u{301}\nc\rδ".as_bytes().to_vec(),
+            Encoding::Utf8,
+            Format::PlainText,
+            FileFormat::Mac,
+        )
+        .unwrap();
+        let (_, work) = measure_document_work(|| {
+            for (operation, gap, prefix) in [
+                (HardLineTransfer::Copy, 0, ""),
+                (HardLineTransfer::Copy, 2, "α\nb\n"),
+                (HardLineTransfer::Move, 0, ""),
+                (HardLineTransfer::Move, 1, "α\n"),
+                (HardLineTransfer::Move, 3, "α\n"),
+                (HardLineTransfer::Move, 4, "α\nδ\n"),
+            ] {
+                assert_eq!(
+                    transfer_cursor_offset(&document, operation, 1..3, gap).unwrap(),
+                    prefix.len() + "b\n\t".len(),
+                    "{operation:?} to {gap}"
+                );
+            }
+            let register = ExRegisterValue::linewise("one\n  two\n");
+            let (_, at) = plan_put(&document, 1, &register).unwrap();
+            assert_eq!(at, "α\none\n  ".len());
+        });
+        assert_eq!(work.formatted_compatibility_materialized_bytes, 0);
     }
 
     #[test]

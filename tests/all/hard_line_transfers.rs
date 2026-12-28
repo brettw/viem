@@ -112,6 +112,52 @@ fn apply_patches(
 }
 
 #[test]
+fn transfer_and_reorder_preserve_literal_lf_without_caching_flat_text() {
+    use viem_core::document::measure_document_work;
+    let source = "head\rβ\na\rc\rβ\na\rtail";
+    for (operation, expected) in [
+        (
+            Some(HardLineTransfer::Copy),
+            "head\rβ\na\rc\rβ\na\rtail\rβ\na\rc",
+        ),
+        (Some(HardLineTransfer::Move), "head\rβ\na\rtail\rβ\na\rc"),
+        (None, "head\rc\rβ\na\rtail"),
+    ] {
+        let mut document = Document::from_bytes_with_file_format(
+            source.as_bytes().to_vec(),
+            Encoding::Utf8,
+            Format::PlainText,
+            FileFormat::Mac,
+        )
+        .unwrap();
+        let request = match operation {
+            Some(operation) => request(&document, operation, 1..3, 5),
+            // As in :sort u, shorten an interior range and retain its suffix.
+            None => ModelRequest::ReorderHardLines {
+                document: document.id(),
+                revision: document.revision(),
+                source_lines: 1..4,
+                order: vec![2, 1],
+            },
+        };
+        let (_, work) = measure_document_work(|| {
+            let prepared = document.prepare_model_request(request).unwrap();
+            document.commit_model_transaction(prepared).unwrap();
+        });
+        assert_eq!(
+            work.formatted_compatibility_materialized_bytes, 0,
+            "{operation:?}"
+        );
+        assert_eq!(document.source_bytes(), expected.as_bytes());
+        assert_eq!(document.line_count(), expected.split('\r').count());
+        assert!(document.undo());
+        assert_eq!(document.source_bytes(), source.as_bytes());
+        assert!(document.redo());
+        assert_eq!(document.source_bytes(), expected.as_bytes());
+    }
+}
+
+#[test]
 fn mac_copy_preserves_markdown_source_literal_lf_and_all_encodings() {
     for encoding in [
         Encoding::Utf8,

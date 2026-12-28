@@ -460,13 +460,28 @@ impl FormattedTextTree {
     pub fn slice(&self, range: Range<usize>) -> Result<String, FormattedTextError> {
         self.validate_range(&range, false)?;
         let mut output = String::with_capacity(range.len());
+        self.append_validated_range(&range, &mut output);
+        Ok(output)
+    }
+
+    /// Append to a composite result without first allocating a string per range.
+    pub(crate) fn append_to(
+        &self,
+        range: Range<usize>,
+        output: &mut String,
+    ) -> Result<(), FormattedTextError> {
+        self.validate_range(&range, false)?;
+        self.append_validated_range(&range, output);
+        Ok(())
+    }
+
+    fn append_validated_range(&self, range: &Range<usize>, output: &mut String) {
         if let Some(root) = &self.root {
-            visit_range(root, 0, &range, &mut |chunk| {
+            visit_range(root, 0, range, &mut |chunk| {
                 output.push_str(chunk);
                 true
             });
         }
-        Ok(output)
     }
 
     /// Equivalent to trimming the slice and testing for emptiness, stopping

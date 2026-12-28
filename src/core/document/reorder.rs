@@ -99,16 +99,28 @@ pub(super) fn plan(
         .iter()
         .map(|index| TransferredLineOrigin::Existing(*index))
         .collect::<Vec<_>>();
-    let contents = infos
-        .iter()
-        .map(|info| snapshot.text()[info.content_range()].to_owned())
-        .collect::<Vec<_>>();
-    let expected_text = indices
-        .iter()
-        .map(|index| contents[*index].as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
-    let expected_hard_breaks = transfer::hard_break_offsets(&origins, &contents)?;
+    let (length, expected_hard_breaks) = transfer::transferred_line_metrics(
+        indices.iter().map(|&index| infos[index].content_range()),
+    )?;
+
+    // The verifier needs the whole result. Use its buffer to read rows in
+    // arbitrary order without a tree lookup per row, then replace the
+    // selected span in place. Dropping duplicate rows can only shrink it.
+    let mut expected_text = snapshot
+        .slice_utf8(0..snapshot.text_length())
+        .map_err(DocumentError::FormattedTextStorage)?;
+    let range = infos[selected.start].content_range().start
+        ..infos[selected.end - 1].content_range().end;
+    let unchanged = expected_text.len() - range.len();
+    let mut replacement = String::with_capacity(length - unchanged);
+    for (position, &index) in order.iter().enumerate() {
+        if position != 0 {
+            replacement.push('\n');
+        }
+        replacement.push_str(&expected_text[infos[index].content_range()]);
+    }
+    expected_text.replace_range(range.clone(), &replacement);
+    let text_edits = vec![TextEdit::new(range, replacement)];
     transfer::preserve_source_blank_rows(document, &mut source_patches, &expected_text)?;
     let expected_signatures = signatures.map(|signatures| {
         indices
@@ -116,14 +128,6 @@ pub(super) fn plan(
             .map(|index| signatures[*index].clone())
             .collect()
     });
-    let text_edits = vec![TextEdit::new(
-        infos[selected.start].content_range().start..infos[selected.end - 1].content_range().end,
-        order
-            .iter()
-            .map(|index| contents[*index].as_str())
-            .collect::<Vec<_>>()
-            .join("\n"),
-    )];
     Ok(Some(HardLineTransferPlan {
         source_patches,
         text_edits,

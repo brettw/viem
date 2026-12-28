@@ -3142,17 +3142,11 @@ fn native_find_selection_is_exact_literal_and_reveal_requires_visual_state() {
         selection.identity.kind,
         VIEM_VISUAL_SELECTION_KIND_CHARACTER
     );
-    assert_eq!(
-        unsafe {
-            viem_core_view_use_selection_for_find(
-                core.handle,
-                view,
-                &selection.identity,
-                &mut outcome,
-            )
-        },
-        ViemStatus::Ok
-    );
+    let (status, work) = viem_core::document::measure_document_work(|| unsafe {
+        viem_core_view_use_selection_for_find(core.handle, view, &selection.identity, &mut outcome)
+    });
+    assert_eq!(status, ViemStatus::Ok);
+    assert_eq!(work.formatted_compatibility_materialized_bytes, 0);
     assert_eq!(outcome.cursor_utf8_offset, 2);
     assert_eq!(outcome.document_revision, 0);
 

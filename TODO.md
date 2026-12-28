@@ -7,14 +7,10 @@ As you complete items, remove them from this file (don’t keep them marked “d
 ## Structure
 
 - **Drop `FormattedDocument`'s lazy flat-text copy** so history can't retain
-  a second copy of each flattened snapshot. There are 45 production calls
-  remaining in 39 functions across 22 files. Keep each step
+  a second copy of each flattened snapshot. There are 31 production calls
+  remaining in 27 functions across 17 files. Keep each step
   independently testable and mergeable. Remove completed steps as you go.
 
-  3. **Commands and line operations (14 calls).** Migrate the eight command
-     calls, line transfer and reordering, and FFI selection extraction. Reuse
-     existing line and grapheme helpers. Check Unicode boundaries, Visual
-     replacement and paste placement.
   4. **Regional projection and verification (16 calls).** Isolate this
      high-risk change. Migrate paragraph and table reprojection, temporary
      HTML and Markdown fragments, structural paste and link verification.

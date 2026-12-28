@@ -35,9 +35,9 @@ pub(crate) fn read_file_edit(
     if bytes.is_empty() { return Ok(None); }
     let loaded = Document::from_bytes_detect_encoding(bytes.to_vec(), crate::document::Format::PlainText)
         .map_err(|error| error.to_string())?;
-    if loaded.projection().text_tree().byte_len() == 0 { return Ok(None); }
-    let raw = loaded.text();
-    let body = raw.strip_suffix('\n').unwrap_or(raw);
+    let raw = loaded.projection().text_tree();
+    if raw.is_empty() { return Ok(None); }
+    let body_end = raw.byte_len() - usize::from(raw.byte_chunk_before(raw.byte_len()).last() == Some(&b'\n'));
     let empty = document.projection().text_tree().byte_len() == 0;
     let eof = if after.source { after.offset == document.source_byte_len() }
         else { after.offset == document.projection().text_tree().byte_len() };
@@ -52,14 +52,15 @@ pub(crate) fn read_file_edit(
             .map_err(|error| error.to_string())?;
         line.content_range().start < after.offset && after.offset <= line.content_range().end
     };
-    let mut text = String::new();
+    let mut text = String::with_capacity(body_end + 2);
     if needs_prefix { text.push('\n'); }
-    text.push_str(body);
-    if !empty && (!eof || !needs_prefix) { text.push('\n'); }
-    let first_nonblank = body.grapheme_indices(true)
+    let start = text.len();
+    raw.append_to(0..body_end, &mut text).map_err(|error| error.to_string())?;
+    let first_nonblank = text[start..].grapheme_indices(true)
         .take_while(|(_, value)| *value != "\n")
         .find(|(_, value)| !value.chars().all(char::is_whitespace))
         .map_or(0, |(offset, _)| offset);
+    if !empty && (!eof || !needs_prefix) { text.push('\n'); }
     let breaks = text.match_indices('\n').map(|(offset, _)| offset).collect();
     let payload = crate::document::FormattedTextPayload::new(&document.hard_line_snapshot(), text, breaks)
         .map_err(|error| error.to_string())?;
@@ -174,6 +175,20 @@ mod tests {
         assert!(c.substitute_confirmation_prompt().is_none());
         assert_eq!(d.text(), "one one");
     }
+
+    #[test]
+    fn read_builds_the_payload_without_flattening_the_imported_file() {
+        let document = Document::new("first\nlast");
+        let after = read_point(&document, 1);
+        let ((_, cursor), work) = crate::document::measure_document_work(|| {
+            read_file_edit(&document, after, "  é\r\n  two\r\n".as_bytes())
+                .unwrap()
+                .unwrap()
+        });
+        assert_eq!(work.formatted_compatibility_materialized_bytes, 0);
+        assert_eq!(cursor, "first\n  ".len());
+    }
+
     #[test]
     fn read_cursor_targets_first_nonblank_of_first_inserted_line() {
         for (text, after, expected) in [
@@ -187,6 +202,7 @@ mod tests {
             let (_, cursor) = read_file_edit(&document, read_point(&document, after), b"  one\n  two\n")
                 .unwrap()
                 .unwrap();
+            assert!(!document.projection().compatibility_text_is_materialized());
             assert_eq!(cursor, expected, "{text:?} after {after}");
         }
         let document = Document::new("first\nlast");
