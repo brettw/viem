@@ -18,8 +18,23 @@ struct LocalLineEdit<'a> {
     old_line: Range<usize>,
 }
 
+/// Borrow the edit plan's existing representation for full reprojection checks.
+pub(super) enum ExpectedText<'a> {
+    Tree(&'a FormattedTextTree),
+    Str(&'a str),
+}
+
+impl ExpectedText<'_> {
+    fn matches(&self, candidate: &FormattedTextTree) -> bool {
+        match self {
+            Self::Tree(tree) => candidate.content_eq(tree),
+            Self::Str(text) => candidate.content_eq_str(text),
+        }
+    }
+}
+
 pub(super) struct CandidateVerification<'a> {
-    pub(super) expected_text: FormattedTextTree,
+    pub(super) expected_text: ExpectedText<'a>,
     pub(super) expected_hard_breaks: Option<&'a [usize]>,
     pub(super) mismatch_error: DocumentError,
 }
@@ -70,7 +85,7 @@ impl Document {
             evidence,
             revision,
         )?;
-        if !candidate.projection.text_tree().content_eq(&expected_text) {
+        if !expected_text.matches(candidate.projection.text_tree()) {
             return Err(mismatch_error.into());
         }
         let unchanged_text = candidate
@@ -840,7 +855,7 @@ impl Document {
             self.state().file_format_origin,
             revision,
             CandidateVerification {
-                expected_text: target_text.clone(),
+                expected_text: ExpectedText::Tree(target_text),
                 expected_hard_breaks: expected_hard_breaks.as_deref(),
                 mismatch_error: DocumentError::VerificationFailed,
             },
@@ -3076,5 +3091,46 @@ pub(super) fn markdown_region_signature(
             .into_iter()
             .map(|span| (clip(&span.range), span.application))
             .collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::document::{measure_document_work, FORMATTED_TEXT_BUFFER_BYTES};
+
+    #[test]
+    fn full_candidate_checks_borrowed_text_and_hard_breaks_across_buffers() {
+        let prefix = "x".repeat(FORMATTED_TEXT_BUFFER_BYTES);
+        let text = format!("{prefix}\né");
+        let other = format!("{prefix}\nè");
+        let document = Document::new(&text);
+        let verify = |expected_text: ExpectedText<'_>, breaks: &[usize]| {
+            document
+                .build_verified_candidate(
+                    document.state().source.clone(),
+                    document.file_format(),
+                    document.file_format_origin(),
+                    Revision(1),
+                    CandidateVerification {
+                        expected_text,
+                        expected_hard_breaks: Some(breaks),
+                        mismatch_error: DocumentError::HardLineTransferProjectionMismatch,
+                    },
+                )
+                .map(|_| ())
+        };
+        let mismatch = Err(ModelTransactionError::Document(
+            DocumentError::HardLineTransferProjectionMismatch,
+        ));
+        let breaks = [prefix.len()];
+        let ((), work) = measure_document_work(|| {
+            assert_eq!(verify(ExpectedText::Str(&text), &breaks), Ok(()));
+            assert_eq!(verify(ExpectedText::Str(&other), &breaks), mismatch);
+            assert_eq!(verify(ExpectedText::Str(&text), &[]), mismatch);
+            let tree = document.projection().text_tree();
+            assert_eq!(verify(ExpectedText::Tree(tree), &breaks), Ok(()));
+        });
+        assert_eq!(work.whole_text_copied_bytes(), 0);
     }
 }

@@ -71,10 +71,10 @@ pub struct DocumentWorkStatistics {
     /// (visible matches and match counts).
     pub search_scan_batches: usize,
     /// Text copied to decide grapheme boundaries whose rules reach before
-    /// their leaf, such as a long run of regional indicators.
+    /// their leaf, such as a split emoji sequence.
     pub grapheme_context_bytes: usize,
-    /// Text segmented by command line scans, counting text carried across a
-    /// leaf edge each time it is segmented again.
+    /// Text inspected by command grapheme scans, including borrowed indicator
+    /// runs and repeated reads of context across leaf boundaries.
     pub command_grapheme_scan_bytes: usize,
 }
 

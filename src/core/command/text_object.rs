@@ -86,7 +86,9 @@ pub(super) fn resolve_document_text_object(
     keywords: &super::options::KeywordSet,
     rules: MatchRules,
 ) -> Result<Range<usize>, TextObjectError> {
-    if object.kind != TextObjectKind::Paragraph || !document.format().is_markdown() {
+    let local = matches!(object.kind, TextObjectKind::Quote(_))
+        || (object.kind == TextObjectKind::Paragraph && document.format().is_markdown());
+    if !local {
         // These resolvers still scan the flat text; the snapshot (and history)
         // must not retain a copy of it.
         return resolve_text_object_with_keywords(
@@ -106,8 +108,13 @@ pub(super) fn resolve_document_text_object(
     if cursor > lines.text_length() {
         return Err(TextObjectError::CursorOutOfBounds(cursor));
     }
-    if lines.floor_text_grapheme_boundary(cursor) != cursor {
+    if !lines.is_text_grapheme_boundary(cursor) {
         return Err(TextObjectError::CursorNotGraphemeBoundary(cursor));
+    }
+    if let TextObjectKind::Quote(kind) = object.kind {
+        let range = resolve_quote(&lines, cursor, object.scope, count, kind)
+            .ok_or(TextObjectError::NotFound)?;
+        return validate_result(range, |at| lines.is_text_grapheme_boundary(at));
     }
     let mut range = document
         .paragraph_range_at(cursor)
@@ -203,16 +210,14 @@ fn resolve_text_object_with_keywords(
         }
         TextObjectKind::Sentence => resolve_sentence(text, lines, cursor, object.scope, count),
         TextObjectKind::Paragraph => resolve_paragraph(text, lines, cursor, object.scope, count),
-        TextObjectKind::Quote(kind) => {
-            resolve_quote(text, lines, cursor, object.scope, count, kind)
-        }
+        TextObjectKind::Quote(kind) => resolve_quote(lines, cursor, object.scope, count, kind),
         TextObjectKind::Pair(kind) => {
             resolve_pair(text, lines, cursor, object.scope, count, kind, rules)
         }
         TextObjectKind::Tag => resolve_tag_block(text, cursor, object.scope, count),
     }
     .ok_or(TextObjectError::NotFound)?;
-    validate_result(text, range)
+    validate_result(range, |at| is_grapheme_boundary(text, at))
 }
 
 fn validate_cursor(text: &str, cursor: usize) -> Result<(), TextObjectError> {
@@ -225,11 +230,14 @@ fn validate_cursor(text: &str, cursor: usize) -> Result<(), TextObjectError> {
     Ok(())
 }
 
-fn validate_result(text: &str, range: Range<usize>) -> Result<Range<usize>, TextObjectError> {
-    if !is_grapheme_boundary(text, range.start) {
+fn validate_result(
+    range: Range<usize>,
+    is_boundary: impl Fn(usize) -> bool,
+) -> Result<Range<usize>, TextObjectError> {
+    if !is_boundary(range.start) {
         return Err(TextObjectError::ResultNotGraphemeBoundary(range.start));
     }
-    if !is_grapheme_boundary(text, range.end) {
+    if !is_boundary(range.end) {
         return Err(TextObjectError::ResultNotGraphemeBoundary(range.end));
     }
     Ok(range)
@@ -612,7 +620,6 @@ fn object_at_or_after(objects: &[Range<usize>], cursor: usize) -> Option<usize> 
 }
 
 fn resolve_quote(
-    text: &str,
     lines: &HardLineSnapshot,
     cursor: usize,
     scope: TextObjectScope,
@@ -620,75 +627,85 @@ fn resolve_quote(
     kind: QuoteKind,
 ) -> Option<Range<usize>> {
     let delimiter = match kind {
-        QuoteKind::Double => '"',
-        QuoteKind::Single => '\'',
-        QuoteKind::Backtick => '`',
+        QuoteKind::Double => b'"',
+        QuoteKind::Single => b'\'',
+        QuoteKind::Backtick => b'`',
     };
-    let line = lines
-        .line_at_offset(cursor)
-        .expect("a validated text-object cursor resolves to one hard line");
-    let line = line.content_range();
-    let markers = quote_markers(text, line.clone(), delimiter);
-    let exact = markers.iter().position(|marker| marker.start == cursor);
-    let (open, close) = if let Some(index) = exact {
-        if index % 2 == 0 {
-            (markers.get(index)?, markers.get(index + 1)?)
-        } else {
-            (markers.get(index - 1)?, markers.get(index)?)
-        }
-    } else {
-        let next = markers.iter().position(|marker| cursor < marker.start)?;
-        if next == 0 {
-            (markers.first()?, markers.get(1)?)
-        } else {
-            (markers.get(next - 1)?, markers.get(next)?)
-        }
-    };
+    let line = lines.line_at_offset(cursor).ok()?.content_range();
+    let quoted = quote_pair(lines, line.clone(), cursor, delimiter)?;
     match scope {
-        TextObjectScope::Inner if count == 1 => Some(open.end..close.start),
-        // Vim treats a count greater than one on an inner quote object as a
-        // request to include the delimiters.  It does not advance to a later
-        // quoted string.
-        TextObjectScope::Inner => Some(open.start..close.end),
-        TextObjectScope::Around => Some(quote_around_range(text, line, open.start..close.end)),
+        TextObjectScope::Inner if count == 1 => Some(quoted.start + 1..quoted.end - 1),
+        // A larger count includes the delimiters of the same string.
+        TextObjectScope::Inner => Some(quoted),
+        TextObjectScope::Around => Some(quote_around_range(lines, line, quoted)),
     }
 }
 
-fn quote_markers(text: &str, line: Range<usize>, delimiter: char) -> Vec<Range<usize>> {
-    let mut markers = Vec::new();
-    for (relative, ch) in text[line.clone()].char_indices() {
-        if ch != delimiter {
-            continue;
+/// At a delimiter its parity decides which pair to use. Between delimiters
+/// use the nearest one on each side, or the first pair ahead of the cursor.
+fn quote_pair(
+    lines: &HardLineSnapshot,
+    line: Range<usize>,
+    cursor: usize,
+    delimiter: u8,
+) -> Option<Range<usize>> {
+    let mut previous = None;
+    let mut opening = true;
+    let mut escaped = false;
+    let mut at = line.start;
+    while at < line.end {
+        let chunk = lines.byte_chunk_at(at);
+        for &byte in &chunk[..chunk.len().min(line.end - at)] {
+            if byte == delimiter && !escaped {
+                if let Some(start) = previous {
+                    if at > cursor || (at == cursor && !opening) {
+                        return Some(start..at + 1);
+                    }
+                }
+                previous = Some(at);
+                opening = !opening;
+            }
+            escaped = byte == b'\\' && !escaped;
+            at += 1;
         }
-        let at = line.start + relative;
-        if is_escaped(text, at, line.start) {
-            continue;
-        }
-        markers.push(at..at + ch.len_utf8());
     }
-    markers
+    None
 }
 
-fn quote_around_range(text: &str, line: Range<usize>, quoted: Range<usize>) -> Range<usize> {
+fn quote_around_range(
+    lines: &HardLineSnapshot,
+    line: Range<usize>,
+    quoted: Range<usize>,
+) -> Range<usize> {
     let mut end = quoted.end;
     while end < line.end {
-        let ch = text[end..].chars().next().unwrap();
-        if !matches!(ch, ' ' | '\t') {
+        let chunk = lines.byte_chunk_at(end);
+        let chunk = &chunk[..chunk.len().min(line.end - end)];
+        let blanks = chunk
+            .iter()
+            .take_while(|&&b| matches!(b, b' ' | b'\t'))
+            .count();
+        end += blanks;
+        if blanks < chunk.len() {
             break;
         }
-        end += ch.len_utf8();
     }
     if end != quoted.end {
         return quoted.start..end;
     }
-
     let mut start = quoted.start;
-    while line.start < start {
-        let ch = text[..start].chars().next_back().unwrap();
-        if !matches!(ch, ' ' | '\t') {
+    while start > line.start {
+        let chunk = lines.byte_chunk_before(start);
+        let chunk = &chunk[chunk.len().saturating_sub(start - line.start)..];
+        let blanks = chunk
+            .iter()
+            .rev()
+            .take_while(|&&b| matches!(b, b' ' | b'\t'))
+            .count();
+        start -= blanks;
+        if blanks < chunk.len() {
             break;
         }
-        start -= ch.len_utf8();
     }
     start..quoted.end
 }
@@ -857,7 +874,7 @@ pub(super) fn resolve_visual_tag_block(
         range = tag_block(&tags, low, high, TextObjectScope::Around, count)
             .ok_or(TextObjectError::NotFound)?;
     }
-    validate_result(text, range)
+    validate_result(range, |at| is_grapheme_boundary(text, at))
 }
 
 /// Search outward from `from` for the [count]th unclosed start tag whose
@@ -1420,6 +1437,36 @@ mod tests {
                 expected
             );
         }
+    }
+
+    #[test]
+    fn quote_yank_honors_escapes_across_leaves_without_copying_the_document() {
+        use crate::command::{CommandInterpreter, CommandStatus, InputEvent};
+        use crate::document::{
+            measure_document_work, FORMATTED_TEXT_BUFFER_BYTES, FORMATTED_TEXT_LEAF_BYTES,
+        };
+
+        let prefix = "v".repeat(FORMATTED_TEXT_LEAF_BYTES - 4);
+        let tail = "t".repeat(FORMATTED_TEXT_BUFFER_BYTES - prefix.len());
+        let source = format!("{prefix}\n\"x\\\"é\"\t  {tail}");
+        let mut doc =
+            Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Code).unwrap();
+        let mut commands = CommandInterpreter::new();
+        for (keys, expected) in [("yi\"", "x\\\"é"), ("ya\"", "\"x\\\"é\"\t  ")] {
+            assert!(commands.set_cursor(&doc, prefix.len() + 2));
+            let ((), work) = measure_document_work(|| {
+                for key in keys.chars() {
+                    let out = commands.handle(&mut doc, InputEvent::key(key)).unwrap();
+                    assert!(matches!(
+                        out.status,
+                        CommandStatus::Pending | CommandStatus::Complete
+                    ));
+                }
+            });
+            assert_eq!(commands.register('"').unwrap().text, expected);
+            assert_eq!(work.whole_text_copied_bytes(), 0, "{work:?}");
+        }
+        assert_eq!(doc.source_bytes(), source.as_bytes());
     }
 
     #[test]

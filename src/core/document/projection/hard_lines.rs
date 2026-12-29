@@ -456,6 +456,74 @@ impl HardLineSnapshot {
         .flatten()
     }
 
+    /// Move over complete regional-indicator pairs inside a run. At a
+    /// known boundary immediately before an indicator, GB12/GB13 pair
+    /// indicators in either direction. Leave the far edge to normal
+    /// segmentation: it can join a preceding Prepend or a following mark.
+    pub(crate) fn skip_indicator_pairs(
+        &self,
+        from: usize,
+        at: usize,
+        remaining: &mut usize,
+    ) -> usize {
+        use crate::document::formatted_text::is_regional_indicator;
+
+        const WIDTH: usize = '\u{1f1e6}'.len_utf8();
+        // Wait for a pair-sized step before looking for a run.
+        if *remaining == 0 || at.abs_diff(from) != 2 * WIDTH {
+            return at;
+        }
+        let forward = at > from;
+        if !self
+            .byte_chunk_at(at)
+            .get(..WIDTH)
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+            .is_some_and(|text| text.starts_with(is_regional_indicator))
+        {
+            return at;
+        }
+        let limit = remaining.saturating_mul(2).saturating_add(1);
+        let mut count = 0;
+        while count < limit {
+            let bytes = if forward {
+                self.byte_chunk_at(at + count * WIDTH)
+            } else {
+                self.byte_chunk_before(at - count * WIDTH)
+            };
+            let chunk = std::str::from_utf8(bytes).expect("scalar-aligned indicator run");
+            crate::document::work_statistics::record(|stats| {
+                stats.command_grapheme_scan_bytes += bytes.len();
+            });
+            let is_indicator = |c: &char| is_regional_indicator(*c);
+            let found = if forward {
+                chunk
+                    .chars()
+                    .take(limit - count)
+                    .take_while(is_indicator)
+                    .count()
+            } else {
+                chunk
+                    .chars()
+                    .rev()
+                    .take(limit - count)
+                    .take_while(is_indicator)
+                    .count()
+            };
+            count += found;
+            if found == 0 || found * WIDTH < bytes.len() {
+                break;
+            }
+        }
+        let pairs = count.saturating_sub(1) / 2;
+        *remaining -= pairs;
+        let distance = pairs * 2 * WIDTH;
+        if forward {
+            at + distance
+        } else {
+            at - distance
+        }
+    }
+
     /// Floor a byte ordinal to the nearest preceding extended-grapheme start
     /// of the plain formatted text, exactly as UAX #29 segments the flat
     /// string: hard breaks are not forced boundaries here. Offsets past the

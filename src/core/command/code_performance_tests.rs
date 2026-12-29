@@ -75,6 +75,138 @@ fn first_nonblank_keeps_the_whitespace_combining_grapheme_whole() {
 }
 
 #[test]
+fn last_nonblank_finds_a_mark_joined_to_a_space_across_leaves() {
+    let prefix = "a".repeat(crate::document::FORMATTED_TEXT_LEAF_BYTES - 1);
+    let line = format!("{prefix} \u{301}{}", "\t\u{3000}".repeat(1024));
+    let mut document = Document::new(format!("{line}\nnext"));
+    let mut commands = CommandInterpreter::new();
+    for key in "g_".chars() {
+        event(&mut commands, &mut document, InputEvent::key(key));
+    }
+    assert_eq!(commands.cursor(), prefix.len());
+}
+
+#[test]
+fn counted_horizontal_keys_skip_indicator_runs_in_linear_work() {
+    // A run can start with Prepend and its final flag can take a mark.
+    // Check the boundaries beside those attachments and partial counts.
+    for indicators in [2048, 8193] {
+        let line = format!("x\u{600}{}\u{301}y", "🇨".repeat(indicators));
+        let starts: Vec<_> = line.grapheme_indices(true).map(|(at, _)| at).collect();
+        let mut document = Document::from_bytes(
+            format!("{line}\nnext").into_bytes(),
+            Encoding::Utf8,
+            Format::Code,
+        )
+        .unwrap();
+        let mut commands = CommandInterpreter::new();
+        for count in [starts.len() / 2, starts.len() - 2, starts.len(), 99999] {
+            for (key, origin, target) in [
+                ('l', 0, count.min(starts.len() - 1)),
+                (
+                    'h',
+                    starts.len() - 1,
+                    (starts.len() - 1).saturating_sub(count),
+                ),
+            ] {
+                assert!(commands.set_cursor(&document, starts[origin]));
+                let (_, work) = crate::document::measure_document_work(|| {
+                    for c in format!("{count}{key}").chars() {
+                        event(&mut commands, &mut document, InputEvent::key(c));
+                    }
+                });
+                assert_eq!(
+                    commands.cursor(),
+                    starts[target],
+                    "{count}{key} on {indicators}"
+                );
+                assert!(
+                    work.grapheme_context_bytes + work.command_grapheme_scan_bytes
+                        <= 16 * line.len(),
+                    "{count}{key} on {indicators}: {work:?}"
+                );
+            }
+        }
+        assert!(commands.set_cursor(&document, 0));
+        let ((), work) = crate::document::measure_document_work(|| {
+            for c in "y99999l".chars() {
+                event(&mut commands, &mut document, InputEvent::key(c));
+            }
+        });
+        assert_eq!(commands.register('"').unwrap().text, line);
+        assert!(work.command_grapheme_scan_bytes <= 16 * line.len(), "{work:?}");
+    }
+}
+
+#[test]
+fn word_end_operators_keep_emoji_whole_across_leaf_and_edit_boundaries() {
+    let pad = "a".repeat(crate::document::FORMATTED_TEXT_LEAF_BYTES - "👩".len());
+    let joined = "👩\u{200d}👧 z";
+    for format in [Format::Code, Format::PlainText, Format::Markdown] {
+        for (prefix, edited) in [(pad.as_str(), false), ("", true)] {
+            let original = format!("{prefix}{joined}");
+            for motion in ["ge", "gE"] {
+                for operator in ["d", "y", "c", "gU"] {
+                    let initial = if edited { "👩👧 z" } else { &original };
+                    let mut document =
+                        Document::from_bytes(initial.as_bytes().to_vec(), Encoding::Utf8, format)
+                            .unwrap();
+                    let mut commands = CommandInterpreter::new();
+                    if edited {
+                        for input in [
+                            InputEvent::key('a'),
+                            InputEvent::text("\u{200d}"),
+                            InputEvent::Key(Key::Escape),
+                        ] {
+                            commands.handle(&mut document, input).unwrap();
+                        }
+                    }
+                    assert_eq!(document.source_bytes(), original.as_bytes());
+                    let command = format!("{operator}{motion}");
+                    for key in "$".chars().chain(command.chars()) {
+                        let output = commands
+                            .handle(&mut document, InputEvent::key(key))
+                            .unwrap();
+                        assert!(
+                            matches!(
+                                output.status,
+                                CommandStatus::Complete | CommandStatus::Pending
+                            ),
+                            "{command} {format:?} edited={edited}: {:?}",
+                            output.status
+                        );
+                    }
+                    let expected = match operator {
+                        "y" => original.clone(),
+                        "gU" => format!("{prefix}👩\u{200d}👧 Z"),
+                        _ => prefix.to_owned(),
+                    };
+                    assert_eq!(
+                        document.source_bytes(),
+                        expected.as_bytes(),
+                        "{command} {format:?} edited={edited}"
+                    );
+                    if operator != "gU" {
+                        assert_eq!(commands.register('"').unwrap().text, joined);
+                    }
+                    if operator != "y" {
+                        if operator == "c" {
+                            commands
+                                .handle(&mut document, InputEvent::Key(Key::Escape))
+                                .unwrap();
+                        }
+                        assert!(document.undo());
+                        assert_eq!(document.source_bytes(), original.as_bytes());
+                        assert!(document.redo());
+                        assert_eq!(document.source_bytes(), expected.as_bytes());
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn normal_cursor_floors_stale_byte_ordinals_without_flattening() {
     let mut text = "ae\u{301}🙂x\n".repeat(1024);
     let mut document =

@@ -20,6 +20,13 @@ fn newline(lines: &HardLineSnapshot, at: usize) -> bool {
     lines.byte_chunk_at(at).first() == Some(&b'\n')
 }
 
+// GraphemeCursor cannot resume the emoji ZWJ rule when the joiner and
+// its preceding pictograph arrive in separate context chunks. Resolve
+// that item against the same contiguous context used to validate edits.
+fn follows_joiner(lines: &HardLineSnapshot, at: usize) -> bool {
+    lines.byte_chunk_before(at).ends_with("\u{200d}".as_bytes())
+}
+
 // Unicode alone can join a literal CR to a semantic LF, or combining/prepend
 // text to an image object. Only clusters containing those spellings need the
 // snapshot's semantic item query; ordinary clusters stay in the borrowed leaf.
@@ -145,6 +152,16 @@ impl Iterator for ForwardGraphemes<'_> {
                     self.start += self.chunk.len();
                     self.chunk = std::str::from_utf8(self.lines.byte_chunk_at(self.start)).expect("UTF-8 leaf");
                 }
+                // Across leaves the forward cursor can count an indicator
+                // twice when it receives the same prefix as context. Resolve
+                // this item afresh, then resume streaming at its true end.
+                Err(GraphemeIncomplete::PreContext(_))
+                    if at < self.start || follows_joiner(self.lines, self.cursor.cur_cursor()) =>
+                {
+                    let end = self.lines.next_grapheme_boundary(at).expect("following logical item");
+                    *self = Self::new(self.lines, end, self.keywords);
+                    return Some(item);
+                }
                 Err(GraphemeIncomplete::PreContext(end)) => {
                     let bytes = self.lines.byte_chunk_before(end);
                     self.cursor.provide_context(std::str::from_utf8(bytes).expect("UTF-8 context"), end - bytes.len());
@@ -184,6 +201,13 @@ impl<'a> ReverseGraphemes<'a> {
         Self { lines, keywords, cursor: unicode_segmentation::GraphemeCursor::new(at, lines.text_length(), true),
             chunk: std::str::from_utf8(bytes).expect("grapheme boundary in UTF-8 leaf"), start: at - bytes.len() }
     }
+
+    fn preceding_item(&mut self, end: usize) -> WordRun {
+        let at = self.lines.previous_grapheme_boundary(end).expect("preceding logical item");
+        *self = Self::new(self.lines, at, self.keywords);
+        let tail = std::str::from_utf8(self.lines.byte_chunk_at(at)).expect("UTF-8 leaf");
+        WordRun::new(at, tail.chars().next().expect("preceding logical item"), self.keywords)
+    }
 }
 
 impl Iterator for ReverseGraphemes<'_> {
@@ -215,10 +239,7 @@ impl Iterator for ReverseGraphemes<'_> {
                         std::str::from_utf8(self.lines.byte_chunk_at(at)).expect("UTF-8 leaf")
                     } else { &self.chunk[at - self.start..] };
                     if needs_item_boundary(self.lines, at, end - at, tail.as_bytes()) {
-                        let at = self.lines.previous_grapheme_boundary(end).expect("preceding logical item");
-                        *self = Self::new(self.lines, at, self.keywords);
-                        let tail = std::str::from_utf8(self.lines.byte_chunk_at(at)).expect("UTF-8 leaf");
-                        return Some(WordRun::new(at, tail.chars().next().expect("preceding logical item"), self.keywords));
+                        return Some(self.preceding_item(end));
                     }
                     let character = tail.chars().next().expect("preceding grapheme");
                     return Some(WordRun::new(at, character, self.keywords));
@@ -228,6 +249,9 @@ impl Iterator for ReverseGraphemes<'_> {
                     let bytes = self.lines.byte_chunk_before(self.start);
                     self.start -= bytes.len();
                     self.chunk = std::str::from_utf8(bytes).expect("UTF-8 leaf");
+                }
+                Err(GraphemeIncomplete::PreContext(_)) if follows_joiner(self.lines, self.cursor.cur_cursor()) => {
+                    return Some(self.preceding_item(end));
                 }
                 Err(GraphemeIncomplete::PreContext(end)) => {
                     let bytes = self.lines.byte_chunk_before(end);
@@ -300,12 +324,25 @@ mod tests {
     use unicode_segmentation::UnicodeSegmentation;
 
     #[test]
+    fn forward_word_end_keeps_indicator_parity_across_a_leaf_boundary() {
+        let prefix = "a".repeat(crate::document::FORMATTED_TEXT_LEAF_BYTES - " 🇦".len());
+        let source = format!("{prefix} 🇦🇧🇨 z");
+        let document = Document::new(&source);
+        let lines = document.hard_line_snapshot();
+        let expected = source.find('🇨').unwrap();
+        for big in [false, true] {
+            assert_eq!(end(&lines, prefix.len() - 1, big, 1, false), expected);
+        }
+    }
+
+    #[test]
     fn leaf_cursors_match_word_motion_reference() {
         let cases = [
             String::new(), "a".into(), "one two ++ three\n\nfour\n".into(), " \t\n\n \n".into(),
             "a\u{301}b café—漢字 👩🏽‍💻!! end\n\nnext".into(), "\u{600}ab !! 🇺🇸🇨🇦 next".into(),
             format!("start {}é{} end", "a".repeat(4093), "\u{301}".repeat(20)),
             format!("start {} end", "🇺".repeat(1101)),
+            format!("{} 👩\u{200d}👧 z", "a".repeat(4091)),
         ];
         for source in cases {
             let document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::PlainText).unwrap();

@@ -246,14 +246,10 @@ impl FormattedDocument {
         Ok(())
     }
 
-    fn assign_initial_hard_line_ids(
+    fn assign_initial_line_ids_in_multiline_blocks(
         &mut self,
         mut next_id: u64,
     ) -> Result<u64, BlockIdentityError> {
-        if self.blocks.len() == self.hard_lines.len() {
-            self.rebuild_hard_lines_from_blocks(None)?;
-            return Ok(next_id);
-        }
         let blocks = self.blocks.to_vec();
         let mut lines = self.hard_lines.to_vec();
         for line in &mut lines {
@@ -369,10 +365,20 @@ impl FormattedDocument {
         validate_block_partition(&self.text, &blocks)?;
         let next_id = allocate_unassigned_block_ids(&mut blocks, next_id)?;
         super::super::containers::reconcile(&mut blocks, &[], false);
+        // Assigning identities leaves ranges intact. Reuse the validated
+        // partition while we still have the blocks in hand.
+        let shared_partition = blocks.len() == self.hard_lines.len();
+        if shared_partition {
+            self.hard_lines =
+                OrderedRangeStore::new(hard_lines_from_validated_blocks(&blocks, self.text_len()));
+        }
         self.blocks = OrderedRangeStore::new(blocks);
         let next_id = self.install_table_ids(next_id, None, &[])?;
-        let next_id = self.assign_initial_hard_line_ids(next_id)?;
-        Ok(next_id)
+        if shared_partition {
+            Ok(next_id)
+        } else {
+            self.assign_initial_line_ids_in_multiline_blocks(next_id)
+        }
     }
 
     /// Preserve every logical block identity when a fully verified
@@ -836,23 +842,30 @@ pub(super) fn seed_hard_lines_from_current_blocks(
     text: &(impl PartitionText + ?Sized),
 ) -> Result<Vec<HardLine>, BlockIdentityError> {
     validate_block_partition(text, blocks)?;
-    Ok(blocks
+    Ok(hard_lines_from_validated_blocks(blocks, text.len()))
+}
+
+fn hard_lines_from_validated_blocks(blocks: &[Block], text_len: usize) -> Vec<HardLine> {
+    blocks
         .iter()
         .map(|block| HardLine {
             id: block.id,
             range: block.range.clone(),
-            separator_length: usize::from(block.range.end < text.len()),
+            separator_length: usize::from(block.range.end < text_len),
         })
-        .collect())
+        .collect()
 }
 
 /// Byte-level reads that block partitions need, from either a construction
 /// string or a published text tree, so validation never flattens a snapshot.
 pub(super) trait PartitionText {
     fn len(&self) -> usize;
-    fn is_char_boundary(&self, offset: usize) -> bool;
-    /// The byte at `offset`, or `None` at or past the end.
-    fn byte_at(&self, offset: usize) -> Option<u8>;
+    /// Bytes from `offset` to the end of its chunk, empty at or past EOF.
+    fn byte_chunk_at(&self, offset: usize) -> &[u8];
+
+    fn byte_at(&self, offset: usize) -> Option<u8> {
+        self.byte_chunk_at(offset).first().copied()
+    }
 }
 
 impl PartitionText for str {
@@ -860,12 +873,8 @@ impl PartitionText for str {
         str::len(self)
     }
 
-    fn is_char_boundary(&self, offset: usize) -> bool {
-        str::is_char_boundary(self, offset)
-    }
-
-    fn byte_at(&self, offset: usize) -> Option<u8> {
-        self.as_bytes().get(offset).copied()
+    fn byte_chunk_at(&self, offset: usize) -> &[u8] {
+        self.as_bytes().get(offset..).unwrap_or_default()
     }
 }
 
@@ -874,15 +883,8 @@ impl PartitionText for FormattedTextTree {
         self.byte_len()
     }
 
-    fn is_char_boundary(&self, offset: usize) -> bool {
-        FormattedTextTree::is_char_boundary(self, offset).unwrap_or(false)
-    }
-
-    fn byte_at(&self, offset: usize) -> Option<u8> {
-        if offset >= self.byte_len() {
-            return None;
-        }
-        self.byte_chunk_at(offset).first().copied()
+    fn byte_chunk_at(&self, offset: usize) -> &[u8] {
+        FormattedTextTree::byte_chunk_at(self, offset)
     }
 }
 
@@ -911,13 +913,16 @@ pub(super) fn validate_block_partition(
     if blocks.is_empty() {
         return Err(BlockIdentityError::InvalidProjection);
     }
+    // Each boundary is at a text edge or immediately beside an ASCII LF,
+    // which proves UTF-8 alignment. Separators advance monotonically, so
+    // many short blocks in one leaf need just one tree descent.
+    let mut chunk_start = 0;
+    let mut chunk = &[][..];
     let mut expected_start = 0;
     for (index, block) in blocks.iter().enumerate() {
         if block.range.start != expected_start
             || block.range.start > block.range.end
             || block.range.end > text.len()
-            || !text.is_char_boundary(block.range.start)
-            || !text.is_char_boundary(block.range.end)
         {
             return Err(BlockIdentityError::InvalidProjection);
         }
@@ -927,7 +932,11 @@ pub(super) fn validate_block_partition(
             }
             expected_start = block.range.end;
         } else {
-            if text.byte_at(block.range.end) != Some(b'\n') {
+            if block.range.end - chunk_start >= chunk.len() {
+                chunk_start = block.range.end;
+                chunk = text.byte_chunk_at(chunk_start);
+            }
+            if chunk.get(block.range.end - chunk_start) != Some(&b'\n') {
                 return Err(BlockIdentityError::InvalidProjection);
             }
             expected_start = block

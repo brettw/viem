@@ -22,6 +22,10 @@ pub const FORMATTED_TEXT_LEAF_BYTES: usize = 4 * 1024;
 /// Separate backing chunks cap storage pinned by a surviving sliced leaf.
 pub(crate) const FORMATTED_TEXT_BUFFER_BYTES: usize = 64 * 1024;
 
+pub(super) fn is_regional_indicator(ch: char) -> bool {
+    matches!(ch, '\u{1f1e6}'..='\u{1f1ff}')
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct FormattedTextDiffStats {
     pub nodes_visited: usize,
@@ -941,10 +945,24 @@ impl FormattedTextTree {
         let root = self.root.as_ref().expect("interior offset has a root");
         let (leaf, chunk_start) = leaf_at_or_after(root, offset, 0);
         let mut cursor = GraphemeCursor::new(offset, self.byte_len(), true);
-        match cursor.is_boundary(leaf.text(), chunk_start) {
-            Ok(boundary) => return Ok(boundary),
-            Err(GraphemeIncomplete::PreContext(_)) => {}
-            Err(_) => return Err(FormattedTextError::UnicodeBoundaryResolutionFailed),
+        loop {
+            match cursor.is_boundary(leaf.text(), chunk_start) {
+                Ok(boundary) => return Ok(boundary),
+                Err(GraphemeIncomplete::PreContext(end)) => {
+                    // Regional indicators need only the preceding run's parity.
+                    // GraphemeCursor accumulates it across borrowed chunks, so
+                    // even an isolated lookup never copies the run.
+                    if !leaf.text()[offset - chunk_start..].starts_with(is_regional_indicator) {
+                        break;
+                    }
+                    let (previous, start) = leaf_before_or_at(root, end, 0);
+                    super::work_statistics::record(|stats| {
+                        stats.command_grapheme_scan_bytes += end - start;
+                    });
+                    cursor.provide_context(&previous.text()[..end - start], start);
+                }
+                Err(_) => return Err(FormattedTextError::UnicodeBoundaryResolutionFailed),
+            }
         }
         // The decision depends on text before this leaf. `GraphemeCursor`
         // misjudges some rules when that context arrives as a separate chunk

@@ -397,7 +397,7 @@ impl Document {
                 self.state().file_format_origin,
                 after_revision,
                 CandidateVerification {
-                    expected_text: target_text.clone(),
+                    expected_text: ExpectedText::Tree(&target_text),
                     expected_hard_breaks: None,
                     mismatch_error: DocumentError::VerificationFailed,
                 },
@@ -1255,8 +1255,7 @@ impl Document {
             self.state().file_format_origin,
             after_revision,
             CandidateVerification {
-                expected_text: FormattedTextTree::try_from_text(plan.expected_text.as_str())
-                    .map_err(DocumentError::FormattedTextStorage)?,
+                expected_text: ExpectedText::Str(&plan.expected_text),
                 expected_hard_breaks: Some(&plan.expected_hard_breaks),
                 mismatch_error: DocumentError::HardLineTransferProjectionMismatch,
             },
@@ -1381,7 +1380,7 @@ impl Document {
             self.state().file_format_origin,
             revision,
             CandidateVerification {
-                expected_text: self.projection().text_tree().clone(),
+                expected_text: ExpectedText::Tree(self.projection().text_tree()),
                 expected_hard_breaks: None,
                 mismatch_error: DocumentError::VerificationFailed,
             },

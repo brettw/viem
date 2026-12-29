@@ -10824,11 +10824,13 @@ impl CommandInterpreter {
         let local_destination = match motion {
             OperatorMotion::WrappingLeft => {
                 let mut at = origin;
-                for _ in 0..count {
+                let mut remaining = count;
+                while remaining > 0 {
                     let Some(previous) = lines.previous_grapheme_boundary(at) else {
                         break;
                     };
-                    at = previous;
+                    remaining -= 1;
+                    at = lines.skip_indicator_pairs(at, previous, &mut remaining);
                 }
                 Some(at)
             }
@@ -10840,11 +10842,11 @@ impl CommandInterpreter {
             OperatorMotion::Right => {
                 let mut end = origin;
                 let limit = line_end(&lines, origin);
-                for _ in 0..count {
-                    if end >= limit {
-                        break;
-                    }
-                    end = lines.next_grapheme_boundary(end)?.min(limit);
+                let mut remaining = count;
+                while remaining > 0 && end < limit {
+                    let next = lines.next_grapheme_boundary(end)?.min(limit);
+                    remaining -= 1;
+                    end = lines.skip_indicator_pairs(end, next, &mut remaining);
                 }
                 Some(end)
             }
@@ -18102,11 +18104,8 @@ fn block_register_value(
             result.push('\n');
         }
         for range in &row.ranges {
-            result.push_str(
-                &tree
-                    .slice(range.clone())
-                    .expect("resolved block ranges are scalar aligned"),
-            );
+            tree.append_to(range.clone(), &mut result)
+                .expect("resolved block ranges are scalar aligned");
         }
     }
     let mut value = RegisterValue::blockwise(result);

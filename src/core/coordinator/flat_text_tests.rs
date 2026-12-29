@@ -52,6 +52,45 @@ fn opening_and_line_edits_keep_large_snapshots_tree_backed() {
 }
 
 #[test]
+fn typing_on_a_changed_code_line_reprojects_locally_and_undoes_with_the_change() {
+    let line = "unrelated text\r\n";
+    let tail = line.repeat(crate::document::FORMATTED_TEXT_BUFFER_BYTES.div_ceil(line.len()));
+    let original = format!("before\r\nold\r\n{tail}");
+    let expected = format!("before\r\né\r\n{tail}");
+    for change in ["jcc", "jS"] {
+        let document =
+            Document::from_bytes(original.as_bytes().to_vec(), Encoding::Utf8, Format::Code)
+                .unwrap();
+        let mut core = Core::new(document);
+        let view = core.add_view(MockTextMeasurementProvider::new(), 600., 400.);
+        for key in change.chars() {
+            core.handle(view, CoreEvent::Input(InputEvent::key(key)))
+                .unwrap();
+        }
+        assert_eq!(
+            core.document.source_bytes(),
+            format!("before\r\n\r\n{tail}").as_bytes()
+        );
+        let (_, work) = crate::document::measure_document_work(|| {
+            core.handle(view, CoreEvent::Input(InputEvent::text("é")))
+                .unwrap()
+        });
+        assert_eq!(work.full_projection_candidates, 0, "{change}: {work:?}");
+        assert_eq!(work.whole_text_copied_bytes(), 0, "{change}: {work:?}");
+        assert_eq!(core.views[&view].commands.cursor(), "before\né".len());
+        core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape)))
+            .unwrap();
+        assert_eq!(core.document.source_bytes(), expected.as_bytes());
+        core.handle(view, CoreEvent::Input(InputEvent::key('u')))
+            .unwrap();
+        assert_eq!(core.document.source_bytes(), original.as_bytes());
+        core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Ctrl('r'))))
+            .unwrap();
+        assert_eq!(core.document.source_bytes(), expected.as_bytes());
+    }
+}
+
+#[test]
 fn common_motions_text_objects_and_visual_commands_bound_whole_text_copies() {
     use Effect::*;
     #[derive(Clone, Copy, Debug, PartialEq)]
@@ -187,9 +226,6 @@ fn common_motions_text_objects_and_visual_commands_bound_whole_text_copies() {
                 | (Format::Code, "vipd" | "dip" | "yip") => input_len,
                 // Complete reprojection compares the old and new text.
                 (Format::Markdown, ":5,10j\n" | ":sort\n") => input_len + output_len,
-                // Typing x after changing the line currently scans both the
-                // empty-line and filled-line revisions twice.
-                (Format::Code, "ccx\x1b" | "Sx\x1b") => 2 * (output_len - 1 + output_len),
                 _ => 0,
             };
             // Code sort builds its verification buffer from one full-range slice.

@@ -2417,6 +2417,30 @@ pub(super) fn absorb_blank_line_trivia(
         if content.is_empty() || at < content.start || content.end < at {
             continue;
         }
+        // Check the paragraph before decoding the line. Many insertions
+        // may share a long, nonempty reference definition.
+        // A document of blank lines has no visible contributor to map from.
+        let empty_document = projection.text_tree().byte_len() == 0;
+        let empty_top_level = [true, false]
+            .into_iter()
+            .filter_map(|downstream| projection.nearest_text_boundary_for_source(at, downstream))
+            .chain(empty_document.then_some(0))
+            .any(|offset| {
+                projection
+                    .blocks_for_region(&(offset..offset))
+                    .iter()
+                    .any(|block| {
+                        block.range.is_empty()
+                            && block.range.start == offset
+                            && block.kind == BlockKind::Paragraph
+                            && block.quote_depth == 0
+                            && block.containers.is_empty()
+                            && !block.markdown_html
+                    })
+            });
+        if !empty_top_level {
+            continue;
+        }
         let Some(bytes) = document.state().source.bytes_in(content.clone()) else {
             continue;
         };
@@ -2437,28 +2461,7 @@ pub(super) fn absorb_blank_line_trivia(
         {
             continue;
         }
-        // A document of blank lines has no visible contributor to map from.
-        let empty_document = projection.text_tree().byte_len() == 0;
-        let empty_top_level = [true, false]
-            .into_iter()
-            .filter_map(|downstream| projection.nearest_text_boundary_for_source(at, downstream))
-            .chain(empty_document.then_some(0))
-            .any(|offset| {
-                projection
-                    .blocks_for_region(&(offset..offset))
-                    .iter()
-                    .any(|block| {
-                        block.range.is_empty()
-                            && block.range.start == offset
-                            && block.kind == BlockKind::Paragraph
-                            && block.quote_depth == 0
-                            && block.containers.is_empty()
-                            && !block.markdown_html
-                    })
-            });
-        if empty_top_level {
-            patches[index].range = content;
-        }
+        patches[index].range = content;
     }
     Ok(())
 }

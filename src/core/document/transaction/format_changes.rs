@@ -349,7 +349,7 @@ impl Document {
             FileFormatOrigin::Forced,
             after_revision,
             CandidateVerification {
-                expected_text: self.projection().text_tree().clone(),
+                expected_text: ExpectedText::Tree(self.projection().text_tree()),
                 expected_hard_breaks: None,
                 mismatch_error: DocumentError::LineEndingConversionWouldReinterpretContent,
             },

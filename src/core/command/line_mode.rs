@@ -419,6 +419,59 @@ mod status_tests {
     use crate::{Core, CoreEvent, Document};
 
     #[test]
+    fn visual_column_and_indent_skip_the_body_of_an_overflow_row() {
+        use crate::command::{CommandStatus, InputEvent};
+        use crate::document::{measure_document_work, Encoding, Format, FORMATTED_TEXT_LEAF_BYTES};
+
+        let text = "a".repeat(2 * FORMATTED_TEXT_LEAF_BYTES + 1);
+        for format in [Format::PlainText, Format::Markdown] {
+            let document =
+                Document::from_bytes(text.as_bytes().to_vec(), Encoding::Utf8, format).unwrap();
+            let mut core = Core::new(document);
+            let view = core.add_view(MockTextMeasurementProvider::new(), 400., 100.);
+            let layout = core.layout(view).unwrap().snapshot().unwrap();
+            assert_eq!(layout.rows[0].text_range, 0..text.len());
+            for (keys, expected) in [
+                ("3|", 2),
+                ("|", 0),
+                ("2|", 1),
+                ("|", 0),
+                ("<<", 0),
+                ("==", 0),
+            ] {
+                let (status, work) = measure_document_work(|| {
+                    let mut status = None;
+                    for key in keys.chars() {
+                        let result = core
+                            .handle(view, CoreEvent::Input(InputEvent::key(key)))
+                            .unwrap();
+                        status = result.command.map(|command| command.status);
+                    }
+                    status
+                });
+                assert_eq!(status, Some(CommandStatus::Complete), "{format:?} {keys}");
+                assert_eq!(core.command_state(view).unwrap().cursor(), expected);
+                assert_eq!(
+                    work.whole_text_copied_bytes(),
+                    0,
+                    "{format:?} {keys} {work:?}"
+                );
+                assert!(work.command_grapheme_scan_bytes <= FORMATTED_TEXT_LEAF_BYTES);
+            }
+            assert_eq!(core.document().source_bytes(), text.as_bytes());
+        }
+    }
+
+    #[test]
+    fn visual_indentation_excludes_a_space_joined_to_a_mark_in_the_next_leaf() {
+        let prefix = " ".repeat(crate::document::FORMATTED_TEXT_LEAF_BYTES);
+        let text = format!("{prefix}\u{301}x");
+        let document = Document::new(&text);
+        let indent = super::visual_indent_prefix(&document, 0..text.len()).unwrap();
+        assert_eq!(indent, &prefix[1..]);
+    }
+
+    #[test]
     fn physical_status_does_not_decode_the_long_suffix_after_the_caret() {
         let document = Document::new("x".repeat(400_000));
         let commands = super::CommandInterpreter::new();
@@ -918,27 +971,7 @@ impl CommandInterpreter {
                     }
                 }
                 Key::Char('|') => {
-                    layout_motion::command_row_span(&snapshot, current, 0).map(|rows| {
-                        let row = &snapshot.rows[rows.start];
-                        let offset = document
-                            .projection()
-                            .text_tree()
-                            .slice(row.text_range.clone())
-                            .unwrap_or_default()
-                            .grapheme_indices(true)
-                            .nth(count - 1)
-                            .map_or(row.text_range.end, |(offset, _)| {
-                                row.text_range.start + offset
-                            });
-                        VisualPosition {
-                            text_offset: offset,
-                            affinity: if offset == row.text_range.end {
-                                BoundaryAffinity::Upstream
-                            } else {
-                                BoundaryAffinity::Downstream
-                            },
-                        }
-                    })
+                    layout_motion::column_for_document(document, &snapshot, current, count)
                 }
                 _ => return Ok(None),
             };
@@ -1543,33 +1576,28 @@ impl CommandInterpreter {
                     .is_ok_and(|line| {
                         line.content_range().start == range.end || range.end == document.text_len()
                     });
-            let value = if extent.whole && whole_hard_lines {
+            let capture = || {
                 register_value(
                     document,
                     &lines,
                     &MotionExtent {
                         range: extent.text.clone(),
-                        kind: MotionKind::Linewise,
-                    },
-                    register,
-                )
-            } else {
-                register_value(
-                    document,
-                    &lines,
-                    &MotionExtent {
-                        range: extent.text.clone(),
-                        kind: MotionKind::Characterwise,
+                        kind: if extent.whole && whole_hard_lines {
+                            MotionKind::Linewise
+                        } else {
+                            MotionKind::Characterwise
+                        },
                     },
                     register,
                 )
             };
             if operator == Operator::Yank {
-                self.yank_register(register, value);
+                self.yank_register(register, capture());
                 self.note_affected_range(document, extent.text.clone(), false, false);
                 self.set_line_end_mark(']', extent.whole);
                 return Ok(CommandOutput::complete());
             }
+            let deleted = matches!(operator, Operator::Delete | Operator::Change).then(capture);
             // The last hard line of a cell owns its preceding break, just
             // like the last line of a document. The following separator
             // belongs to the grid. Keep the register's original linewise
@@ -1617,12 +1645,8 @@ impl CommandInterpreter {
                 let line = lines
                     .line_at_offset(range.start)
                     .map_err(|_| DocumentError::AmbiguousProjection)?;
-                let content = lines
-                    .slice_utf8(line.content_range())
-                    .map_err(DocumentError::FormattedTextStorage)?;
-                let prefix = crate::document::leading_whitespace_len(&content);
-                retained_indent = content[..prefix].to_owned();
-                range.start += prefix;
+                retained_indent = visual_indent_prefix(document, line.content_range())?;
+                range.start += retained_indent.len();
             }
             if operator == Operator::Change {
                 document.begin_edit_group();
@@ -1658,7 +1682,7 @@ impl CommandInterpreter {
             } else {
                 document.replace(range.clone(), "")?;
             }
-            if matches!(operator, Operator::Delete | Operator::Change) {
+            if let Some(value) = deleted {
                 self.delete_register(
                     register,
                     value,
@@ -2524,6 +2548,29 @@ impl CommandInterpreter {
     }
 }
 
+/// Match leading_whitespace_len without copying the remainder of a visual row.
+fn visual_indent_prefix(document: &Document, range: Range<usize>) -> Result<String, DocumentError> {
+    let tree = document.projection().text_tree();
+    let mut prefix = String::new();
+    tree.all_chunks(&range, |chunk| {
+        let bytes = chunk.len() - chunk.trim_start_matches([' ', '\t']).len();
+        prefix.push_str(&chunk[..bytes]);
+        bytes == chunk.len()
+    })
+    .map_err(DocumentError::FormattedTextStorage)?;
+    // A space followed by a combining mark is not a standalone indent.
+    let end = range.start + prefix.len();
+    if end < range.end
+        && prefix.ends_with(' ')
+        && !tree
+            .is_grapheme_boundary(end)
+            .map_err(DocumentError::FormattedTextStorage)?
+    {
+        prefix.pop();
+    }
+    Ok(prefix)
+}
+
 impl CommandInterpreter {
     fn visual_indent_edits(
         &self,
@@ -2557,14 +2604,8 @@ impl CommandInterpreter {
             if start > row.text_range.end {
                 continue;
             }
-            let text = document
-                .projection()
-                .text_tree()
-                .slice(start..row.text_range.end)
-                .map_err(DocumentError::FormattedTextStorage)?;
-            let text = text.as_str();
-            let prefix = crate::document::leading_whitespace_len(text);
-            let old_columns = options.columns(&text[..prefix]);
+            let prefix = visual_indent_prefix(document, start..row.text_range.end)?;
+            let old_columns = options.columns(&prefix);
             let columns = match operator {
                 Operator::Indent | Operator::Outdent => options::shifted_columns(
                     old_columns,
@@ -2585,12 +2626,10 @@ impl CommandInterpreter {
                         let line = lines
                             .line(previous)
                             .ok_or(DocumentError::AmbiguousProjection)?;
-                        let text = lines
-                            .slice_utf8(line.content_range())
-                            .map_err(DocumentError::FormattedTextStorage)?;
-                        let prefix = crate::document::leading_whitespace_len(&text);
-                        if prefix < text.len() {
-                            columns = options.columns(&text[..prefix]);
+                        let content = line.content_range();
+                        let indent = visual_indent_prefix(document, content.clone())?;
+                        if indent.len() < content.len() {
+                            columns = options.columns(&indent);
                             break;
                         }
                     }
@@ -2601,8 +2640,8 @@ impl CommandInterpreter {
             let replacement = options
                 .try_whitespace(0, columns)
                 .map_err(|_| DocumentError::UnsupportedFormatting)?;
-            if replacement != text[..prefix] {
-                edits.push(TextEdit::new(start..start + prefix, replacement));
+            if replacement != prefix {
+                edits.push(TextEdit::new(start..start + prefix.len(), replacement));
             }
         }
         Ok(edits)

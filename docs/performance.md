@@ -105,9 +105,9 @@ and the corresponding `live` counts. Later updates can still add colors.
   provenance would make it logarithmic.
 - **Progressive first display:** opening still decodes and builds the complete
   initial state before returning, and pulldown-cmark parses complete input.
-- **Whole-text scans:** most text objects and the complete reprojection diff
-  still need contiguous text. A fragmented document requires a temporary copy
-  per scan. Typing after `cc` or `S` in Code can scan both revisions twice.
+- **Whole-text scans:** word, sentence, pair and tag objects, literal paragraph
+  objects and the complete reprojection diff still need contiguous text.
+  A fragmented document requires a temporary copy per scan.
 - **Structural edits:** guarded bands don't make every Markdown structural edit
   regional (large containers, global references, table-adjacent edits, a blank
   final row). Emptied structural owners use the full fallback.

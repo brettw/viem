@@ -42,7 +42,11 @@ impl Document {
         // including paragraph splits, code owners and inline inheritance.
         if let Ok(mapped) = self.map_source_point(at, BoundaryAffinity::Downstream) {
             let point = mapped.text().offset();
-            if !self.physical_line_ranges(self.physical_line_index_at_source(at.offset())?)?.1.is_empty()
+            // Only Preview can hide an empty physical line. In literal views
+            // the round trip below also proves the destination after cc or S.
+            let visible = self.format().is_literal()
+                || !self.physical_line_ranges(self.physical_line_index_at_source(at.offset())?)?.1.is_empty();
+            if visible
                 && self.source_point_for_insertion(mapped.text(), BoundaryAffinity::Downstream)
                     .is_ok_and(|point| point.offset() == at.offset())
             {

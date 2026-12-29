@@ -226,19 +226,60 @@ pub(crate) fn g_caret_for_document(
     first_non_blank_for_document(document, snapshot.rows[row_index].text_range.clone())
 }
 
-pub(super) fn first_non_blank_for_document(
+fn checked_row_lines(
     document: &crate::document::Document,
-    range: Range<usize>,
-) -> Result<VisualPosition, LayoutMotionError> {
-    let tree = document.projection().text_tree();
+    range: &Range<usize>,
+) -> Result<crate::document::HardLineSnapshot, LayoutMotionError> {
     let lines = document.hard_line_snapshot();
     if range.start > range.end
-        || range.end > tree.byte_len()
+        || range.end > lines.text_length()
         || !lines.is_grapheme_boundary(range.start)
         || !lines.is_grapheme_boundary(range.end)
     {
         return Err(LayoutMotionError::TextDoesNotMatchLayout);
     }
+    Ok(lines)
+}
+
+/// `|` counts graphemes from the visual row start. A column beyond the
+/// row belongs to its upstream end even when the next row starts there.
+pub(super) fn column_for_document(
+    document: &crate::document::Document,
+    snapshot: &LayoutSnapshot,
+    current: VisualPosition,
+    count: usize,
+) -> Result<VisualPosition, LayoutMotionError> {
+    if snapshot.document_id != document.id() || snapshot.document_revision != document.revision() {
+        return Err(LayoutMotionError::TextDoesNotMatchLayout);
+    }
+    let rows = command_row_span(snapshot, current, 0)?;
+    let range = &snapshot.rows[rows.start].text_range;
+    let lines = checked_row_lines(document, range)?;
+    let mut offset = range.start;
+    let mut remaining = count.saturating_sub(1);
+    if remaining > 0 {
+        super::text::for_each_grapheme(&lines, range.clone(), |grapheme, _| {
+            offset = grapheme.end;
+            remaining -= 1;
+            remaining > 0
+        });
+    }
+    Ok(VisualPosition {
+        text_offset: offset,
+        affinity: if offset == range.end {
+            BoundaryAffinity::Upstream
+        } else {
+            BoundaryAffinity::Downstream
+        },
+    })
+}
+
+pub(super) fn first_non_blank_for_document(
+    document: &crate::document::Document,
+    range: Range<usize>,
+) -> Result<VisualPosition, LayoutMotionError> {
+    let tree = document.projection().text_tree();
+    let lines = checked_row_lines(document, &range)?;
     let mut at = range.start;
     while at < range.end {
         let chunk = tree.byte_chunk_at(at);
@@ -1271,6 +1312,40 @@ mod tests {
             start
         );
         assert_eq!(document.owned_text(), "one two three");
+    }
+
+    #[test]
+    fn visual_column_stops_at_the_wrapped_row_end() {
+        let (document, snapshot) = snapshot_for("one two three", 55.0);
+        let current = row_start(&snapshot.rows[1]);
+        let column = |count| column_for_document(&document, &snapshot, current, count).unwrap();
+        assert_eq!(column(1), current);
+        assert_eq!(column(3).text_offset, 6);
+        assert_eq!(column(usize::MAX), row_end(&snapshot.rows[1]));
+    }
+
+    #[test]
+    fn visual_column_rejects_stale_or_split_grapheme_ranges() {
+        let (document, mut snapshot) = snapshot_for("e\u{301}x", 500.0);
+        let current = row_start(&snapshot.rows[0]);
+        let stale = Document::new("e\u{301}x");
+        assert_eq!(
+            column_for_document(&stale, &snapshot, current, 1),
+            Err(LayoutMotionError::TextDoesNotMatchLayout)
+        );
+        assert_eq!(
+            column_for_document(&document, &snapshot, current, 2)
+                .unwrap()
+                .text_offset,
+            "e\u{301}".len()
+        );
+        std::sync::Arc::make_mut(&mut snapshot.rows)[0]
+            .text_range
+            .end = 1;
+        assert_eq!(
+            column_for_document(&document, &snapshot, current, 1),
+            Err(LayoutMotionError::TextDoesNotMatchLayout)
+        );
     }
 
     #[test]

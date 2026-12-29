@@ -262,7 +262,7 @@ mod markdown_text_tests {
     #[test]
     fn reference_batch_inspection_is_bounded_by_the_definition_prefix() {
         let leaf = crate::document::FORMATTED_TEXT_LEAF_BYTES;
-        for count in [2, 64] {
+        for (count, remove) in [(2, 1), (64, 1), (64, 0)] {
             let source = format!("[r]: /{}\n\n[short][r]", "a".repeat(leaf * 3));
             let mut expected = source.as_bytes().to_vec();
             let mut doc =
@@ -270,8 +270,9 @@ mod markdown_text_tests {
             let edits = (0..count)
                 .map(|i| {
                     let at = 7 + 3 * i;
-                    expected[at] = b'b';
-                    TextEdit::new(at..at + 1, "b")
+                    let output_at = at + i * (1 - remove);
+                    expected.splice(output_at..output_at + remove, [b'b']);
+                    TextEdit::new(at..at + remove, "b")
                 })
                 .collect();
             let (_, work) = measure_document_work(|| doc.apply_edits(edits).unwrap());
@@ -281,7 +282,15 @@ mod markdown_text_tests {
                 (1..=2 * leaf).contains(&work.markdown_reference_scan_bytes),
                 "{work:?}"
             );
+            // Reference resolution can reparse the document, but it must
+            // never copy and decode the remaining definition for each edit.
+            assert!(work.source_range_materialized_bytes <= 2 * source.len(), "{work:?}");
+            assert!(work.source_decoded_bytes <= 8 * source.len(), "{work:?}");
             assert_eq!(work.whole_text_copied_bytes(), 0);
+            assert!(doc.undo());
+            assert_eq!(doc.source_bytes(), source.as_bytes());
+            assert!(doc.redo());
+            assert_eq!(doc.source_bytes(), expected);
         }
     }
 

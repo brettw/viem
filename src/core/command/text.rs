@@ -144,17 +144,6 @@ fn char_at(lines: &HardLineSnapshot, at: usize) -> Option<char> {
         .next()
 }
 
-fn is_blank(lines: &HardLineSnapshot, range: Range<usize>) -> bool {
-    let mut at = range.start;
-    while at < range.end {
-        match char_at(lines, at) {
-            Some(character) if character.is_whitespace() => at += character.len_utf8(),
-            _ => return false,
-        }
-    }
-    true
-}
-
 // The column helpers stop at the boundary that answers them, so they never
 // segment the grapheme after it.
 
@@ -211,11 +200,15 @@ pub(crate) fn last_non_blank(lines: &HardLineSnapshot, offset: usize) -> usize {
     let (start, end) = (line_start(lines, offset), line_end(lines, offset));
     let mut at = end;
     while at > start {
-        let previous = previous_in_line(lines, at, start);
-        if !is_blank(lines, previous..at) {
-            return previous;
+        let chunk = lines.byte_chunk_before(at);
+        let len = chunk.len().min(at - start);
+        let text =
+            std::str::from_utf8(&chunk[chunk.len() - len..]).expect("scalar-aligned line content");
+        at -= len;
+        if let Some((local, _)) = text.char_indices().rfind(|(_, c)| !c.is_whitespace()) {
+            // A nonblank scalar may belong to a space followed by a mark.
+            return lines.floor_text_grapheme_boundary(at + local).max(start);
         }
-        at = previous;
     }
     start
 }
@@ -267,29 +260,21 @@ pub(crate) fn move_horizontal(lines: &HardLineSnapshot, offset: usize, amount: i
         .line_at_offset(position)
         .expect("normalized command boundary")
         .content_range();
-    if amount > 0 {
-        for _ in 0..amount as usize {
-            let Some(next) = lines.next_grapheme_boundary(position) else {
-                break;
-            };
-            if next >= range.end {
-                break;
-            }
-            position = next;
-        }
-    } else {
-        for _ in 0..amount.unsigned_abs() {
-            if position <= range.start {
-                break;
-            }
-            let Some(previous) = lines.previous_grapheme_boundary(position) else {
-                break;
-            };
-            if previous < range.start {
-                break;
-            }
-            position = previous;
-        }
+    let forward = amount > 0;
+    let mut remaining = amount.unsigned_abs();
+    while remaining > 0 {
+        let next = if forward {
+            lines.next_grapheme_boundary(position)
+        } else if position > range.start {
+            lines.previous_grapheme_boundary(position)
+        } else {
+            break;
+        };
+        let Some(next) = next.filter(|at| range.contains(at)) else {
+            break;
+        };
+        remaining -= 1;
+        position = lines.skip_indicator_pairs(position, next, &mut remaining);
     }
     position
 }
@@ -302,7 +287,8 @@ pub(crate) fn move_arrow_horizontal(
     amount: isize,
 ) -> usize {
     let mut position = normalize_normal_cursor_snapshot(lines, offset);
-    for _ in 0..amount.unsigned_abs() {
+    let mut remaining = amount.unsigned_abs();
+    while remaining > 0 {
         let line = lines
             .line_at_offset(position)
             .expect("normalized command boundary");
@@ -337,7 +323,8 @@ pub(crate) fn move_arrow_horizontal(
         if target == position {
             break;
         }
-        position = target;
+        remaining -= 1;
+        position = lines.skip_indicator_pairs(position, target, &mut remaining);
     }
     position
 }
@@ -661,7 +648,7 @@ const LONG_GRAPHEME_TAIL_BYTES: usize = 32;
 /// cannot hold enough regional indicators to reach it. Work and storage are
 /// therefore linear in the range and bounded by a leaf, apart from the
 /// context the tree copies to confirm such a proposal.
-fn for_each_grapheme(
+pub(super) fn for_each_grapheme(
     lines: &HardLineSnapshot,
     range: Range<usize>,
     mut visit: impl FnMut(Range<usize>, Option<&str>) -> bool,

@@ -1287,6 +1287,62 @@ fn source_boundary_mapping_reports_ambiguity_staleness_and_bounds() {
 }
 
 #[test]
+fn block_validation_seeks_once_per_leaf_for_short_lines() {
+    use crate::document::FORMATTED_TEXT_LEAF_BYTES;
+    use std::cell::Cell;
+
+    struct CountingText {
+        tree: FormattedTextTree,
+        seeks: Cell<usize>,
+    }
+    impl PartitionText for CountingText {
+        fn len(&self) -> usize {
+            self.tree.byte_len()
+        }
+        fn byte_chunk_at(&self, offset: usize) -> &[u8] {
+            self.seeks.set(self.seeks.get() + 1);
+            self.tree.byte_chunk_at(offset)
+        }
+    }
+
+    let row = "é\n";
+    let text = row.repeat(FORMATTED_TEXT_LEAF_BYTES / row.len() + 1);
+    let blocks = blocks_for_plain_text(&text);
+    let counted = CountingText {
+        tree: FormattedTextTree::try_from_text(text).unwrap(),
+        seeks: Cell::new(0),
+    };
+    validate_block_partition(&counted, &blocks).unwrap();
+    assert_eq!(counted.tree.leaf_count(), 2);
+    assert_eq!(counted.seeks.get(), 2);
+}
+
+#[test]
+fn initial_line_ids_follow_checked_blocks_including_empty_lines() {
+    let mut projection = plain("é\n\n茶\n".to_owned(), Revision(1));
+    assert_eq!(projection.assign_initial_block_ids(7), Ok(11));
+    let lines = projection.hard_lines.to_vec();
+    assert_eq!(lines.len(), 4);
+    for (index, (line, block)) in lines.iter().zip(projection.blocks.items()).enumerate() {
+        assert_eq!(line.id, 7 + index as u64);
+        assert_eq!(line.id, block.id);
+        assert_eq!(line.range, block.range);
+        assert_eq!(line.separator_length, usize::from(index < 3));
+    }
+
+    // Keep the ranges contiguous around a purported separator inside é.
+    let mut malformed = projection.blocks.to_vec();
+    malformed[0].range.end = 1;
+    malformed[1].range.start = 2;
+    projection.blocks = OrderedRangeStore::new(malformed);
+    assert_eq!(
+        projection.assign_initial_block_ids(11),
+        Err(BlockIdentityError::InvalidProjection)
+    );
+    assert_eq!(projection.hard_lines.to_vec(), lines);
+}
+
+#[test]
 fn malformed_current_adapter_partition_is_rejected_before_line_index_rebuild() {
     let mut projection = plain("a\nb".to_owned(), Revision(1));
     let original_lines = projection.hard_lines.clone();

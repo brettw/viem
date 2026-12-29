@@ -153,18 +153,23 @@ impl Document {
             {
                 continue;
             }
-            // A new paragraph or line opened at either outer boundary leaves
-            // the definition's own source intact: it is not an edit of it.
+            // A line opened at either boundary leaves the definition intact.
+            // Map its trailing endings once from the already decoded input.
+            let body = input.text[definition.clone()].trim_end_matches(['\n', '\r']);
+            let body_end = input.source_at(definition.start + body.len());
             let mut boundary_only = true;
             for patch in patches.iter().filter(|patch| source.start <= patch.range.start && patch.range.end <= source.end) {
+                if !patch.range.is_empty() {
+                    boundary_only = false;
+                    break;
+                }
                 let replacement = self.encoding().decode_region(&patch.replacement, patch.range.start)?.text;
-                let trailing = self.state().source.bytes_in(patch.range.end..source.end)
-                    .ok_or(DocumentError::AmbiguousProjection)?;
-                let trailing = self.encoding().decode_region(&trailing, patch.range.end)?.text;
                 let before = patch.range.start == source.start && replacement.ends_with(['\n', '\r']);
-                let after = !trailing.contains(|ch: char| !matches!(ch, '\n' | '\r'))
-                    && replacement.starts_with(['\n', '\r']);
-                boundary_only &= patch.range.is_empty() && (before || after);
+                let after = patch.range.start >= body_end && replacement.starts_with(['\n', '\r']);
+                if !before && !after {
+                    boundary_only = false;
+                    break;
+                }
             }
             if boundary_only {
                 continue;
