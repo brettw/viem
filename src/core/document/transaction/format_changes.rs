@@ -200,11 +200,7 @@ impl Document {
                 .replace(0, bom.len(), Vec::new())
                 .unwrap()
         };
-        self.prepare_source_metadata_candidate(
-            source,
-            self.state().file_format,
-            self.text().to_owned(),
-        )
+        self.prepare_source_metadata_candidate(source, self.state().file_format)
     }
 
     pub(super) fn prepare_encoding(
@@ -260,7 +256,14 @@ impl Document {
             self.state().line_ending_evidence,
             revision,
         )?;
-        let edits = formatted_text_difference(self.text(), candidate.projection.text());
+        let edits = if candidate.projection.try_reuse_text_tree(self.projection()) {
+            Vec::new()
+        } else {
+            vec![TextEdit::new(
+                0..self.text_len(),
+                candidate.projection.text_tree().flatten(),
+            )]
+        };
         candidate
             .projection
             .install_persistent_text_edits(self.projection(), &edits)
@@ -375,12 +378,5 @@ impl Document {
             self.next_projected_block_id,
             PreparedPublication::State(candidate),
         ))
-    }
-}
-fn formatted_text_difference(before: &str, after: &str) -> Vec<TextEdit> {
-    if before == after {
-        Vec::new()
-    } else {
-        vec![TextEdit::new(0..before.len(), after)]
     }
 }

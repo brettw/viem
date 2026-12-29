@@ -10833,26 +10833,6 @@ pub unsafe extern "C" fn viem_core_view_end_style_edit_group(
     })
 }
 
-fn core_snapshot_bytes(
-    handle: ViemCoreHandle,
-    expected_revision: u64,
-    source: bool,
-) -> Result<Vec<u8>, ViemStatus> {
-    with_core(handle, |core| {
-        // Source is buffer-wide and identified by the buffer's revision;
-        // formatted text answers for the last view addressed.
-        if source {
-            core.focus_buffer();
-        }
-        validate_revision(core.document(), expected_revision)?;
-        Ok(if source {
-            core.document().source_bytes()
-        } else {
-            core.document().text().as_bytes().to_vec()
-        })
-    })
-}
-
 unsafe fn copy_core_snapshot_bytes(
     handle: ViemCoreHandle,
     expected_revision: u64,
@@ -10875,20 +10855,48 @@ unsafe fn copy_core_snapshot_bytes(
             return Err(ViemStatus::InvalidArgument);
         }
         unsafe { out_required.write(0) };
-        let bytes = core_snapshot_bytes(handle, expected_revision, source)?;
-        let required = u64::try_from(bytes.len()).map_err(|_| ViemStatus::LengthOverflow)?;
-        unsafe { out_required.write(required) };
-        if capacity < bytes.len() {
-            return Err(ViemStatus::BufferTooSmall);
-        }
-        if bytes.is_empty() {
-            return Ok(());
-        }
-        if output.is_null() {
-            return Err(ViemStatus::NullPointer);
-        }
-        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), output, bytes.len()) };
-        Ok(())
+        with_core(handle, |core| {
+            // Source is buffer-wide. Formatted text answers for the last view addressed.
+            if source {
+                core.focus_buffer();
+            }
+            let document = core.document();
+            validate_revision(document, expected_revision)?;
+            let len = if source {
+                document.source_byte_len()
+            } else {
+                document.text_len()
+            };
+            let required = u64::try_from(len).map_err(|_| ViemStatus::LengthOverflow)?;
+            unsafe { out_required.write(required) };
+            if capacity < len {
+                return Err(ViemStatus::BufferTooSmall);
+            }
+            if len == 0 {
+                return Ok(());
+            }
+            if source {
+                let bytes = document.source_bytes();
+                if bytes.len() != len {
+                    return Err(ViemStatus::InternalError);
+                }
+                unsafe { copy_output(&bytes, output) };
+            } else {
+                // The checked capacity covers this entire immutable snapshot.
+                // Each successive chunk writes its own disjoint byte range.
+                let mut at = 0;
+                document
+                    .projection()
+                    .text_tree()
+                    .all_chunks(&(0..len), |chunk| {
+                        unsafe { copy_output(chunk.as_bytes(), output.add(at)) };
+                        at += chunk.len();
+                        true
+                    })
+                    .map_err(|_| ViemStatus::InternalError)?;
+            }
+            Ok(())
+        })
     })
 }
 
@@ -11452,6 +11460,48 @@ mod tests {
             super::viem_effect_batch_release(0),
             ViemStatus::InvalidHandle
         );
+    }
+
+    #[test]
+    fn formatted_snapshot_copies_whole_utf8_without_flattening_or_partial_writes() {
+        use crate::document::{measure_document_work, FORMATTED_TEXT_BUFFER_BYTES};
+
+        let text = format!("{}🙂\0é", "x".repeat(FORMATTED_TEXT_BUFFER_BYTES - 1));
+        let document = Document::new(&text);
+        let revision = document.revision().0;
+        let handle = register_core(Core::new(document)).unwrap();
+        let mut output = vec![0xaa; text.len() + 1];
+        let mut required = 0;
+        let (_, work) = measure_document_work(|| {
+            for capacity in [0, text.len() - 1, output.len()] {
+                let target = if capacity == 0 {
+                    ptr::null_mut()
+                } else {
+                    output.as_mut_ptr()
+                };
+                // The declared capacity fits the allocation, separate from required.
+                let status = unsafe {
+                    super::viem_core_copy_formatted_utf8(
+                        handle,
+                        revision,
+                        target,
+                        capacity as u64,
+                        &mut required,
+                    )
+                };
+                assert_eq!(required, text.len() as u64);
+                if capacity < text.len() {
+                    assert_eq!(status, ViemStatus::BufferTooSmall);
+                    assert!(output.iter().all(|&byte| byte == 0xaa));
+                } else {
+                    assert_eq!(status, ViemStatus::Ok);
+                    assert_eq!(&output[..text.len()], text.as_bytes());
+                    assert_eq!(output[text.len()], 0xaa);
+                }
+            }
+        });
+        assert_eq!(work.formatted_compatibility_materialized_bytes, 0);
+        assert_eq!(viem_core_destroy(handle), ViemStatus::Ok);
     }
 
     #[test]

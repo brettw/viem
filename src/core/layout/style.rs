@@ -197,18 +197,6 @@ pub struct DocumentStyleInput<'a> {
     pub document_style: &'a DocumentStyleAssignment,
 }
 
-impl<'a> From<&'a FormattedDocument> for DocumentStyleInput<'a> {
-    fn from(document: &'a FormattedDocument) -> Self {
-        Self {
-            text: document.text(),
-            blocks: document.blocks(),
-            style_spans: document.style_spans(),
-            style_sheet: document.style_sheet(),
-            document_style: document.document_style(),
-        }
-    }
-}
-
 /// The cascade itself never needs to read document text. Keep its inputs
 /// separate from [`DocumentStyleInput`] so a regional resolve can validate
 /// global byte boundaries against the persistent text tree without first

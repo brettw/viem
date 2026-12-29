@@ -88,12 +88,12 @@ impl MarkdownWriter {
     }
 }
 pub(super) fn markdown_document(document: &FormattedDocument) -> String {
-    let semantic = document;
+    let text = document.scan_text();
     let mut output = MarkdownWriter::new();
-    let blocks = semantic.blocks();
+    let blocks = document.blocks();
     let has_containers = blocks.iter().any(|block| !block.containers.is_empty());
     if has_containers {
-        containers::write(semantic, blocks, &mut output);
+        containers::write(document, &text, blocks, &mut output);
     }
     let mut index = if has_containers { blocks.len() } else { 0 };
     while index < blocks.len() {
@@ -114,16 +114,14 @@ pub(super) fn markdown_document(document: &FormattedDocument) -> String {
             let start = block.range.start;
             // One block is one paragraph, even when a fence/pre contains
             // several hard lines. Adjacent code paragraphs stay distinct.
-            let text = &semantic.text()[block.range.clone()];
-            {
-                let fence = "`".repeat(longest_run(text, '`').max(2) + 1);
-                output.push_str(&fence);
-                output.push_str(fence_language(block));
-                output.push('\n');
-                output.text(text, start, TextSpelling::Literal);
-                output.push('\n');
-                output.push_str(&fence);
-            }
+            let body = &text[block.range.clone()];
+            let fence = "`".repeat(longest_run(body, '`').max(2) + 1);
+            output.push_str(&fence);
+            output.push_str(fence_language(block));
+            output.push('\n');
+            output.text(body, start, TextSpelling::Literal);
+            output.push('\n');
+            output.push_str(&fence);
             index += 1;
             continue;
         }
@@ -161,14 +159,19 @@ pub(super) fn markdown_document(document: &FormattedDocument) -> String {
         // Container syntax (especially >) does not make its first visible
         // text safe from Markdown's paragraph/list marker grammar.
         output.line_prefix = MarkdownLinePrefix::Empty;
-        inline(semantic, body, &mut output);
+        inline(document, &text, body, &mut output);
         output.push_str(&close);
         index += 1;
     }
     output.source
 }
 
-fn inline(document: &FormattedDocument, range: Range<usize>, output: &mut MarkdownWriter) {
+fn inline(
+    document: &FormattedDocument,
+    text: &str,
+    range: Range<usize>,
+    output: &mut MarkdownWriter,
+) {
     let spans = document.style_spans_for_region(&range);
     let mut boundaries = BTreeSet::from([range.start, range.end]);
     for span in &spans {
@@ -203,10 +206,7 @@ fn inline(document: &FormattedDocument, range: Range<usize>, output: &mut Markdo
                 _ => {}
             }
         }
-        let text = &document.text()[at..pair[1]];
-        {
-            markdown_inline_text(text, at, properties, code, output);
-        }
+        markdown_inline_text(&text[at..pair[1]], at, properties, code, output);
     }
 }
 fn markdown_inline_text(

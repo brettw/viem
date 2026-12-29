@@ -4191,6 +4191,28 @@ mod tests {
     }
 
     #[test]
+    fn lossless_metadata_changes_preserve_large_text_without_flattening() {
+        let text = format!("{}é", "x".repeat(super::FORMATTED_TEXT_BUFFER_BYTES));
+        let mut document = Document::new(&text);
+        let original = document.projection().text_tree().clone();
+        let (_, work) = super::measure_document_work(|| {
+            document.set_bom_policy(BomPolicy::Always).unwrap();
+            document.set_encoding(Encoding::Utf16Le).unwrap();
+        });
+        assert_eq!(work.formatted_compatibility_materialized_bytes, 0);
+        assert!(original.shares_root_with(document.projection().text_tree()));
+        let mut expected = vec![0xff, 0xfe];
+        expected.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+        assert_eq!(document.source_bytes(), expected);
+        assert!(document.undo());
+        assert!(document.undo());
+        assert_eq!(document.source_bytes(), text.as_bytes());
+        assert!(document.redo());
+        assert!(document.redo());
+        assert_eq!(document.source_bytes(), expected);
+    }
+
+    #[test]
     fn bom_changes_are_explicit_and_undoable() {
         let mut document = Document::new("abc");
         document.set_bom_policy(BomPolicy::Always).unwrap();

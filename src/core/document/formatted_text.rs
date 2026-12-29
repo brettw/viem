@@ -497,7 +497,7 @@ impl FormattedTextTree {
     }
 
     /// Visit the UTF-8 fragments of a range in order, stopping on the first false result.
-    pub(super) fn all_chunks(
+    pub(crate) fn all_chunks(
         &self,
         range: &Range<usize>,
         mut test: impl FnMut(&str) -> bool,

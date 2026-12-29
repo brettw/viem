@@ -125,6 +125,27 @@ mod markdown_text_tests {
     }
 
     #[test]
+    fn markdown_serialization_reuses_one_transient_scan_across_blocks() {
+        let body = "x".repeat(FORMATTED_TEXT_BUFFER_BYTES);
+        for prefix in ["", "> "] {
+            let source = format!("{prefix}**first**\n{prefix}\n{prefix}{body}é\n{prefix}\n{prefix}last");
+            let doc = Document::from_bytes(source.into_bytes(), Encoding::Utf8, Format::Markdown)
+                .unwrap();
+            let (saved, work) = measure_document_work(|| {
+                crate::document::markdown_serialization::markdown_document(doc.projection())
+            });
+            assert!(saved.contains("**first**"));
+            assert!(saved.contains(&format!("{body}é")));
+            assert!(saved.contains("last"));
+            assert!(work.formatted_compatibility_materialized_bytes <= doc.text_len());
+            assert!(!doc.projection().compatibility_text_is_materialized());
+            let fresh = Document::from_bytes(saved.into_bytes(), Encoding::Utf8, Format::Markdown)
+                .unwrap();
+            assert!(doc.projection().text_tree().content_eq(fresh.projection().text_tree()));
+        }
+    }
+
+    #[test]
     fn cross_cell_reprojection_reuses_the_table_scans_and_keeps_the_separator() {
         let large = "x".repeat(FORMATTED_TEXT_BUFFER_BYTES);
         let source = format!("| A | B |\n| - | - |\n| {large}é | 🙂 |");

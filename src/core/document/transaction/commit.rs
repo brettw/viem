@@ -824,7 +824,6 @@ impl Document {
         &self,
         source: super::super::source::SourceSnapshot,
         file_format: FileFormat,
-        expected_text: String,
     ) -> Result<PreparedModelTransaction, ModelTransactionError> {
         if source.bytes() == self.state().source.bytes() && file_format == self.state().file_format
         {
@@ -843,17 +842,21 @@ impl Document {
             evidence,
             after_revision,
         )?;
-        if candidate.projection.text() != expected_text
-            || !candidate
-                .projection
-                .has_same_hard_line_structure(self.projection())
+        if !candidate
+            .projection
+            .has_same_hard_line_structure(self.projection())
         {
             return Err(DocumentError::VerificationFailed.into());
         }
         candidate
             .projection
             .install_unchanged_text_storage(self.projection())
-            .map_err(DocumentError::FormattedTextStorage)?;
+            .map_err(|error| match error {
+                crate::document::FormattedTextError::ResultTextMismatch => {
+                    DocumentError::VerificationFailed
+                }
+                other => DocumentError::FormattedTextStorage(other),
+            })?;
         candidate
             .projection
             .install_unchanged_block_ids(self.projection())

@@ -235,7 +235,7 @@ impl ClipboardFragment {
         let input = super::super::line_endings::normalize(&decoded, FileFormat::Unix);
         let projection =
             super::super::html::project_fragment(&input, Revision(0), decoded.bom_len, bytes.len());
-        let text = projection.text().to_owned();
+        let text = projection.scan_text().into_owned();
         let range = 0..text.len();
         let (character_runs, paragraph_runs) = style_runs(&projection, &range)?;
         let export = Export {
@@ -292,7 +292,11 @@ impl ClipboardFragment {
                 format,
                 file_format,
             )?;
-            if document.text() != value.source_plain_text {
+            if !document
+                .projection()
+                .text_tree()
+                .content_eq_str(&value.source_plain_text)
+            {
                 return Err(DocumentError::UnsupportedFormatting);
             }
             let mut expected = document
@@ -439,11 +443,16 @@ impl ClipboardFragment {
             format,
             file_format,
         )?;
-        if document.text() != original.source_plain_text || !original.source_segments.is_empty() {
+        if !original.source_segments.is_empty()
+            || !document
+                .projection()
+                .text_tree()
+                .content_eq_str(&original.source_plain_text)
+        {
             return Err(DocumentError::UnsupportedFormatting);
         }
         let (text, edits) = super::input_context::rewrite_quotes(
-            document.text(),
+            &original.source_plain_text,
             previous,
             |at, _| document.quote_context(at, BoundaryAffinity::Downstream),
             &mut quote,
@@ -2943,6 +2952,20 @@ mod tests {
             assert!(style.bold);
             assert_eq!(style.slant, super::super::super::FontSlant::Italic);
         }
+    }
+
+    #[test]
+    fn quote_transform_reuses_verified_clipboard_text() {
+        use crate::document::{measure_document_work, FORMATTED_TEXT_BUFFER_BYTES};
+
+        let text = format!("{}'é", "x".repeat(FORMATTED_TEXT_BUFFER_BYTES));
+        let document = open(text.as_bytes(), Format::PlainText);
+        let fragment = document.clipboard_fragment(0..text.len()).unwrap();
+        let ((plain, _), work) = measure_document_work(|| {
+            fragment.transform_quotes(None, |ch, _| ch).unwrap()
+        });
+        assert_eq!(plain, text);
+        assert_eq!(work.formatted_compatibility_materialized_bytes, 0);
     }
 
     #[test]

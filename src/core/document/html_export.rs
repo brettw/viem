@@ -348,6 +348,13 @@ fn close_containers(output: &mut String, containers: &[ContainerLayoutStyle]) {
     }
 }
 
+struct RenderContext<'a> {
+    document: &'a FormattedDocument,
+    text: &'a str,
+    styles: &'a DocumentLayoutStyles,
+    links: &'a [ExportLink],
+}
+
 fn render_projection(
     document: &FormattedDocument,
     literal: bool,
@@ -355,6 +362,13 @@ fn render_projection(
     tabstop: u32,
 ) -> Result<String, DocumentStyleError> {
     let styles = DocumentLayoutStyles::resolve(document)?;
+    let text = document.scan_text();
+    let context = RenderContext {
+        document,
+        text: &text,
+        styles: &styles,
+        links,
+    };
     let mut classes = CssClasses::default();
     let mut root = character(&styles.default_shaping_style, &styles.default_paint);
     root.background = Some(styles.canvas_background);
@@ -383,14 +397,7 @@ fn render_projection(
             .map(paragraph_css)
             .unwrap_or_default();
         output.push_str(&format!("<pre dir=\"auto\"{}><code>", attribute(&css)));
-        write_runs(
-            &mut output,
-            document,
-            &styles,
-            0..document.text_len(),
-            links,
-            &mut classes,
-        );
+        write_runs(&mut output, &context, 0..document.text_len(), &mut classes);
         output.push_str("</code></pre>\n");
     } else {
         let numbers = super::markdown_serialization::containers::numbering(document.blocks());
@@ -488,7 +495,7 @@ fn render_projection(
                 }
             }
             if let Some(table) = table {
-                write_table(&mut output, document, &styles, table, links, &mut classes);
+                write_table(&mut output, &context, table, &mut classes);
                 previous = path;
                 continue;
             }
@@ -532,10 +539,8 @@ fn render_projection(
                 } else {
                     write_runs(
                         &mut output,
-                        document,
-                        &styles,
+                        &context,
                         paragraph.text_range.clone(),
-                        links,
                         &mut classes,
                     );
                 }
@@ -554,13 +559,12 @@ fn render_projection(
 
 fn write_table(
     output: &mut String,
-    document: &FormattedDocument,
-    styles: &DocumentLayoutStyles,
+    context: &RenderContext<'_>,
     table: &super::MarkdownTable,
-    links: &[ExportLink],
     classes: &mut CssClasses,
 ) {
     use super::{TableAlignment, TableVerticalAlignment, TableWidth};
+    let styles = context.styles;
     let html = table.html.as_ref();
     let direction = if html.is_some_and(|t| t.rtl) {
         " dir=\"rtl\""
@@ -577,7 +581,7 @@ fn write_table(
     ));
     if let Some(range) = table.caption_range() {
         output.push_str("<caption>");
-        write_cell_content(output, document, styles, range, links, classes);
+        write_cell_content(output, context, range, classes);
         output.push_str("</caption>\n");
     }
     if let Some(html) = html {
@@ -703,28 +707,20 @@ fn write_table(
                 let child_start = nested
                     .caption_range()
                     .map_or(nested.range.start, |caption| caption.start);
-                let text = document.text().as_bytes();
+                let text = context.text.as_bytes();
                 let end = if child_start > start && text[child_start - 1] == b'\n' {
                     child_start - 1
                 } else {
                     child_start
                 };
-                write_cell_blocks(output, document, styles, cell, start..end, links, classes);
-                write_table(output, document, styles, nested, links, classes);
+                write_cell_blocks(output, context, cell, start..end, classes);
+                write_table(output, context, nested, classes);
                 start = nested.range.end;
                 if start < cell.range.end && text[start] == b'\n' {
                     start += 1;
                 }
             }
-            write_cell_blocks(
-                output,
-                document,
-                styles,
-                cell,
-                start..cell.range.end,
-                links,
-                classes,
-            );
+            write_cell_blocks(output, context, cell, start..cell.range.end, classes);
             output.push_str(&format!("</{tag}>"));
         }
         output.push_str("</tr>\n");
@@ -737,11 +733,9 @@ fn write_table(
 
 fn write_cell_blocks(
     output: &mut String,
-    document: &FormattedDocument,
-    styles: &DocumentLayoutStyles,
+    context: &RenderContext<'_>,
     cell: &super::MarkdownTableCell,
     range: Range<usize>,
-    links: &[ExportLink],
     classes: &mut CssClasses,
 ) {
     use super::HtmlTableBlockKind as Kind;
@@ -756,7 +750,7 @@ fn write_cell_blocks(
     let blocks = &blocks[first..last];
     // A plain cell also covers explicit inline breaks, which remain <br>.
     if blocks.is_empty() || blocks.iter().all(|b| b.kind == Kind::Paragraph) {
-        write_cell_content(output, document, styles, range, links, classes);
+        write_cell_content(output, context, range, classes);
         return;
     }
     let mut list = None;
@@ -786,10 +780,10 @@ fn write_cell_blocks(
         output.push_str(&format!("<{tag}>"));
         if block.kind == Kind::Code {
             output.push_str("<code>");
-            write_runs(output, document, styles, part, links, classes);
+            write_runs(output, context, part, classes);
             output.push_str("</code>");
         } else {
-            write_cell_content(output, document, styles, part, links, classes);
+            write_cell_content(output, context, part, classes);
         }
         output.push_str(&format!("</{tag}>"));
     }
@@ -800,32 +794,30 @@ fn write_cell_blocks(
 
 fn write_cell_content(
     output: &mut String,
-    document: &FormattedDocument,
-    styles: &DocumentLayoutStyles,
+    context: &RenderContext<'_>,
     range: Range<usize>,
-    links: &[ExportLink],
     classes: &mut CssClasses,
 ) {
     if range.is_empty() {
         return;
     }
     let mut start = range.start;
-    for at in document.hard_breaks_for_region(&range) {
-        write_runs(output, document, styles, start..at, links, classes);
+    for at in context.document.hard_breaks_for_region(&range) {
+        write_runs(output, context, start..at, classes);
         output.push_str("<br>");
         start = at + 1;
     }
-    write_runs(output, document, styles, start..range.end, links, classes);
+    write_runs(output, context, start..range.end, classes);
 }
 
 fn write_runs(
     output: &mut String,
-    document: &FormattedDocument,
-    styles: &DocumentLayoutStyles,
+    context: &RenderContext<'_>,
     range: Range<usize>,
-    links: &[ExportLink],
     classes: &mut CssClasses,
 ) {
+    let styles = context.styles;
+    let links = context.links;
     let mut boundaries = BTreeSet::from([range.start, range.end]);
     let shape_start = styles
         .shaping_runs
@@ -855,7 +847,7 @@ fn write_runs(
         boundaries.insert(link.range.start.max(range.start));
         boundaries.insert(link.range.end.min(range.end));
     }
-    let images = document.inline_images_for_region(&range);
+    let images = context.document.inline_images_for_region(&range);
     for image in &images {
         boundaries.insert(image.range.start);
         boundaries.insert(image.range.end);
@@ -915,7 +907,7 @@ fn write_runs(
             "<span class=\"c{}\"{}>{}</span>",
             classes.intern(super::html::character_css(&properties)),
             language,
-            escape(&document.text()[pair[0]..pair[1]])
+            escape(&context.text[pair[0]..pair[1]])
         ));
         if link.is_some() {
             output.push_str("</a>");
@@ -945,6 +937,22 @@ mod tests {
     }
     fn html(document: &Document) -> String {
         String::from_utf8(document.prepare_html_export().render().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn html_export_reuses_one_transient_scan_across_paragraphs_and_tables() {
+        use crate::document::{measure_document_work, FORMATTED_TEXT_BUFFER_BYTES};
+
+        let body = "x".repeat(FORMATTED_TEXT_BUFFER_BYTES);
+        let source = format!("**first**\n\n{body}é\n\n| last |\n| --- |\n| a & b |");
+        let doc = open(&source, Format::Markdown);
+        let (output, work) = measure_document_work(|| html(&doc));
+        assert!(output.contains("first"));
+        assert!(output.contains(&format!("{body}é")));
+        assert!(output.contains("<table"));
+        assert!(output.contains("a &amp; b"));
+        assert!(work.formatted_compatibility_materialized_bytes <= doc.text_len());
+        assert!(!doc.projection().compatibility_text_is_materialized());
     }
 
     #[test]

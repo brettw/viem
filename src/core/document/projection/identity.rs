@@ -178,16 +178,25 @@ impl FormattedDocument {
         Ok(next_id)
     }
 
+    /// Share only the rope when the bytes match. Subsequent splice verification
+    /// can then check root identity without walking the text again.
+    pub(in crate::document) fn try_reuse_text_tree(&mut self, previous: &Self) -> bool {
+        if !self.text.content_eq(&previous.text) {
+            return false;
+        }
+        self.text = previous.text.clone();
+        true
+    }
+
     /// Reuse both canonical rope and compatibility flat storage when a full
     /// projection verified that the formatted text is byte-identical.
     pub(crate) fn install_unchanged_text_storage(
         &mut self,
         previous: &Self,
     ) -> Result<(), FormattedTextError> {
-        if !self.text.content_eq(&previous.text) {
+        if !self.try_reuse_text_tree(previous) {
             return Err(FormattedTextError::ResultTextMismatch);
         }
-        self.text = previous.text.clone();
         self.flat_text = previous.flat_text.clone();
         if self.hard_lines == previous.hard_lines {
             self.comment_context_cache = super::super::comment_context::prefix_cache(

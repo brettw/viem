@@ -7,14 +7,9 @@ As you complete items, remove them from this file (don’t keep them marked “d
 ## Structure
 
 - **Drop `FormattedDocument`'s lazy flat-text copy** so history can't retain
-  a second copy of each flattened snapshot. There are 15 production calls
-  remaining in 13 functions across 8 files. Keep each step
-  independently testable and mergeable. Remove completed steps as you go.
+  a second copy of each flattened snapshot. Keep each step independently
+  testable and mergeable. Remove completed steps as you go.
 
-  5. **Whole-document consumers (15 calls).** Migrate HTML export, Markdown
-     serialization, clipboard and encoding conversion, layout style input
-     and FFI snapshot copying. Where an operation needs all the text, allow
-     one transient copy per snapshot and reuse it across loops.
   6. **Tests and diagnostics.** Migrate the 4,361 test calls, examples and
      diagnostic tools to an explicit owned-text accessor in a separate
      mechanical change. Integration tests use the ordinary library, so the

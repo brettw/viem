@@ -59,11 +59,6 @@ pub(in crate::document) fn numbering(blocks: &[Block]) -> BTreeMap<ContainerIden
     numbers
 }
 
-pub(super) fn write(document: &FormattedDocument, blocks: &[Block], output: &mut MarkdownWriter) {
-    let numbers = numbering(blocks);
-    markdown(document, blocks, &numbers, output);
-}
-
 fn prefix(
     path: &[ContainerMembership],
     numbers: &BTreeMap<ContainerIdentity, (bool, u64)>,
@@ -94,12 +89,14 @@ fn prefix(
     }
     value
 }
-fn markdown(
+
+pub(super) fn write(
     document: &FormattedDocument,
+    text: &str,
     blocks: &[Block],
-    numbers: &BTreeMap<ContainerIdentity, (bool, u64)>,
     output: &mut MarkdownWriter,
 ) {
+    let numbers = numbering(blocks);
     for (index, block) in blocks.iter().enumerate() {
         let path = block.containers.as_ref();
         if index > 0 {
@@ -121,7 +118,7 @@ fn markdown(
                 || (!new_item && (heading(previous).is_none() || item(path).is_some()))
                 || (new_item && (block.list_loose || numbered_start_needs_break));
             if separate {
-                output.push_str(&prefix(&path[..common], numbers, false));
+                output.push_str(&prefix(&path[..common], &numbers, false));
                 output.push('\n');
             }
         }
@@ -134,8 +131,8 @@ fn markdown(
         {
             output.push_str(&format!("> [!{}]\n", kind.marker_name()));
         }
-        let opening = prefix(path, numbers, true);
-        let continuation = prefix(path, numbers, false);
+        let opening = prefix(path, &numbers, true);
+        let continuation = prefix(path, &numbers, false);
         output.push_str(&opening);
         if let Some(checked) = block.task_checkbox {
             output.push_str(if checked { "[x] " } else { "[ ] " });
@@ -146,7 +143,7 @@ fn markdown(
             .any(|m| m.container.kind == ContainerKind::CodeBlock)
             || block.style.is_code_block()
         {
-            let text = &document.text()[block.range.clone()];
+            let text = &text[block.range.clone()];
             let fence = "`".repeat(longest_run(text, '`').max(2) + 1);
             output.push_str(&fence);
             output.push_str(fence_language(block));
@@ -168,7 +165,7 @@ fn markdown(
                 output.push_str(&format!("{} ", "#".repeat(usize::from(level))));
             }
             output.line_prefix = MarkdownLinePrefix::Empty;
-            inline(document, block.range.clone(), output);
+            inline(document, text, block.range.clone(), output);
         }
     }
 }
