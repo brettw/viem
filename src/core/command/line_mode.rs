@@ -445,7 +445,7 @@ mod status_tests {
                 )
                 .unwrap();
                 let mut commands = super::CommandInterpreter::new();
-                let at = document.text().find('j').unwrap();
+                let at = document.owned_text().find('j').unwrap();
                 assert!(commands.set_cursor(&document, at));
                 let before_revision = document.revision();
                 let location = commands.physical_line_location(&document).unwrap();
@@ -461,7 +461,7 @@ mod status_tests {
                 assert_eq!(commands.cursor(), at);
                 assert_eq!(document.source_bytes(), bytes);
                 assert_eq!(document.revision(), before_revision);
-                assert!(commands.set_cursor(&document, document.text().find('z').unwrap()));
+                assert!(commands.set_cursor(&document, document.owned_text().find('z').unwrap()));
                 let after = commands.physical_line_location(&document).unwrap();
                 assert_eq!((after.line, after.column), (Some(3), 10));
             }
@@ -474,7 +474,7 @@ mod status_tests {
         let source = b"first\n\n&fjlig;z".to_vec();
         let document =
             Document::from_bytes(source.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-        let at = document.text().find('j').unwrap();
+        let at = document.owned_text().find('j').unwrap();
         let mut core = Core::new(document);
         let view = core.add_view(MockTextMeasurementProvider::new(), 500.0, 200.0);
         core.handle(

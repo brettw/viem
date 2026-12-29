@@ -21,11 +21,11 @@ fn mixed_semantic_style_extends_only_the_selected_text() {
         ("alpha **beta**", 3..10, SemanticInlineStyle::Strong, "alp<strong>ha </strong>**beta**"),
     ] {
         let mut document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
-        let text = document.text().to_owned();
+        let text = document.owned_text();
         let before_styles = document.projection().style_spans().to_vec();
         document.set_semantic_style(range, style, true).unwrap();
         assert_eq!(document.source_bytes(), expected.as_bytes(), "{source}");
-        assert_eq!(document.text(), text);
+        assert_eq!(document.owned_text(), text);
         assert_eq!(document.history_status().node_count, 2);
         let after_styles = document.projection().style_spans().to_vec();
         assert_eq!(
@@ -33,7 +33,7 @@ fn mixed_semantic_style_extends_only_the_selected_text() {
             after_styles.iter().filter(|span| span.application != StyleApplication::Semantic(style)).collect::<Vec<_>>(),
         );
         let reopened = Document::from_bytes(document.source_bytes(), Encoding::Utf8, Format::Markdown).unwrap();
-        assert_eq!(reopened.text(), text);
+        assert_eq!(reopened.owned_text(), text);
         assert_eq!(reopened.projection().style_spans(), after_styles);
         assert!(document.undo());
         assert_eq!(document.source_bytes(), source.as_bytes());
@@ -63,7 +63,7 @@ fn preparing_discontiguous_edits_is_nonmutating_and_retains_exact_maps() {
         .unwrap();
 
     assert_eq!(document.source_bytes(), before_source);
-    assert_eq!(document.text(), "aa MID zz");
+    assert_eq!(document.owned_text(), "aa MID zz");
     assert_eq!(document.history_status(), before_history);
     assert_eq!(prepared.before_revision(), document.revision());
     assert_ne!(prepared.after_revision(), document.revision());
@@ -106,12 +106,12 @@ fn committing_a_prepared_batch_is_one_atomic_undo_unit() {
     let after_revision = prepared.after_revision();
     let committed = document.commit_model_transaction(prepared).unwrap();
 
-    assert_eq!(document.text(), "alpha MID !");
+    assert_eq!(document.owned_text(), "alpha MID !");
     assert_eq!(document.revision(), after_revision);
     assert_eq!(committed.after_revision(), after_revision);
     assert_eq!(document.history_status().node_count, 2);
     assert!(document.undo());
-    assert_eq!(document.text(), "aa MID zz");
+    assert_eq!(document.owned_text(), "aa MID zz");
     assert!(!document.undo());
 }
 
@@ -145,7 +145,7 @@ fn stale_and_wrong_document_commits_are_non_destructive() {
     ));
     assert_eq!(other.source_bytes(), other_source);
     assert_eq!(other.history_status(), other_history);
-    assert_eq!(owner.text(), "owner");
+    assert_eq!(owner.owned_text(), "owner");
 }
 
 #[test]
@@ -222,7 +222,7 @@ fn semantic_style_and_fileformat_requests_prepare_before_publication() {
     assert_eq!(conversion.summary().source_patches().len(), 2);
     text.commit_model_transaction(conversion).unwrap();
     assert_eq!(text.source_bytes(), b"one\r\ntwo\r\n");
-    assert_eq!(text.text(), "one\ntwo\n");
+    assert_eq!(text.owned_text(), "one\ntwo\n");
 }
 
 #[test]
@@ -238,12 +238,12 @@ fn history_navigation_is_prepared_without_rerunning_an_edit() {
             navigation: HistoryNavigationRequest::Undo,
         })
         .unwrap();
-    assert_eq!(document.text(), "ab");
+    assert_eq!(document.owned_text(), "ab");
     assert_eq!(document.history_status(), before_prepare);
     assert_eq!(prepared.planned_history_navigation().unwrap().from, changed);
 
     let committed = document.commit_model_transaction(prepared).unwrap();
-    assert_eq!(document.text(), "a");
+    assert_eq!(document.owned_text(), "a");
     assert_eq!(
         committed.summary().kind(),
         ModelChangeKind::HistoryNavigation
@@ -260,7 +260,7 @@ fn history_navigation_is_prepared_without_rerunning_an_edit() {
         })
         .unwrap();
     document.commit_model_transaction(redo).unwrap();
-    assert_eq!(document.text(), "ab");
+    assert_eq!(document.owned_text(), "ab");
     assert_eq!(document.history_status().current, changed);
 }
 
@@ -273,7 +273,7 @@ fn fileformat_preparation_reports_literal_break_reinterpretation() {
         FileFormat::Unix,
     )
     .unwrap();
-    assert_eq!(document.text(), "a\rb\n");
+    assert_eq!(document.owned_text(), "a\rb\n");
     let before_source = document.source_bytes();
     let before_history = document.history_status();
     let request = ModelRequest::SetFileFormat {
@@ -315,7 +315,7 @@ fn text_map_closes_over_a_new_grapheme_on_the_left() {
         "\u{301}".len()
     );
     document.commit_model_transaction(prepared).unwrap();
-    assert_eq!(document.text(), "a\u{301}b");
+    assert_eq!(document.owned_text(), "a\u{301}b");
 }
 
 #[test]
@@ -335,7 +335,7 @@ fn text_map_closes_over_a_new_grapheme_on_the_right() {
     // is not legal. Preparation widens only its internal map representation.
     assert_eq!(prepared.summary().formatted_splices()[0].old_range(), 0..0);
     document.commit_model_transaction(prepared).unwrap();
-    assert_eq!(document.text(), format!("{regional_a}{regional_b}x"));
+    assert_eq!(document.owned_text(), format!("{regional_a}{regional_b}x"));
 }
 
 #[test]
@@ -370,7 +370,7 @@ fn grapheme_closure_keeps_stable_content_between_multiple_edits() {
     let mapped_middle = mapped.segments()[0];
     document.commit_model_transaction(prepared).unwrap();
     assert_eq!(
-        &document.text()[mapped_middle.start().offset()..mapped_middle.end().offset()],
+        &document.owned_text()[mapped_middle.start().offset()..mapped_middle.end().offset()],
         "MID"
     );
 }
@@ -408,7 +408,7 @@ fn undo_and_redo_reuse_the_exact_discontiguous_edit_map() {
     assert_eq!(mapped.segments()[0].start().offset(), 3);
     assert_eq!(mapped.segments()[0].end().offset(), 6);
     document.commit_model_transaction(undo).unwrap();
-    assert_eq!(&document.text()[3..6], "MID");
+    assert_eq!(&document.owned_text()[3..6], "MID");
 
     let original_middle = TextRange::new(
         document.text_point(3).unwrap(),
@@ -432,7 +432,7 @@ fn undo_and_redo_reuse_the_exact_discontiguous_edit_map() {
     assert_eq!(mapped.segments()[0].start().offset(), 6);
     assert_eq!(mapped.segments()[0].end().offset(), 9);
     document.commit_model_transaction(redo).unwrap();
-    assert_eq!(&document.text()[6..9], "MID");
+    assert_eq!(&document.owned_text()[6..9], "MID");
 }
 
 #[test]
@@ -443,7 +443,7 @@ fn grouped_history_edge_composes_every_commit_in_the_unit() {
     document.replace(0..1, "LEFT").unwrap();
     document.replace(9..10, "RIGHT").unwrap();
     document.end_edit_group();
-    assert_eq!(document.text(), "LEFT MID RIGHT");
+    assert_eq!(document.owned_text(), "LEFT MID RIGHT");
     assert_eq!(document.history_status().node_count, 2);
 
     let middle = TextRange::new(
@@ -466,7 +466,7 @@ fn grouped_history_edge_composes_every_commit_in_the_unit() {
     assert_eq!(mapped.segments()[0].start().offset(), 2);
     assert_eq!(mapped.segments()[0].end().offset(), 5);
     document.commit_model_transaction(undo).unwrap();
-    assert_eq!(document.text(), "L MID R");
+    assert_eq!(document.owned_text(), "L MID R");
 
     let middle = TextRange::new(
         document.text_point(2).unwrap(),
@@ -495,7 +495,7 @@ fn branch_jump_composes_reverse_to_lca_then_forward_to_target() {
     let left_branch = document.history_status().current;
     document.try_undo().unwrap();
     document.replace(7..9, "!").unwrap();
-    assert_eq!(document.text(), "aa MID !");
+    assert_eq!(document.owned_text(), "aa MID !");
 
     let middle = TextRange::new(
         document.text_point(3).unwrap(),
@@ -516,8 +516,8 @@ fn branch_jump_composes_reverse_to_lca_then_forward_to_target() {
     assert_eq!(mapped.segments()[0].start().offset(), 6);
     assert_eq!(mapped.segments()[0].end().offset(), 9);
     document.commit_model_transaction(jump).unwrap();
-    assert_eq!(document.text(), "alpha MID zz");
-    assert_eq!(&document.text()[6..9], "MID");
+    assert_eq!(document.owned_text(), "alpha MID zz");
+    assert_eq!(&document.owned_text()[6..9], "MID");
 }
 
 #[test]
@@ -557,7 +557,7 @@ fn style_and_fileformat_history_edges_are_revision_changing_identities() {
     text.set_file_format(FileFormat::Dos).unwrap();
     let all = TextRange::new(
         text.text_point(0).unwrap(),
-        text.text_point(text.text().len()).unwrap(),
+        text.text_point(text.text_len()).unwrap(),
     )
     .unwrap();
     let undo_format = text
@@ -593,7 +593,7 @@ fn stale_prepared_history_navigation_cannot_move_the_current_node() {
         Err(ModelTransactionError::StaleRevision { .. })
     ));
     assert_eq!(document.source_bytes(), source);
-    assert_eq!(document.text(), "abc");
+    assert_eq!(document.owned_text(), "abc");
     assert_eq!(document.history_status(), history);
 }
 
@@ -601,7 +601,7 @@ fn stale_prepared_history_navigation_cannot_move_the_current_node() {
 fn undo_map_keeps_grapheme_closed_splices_legal_in_reverse() {
     let mut document = Document::new("ab");
     document.insert(1, "\u{301}").unwrap();
-    assert_eq!(document.text(), "a\u{301}b");
+    assert_eq!(document.owned_text(), "a\u{301}b");
 
     let b_start = "a\u{301}".len();
     let b = TextRange::new(
@@ -622,5 +622,5 @@ fn undo_map_keeps_grapheme_closed_splices_legal_in_reverse() {
     assert_eq!(mapped.segments()[0].start().offset(), 1);
     assert_eq!(mapped.segments()[0].end().offset(), 2);
     document.commit_model_transaction(undo).unwrap();
-    assert_eq!(document.text(), "ab");
+    assert_eq!(document.owned_text(), "ab");
 }

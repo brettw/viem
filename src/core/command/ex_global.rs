@@ -849,13 +849,13 @@ mod tests {
         for row in snapshot.rows[..3].iter().rev() {
             expected.insert(row.text_range.start, 'X');
         }
-        assert_eq!(core.document().text(), expected);
+        assert_eq!(core.document().owned_text(), expected);
         core.handle(
             view,
             crate::CoreEvent::Input(InputEvent::Key(Key::Char('u'))),
         )
         .unwrap();
-        assert_eq!(core.document().text(), original);
+        assert_eq!(core.document().owned_text(), original);
     }
 
     #[test]
@@ -870,7 +870,7 @@ mod tests {
         let mut commands = CommandInterpreter::new();
         let output = commands.execute_ex_command(&mut document, ":2,$g/third/normal iX");
         assert_eq!(output.status, CommandStatus::Complete);
-        assert_eq!(document.text(), "one continuation\nsecond\nXthird");
+        assert_eq!(document.owned_text(), "one continuation\nsecond\nXthird");
         assert_eq!(
             document.source_bytes(),
             b"one\ncontinuation\n\nsecond\n\nXthird"

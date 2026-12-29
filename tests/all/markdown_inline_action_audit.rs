@@ -45,7 +45,7 @@ fn history(
 ) {
     let saved = core.document().source_bytes();
     let reopened = Document::from_bytes(saved.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-    assert_eq!(reopened.text(), expected);
+    assert_eq!(reopened.owned_text(), expected);
     input(core, view, InputEvent::key('u'));
     assert_eq!(core.document().source_bytes(), original.as_bytes());
     input(core, view, InputEvent::Key(Key::Ctrl('r')));
@@ -61,7 +61,7 @@ fn changing_a_link_suffix_at_eof_retains_its_owner_and_title() {
     ] {
         for command in ["C", "cw", "c2w", "cW", "ce", "vlc", "vllc"] {
             let (mut core, view) = open(source);
-            let start = core.document().text().find("link").unwrap();
+            let start = core.document().owned_text().find("link").unwrap();
             place(&mut core, view, start + 2, false);
             for key in command.chars() {
                 input(&mut core, view, InputEvent::key(key));
@@ -80,7 +80,7 @@ fn changing_a_link_suffix_at_eof_retains_its_owner_and_title() {
                     .as_deref(),
                 Some("https://example.com")
             );
-            let expected = core.document().text().to_owned();
+            let expected = core.document().owned_text();
             history(&mut core, view, source, &expected);
         }
     }
@@ -99,7 +99,7 @@ fn native_link_suffix_replacement_retains_destination_and_source_spelling() {
             input(&mut core, view, InputEvent::text("x"));
             input(&mut core, view, InputEvent::Key(Key::Escape));
             let label = format!("{}x", &"link"[..start]);
-            assert_eq!(core.document().text(), label);
+            assert_eq!(core.document().owned_text(), label);
             assert_eq!(
                 core.document().source_bytes(),
                 source.replace("link", &label).as_bytes()
@@ -126,7 +126,7 @@ fn inserting_an_adjacent_link_at_the_first_label_boundary_keeps_both_links() {
         },
     )
     .unwrap();
-    assert_eq!(core.document().text(), "newlink");
+    assert_eq!(core.document().owned_text(), "newlink");
     assert_eq!(
         core.document()
             .link_at(core.document().text_point(0).unwrap())
@@ -156,7 +156,7 @@ fn replacing_across_passive_inline_scopes_retains_the_first_selected_style() {
         for reversed in [false, true] {
             for delete_first in [true, false] {
                 let (mut core, view) = open(source);
-                let old_text = core.document().text().to_owned();
+                let old_text = core.document().owned_text();
                 let old_style = DocumentLayoutStyles::semantic_character_at(
                     core.document().projection(),
                     range.start,
@@ -178,7 +178,7 @@ fn replacing_across_passive_inline_scopes_retains_the_first_selected_style() {
                 input(&mut core, view, InputEvent::Key(Key::Escape));
                 let expected = format!("{}x{}", &old_text[..range.start], &old_text[range.end..]);
                 assert_eq!(
-                    core.document().text(),
+                    core.document().owned_text(),
                     expected,
                     "{range:?}, reversed={reversed}, delete_first={delete_first}"
                 );
@@ -208,7 +208,7 @@ fn putting_multiple_passive_inline_scopes_preserves_each_copied_style() {
     let source = "<ins>under</ins> <sup>sup</sup> <sub>sub</sub>";
     for (start, copied) in [(0, 0..9), (6, 6..13)] {
         let (mut core, view) = open(source);
-        let old_text = core.document().text().to_owned();
+        let old_text = core.document().owned_text();
         let expected_styles = copied
             .clone()
             .map(|at| {
@@ -226,7 +226,7 @@ fn putting_multiple_passive_inline_scopes_preserves_each_copied_style() {
             input(&mut core, view, InputEvent::key(key));
         }
         let expected = format!("{old_text}{}", &old_text[copied]);
-        assert_eq!(core.document().text(), expected);
+        assert_eq!(core.document().owned_text(), expected);
         for (index, expected_style) in expected_styles.into_iter().enumerate() {
             let style = DocumentLayoutStyles::semantic_character_at(
                 core.document().projection(),
@@ -265,7 +265,7 @@ fn copying_passive_inline_scopes_preserves_authored_wrapper_attributes() {
         for key in command.chars() {
             input(&mut core, view, InputEvent::key(key));
         }
-        assert_eq!(core.document().text(), expected);
+        assert_eq!(core.document().owned_text(), expected);
         assert_eq!(
             core.document().source_bytes(),
             format!("{source}{copied_source}").as_bytes()
@@ -285,7 +285,7 @@ fn copying_nested_equal_effect_scopes_keeps_outer_attributes() {
                 input(&mut core, view, InputEvent::key(key));
             }
             let expected = format!("under tail{copied}");
-            assert_eq!(core.document().text(), expected);
+            assert_eq!(core.document().owned_text(), expected);
             assert_eq!(
                 core.document().source_bytes(),
                 format!("{source}<{tag} data-note='keep'><{tag}>{copied}</{tag}></{tag}>")

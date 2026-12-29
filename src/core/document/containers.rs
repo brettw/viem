@@ -446,7 +446,7 @@ mod tests {
             .iter()
             .flat_map(|block| block.containers.iter())
             .all(|member| member.container.style != id));
-        let at = doc.text().find("bo").unwrap();
+        let at = doc.owned_text().find("bo").unwrap();
         assert_eq!(
             projection
                 .selected_named_styles(at..at, BoundaryAffinity::Downstream)

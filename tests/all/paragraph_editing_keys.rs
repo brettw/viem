@@ -78,7 +78,7 @@ fn enter_keeps_heading_style_until_the_end_of_the_heading() {
             let (mut core, view) = open(source, format);
             insert_at(&mut core, view, at);
             input(&mut core, view, InputEvent::Key(Key::Enter));
-            assert_eq!(core.document().text(), expected_text, "{format:?} at {at}");
+            assert_eq!(core.document().owned_text(), expected_text, "{format:?} at {at}");
             assert_eq!(
                 core.document()
                     .projection()
@@ -103,7 +103,7 @@ fn reopen_and_history(core: &mut Editor, view: ViewId, original: &[u8]) {
         core.document().format(),
     )
     .unwrap();
-    assert_eq!(reopened.text(), core.document().text());
+    assert_eq!(reopened.owned_text(), core.document().owned_text());
     assert_eq!(
         reopened
             .projection()
@@ -143,7 +143,7 @@ fn enter_replaces_a_folded_source_break_but_preserves_literal_spaces() {
         let (mut core, view) = open(source, Format::Markdown);
         insert_at(&mut core, view, at);
         input(&mut core, view, InputEvent::Key(Key::Enter));
-        assert_eq!(core.document().text(), expected, "{source:?}");
+        assert_eq!(core.document().owned_text(), expected, "{source:?}");
         assert_eq!(
             core.document().source_bytes(),
             saved.as_bytes(),
@@ -156,7 +156,7 @@ fn enter_replaces_a_folded_source_break_but_preserves_literal_spaces() {
         let (mut core, view) = open(source, Format::Markdown);
         insert_at(&mut core, view, 1);
         input(&mut core, view, InputEvent::Key(Key::Enter));
-        assert_eq!(core.document().text(), "a\nb", "{source:?}");
+        assert_eq!(core.document().owned_text(), "a\nb", "{source:?}");
         input(&mut core, view, InputEvent::Key(Key::Backspace));
         assert_eq!(
             core.document().source_bytes(),
@@ -168,7 +168,7 @@ fn enter_replaces_a_folded_source_break_but_preserves_literal_spaces() {
         let (mut core, view) = open(source, Format::Markdown);
         insert_at(&mut core, view, 1);
         input(&mut core, view, InputEvent::Key(Key::Enter));
-        assert_eq!(core.document().text(), "a\nb", "{source:?}");
+        assert_eq!(core.document().owned_text(), "a\nb", "{source:?}");
         reopen_and_history(&mut core, view, source.as_bytes());
     }
 }
@@ -180,7 +180,7 @@ fn deleting_a_continuation_lines_last_character_keeps_its_folded_space() {
         let (mut core, view) = open(source, Format::Markdown);
         insert_at(&mut core, view, 4);
         input(&mut core, view, InputEvent::Key(Key::Backspace));
-        assert_eq!(core.document().text(), expected);
+        assert_eq!(core.document().owned_text(), expected);
         assert_eq!(core.document().source_bytes(), saved.as_bytes());
         assert_eq!(core.command_state(view).unwrap().cursor(), 3);
         reopen_and_history(&mut core, view, source.as_bytes());
@@ -213,7 +213,7 @@ fn overflowing_ordered_continuations_follow_commonmark_literal_text() {
             let expected = if above {
                 0
             } else {
-                core.document().text().len()
+                core.document().text_len()
             };
             assert_eq!(cursor, expected, "{format:?} above={above}");
             reopen_and_history(&mut core, view, source.as_bytes());
@@ -245,14 +245,14 @@ fn shift_enter_keeps_rich_paragraph_style_and_text_through_reopen_and_history() 
         (Format::Markdown, "> ```\n> αβ👩‍💻xy\n> ```\n\ntail"),
     ] {
         let (mut core, view) = open(source, format);
-        let before_text = core.document().text().to_owned();
+        let before_text = core.document().owned_text();
         let at = "αβ".len();
         let original_style = core.document().projection().blocks()[0].style.clone();
         let count = core.document().projection().blocks().len();
         insert_at(&mut core, view, at);
         input(&mut core, view, InputEvent::Key(Key::ShiftEnter));
         assert_eq!(
-            core.document().text(),
+            core.document().owned_text(),
             format!("{}\n{}", &before_text[..at], &before_text[at..]),
             "{source}"
         );
@@ -296,7 +296,7 @@ fn shift_enter_at_paragraph_edges_keeps_one_paragraph_and_source_modes_insert_li
                 "{format:?} at {at}"
             );
             assert_eq!(
-                core.document().text(),
+                core.document().owned_text(),
                 if at == 0 { "\nabc" } else { "abc\n" }
             );
             reopen_and_history(&mut core, view, source.as_bytes());
@@ -313,7 +313,7 @@ fn shift_enter_at_paragraph_edges_keeps_one_paragraph_and_source_modes_insert_li
         for count in 1..=3 {
             input(&mut core, view, InputEvent::Key(Key::ShiftEnter));
             assert_eq!(
-                core.document().text(),
+                core.document().owned_text(),
                 "\n".repeat(count),
                 "{format:?}, {source:?}"
             );
@@ -324,7 +324,7 @@ fn shift_enter_at_paragraph_edges_keeps_one_paragraph_and_source_modes_insert_li
             );
         }
         input(&mut core, view, InputEvent::text("tail"));
-        assert_eq!(core.document().text(), "\n\n\ntail");
+        assert_eq!(core.document().owned_text(), "\n\n\ntail");
         reopen_and_history(&mut core, view, source.as_bytes());
     }
     for (format, source) in [(Format::PlainText, "abc")] {
@@ -473,8 +473,8 @@ fn empty_structural_owner_keyboard_edits_preserve_neighbors_and_history() {
                 let reopened =
                     Document::from_bytes(empty_bytes, Encoding::Utf8, Format::Markdown).unwrap();
                 assert_eq!(
-                    reopened.text(),
-                    core.document().text(),
+                    reopened.owned_text(),
+                    core.document().owned_text(),
                     "{source:?} {key:?}"
                 );
                 assert_eq!(
@@ -494,11 +494,11 @@ fn empty_structural_owner_keyboard_edits_preserve_neighbors_and_history() {
                 );
                 input(&mut core, view, InputEvent::text("X"));
                 assert!(
-                    core.document().text().starts_with("Before\n"),
+                    core.document().owned_text().starts_with("Before\n"),
                     "{source:?} {key:?}"
                 );
                 assert!(
-                    core.document().text().ends_with("\nAfter"),
+                    core.document().owned_text().ends_with("\nAfter"),
                     "{source:?} {key:?}"
                 );
                 assert!(
@@ -563,7 +563,7 @@ fn empty_quote_enter_and_list_backspace_reset_while_other_block_backspace_joins(
         (Format::Markdown, "> ", 0, true, ""),
     ] {
         let (mut core, view) = open(source, format);
-        assert_eq!(core.document().text(), expected, "fixture {source}");
+        assert_eq!(core.document().owned_text(), expected, "fixture {source}");
         insert_at(&mut core, view, at);
         input(
             &mut core,
@@ -578,7 +578,7 @@ fn empty_quote_enter_and_list_backspace_reset_while_other_block_backspace_joins(
         } else {
             expected.to_owned()
         };
-        assert_eq!(core.document().text(), after, "{source}");
+        assert_eq!(core.document().owned_text(), after, "{source}");
         let block = core
             .document()
             .projection()
@@ -601,7 +601,7 @@ fn imported_list_quote_combinations_accept_typing_before_and_after_a_hard_break(
         input(&mut core, view, InputEvent::text("é👩‍💻"));
         input(&mut core, view, InputEvent::Key(Key::ShiftEnter));
         input(&mut core, view, InputEvent::text("العربية"));
-        assert_eq!(core.document().text(), "boé👩‍💻\nالعربيةdy\nother");
+        assert_eq!(core.document().owned_text(), "boé👩‍💻\nالعربيةdy\nother");
         reopen_and_history(&mut core, view, source.as_bytes());
     }
 }
@@ -612,8 +612,7 @@ fn backspace_restores_heading_and_empty_item_hard_break_source_exactly() {
         let text =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap()
-                .text()
-                .to_owned();
+                .owned_text();
         let offsets = if text.is_empty() {
             vec![0]
         } else {
@@ -645,7 +644,7 @@ fn backspace_restores_heading_and_empty_item_hard_break_source_exactly() {
                 .unwrap();
                 input(&mut core, view, InputEvent::Key(Key::ShiftEnter));
                 input(&mut core, view, InputEvent::Key(Key::Backspace));
-                assert_eq!(core.document().text(), text, "{source}, {at}, {affinity:?}");
+                assert_eq!(core.document().owned_text(), text, "{source}, {at}, {affinity:?}");
                 assert_eq!(
                     core.document().source_bytes(),
                     source.as_bytes(),
@@ -673,7 +672,7 @@ fn shift_enter_counts_dot_and_macros_replay_semantic_breaks() {
                 input(&mut core, view, InputEvent::key('$'));
                 input(&mut core, view, InputEvent::key('.'));
             }
-            assert_eq!(core.document().text(), "a\nX\nXb");
+            assert_eq!(core.document().owned_text(), "a\nX\nXb");
             assert_eq!(core.document().projection().blocks().len(), 1);
         }
         let (mut core, view) = open(source, format);
@@ -692,7 +691,7 @@ fn shift_enter_counts_dot_and_macros_replay_semantic_breaks() {
         ] {
             input(&mut core, view, event);
         }
-        assert_eq!(core.document().text(), "a\nX\nXb");
+        assert_eq!(core.document().owned_text(), "a\nX\nXb");
         assert_eq!(core.document().projection().blocks().len(), 1);
     }
 }
@@ -732,7 +731,7 @@ fn escape_keeps_the_cursor_in_a_new_terminal_empty_paragraph() {
         let at = core.command_state(view).unwrap().cursor();
         assert_eq!(
             at,
-            core.document().text().len() - usize::from(format.is_literal())
+            core.document().text_len() - usize::from(format.is_literal())
         );
         let before = core.document().source_bytes();
         input(&mut core, view, InputEvent::Key(Key::Escape));
@@ -749,7 +748,7 @@ fn escape_keeps_the_cursor_in_a_new_terminal_empty_paragraph() {
         input(&mut core, view, InputEvent::key('i'));
         input(&mut core, view, InputEvent::text("next"));
         assert_eq!(
-            core.document().text(),
+            core.document().owned_text(),
             if format.is_literal() {
                 "body\nnext\n"
             } else {
@@ -773,9 +772,9 @@ fn revisiting_a_new_empty_list_item_keeps_backspace_semantic() {
         input(&mut core, view, InputEvent::Key(Key::Up));
         input(&mut core, view, InputEvent::Key(Key::Down));
         assert_eq!(core.command_state(view).unwrap().cursor(), at, "{source}");
-        let before = core.document().text().to_owned();
+        let before = core.document().owned_text();
         input(&mut core, view, InputEvent::Key(Key::Backspace));
-        assert_eq!(core.document().text(), before, "{source}");
+        assert_eq!(core.document().owned_text(), before, "{source}");
         let block = core
             .document()
             .projection()
@@ -814,7 +813,7 @@ fn exiting_an_empty_list_item_immediately_unindents_the_caret() {
             let (mut core, view) = open(source, Format::Markdown);
             insert_at(&mut core, view, 0);
             let outside_x = caret_x(&core, view);
-            let at = core.document().text().find("body").unwrap() + 4;
+            let at = core.document().owned_text().find("body").unwrap() + 4;
             core.handle(
                 view,
                 CoreEvent::PlaceCursor {
@@ -887,7 +886,7 @@ fn option_enter_keeps_empty_continuation_carets_indented() {
         let (mut core, view) = open(source, Format::Markdown);
         insert_at(&mut core, view, 0);
         let outside_x = caret_x(&core, view);
-        let at = core.document().text().find("body").unwrap() + 4;
+        let at = core.document().owned_text().find("body").unwrap() + 4;
         core.handle(
             view,
             CoreEvent::PlaceCursor {
@@ -974,7 +973,7 @@ fn removing_a_whole_list_needs_no_empty_body_between_its_prose_paragraphs() {
     let mut document =
         Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
     document
-        .set_list_style(0..document.text().len(), None)
+        .set_list_style(0..document.text_len(), None)
         .unwrap();
     assert_eq!(document.source_bytes(), b"first\n\n\n\nlast");
     assert!(document.undo());
@@ -1039,7 +1038,7 @@ fn enter_in_an_unclosed_empty_code_block_replaces_its_eof_caret_locally() {
         assert_eq!(commands.cursor(), at + 1);
         let code = document.projection().blocks().last().unwrap();
         assert_eq!(code.style.0, "Code Block");
-        assert_eq!(&document.text()[code.range.clone()], "\n");
+        assert_eq!(&document.owned_text()[code.range.clone()], "\n");
         let fresh = Document::from_bytes(document.source_bytes(), Encoding::Utf8, Format::Markdown)
             .unwrap();
         assert_eq!(
@@ -1054,7 +1053,7 @@ fn enter_in_an_unclosed_empty_code_block_replaces_its_eof_caret_locally() {
             .unwrap();
         let code = document.projection().blocks().last().unwrap();
         assert_eq!(code.style.0, "Code Block");
-        assert_eq!(&document.text()[code.range.clone()], "\nnext");
+        assert_eq!(&document.owned_text()[code.range.clone()], "\nnext");
         let saved = document.source_bytes();
         assert!(saved.starts_with(prefix.as_bytes()));
         crate::support::assert_reopens_as_displayed(&document, "typing after empty code Enter");
@@ -1076,7 +1075,7 @@ fn tab_and_backtab_inside_a_list_item_change_structure_and_stay_in_the_insert_un
         (Format::Markdown, "4. parent\n5. body\n6. tail"),
     ] {
         let (mut core, view) = open(source, format);
-        let at = core.document().text().find("body").unwrap() + 2;
+        let at = core.document().owned_text().find("body").unwrap() + 2;
         insert_at(&mut core, view, at);
         input(&mut core, view, InputEvent::Key(Key::Tab));
         let block = &core.document().projection().blocks()[1];
@@ -1084,7 +1083,7 @@ fn tab_and_backtab_inside_a_list_item_change_structure_and_stay_in_the_insert_un
             matches!(block.kind, BlockKind::ListItem { level: 1, .. }),
             "{format:?}: {block:?}"
         );
-        assert_eq!(core.document().text(), "parent\nbody\ntail");
+        assert_eq!(core.document().owned_text(), "parent\nbody\ntail");
         assert_eq!(core.command_state(view).unwrap().cursor(), at);
         input(&mut core, view, InputEvent::Key(Key::BackTab));
         let block = &core.document().projection().blocks()[1];
@@ -1099,7 +1098,7 @@ fn tab_and_backtab_inside_a_list_item_change_structure_and_stay_in_the_insert_un
         ));
         input(&mut core, view, InputEvent::text("new "));
         input(&mut core, view, InputEvent::Key(Key::Escape));
-        assert_eq!(core.document().text(), "parent\nbonew dy\ntail");
+        assert_eq!(core.document().owned_text(), "parent\nbonew dy\ntail");
         reopen_and_history(&mut core, view, source.as_bytes());
     }
 }
@@ -1115,13 +1114,13 @@ fn unavailable_indent_is_a_noop_top_level_backtab_lifts_and_tab_elsewhere_insert
     assert_eq!(core.document().source_bytes(), source.as_bytes());
     input(&mut core, view, InputEvent::Key(Key::BackTab));
     assert_eq!(core.document().source_bytes(), b"body");
-    assert_eq!(core.document().text(), "body");
+    assert_eq!(core.document().owned_text(), "body");
     assert_eq!(core.command_state(view).unwrap().cursor(), 2);
 
     let (mut core, view) = open("ordinary", Format::Markdown);
     insert_at(&mut core, view, 2);
     input(&mut core, view, InputEvent::Key(Key::Tab));
-    assert_ne!(core.document().text(), "ordinary");
+    assert_ne!(core.document().owned_text(), "ordinary");
 }
 
 #[test]
@@ -1129,11 +1128,11 @@ fn tab_in_a_continuation_paragraph_moves_the_complete_item() {
     use viem_core::document::BlockKind;
     let source = "- parent\n- body\n\n  continuation text\n- tail";
     let (mut core, view) = open(source, Format::Markdown);
-    let at = core.document().text().find("continuation").unwrap() + 5;
+    let at = core.document().owned_text().find("continuation").unwrap() + 5;
     insert_at(&mut core, view, at);
     input(&mut core, view, InputEvent::Key(Key::Tab));
     assert_eq!(
-        core.document().text(),
+        core.document().owned_text(),
         "parent\nbody\ncontinuation text\ntail"
     );
     assert!(matches!(
@@ -1163,11 +1162,11 @@ fn backspace_unindents_nested_items_before_removing_the_top_level_marker() {
     use viem_core::document::BlockKind;
     for (format, source) in [(Format::Markdown, "1. top\n   1. middle\n      1. body")] {
         let (mut core, view) = open(source, format);
-        let at = core.document().text().find("body").unwrap();
+        let at = core.document().owned_text().find("body").unwrap();
         insert_at(&mut core, view, at);
         for expected_level in [1, 0] {
             input(&mut core, view, InputEvent::Key(Key::Backspace));
-            assert_eq!(core.document().text(), "top\nmiddle\nbody", "{format:?}");
+            assert_eq!(core.document().owned_text(), "top\nmiddle\nbody", "{format:?}");
             assert_eq!(core.command_state(view).unwrap().cursor(), at, "{format:?}");
             let block = core
                 .document()
@@ -1182,7 +1181,7 @@ fn backspace_unindents_nested_items_before_removing_the_top_level_marker() {
             );
         }
         input(&mut core, view, InputEvent::Key(Key::Backspace));
-        assert_eq!(core.document().text(), "top\nmiddle\nbody", "{format:?}");
+        assert_eq!(core.document().owned_text(), "top\nmiddle\nbody", "{format:?}");
         let block = core
             .document()
             .projection()
@@ -1236,7 +1235,7 @@ fn list_indentation_is_replayed_as_structure_by_dot_and_macros() {
             })
             .collect::<Vec<_>>();
         assert_eq!(levels, [0, 1, 1], "record={record}");
-        assert_eq!(core.document().text(), "parent\nbody\ntail");
+        assert_eq!(core.document().owned_text(), "parent\nbody\ntail");
     }
 }
 
@@ -1263,7 +1262,7 @@ fn every_heading_join_path_folds_a_multi_line_paragraph_onto_the_heading_line() 
         let heading_end =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap()
-                .text()
+                .owned_text()
                 .find('\n')
                 .unwrap();
         for (path, expected) in [
@@ -1312,14 +1311,14 @@ fn enter_before_an_html_hard_break_keeps_the_break_in_the_new_paragraph() {
         (" second\n <br>\n 1. \n", " second \n\n<br> 1. \n"),
     ] {
         let mut editor = crate::support::Editor::open(source, Format::Markdown);
-        let before = editor.document().text().to_owned();
+        let before = editor.document().owned_text();
         let at = before.find('\n').unwrap();
         editor.place(at - 1);
         editor.key(Key::Char('a'));
         editor.key(Key::Enter);
         assert_eq!(editor.source(), expected, "{source:?}");
         assert_eq!(
-            editor.document().text(),
+            editor.document().owned_text(),
             format!("{}\n{}", &before[..at], &before[at..]),
             "{source:?}"
         );

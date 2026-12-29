@@ -1445,17 +1445,17 @@ mod tests {
             FileFormat::Mac,
         )
         .unwrap();
-        assert_eq!(document.text(), "a\n\"b\nc\"");
-        let cursor = document.text().find('c').unwrap();
+        assert_eq!(document.owned_text(), "a\n\"b\nc\"");
+        let cursor = document.owned_text().find('c').unwrap();
         let range = super::resolve_text_object(
-            document.text(),
+            &document.owned_text(),
             &document.hard_line_snapshot(),
             cursor,
             inner(TextObjectKind::Quote(QuoteKind::Double)),
             1,
         )
         .unwrap();
-        assert_eq!(&document.text()[range], "b\nc");
+        assert_eq!(&document.owned_text()[range], "b\nc");
     }
 
     #[test]

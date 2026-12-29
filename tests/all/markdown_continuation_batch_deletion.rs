@@ -39,7 +39,7 @@ fn adjacent_deletions_empty_a_continuation_like_one_edit() {
                     .unwrap()
                 };
                 let mut single = open();
-                let at = single.text().find("bc").unwrap();
+                let at = single.owned_text().find("bc").unwrap();
                 single.delete(at..at + 2).unwrap();
                 for reversed in [false, true] {
                     let mut batch = open();
@@ -53,7 +53,7 @@ fn adjacent_deletions_empty_a_continuation_like_one_edit() {
                     batch.apply_edits(edits).unwrap_or_else(|error| {
                         panic!("{source:?} {encoding:?} {file_format:?}: {error:?}")
                     });
-                    assert_eq!(batch.text(), "a\n\nd");
+                    assert_eq!(batch.owned_text(), "a\n\nd");
                     assert_eq!(batch.source_bytes(), single.source_bytes());
                     let reopened = Document::from_bytes_with_file_format(
                         batch.source_bytes(),
@@ -62,7 +62,7 @@ fn adjacent_deletions_empty_a_continuation_like_one_edit() {
                         file_format,
                     )
                     .unwrap();
-                    assert_eq!(reopened.text(), batch.text());
+                    assert_eq!(reopened.owned_text(), batch.owned_text());
                     assert!(batch.undo());
                     assert_eq!(batch.source_bytes(), original);
                 }

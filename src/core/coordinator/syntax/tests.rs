@@ -857,7 +857,7 @@ fn complete_highlighting_of_a_large_rust_file_keeps_tree_sitter_styles() {
     let runs = core.syntax.code.service.runs(core.syntax_input().identity());
     let first = runs.iter().find(|run| run.range.start == 0).expect("the module comment is highlighted");
     assert!(first.name.0.starts_with("Comment"), "Tree-sitter capture, not a Vim group: {:?}", first.name);
-    let last_comment = core.document().text().rfind("/// Doc for item").unwrap();
+    let last_comment = core.document().owned_text().rfind("/// Doc for item").unwrap();
     assert!(runs.iter().any(|run| run.range.contains(&last_comment) && run.name.0.starts_with("Comment")),
         "the last background chunk also retains its Tree-sitter comment style");
     assert!(!core.syntax_diagnostics().contains("slice deadline"), "{}", core.syntax_diagnostics());

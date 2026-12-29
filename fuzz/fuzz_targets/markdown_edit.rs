@@ -179,12 +179,14 @@ fuzz_target!(|data: &[u8]| {
         document.file_format(),
     );
     if let Ok(reopened) = reopened {
-        if document.text() != reopened.text() {
+        let edited_text = document.owned_text();
+        let reopened_text = reopened.owned_text();
+        if edited_text != reopened_text {
             panic!(
                 "saved source does not reproduce the edited projection\nsource: {:?}\nedited: {:?}\nreopened: {:?}",
                 String::from_utf8_lossy(&saved),
-                document.text(),
-                reopened.text()
+                edited_text,
+                reopened_text
             );
         }
     }

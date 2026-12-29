@@ -30,7 +30,7 @@ fn captured_runs_reorder_with_style_and_one_atomic_source_transaction() {
             .unwrap_or_else(|e| panic!("{format:?} {e:?}"));
         assert_eq!(document.source_bytes(), source.as_bytes());
         document.commit_model_transaction(prepared).unwrap();
-        assert_eq!(document.text(), "two one");
+        assert_eq!(document.owned_text(), "two one");
         let first = DocumentLayoutStyles::character_at(document.projection(), 0, false).unwrap();
         let last = DocumentLayoutStyles::character_at(document.projection(), 4, false).unwrap();
         assert_eq!(first.slant, FontSlant::Italic, "{format:?}");
@@ -60,9 +60,9 @@ fn captures_can_read_scalar_boundaries_inside_graphemes() {
         })
         .unwrap();
     document.commit_model_transaction(prepared).unwrap();
-    assert_eq!(document.text(), "az");
+    assert_eq!(document.owned_text(), "az");
     assert!(document.undo());
-    assert_eq!(document.text(), "a\u{301}z");
+    assert_eq!(document.owned_text(), "a\u{301}z");
 }
 #[test]
 fn captures_keep_literal_and_semantic_newlines_distinct() {
@@ -127,7 +127,7 @@ fn captured_plain_text_can_clear_only_part_of_a_surviving_code_span() {
         })
         .unwrap();
     document.commit_model_transaction(prepared).unwrap();
-    assert_eq!(document.text(), "abplef plain");
+    assert_eq!(document.owned_text(), "abplef plain");
     let spans = document.projection().style_spans();
     assert!(spans.iter().any(|span| span.range == (0..2)
         && span.application == viem_core::document::StyleApplication::Named("Code".into())));

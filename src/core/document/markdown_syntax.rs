@@ -181,7 +181,7 @@ mod definition_tests {
                 let source = format!("{delimiter}rust title=\"keep\"\ncode\n{delimiter}{delimiter}{suffix}\n\n");
                 let document = super::super::Document::from_bytes(source.as_bytes().to_vec(),
                     super::super::Encoding::Utf8, super::super::Format::Markdown).unwrap();
-                assert_eq!(document.text(), "code\n", "{source:?}");
+                assert_eq!(document.owned_text(), "code\n", "{source:?}");
                 assert_eq!(document.projection().blocks().len(), 2, "{source:?}");
                 assert!(document.projection().blocks()[1].containers.is_empty(), "{source:?}");
                 assert_eq!(document.source_bytes(), source.as_bytes());

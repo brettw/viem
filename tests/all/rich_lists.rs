@@ -38,7 +38,7 @@ fn numbered_list_enter_replays_semantically_for_counted_dot() {
                 .unwrap_or_else(|error| panic!("{format:?}: {error:?}"));
         }
         assert_eq!(
-            document.text(),
+            document.owned_text(),
             if format == Format::PlainText {
                 "1. First\n2. Next\n3. Next\n4. Next"
             } else {
@@ -53,7 +53,7 @@ fn numbered_list_enter_replays_semantically_for_counted_dot() {
             .handle(&mut document, InputEvent::key('u'))
             .unwrap();
         assert_eq!(
-            document.text(),
+            document.owned_text(),
             if format == Format::PlainText {
                 "1. First\n2. Next"
             } else {

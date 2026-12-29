@@ -85,12 +85,12 @@ fn ex_line_actions_ignore_literal_lf_content() {
     );
 
     execute(&mut document, &mut state, 1, ":s/c/C/", &());
-    assert_eq!(document.text(), "a\nb\nC");
+    assert_eq!(document.owned_text(), "a\nb\nC");
     assert_eq!(document.line_count(), 2);
     assert_eq!(document.source_bytes(), b"a\rb\nC");
 
     execute(&mut document, &mut state, 0, ":1,2join!", &());
-    assert_eq!(document.text(), "ab\nC");
+    assert_eq!(document.owned_text(), "ab\nC");
     assert_eq!(document.line_count(), 1);
     assert_eq!(document.source_bytes(), b"ab\nC");
 }
@@ -105,7 +105,7 @@ fn substitute_preserves_captured_literal_lf_and_marks_replacement_breaks() {
         ":s/b\\nc/[&]/",
         &(),
     );
-    assert_eq!(captured.text(), "a\n[b\nc]");
+    assert_eq!(captured.owned_text(), "a\n[b\nc]");
     assert_eq!(captured.line_count(), 2);
     assert_eq!(captured.source_bytes(), b"a\r[b\nc]");
 
@@ -117,7 +117,7 @@ fn substitute_preserves_captured_literal_lf_and_marks_replacement_breaks() {
         ":s/b/B\\rZ/",
         &(),
     );
-    assert_eq!(inserted.text(), "a\nB\nZ\nc");
+    assert_eq!(inserted.owned_text(), "a\nB\nZ\nc");
     assert_eq!(inserted.line_count(), 3);
     assert_eq!(inserted.source_bytes(), b"a\rB\rZ\nc");
 }
@@ -127,7 +127,7 @@ fn ex_copy_and_move_preserve_literal_lf_structure() {
     let mut state = ExExecutionState::default();
     let mut copied = mac_document();
     let copied_outcome = execute(&mut copied, &mut state, 1, ":2copy 1", &());
-    assert_eq!(copied.text(), "a\nb\nc\nb\nc");
+    assert_eq!(copied.owned_text(), "a\nb\nc\nb\nc");
     assert_eq!(copied.line_count(), 3);
     assert_eq!(copied.source_bytes(), b"a\rb\nc\rb\nc");
     assert_eq!(
@@ -144,7 +144,7 @@ fn ex_copy_and_move_preserve_literal_lf_structure() {
 
     let mut moved = mac_document();
     let moved_outcome = execute(&mut moved, &mut state, 1, ":2move 0", &());
-    assert_eq!(moved.text(), "b\nc\na");
+    assert_eq!(moved.owned_text(), "b\nc\na");
     assert_eq!(moved.line_count(), 2);
     assert_eq!(moved.source_bytes(), b"b\nc\ra");
     assert_eq!(
@@ -177,7 +177,7 @@ fn ex_move_uses_local_delete_and_insert_patches_in_both_directions() {
             command,
             &(),
         );
-        assert_eq!(document.text(), expected, "{command}");
+        assert_eq!(document.owned_text(), expected, "{command}");
         assert_eq!(
             outcome
                 .model_transaction()
@@ -189,7 +189,7 @@ fn ex_move_uses_local_delete_and_insert_patches_in_both_directions() {
             "{command}"
         );
         assert!(document.undo(), "{command}");
-        assert_eq!(document.text(), "a\nb\nc\nd", "{command}");
+        assert_eq!(document.owned_text(), "a\nb\nc\nd", "{command}");
     }
 }
 
@@ -232,7 +232,7 @@ fn ex_put_uses_the_target_line_ending_spelling() {
         ":1put",
         &registers,
     );
-    assert_eq!(document.text(), "first\nmiddle\nlast");
+    assert_eq!(document.owned_text(), "first\nmiddle\nlast");
     assert_eq!(document.line_count(), 3);
     assert_eq!(document.source_bytes(), b"first\rmiddle\rlast");
 }
@@ -253,7 +253,7 @@ fn normal_join_removes_only_the_forced_mac_separator() {
             commands
                 .handle(&mut document, InputEvent::Key(Key::Char('J')))
                 .unwrap();
-            assert_eq!(document.text(), "a b\nc", "{format:?} {encoding:?}");
+            assert_eq!(document.owned_text(), "a b\nc", "{format:?} {encoding:?}");
             assert_eq!(document.line_count(), 1, "{format:?} {encoding:?}");
             assert_eq!(
                 document.source_bytes(),

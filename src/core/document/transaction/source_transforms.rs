@@ -194,7 +194,7 @@ mod tests {
             source: 4..12, destination: 0,
         }).unwrap();
         assert_eq!(document.source_bytes(), b"**two**\none\nthree");
-        assert_eq!(document.text(), "two one three");
+        assert_eq!(document.owned_text(), "two one three");
         let map = committed.text_position_map();
         let mapped_source = map.source_position_map().unwrap().map_source_point(source,
             Association::AfterInsertion, DeletionRecovery::Unresolvable).unwrap();

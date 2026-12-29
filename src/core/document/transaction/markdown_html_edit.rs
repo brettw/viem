@@ -1127,25 +1127,25 @@ mod tests {
             let mut document =
                 Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                     .unwrap();
-            let original = document.text().to_owned();
+            let original = document.owned_text();
             let end = original[1..].chars().next().unwrap().len_utf8() + 1;
             document
                 .apply_edits(vec![TextEdit::new(1..end, " <& ")])
                 .unwrap();
             let mut expected = original;
             expected.replace_range(1..end, " <& ");
-            assert_eq!(document.text(), expected);
+            assert_eq!(document.owned_text(), expected);
             let saved = String::from_utf8(document.source_bytes()).unwrap();
             assert!(saved.starts_with("<p>"));
             assert!(saved.ends_with("</p>"));
             assert!(saved.contains(" &lt;&amp; "), "{saved}");
             let reopened =
                 Document::from_bytes(saved.into_bytes(), Encoding::Utf8, Format::Markdown).unwrap();
-            assert_eq!(reopened.text(), expected);
+            assert_eq!(reopened.owned_text(), expected);
             assert!(document.undo());
             assert_eq!(document.source_bytes(), source.as_bytes());
             assert!(document.redo());
-            assert_eq!(document.text(), expected);
+            assert_eq!(document.owned_text(), expected);
         }
     }
 
@@ -1158,7 +1158,7 @@ mod tests {
         document
             .apply_edits(vec![TextEdit::new(0..1, "F"), TextEdit::new(1..2, "J")])
             .unwrap();
-        assert_eq!(document.text(), "FJ");
+        assert_eq!(document.owned_text(), "FJ");
         assert_eq!(document.source_bytes(), b"<p><b>FJ</b></p>");
         assert!(document.undo());
         assert_eq!(document.source_bytes(), source.as_bytes());
@@ -1182,11 +1182,11 @@ mod tests {
                     },
                 )
                 .unwrap();
-                let mut expected = document.text().to_owned();
+                let mut expected = document.owned_text();
                 assert!(expected.starts_with("A\nB"), "{expected:?}");
                 expected.replace_range(1..2, "");
                 document.apply_edits(vec![TextEdit::new(1..2, "")]).unwrap();
-                assert_eq!(document.text(), expected);
+                assert_eq!(document.owned_text(), expected);
                 let saved = document.source_bytes();
                 assert_eq!(encoding.decode(&saved).unwrap().text,
                     "<div data-keep='yes'><p>AB</p><span data-secret='v'><!--keep--></span><script type='metadata'>opaque</script></div>");
@@ -1197,7 +1197,7 @@ mod tests {
                     document.file_format(),
                 )
                 .unwrap();
-                assert_eq!(reopened.text(), expected);
+                assert_eq!(reopened.owned_text(), expected);
                 assert!(document.undo());
                 assert_eq!(document.source_bytes(), original);
                 assert!(document.redo());
@@ -1211,14 +1211,14 @@ mod tests {
         let mut document =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
-        assert_eq!(document.text(), "A\nB");
+        assert_eq!(document.owned_text(), "A\nB");
         document.apply_edits(vec![TextEdit::new(1..2, "")]).unwrap();
-        assert_eq!(document.text(), "AB");
+        assert_eq!(document.owned_text(), "AB");
         let saved = document.source_bytes();
         assert_eq!(
             Document::from_bytes(saved.clone(), Encoding::Utf8, Format::Markdown)
                 .unwrap()
-                .text(),
+                .owned_text(),
             "AB"
         );
         assert!(document.undo());
@@ -1250,16 +1250,16 @@ mod tests {
             let mut document =
                 Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                     .unwrap();
-            assert_eq!(document.text(), "A\nB");
+            assert_eq!(document.owned_text(), "A\nB");
             let style = document.projection().blocks()[0].style.clone();
             document.apply_edits(vec![TextEdit::new(1..2, "")]).unwrap();
-            assert_eq!(document.text(), "AB");
+            assert_eq!(document.owned_text(), "AB");
             assert_eq!(document.projection().blocks()[0].style, style);
             assert_eq!(document.source_bytes(), expected_source.as_bytes());
             assert_eq!(
                 Document::from_bytes(document.source_bytes(), Encoding::Utf8, Format::Markdown)
                     .unwrap()
-                    .text(),
+                    .owned_text(),
                 "AB"
             );
             assert!(document.undo());
@@ -1284,18 +1284,18 @@ mod tests {
             let mut document =
                 Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                     .unwrap();
-            let end = document.text().rfind('C').unwrap();
+            let end = document.owned_text().rfind('C').unwrap();
             let style = document.projection().blocks()[0].style.clone();
             document
                 .apply_edits(vec![TextEdit::new(1..end, "")])
                 .unwrap();
-            assert_eq!(document.text(), "AC", "{source}");
+            assert_eq!(document.owned_text(), "AC", "{source}");
             assert_eq!(document.projection().blocks()[0].style, style);
             assert_eq!(document.source_bytes(), expected_source.as_bytes());
             assert_eq!(
                 Document::from_bytes(document.source_bytes(), Encoding::Utf8, Format::Markdown)
                     .unwrap()
-                    .text(),
+                    .owned_text(),
                 "AC"
             );
             assert!(document.undo());
@@ -1311,9 +1311,9 @@ mod tests {
         let mut document =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
-        assert_eq!(document.text(), "x\nTail");
+        assert_eq!(document.owned_text(), "x\nTail");
         document.apply_edits(vec![TextEdit::new(0..1, "")]).unwrap();
-        assert_eq!(document.text(), "\nTail");
+        assert_eq!(document.owned_text(), "\nTail");
         let saved = document.source_bytes();
         assert!(std::str::from_utf8(&saved)
             .unwrap()
@@ -1321,7 +1321,7 @@ mod tests {
         assert_eq!(
             Document::from_bytes(saved, Encoding::Utf8, Format::Markdown)
                 .unwrap()
-                .text(),
+                .owned_text(),
             "\nTail"
         );
         assert!(document.undo());

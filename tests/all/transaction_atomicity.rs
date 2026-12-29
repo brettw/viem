@@ -71,7 +71,7 @@ fn latin1_markdown_change_across_a_style_boundary_is_one_undo_unit() {
     commands
         .handle(&mut document, InputEvent::Key(Key::Escape))
         .unwrap();
-    assert_eq!(document.text(), "zb");
+    assert_eq!(document.owned_text(), "zb");
     assert_eq!(commands.cursor(), 0);
     assert_eq!(commands.mode(), Mode::Normal);
 
@@ -101,7 +101,7 @@ fn failed_replace_text_event_is_atomic_across_all_graphemes() {
         }
     ));
     assert_eq!(document.source_bytes(), original);
-    assert_eq!(document.text(), "ab");
+    assert_eq!(document.owned_text(), "ab");
     assert_eq!(document.revision(), Revision(0));
     assert_eq!(commands.cursor(), 0);
     assert_eq!(commands.mode(), Mode::Replace);
@@ -128,16 +128,16 @@ fn insert_undo_groups_are_isolated_between_views() {
         .unwrap();
     core.handle(first, CoreEvent::Input(InputEvent::Key(Key::Escape)))
         .unwrap();
-    assert_eq!(core.document().text(), "XabY");
+    assert_eq!(core.document().owned_text(), "XabY");
 
     core.handle(second, core_key('u')).unwrap();
     assert_eq!(
-        core.document().text(),
+        core.document().owned_text(),
         "Xab",
         "one undo must remove only the second view's Insert unit"
     );
     core.handle(second, core_key('u')).unwrap();
-    assert_eq!(core.document().text(), "ab");
+    assert_eq!(core.document().owned_text(), "ab");
 }
 
 #[test]
@@ -152,9 +152,9 @@ fn insert_undo_group_survives_movement_in_another_view() {
     core.handle(first, core_text("Y")).unwrap();
     core.handle(first, CoreEvent::Input(InputEvent::Key(Key::Escape)))
         .unwrap();
-    assert_eq!(core.document().text(), "XYab");
+    assert_eq!(core.document().owned_text(), "XYab");
     core.handle(first, core_key('u')).unwrap();
-    assert_eq!(core.document().text(), "ab");
+    assert_eq!(core.document().owned_text(), "ab");
 }
 
 #[test]
@@ -179,7 +179,7 @@ fn inactive_view_cursor_rebases_before_its_next_command() {
 
     core.handle(reader, core_key('x')).unwrap();
     assert_eq!(
-        core.document().text(),
+        core.document().owned_text(),
         "Xac",
         "the reader must delete its anchored `b`, not the shifted `a`"
     );

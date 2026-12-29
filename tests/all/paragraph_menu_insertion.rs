@@ -13,7 +13,7 @@ fn quote_menu_at_end_inserts_an_empty_paragraph_and_preserves_existing_prose() {
     ] {
         let document =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, format).unwrap();
-        assert_eq!(document.text(), before);
+        assert_eq!(document.owned_text(), before);
         let mut core = Core::new(document);
         let view = core.add_view(MockTextMeasurementProvider::new(), 300., 150.);
         for event in [Key::Char('G'), Key::Char('A')] {
@@ -31,7 +31,7 @@ fn quote_menu_at_end_inserts_an_empty_paragraph_and_preserves_existing_prose() {
             },
         )
         .unwrap_or_else(|error| panic!("{format:?}: {source:?}: {error:?}"));
-        assert_eq!(core.document().text(), after, "{source}");
+        assert_eq!(core.document().owned_text(), after, "{source}");
         let blocks = core.document().projection().blocks();
         assert_eq!(blocks.len(), 2, "{source}: {blocks:?}");
         assert_eq!(blocks[0].style.0, "Paragraph");
@@ -47,7 +47,7 @@ fn quote_menu_at_end_inserts_an_empty_paragraph_and_preserves_existing_prose() {
         core.document().text_point(cursor).unwrap();
         let quoted = core.document().source_bytes();
         let reopened = Document::from_bytes(quoted.clone(), Encoding::Utf8, format).unwrap();
-        assert_eq!(reopened.text(), after);
+        assert_eq!(reopened.owned_text(), after);
         assert_eq!(reopened.projection().blocks()[1].quote_depth, 1);
         core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape)))
             .unwrap();
@@ -61,7 +61,7 @@ fn quote_menu_at_end_inserts_an_empty_paragraph_and_preserves_existing_prose() {
             .unwrap();
         core.handle(view, CoreEvent::Input(InputEvent::text("العربية")))
             .unwrap();
-        assert_eq!(core.document().text(), format!("{after}العربية"));
+        assert_eq!(core.document().owned_text(), format!("{after}العربية"));
         assert_eq!(
             core.document().projection().blocks()[1].quote_depth,
             1
@@ -93,7 +93,7 @@ fn quote_menu_uses_an_existing_empty_paragraph() {
             },
         )
         .unwrap();
-        assert_eq!(core.document().text(), before);
+        assert_eq!(core.document().owned_text(), before);
         assert_eq!(
             core.document()
                 .projection()
@@ -122,7 +122,7 @@ fn paragraph_styles_on_opened_empty_heading_boundary_reopen_and_restore_source()
                 for key in &keys {
                     core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(*key))).unwrap();
                 }
-                assert_eq!(core.document().text(), "Heading\n\nFollowing paragraph");
+                assert_eq!(core.document().owned_text(), "Heading\n\nFollowing paragraph");
                 let opened = core.document().source_bytes();
                 let expected = core.list_selection_identity(view).unwrap();
                 let event = match style {
@@ -137,7 +137,7 @@ fn paragraph_styles_on_opened_empty_heading_boundary_reopen_and_restore_source()
                     },
                 };
                 core.handle(view, event).unwrap_or_else(|error| panic!("{source:?} {keys:?} {style}: {error:?}"));
-                assert_eq!(core.document().text(), "Heading\n\nFollowing paragraph");
+                assert_eq!(core.document().owned_text(), "Heading\n\nFollowing paragraph");
                 let blocks = core.document().projection().blocks();
                 assert_eq!(blocks.len(), 3, "{source:?} {keys:?} {style}: {blocks:?}");
                 assert_eq!(blocks[0].style.0, "Heading2");
@@ -146,12 +146,12 @@ fn paragraph_styles_on_opened_empty_heading_boundary_reopen_and_restore_source()
                 else { assert_eq!(blocks[1].style.0, style); }
                 let styled = core.document().source_bytes();
                 let reopened = Document::from_bytes(styled.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-                assert_eq!(reopened.text(), core.document().text());
+                assert_eq!(reopened.owned_text(), core.document().owned_text());
                 assert_eq!(reopened.projection().blocks().iter().map(|block| (&block.range, &block.kind, &block.style, block.quote_depth)).collect::<Vec<_>>(),
                     blocks.iter().map(|block| (&block.range, &block.kind, &block.style, block.quote_depth)).collect::<Vec<_>>());
                 core.handle(view, CoreEvent::Input(InputEvent::text("X"))).unwrap();
                 core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape))).unwrap();
-                assert_eq!(core.document().text(), "Heading\nX\nFollowing paragraph");
+                assert_eq!(core.document().owned_text(), "Heading\nX\nFollowing paragraph");
                 let changed = core.document().source_bytes();
                 for expected in [&styled[..], &opened[..], source.as_bytes()] {
                     core.handle(view, CoreEvent::Input(InputEvent::key('u'))).unwrap();

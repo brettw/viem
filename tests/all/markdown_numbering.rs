@@ -67,13 +67,13 @@ fn enter_updates_the_following_source_numbers_in_both_views() {
                 other,
                 CoreEvent::PlaceCursor {
                     document_revision: core.document().revision(),
-                    text_offset: core.document().text().find("second").unwrap() + 2,
+                    text_offset: core.document().owned_text().find("second").unwrap() + 2,
                     affinity: BoundaryAffinity::Downstream,
                     extend_selection: false,
                 },
             )
             .unwrap();
-            let at = core.document().text().find("first").unwrap() + 4;
+            let at = core.document().owned_text().find("first").unwrap() + 4;
             core.handle(
                 view,
                 CoreEvent::PlaceCursor {
@@ -96,7 +96,7 @@ fn enter_updates_the_following_source_numbers_in_both_views() {
             );
             assert_eq!(
                 core.command_state(other).unwrap().cursor(),
-                core.document().text().find("second").unwrap() + 2
+                core.document().owned_text().find("second").unwrap() + 2
             );
             let saved = core.document().source_bytes();
             for target in [Format::Markdown] {
@@ -116,11 +116,11 @@ fn toggling_items_splits_and_rejoins_numbered_runs() {
     for format in [Format::Markdown] {
         let source = "1. first\n2. middle\n3. third\n4. fourth";
         let mut doc = open(source, format);
-        let at = doc.text().find("middle").unwrap();
+        let at = doc.owned_text().find("middle").unwrap();
         doc.set_list_style(at..at, None).unwrap();
         let split = b"1. first\n\nmiddle\n\n1. third\n2. fourth";
         assert_eq!(doc.source_bytes(), split, "{format:?}");
-        let at = doc.text().find("middle").unwrap();
+        let at = doc.owned_text().find("middle").unwrap();
         doc.set_list_style(at..at, Some(ListStyle::Numbered))
             .unwrap();
         let joined = b"1. first\n\n2. middle\n\n3. third\n4. fourth";
@@ -155,14 +155,14 @@ fn restarting_a_split_run_adjusts_continuation_indentation_when_numbers_shrink()
     for format in [Format::Markdown] {
         let source = "8. first\n9. middle\n10. third\n    continued\n    - child";
         let mut doc = open(source, format);
-        let at = doc.text().find("middle").unwrap();
+        let at = doc.owned_text().find("middle").unwrap();
         doc.set_list_style(at..at, None).unwrap();
         assert_eq!(
             doc.source_bytes(),
             b"8. first\n\nmiddle\n\n1. third\n   continued\n   - child"
         );
         let reopened = Document::from_bytes(doc.source_bytes(), Encoding::Utf8, format).unwrap();
-        assert_eq!(reopened.text(), doc.text());
+        assert_eq!(reopened.owned_text(), doc.owned_text());
         assert!(doc.undo());
         assert_eq!(doc.source_bytes(), source.as_bytes());
     }
@@ -206,7 +206,7 @@ fn numbering_preserves_source_encoding_and_line_endings() {
                     file_format,
                 )
                 .unwrap();
-                let at = doc.text().find("middle").unwrap();
+                let at = doc.owned_text().find("middle").unwrap();
                 doc.set_list_style(at..at, None).unwrap();
                 let expected = format!(
                     "8) café{ending}{ending}middle{ending}{ending}1) tail{ending}   continued"
@@ -223,7 +223,7 @@ fn numbering_preserves_source_encoding_and_line_endings() {
                     file_format,
                 )
                 .unwrap();
-                assert_eq!(reopened.text(), doc.text());
+                assert_eq!(reopened.owned_text(), doc.owned_text());
                 assert!(doc.undo());
                 assert_eq!(doc.source_bytes(), original);
                 assert!(doc.redo());
@@ -239,7 +239,7 @@ fn nesting_updates_both_runs_and_preserves_the_parent_start() {
         let source = "3. first\n4. middle\n5. last";
         let mut doc = open(source, format);
         for (unindent, expected) in [(false, "3. first\n   1. middle\n4. last"), (true, source)] {
-            let at = doc.text().find("middle").unwrap();
+            let at = doc.owned_text().find("middle").unwrap();
             doc.apply_model_request(ModelRequest::IndentList {
                 document: doc.id(),
                 revision: doc.revision(),
@@ -302,7 +302,7 @@ fn exiting_an_empty_numbered_item_restarts_only_following_siblings() {
             let saved = core.document().source_bytes();
             assert_eq!(saved, expected.as_bytes(), "{format:?}: {source:?}");
             let reopened = open(expected, format);
-            assert_eq!(core.document().text(), reopened.text());
+            assert_eq!(core.document().owned_text(), reopened.owned_text());
             key(&mut core, view, Key::Char('u'));
             assert_eq!(core.document().source_bytes(), source.as_bytes());
             key(&mut core, view, Key::Ctrl('r'));
@@ -333,7 +333,7 @@ fn deleting_an_empty_numbered_item_continues_the_surviving_run() {
             key(&mut core, view, Key::Char('d'));
             assert_eq!(core.document().source_bytes(), expected.as_bytes(), "{format:?}: {source:?}");
             let reopened = open(expected, format);
-            assert_eq!(core.document().text(), reopened.text());
+            assert_eq!(core.document().owned_text(), reopened.owned_text());
             key(&mut core, view, Key::Char('u'));
             assert_eq!(core.document().source_bytes(), source.as_bytes());
             key(&mut core, view, Key::Ctrl('r'));

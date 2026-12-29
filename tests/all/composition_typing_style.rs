@@ -136,14 +136,14 @@ fn consecutive_compositions_over_native_selection_keep_separate_valid_history() 
         }
         core.handle_with_layout(view, CoreEvent::Input(InputEvent::text("x")))
             .unwrap();
-        assert_eq!(core.document().text(), "éñx world", "{format:?}");
+        assert_eq!(core.document().owned_text(), "éñx world", "{format:?}");
         for expected in ["éñ world", "é world", "hello world"] {
             core.handle_with_layout(
                 view,
                 CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo),
             )
             .unwrap();
-            assert_eq!(core.document().text(), expected, "{format:?}");
+            assert_eq!(core.document().owned_text(), expected, "{format:?}");
         }
         for expected in ["é world", "éñ world", "éñx world"] {
             core.handle_with_layout(
@@ -151,7 +151,7 @@ fn consecutive_compositions_over_native_selection_keep_separate_valid_history() 
                 CoreEvent::NavigateHistory(HistoryNavigationRequest::Redo),
             )
             .unwrap();
-            assert_eq!(core.document().text(), expected, "{format:?}");
+            assert_eq!(core.document().owned_text(), expected, "{format:?}");
         }
         core.handle_with_layout(view, CoreEvent::Input(InputEvent::key('i')))
             .unwrap();
@@ -175,11 +175,11 @@ fn compositions_adjacent_to_images_preserve_atomic_geometry_and_history() {
                     .unwrap(),
                 );
                 let view = core.add_view(MockTextMeasurementProvider::new(), 300., 160.);
-                let original = core.document().text().to_owned();
+                let original = core.document().owned_text();
                 let images = core
                     .document()
                     .projection()
-                    .inline_images_for_region(&(0..core.document().text().len()));
+                    .inline_images_for_region(&(0..core.document().text_len()));
                 let image = &images[0];
                 let at = if after {
                     image.range.end
@@ -218,11 +218,11 @@ fn compositions_adjacent_to_images_preserve_atomic_geometry_and_history() {
                 if commit {
                     expected.insert(at, 'é');
                 }
-                assert_eq!(core.document().text(), expected);
+                assert_eq!(core.document().owned_text(), expected);
                 assert_eq!(
                     core.document()
                         .projection()
-                        .inline_images_for_region(&(0..core.document().text().len()))[0]
+                        .inline_images_for_region(&(0..core.document().text_len()))[0]
                         .range
                         .len(),
                     3
@@ -256,7 +256,7 @@ fn press_and_hold_replacement_keeps_inline_context_and_exact_history() {
                 .unwrap(),
         );
         let view = core.add_view(MockTextMeasurementProvider::new(), 300., 160.);
-        let original = core.document().text().to_owned();
+        let original = core.document().owned_text();
         core.handle_with_layout(view, CoreEvent::Input(InputEvent::key('i')))
             .unwrap();
         core.handle_with_layout(
@@ -294,10 +294,10 @@ fn press_and_hold_replacement_keeps_inline_context_and_exact_history() {
         }
         let mut expected = original;
         expected.insert(at, 'é');
-        assert_eq!(core.document().text(), expected);
+        assert_eq!(core.document().owned_text(), expected);
         let after = core.document().source_bytes();
         let fresh = Document::from_bytes(after.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-        assert_eq!(fresh.text(), expected);
+        assert_eq!(fresh.owned_text(), expected);
         core.handle_with_layout(
             view,
             CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo),

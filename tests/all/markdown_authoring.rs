@@ -11,7 +11,7 @@ fn paragraph_menu_assignments_update_source_markers_and_undo() {
         };
         let mut document = Document::from_bytes(source.to_vec(), Encoding::Utf8, format).unwrap();
         document
-            .set_paragraph_style(0..document.text().len(), StyleId::from("Heading2"))
+            .set_paragraph_style(0..document.text_len(), StyleId::from("Heading2"))
             .unwrap();
         assert_eq!(
             document.source_bytes(),
@@ -27,7 +27,7 @@ fn paragraph_menu_assignments_update_source_markers_and_undo() {
             .iter()
             .all(|block| block.kind == BlockKind::Heading(2)));
         assert_eq!(
-            document.text(),
+            document.owned_text(),
             if format == Format::Markdown {
                 "First\nSecond"
             } else {
@@ -46,7 +46,7 @@ fn paragraph_menu_assignments_update_source_markers_and_undo() {
             }
         );
         document
-            .set_paragraph_style(0..document.text().len(), StyleId::from("Paragraph"))
+            .set_paragraph_style(0..document.text_len(), StyleId::from("Paragraph"))
             .unwrap();
         assert_eq!(document.source_bytes(), b"__First__\r\n\r\nSecond");
         for _ in 0..3 {
@@ -92,7 +92,7 @@ fn flowed_paragraph_styles_flatten_only_soft_source_breaks() {
             let marker = if list { "- " } else { "## " };
             assert_eq!(document.source_bytes(), format!("Before{newline}{newline}{marker}__First__ soft continuation{newline}{newline}Tail").as_bytes());
             assert_eq!(
-                document.text(),
+                document.owned_text(),
                 if list {
                     "Before\nFirst soft continuation\nTail"
                 } else {
@@ -102,7 +102,7 @@ fn flowed_paragraph_styles_flatten_only_soft_source_breaks() {
             let saved = document.source_bytes();
             let reopened =
                 Document::from_bytes(saved.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-            assert_eq!(reopened.text(), document.text());
+            assert_eq!(reopened.owned_text(), document.owned_text());
             assert_eq!(
                 reopened.projection().blocks()[1].kind,
                 document.projection().blocks()[1].kind
@@ -129,17 +129,17 @@ fn removing_structural_markers_keeps_neighboring_paragraphs_separate() {
         let mut document =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
-        let before = document.text().to_owned();
+        let before = document.owned_text();
         if source.contains("- ") {
             document
-                .set_list_style(0..document.text().len(), None::<ListStyle>)
+                .set_list_style(0..document.text_len(), None::<ListStyle>)
                 .unwrap();
         } else {
             document
-                .set_paragraph_style(0..document.text().len(), StyleId::from("Paragraph"))
+                .set_paragraph_style(0..document.text_len(), StyleId::from("Paragraph"))
                 .unwrap();
         }
-        assert_eq!(document.text(), before);
+        assert_eq!(document.owned_text(), before);
         assert_eq!(document.source_bytes(), expected.as_bytes());
         assert!(document
             .projection()
@@ -160,7 +160,7 @@ fn code_paragraph_assignment_wraps_and_unwraps_the_whole_paragraph() {
             let source = format!("Before{newline}{newline}Words{newline}{newline}After");
             let mut document =
                 Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, format).unwrap();
-            let at = document.text().find("Words").unwrap() + 2;
+            let at = document.owned_text().find("Words").unwrap() + 2;
             document
                 .set_paragraph_style(at..at, "Code Block".into())
                 .unwrap();
@@ -169,7 +169,7 @@ fn code_paragraph_assignment_wraps_and_unwraps_the_whole_paragraph() {
             );
             assert_eq!(document.source_bytes(), fenced.as_bytes());
             assert_eq!(document.projection().blocks()[1].style.0, "Code Block");
-            let at = document.text().find("Words").unwrap() + 2;
+            let at = document.owned_text().find("Words").unwrap() + 2;
             document
                 .set_paragraph_style(at..at, "Paragraph".into())
                 .unwrap();
@@ -189,7 +189,7 @@ fn clearing_code_fences_preserves_boundaries_without_existing_blank_lines() {
         let source = "Before\n```rust\nWords\n```\nAfter";
         let mut document =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, format).unwrap();
-        let at = document.text().find("Words").unwrap();
+        let at = document.owned_text().find("Words").unwrap();
         document
             .set_paragraph_style(at..at, "Paragraph".into())
             .unwrap();
@@ -211,7 +211,7 @@ fn code_toggle_handles_empty_multiline_and_literal_delimiters() {
             assert_eq!(document.projection().blocks()[0].style.0, "Code Block");
             let saved = document.source_bytes();
             let reopened = Document::from_bytes(saved.clone(), Encoding::Utf8, format).unwrap();
-            assert_eq!(reopened.text(), document.text());
+            assert_eq!(reopened.owned_text(), document.owned_text());
             document
                 .set_paragraph_style(0..0, "Paragraph".into())
                 .unwrap_or_else(|error| panic!("disable {format:?} {source:?}: {error:?}"));
@@ -237,15 +237,14 @@ fn code_toggle_handles_empty_multiline_and_literal_delimiters() {
             let visible =
                 Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                     .unwrap()
-                    .text()
-                    .to_owned();
+                    .owned_text();
             document
                 .set_paragraph_style(0..0, "Paragraph".into())
                 .unwrap_or_else(|error| panic!("clear {format:?} {source:?}: {error:?}"));
             let reopened =
                 Document::from_bytes(document.source_bytes(), Encoding::Utf8, Format::Markdown)
                     .unwrap();
-            assert_eq!(reopened.text(), visible, "{format:?} {source:?}");
+            assert_eq!(reopened.owned_text(), visible, "{format:?} {source:?}");
             assert_eq!(reopened.projection().blocks().len(), 1);
             assert!(document.undo());
             assert_eq!(document.source_bytes(), source.as_bytes());
@@ -265,7 +264,7 @@ fn code_toolbar_command_keeps_the_caret_in_the_body_and_groups_undo() {
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, format).unwrap(),
         );
         let view = core.add_view(MockTextMeasurementProvider::new(), 500., 400.);
-        let at = core.document().text().find("Words").unwrap() + 2;
+        let at = core.document().owned_text().find("Words").unwrap() + 2;
         core.handle(
             view,
             CoreEvent::PlaceCursor {
@@ -289,7 +288,7 @@ fn code_toolbar_command_keeps_the_caret_in_the_body_and_groups_undo() {
             .unwrap();
             assert_eq!(
                 core.command_state(view).unwrap().cursor(),
-                core.document().text().find("Words").unwrap() + 2
+                core.document().owned_text().find("Words").unwrap() + 2
             );
         }
         assert_eq!(core.document().source_bytes(), source.as_bytes());
@@ -356,13 +355,13 @@ fn code_fences_preserve_encodings_and_selected_paragraph_boundaries() {
             let mut document =
                 Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, format).unwrap();
             document
-                .set_paragraph_style(0..document.text().len(), "Paragraph".into())
+                .set_paragraph_style(0..document.text_len(), "Paragraph".into())
                 .unwrap();
             let reopened =
                 Document::from_bytes(document.source_bytes(), Encoding::Utf8, Format::Markdown)
                     .unwrap();
             assert_eq!(
-                reopened.text(),
+                reopened.owned_text(),
                 if source.starts_with("Before") {
                     "Before\n\nAfter"
                 } else {

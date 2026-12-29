@@ -14,12 +14,12 @@ fn multibyte_reference_labels_preserve_source_and_edit_boundaries() {
         let source = format!("[{label}][ref]\n\n[ref]: target");
         let mut doc = open(&source);
         assert_eq!(doc.source_bytes(), source.as_bytes());
-        assert!(doc.text().starts_with(label));
+        assert!(doc.owned_text().starts_with(label));
         assert_eq!(doc.reference_context_at(doc.text_point(0).unwrap()).unwrap().unwrap().text, label);
         apply(&mut doc, ReferenceRequest::EditUse { offset: 0, text: "changed".into(), name: "ref".into() });
         let changed = b"[changed][ref]\n\n[ref]: target";
         assert_eq!(doc.source_bytes(), changed);
-        assert_eq!(open(std::str::from_utf8(changed).unwrap()).text(), doc.text());
+        assert_eq!(open(std::str::from_utf8(changed).unwrap()).owned_text(), doc.owned_text());
         assert!(doc.undo());
         assert_eq!(doc.source_bytes(), source.as_bytes());
         assert!(doc.redo());
@@ -41,7 +41,7 @@ fn all_reference_spellings_and_shared_image_counts() {
     let doc =
         open("[one][ref] [ref][] [ref] ![image][ref]\n\n[ref]: #heading \"Title\"\n\n# Heading");
     for spelling in ["one", "ref ref", "ref \u{fffc}"] {
-        let at = doc.text().find(spelling).unwrap();
+        let at = doc.owned_text().find(spelling).unwrap();
         let context = doc
             .reference_context_at(doc.text_point(at).unwrap())
             .unwrap()
@@ -54,7 +54,7 @@ fn all_reference_spellings_and_shared_image_counts() {
             Some("#heading")
         );
     }
-    let image = doc.text().find('\u{fffc}').unwrap();
+    let image = doc.owned_text().find('\u{fffc}').unwrap();
     assert!(doc
         .reference_context_at(doc.text_point(image).unwrap())
         .unwrap()
@@ -97,7 +97,7 @@ fn definition_edit_preserves_label_title_spelling_and_updates_images() {
     );
     assert_eq!(
         doc.projection()
-            .inline_images_for_region(&(0..doc.text().len()))[0]
+            .inline_images_for_region(&(0..doc.text_len()))[0]
             .destination,
         "new"
     );
@@ -141,7 +141,7 @@ fn inline_conversion_preserves_label_markup_and_shared_definition() {
 #[test]
 fn duplicate_definitions_report_inactive_and_only_edit_selected_definition() {
     let mut doc = open("[REF]\n\n[ref]: first\n[ref]: second");
-    let offset = doc.text().find("[ref]: second").unwrap();
+    let offset = doc.owned_text().find("[ref]: second").unwrap();
     let context = doc
         .reference_context_at(doc.text_point(offset).unwrap())
         .unwrap()
@@ -194,7 +194,7 @@ fn missing_explicit_reference_can_create_definition_but_shortcut_is_plain_text()
         .unwrap()
         .unwrap();
     assert!(context.definition_offset.is_none());
-    let plain = doc.text().find("[plain]").unwrap();
+    let plain = doc.owned_text().find("[plain]").unwrap();
     assert!(doc
         .reference_context_at(doc.text_point(plain).unwrap())
         .unwrap()
@@ -334,7 +334,7 @@ fn definition_jumps_center_within_scroll_limits_without_editing() {
             },
         )
         .unwrap();
-        let use_offset = core.document().text().find("See ref").unwrap() + 4;
+        let use_offset = core.document().owned_text().find("See ref").unwrap() + 4;
         core.handle(
             view,
             CoreEvent::PlaceCursor {
@@ -396,10 +396,10 @@ fn reference_preview_renders_labels_and_keeps_source_and_label_styles() {
     use viem_core::layout::DocumentLayoutStyles;
     let source = "[**bold** &amp; `code`][ref] [ref][] [ref]\n\n[ref]: target";
     let doc = open(source);
-    assert_eq!(doc.text(), "bold & code ref ref\n[ref]: target");
+    assert_eq!(doc.owned_text(), "bold & code ref ref\n[ref]: target");
     assert_eq!(doc.source_bytes(), source.as_bytes());
     assert!(DocumentLayoutStyles::semantic_character_at(doc.projection(), 0, false).unwrap().bold);
-    let refs = doc.projection().inline_references_for_region(&(0..doc.text().len()));
+    let refs = doc.projection().inline_references_for_region(&(0..doc.text_len()));
     assert_eq!(refs.len(), 3);
 }
 
@@ -418,7 +418,7 @@ fn insert_reference_uses_existing_or_creates_definition_with_exact_undo() {
     }
     let mut doc = open("word");
     apply(&mut doc, ReferenceRequest::Insert { offset: 0, end: 0, text: "Guide".into(), name: "guide".into(), destination: "#heading".into(), title: "".into() });
-    assert_eq!(doc.text(), "Guideword\n[guide]: <#heading>");
+    assert_eq!(doc.owned_text(), "Guideword\n[guide]: <#heading>");
 }
 
 #[test]
@@ -427,11 +427,11 @@ fn ordinary_reference_label_edits_preserve_resolution_and_undo() {
         let source = format!("{spelling}\n\n[ref]: target");
         let mut doc = open(&source);
         doc.replace(1..2, "X").unwrap();
-        assert_eq!(doc.text(), "rXf\n[ref]: target");
+        assert_eq!(doc.owned_text(), "rXf\n[ref]: target");
         assert_eq!(doc.link_at(doc.text_point(1).unwrap()).unwrap().as_deref(), Some("target"));
         assert_eq!(doc.source_bytes(), b"[rXf][ref]\n\n[ref]: target");
         let fresh = open(std::str::from_utf8(&doc.source_bytes()).unwrap());
-        assert_eq!(doc.projection().inline_references_for_region(&(0..doc.text().len())), fresh.projection().inline_references_for_region(&(0..fresh.text().len())));
+        assert_eq!(doc.projection().inline_references_for_region(&(0..doc.text_len())), fresh.projection().inline_references_for_region(&(0..fresh.text_len())));
         assert!(doc.undo()); assert_eq!(doc.source_bytes(), source.as_bytes());
     }
 }
@@ -441,13 +441,13 @@ fn deleting_rendered_reference_and_definition_preserves_other_content() {
     let source = "before [**label**][ref] after\n\n[ref]: target";
     let mut doc = open(source);
     doc.replace(7..12, "").unwrap();
-    assert_eq!(doc.text(), "before  after\n[ref]: target");
+    assert_eq!(doc.owned_text(), "before  after\n[ref]: target");
     assert_eq!(doc.source_bytes(), b"before  after\n\n[ref]: target");
     assert!(doc.undo()); assert_eq!(doc.source_bytes(), source.as_bytes());
-    let start = doc.text().find("[ref]:").unwrap();
-    let end = doc.text().len();
+    let start = doc.owned_text().find("[ref]:").unwrap();
+    let end = doc.text_len();
     doc.replace(start..end, "").unwrap();
-    assert!(doc.text().starts_with("before label after"));
+    assert!(doc.owned_text().starts_with("before label after"));
     assert_eq!(doc.link_at(doc.text_point(7).unwrap()).unwrap().as_deref(), Some("target"));
 }
 
@@ -464,9 +464,9 @@ fn replacing_through_a_whole_label_removes_the_use_and_keeps_edge_spaces() {
         let source = "[a]: url\n\n[a] b";
         let mut doc = open(source);
         doc.replace(range, replacement).unwrap();
-        assert_eq!(doc.text(), text);
+        assert_eq!(doc.owned_text(), text);
         assert_eq!(doc.source_bytes(), expected.as_bytes());
-        assert_eq!(open(expected).text(), text);
+        assert_eq!(open(expected).owned_text(), text);
         assert!(doc.undo()); assert_eq!(doc.source_bytes(), source.as_bytes());
     }
 }
@@ -475,7 +475,7 @@ fn replacing_through_a_whole_label_removes_the_use_and_keeps_edge_spaces() {
 fn removing_reference_retains_formatting_without_reactivating_autolinks() {
     let mut doc = open("[**https://example.com**][ref]\n\n[ref]: target");
     apply(&mut doc, ReferenceRequest::Remove { offset: 0 });
-    assert!(doc.text().starts_with("https://example.com"));
+    assert!(doc.owned_text().starts_with("https://example.com"));
     assert!(doc.link_at(doc.text_point(1).unwrap()).unwrap().is_none());
     assert!(viem_core::layout::DocumentLayoutStyles::semantic_character_at(doc.projection(), 1, false).unwrap().bold);
 }
@@ -492,13 +492,13 @@ fn removing_code_from_a_defined_label_keeps_its_brackets_literal() {
         ("Use `[z]` here.\n\n[x]: /url\n", "[z]", "Use [z] here.\n\n[x]: /url\n"),
     ] {
         let mut doc = open(source);
-        let text = doc.text().to_owned();
+        let text = doc.owned_text();
         let at = text.find(shown).unwrap();
         doc.set_semantic_style(at..at + shown.len(), SemanticInlineStyle::Code, false).unwrap();
-        assert_eq!(doc.text(), text, "{source:?}");
+        assert_eq!(doc.owned_text(), text, "{source:?}");
         assert_eq!(String::from_utf8(doc.source_bytes()).unwrap(), expected);
         let fresh = open(expected);
-        assert_eq!(fresh.text(), text, "{source:?}");
+        assert_eq!(fresh.owned_text(), text, "{source:?}");
         assert_eq!(doc.projection().style_spans(), fresh.projection().style_spans(), "{source:?}");
         assert!(doc.undo());
         assert_eq!(doc.source_bytes(), source.as_bytes());
@@ -516,7 +516,7 @@ fn selection_code_removal_beside_a_definition_is_one_literal_undo_unit() {
     let source = "Use `[x]` here.\n\n[x]: /url\n";
     let mut core = Core::new(open(source));
     let view = core.add_view(MockTextMeasurementProvider::new(), 600., 400.);
-    let at = core.document().text().find("[x]").unwrap();
+    let at = core.document().owned_text().find("[x]").unwrap();
     core.handle(view, CoreEvent::Input(InputEvent::key('i'))).unwrap();
     core.handle(view, CoreEvent::BeginPointerGesture {
         document_revision: core.document().revision(), text_offset: at, affinity: BoundaryAffinity::Downstream,
@@ -530,7 +530,7 @@ fn selection_code_removal_beside_a_definition_is_one_literal_undo_unit() {
         expected, style: SemanticInlineStyle::Code, enabled: false,
     }).unwrap();
     assert_eq!(core.document().source_bytes(), b"Use \\[x\\] here.\n\n[x]: /url\n");
-    assert_eq!(core.document().text(), "Use [x] here.\n[x]: /url");
+    assert_eq!(core.document().owned_text(), "Use [x] here.\n[x]: /url");
     core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo)).unwrap();
     assert_eq!(core.document().source_bytes(), source.as_bytes());
 }
@@ -546,9 +546,9 @@ fn inserting_a_defined_label_keeps_its_brackets_literal() {
         (" [z]", "Before [z] and after.\n\n[x]: /url\n"),
     ] {
         let mut doc = open(source);
-        let at = doc.text().find(" and after").unwrap();
+        let at = doc.owned_text().find(" and after").unwrap();
         doc.insert(at, inserted).unwrap();
-        assert_eq!(doc.text(), format!("Before{inserted} and after.\n[x]: /url"));
+        assert_eq!(doc.owned_text(), format!("Before{inserted} and after.\n[x]: /url"));
         assert_eq!(String::from_utf8(doc.source_bytes()).unwrap(), expected);
         assert!(doc.undo());
         assert_eq!(doc.source_bytes(), source.as_bytes());

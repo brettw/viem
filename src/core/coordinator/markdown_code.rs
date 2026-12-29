@@ -93,7 +93,7 @@ mod tests {
                 core.poll_syntax();
                 let projection = core.document().projection();
                 if expected.iter().all(|(token, name)| {
-                    let at = core.document().text().find(token).unwrap();
+                    let at = core.document().owned_text().find(token).unwrap();
                     projection
                         .layout_style_spans_for_region(&(at..at + token.len()))
                         .iter()
@@ -117,7 +117,7 @@ mod tests {
             assert_eq!(core.document().source_bytes(), source.as_bytes());
             assert!(!core.document().is_dirty());
             if format == Format::Markdown {
-                let prose = core.document().text().find("Prose").unwrap();
+                let prose = core.document().owned_text().find("Prose").unwrap();
                 assert!(!core
                     .document()
                     .projection()
@@ -521,7 +521,7 @@ mod tests {
         document
             .initialize_style_defaults(&serde_json::to_vec(&defaults).unwrap())
             .unwrap();
-        let at = document.text().find("fn main").unwrap();
+        let at = document.owned_text().find("fn main").unwrap();
         let line = document
             .physical_line_index_at_source(source.find("fn main").unwrap())
             .unwrap();

@@ -31,7 +31,7 @@ fn assert_reopen_and_undo(
         document.format(),
         &String::from_utf8(document.source_bytes()).unwrap(),
     );
-    assert_eq!(document.text(), reopened.text());
+    assert_eq!(document.owned_text(), reopened.owned_text());
     key(commands, document, Key::Escape);
     keys(commands, document, "u");
     assert_eq!(document.source_bytes(), source.as_bytes());
@@ -45,7 +45,7 @@ fn backspace_recognizes_nested_list_and_code_bodies_after_arrow_navigation() {
         (Format::Markdown, "A\n\n> ```\n> BC\n> D\n> ```\n\nE", 2),
     ] {
         let mut doc = open(format, source);
-        let text = doc.text().to_owned();
+        let text = doc.owned_text();
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut doc, &format!("{line}G0i"));
         let at = commands.cursor();
@@ -66,7 +66,7 @@ fn backspace_recognizes_nested_list_and_code_bodies_after_arrow_navigation() {
         };
         for _ in 0..4 {
             key(&mut commands, &mut doc, Key::Backspace);
-            assert_eq!(doc.text(), text, "{source}");
+            assert_eq!(doc.owned_text(), text, "{source}");
             assert_eq!(commands.cursor(), at, "{source}");
             if style(&doc) == "Paragraph" {
                 break;
@@ -94,7 +94,7 @@ fn backspace_at_inline_scope_start_deletes_the_preceding_grapheme() {
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut doc, "0li");
         key(&mut commands, &mut doc, Key::Backspace);
-        assert_eq!(doc.text(), expected, "{source}");
+        assert_eq!(doc.owned_text(), expected, "{source}");
         assert_eq!(commands.cursor(), 0);
         assert_reopen_and_undo(&mut commands, &mut doc, source);
     }
@@ -107,14 +107,14 @@ fn forward_delete_merges_nested_blocks_using_the_preceding_paragraph() {
         (Format::Markdown, "A\n\n> ```\n> BC\n> D\n> ```\n\nE"),
     ] {
         let mut doc = open(format, source);
-        let mut expected = doc.text().to_owned();
+        let mut expected = doc.owned_text();
         expected.remove(1);
         let preceding_style = doc.projection().blocks()[0].style.clone();
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut doc, "1G$a");
         assert_eq!(commands.cursor(), 1);
         key(&mut commands, &mut doc, Key::Delete);
-        assert_eq!(doc.text(), expected, "{source}");
+        assert_eq!(doc.owned_text(), expected, "{source}");
         assert_eq!(
             doc.projection().blocks()[0].style,
             preceding_style,
@@ -138,7 +138,7 @@ fn deletion_at_document_outer_boundaries_is_a_byte_exact_noop() {
         assert_eq!(commands.cursor(), 0);
         key(&mut commands, &mut doc, Key::Escape);
         keys(&mut commands, &mut doc, "GA");
-        assert_eq!(commands.cursor(), doc.text().len());
+        assert_eq!(commands.cursor(), doc.text_len());
         key(&mut commands, &mut doc, Key::Delete);
         assert_eq!(doc.source_bytes(), source.as_bytes());
         assert_eq!(doc.revision(), revision);

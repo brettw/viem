@@ -40,11 +40,11 @@ fn comment_choice_wraps_visible_selection_and_preserves_exact_history() {
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
         apply(&mut document, range);
-        assert_eq!(document.text(), expected, "{source}");
+        assert_eq!(document.owned_text(), expected, "{source}");
         let changed = document.source_bytes();
         let reopened =
             Document::from_bytes(changed.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-        assert_eq!(reopened.text(), expected);
+        assert_eq!(reopened.owned_text(), expected);
         assert!(document.undo());
         assert_eq!(document.source_bytes(), source.as_bytes());
         assert!(document.redo());
@@ -66,7 +66,7 @@ fn wrapping_a_comment_retains_the_selected_body_and_direction() {
                         .unwrap(),
                 );
                 let view = core.add_view(MockTextMeasurementProvider::new(), 600., 300.);
-                let original = core.document().text().to_owned();
+                let original = core.document().owned_text();
                 if insert {
                     core.handle(view, CoreEvent::Input(InputEvent::key('i'))).unwrap();
                 }
@@ -85,7 +85,7 @@ fn wrapping_a_comment_retains_the_selected_body_and_direction() {
                     style_sheet_revision: core.document().projection().style_sheet().revision,
                     namespace: StyleNamespace::Character, style: "Comment".into(),
                 }).unwrap();
-                assert_eq!(core.document().text(), format!("{}<!-- {} -->{}",
+                assert_eq!(core.document().owned_text(), format!("{}<!-- {} -->{}",
                     &original[..range.start], &original[range.clone()], &original[range.end..]));
                 assert_eq!(core.list_selection_identity(view).unwrap().range(), range.start + 5..range.end + 5);
                 let commands = core.command_state(view).unwrap();
@@ -131,7 +131,7 @@ fn caret_comment_inserts_immediately_then_types_inside_one_span() {
         )
         .unwrap_or_else(|error| panic!("{source:?}: {error:?}"));
         assert_eq!(core.command_state(view).unwrap().mode(), Mode::Insert);
-        assert!(core.document().text().starts_with("<!--  -->"));
+        assert!(core.document().owned_text().starts_with("<!--  -->"));
         assert_eq!(core.command_state(view).unwrap().cursor(), 5);
         let empty_comment = core.document().source_bytes();
         assert_eq!(
@@ -143,9 +143,9 @@ fn caret_comment_inserts_immediately_then_types_inside_one_span() {
                 .unwrap_or_else(|error| panic!("{source:?} {text:?}: {error:?}"));
         }
         assert!(
-            core.document().text().starts_with("<!-- hello -->"),
+            core.document().owned_text().starts_with("<!-- hello -->"),
             "{source:?}: {:?}",
-            core.document().text()
+            core.document().owned_text()
         );
         assert_eq!(core.command_state(view).unwrap().cursor(), 10);
         let changed = core.document().source_bytes();
@@ -178,7 +178,7 @@ fn comment_choice_rejects_unsafe_or_literal_owners_atomically() {
         let request = ModelRequest::AssignNamedStyle {
             document: document.id(),
             revision: document.revision(),
-            range: 0..document.text().len(),
+            range: 0..document.text_len(),
             namespace: StyleNamespace::Character,
             style: "Comment".into(),
         };
@@ -269,7 +269,7 @@ fn created_comment_preserves_literal_punctuation() {
         CoreEvent::Input(InputEvent::text("**literal** &amp; `code`")),
     )
     .unwrap();
-    assert_eq!(core.document().text(), "<!-- **literal** &amp; `code` -->");
+    assert_eq!(core.document().owned_text(), "<!-- **literal** &amp; `code` -->");
     assert_eq!(
         core.document().source_bytes(),
         b"<!-- **literal** &amp; `code` -->"
@@ -309,7 +309,7 @@ fn comment_choice_formats_selected_table_cells() {
     )
     .unwrap();
     assert_eq!(
-        core.document().text(),
+        core.document().owned_text(),
         "<!-- one -->\ntwo\n<!-- red -->\nblue"
     );
     assert!(core.table_selection(view).unwrap().is_some());
@@ -353,10 +353,10 @@ fn caret_comment_leaves_replace_mode_and_preserves_following_text() {
             core.handle(view, CoreEvent::Input(InputEvent::text(text)))
                 .unwrap_or_else(|error| panic!("{source:?} {text:?}: {error:?}"));
         }
-        assert_eq!(core.document().text(), format!("<!-- xyz -->{suffix}"));
+        assert_eq!(core.document().owned_text(), format!("<!-- xyz -->{suffix}"));
         core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Backspace)))
             .unwrap();
-        assert_eq!(core.document().text(), format!("<!-- xy -->{suffix}"));
+        assert_eq!(core.document().owned_text(), format!("<!-- xy -->{suffix}"));
         core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape)))
             .unwrap();
         core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Char('u'))))
@@ -492,13 +492,13 @@ fn unfinished_inline_comment_error_survives_lost_styling_and_literal_closer_inpu
                 Format::Markdown,
             )
             .unwrap();
-            let hello = document.text().find("hello").unwrap();
+            let hello = document.owned_text().find("hello").unwrap();
             let end = hello + "hello --".len();
             document.delete(end..end + 1).unwrap();
             if restore {
                 document.insert(end, ">").unwrap();
             }
-            let at = document.text().find("hello").unwrap();
+            let at = document.owned_text().find("hello").unwrap();
             let before = document.source_bytes();
             let revision = document.revision();
             let result = document.prepare_model_request(ModelRequest::AssignNamedStyle {

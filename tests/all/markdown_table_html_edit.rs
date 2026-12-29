@@ -11,7 +11,7 @@ fn edit(d: &mut Document, f: impl FnOnce(u64) -> TableEditIntent) -> usize {
     d.commit_model_transaction(prepared).unwrap();
     let reopened =
         Document::from_bytes(d.source_bytes(), Encoding::Utf8, Format::Markdown).unwrap();
-    assert_eq!(reopened.text(), d.text());
+    assert_eq!(reopened.owned_text(), d.owned_text());
     caret
 }
 const SIMPLE: &str =
@@ -27,7 +27,7 @@ fn first_input_creates_markdown_and_keeps_neighbors() {
         src.replace("></td>", ">\n\nHello\n\n</td>").as_bytes()
     );
     d.insert(start + 5, "!").unwrap();
-    assert_eq!(d.text(), "Hello!\nB");
+    assert_eq!(d.owned_text(), "Hello!\nB");
     assert!(d.undo());
     assert!(d.undo());
     assert_eq!(d.source_bytes(), src.as_bytes());
@@ -41,7 +41,7 @@ fn raw_cell_text_is_escaped_locally() {
         SIMPLE.replace("A</td>", "A&lt;&amp;</td>").as_bytes()
     );
     d.replace(0..1, "hi").unwrap();
-    assert_eq!(d.text(), "hi<&\nB\nC\nD");
+    assert_eq!(d.owned_text(), "hi<&\nB\nC\nD");
 }
 #[test]
 fn merge_retains_paragraphs_and_row_elements() {
@@ -63,7 +63,7 @@ fn merge_retains_paragraphs_and_row_elements() {
     });
     let t = &d.projection().tables()[0];
     assert_eq!(t.rows.len(), 2);
-    assert_eq!(&d.text()[t.rows[0].cells[0].range.clone()], "A\nB\nC\nD");
+    assert_eq!(&d.owned_text()[t.rows[0].cells[0].range.clone()], "A\nB\nC\nD");
     assert_eq!(t.rows[1].cells[0].html.as_ref().unwrap().colspan, 2);
 }
 #[test]
@@ -163,7 +163,7 @@ fn row_spans_grow_then_move_with_their_content() {
         table,
         rows: 0..1,
     });
-    assert!(d.text().starts_with("A\n"));
+    assert!(d.owned_text().starts_with("A\n"));
     assert_eq!(
         d.projection().tables()[0].rows[0].cells[0]
             .html
@@ -290,7 +290,7 @@ fn tab_from_the_footer_appends_to_the_final_body_and_focuses_the_new_cell() {
         let source = format!("<table>{before}{body}{after}</table>");
         let mut core = Core::new(doc(&source));
         let view = core.add_view(MockTextMeasurementProvider::new(), 600., 400.);
-        let at = core.document().text().find("total").unwrap();
+        let at = core.document().owned_text().find("total").unwrap();
         core.handle_with_layout(view, CoreEvent::PlaceCursor {
             document_revision: core.document().revision(),
             text_offset: at,
@@ -389,7 +389,7 @@ fn removing_part_of_a_raw_html_style_keeps_balanced_original_tags() {
             assert_eq!(d.source_bytes(), expected.as_bytes(), "{expected}");
             let reopened = doc(&expected);
             for current in [&d, &reopened] {
-                assert_eq!(current.text(), "abc\nz");
+                assert_eq!(current.owned_text(), "abc\nz");
                 for before in &original {
                     for at in 0..3 {
                         let styled = current.projection().style_spans().iter().any(|span| {
@@ -510,7 +510,7 @@ fn raw_autoformat_writes_html_but_opening_keeps_literal_markers() {
             SIMPLE.replace(">A<", &format!(">{expected}!A<"))
         );
         assert!(doc(&SIMPLE.replace(">A<", &format!(">{typed}<")))
-            .text()
+            .owned_text()
             .starts_with(typed));
     }
 }
@@ -592,7 +592,7 @@ fn nested_edits_target_the_inner_grid() {
 fn headerless_insertion_limits_preserve_containers_and_first_input() {
     for (src, columns, body_rows) in [("", 20, 50), ("> Start", 1, 1), ("- Start", 2, 2)] {
         let mut d = doc(src);
-        let at = d.text().len();
+        let at = d.text_len();
         let (p, first) = d
             .prepare_table_edit(
                 d.id(),
@@ -616,7 +616,7 @@ fn headerless_insertion_limits_preserve_containers_and_first_input() {
             .all(|c| !c.html.as_ref().unwrap().header));
         d.insert(first, "hello").unwrap();
         let reopened = doc(std::str::from_utf8(&d.source_bytes()).unwrap());
-        assert_eq!(reopened.text(), d.text());
+        assert_eq!(reopened.owned_text(), d.owned_text());
         assert_eq!(reopened.projection().tables()[0].rows.len(), body_rows);
         assert!(d.undo() && d.undo());
         assert_eq!(d.source_bytes(), src.as_bytes());
@@ -740,7 +740,7 @@ fn visible_unicode_space_survives_a_merge() {
         rows: 0..1,
         columns: 0..2,
     });
-    assert_eq!(d.text(), "A\n\u{a0}");
+    assert_eq!(d.owned_text(), "A\n\u{a0}");
 }
 
 #[test]
@@ -789,7 +789,7 @@ fn deleting_the_widest_header_moves_surviving_spans_and_drops_empty_tracks() {
     assert_eq!(grid.columns.len(), 2);
     assert_eq!(grid.rows.len(), 2);
     assert_eq!(grid.rows[0].cells[0].html.as_ref().unwrap().rowspan, 1);
-    assert_eq!(d.text(), "A\nC\nX\nY");
+    assert_eq!(d.owned_text(), "A\nC\nX\nY");
     assert!(d.undo());
     assert_eq!(d.source_bytes(), source.as_bytes());
 }

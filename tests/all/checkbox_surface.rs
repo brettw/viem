@@ -88,7 +88,7 @@ fn failed_checkbox_action_preserves_completion_preview() {
     let mut core = Core::new(markdown("alphabet\n\nal"));
     let view = core.add_view(MockTextMeasurementProvider::new(), 600., 400.);
     core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Char('i')))).unwrap();
-    let end = core.document().text().len();
+    let end = core.document().text_len();
     core.handle(view, CoreEvent::PlaceCursor { document_revision: core.document().revision(),
         text_offset: end, affinity: BoundaryAffinity::Downstream, extend_selection: false }).unwrap();
     core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(Key::Ctrl('p')))).unwrap();

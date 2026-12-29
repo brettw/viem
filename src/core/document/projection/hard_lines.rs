@@ -405,6 +405,11 @@ impl HardLineSnapshot {
         self.text_tree.byte_offset_for_utf16(offset)
     }
 
+    /// Copy the complete formatted text without caching it in the snapshot.
+    pub fn owned_text(&self) -> String {
+        self.text_tree.flatten()
+    }
+
     /// Exact formatted UTF-8 backing for the ranges returned by this snapshot.
     pub fn text(&self) -> &str {
         self.flat_text

@@ -59,18 +59,18 @@ fn puts_assist_at_resolved_destination_without_rewriting_registers() {
         let value = RegisterValue::characterwise("\"q\"");
         commands.registers.yank(Some('a'), value.clone());
         keys(&mut commands, &mut document, &format!("\"a{put}"));
-        assert_eq!(document.text(), expected);
+        assert_eq!(document.owned_text(), expected);
         assert_eq!(commands.register('a'), Some(&value));
         key(&mut commands, &mut document, Key::Char('u'));
-        assert_eq!(document.text(), "ab");
+        assert_eq!(document.owned_text(), "ab");
     }
     let (mut document, mut commands) = fixture(Format::Markdown, "ab\n\n```\ncd\n```");
     commands
         .registers
         .yank(Some('a'), RegisterValue::characterwise("\"q\""));
-    assert!(commands.set_cursor(&document, document.text().find("cd").unwrap()));
+    assert!(commands.set_cursor(&document, document.owned_text().find("cd").unwrap()));
     keys(&mut commands, &mut document, "\"a2P");
-    assert_eq!(document.text(), "ab\n\"q\"\"q\"cd");
+    assert_eq!(document.owned_text(), "ab\n\"q\"\"q\"cd");
 }
 
 #[test]
@@ -84,7 +84,7 @@ fn ctrl_r_preflights_assisted_text_and_records_raw_repeat_with_actual_insert() {
         key(&mut commands, &mut document, Key::Char('a'));
         key(&mut commands, &mut document, Key::Escape);
         assert_eq!(
-            document.text(),
+            document.owned_text(),
             if mode == 'i' {
                 "“q”xxxxxx"
             } else {
@@ -94,7 +94,7 @@ fn ctrl_r_preflights_assisted_text_and_records_raw_repeat_with_actual_insert() {
         assert_eq!(commands.register('.').unwrap().text, "“q”");
         assert_eq!(commands.register('a'), Some(&raw));
         key(&mut commands, &mut document, Key::Char('u'));
-        assert_eq!(document.text(), "xxxxxx");
+        assert_eq!(document.owned_text(), "xxxxxx");
     }
 }
 
@@ -106,15 +106,15 @@ fn insert_and_replace_dot_reinterpret_raw_quotes_in_code() {
         key(&mut commands, &mut document, Key::Char('"'));
         key(&mut commands, &mut document, Key::Escape);
         assert_eq!(commands.register('.').unwrap().text, "“", "{mode}");
-        assert!(commands.set_cursor(&document, document.text().find("efgh").unwrap()));
+        assert!(commands.set_cursor(&document, document.owned_text().find("efgh").unwrap()));
         key(&mut commands, &mut document, Key::Char('.'));
         key(&mut commands, &mut document, Key::Escape);
         assert!(
             document
-                .text()
+                .owned_text()
                 .contains(if mode == 'i' { "\n\"efgh" } else { "\n\"fgh" }),
             "{mode}: {}",
-            document.text()
+            document.owned_text()
         );
     }
 }
@@ -124,12 +124,12 @@ fn visual_replacement_and_put_use_selection_start_and_keep_code_literal() {
     let (mut document, mut commands) = fixture(Format::Markdown, "ab`cd`ef");
     keys(&mut commands, &mut document, "v5lr\"");
     assert_eq!(
-        document.text().matches('"').count(),
+        document.owned_text().matches('"').count(),
         2,
         "{}",
         String::from_utf8_lossy(&document.source_bytes())
     );
-    assert_eq!(document.text().matches('"').count(), 2);
+    assert_eq!(document.owned_text().matches('"').count(), 2);
     assert_eq!(commands.register('.').unwrap().text, "“");
 
     let (mut document, mut commands) = fixture(Format::PlainText, "xxxx");
@@ -137,9 +137,9 @@ fn visual_replacement_and_put_use_selection_start_and_keep_code_literal() {
         .registers
         .yank(Some('a'), RegisterValue::characterwise("\"q\""));
     keys(&mut commands, &mut document, "vl\"aP");
-    assert_eq!(document.text(), "“q”xx");
+    assert_eq!(document.owned_text(), "“q”xx");
     assert!(document.undo());
-    assert_eq!(document.text(), "xxxx");
+    assert_eq!(document.owned_text(), "xxxx");
 }
 
 #[test]
@@ -162,17 +162,17 @@ fn block_insert_replace_and_put_assist_each_destination_row() {
         }
         layout_keys(&mut commands, &mut document, &input);
         assert!(
-            document.text().starts_with('“'),
+            document.owned_text().starts_with('“'),
             "{action}: {}",
-            document.text()
+            document.owned_text()
         );
         assert!(
-            document.text().contains("\n\""),
+            document.owned_text().contains("\n\""),
             "{action}: {}",
-            document.text()
+            document.owned_text()
         );
         assert!(document.undo());
-        assert_eq!(document.text(), "abcd\nefgh");
+        assert_eq!(document.owned_text(), "abcd\nefgh");
     }
 }
 
@@ -187,7 +187,7 @@ fn normal_block_put_preserves_code_context() {
         &mut document,
         &[Key::Char('"'), Key::Char('a'), Key::Char('P')],
     );
-    assert_eq!(document.text(), "“q”abcd\n\"r\"efgh");
+    assert_eq!(document.owned_text(), "“q”abcd\n\"r\"efgh");
 }
 
 #[test]
@@ -215,7 +215,7 @@ fn rich_register_paste_preserves_bold_and_code_while_transforming_prose() {
         .unwrap()["properties"]["size"] = serde_json::json!({"percentage": 90});
     let defaults = serde_json::to_vec(&defaults).unwrap();
     source.initialize_style_defaults(&defaults).unwrap();
-    let fragment = source.clipboard_fragment(0..source.text().len()).unwrap();
+    let fragment = source.clipboard_fragment(0..source.text_len()).unwrap();
     let raw = RegisterValue::from_clipboard_fragment(fragment).unwrap();
     for mode in ['P', 'i', 'v'] {
         let (mut document, mut commands) = fixture(Format::Markdown, "x");
@@ -231,9 +231,9 @@ fn rich_register_paste_preserves_bold_and_code_while_transforming_prose() {
             _ => keys(&mut commands, &mut document, "v\"aP"),
         }
         assert!(
-            document.text().starts_with("“bold” \"code\""),
+            document.owned_text().starts_with("“bold” \"code\""),
             "{mode}: {}",
-            document.text()
+            document.owned_text()
         );
         let serialized = String::from_utf8(document.source_bytes()).unwrap();
         assert!(serialized.contains("**“bold”**"), "{mode}: {serialized}");
@@ -254,9 +254,9 @@ fn replace_backspace_restores_text_and_style_after_quote_width_changes() {
         let (mut document, mut commands) = fixture(format, source);
         let original_styles = [0, 2].map(|at| crate::layout::DocumentLayoutStyles::semantic_character_at(document.projection(), at, false).unwrap());
         keys(&mut commands, &mut document, "R\"");
-        assert!(document.text().starts_with('“'));
+        assert!(document.owned_text().starts_with('“'));
         key(&mut commands, &mut document, Key::Backspace);
-        assert_eq!(document.text(), "éabcd");
+        assert_eq!(document.owned_text(), "éabcd");
         assert_eq!([0, 2].map(|at| crate::layout::DocumentLayoutStyles::semantic_character_at(document.projection(), at, false).unwrap()), original_styles);
         assert_eq!(document.source_bytes(), source.as_bytes());
         assert_eq!(commands.cursor(), 0);

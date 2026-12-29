@@ -15,9 +15,9 @@ fn states(document: &Document) -> Vec<Option<bool>> {
 
 fn assert_roundtrip(document: &mut Document, before: &[u8], text: &str) {
     let after = document.source_bytes();
-    assert_eq!(document.text(), text);
+    assert_eq!(document.owned_text(), text);
     let reopened = open(&after);
-    assert_eq!(reopened.text(), text);
+    assert_eq!(reopened.owned_text(), text);
     assert_eq!(states(&reopened), states(document));
     assert!(document.undo());
     assert_eq!(document.source_bytes(), before);
@@ -33,7 +33,7 @@ fn changing_task_leaf_treatment_removes_only_its_hidden_checkbox() {
     ] {
         for style in ["Paragraph", "Heading2", "Code Block"] {
             let mut document = open(source);
-            let text = document.text().to_owned();
+            let text = document.owned_text();
             document.set_paragraph_style(0..1, style.into()).unwrap();
             assert_eq!(states(&document)[0], None, "{style}");
             assert_eq!(
@@ -73,7 +73,7 @@ fn task_indentation_keeps_markers_and_rejects_the_first_sibling() {
     assert_eq!(document.list_indent_capabilities(0..0), (false, true));
     assert!(document.prepare_list_indent(0..0, false).is_err());
     assert_eq!(document.source_bytes(), source);
-    let at = document.text().find("child").unwrap();
+    let at = document.owned_text().find("child").unwrap();
     assert_eq!(document.list_indent_capabilities(at..at), (true, true));
     let prepared = document.prepare_list_indent(at..at, false).unwrap();
     document.commit_model_transaction(prepared).unwrap();
@@ -99,7 +99,7 @@ fn nested_task_quotes_and_code_preserve_text_and_enclosing_items() {
         for range in [5..5, 11..11, 6..16, 8..19, 4..18] {
             for style in ["Block quote", "Code Block"] {
                 let mut document = open(source);
-                let text = document.text().to_owned();
+                let text = document.owned_text();
                 document
                     .set_paragraph_style(range.clone(), style.into())
                     .unwrap_or_else(|error| panic!("{source:?} {range:?} {style}: {error:?}"));
@@ -124,7 +124,7 @@ fn nested_task_quotes_and_code_preserve_text_and_enclosing_items() {
 fn task_indent_capabilities_match_unmarked_lists_at_the_same_visible_range() {
     let task = open(b"- [ ] task\n  - [x] nested done\n- [X] upper");
     let plain = open(b"- task\n  - nested done\n- upper");
-    assert_eq!(task.text(), plain.text());
+    assert_eq!(task.owned_text(), plain.owned_text());
     // Every range touches an item, and unindent lifts top-level items out
     // of their list, so unindent is always available.
     for (range, expected) in [
@@ -199,7 +199,7 @@ fn task_style_creation_and_mixed_conversion_preserve_existing_task_source() {
         ),
     ] {
         let mut document = open(source.as_bytes());
-        let text = document.text().to_owned();
+        let text = document.owned_text();
         assert!(document.can_set_task_list(0..text.len()));
         document
             .set_list_style(0..text.len(), Some(ListStyle::Task))
@@ -218,7 +218,7 @@ fn task_style_creation_and_mixed_conversion_preserve_existing_task_source() {
 fn task_style_switching_to_numbered_renumbers_the_selected_run() {
     let source = b"- [X] First\n- [ ] Second\n- [x] Third";
     let mut document = open(source);
-    let end = document.text().len();
+    let end = document.text_len();
     document
         .set_list_style(0..end, Some(ListStyle::Numbered))
         .unwrap();
@@ -241,7 +241,7 @@ fn task_style_switching_to_numbered_renumbers_the_selected_run() {
 fn task_list_controls_in_continuations_target_the_whole_owning_item() {
     let source = b"- [X] parent\n\n  continuation\n\n  - [x] child\n- sibling";
     let mut document = open(source);
-    let text = document.text().to_owned();
+    let text = document.owned_text();
     let at = text.find("continuation").unwrap();
     assert!(document.can_set_task_list(at..at));
     document
@@ -258,7 +258,7 @@ fn task_list_controls_in_continuations_target_the_whole_owning_item() {
     assert_roundtrip(&mut document, source, &text);
     let mut document = open(source);
     document.set_list_style(at..at, None).unwrap();
-    assert_eq!(document.text(), text);
+    assert_eq!(document.owned_text(), text);
     assert!(String::from_utf8(document.source_bytes())
         .unwrap()
         .contains("- [x] child"));
@@ -289,7 +289,7 @@ fn task_list_family_changes_reindent_complete_fenced_descendants() {
         ),
     ] {
         let mut document = open(source.as_bytes());
-        let text = document.text().to_owned();
+        let text = document.owned_text();
         document.set_list_style(0..0, Some(style)).unwrap();
         assert_eq!(document.source_bytes(), expected.as_bytes());
         if source.contains("```") {
@@ -333,8 +333,8 @@ fn ordered_task_enter_and_open_lines_create_unchecked_siblings() {
         assert_eq!(editor.source(), expected, "{keys}");
         assert_eq!(states(editor.document()), expected_states, "{keys}");
         assert_eq!(
-            open(editor.source().as_bytes()).text(),
-            editor.document().text()
+            open(editor.source().as_bytes()).owned_text(),
+            editor.document().owned_text()
         );
         editor.undo();
         assert_eq!(editor.source(), source, "{keys}");
@@ -357,7 +357,7 @@ fn removing_task_treatment_keeps_newly_exposed_body_syntax_literal() {
         let source = format!("- [x] {body}");
         for style in [Some(ListStyle::Bullet), Some(ListStyle::Numbered), None] {
             let mut document = open(source.as_bytes());
-            assert_eq!(document.text(), body);
+            assert_eq!(document.owned_text(), body);
             document
                 .set_list_style(0..0, style)
                 .unwrap_or_else(|error| panic!("{body:?} {style:?}: {error:?}"));

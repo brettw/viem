@@ -839,12 +839,12 @@ mod tests {
         assert_eq!(document.source_bytes(), source);
         keys(&mut commands, &mut document, "<Esc>");
         keys(&mut commands, &mut document, "\"ad/one<C-g><CR>");
-        assert_eq!(document.text(), "one one one");
+        assert_eq!(document.owned_text(), "one one one");
         assert_eq!(commands.register('a').unwrap().text, "zero one ");
         keys(&mut commands, &mut document, ".");
-        assert_eq!(document.text(), "one");
+        assert_eq!(document.owned_text(), "one");
         keys(&mut commands, &mut document, "u");
-        assert_eq!(document.text(), "one one one");
+        assert_eq!(document.owned_text(), "one one one");
     }
 
     #[test]
@@ -862,7 +862,7 @@ mod tests {
         assert_eq!(document.source_bytes(), source);
         assert!(commands.last_search.is_none());
         keys(&mut commands, &mut document, "<CR>");
-        assert_eq!(document.text(), "one\nx\nx");
+        assert_eq!(document.owned_text(), "one\nx\nx");
         assert_eq!(commands.last_search.as_ref().unwrap().1, "one");
         assert!(!commands.search_presentation(&document).highlight_all);
     }

@@ -33,14 +33,14 @@ fn underline_and_scripts_preserve_source_locality_and_history_in_both_views() {
             let original = b"before\n\nword\n\nafter".to_vec();
             let mut document =
                 Document::from_bytes(original.clone(), Encoding::Utf8, format).unwrap();
-            let start = document.text().find("word").unwrap();
+            let start = document.owned_text().find("word").unwrap();
             apply(&mut document, start..start + 4, property, true);
             let expected = format!("before\n\n<{tag}>word</{tag}>\n\nafter");
             assert_eq!(document.source_bytes(), expected.as_bytes());
             let reloaded =
                 Document::from_bytes(document.source_bytes(), Encoding::Utf8, Format::Markdown)
                     .unwrap();
-            let at = reloaded.text().find("word").unwrap();
+            let at = reloaded.owned_text().find("word").unwrap();
             let style =
                 DocumentLayoutStyles::character_at(reloaded.projection(), at, false).unwrap();
             assert!(match property {
@@ -53,7 +53,7 @@ fn underline_and_scripts_preserve_source_locality_and_history_in_both_views() {
             assert!(document.redo());
             assert_eq!(document.source_bytes(), expected.as_bytes());
             let start = document
-                .text()
+                .owned_text()
                 .find("word")
                 .unwrap();
             let end = start
@@ -84,7 +84,7 @@ fn partial_underline_removal_and_script_switch_preserve_unselected_content() {
     )
     .unwrap();
     apply(&mut document, 1..3, StyleProperty::CharacterSubscript, true);
-    assert_eq!(document.text(), "word");
+    assert_eq!(document.owned_text(), "word");
     let styles: Vec<_> = (0..4)
         .map(|at| DocumentLayoutStyles::character_at(document.projection(), at, false).unwrap())
         .collect();
@@ -121,7 +121,7 @@ fn native_caret_effects_enter_insert_commit_one_undo_and_reject_literal_owners()
             .unwrap();
         core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape)))
             .unwrap();
-        assert!(core.document().text() == "word");
+        assert!(core.document().owned_text() == "word");
         core.handle(view, CoreEvent::Input(InputEvent::Text("u".into())))
             .unwrap();
         assert!(core.document().source_bytes().is_empty());
@@ -166,10 +166,10 @@ fn gfm_combined_and_nested_emphasis_project_and_native_formatting_adds_each_role
         let document =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
-        let at = if document.text() == "foo" {
+        let at = if document.owned_text() == "foo" {
             0
         } else {
-            document.text().find("extremely").unwrap()
+            document.owned_text().find("extremely").unwrap()
         };
         let style = DocumentLayoutStyles::character_at(document.projection(), at, false).unwrap();
         assert!(style.bold);
@@ -183,7 +183,7 @@ fn gfm_combined_and_nested_emphasis_project_and_native_formatting_adds_each_role
         for format in [Format::Markdown] {
             let mut document =
                 Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, format).unwrap();
-            let start = document.text().find("foo").unwrap();
+            let start = document.owned_text().find("foo").unwrap();
             document
                 .apply_model_request(ModelRequest::SetSemanticStyle {
                     document: document.id(),
@@ -196,7 +196,7 @@ fn gfm_combined_and_nested_emphasis_project_and_native_formatting_adds_each_role
             let reopened =
                 Document::from_bytes(document.source_bytes(), Encoding::Utf8, Format::Markdown)
                     .unwrap();
-            assert_eq!(reopened.text(), "foo");
+            assert_eq!(reopened.owned_text(), "foo");
             let style =
                 DocumentLayoutStyles::character_at(reopened.projection(), 0, false).unwrap();
             assert!(style.bold);
@@ -263,7 +263,7 @@ fn nested_inline_effects_keep_inner_treatment_and_clear_every_requested_layer() 
         let mut document =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
-        let at = document.text().find('B').unwrap();
+        let at = document.owned_text().find('B').unwrap();
         let before = DocumentLayoutStyles::character_at(document.projection(), at, false).unwrap();
         apply(
             &mut document,
@@ -277,7 +277,7 @@ fn nested_inline_effects_keep_inner_treatment_and_clear_every_requested_layer() 
         assert_eq!(after.strikethrough, before.strikethrough, "{source}");
         assert_eq!(after.bold, before.bold, "{source}");
         assert_eq!(after.slant, before.slant, "{source}");
-        assert_eq!(document.text().as_bytes()[at], b'B');
+        assert_eq!(document.owned_text().as_bytes()[at], b'B');
         let reopened =
             Document::from_bytes(document.source_bytes(), Encoding::Utf8, Format::Markdown)
                 .unwrap();

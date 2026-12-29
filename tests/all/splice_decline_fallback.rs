@@ -34,7 +34,7 @@ fn line_local_splice_decline_falls_back_to_broader_strategies() {
             .all(|event| event.outcome != CandidateOutcome::ShadowMismatch),
         "{trace:?}"
     );
-    assert_eq!(editor.document().text(), "a >b");
+    assert_eq!(editor.document().owned_text(), "a >b");
     assert_eq!(editor.source(), "`a >b`");
     assert_exact_undo_redo(
         &mut editor,
@@ -77,7 +77,7 @@ fn line_local_text_mismatch_declines_and_rejections_carry_their_error() {
             .all(|event| event.outcome != CandidateOutcome::ShadowMismatch),
         "{trace:?}"
     );
-    assert_eq!(editor.document().text(), "see www.example.com/a_ here");
+    assert_eq!(editor.document().owned_text(), "see www.example.com/a_ here");
 }
 
 #[test]

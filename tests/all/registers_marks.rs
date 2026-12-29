@@ -34,14 +34,14 @@ fn search_command_and_filename_registers_share_all_read_paths() {
     let (mut core, view) = editor("one two");
     ex(&mut core, view, "let @/ = 'two'");
     keys(&mut core, view, "\"/2p");
-    assert_eq!(core.document().text(), "otwotwone two");
+    assert_eq!(core.document().owned_text(), "otwotwone two");
     keys(&mut core, view, "u");
     ex(&mut core, view, "put /");
-    assert_eq!(core.document().text(), "one two\ntwo");
+    assert_eq!(core.document().owned_text(), "one two\ntwo");
     keys(&mut core, view, "u");
     ex(&mut core, view, "echo 'hello'");
     keys(&mut core, view, "\":p");
-    assert!(core.document().text().contains("echo 'hello'"));
+    assert!(core.document().owned_text().contains("echo 'hello'"));
     let document = Document::from_loaded_artifact(
         LoadedArtifact::new(
             ArtifactBinding::new(
@@ -66,7 +66,7 @@ fn search_command_and_filename_registers_share_all_read_paths() {
         .unwrap();
     assert!(format!("{:?}", ex(&mut core, view, "echo @#")).contains("/tmp/previous.txt"));
     keys(&mut core, view, "\"#p");
-    assert!(core.document().text().contains("/tmp/previous.txt"));
+    assert!(core.document().owned_text().contains("/tmp/previous.txt"));
 }
 #[test]
 fn expression_register_prompts_put_insert_and_nest_without_losing_outer_prompt() {
@@ -74,14 +74,14 @@ fn expression_register_prompts_put_insert_and_nest_without_losing_outer_prompt()
     keys(&mut core, view, "2\"=1 + 2");
     key(&mut core, view, Key::Enter);
     keys(&mut core, view, "p");
-    assert_eq!(core.document().text(), "a33b");
+    assert_eq!(core.document().owned_text(), "a33b");
     keys(&mut core, view, "u");
     keys(&mut core, view, "i");
     key(&mut core, view, Key::Ctrl('r'));
     keys(&mut core, view, "='é'");
     key(&mut core, view, Key::Enter);
     key(&mut core, view, Key::Escape);
-    assert_eq!(core.document().text(), "éab");
+    assert_eq!(core.document().owned_text(), "éab");
     ex(&mut core, view, "let g:answer = 6");
     keys(&mut core, view, ":echo ");
     key(&mut core, view, Key::Ctrl('r'));
@@ -137,9 +137,9 @@ fn affected_marks_last_insert_and_previous_position_are_usable_and_rebased() {
     keys(&mut core, other, "`]");
     assert_eq!(cursor(&core, other), 2);
     keys(&mut core, view, "ggd`]");
-    assert_eq!(core.document().text(), "one\n  two\nthree");
+    assert_eq!(core.document().owned_text(), "one\n  two\nthree");
     keys(&mut core, view, "u");
-    assert_eq!(core.document().text(), "XYone\n  two\nthree");
+    assert_eq!(core.document().owned_text(), "XYone\n  two\nthree");
 }
 #[test]
 fn read_only_register_destinations_fail_without_changing_source_or_unnamed() {
@@ -196,7 +196,7 @@ fn expression_lists_ex_put_repeat_history_and_failed_textlock() {
         output.command.unwrap().status,
         CommandStatus::Complete
     ));
-    assert_eq!(core.document().text(), "one\ntwo\nthree");
+    assert_eq!(core.document().owned_text(), "one\ntwo\nthree");
     keys(&mut core, view, "u");
     ex(&mut core, view, "let @= = '21 * 2'");
     assert!(format!(
@@ -207,9 +207,9 @@ fn expression_lists_ex_put_repeat_history_and_failed_textlock() {
     keys(&mut core, view, "\"=");
     key(&mut core, view, Key::Enter);
     keys(&mut core, view, "p.");
-    assert_eq!(core.document().text(), "o4242ne");
+    assert_eq!(core.document().owned_text(), "o4242ne");
     keys(&mut core, view, "u");
-    assert_eq!(core.document().text(), "o42ne");
+    assert_eq!(core.document().owned_text(), "o42ne");
     let before = core.document().source_bytes();
     keys(&mut core, view, "\"=setline(1, 'bad')");
     let outcome = key(&mut core, view, Key::Enter);
@@ -229,7 +229,7 @@ fn expression_errors_clear_prefix_and_recursive_reads_are_bounded() {
     ));
     keys(&mut core, view, "x");
     assert_eq!(
-        core.document().text(),
+        core.document().owned_text(),
         "bcdef",
         "failed expression must not leave count three pending"
     );
@@ -243,7 +243,7 @@ fn expression_errors_clear_prefix_and_recursive_reads_are_bounded() {
     keys(&mut core, view, "2\"=1");
     key(&mut core, view, Key::Escape);
     keys(&mut core, view, "x");
-    assert_eq!(core.document().text(), "cdef");
+    assert_eq!(core.document().owned_text(), "cdef");
 }
 #[test]
 fn expression_register_macro_and_normal_execution_keep_one_undo_unit() {
@@ -251,17 +251,17 @@ fn expression_register_macro_and_normal_execution_keep_one_undo_unit() {
     keys(&mut core, view, "qq\"=7");
     key(&mut core, view, Key::Enter);
     keys(&mut core, view, "pq@q");
-    assert_eq!(core.document().text(), "a77bc");
+    assert_eq!(core.document().owned_text(), "a77bc");
     keys(&mut core, view, "u");
-    assert_eq!(core.document().text(), "a7bc");
+    assert_eq!(core.document().owned_text(), "a7bc");
     ex(&mut core, view, "normal! \"/p"); // Empty search register is a no-op.
     ex(&mut core, view, "let @/ = 'search'");
     // Like Vim, a range-less :normal puts after the cursor, which undo left
     // on the 7.
     ex(&mut core, view, "normal! \"/p");
-    assert_eq!(core.document().text(), "a7searchbc");
+    assert_eq!(core.document().owned_text(), "a7searchbc");
     keys(&mut core, view, "u");
-    assert_eq!(core.document().text(), "a7bc");
+    assert_eq!(core.document().owned_text(), "a7bc");
 }
 #[test]
 fn visual_mark_setting_and_script_positions_use_current_locations() {
@@ -286,9 +286,9 @@ fn expression_put_inside_global_uses_the_same_evaluator_and_undo_unit() {
         outcome.command.unwrap().status,
         CommandStatus::Complete
     ));
-    assert_eq!(core.document().text(), "one\n42\ntwo\n42");
+    assert_eq!(core.document().owned_text(), "one\n42\ntwo\n42");
     keys(&mut core, view, "u");
-    assert_eq!(core.document().text(), "one\ntwo");
+    assert_eq!(core.document().owned_text(), "one\ntwo");
 }
 #[test]
 fn global_deletion_rebases_the_new_previous_jump_mark() {
@@ -309,7 +309,7 @@ fn global_deletion_rebases_the_new_previous_jump_mark() {
             CommandStatus::Complete
         ));
         keys(&mut core, view, "``");
-        assert!(cursor(&core, view) <= core.document().text().len());
+        assert!(cursor(&core, view) <= core.document().text_len());
         keys(&mut core, view, "u");
         assert_eq!(core.document().source_bytes(), before);
     }
@@ -325,7 +325,7 @@ fn global_deletion_rebases_the_new_previous_jump_mark() {
     for ch in "``".chars() {
         commands.handle(&mut document, InputEvent::key(ch)).unwrap();
     }
-    assert!(commands.cursor() <= document.text().len());
+    assert!(commands.cursor() <= document.text_len());
 }
 
 fn messages(outcome: &CoreOutcome) -> Vec<String> {
@@ -415,7 +415,7 @@ fn script_register_writes_leave_the_unnamed_register_alone() {
         assert_eq!(messages(&ex(&mut core, view, "echo getreg('\"')")), ["keep"], "{write}");
     }
     keys(&mut core, view, "p");
-    assert_eq!(core.document().text(), "okeepne");
+    assert_eq!(core.document().owned_text(), "okeepne");
     ex(&mut core, view, "let @\" = 'direct'");
     assert_eq!(messages(&ex(&mut core, view, "echo getreg('\"') getreg('0') getreg('d')")), ["direct direct dee"]);
 }
@@ -604,7 +604,7 @@ fn script_linewise_register_puts_whole_lines() {
         let view = core.add_view(MockTextMeasurementProvider::new(), 600., 500.);
         ex(&mut core, view, "let @a = \"qq\\n\"");
         keys(&mut core, view, keys_text);
-        assert_eq!(core.document().text(), expected, "{format:?} {keys_text}");
+        assert_eq!(core.document().owned_text(), expected, "{format:?} {keys_text}");
         assert_eq!(core.document().source_bytes(), expected_source.as_bytes(), "{format:?} {keys_text}");
         keys(&mut core, view, "u");
         assert_eq!(core.document().source_bytes(), source.as_bytes(), "{format:?} {keys_text}: undo");
@@ -793,7 +793,7 @@ fn substitute_confirmation_marks_cover_the_addressed_range() {
     let (mut core, view) = editor("one\ntwo words\nthree\nfour");
     ex(&mut core, view, "2,4s/o/X/gc");
     keys(&mut core, view, "yq");
-    assert_eq!(core.document().text(), "one\ntwX words\nthree\nfour");
+    assert_eq!(core.document().owned_text(), "one\ntwX words\nthree\nfour");
     assert_eq!(messages(&ex(&mut core, view, CHANGE_MARK_QUERY)), ["[2, 1] [4, 1]"]);
 }
 

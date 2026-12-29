@@ -49,14 +49,14 @@ fn shape(document: &Document) -> (String, Vec<viem_core::document::Block>, Vec<v
     let blocks = document.projection().blocks().iter().map(|block| {
         let mut block = block.clone(); block.id = 0; block
     }).collect();
-    (document.text().to_owned(), blocks, document.projection().style_spans().to_vec())
+    (document.owned_text(), blocks, document.projection().style_spans().to_vec())
 }
 
 fn check_reopen(document: &Document, encoding: Encoding, file_format: FileFormat, context: &str) {
     let reopened = open(document.source_bytes(), encoding, file_format);
     assert_eq!(shape(document), shape(&reopened), "{context}: saved source must reopen with the same paragraph ownership");
-    assert_eq!(document.hard_line_snapshot().capture(0..document.text().len()).unwrap().break_offsets(),
-        reopened.hard_line_snapshot().capture(0..reopened.text().len()).unwrap().break_offsets(), "{context}");
+    assert_eq!(document.hard_line_snapshot().capture(0..document.text_len()).unwrap().break_offsets(),
+        reopened.hard_line_snapshot().capture(0..reopened.text_len()).unwrap().break_offsets(), "{context}");
 }
 
 #[test]
@@ -76,11 +76,11 @@ fn typing_in_empty_paragraphs_honors_both_affinities_and_encoded_separators() {
                     core.handle(view, CoreEvent::Input(InputEvent::key('i'))).unwrap();
                     core.handle(view, CoreEvent::PlaceCursor { document_revision: core.document().revision(),
                         text_offset: at, affinity, extend_selection: false }).unwrap();
-                    let mut expected = original.text().to_owned(); expected.insert(at, 'x');
+                    let mut expected = original.owned_text(); expected.insert(at, 'x');
                     if let Err(error) = core.handle(view, CoreEvent::Input(InputEvent::text("x"))) {
                         failures.push(format!("{context}: {error:?}")); continue;
                     }
-                    assert_eq!(core.document().text(), expected, "{context}");
+                    assert_eq!(core.document().owned_text(), expected, "{context}");
                     assert_eq!(core.command_state(view).unwrap().cursor(), at + 1, "{context}: typing follows inserted text");
                     assert!(core.document().projection().blocks().iter().any(|block|
                         block.range.start == at && at < block.range.end), "{context}: insertion stays in its empty owner");
@@ -106,13 +106,13 @@ fn deleting_or_replacing_empty_paragraph_separators_preserves_projection_and_his
             let bytes = encoded(source, encoding, file_format);
             let original = open(bytes.clone(), encoding, file_format);
             for at in empty_paragraphs(&original) {
-                let before = at.checked_sub(1).filter(|&start| original.text().as_bytes()[start] == b'\n').map(|start| start..at);
-                let after = (original.text().as_bytes().get(at) == Some(&b'\n')).then_some(at..at + 1);
+                let before = at.checked_sub(1).filter(|&start| original.owned_text().as_bytes()[start] == b'\n').map(|start| start..at);
+                let after = (original.owned_text().as_bytes().get(at) == Some(&b'\n')).then_some(at..at + 1);
                 for range in before.into_iter().chain(after) {
                     for replacement in ["", "x"] {
                         let context = format!("{source:?} {encoding:?} {file_format:?} {range:?} -> {replacement:?}");
                         let mut document = open(bytes.clone(), encoding, file_format);
-                        let mut expected = original.text().to_owned(); expected.replace_range(range.clone(), replacement);
+                        let mut expected = original.owned_text(); expected.replace_range(range.clone(), replacement);
                         let prepared = match document.prepare_model_request(ModelRequest::ApplyTextEdits {
                             document: document.id(), revision: document.revision(), edits: vec![TextEdit::new(range.clone(), replacement)]
                         }) {
@@ -125,7 +125,7 @@ fn deleting_or_replacing_empty_paragraph_separators_preserves_projection_and_his
                             patched.splice(patch.range(), patch.replacement().iter().copied());
                         }
                         document.commit_model_transaction(prepared).unwrap();
-                        assert_eq!(document.text(), expected, "{context}");
+                        assert_eq!(document.owned_text(), expected, "{context}");
                         assert_eq!(document.source_bytes(), patched, "{context}: only declared source patches change");
                         if *source == "a\n \n\t\n \nb" {
                             assert!(document.projection().blocks().iter().all(|block| block.style.0 == "Paragraph"),

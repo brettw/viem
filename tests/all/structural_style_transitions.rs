@@ -16,7 +16,7 @@ fn list_and_quote_styles_compose_and_leave_typing_usable() {
     ] {
         let mut core = Core::new(open(source, format));
         let view = core.add_view(MockTextMeasurementProvider::new(), 500., 400.);
-        let at = core.document().text().find('é').unwrap();
+        let at = core.document().owned_text().find('é').unwrap();
         core.handle(view, CoreEvent::PlaceCursor {
             document_revision: core.document().revision(), text_offset: at,
             affinity: BoundaryAffinity::Downstream, extend_selection: false,
@@ -36,11 +36,11 @@ fn list_and_quote_styles_compose_and_leave_typing_usable() {
         core.handle(view, CoreEvent::Input(InputEvent::text("X"))).unwrap();
         let cursor = core.command_state(view).unwrap().cursor();
         core.document().text_point(cursor).unwrap();
-        assert!(core.document().text().contains("Xé العربية"));
+        assert!(core.document().owned_text().contains("Xé العربية"));
         core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape))).unwrap();
         let typed = core.document().source_bytes();
         let reopened = Document::from_bytes(typed.clone(), Encoding::Utf8, format).unwrap();
-        assert_eq!(reopened.text(), core.document().text());
+        assert_eq!(reopened.owned_text(), core.document().owned_text());
         assert_eq!(reopened.projection().hard_line_count(), core.document().projection().hard_line_count());
         core.handle(view, CoreEvent::Input(InputEvent::key('u'))).unwrap();
         assert_eq!(core.document().source_bytes(), quote_source);
@@ -51,7 +51,7 @@ fn list_and_quote_styles_compose_and_leave_typing_usable() {
         }).unwrap_or_else(|error| panic!("reverse {format:?}: {error:?}"));
         let after = core.document().source_bytes();
         assert!(core.document().projection().blocks().iter().any(|block| block.quote_depth == 1));
-        assert_eq!(open(std::str::from_utf8(&after).unwrap(), format).text(), core.document().text());
+        assert_eq!(open(std::str::from_utf8(&after).unwrap(), format).owned_text(), core.document().owned_text());
         core.handle(view, CoreEvent::Input(InputEvent::key('u'))).unwrap();
         assert_eq!(core.document().source_bytes(), typed);
         core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Ctrl('r')))).unwrap();
@@ -65,7 +65,7 @@ fn selecting_middle_list_items_changes_only_their_structural_syntax() {
         (Format::Markdown, "- before\n- **middle**\n- *second*\n- after"),
     ] {
         let mut doc = open(source, format);
-        let text = doc.text().to_owned();
+        let text = doc.owned_text();
         let start = text.find("middle").unwrap();
         let end = text.find("after").unwrap() - 1;
         let prepared = doc.prepare_model_request(ModelRequest::SetParagraphStyle {
@@ -77,10 +77,10 @@ fn selecting_middle_list_items_changes_only_their_structural_syntax() {
         assert!(first > source.find("before").unwrap());
         assert!(last < source.find("after").unwrap());
         doc.commit_model_transaction(prepared).unwrap();
-        assert_eq!(doc.text(), text);
+        assert_eq!(doc.owned_text(), text);
         let saved = doc.source_bytes();
         let reopened = Document::from_bytes(saved.clone(), Encoding::Utf8, format).unwrap();
-        assert_eq!(reopened.text(), text);
+        assert_eq!(reopened.owned_text(), text);
         assert!(doc.undo()); assert_eq!(doc.source_bytes(), source.as_bytes());
         assert!(doc.redo()); assert_eq!(doc.source_bytes(), saved);
     }
@@ -97,12 +97,12 @@ fn heading_and_code_to_quote_to_heading_preserve_text_and_allow_typing() {
         ),
     ] {
         let mut doc = open(source, format);
-        let text = doc.text().to_owned();
+        let text = doc.owned_text();
         let at = text.find(needle).unwrap();
         let original_style = doc.projection().blocks()[0].style.clone();
         doc.set_paragraph_style(at..at, "Block quote".into())
             .unwrap_or_else(|error| panic!("quote {format:?} {source:?}: {error:?}"));
-        assert_eq!(doc.text(), text);
+        assert_eq!(doc.owned_text(), text);
         assert_eq!(doc.projection().blocks()[0].style, original_style);
         assert_eq!(doc.projection().blocks()[0].quote_depth, 1);
         let quote_source = doc.source_bytes();
@@ -147,7 +147,7 @@ fn heading_and_code_to_quote_to_heading_preserve_text_and_allow_typing() {
         assert_eq!(block.style.0, "Heading2");
         assert_eq!(block.quote_depth, 1);
         let reopened = Document::from_bytes(final_source.clone(), Encoding::Utf8, format).unwrap();
-        assert_eq!(reopened.text(), core.document().text());
+        assert_eq!(reopened.owned_text(), core.document().owned_text());
         assert_eq!(
             reopened.projection().hard_line_count(),
             core.document().projection().hard_line_count()
@@ -168,12 +168,12 @@ fn explicitly_reassigning_imported_nested_quote_retains_inner_styles() {
     ] {
         let mut doc = open(source, format);
         assert_eq!(doc.source_bytes(), source.as_bytes());
-        let text = doc.text().to_owned();
+        let text = doc.owned_text();
         let original_style = doc.projection().blocks()[0].style.clone();
         let original_kind = doc.projection().blocks()[0].kind.clone();
         doc.set_paragraph_style(0..0, "Block quote".into())
             .unwrap_or_else(|error| panic!("{format:?} {error:?}"));
-        assert_eq!(doc.text(), text);
+        assert_eq!(doc.owned_text(), text);
         let first = &doc.projection().blocks()[0];
         assert_eq!(first.style, original_style);
         assert_eq!(first.kind, original_kind);
@@ -184,7 +184,7 @@ fn explicitly_reassigning_imported_nested_quote_retains_inner_styles() {
         assert_eq!(
             Document::from_bytes(after.clone(), Encoding::Utf8, format)
                 .unwrap()
-                .text(),
+                .owned_text(),
             text
         );
         if after != source.as_bytes() {

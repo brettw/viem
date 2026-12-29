@@ -55,7 +55,7 @@ fn check_survivors(editor: &mut Editor, source: &str, case: &str) {
     for d in [editor.document(), &fresh] {
         for (i, ch) in "abc".char_indices() {
             let at = d
-                .text()
+                .owned_text()
                 .find(ch)
                 .unwrap_or_else(|| panic!("{case} lost {ch}: {saved:?}"));
             assert_eq!(
@@ -152,12 +152,12 @@ fn table_insertions_keep_both_sides_and_their_inline_semantics() {
                         "{case}"
                     );
                     assert_eq!(
-                        d.text()[..table.range.start].trim_end_matches('\n'),
+                        d.owned_text()[..table.range.start].trim_end_matches('\n'),
                         &"abc"[..at],
                         "{case}"
                     );
                     assert_eq!(
-                        d.text()[table.range.end..].trim_start_matches('\n'),
+                        d.owned_text()[table.range.end..].trim_start_matches('\n'),
                         &"abc"[at..],
                         "{case}"
                     );
@@ -191,7 +191,7 @@ fn split_and_open_keep_the_inline_scopes_of_each_paragraph() {
                 let mut expected = "abc".to_owned();
                 expected.insert(if action == "o" { 3 } else { at }, '\n');
                 assert_eq!(
-                    editor.document().text(),
+                    editor.document().owned_text(),
                     expected,
                     "{case}: {:?}",
                     editor.source()
@@ -230,7 +230,7 @@ fn structural_insertions_balance_scopes_across_existing_hard_breaks() {
         for separator in ["<br>", "  \n"] {
             let src = format!("{open}ab{separator}cd{close}");
             let before = Editor::open(&src, Format::Markdown);
-            assert_eq!(before.document().text(), "ab\ncd", "{src:?}");
+            assert_eq!(before.document().owned_text(), "ab\ncd", "{src:?}");
             for at in [1, 4] {
                 for action in ["Enter", "Table", "Comment"] {
                     let case = format!("{action} at {at} in {src:?}");
@@ -245,7 +245,7 @@ fn structural_insertions_balance_scopes_across_existing_hard_breaks() {
                         "{case}"
                     );
                     for doc in [editor.document(), fresh.document()] {
-                        let text = doc.text();
+                        let text = doc.owned_text();
                         assert!(
                             text.starts_with(&"ab\ncd"[..at]) && text.ends_with(&"ab\ncd"[at..]),
                             "{case}: {saved:?}"
@@ -285,7 +285,7 @@ fn typed_prefixes_match_paragraph_actions_before_inline_markup() {
                 let case = format!("{input:?} before {body}");
                 edit(&mut editor, 0, input, &case);
                 assert_eq!(editor.source(), format!("{shortcut}{body}"), "{case}");
-                assert_eq!(editor.document().text(), "abc", "{case}");
+                assert_eq!(editor.document().owned_text(), "abc", "{case}");
                 check_survivors(&mut editor, body, &case);
             }
         }
@@ -309,7 +309,7 @@ fn comments_and_block_pastes_preserve_wrapped_text() {
                 edit(&mut editor, at, action, &case);
                 if action == "Comment" {
                     assert_eq!(
-                        editor.document().text(),
+                        editor.document().owned_text(),
                         format!("{}<!--  -->{}", &"abc"[..at], &"abc"[at..]),
                         "{case}"
                     );
@@ -393,7 +393,7 @@ fn standalone_anchors_stay_on_their_original_side_of_fenced_code() {
                 .iter()
                 .find(|b| b.style.0 == "Code Block")
                 .unwrap_or_else(|| panic!("{action} in {src:?}: {saved:?}"));
-            assert_eq!(&editor.document().text()[code.range.clone()], "abc");
+            assert_eq!(&editor.document().owned_text()[code.range.clone()], "abc");
             assert_eq!(
                 editor.core.command_state(editor.view).unwrap().cursor(),
                 code.range.start,
@@ -433,7 +433,7 @@ fn code_conversion_cannot_discard_an_anchor_on_a_nonempty_element() {
     assert_eq!(editor.source(), src);
     assert!(!editor.document().history_status().can_undo);
     editor.type_keys("i~~~");
-    assert_eq!(editor.document().text(), "~~~abc");
+    assert_eq!(editor.document().owned_text(), "~~~abc");
     assert!(editor.source().contains("id='keep'"));
 }
 
@@ -500,7 +500,7 @@ fn splits_preserve_original_spelling_across_encodings_and_line_endings() {
         let mut editor = Editor { core, view };
         edit(&mut editor, 1, "Enter", "encoded list split");
         assert_eq!(editor.document().source_bytes(), wanted, "{encoding:?}");
-        assert_eq!(editor.document().text(), open(wanted.clone()).text());
+        assert_eq!(editor.document().owned_text(), open(wanted.clone()).owned_text());
         editor.key(Key::Escape);
         editor.undo();
         assert_eq!(editor.document().source_bytes(), original);
@@ -577,7 +577,7 @@ fn check_leaf_actions(prefix: &str, action: &str, at_end: bool) {
         let mut e = Editor::open(&src, Format::Markdown);
         let original = Editor::open(&src, Format::Markdown);
         let d = original.document();
-        let start = d.text().find("abc").unwrap();
+        let start = d.owned_text().find("abc").unwrap();
         let at = start + if at_end { 3 } else { 0 };
         let case = format!("{action} at {at} in {src:?}");
         edit(&mut e, at, action, &case);
@@ -589,7 +589,7 @@ fn check_leaf_actions(prefix: &str, action: &str, at_end: bool) {
         assert_reopens_as_displayed(e.document(), &case);
         for doc in [e.document(), fresh.document()] {
             let pos = doc
-                .text()
+                .owned_text()
                 .find("abc")
                 .unwrap_or_else(|| panic!("{case}: {saved:?}"));
             assert_eq!(path(doc, pos), path(d, start), "{case}: {saved:?}");
@@ -605,7 +605,7 @@ fn check_leaf_actions(prefix: &str, action: &str, at_end: bool) {
             }
             if matches!(action, "o" | "O") {
                 let x = doc
-                    .text()
+                    .owned_text()
                     .find('x')
                     .unwrap_or_else(|| panic!("{case}: {saved:?}"));
                 assert_eq!(path(doc, x), path(d, start), "{case}: {saved:?}");
@@ -615,9 +615,9 @@ fn check_leaf_actions(prefix: &str, action: &str, at_end: bool) {
                 let t = &doc.projection().tables()[0];
                 assert_eq!(t.range.start < pos, !at_end, "{case}: {saved:?}");
             } else {
-                let mut expected = d.text().to_string();
+                let mut expected = d.owned_text();
                 expected.insert(at, '\n');
-                assert_eq!(doc.text(), expected, "{case}: {saved:?}");
+                assert_eq!(doc.owned_text(), expected, "{case}: {saved:?}");
                 assert_eq!(
                     leaf.range.contains(&at),
                     action == "Hard",
@@ -646,7 +646,7 @@ fn enter_before_a_continuation_retains_its_item() {
             let mut e = Editor::open(&src, Format::Markdown);
             edit(&mut e, 2, action, &src);
             let saved = e.source();
-            assert_eq!(e.document().text(), "q\n\nabc", "{action}: {saved:?}");
+            assert_eq!(e.document().owned_text(), "q\n\nabc", "{action}: {saved:?}");
             assert!(
                 saved.ends_with(&format!("\n  {body}")),
                 "{action}: {saved:?}"
@@ -718,9 +718,9 @@ fn typing_and_inline_paste_work_at_both_edges_in_nested_containers() {
             for end in [false, true] {
                 for paste in [false, true] {
                     let mut e = Editor::open(&src, Format::Markdown);
-                    let start = e.document().text().find("abc").unwrap();
+                    let start = e.document().owned_text().find("abc").unwrap();
                     let at = start + if end { 3 } else { 0 };
-                    let mut expected = e.document().text().to_string();
+                    let mut expected = e.document().owned_text();
                     let owner = path(e.document(), start);
                     let old = context(e.document(), start);
                     expected.insert(at, 'x');
@@ -733,7 +733,7 @@ fn typing_and_inline_paste_work_at_both_edges_in_nested_containers() {
                     }
                     let saved = e.source();
                     let case = format!("paste={paste} at {at} in {src:?}: {saved:?}");
-                    assert_eq!(e.document().text(), expected, "{case}");
+                    assert_eq!(e.document().owned_text(), expected, "{case}");
                     assert_eq!(path(e.document(), at), owner, "{case}");
                     assert_eq!(context(e.document(), start + 1), old, "{case}");
                     assert_reopens_as_displayed(e.document(), &case);
@@ -751,15 +751,15 @@ fn row_copies_preserve_inline_semantics_in_nested_containers() {
             let src = format!("{prefix}{body}");
             for keys in ["yyP", "yyp", ":t.\n"] {
                 let mut e = Editor::open(&src, Format::Markdown);
-                let start = e.document().text().find("abc").unwrap();
+                let start = e.document().owned_text().find("abc").unwrap();
                 let owner = path(e.document(), start);
                 let old = context(e.document(), start);
-                let expected = format!("{}\nabc", e.document().text());
+                let expected = format!("{}\nabc", e.document().owned_text());
                 e.place(start);
                 e.type_keys(keys);
                 let saved = e.source();
                 let case = format!("{keys:?} in {src:?}: {saved:?}");
-                assert_eq!(e.document().text(), expected, "{case}");
+                assert_eq!(e.document().owned_text(), expected, "{case}");
                 for at in [start, start + 4] {
                     assert_eq!(path(e.document(), at), owner, "{case}");
                     assert_eq!(context(e.document(), at), old, "{case}");
@@ -800,11 +800,11 @@ fn insertion_and_copy_inside_fences_keep_markers_literal() {
                 (":t.\n", true),
             ] {
                 let mut e = Editor::open(&src, Format::Markdown);
-                let start = e.document().text().find(body).unwrap();
+                let start = e.document().owned_text().find(body).unwrap();
                 let at = if end { start + body.len() } else { start };
                 let owner = path(e.document(), start);
                 let case = format!("{action:?} at {at} in {src:?}");
-                let mut expected = e.document().text().to_owned();
+                let mut expected = e.document().owned_text();
                 if matches!(action, "yyP" | "yyp" | ":t.\n") {
                     e.place(start);
                     e.type_keys(action);
@@ -826,7 +826,7 @@ fn insertion_and_copy_inside_fences_keep_markers_literal() {
                     );
                 }
                 let saved = e.source();
-                assert_eq!(e.document().text(), expected, "{case}: {saved:?}");
+                assert_eq!(e.document().owned_text(), expected, "{case}: {saved:?}");
                 for (pos, _) in expected.match_indices(body) {
                     assert_eq!(path(e.document(), pos), owner, "{case}: {saved:?}");
                 }
@@ -843,7 +843,7 @@ fn fenced_lines_keep_literal_markup_until_explicit_exit() {
         for body in EDGES {
             let src = format!("{opening}~~~\n{continuation}{body}\n{continuation}~~~");
             let mut e = Editor::open(&src, Format::Markdown);
-            let start = e.document().text().find(body).unwrap();
+            let start = e.document().owned_text().find(body).unwrap();
             assert!(!e.document().can_insert_table(start..start));
             let mut outer = path(e.document(), start);
             assert_eq!(
@@ -859,7 +859,7 @@ fn fenced_lines_keep_literal_markup_until_explicit_exit() {
             let saved = e.source();
             let x = start + body.len() + 1;
             assert_eq!(
-                &e.document().text()[start..],
+                &e.document().owned_text()[start..],
                 format!("{body}\nx"),
                 "{src:?}: {saved:?}"
             );
@@ -908,14 +908,14 @@ fn cell_edge_insertions_keep_the_grid_and_the_other_cell() {
                 } else {
                     format!("{inserted}abc")
                 };
-                assert_eq!(&d.text()[first.range.clone()], wanted, "{case}: {saved:?}");
+                assert_eq!(&d.owned_text()[first.range.clone()], wanted, "{case}: {saved:?}");
                 assert_eq!(
-                    &d.text()[table.rows[0].cells[1].range.clone()],
+                    &d.owned_text()[table.rows[0].cells[1].range.clone()],
                     "z",
                     "{case}: {saved:?}"
                 );
                 assert_eq!(
-                    context(d, d.text().find("abc").unwrap() + 1),
+                    context(d, d.owned_text().find("abc").unwrap() + 1),
                     old,
                     "{case}: {saved:?}"
                 );
@@ -950,7 +950,7 @@ fn headerless_table_and_retained_body_belong_to_the_same_task() {
             .container
             .id
     };
-    let at = doc.text().find("abc").unwrap();
+    let at = doc.owned_text().find("abc").unwrap();
     assert_eq!(path(doc, at), owner, "{saved:?}");
     assert_eq!(item(0), item(table.range.start), "{saved:?}");
     assert_eq!(item(0), item(at), "{saved:?}");
@@ -968,7 +968,7 @@ fn pasting_a_copied_paragraph_separator_keeps_the_destination_container() {
         ("- a\n\n  > q\n\n  ```\n  c\n  ```\n\n- b", 1),
     ] {
         let mut e = Editor::open(src, Format::Markdown);
-        let mut expected = e.document().text().to_owned();
+        let mut expected = e.document().owned_text();
         let original = expected
             .match_indices(['a', 'b', 'q', 'c'])
             .map(|(i, _)| (i, path(e.document(), i)))
@@ -1018,7 +1018,7 @@ fn pasting_a_copied_paragraph_separator_keeps_the_destination_container() {
             .unwrap();
         expected.insert(at, '\n');
         let saved = e.source();
-        assert_eq!(e.document().text(), expected, "{saved:?}");
+        assert_eq!(e.document().owned_text(), expected, "{saved:?}");
         for (pos, owner) in original {
             assert_eq!(
                 path(e.document(), pos + usize::from(pos >= at)),
@@ -1080,8 +1080,8 @@ fn split_matrix(action: &str, middle_only: bool) {
                     src.matches("id='keep'").count(),
                     "{message}"
                 );
-                let old = before.text();
-                let new = doc.text();
+                let old = before.owned_text();
+                let new = doc.owned_text();
                 assert!(
                     new.starts_with(&old[..at]) && new.ends_with(&old[at..]),
                     "{message} {new:?}"
@@ -1213,7 +1213,7 @@ fn heading_start_split_round_trips_in_each_container() {
         ),
     ] {
         let mut e = Editor::open(src, Format::Markdown);
-        let at = e.document().text().find("Title").unwrap();
+        let at = e.document().owned_text().find("Title").unwrap();
         edit(&mut e, at, "Enter", src);
         assert_eq!(e.source(), split, "{src:?}");
         assert_eq!(
@@ -1262,7 +1262,7 @@ fn heading_start_split_in_replace_mode_restores_the_original_source() {
 fn heading_backspace_in_the_new_empty_heading_matches_a_reopened_document() {
     for src in ["# Title", "> # Title", "- # Title", "- q\n\n  # Title"] {
         let mut e = Editor::open(src, Format::Markdown);
-        let at = e.document().text().find("Title").unwrap();
+        let at = e.document().owned_text().find("Title").unwrap();
         edit(&mut e, at, "Enter", src);
         let mut reopened = Editor::open(&e.source(), Format::Markdown);
         reopened.type_keys("i");
@@ -1313,7 +1313,7 @@ fn heading_open_above_and_below_still_create_prose() {
     ] {
         for action in ["O", "o", "Enter"] {
             let mut e = Editor::open(src, Format::Markdown);
-            let start = e.document().text().find("Title").unwrap();
+            let start = e.document().owned_text().find("Title").unwrap();
             let at = if action == "Enter" {
                 start + "Title".len()
             } else {
@@ -1323,8 +1323,8 @@ fn heading_open_above_and_below_still_create_prose() {
             e.type_keys("X");
             let saved = e.source();
             let doc = e.document();
-            let x = doc.text().find('X').unwrap();
-            let title = doc.text().find("Title").unwrap();
+            let x = doc.owned_text().find('X').unwrap();
+            let title = doc.owned_text().find("Title").unwrap();
             assert_eq!(x < title, action == "O", "{action} {saved:?}");
             let blocks = doc.projection().blocks();
             let paragraph = blocks.iter().find(|b| b.range.contains(&x)).unwrap();
@@ -1371,7 +1371,7 @@ fn typing_in_styled_paragraphs_reads_only_the_edit_neighborhood() {
             let padding = "unrelated *styled* prose\n\n".repeat(count);
             let source = format!("{padding}# Before\n\n{body}\n\n# After\n\n{padding}");
             let mut editor = Editor::open(&source, Format::Markdown);
-            let at = editor.document().text().find("abc").unwrap() + 1;
+            let at = editor.document().owned_text().find("abc").unwrap() + 1;
             let original = context(editor.document(), at);
             editor.type_keys("i");
             editor.place(at);
@@ -1417,7 +1417,7 @@ fn block_paste_on_a_continuation_preserves_item_identity() {
             let source = format!("{label}q\n\n{indent}{body}");
             for put in [false, true] {
                 let mut e = Editor::open(&source, Format::Markdown);
-                let at = e.document().text().find("abc").unwrap();
+                let at = e.document().owned_text().find("abc").unwrap();
                 if put {
                     e.place(at);
                     e.put_clipboard("\"+P", "## X\n");
@@ -1448,7 +1448,7 @@ fn a_complete_pasted_sequence_stays_with_the_list_continuation() {
     e.place(2);
     e.paste_plain("## X\n\nhello\n");
     let saved = e.source();
-    assert_eq!(e.document().text(), "q\nX\nhello\nabc", "{saved:?}");
+    assert_eq!(e.document().owned_text(), "q\nX\nhello\nabc", "{saved:?}");
     assert_eq!(e.document().projection().blocks()[1].style.0, "Heading2");
     assert_eq!(
         e.document().projection().list_structure().lists[0]
@@ -1472,7 +1472,7 @@ fn block_paste_is_literal_in_code_and_table_cells() {
         ]) {
             for offset in [0, 1, 3] {
                 let mut e = Editor::open(&src, Format::Markdown);
-                let mut expected = e.document().text().to_owned();
+                let mut expected = e.document().owned_text();
                 let at = expected.find("abc").unwrap() + offset;
                 let owner = path(e.document(), at - offset);
                 expected.insert_str(at, "## X\n\npara");
@@ -1480,7 +1480,7 @@ fn block_paste_is_literal_in_code_and_table_cells() {
                 e.place(at);
                 e.paste_plain("## X\n\npara");
                 let saved = e.source();
-                assert_eq!(e.document().text(), expected, "{src:?} @ {at} => {saved:?}");
+                assert_eq!(e.document().owned_text(), expected, "{src:?} @ {at} => {saved:?}");
                 assert_eq!(path(e.document(), at), owner, "{saved:?}");
                 assert_reopens_as_displayed(e.document(), &saved);
                 assert_exact_undo_redo(&mut e, &src, &saved, &saved);
@@ -1497,10 +1497,10 @@ fn matching_paste_prefix_is_not_part_of_a_retained_link() {
     e.type_keys("i");
     e.paste_plain("line one\nline two\n");
     let saved = e.source();
-    assert_eq!(e.document().text(), "line one line two\nlink");
+    assert_eq!(e.document().owned_text(), "line one line two\nlink");
     assert_eq!(context(e.document(), 0), (vec![], None));
     assert_eq!(
-        context(e.document(), e.document().text().find("link").unwrap()),
+        context(e.document(), e.document().owned_text().find("link").unwrap()),
         label
     );
     assert!(saved.ends_with(source), "{saved:?}");
@@ -1517,11 +1517,11 @@ fn replacing_the_first_letter_with_a_break_keeps_the_list_body() {
     ] {
         let mut e = Editor::open(src, Format::Markdown);
         let owner = path(e.document(), 0);
-        let mut expected = e.document().text().to_owned();
+        let mut expected = e.document().owned_text();
         expected.replace_range(0..1, "\n");
         e.type_keys("r\n");
         let saved = e.source();
-        assert_eq!(e.document().text(), expected, "{src:?} => {saved:?}");
+        assert_eq!(e.document().owned_text(), expected, "{src:?} => {saved:?}");
         assert_eq!(path(e.document(), 1), owner, "{saved:?}");
         assert_reopens_as_displayed(e.document(), &saved);
         assert_exact_undo_redo(&mut e, src, &saved, &saved);
@@ -1536,7 +1536,7 @@ fn nested_task_paste_keeps_blocks_and_the_original_checkbox() {
                 let source = format!("{prefix}{task}{body}");
                 for put in [false, true] {
                     let mut e = Editor::open(&source, Format::Markdown);
-                    let at = e.document().text().find("abc").unwrap();
+                    let at = e.document().owned_text().find("abc").unwrap();
                     let owner = path(e.document(), at);
                     let old = context(e.document(), at);
                     if put {
@@ -1549,7 +1549,7 @@ fn nested_task_paste_keeps_blocks_and_the_original_checkbox() {
                     }
                     let saved = e.source();
                     let d = e.document();
-                    assert_eq!(&d.text()[at..], "X\ny\nabc", "{source:?} => {saved:?}");
+                    assert_eq!(&d.owned_text()[at..], "X\ny\nabc", "{source:?} => {saved:?}");
                     let blocks = d.projection().blocks();
                     let last = blocks.len() - 1;
                     assert_eq!(blocks[last - 2].style.0, "Heading2", "{saved:?}");
@@ -1582,7 +1582,7 @@ fn opening_before_a_marker_chain_cannot_create_a_thematic_break() {
                 edit(&mut e, 0, action, &src);
                 let saved = e.source();
                 let d = e.document();
-                assert_eq!(d.text(), "\nabc", "{src:?} => {saved:?}");
+                assert_eq!(d.owned_text(), "\nabc", "{src:?} => {saved:?}");
                 let blocks = d.projection().blocks();
                 assert!(!blocks[0].thematic_break, "{saved:?}");
                 assert_eq!(blocks[0].style, blocks[1].style, "{saved:?}");
@@ -1617,7 +1617,7 @@ fn block_paste_stays_in_quotes_outside_the_first_list() {
             } else {
                 "X\nabc"
             };
-            assert_eq!(d.text(), expected, "{saved:?}");
+            assert_eq!(d.owned_text(), expected, "{saved:?}");
             assert_eq!(d.projection().blocks()[0].style.0, "Heading2", "{saved:?}");
             let quotes =
                 vec![viem_core::document::ContainerKind::Quote; outer.matches('>').count()];
@@ -1645,7 +1645,7 @@ fn terminal_table_leaves_a_typable_paragraph_in_its_own_container() {
             let d = e.document();
             let blocks = d.projection().blocks();
             let last = blocks.last().unwrap();
-            assert_eq!(last.range, d.text().len()..d.text().len(), "{saved:?}");
+            assert_eq!(last.range, d.text_len()..d.text_len(), "{saved:?}");
             let owners = |b: &viem_core::document::Block| {
                 b.containers
                     .iter()
@@ -1662,7 +1662,7 @@ fn terminal_table_leaves_a_typable_paragraph_in_its_own_container() {
             assert_exact_undo_redo(&mut e, &src, &saved, &saved);
             let mut typed =
                 Document::from_bytes(saved.into_bytes(), Encoding::Utf8, Format::Markdown).unwrap();
-            typed.insert(typed.text().len(), "x").unwrap();
+            typed.insert(typed.text_len(), "x").unwrap();
             let blocks = typed.projection().blocks();
             assert_eq!(
                 owners(blocks.last().unwrap()),
@@ -1684,7 +1684,7 @@ fn literal_lines_insert_before_the_inner_marker_only() {
         d.insert(0, "x\ny\n").unwrap();
         let expected = format!("{prefix}- x\n{continuation}- y\n{continuation}- [X] abc");
         assert_eq!(d.source_bytes(), expected.as_bytes(), "{src:?}");
-        assert_eq!(d.text(), "x\ny\nabc");
+        assert_eq!(d.owned_text(), "x\ny\nabc");
         for at in [0, 2, 4] {
             assert_eq!(path(&d, at), owner, "{src:?}");
         }
@@ -1707,7 +1707,7 @@ fn pasted_prose_before_a_child_task_does_not_fold_into_its_parent() {
             let saved = e.source();
             let d = e.document();
             assert_eq!(
-                d.text(),
+                d.owned_text(),
                 format!("task\n{visible}\nnested done\nupper"),
                 "{saved:?}"
             );
@@ -1743,7 +1743,7 @@ fn block_paste_preserves_spaces_and_literal_carriage_returns_at_splits() {
         e.place(at);
         e.paste_plain("> q\n\n1. one\n2. two\n");
         let saved = e.source();
-        assert_eq!(e.document().text(), expected, "{saved:?}");
+        assert_eq!(e.document().owned_text(), expected, "{saved:?}");
         assert_reopens_as_displayed(e.document(), &saved);
         assert_exact_undo_redo(&mut e, src, &saved, &saved);
     }
@@ -1818,17 +1818,17 @@ fn characterwise_put_before_list_text_keeps_the_retained_item_and_markup() {
             let src = format!("X\n\nY\n\n{prefix}{body}");
             for (keys, payload) in [("gg0vj\"ay", "X\nY"), ("gg0vjj\"ay", "X\nY\nq")] {
                 let mut e = Editor::open(&src, Format::Markdown);
-                let at = e.document().text().rfind("abc").unwrap();
+                let at = e.document().owned_text().rfind("abc").unwrap();
                 let old = context(e.document(), at);
                 let owner = path(e.document(), at);
-                let mut visible = e.document().text().to_owned();
+                let mut visible = e.document().owned_text();
                 visible.insert_str(at, payload);
                 e.type_keys(keys);
                 e.place(at);
                 e.type_keys("\"aP");
                 let saved = e.source();
                 let d = e.document();
-                assert_eq!(d.text(), visible, "{src:?} {keys} -> {saved:?}");
+                assert_eq!(d.owned_text(), visible, "{src:?} {keys} -> {saved:?}");
                 assert_eq!(path(d, at + payload.len()), owner, "{saved:?}");
                 assert_eq!(context(d, at + payload.len()), old, "{saved:?}");
                 assert!(saved.ends_with(body), "{saved:?}");
@@ -1860,7 +1860,7 @@ fn a_generated_span_follows_other_edits_and_survives_undo_until_filled() {
     let empty = e.source();
     assert!(empty.contains("- - - <span></span>"), "{empty:?}");
     for ch in ["R", "S"] {
-        e.place(e.document().text().find("\n\n").unwrap() + 1);
+        e.place(e.document().owned_text().find("\n\n").unwrap() + 1);
         e.type_keys("i");
         e.type_keys(ch);
         e.key(Key::Escape);
@@ -1882,7 +1882,7 @@ fn rich_paste_after_inline_code_keeps_the_closed_code_and_pasted_style() {
     e.paste_plain("**md** | x\n\n- y");
     let saved = e.source();
     let d = e.document();
-    assert_eq!(d.text(), "a b c dmd | x\ny\n e", "{saved:?}");
+    assert_eq!(d.owned_text(), "a b c dmd | x\ny\n e", "{saved:?}");
     assert_eq!(context(d, 6), code);
     let bold = Editor::open("**md**", Format::Markdown);
     assert_eq!(context(d, 7), context(bold.document(), 0), "{saved:?}");
@@ -1905,7 +1905,7 @@ fn multiline_payloads_use_the_paragraph_start_with_either_affinity() {
             let mut d =
                 Document::from_bytes(src.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                     .unwrap();
-            let at = d.text().find("abc").unwrap();
+            let at = d.owned_text().find("abc").unwrap();
             let before = context(&d, at);
             let payload =
                 FormattedTextPayload::new(&d.hard_line_snapshot(), "X\nY", vec![1]).unwrap();
@@ -1954,7 +1954,7 @@ fn deleting_the_last_character_restores_a_reusable_list_paragraph() {
         ("o", "- # abc"),
     ] {
         let mut e = Editor::open(src, Format::Markdown);
-        let at = e.document().text().find("abc").unwrap();
+        let at = e.document().owned_text().find("abc").unwrap();
         edit(&mut e, at, action, src);
         let empty = e.source();
         assert!(empty.contains("<span></span>"), "{src:?} -> {empty:?}");
@@ -2006,7 +2006,7 @@ fn a_block_paste_fills_a_generated_paragraph_in_its_container() {
         ("# abc", ""),
     ] {
         let mut e = Editor::open(src, Format::Markdown);
-        let at = e.document().text().find("abc").unwrap();
+        let at = e.document().owned_text().find("abc").unwrap();
         edit(&mut e, at, "O", src);
         let empty = e.source();
         e.paste_plain("P1\n\nP2\n");
@@ -2037,7 +2037,7 @@ fn block_paste_replaces_the_paragraph_after_a_terminal_table() {
                 empty.replace("<span></span>", &format!("P1\n{prefix}\n{prefix}P2")),
                 "{src:?} {action}"
             );
-            assert!(e.document().text().ends_with("P1\nP2"), "{saved:?}");
+            assert!(e.document().owned_text().ends_with("P1\nP2"), "{saved:?}");
             assert_reopens_as_displayed(e.document(), &saved);
             assert_exact_undo_redo(&mut e, &empty, &saved, &saved);
         }
@@ -2077,7 +2077,7 @@ fn a_characterwise_put_before_an_item_heading_keeps_the_heading_on_its_text() {
         let src = "X\n\nY\n\n- # q\n\n  abc";
         let mut e = Editor::open(src, Format::Markdown);
         e.type_keys(keys);
-        e.place(e.document().text().find('q').unwrap());
+        e.place(e.document().owned_text().find('q').unwrap());
         e.type_keys("\"aP");
         let saved = e.source();
         assert_eq!(saved, format!("X\n\nY\n\n{result}\n\n  abc"));
@@ -2090,7 +2090,7 @@ fn a_characterwise_put_before_an_item_heading_keeps_the_heading_on_its_text() {
 fn emptying_a_paragraph_does_not_make_an_authored_span_disposable() {
     for src in ["- q\n\n  <span></span>Q", "- - - Q<span id='keep'></span>"] {
         let mut e = Editor::open(src, Format::Markdown);
-        e.place(e.document().text().find('Q').unwrap());
+        e.place(e.document().owned_text().find('Q').unwrap());
         e.type_keys("x");
         assert_eq!(e.source(), src.replace('Q', ""));
         e.type_keys("iR");
@@ -2110,7 +2110,7 @@ fn backspace_joins_a_restored_continuation_without_leaving_a_span() {
     ] {
         let mut e = Editor::open(src, Format::Markdown);
         e.type_keys("i");
-        e.place(e.document().text().find("abc").unwrap() + 3);
+        e.place(e.document().owned_text().find("abc").unwrap() + 3);
         for _ in 0..3 {
             e.key(Key::Backspace);
         }
@@ -2234,8 +2234,8 @@ fn backspace_transfers_descendants_of_an_empty_item_to_its_previous_sibling() {
     ] {
         for action in ["Enter", "o", "type and erase", "revisit"] {
             let mut e = Editor::open(src, Format::Markdown);
-            let at = e.document().text().find('q').unwrap() + 1;
-            let before = e.document().text().to_owned();
+            let at = e.document().owned_text().find('q').unwrap() + 1;
+            let before = e.document().owned_text();
             open_empty_sibling(&mut e, at, action, src);
             let split = e.source();
             let case = format!("{action} on {src:?} produced {split:?}");
@@ -2245,7 +2245,7 @@ fn backspace_transfers_descendants_of_an_empty_item_to_its_previous_sibling() {
                 .handle_with_layout(e.view, CoreEvent::Input(InputEvent::Key(Key::Backspace)))
                 .unwrap_or_else(|error| panic!("{case}: {error:?}"));
             assert_eq!(e.source(), src, "{case}");
-            assert_eq!(e.document().text(), before, "{src:?}");
+            assert_eq!(e.document().owned_text(), before, "{src:?}");
             assert_eq!(
                 e.core.command_state(e.view).unwrap().cursor(),
                 at,
@@ -2285,7 +2285,7 @@ fn backspace_on_a_childless_empty_item_still_lifts_it() {
             let mut e = Editor::open(src, Format::Markdown);
             open_empty_sibling(&mut e, 1, action, src);
             e.key(Key::Backspace);
-            assert_eq!(e.document().text(), expected, "{action} {src:?}");
+            assert_eq!(e.document().owned_text(), expected, "{action} {src:?}");
             let empty = &e.document().projection().blocks()[1];
             assert!(empty.range.is_empty());
             assert_eq!(empty.style.0, "Paragraph");
@@ -2394,7 +2394,7 @@ fn paragraphs_inserted_before_a_block_that_interrupts_item_prose_stay_separate()
         ("- q\n  # A\n  # Title", "- q\n  # A\n  Z\n\n  # Title", "- q\n  # A\n  p\n\n  # Title",
             "- q\n  # A\n  ## X\n\n  # Title"),
     ] {
-        let at = Editor::open(src, Format::Markdown).document().text().find("Title").unwrap();
+        let at = Editor::open(src, Format::Markdown).document().owned_text().find("Title").unwrap();
         for (name, expected) in [("O", opened), ("paste", pasted), ("heading paste", heading)] {
             let case = format!("{name} before the heading in {src:?}");
             let mut editor = Editor::open(src, Format::Markdown);
@@ -2419,11 +2419,11 @@ fn paragraphs_inserted_before_a_block_that_interrupts_item_prose_stay_separate()
         editor.type_keys("i");
         editor.place(at);
         editor.paste_plain("p\n\nq\n");
-        let text = editor.document().text().to_owned();
-        let shown = Editor::open(src, Format::Markdown).document().text().to_owned();
+        let text = editor.document().owned_text();
+        let shown = Editor::open(src, Format::Markdown).document().owned_text();
         assert_eq!(text, shown.replacen("Title", "p\nq\nTitle", 1), "multiple paragraphs in {src:?}");
         let owner = |editor: &Editor, needle: &str| {
-            let at = editor.document().text().rfind(needle).unwrap();
+            let at = editor.document().owned_text().rfind(needle).unwrap();
             editor.document().projection().blocks().iter().find(|b| b.range.contains(&at)).unwrap()
                 .containers.iter().map(|m| m.container.id).collect::<Vec<_>>()
         };

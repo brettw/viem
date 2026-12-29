@@ -12718,7 +12718,7 @@ mod tests {
                 lease.core().command_state(view).unwrap().mode(),
                 crate::command::Mode::Insert
             );
-            assert_eq!(lease.core().document().text(), "Xfirst\n  second\nthird");
+            assert_eq!(lease.core().document().owned_text(), "Xfirst\n  second\nthird");
         }
         assert_eq!(
             unsafe {
@@ -12755,7 +12755,7 @@ mod tests {
             );
             assert_eq!(lease.core().command_state(view).unwrap().cursor(), 16);
             assert_eq!(lease.core().document().revision().0, revision);
-            assert_eq!(lease.core().document().text(), "Xfirst\n  second\nthird");
+            assert_eq!(lease.core().document().owned_text(), "Xfirst\n  second\nthird");
         }
         assert_eq!(viem_core_destroy(handle), ViemStatus::Ok);
     }

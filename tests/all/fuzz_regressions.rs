@@ -6,7 +6,7 @@ fn literal_formats_preserve_nul_bytes() {
         let mut document = Document::from_bytes(b"a".to_vec(), Encoding::Utf8, format).unwrap();
         document.insert(1, "\0").unwrap();
         assert_eq!(document.source_bytes(), b"a\0");
-        assert_eq!(document.text(), "a\0");
+        assert_eq!(document.owned_text(), "a\0");
     }
 }
 
@@ -124,7 +124,7 @@ fn typing_before_a_paragraph_that_begins_with_a_combining_mark_inserts_the_text_
             core.handle_with_layout(view, CoreEvent::Input(input)).unwrap_or_else(|error| panic!("{text:?}: {error:?}"));
         }
         assert_eq!(String::from_utf8(core.document().source_bytes()).unwrap(), source);
-        assert_eq!(core.document().text(), text);
+        assert_eq!(core.document().owned_text(), text);
     }
 }
 

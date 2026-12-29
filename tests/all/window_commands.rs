@@ -171,7 +171,7 @@ fn window_commands_change_no_text_registers_or_repeat_state() {
     let yanked = c.register('"').cloned();
     let revision = d.revision();
     send(&mut c, &mut d, Key::Char('x'));
-    let after_delete = d.text().to_owned();
+    let after_delete = d.owned_text();
     let deleted = c.register('"').cloned();
     assert_ne!(deleted, yanked);
 
@@ -183,13 +183,13 @@ fn window_commands_change_no_text_registers_or_repeat_state() {
     ] {
         let output = window(&mut c, &mut d, "", key);
         assert!(!output.document_changed, "{key:?}");
-        assert_eq!(d.text(), after_delete, "{key:?}");
+        assert_eq!(d.owned_text(), after_delete, "{key:?}");
         assert_eq!(c.register('"').cloned(), deleted, "{key:?}");
     }
     assert_ne!(d.revision(), revision);
     // Dot still repeats the last real change, not a window command.
     send(&mut c, &mut d, Key::Char('.'));
-    assert_eq!(d.text(), "pha beta\nsecond line\nthird");
+    assert_eq!(d.owned_text(), "pha beta\nsecond line\nthird");
 }
 
 #[test]
@@ -218,14 +218,14 @@ fn insert_mode_ctrl_w_still_deletes_the_previous_word() {
     for key in "A one two".chars() {
         send(&mut c, &mut d, Key::Char(key));
     }
-    assert_eq!(d.text(), "base one two");
+    assert_eq!(d.owned_text(), "base one two");
     let output = send(&mut c, &mut d, Key::Ctrl('w'));
     assert!(
         matches!(output.status, CommandStatus::Complete),
         "{:?}",
         output.status
     );
-    assert_eq!(d.text(), "base one ");
+    assert_eq!(d.owned_text(), "base one ");
     assert!(requests(&output).is_empty());
 }
 
@@ -256,7 +256,7 @@ fn counts_after_the_prefix_combine_with_counts_before_it() {
                 })]
             );
             assert_eq!(c.mode(), mode);
-            assert_eq!(d.text(), "alpha beta\nsecond line\nthird");
+            assert_eq!(d.owned_text(), "alpha beta\nsecond line\nthird");
             assert_eq!(
                 window(&mut c, &mut d, "", Key::Ctrl('_')).status,
                 CommandStatus::Complete
@@ -347,7 +347,7 @@ fn window_prompt_and_control_c_preserve_visual_selection_semantics() {
             c.command_line(),
             Some(if mode_key.is_some() { "'<,'>" } else { "" })
         );
-        assert_eq!(d.text(), "alpha beta\nsecond line\nthird");
+        assert_eq!(d.owned_text(), "alpha beta\nsecond line\nthird");
     }
 }
 

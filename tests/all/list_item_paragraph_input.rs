@@ -23,7 +23,7 @@ fn place(core: &mut Editor, view: ViewId, at: usize) {
 fn reopen(core: &Editor) {
     let doc = core.document();
     let reopened = Document::from_bytes(doc.source_bytes(), doc.encoding(), doc.format()).unwrap();
-    assert_eq!(reopened.text(), doc.text());
+    assert_eq!(reopened.owned_text(), doc.owned_text());
     let structure = |doc: &Document| doc.projection().blocks().iter().map(|b| (b.range.clone(), b.kind.clone(), b.style.clone())).collect::<Vec<_>>();
     assert_eq!(structure(&reopened), structure(doc));
 }
@@ -64,17 +64,17 @@ fn new_empty_continuation_types_joins_and_continues_as_same_item() {
     for source in ["- first", "7) first", "> - first", "- parent\n  - first"] {
         let (mut core, view) = editor(source, Format::Markdown);
         keys(&mut core, view, "GA");
-        let before = core.document().text().to_owned();
+        let before = core.document().owned_text();
         key(&mut core, view, Key::AltEnter);
-        assert_eq!(core.document().text(), format!("{before}\n"));
+        assert_eq!(core.document().owned_text(), format!("{before}\n"));
         reopen(&core);
         key(&mut core, view, Key::Backspace);
-        assert_eq!(core.document().text(), before);
+        assert_eq!(core.document().owned_text(), before);
         key(&mut core, view, Key::AltEnter);
         keys(&mut core, view, "second");
         key(&mut core, view, Key::Enter);
         keys(&mut core, view, "next");
-        assert_eq!(core.document().text(), format!("{before}\nsecond\nnext"));
+        assert_eq!(core.document().owned_text(), format!("{before}\nsecond\nnext"));
         reopen(&core);
         history(&mut core, view, source);
     }
@@ -101,17 +101,17 @@ fn replace_backspace_restores_exact_source_for_keyboard_and_menu() {
 fn counted_insert_dot_macro_and_last_insert_keep_paragraph_intention() {
     let (mut core, view) = editor("- a", Format::Markdown);
     keys(&mut core, view, "3A"); key(&mut core, view, Key::AltEnter); keys(&mut core, view, "x"); key(&mut core, view, Key::Escape);
-    assert_eq!(core.document().text(), "a\nx\nx\nx");
+    assert_eq!(core.document().owned_text(), "a\nx\nx\nx");
     assert_eq!(core.document().projection().list_structure().lists[0].items.len(), 1);
     key(&mut core, view, Key::Char('.'));
-    assert_eq!(core.document().text(), "a\nx\nx\nx\nx\nx\nx");
+    assert_eq!(core.document().owned_text(), "a\nx\nx\nx\nx\nx\nx");
     reopen(&core);
     let (mut core, view) = editor("- a", Format::Markdown);
     keys(&mut core, view, "qaA"); key(&mut core, view, Key::AltEnter); keys(&mut core, view, "x"); key(&mut core, view, Key::Escape); keys(&mut core, view, "q");
     assert!(core.command_state(view).unwrap().register('a').unwrap().text.contains("<A-Enter>"));
     assert_eq!(core.command_state(view).unwrap().register('.').unwrap().text, "\nx");
     keys(&mut core, view, "@a");
-    assert_eq!(core.document().text(), "a\nx\nx");
+    assert_eq!(core.document().owned_text(), "a\nx\nx");
     assert_eq!(core.document().projection().list_structure().lists[0].items.len(), 1);
     reopen(&core);
 }
@@ -121,9 +121,9 @@ fn mapping_and_literal_next_keep_alt_enter_identity() {
     let (mut core, view) = editor("- a", Format::Markdown);
     keys(&mut core, view, ":imap <A-CR> X"); key(&mut core, view, Key::Enter);
     keys(&mut core, view, "A"); key(&mut core, view, Key::AltEnter);
-    assert_eq!(core.document().text(), "aX");
+    assert_eq!(core.document().owned_text(), "aX");
     key(&mut core, view, Key::Ctrl('v')); key(&mut core, view, Key::AltEnter);
-    assert_eq!(core.document().text(), "aX<A-CR>");
+    assert_eq!(core.document().owned_text(), "aX<A-CR>");
     reopen(&core);
 }
 
@@ -155,7 +155,7 @@ fn rejected_native_requests_preserve_completion_preview_and_edit_state() {
         let (mut core, view) = editor(source, Format::Markdown);
         let old_selection = core.list_selection_identity(view).unwrap();
         keys(&mut core, view, "i");
-        let end = core.document().text().len();
+        let end = core.document().text_len();
         place(&mut core, view, end);
         key(&mut core, view, Key::Ctrl('p'));
         for _ in 0..100 {
@@ -201,7 +201,7 @@ fn other_views_keep_mode_and_rebase_their_carets() {
     assert_eq!(core.command_state(other).unwrap().mode(), Mode::Insert);
     assert_eq!(core.command_state(other).unwrap().cursor(), "first\n\ntail".len());
     keys(&mut core, other, "!");
-    assert_eq!(core.document().text(), "first\n\ntail!");
+    assert_eq!(core.document().owned_text(), "first\n\ntail!");
     reopen(&core);
 }
 
@@ -247,10 +247,10 @@ fn folded_source_break_becomes_paragraph_and_caret_follows_it() {
             let expected = core.list_selection_identity(view).unwrap();
             core.handle(view, CoreEvent::InsertListParagraph { expected }).unwrap();
         } else { key(&mut core, view, Key::AltEnter); }
-        assert_eq!(core.document().text(), "first\nsecond\ntail");
+        assert_eq!(core.document().owned_text(), "first\nsecond\ntail");
         assert_eq!(core.command_state(view).unwrap().cursor(), 6);
         keys(&mut core, view, "x");
-        assert_eq!(core.document().text(), "first\nxsecond\ntail");
+        assert_eq!(core.document().owned_text(), "first\nxsecond\ntail");
         reopen(&core);
         history(&mut core, view, source);
     }

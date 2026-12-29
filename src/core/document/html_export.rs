@@ -1156,7 +1156,7 @@ mod tests {
             0,
             output.len(),
         );
-        assert_eq!(reopened.text(), source);
+        assert_eq!(reopened.owned_text(), source);
     }
 
     #[test]

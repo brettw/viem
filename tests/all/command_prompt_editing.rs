@@ -55,7 +55,7 @@ fn prompt_selection_replaces_graphemes_without_changing_source_or_history() {
             .text,
         "aBz"
     );
-    assert_eq!(core.document().text(), "untouched");
+    assert_eq!(core.document().owned_text(), "untouched");
     assert!(!core.document().is_dirty());
 }
 #[test]
@@ -105,7 +105,7 @@ fn stale_selection_and_interior_unicode_offsets_are_rejected() {
             .text,
         "x"
     );
-    assert_eq!(core.document().text(), "untouched");
+    assert_eq!(core.document().owned_text(), "untouched");
 }
 #[test]
 fn selected_prompt_text_is_deleted_by_delete_and_replaced_by_portable_text_input() {
@@ -187,7 +187,7 @@ fn recorded_macro_replays_prompt_replacement_after_pointer_selection() {
     key(&mut core, view, Key::Char('@'));
     key(&mut core, view, Key::Char('a'));
     assert!(!core.command_state(view).unwrap().wrap_option());
-    assert_eq!(core.document().text(), "text");
+    assert_eq!(core.document().owned_text(), "text");
 }
 
 #[test]
@@ -270,7 +270,7 @@ fn recorded_macros_replay_backtab_native_directory_acceptance_and_caret_movement
             .text,
         expected
     );
-    assert_eq!(core.document().text(), "untouched");
+    assert_eq!(core.document().owned_text(), "untouched");
     assert!(!core.document().is_dirty());
 
     key(&mut core, view, Key::Escape);
@@ -319,7 +319,7 @@ fn recorded_macros_replay_backtab_native_directory_acceptance_and_caret_movement
             .text,
         expected
     );
-    assert_eq!(core.document().text(), "untouched");
+    assert_eq!(core.document().owned_text(), "untouched");
     assert!(!core.document().is_dirty());
 }
 
@@ -359,7 +359,7 @@ fn prompt_arrows_filter_original_prefix_while_control_keys_visit_all_history() {
         core.handle(view, CoreEvent::Input(InputEvent::text("unmatched"))).unwrap();
         key(&mut core, view, Key::Up);
         assert_eq!(text(&core), format!("{prefix}unmatched"));
-        assert_eq!(core.document().text(), "alpha beta alpha2");
+        assert_eq!(core.document().owned_text(), "alpha beta alpha2");
         assert!(!core.document().is_dirty());
     }
 }
@@ -402,7 +402,7 @@ fn prompt_word_register_uses_iskeyword_and_preserves_graphemes() {
         key(&mut core, view, Key::Ctrl('r'));
         key(&mut core, view, Key::Ctrl('w'));
         assert_eq!(core.command_state(view).unwrap().command_line_snapshot().unwrap().text, expected);
-        assert_eq!(core.document().text(), word);
+        assert_eq!(core.document().owned_text(), word);
         assert!(!core.document().is_dirty());
     }
 }

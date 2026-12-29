@@ -29,14 +29,14 @@ fn smart_quotes_are_view_input_policy_and_do_not_rewrite_source_on_toggle() {
     key(&mut core, first, Key::Char('i'));
     core.handle(first, CoreEvent::Input(InputEvent::text("\"")))
         .unwrap();
-    assert_eq!(core.document().text(), "“word");
+    assert_eq!(core.document().owned_text(), "“word");
     key(&mut core, first, Key::Escape);
     key(&mut core, first, Key::Char('u'));
-    assert_eq!(core.document().text(), "word");
+    assert_eq!(core.document().owned_text(), "word");
     key(&mut core, second, Key::Char('i'));
     core.handle(second, CoreEvent::Input(InputEvent::text("\"")))
         .unwrap();
-    assert_eq!(core.document().text(), "\"word");
+    assert_eq!(core.document().owned_text(), "\"word");
 }
 
 fn smart_fixture(format: Format, source: &str) -> (Core<MockTextMeasurementProvider>, ViewId) {
@@ -75,12 +75,12 @@ fn replacement_and_batches_share_quote_context_and_atomic_undo() {
         }
         core.handle(view, CoreEvent::Input(InputEvent::text(input)))
             .unwrap();
-        assert_eq!(core.document().text(), expected, "{keys}");
+        assert_eq!(core.document().owned_text(), expected, "{keys}");
         key(&mut core, view, Key::Escape);
         key(&mut core, view, Key::Char('u'));
-        assert_eq!(core.document().text(), "xxxxxx", "{keys}");
+        assert_eq!(core.document().owned_text(), "xxxxxx", "{keys}");
         key(&mut core, view, Key::Ctrl('r'));
-        assert_eq!(core.document().text(), expected, "{keys}");
+        assert_eq!(core.document().owned_text(), expected, "{keys}");
     }
 }
 
@@ -92,17 +92,17 @@ fn every_text_command_preserves_quotes_in_code_spans_and_paragraphs() {
     ] {
         for command in ['i', 'r', 'R'] {
             let (mut core, view) = smart_fixture(format, source);
-            let at = core.document().text().find("xxxxxx").unwrap();
+            let at = core.document().owned_text().find("xxxxxx").unwrap();
             place(&mut core, view, at);
             key(&mut core, view, Key::Char(command));
             core.handle(view, CoreEvent::Input(InputEvent::text("\"")))
                 .unwrap();
             assert!(
-                !core.document().text().contains('“'),
+                !core.document().owned_text().contains('“'),
                 "{format:?} {command}: {}",
-                core.document().text()
+                core.document().owned_text()
             );
-            assert!(core.document().text().contains('"'), "{format:?} {command}");
+            assert!(core.document().owned_text().contains('"'), "{format:?} {command}");
             key(&mut core, view, Key::Escape);
             key(&mut core, view, Key::Char('u'));
             assert_eq!(
@@ -140,7 +140,7 @@ fn composition_transforms_only_committed_prose_and_undoes_atomically() {
         assert_eq!(core.document().source_bytes(), source.as_bytes());
         core.handle(view, CoreEvent::Composition(CompositionEvent::Commit))
             .unwrap();
-        assert_eq!(core.document().text(), expected, "{format:?}");
+        assert_eq!(core.document().owned_text(), expected, "{format:?}");
         assert_eq!(core.command_state(view).unwrap().cursor(), expected.len());
         key(&mut core, view, Key::Escape);
         key(&mut core, view, Key::Char('u'));
@@ -167,7 +167,7 @@ fn pending_code_style_suppresses_smart_quotes_before_any_source_span_exists() {
         .unwrap();
         core.handle(view, CoreEvent::Input(InputEvent::text("\"code\"")))
             .unwrap();
-        assert_eq!(core.document().text(), "\"code\"word", "{format:?}");
+        assert_eq!(core.document().owned_text(), "\"code\"word", "{format:?}");
     }
 }
 
@@ -181,7 +181,7 @@ fn replacement_crossing_code_boundaries_only_curves_prose_quotes() {
         let input = if command == "3r" { "\"" } else { "\"\"\"" };
         core.handle(view, CoreEvent::Input(InputEvent::text(input)))
             .unwrap();
-        assert_eq!(core.document().text(), "“\"”", "{command}");
+        assert_eq!(core.document().owned_text(), "“\"”", "{command}");
     }
 }
 
@@ -195,11 +195,11 @@ fn smart_quotes_off_and_explicit_curly_quotes_remain_literal_for_batches() {
         CoreEvent::Input(InputEvent::text("\"straight\" ‘explicit’")),
     )
     .unwrap();
-    assert_eq!(core.document().text(), "\"straight\" ‘explicit’");
+    assert_eq!(core.document().owned_text(), "\"straight\" ‘explicit’");
     core.handle(view, CoreEvent::SetSmartQuotes(true)).unwrap();
     core.handle(view, CoreEvent::Input(InputEvent::text(" “explicit”")))
         .unwrap();
-    assert_eq!(core.document().text(), "\"straight\" ‘explicit’ “explicit”");
+    assert_eq!(core.document().owned_text(), "\"straight\" ‘explicit’ “explicit”");
 }
 
 #[test]
@@ -213,7 +213,7 @@ fn empty_code_areas_and_code_span_ends_keep_quotes_literal() {
         key(&mut core, view, Key::Char(command));
         core.handle(view, CoreEvent::Input(InputEvent::text("\"code\"")))
             .unwrap();
-        assert_eq!(core.document().text(), expected, "{format:?} {source}");
+        assert_eq!(core.document().owned_text(), expected, "{format:?} {source}");
     }
 }
 
@@ -228,12 +228,12 @@ fn implicit_quotes_do_not_make_encodable_input_fail() {
         );
         let view = core.add_view(MockTextMeasurementProvider::new(), 300.0, 120.0);
         core.handle(view, CoreEvent::SetSmartQuotes(true)).unwrap();
-        let at = core.document().text().find('x').unwrap();
+        let at = core.document().owned_text().find('x').unwrap();
         place(&mut core, view, at);
         key(&mut core, view, Key::Char('i'));
         core.handle(view, CoreEvent::Input(InputEvent::text("\"word\"")))
             .unwrap();
-        assert!(core.document().text().contains("\"word\""), "{format:?}");
+        assert!(core.document().owned_text().contains("\"word\""), "{format:?}");
     }
 }
 
@@ -256,7 +256,7 @@ fn leaving_pending_code_retires_it_before_normal_replace() {
     key(&mut core, view, Key::Escape);
     key(&mut core, view, Key::Char('r'));
     key(&mut core, view, Key::Char('"'));
-    assert_eq!(core.document().text(), "“");
+    assert_eq!(core.document().owned_text(), "“");
 }
 
 #[test]
@@ -265,5 +265,5 @@ fn replace_mode_extending_past_code_text_keeps_new_quotes_literal() {
     key(&mut core, view, Key::Char('R'));
     core.handle(view, CoreEvent::Input(InputEvent::text("a\"b\"")))
         .unwrap();
-    assert_eq!(core.document().text(), "a\"b\"");
+    assert_eq!(core.document().owned_text(), "a\"b\"");
 }

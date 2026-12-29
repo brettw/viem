@@ -26,7 +26,7 @@ fn exact(core: &Core<MockTextMeasurementProvider>) {
     let document = core.document();
     let fresh =
         Document::from_bytes(document.source_bytes(), Encoding::Utf8, Format::Markdown).unwrap();
-    assert_eq!(document.text(), fresh.text());
+    assert_eq!(document.owned_text(), fresh.owned_text());
     let blocks = |document: &Document| {
         document
             .projection()
@@ -102,7 +102,7 @@ fn thematic_and_setext_boundaries_accept_backspace_and_delete() {
         for input in keys {
             key(&mut core, view, input);
         }
-        assert_eq!(core.document().text(), expected);
+        assert_eq!(core.document().owned_text(), expected);
         undo_redo(&mut core, view, source);
     }
 }
@@ -113,14 +113,13 @@ fn hard_break_at_rules_and_whitespace_retains_following_typing() {
         let initial =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap()
-                .text()
-                .to_owned();
+                .owned_text();
         for at in 0..=initial.len() {
             let (mut core, view) = setup(source, at);
             key(&mut core, view, Key::ShiftEnter);
             key(&mut core, view, Key::Char('z'));
             assert_eq!(
-                core.document().text(),
+                core.document().owned_text(),
                 format!("{}\nz{}", &initial[..at], &initial[at..]),
                 "{source:?} at {at}"
             );
@@ -139,14 +138,13 @@ fn hard_break_at_setext_and_table_adjacent_paragraphs_matches_reopen() {
         let initial =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap()
-                .text()
-                .to_owned();
+                .owned_text();
         for at in 0..=initial.len() {
             let (mut core, view) = setup(source, at);
             key(&mut core, view, Key::ShiftEnter);
             key(&mut core, view, Key::Char('z'));
             assert_eq!(
-                core.document().text(),
+                core.document().owned_text(),
                 format!("{}\nz{}", &initial[..at], &initial[at..]),
                 "{source:?} at {at}"
             );
@@ -174,11 +172,11 @@ fn hard_break_replaces_rule_furniture_without_changing_adjacent_paragraphs() {
             .unwrap()
             .range
             .start;
-        let expected = format!("{}\nz{}", &document.text()[..at], &document.text()[at..]);
+        let expected = format!("{}\nz{}", &document.owned_text()[..at], &document.owned_text()[at..]);
         let (mut core, view) = setup(source, at);
         key(&mut core, view, Key::ShiftEnter);
         key(&mut core, view, Key::Char('z'));
-        assert_eq!(core.document().text(), expected, "{source:?}");
+        assert_eq!(core.document().owned_text(), expected, "{source:?}");
         undo_redo(&mut core, view, source);
     }
 }
@@ -199,7 +197,7 @@ fn upstream_hard_break_at_setext_end_retains_following_paragraph() {
     .unwrap();
     key(&mut core, view, Key::ShiftEnter);
     key(&mut core, view, Key::Char('x'));
-    assert_eq!(core.document().text(), "a\nx\nb");
+    assert_eq!(core.document().owned_text(), "a\nx\nb");
     undo_redo(&mut core, view, source);
 }
 
@@ -213,12 +211,12 @@ fn nested_list_quote_fences_accept_enter_and_backspace() {
     ] {
         for action in [Key::Enter, Key::Backspace] {
             let (mut core, view) = setup(source, 0);
-            let initial = core.document().text().to_owned();
+            let initial = core.document().owned_text();
             let kind = core.document().projection().blocks()[0].kind.clone();
             let quote_depth = core.document().projection().blocks()[0].quote_depth;
             key(&mut core, view, action);
             assert_eq!(
-                core.document().text(),
+                core.document().owned_text(),
                 if action == Key::Enter {
                     format!("\n{initial}")
                 } else {

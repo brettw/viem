@@ -18,7 +18,7 @@ fuzz_target!(|data: &[u8]| {
     let Ok(document) = Document::from_bytes_detect_encoding(source.to_vec(), Format::PlainText) else {
         return;
     };
-    let Ok(text) = FormattedTextTree::try_from_text(document.text()) else {
+    let Ok(text) = FormattedTextTree::try_from_text(document.owned_text()) else {
         return;
     };
     let mut core = Core::<MockTextMeasurementProvider>::new(document);

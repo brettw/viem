@@ -70,13 +70,13 @@ fn trailing_line_enter_open_below_and_open_above_have_distinct_rules() {
                 format!("{source}\n\n")
             };
             assert_eq!(
-                document.text(),
+                document.owned_text(),
                 expected,
                 "{language} {operation} slash={slash}"
             );
             key(&mut commands, &mut document, Key::Escape);
             keys(&mut commands, &mut document, "u");
-            assert_eq!(document.text(), source, "one input undo group");
+            assert_eq!(document.owned_text(), source, "one input undo group");
         }
     }
 }
@@ -91,7 +91,7 @@ fn trailing_block_enter_uses_the_block_column_and_closed_blocks_do_not_continue(
         set(&mut commands, &mut document, "fo+=r");
         keys(&mut commands, &mut document, "A");
         key(&mut commands, &mut document, Key::Enter);
-        assert_eq!(document.text(), expected);
+        assert_eq!(document.owned_text(), expected);
     }
 }
 
@@ -118,15 +118,15 @@ fn protected_multiline_literals_do_not_generate_or_strip_configured_leaders() {
                     _ => "-- first -- second",
                 };
                 assert!(
-                    document.text().contains(joined),
+                    document.owned_text().contains(joined),
                     "{language}: {}",
-                    document.text()
+                    document.owned_text()
                 );
             } else {
                 assert!(
-                    document.text().contains("first\n\n"),
+                    document.owned_text().contains("first\n\n"),
                     "{language}: {}",
-                    document.text()
+                    document.owned_text()
                 );
             }
         }
@@ -138,18 +138,18 @@ fn manual_leaders_customize_code_but_cannot_redefine_strings() {
     let (mut commands, mut document) = code("# custom", "cpp");
     set(&mut commands, &mut document, "comments=:# fo+=ro");
     keys(&mut commands, &mut document, "o");
-    assert_eq!(document.text(), "# custom\n# \n");
+    assert_eq!(document.owned_text(), "# custom\n# \n");
 
     let (mut commands, mut document) = code("\"quoted text\"", "cpp");
     // As in Vim, an unescaped `"` starts a comment after `:set`.
     set(&mut commands, &mut document, "comments=:\\\" fo+=ro");
     keys(&mut commands, &mut document, "o");
-    assert_eq!(document.text(), "\"quoted text\"\n\n");
+    assert_eq!(document.owned_text(), "\"quoted text\"\n\n");
 
     let (mut commands, mut document) = code("// TODO: investigate", "cpp");
     set(&mut commands, &mut document, r"comments=://\ TODO: fo+=ro");
     keys(&mut commands, &mut document, "o");
-    assert_eq!(document.text(), "// TODO: investigate\n// TODO: \n");
+    assert_eq!(document.owned_text(), "// TODO: investigate\n// TODO: \n");
 }
 
 #[test]
@@ -164,12 +164,12 @@ fn generated_closing_keeps_the_originating_block_with_shared_middle_and_suffix()
         keys(&mut commands, &mut document, "A");
         key(&mut commands, &mut document, Key::Enter);
         keys(&mut commands, &mut document, "}");
-        assert_eq!(document.text(), format!("{opening}\n {closing}\n"));
+        assert_eq!(document.owned_text(), format!("{opening}\n {closing}\n"));
         key(&mut commands, &mut document, Key::Escape);
         keys(&mut commands, &mut document, "u");
-        assert_eq!(document.text(), opening);
+        assert_eq!(document.owned_text(), opening);
         key(&mut commands, &mut document, Key::Ctrl('r'));
-        assert_eq!(document.text(), format!("{opening}\n {closing}\n"));
+        assert_eq!(document.owned_text(), format!("{opening}\n {closing}\n"));
     }
 }
 
@@ -184,7 +184,7 @@ fn whitespace_middle_still_generates_its_configured_closing() {
     keys(&mut commands, &mut document, "A");
     key(&mut commands, &mut document, Key::Enter);
     keys(&mut commands, &mut document, "}");
-    assert_eq!(document.text(), "#{\n #}\n");
+    assert_eq!(document.owned_text(), "#{\n #}\n");
 }
 
 #[test]
@@ -198,13 +198,13 @@ fn generated_closing_is_retired_by_language_or_source_changes() {
             commands.set_reflow_language(Some("rust".into()));
             commands.set_reflow_language(Some("cpp".into()));
         } else {
-            document.insert(document.text().len(), "tail").unwrap();
+            document.insert(document.text_len(), "tail").unwrap();
         }
         keys(&mut commands, &mut document, "/");
         assert!(
-            document.text().starts_with("/*\n * /\n"),
+            document.owned_text().starts_with("/*\n * /\n"),
             "{change}: {}",
-            document.text()
+            document.owned_text()
         );
     }
 }
@@ -217,15 +217,15 @@ fn repeating_a_generated_close_outside_a_comment_keeps_the_typed_character() {
     key(&mut commands, &mut document, Key::Enter);
     keys(&mut commands, &mut document, "/");
     key(&mut commands, &mut document, Key::Escape);
-    assert_eq!(document.text(), "/*\n */\n");
+    assert_eq!(document.owned_text(), "/*\n */\n");
     // Create a later code target without replacing the captured Insert recipe
     // or suggesting an authored unstarred convention inside the first block.
-    document.insert(document.text().len(), "code").unwrap();
-    assert_eq!(document.text(), "/*\n */\ncode");
+    document.insert(document.text_len(), "code").unwrap();
+    assert_eq!(document.owned_text(), "/*\n */\ncode");
     keys(&mut commands, &mut document, "G.");
-    assert_eq!(document.text(), "/*\n */\ncode\n/\n");
+    assert_eq!(document.owned_text(), "/*\n */\ncode\n/\n");
     keys(&mut commands, &mut document, "u");
-    assert_eq!(document.text(), "/*\n */\ncode");
+    assert_eq!(document.owned_text(), "/*\n */\ncode");
 }
 
 #[test]
@@ -235,9 +235,9 @@ fn block_split_before_closer_continues_without_generating_a_second_closer() {
     commands.set_cursor(&document, 8);
     keys(&mut commands, &mut document, "i");
     key(&mut commands, &mut document, Key::Enter);
-    assert_eq!(document.text(), "/* body \n * */");
+    assert_eq!(document.owned_text(), "/* body \n * */");
     keys(&mut commands, &mut document, "/");
-    assert_eq!(document.text(), "/* body \n * /*/");
+    assert_eq!(document.owned_text(), "/* body \n * /*/");
 }
 
 #[test]
@@ -246,12 +246,12 @@ fn override_modifiers_freeze_the_profile_and_reset_restores_actual_language_beha
     set(&mut commands, &mut document, "comments+=:@ fo+=o");
     commands.set_reflow_language(Some("python".into()));
     keys(&mut commands, &mut document, "o");
-    assert_eq!(document.text(), "# python\n\n");
+    assert_eq!(document.owned_text(), "# python\n\n");
     key(&mut commands, &mut document, Key::Escape);
     keys(&mut commands, &mut document, "u");
     set(&mut commands, &mut document, "comments&");
     keys(&mut commands, &mut document, "o");
-    assert_eq!(document.text(), "# python\n# \n");
+    assert_eq!(document.owned_text(), "# python\n# \n");
 }
 
 #[test]
@@ -260,11 +260,11 @@ fn counted_comment_open_and_dot_recompute_each_new_context_in_one_undo_unit() {
     set(&mut commands, &mut document, "fo+=o");
     keys(&mut commands, &mut document, "2ox");
     key(&mut commands, &mut document, Key::Escape);
-    assert_eq!(document.text(), "# first\n# x\n# x\n# second");
+    assert_eq!(document.owned_text(), "# first\n# x\n# x\n# second");
     keys(&mut commands, &mut document, "G.");
-    assert_eq!(document.text(), "# first\n# x\n# x\n# second\n# x\n# x\n");
+    assert_eq!(document.owned_text(), "# first\n# x\n# x\n# second\n# x\n# x\n");
     keys(&mut commands, &mut document, "uu");
-    assert_eq!(document.text(), "# first\n# second");
+    assert_eq!(document.owned_text(), "# first\n# second");
 }
 
 #[test]
@@ -293,7 +293,7 @@ fn unknown_context_reflow_is_atomic_and_input_and_join_use_ordinary_behavior() {
                 "{operation}: {status:?}"
             );
             assert_eq!(document.revision(), revision);
-            assert_eq!(document.text(), source);
+            assert_eq!(document.owned_text(), source);
             assert_eq!(commands.cursor(), cursor);
             assert_eq!(commands.visual_anchor(), anchor);
             assert_eq!(commands.mode(), mode);
@@ -306,9 +306,9 @@ fn unknown_context_reflow_is_atomic_and_input_and_join_use_ordinary_behavior() {
                 keys(&mut commands, &mut document, operation);
             }
             if operation == "J" {
-                assert!(document.text().ends_with("// first // second"));
+                assert!(document.owned_text().ends_with("// first // second"));
             } else {
-                assert!(document.text().ends_with("// first\n\n// second"));
+                assert!(document.owned_text().ends_with("// first\n\n// second"));
             }
         }
     }
@@ -371,17 +371,17 @@ fn native_language_families_share_reflow_join_and_literal_protection_policy() {
                 );
             }
             assert_eq!(
-                document.text(),
+                document.owned_text(),
                 format!("{literal}\n{leader} alpha beta gamma delta"),
                 "{language}: {operation}"
             );
             keys(&mut commands, &mut document, "u");
-            assert_eq!(document.text(), source, "{language}: undo {operation}");
+            assert_eq!(document.owned_text(), source, "{language}: undo {operation}");
         }
         let (mut commands, mut document) = code(&source, language);
         keys(&mut commands, &mut document, "J");
         assert_eq!(
-            document.text(),
+            document.owned_text(),
             format!("{literal} {leader} alpha beta\n{leader} gamma delta"),
             "{language}: literal delimiter must not authorize leader removal"
         );
@@ -407,7 +407,7 @@ fn compatibility_profiles_keep_explicit_literal_editing_behavior() {
         let (mut commands, mut document) = code(&source, language);
         keys(&mut commands, &mut document, "gqG");
         assert_eq!(
-            document.text(),
+            document.owned_text(),
             format!("{leader} alpha beta gamma delta"),
             "{language}"
         );
@@ -415,7 +415,7 @@ fn compatibility_profiles_keep_explicit_literal_editing_behavior() {
         set(&mut commands, &mut document, "fo+=ro");
         keys(&mut commands, &mut document, "o");
         assert_eq!(
-            document.text(),
+            document.owned_text(),
             format!("{leader} alpha beta\n{leader} \n{leader} gamma delta"),
             "{language}"
         );
@@ -424,7 +424,7 @@ fn compatibility_profiles_keep_explicit_literal_editing_behavior() {
         set(&mut commands, &mut document, "comments=");
         keys(&mut commands, &mut document, "ggJ");
         assert_eq!(
-            document.text(),
+            document.owned_text(),
             format!("{leader} alpha beta {leader} gamma delta"),
             "{language}: empty profile"
         );
@@ -460,7 +460,7 @@ fn unsupported_forms_stay_unknown_instead_of_using_literal_defaults() {
         assert_eq!(document.revision(), revision);
         keys(&mut commands, &mut document, "o");
         assert_eq!(
-            document.text(),
+            document.owned_text(),
             format!("{prelude}\n{leader} alpha beta\n\n{leader} gamma delta"),
             "{language}"
         );
@@ -487,14 +487,14 @@ fn heredocs_scalars_and_multiline_strings_protect_leaders_across_commands() {
                 key(&mut commands, &mut document, Key::Enter);
             }
             if operation.starts_with('g') {
-                assert_eq!(document.text(), source, "{language}: {operation}");
+                assert_eq!(document.owned_text(), source, "{language}: {operation}");
             } else {
                 assert!(
                     document
-                        .text()
+                        .owned_text()
                         .contains(&format!("{marker} first {marker} second")),
                     "{language}: {operation}: {}",
-                    document.text()
+                    document.owned_text()
                 );
             }
         }
@@ -521,12 +521,12 @@ fn block_comment_families_reflow_join_and_continue_the_authored_middle() {
                 key(&mut commands, &mut document, Key::Enter);
             }
             assert_eq!(
-                document.text(),
+                document.owned_text(),
                 format!("{open} alpha beta gamma delta\n{close}"),
                 "{language}: {operation}"
             );
             keys(&mut commands, &mut document, "u");
-            assert_eq!(document.text(), source);
+            assert_eq!(document.owned_text(), source);
         }
         for operation in ["o", "O"] {
             let (mut commands, mut document) = code(&source, language);
@@ -538,7 +538,7 @@ fn block_comment_families_reflow_join_and_continue_the_authored_middle() {
             } else {
                 format!("{open} alpha beta\n{middle}\n{middle}gamma delta\n{close}")
             };
-            assert_eq!(document.text(), expected, "{language}: {operation}");
+            assert_eq!(document.owned_text(), expected, "{language}: {operation}");
         }
     }
 }
@@ -550,7 +550,7 @@ fn dynamic_long_blocks_require_a_matching_profile_and_nested_comments_resume_the
         let (mut commands, mut document) = code(&source, language);
         keys(&mut commands, &mut document, "gqG");
         assert_eq!(
-            document.text(),
+            document.owned_text(),
             source,
             "{language}: unmatched native delimiter remains unchanged"
         );
@@ -561,7 +561,7 @@ fn dynamic_long_blocks_require_a_matching_profile_and_nested_comments_resume_the
         );
         keys(&mut commands, &mut document, "gggqG");
         assert_eq!(
-            document.text(),
+            document.owned_text(),
             format!("{open} alpha beta gamma delta\n{close}")
         );
     }
@@ -571,13 +571,13 @@ fn dynamic_long_blocks_require_a_matching_profile_and_nested_comments_resume_the
         set(&mut commands, &mut document, "fo+=o");
         keys(&mut commands, &mut document, "Go");
         assert_eq!(
-            document.text(),
+            document.owned_text(),
             "/* outer\n /* inner */\n * tail\n * \n",
             "{language}"
         );
         keys(&mut commands, &mut document, "/");
         assert_eq!(
-            document.text(),
+            document.owned_text(),
             "/* outer\n /* inner */\n * tail\n */\n",
             "{language}"
         );
@@ -600,7 +600,7 @@ fn manual_block_profiles_cannot_redefine_a_native_closing_delimiter() {
             "J" => "/* first * second\n */",
             _ => "/* first\n\n * second\n */",
         };
-        assert_eq!(document.text(), expected, "{operation}");
+        assert_eq!(document.owned_text(), expected, "{operation}");
     }
 }
 
@@ -616,7 +616,7 @@ fn shell_parameters_escaped_word_boundaries_and_splices_are_not_comments() {
         set(&mut commands, &mut document, "fo+=ro");
         commands.set_cursor(&document, document.line_start(line).unwrap());
         keys(&mut commands, &mut document, "o");
-        assert_eq!(document.text(), format!("{source}\n\n"), "{source:?}");
+        assert_eq!(document.owned_text(), format!("{source}\n\n"), "{source:?}");
     }
 }
 
@@ -632,14 +632,14 @@ fn continuation_selects_the_comment_at_the_caret_on_lines_with_multiple_owners()
         keys(&mut commands, &mut document, "A");
         key(&mut commands, &mut document, Key::Enter);
         assert_eq!(
-            document.text(),
+            document.owned_text(),
             format!("{source}\n{prefix}\n"),
             "{language}"
         );
     }
     let (mut commands, mut document) = code("/* done */ // active\n// continuation", "cpp");
     keys(&mut commands, &mut document, "J");
-    assert_eq!(document.text(), "/* done */ // active continuation");
+    assert_eq!(document.owned_text(), "/* done */ // active continuation");
 }
 
 #[test]
@@ -667,7 +667,7 @@ fn counted_custom_block_joins_share_context_in_logical_and_physical_commands() {
                 key(&mut commands, &mut document, Key::Enter);
             }
             assert_eq!(
-                document.text(),
+                document.owned_text(),
                 format!("#{{ {words}\n #}}\ntail"),
                 "physical={physical}: {command}"
             );
@@ -690,7 +690,7 @@ fn generated_closing_publishes_the_final_inserted_text_in_the_last_insert_regist
         }
         keys(&mut commands, &mut document, "/");
         key(&mut commands, &mut document, Key::Escape);
-        assert_eq!(document.text(), "/*\n */\n");
+        assert_eq!(document.owned_text(), "/*\n */\n");
         let inserted = commands.register('.').unwrap();
         assert_eq!(
             inserted.text,
@@ -705,7 +705,7 @@ fn generated_closing_publishes_the_final_inserted_text_in_the_last_insert_regist
             }
         );
         keys(&mut commands, &mut document, "u");
-        assert_eq!(document.text(), "/*");
+        assert_eq!(document.owned_text(), "/*");
     }
 }
 
@@ -728,7 +728,7 @@ fn later_custom_regions_own_the_caret_after_closed_native_or_custom_blocks() {
         );
         keys(&mut commands, &mut document, "A");
         key(&mut commands, &mut document, Key::Enter);
-        assert_eq!(document.text(), format!("{source}\n{continuation}\n"));
+        assert_eq!(document.owned_text(), format!("{source}\n{continuation}\n"));
     }
 }
 
@@ -741,9 +741,9 @@ fn each_ordered_block_rule_can_reflow_its_own_closed_comment() {
         let (mut commands, mut document) = code(source, language);
         set(&mut commands, &mut document, "tw=15");
         keys(&mut commands, &mut document, "gqq");
-        assert_eq!(document.text(), "/* alpha beta\n * gamma\n * delta */");
+        assert_eq!(document.owned_text(), "/* alpha beta\n * gamma\n * delta */");
         keys(&mut commands, &mut document, "u");
-        assert_eq!(document.text(), source);
+        assert_eq!(document.owned_text(), source);
     }
 }
 
@@ -757,7 +757,7 @@ fn a_native_profile_cannot_generate_text_past_an_earlier_native_closer() {
     );
     keys(&mut commands, &mut document, "A");
     key(&mut commands, &mut document, Key::Enter);
-    assert_eq!(document.text(), "/* body\n\n");
+    assert_eq!(document.owned_text(), "/* body\n\n");
 }
 
 #[test]
@@ -767,5 +767,5 @@ fn compatibility_context_also_bounds_current_line_work() {
     set(&mut commands, &mut document, "fo+=r");
     keys(&mut commands, &mut document, "A");
     key(&mut commands, &mut document, Key::Enter);
-    assert_eq!(document.text(), format!("{source}\n\n"));
+    assert_eq!(document.owned_text(), format!("{source}\n\n"));
 }

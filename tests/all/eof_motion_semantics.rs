@@ -30,7 +30,7 @@ fn terminal_word_motion_clamps_cursor_but_delete_uses_exclusive_eof() {
 
     let (mut operator, operator_view) = editor(text);
     keys(&mut operator, operator_view, "dw");
-    assert_eq!(operator.document().text(), "");
+    assert_eq!(operator.document().owned_text(), "");
 }
 
 #[test]
@@ -45,7 +45,7 @@ fn terminal_sentence_motion_clamps_to_punctuation_but_operator_consumes_eof() {
 
     let (mut operator, operator_view) = editor(text);
     keys(&mut operator, operator_view, "d)");
-    assert_eq!(operator.document().text(), "");
+    assert_eq!(operator.document().owned_text(), "");
 }
 
 #[test]
@@ -61,7 +61,7 @@ fn terminal_paragraph_motion_clamps_to_final_grapheme_but_operator_consumes_eof(
 
     let (mut operator, operator_view) = editor(text);
     keys(&mut operator, operator_view, "d}");
-    assert_eq!(operator.document().text(), "");
+    assert_eq!(operator.document().owned_text(), "");
 }
 
 #[test]
@@ -254,7 +254,7 @@ fn interpreter_line_motions_keep_insertion_rows_and_explicit_source_paragraphs()
             assert!(commands.set_cursor(&document, 5));
             commands.handle(&mut document, InputEvent::key(insert)).unwrap();
             commands.handle(&mut document, InputEvent::Key(Key::Down)).unwrap();
-            assert_eq!(commands.cursor(), document.text().len(), "{format:?}, {insert}");
+            assert_eq!(commands.cursor(), document.text_len(), "{format:?}, {insert}");
             assert_eq!(document.source_bytes(), source);
         }
     }

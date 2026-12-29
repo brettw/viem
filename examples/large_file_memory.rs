@@ -240,7 +240,7 @@ fn rich_paste(mut document: Document, original: Vec<u8>, list: bool, started: In
         assert!(saved.starts_with(&original[..prefix_end]));
     }
     drop(saved);
-    assert!(document.text()[at..].starts_with(copied));
+    assert!(document.owned_text()[at..].starts_with(copied));
     assert!(
         viem_core::layout::DocumentLayoutStyles::semantic_character_at(
             document.projection(),
@@ -430,8 +430,9 @@ fn main() {
     document.replace(0..0, "x").unwrap();
     sample("one_edit_default_history", started, Some(&document));
     if operation == "flat" {
-        std::hint::black_box(document.text());
+        let text = document.owned_text();
         sample("flat_text_read", started, Some(&document));
+        drop(text);
     }
     document.replace(1..1, "\n").unwrap();
     sample("newline_edit_default_history", started, Some(&document));

@@ -46,7 +46,7 @@ fn last_kind(core: &Editor) -> BlockKind {
 fn reopen(core: &Editor) {
     let doc = core.document();
     let reopened = Document::from_bytes(doc.source_bytes(), doc.encoding(), doc.format()).unwrap();
-    assert_eq!(reopened.text(), doc.text());
+    assert_eq!(reopened.owned_text(), doc.owned_text());
     let structure = |doc: &Document| doc.projection().blocks().iter()
         .map(|b| (b.range.clone(), b.kind.clone(), b.style.clone())).collect::<Vec<_>>();
     assert_eq!(structure(&reopened), structure(doc));
@@ -94,7 +94,7 @@ fn tab_after_leaving_a_list_matches_option_enter_and_shift_tab_leaves_again() {
         key(&mut core, view, Key::Enter);
         for _ in 0..exits { key(&mut core, view, Key::Backspace); }
         keys(&mut core, view, "x");
-        let (outside, outside_text) = (source(&core), core.document().text().to_owned());
+        let (outside, outside_text) = (source(&core), core.document().owned_text());
 
         let (mut core, view) = editor(original);
         keys(&mut core, view, "GA");
@@ -112,7 +112,7 @@ fn tab_after_leaving_a_list_matches_option_enter_and_shift_tab_leaves_again() {
         let lifted = source(&core);
         // A moved paragraph retains its original final terminator.
         if !terminated { assert_eq!(lifted, outside, "{original:?}"); }
-        assert_eq!(core.document().text(), outside_text, "{original:?}");
+        assert_eq!(core.document().owned_text(), outside_text, "{original:?}");
         assert_eq!(last_kind(&core), BlockKind::Paragraph, "{original:?}");
         reopen(&core);
         // Explicit movement closed the typing unit before Shift-Tab.
@@ -135,7 +135,7 @@ fn every_paragraph_row_moves_by_the_item_indentation_in_each_encoding() {
         for file_format in [FileFormat::Unix, FileFormat::Dos, FileFormat::Mac] {
             let fixture = EncodedFixture { encoding, file_format, bom: encoding != Encoding::Latin1 };
             let mut document = fixture.open(outside);
-            let at = document.text().find("para").unwrap();
+            let at = document.owned_text().find("para").unwrap();
             document.apply_model_request(request(&document, at, false)).unwrap();
             fixture.assert_history(&mut document, &fixture.bytes(outside), &fixture.bytes(inside));
             document.apply_model_request(request(&document, at, true)).unwrap();
@@ -151,7 +151,7 @@ fn quotes_around_the_list_or_inside_the_paragraph_are_retained() {
         ("> - one\n>   - two\n>\n> para\n> more", "> - one\n>   - two\n>\n>     para\n>     more"),
         ("- one\n\n> para\n> more", "- one\n\n  > para\n  > more"),
     ] {
-        let at = editor(outside).0.document().text().find("para").unwrap();
+        let at = editor(outside).0.document().owned_text().find("para").unwrap();
         let core = move_at(outside, at, Key::Tab);
         assert_eq!(source(&core), inside);
         reopen(&core);
@@ -190,9 +190,9 @@ fn other_positions_and_paragraphs_keep_their_tab_behavior() {
     // Inside a paragraph after a list, or at a paragraph without a list
     // before it, Tab is still text.
     let (core, _) = press_at("- one\n\npara", 6, Key::Tab);
-    assert_eq!(core.document().text(), "one\npa\tra");
+    assert_eq!(core.document().owned_text(), "one\npa\tra");
     let (core, _) = press_at("first\n\npara", 6, Key::Tab);
-    assert_eq!(core.document().text(), "first\n\tpara");
+    assert_eq!(core.document().owned_text(), "first\n\tpara");
     // A continuation paragraph's item still moves from inside the
     // paragraph, and from its start with Tab.
     let core = move_at("- a\n- b\n\n  para", 4, Key::Tab);
@@ -204,14 +204,14 @@ fn other_positions_and_paragraphs_keep_their_tab_behavior() {
     for retained in ["- one\n\n  para\n\n  more", "- one\n  - two\n\n    para\n\n  - three",
         "- one\n  - two\n\n    para\n\n    more\n- four", "- one\n\n  para\n\n  - two"]
     {
-        let at = editor(retained).0.document().text().find("para").unwrap();
+        let at = editor(retained).0.document().owned_text().find("para").unwrap();
         let (inside, _) = press_at(retained, at + 2, Key::BackTab);
         let start = move_at(retained, at, Key::BackTab);
         assert_eq!(source(&start), source(&inside), "{retained:?}");
     }
     // Code keeps Code's literal indentation input, including soft tabs.
     let (core, _) = press_at("- one\n\n```\ncode\n```", 4, Key::Tab);
-    assert_eq!(core.document().text(), "one\n  code");
+    assert_eq!(core.document().owned_text(), "one\n  code");
     assert_eq!(last_kind(&core), BlockKind::Paragraph);
 }
 
@@ -224,7 +224,7 @@ fn blank_rows_after_a_list_become_an_editable_continuation() {
     ] {
         let core = move_at(outside, 8, Key::Tab);
         assert_eq!(source(&core), inside);
-        assert_eq!(core.document().text(), "one\ntwo\n");
+        assert_eq!(core.document().owned_text(), "one\ntwo\n");
         assert!(matches!(last_kind(&core), BlockKind::ListItem { item_start: false, .. }));
         reopen(&core);
         let core = move_at(inside, 8, Key::BackTab);
@@ -243,7 +243,7 @@ fn repeat_resolves_the_paragraph_move_again() {
     keys(&mut core, view, "x");
     key(&mut core, view, Key::Escape);
     assert_eq!(source(&core), "- one\n\n  xpara\n\nmore");
-    let more = core.document().text().find("more").unwrap();
+    let more = core.document().owned_text().find("more").unwrap();
     place(&mut core, view, more);
     keys(&mut core, view, ".");
     assert_eq!(source(&core), "- one\n\n  xpara\n\n  xmore");

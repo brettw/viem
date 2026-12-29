@@ -9,8 +9,8 @@ fn html_images_share_atomic_projection_and_literal_source_metadata() {
     let source = "before <IMG SRC='local&amp;file.png' ALT='a &quot;cat&quot;' WIDTH=320 HEIGHT=180 title='kept'> after";
     let doc = document(source, Format::Markdown);
     assert_eq!(doc.source_bytes(), source.as_bytes());
-    assert_eq!(doc.text(), "before \u{fffc} after");
-    let images = doc.projection().inline_images_for_region(&(0..doc.text().len()));
+    assert_eq!(doc.owned_text(), "before \u{fffc} after");
+    let images = doc.projection().inline_images_for_region(&(0..doc.text_len()));
     assert_eq!(images.len(), 1);
     let image = &images[0];
     assert_eq!(image.destination, "local&file.png");
@@ -44,11 +44,11 @@ fn html_images_project_inside_blocks_and_multiline_tags() {
         for format in [Format::Markdown] {
             let doc = document(source, format);
             assert_eq!(doc.source_bytes(), source.as_bytes(), "{source} {format:?}");
-            let images = doc.projection().inline_images_for_region(&(0..doc.text().len()));
+            let images = doc.projection().inline_images_for_region(&(0..doc.text_len()));
             assert_eq!(images.len(), count, "{source} {format:?}");
             if source.contains("width='123'") { assert_eq!(images.last().unwrap().width, Some(123), "{source} {format:?}"); }
-            if format == Format::Markdown { assert_eq!(doc.text(), expected, "{source}"); }
-            else { assert_eq!(doc.text(), source, "{source}"); }
+            if format == Format::Markdown { assert_eq!(doc.owned_text(), expected, "{source}"); }
+            else { assert_eq!(doc.owned_text(), source, "{source}"); }
         }
     }
 }
@@ -64,13 +64,13 @@ fn html_image_dimensions_are_positive_integers_and_cannot_wrap() {
         let source = format!("before <img src='local.png' width='{value}' height='{value}'>");
         for format in [Format::Markdown] {
             let doc = document(&source, format);
-            let images = doc.projection().inline_images_for_region(&(0..doc.text().len()));
+            let images = doc.projection().inline_images_for_region(&(0..doc.text_len()));
             assert_eq!((images[0].width, images[0].height), (expected, expected), "{value} {format:?}");
             assert_eq!(doc.source_bytes(), source.as_bytes());
         }
     }
     let doc = document("![ordinary](local.png)", Format::Markdown);
-    let images = doc.projection().inline_images_for_region(&(0..doc.text().len()));
+    let images = doc.projection().inline_images_for_region(&(0..doc.text_len()));
     assert_eq!((images[0].width, images[0].height), (None, None));
 }
 
@@ -90,7 +90,7 @@ fn html_images_require_a_source_and_exclude_literal_or_opaque_contexts() {
     ] {
         for format in [Format::Markdown] {
             let doc = document(source, format);
-            assert!(doc.projection().inline_images_for_region(&(0..doc.text().len())).is_empty(), "{source} {format:?}");
+            assert!(doc.projection().inline_images_for_region(&(0..doc.text_len())).is_empty(), "{source} {format:?}");
             assert_eq!(doc.source_bytes(), source.as_bytes());
         }
     }
@@ -102,7 +102,7 @@ fn raw_inline_html_context_ends_with_its_paragraph() {
         let source = format!("before <{tag}>ignored\n\n</{tag}>\n\nafter <img src=after.png>");
         for format in [Format::Markdown] {
             let doc = document(&source, format);
-            let images = doc.projection().inline_images_for_region(&(0..doc.text().len()));
+            let images = doc.projection().inline_images_for_region(&(0..doc.text_len()));
             assert_eq!(images.len(), 1, "{tag} {format:?}");
             assert_eq!(images[0].destination, "after.png");
         }
@@ -110,7 +110,7 @@ fn raw_inline_html_context_ends_with_its_paragraph() {
     for source in ["before `<script>`\n<img src=after.png>", "before \\<script>\n<img src=after.png>"] {
         for format in [Format::Markdown] {
             let doc = document(source, format);
-            assert_eq!(doc.projection().inline_images_for_region(&(0..doc.text().len())).len(), 1, "{source} {format:?}");
+            assert_eq!(doc.projection().inline_images_for_region(&(0..doc.text_len())).len(), 1, "{source} {format:?}");
         }
     }
 }
@@ -143,12 +143,12 @@ fn html_image_metadata_matches_fresh_projection_after_local_edits_and_undo() {
         let mut doc = document(source, format);
         doc.insert(0, "prefix ").unwrap();
         let fresh = Document::from_bytes(doc.source_bytes(), Encoding::Utf8, format).unwrap();
-        assert_eq!(doc.text(), fresh.text());
-        assert_eq!(doc.projection().inline_images_for_region(&(0..doc.text().len())), fresh.projection().inline_images_for_region(&(0..fresh.text().len())));
+        assert_eq!(doc.owned_text(), fresh.owned_text());
+        assert_eq!(doc.projection().inline_images_for_region(&(0..doc.text_len())), fresh.projection().inline_images_for_region(&(0..fresh.text_len())));
         assert!(doc.undo());
         assert_eq!(doc.source_bytes(), source.as_bytes());
         assert!(doc.redo());
-        assert_eq!(doc.text(), fresh.text());
+        assert_eq!(doc.owned_text(), fresh.owned_text());
     }
 }
 
@@ -157,7 +157,7 @@ fn nested_list_quote_images_keep_owner_identity_during_location_edits() {
     let source = "- > <img\n  > src='nested.png'\n  > width='123' height=45>";
     for format in [Format::Markdown] {
         let mut doc = document(source, format);
-        let image = doc.projection().inline_images_for_region(&(0..doc.text().len())).remove(0);
+        let image = doc.projection().inline_images_for_region(&(0..doc.text_len())).remove(0);
         assert_eq!(doc.projection().blocks().iter().find(|block| block.range.contains(&image.range.start)).unwrap().quote_depth, 1);
         let (edit, _) = doc.prepare_image_edit(doc.id(), doc.revision(), ImageEditIntent::Edit {
             range: image.range, text: image.text, destination: "updated.png".into(),
@@ -166,7 +166,7 @@ fn nested_list_quote_images_keep_owner_identity_during_location_edits() {
         }).unwrap();
         doc.commit_model_transaction(edit).unwrap();
         assert_eq!(doc.source_bytes(), source.replace("'nested.png'", "\"updated.png\"").as_bytes());
-        let image = doc.projection().inline_images_for_region(&(0..doc.text().len())).remove(0);
+        let image = doc.projection().inline_images_for_region(&(0..doc.text_len())).remove(0);
         assert_eq!((image.width, image.height), (Some(123), Some(45)));
         assert!(doc.undo());
         assert_eq!(doc.source_bytes(), source.as_bytes());

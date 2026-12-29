@@ -67,7 +67,7 @@ fn assert_rule_edit(
         }
     }
     assert_eq!(
-        core.document().text(),
+        core.document().owned_text(),
         expected_text,
         "{source:?}, {keys:?}"
     );
@@ -103,7 +103,7 @@ fn assert_rule_edit(
     let saved = core.document().source_bytes();
     let reopened = Document::from_bytes(saved.clone(), Encoding::Utf8, Format::Markdown).unwrap();
     assert_eq!(
-        reopened.text(),
+        reopened.owned_text(),
         expected_text,
         "saved {:?}",
         String::from_utf8_lossy(&saved)
@@ -156,7 +156,7 @@ fn creating_a_leading_rule_does_not_pair_with_a_later_rule_as_metadata() {
 #[test]
 fn creating_a_later_rule_does_not_reinterpret_an_existing_leading_rule() {
     let source = "---\n\nTail";
-    let at = open(source).document().text().find("Tail").unwrap();
+    let at = open(source).document().owned_text().find("Tail").unwrap();
     assert_rule_edit(
         source,
         at,
@@ -175,7 +175,7 @@ fn creating_a_later_rule_does_not_reinterpret_an_existing_leading_rule() {
 #[test]
 fn editing_later_code_cannot_turn_an_existing_leading_rule_into_metadata() {
     let source = "---\n\n```\n----\n```\n\nTail";
-    let at = open(source).document().text().find("----").unwrap();
+    let at = open(source).document().owned_text().find("----").unwrap();
     assert_rule_edit(source, at, &[Key::Char('x')], "\n---\nTail", (1, 1));
 }
 
@@ -186,7 +186,7 @@ fn small_edits_after_an_unclosed_leading_rule_keep_source_work_local() {
         let mut document =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
-        let at = document.text().find("Tail").unwrap();
+        let at = document.owned_text().find("Tail").unwrap();
         let (result, work) =
             viem_core::document::measure_document_work(|| document.replace(at..at + 4, "End"));
         result.unwrap();

@@ -85,7 +85,7 @@ fn assert_register_absent(core: &Core<MockTextMeasurementProvider>, view: ViewId
 fn search_and_substitute_cross_adjacent_markdown_style_boundaries() {
     let original = b"**ab**_cd_ tail";
     let (mut core, view) = markdown(original);
-    assert_eq!(core.document().text(), "abcd tail");
+    assert_eq!(core.document().owned_text(), "abcd tail");
 
     keys(&mut core, view, "/bc");
     assert_eq!(key(&mut core, view, Key::Enter), CommandStatus::Complete);
@@ -95,11 +95,11 @@ fn search_and_substitute_cross_adjacent_markdown_style_boundaries() {
 
     keys(&mut core, view, ":%s/bc/XY/");
     assert_eq!(key(&mut core, view, Key::Enter), CommandStatus::Complete);
-    assert_eq!(core.document().text(), "aXYd tail");
+    assert_eq!(core.document().owned_text(), "aXYd tail");
     assert_eq!(core.document().source_bytes(), b"**aX**_Yd_ tail");
 
     keys(&mut core, view, "u");
-    assert_eq!(core.document().text(), "abcd tail");
+    assert_eq!(core.document().owned_text(), "abcd tail");
     assert_eq!(core.document().source_bytes(), original);
 }
 
@@ -115,7 +115,7 @@ fn visual_exact_mark_keeps_backward_direction_and_drives_named_delete() {
     assert_eq!(commands.cursor(), 4);
 
     keys(&mut core, view, "\"bd");
-    assert_eq!(core.document().text(), "one\nhree");
+    assert_eq!(core.document().owned_text(), "one\nhree");
     assert_register(&core, view, 'b', RegisterKind::Characterwise, "two\nt");
     assert_register(&core, view, '1', RegisterKind::Characterwise, "two\nt");
 
@@ -130,7 +130,7 @@ fn visual_exact_mark_keeps_backward_direction_and_drives_named_delete() {
     );
     key(&mut core, view, Key::Escape);
     keys(&mut core, view, "u");
-    assert_eq!(core.document().text(), original);
+    assert_eq!(core.document().owned_text(), original);
     assert_eq!(core.document().source_bytes(), original.as_bytes());
 }
 
@@ -148,7 +148,7 @@ fn visual_line_mark_jump_is_linewise_and_named_yank_is_register_exact() {
     let revision = core.document().revision();
     keys(&mut core, view, "\"cy");
     assert_eq!(core.document().revision(), revision, "yank is not an edit");
-    assert_eq!(core.document().text(), original);
+    assert_eq!(core.document().owned_text(), original);
     assert_register(&core, view, 'c', RegisterKind::Linewise, "two\nthree\n");
 }
 
@@ -169,7 +169,7 @@ fn visual_block_exact_mark_preserves_rectangle_direction_and_undo() {
     assert_eq!(block.active.text_offset, 1);
 
     keys(&mut core, view, "\"dd");
-    assert_eq!(core.document().text(), "oe\nto\ntree");
+    assert_eq!(core.document().owned_text(), "oe\nto\ntree");
     assert_register(&core, view, 'd', RegisterKind::Blockwise, "n\nw\nh");
     assert_register(&core, view, '1', RegisterKind::Blockwise, "n\nw\nh");
 
@@ -183,7 +183,7 @@ fn visual_block_exact_mark_preserves_rectangle_direction_and_undo() {
     assert_eq!(block.active.text_offset, 1);
     key(&mut core, view, Key::Escape);
     keys(&mut core, view, "u");
-    assert_eq!(core.document().text(), original);
+    assert_eq!(core.document().owned_text(), original);
 }
 
 #[test]
@@ -239,7 +239,7 @@ fn visual_jump_list_navigation_preserves_direction_in_all_visual_modes() {
 
         key(&mut core, view, Key::Ctrl('o'));
         keys(&mut core, view, "\"ed");
-        assert_eq!(core.document().text(), expected_after, "{mode:?} delete");
+        assert_eq!(core.document().owned_text(), expected_after, "{mode:?} delete");
         assert_register(&core, view, 'e', expected_kind, expected_register);
         assert_register(&core, view, '1', expected_kind, expected_register);
 
@@ -258,7 +258,7 @@ fn visual_jump_list_navigation_preserves_direction_in_all_visual_modes() {
         }
         key(&mut core, view, Key::Escape);
         keys(&mut core, view, "u");
-        assert_eq!(core.document().text(), original, "{mode:?} undo");
+        assert_eq!(core.document().owned_text(), original, "{mode:?} undo");
     }
 }
 
@@ -268,7 +268,7 @@ fn counted_visual_sentence_object_updates_named_register_and_undo_atomically() {
     let (mut core, view) = plain(original);
 
     keys(&mut core, view, "v2is\"ad");
-    assert_eq!(core.document().text(), " Three!");
+    assert_eq!(core.document().owned_text(), " Three!");
     assert_register(&core, view, 'a', RegisterKind::Characterwise, "One.  Two?");
     assert_register(&core, view, '1', RegisterKind::Characterwise, "One.  Two?");
     assert_register_absent(&core, view, '-');
@@ -279,7 +279,7 @@ fn counted_visual_sentence_object_updates_named_register_and_undo_atomically() {
     assert_eq!(commands.cursor(), 6);
     key(&mut core, view, Key::Escape);
     keys(&mut core, view, "u");
-    assert_eq!(core.document().text(), original);
+    assert_eq!(core.document().owned_text(), original);
     assert_eq!(core.document().source_bytes(), original.as_bytes());
 }
 
@@ -290,7 +290,7 @@ fn counted_visual_paragraph_object_yanks_exact_semantic_breaks() {
     let (mut core, view) = plain(original);
 
     keys(&mut core, view, "v2ip\"by");
-    assert_eq!(core.document().text(), original);
+    assert_eq!(core.document().owned_text(), original);
     assert_register(&core, view, 'b', RegisterKind::Characterwise, expected);
     assert_eq!(
         core.command_state(view)
@@ -311,7 +311,7 @@ fn counted_visual_quote_object_uses_vim_quote_count_and_named_yank() {
     keys(&mut core, view, "/one");
     key(&mut core, view, Key::Enter);
     keys(&mut core, view, "v2i\"\"cy");
-    assert_eq!(core.document().text(), original);
+    assert_eq!(core.document().owned_text(), original);
     assert_register(&core, view, 'c', RegisterKind::Characterwise, "\"one\"");
 }
 
@@ -323,7 +323,7 @@ fn counted_visual_pair_object_climbs_outward_and_deletes_as_one_unit() {
     keys(&mut core, view, "/b");
     key(&mut core, view, Key::Enter);
     keys(&mut core, view, "v2a(\"dd");
-    assert_eq!(core.document().text(), "outer tail");
+    assert_eq!(core.document().owned_text(), "outer tail");
     assert_register(
         &core,
         view,
@@ -345,7 +345,7 @@ fn counted_visual_pair_object_climbs_outward_and_deletes_as_one_unit() {
     assert_eq!(commands.cursor(), 9);
     key(&mut core, view, Key::Escape);
     keys(&mut core, view, "u");
-    assert_eq!(core.document().text(), original);
+    assert_eq!(core.document().owned_text(), original);
 }
 
 #[test]
@@ -354,7 +354,7 @@ fn same_line_backward_visual_delete_retains_vim_shape_and_rotates_explicit_regis
     let (mut core, view) = plain(original);
 
     keys(&mut core, view, "3lv2h\"fd");
-    assert_eq!(core.document().text(), "aef");
+    assert_eq!(core.document().owned_text(), "aef");
     assert_register(&core, view, 'f', RegisterKind::Characterwise, "bcd");
     assert_register(&core, view, '1', RegisterKind::Characterwise, "bcd");
     assert_register_absent(&core, view, '-');
@@ -367,14 +367,14 @@ fn same_line_backward_visual_delete_retains_vim_shape_and_rotates_explicit_regis
     key(&mut core, view, Key::Escape);
 
     keys(&mut core, view, "u");
-    assert_eq!(core.document().text(), original);
+    assert_eq!(core.document().owned_text(), original);
 }
 
 #[test]
 fn visual_put_and_unicode_replace_remember_the_produced_text_for_gv() {
     let (mut core, view) = plain("abcdef");
     keys(&mut core, view, "vly2lv2lp");
-    assert_eq!(core.document().text(), "ababf");
+    assert_eq!(core.document().owned_text(), "ababf");
     keys(&mut core, view, "gv");
     let commands = core.command_state(view).unwrap();
     assert_eq!(commands.visual_anchor(), Some(2));
@@ -382,7 +382,7 @@ fn visual_put_and_unicode_replace_remember_the_produced_text_for_gv() {
 
     let (mut core, view) = plain("😀bc");
     keys(&mut core, view, "vlrXgv");
-    assert_eq!(core.document().text(), "XXc");
+    assert_eq!(core.document().owned_text(), "XXc");
     let commands = core.command_state(view).unwrap();
     assert_eq!(commands.visual_anchor(), Some(0));
     assert_eq!(commands.cursor(), 1);

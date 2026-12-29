@@ -37,7 +37,7 @@ fn locate(document: &Document, needle: &str) -> usize {
             .range
             .start;
     }
-    document.text().find(needle).unwrap_or_else(|| panic!("{needle:?} in text"))
+    document.owned_text().find(needle).unwrap_or_else(|| panic!("{needle:?} in text"))
 }
 
 fn place(editor: &mut Editor, needle: &str) {
@@ -94,7 +94,7 @@ const ABOVE: [Key; 1] = [Key::Char('O')];
 const ENTER_AT_END: [Key; 2] = [Key::Char('A'), Key::Enter];
 
 fn style_at_x(editor: &Editor) -> String {
-    let at = editor.document().text().find('X').expect("typed X");
+    let at = editor.document().owned_text().find('X').expect("typed X");
     editor
         .document()
         .projection()
@@ -176,7 +176,7 @@ fn open_line_matches_enter_in_every_context() {
     for (source, needle) in markdown {
         let context = format!("{source:?} at {needle:?}");
         let document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
-        let original = document.text().to_owned();
+        let original = document.owned_text();
         let at = locate(&document, needle);
         let line_start = original[..at].rfind('\n').map_or(0, |at| at + 1);
         let line_end = original[at..].find('\n').map_or(original.len(), |end| at + end);
@@ -186,12 +186,12 @@ fn open_line_matches_enter_in_every_context() {
         assert_eq!(opened.source(), entered.source(), "o versus A<CR>: {context}");
         let mut expected = original.clone();
         expected.insert_str(line_end, "\nX");
-        assert_eq!(opened.document().text(), expected, "o: {context}");
+        assert_eq!(opened.document().owned_text(), expected, "o: {context}");
 
         let opened = edit(source, Format::Markdown, FileFormat::Unix, needle, &ABOVE);
         let mut expected = original.clone();
         expected.insert_str(line_start, "X\n");
-        assert_eq!(opened.document().text(), expected, "O: {context}");
+        assert_eq!(opened.document().owned_text(), expected, "O: {context}");
     }
     // A final delimiter ends the last literal line, so opening below an
     // unterminated last line (or above an empty one) adds the delimiter that
@@ -382,7 +382,7 @@ fn opening_at_the_end_of_a_document_stays_in_its_owner_and_keeps_the_terminator(
     ] {
         let opened = edit(source, Format::Markdown, if source.contains('\r') { FileFormat::Dos } else { FileFormat::Unix }, needle, &keys);
         assert_eq!(opened.source(), expected, "{source:?} {keys:?}");
-        let at = opened.document().text().find('X').unwrap();
+        let at = opened.document().owned_text().find('X').unwrap();
         let quote = opened.document().projection().blocks().iter()
             .find(|block| block.range.start <= at && at < block.range.end).unwrap().quote_depth;
         assert_eq!(quote, source.split(' ').take_while(|part| *part == ">").count(), "{source:?} {keys:?}");

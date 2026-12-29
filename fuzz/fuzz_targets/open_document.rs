@@ -49,7 +49,7 @@ fuzz_target!(|data: &[u8]| {
     };
     // Identity: opening without an edit reproduces the exact artifact.
     assert_eq!(document.source_bytes(), bytes, "open must preserve source bytes");
-    let text_len = document.text().len();
+    let text_len = document.text_len();
     let _ = document.decoding_diagnostics();
     let _ = document.prepare_html_export().render();
     // Toggling Preview reprojects the same source and never converts it.

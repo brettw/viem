@@ -1344,7 +1344,7 @@ mod tests {
                 .text,
             "lpha beta\ngamma delta"
         );
-        assert_eq!(core.document().text(), "alpha beta\ngamma delta\nlast");
+        assert_eq!(core.document().owned_text(), "alpha beta\ngamma delta\nlast");
     }
     #[test]
     fn function_mapping_prefills_prompt_and_explicit_return_executes_split() {
@@ -1381,9 +1381,9 @@ mod tests {
         keys(&mut core, view, "0fb");
         assert_eq!(core.command_state(view).unwrap().cursor(), 1);
         keys(&mut core, view, "0dK");
-        assert_eq!(core.document().text(), " def ghi");
+        assert_eq!(core.document().owned_text(), " def ghi");
         keys(&mut core, view, "u");
-        assert_eq!(core.document().text(), "abc def ghi");
+        assert_eq!(core.document().owned_text(), "abc def ghi");
         let output = core
             .handle_with_layout(view, CoreEvent::Input(InputEvent::key('X')))
             .unwrap()
@@ -1395,11 +1395,11 @@ mod tests {
     fn mapped_edit_is_one_undo_group_and_dot_keeps_last_semantic_edit() {
         let (mut core, view) = setup("abcdef", "nnoremap Q xx");
         keys(&mut core, view, "Q");
-        assert_eq!(core.document().text(), "cdef");
+        assert_eq!(core.document().owned_text(), "cdef");
         keys(&mut core, view, "u");
-        assert_eq!(core.document().text(), "abcdef");
+        assert_eq!(core.document().owned_text(), "abcdef");
         keys(&mut core, view, "<C-r>.");
-        assert_eq!(core.document().text(), "def");
+        assert_eq!(core.document().owned_text(), "def");
     }
     #[test]
     fn multi_key_mismatch_and_timeout_choose_longest_complete_prefix() {
@@ -1454,10 +1454,10 @@ mod tests {
     fn insert_mapping_and_literal_function_quotation() {
         let (mut core, view) = setup("abc", "imap jj <Esc>\nimap <C-F2> word");
         keys(&mut core, view, "i<C-F2>jj");
-        assert_eq!(core.document().text(), "wordabc");
+        assert_eq!(core.document().owned_text(), "wordabc");
         assert_eq!(core.command_state(view).unwrap().mode(), Mode::Normal);
         keys(&mut core, view, "i<C-v><C-F2><Esc>");
-        assert!(core.document().text().contains("<C-F2>"));
+        assert!(core.document().owned_text().contains("<C-F2>"));
     }
     #[test]
     fn startup_reports_line_errors_continues_and_cannot_change_source() {
@@ -1529,11 +1529,11 @@ mod tests {
             "Q"
         );
         keys(&mut core, view, "@a");
-        assert_eq!(core.document().text(), "cdef");
+        assert_eq!(core.document().owned_text(), "cdef");
         keys(&mut core, view, "vQd");
-        assert_eq!(core.document().text(), "");
+        assert_eq!(core.document().owned_text(), "");
         keys(&mut core, view, "u");
-        assert_eq!(core.document().text(), "cdef");
+        assert_eq!(core.document().owned_text(), "cdef");
     }
     #[test]
     fn normal_bang_bypasses_mappings_and_plain_normal_expands_them() {
@@ -1562,9 +1562,9 @@ mod tests {
     fn insert_mapping_keeps_the_entire_typing_session_in_one_undo_group() {
         let (mut core, view) = setup("", "imap <F2> MID\nimap jj <Esc>");
         keys(&mut core, view, "ibefore<F2>afterjj");
-        assert_eq!(core.document().text(), "beforeMIDafter");
+        assert_eq!(core.document().owned_text(), "beforeMIDafter");
         keys(&mut core, view, "u");
-        assert_eq!(core.document().text(), "");
+        assert_eq!(core.document().owned_text(), "");
     }
 
     #[test]

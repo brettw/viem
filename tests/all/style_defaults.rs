@@ -103,14 +103,14 @@ fn live_theme_replacement_survives_edits_undo_redo_without_source_or_history_cha
         let mut document = open(source, format);
         document.insert(0, "New ").unwrap();
         let source = document.source_bytes();
-        let text = document.text().to_owned();
+        let text = document.owned_text();
         let revision = document.revision();
         let history = document.history_status();
         document.replace_style_defaults(large).unwrap();
         let size = |doc: &Document| doc.projection().style_sheet().block_style(&"Paragraph".into()).unwrap().character.size;
         assert_eq!(size(&document), Some(FontSize::Points(27.)), "{format:?}");
         assert_eq!(document.source_bytes(), source);
-        assert_eq!(document.text(), text);
+        assert_eq!(document.owned_text(), text);
         assert_eq!(document.revision(), revision);
         assert_eq!(document.history_status(), history);
         document.insert(0, "Latest ").unwrap();
@@ -119,7 +119,7 @@ fn live_theme_replacement_survives_edits_undo_redo_without_source_or_history_cha
         assert_eq!(document.source_bytes(), source);
         assert_eq!(size(&document), Some(FontSize::Points(27.)));
         assert!(document.undo());
-        assert_eq!(document.text(), "Text");
+        assert_eq!(document.owned_text(), "Text");
         assert_eq!(size(&document), Some(FontSize::Points(27.)), "undo must keep active theme");
         assert!(document.redo());
         assert_eq!(document.source_bytes(), source);
@@ -206,7 +206,7 @@ fn saved_defaults_skip_only_invalid_entries_and_individual_declarations() {
         "character_styles":[emphasis,{"id":false,"name":"Malformed"}]});
     let mut document = open("> Quoted text\n>\n> ~~~\n> code\n> ~~~", Format::Markdown);
     let source = document.source_bytes();
-    let text = document.text().to_owned();
+    let text = document.owned_text();
     let history = document.history_status();
     let revision = document.revision();
     let diagnostics = document.initialize_style_defaults(&serde_json::to_vec(&settings).unwrap()).unwrap();
@@ -235,7 +235,7 @@ fn saved_defaults_skip_only_invalid_entries_and_individual_declarations() {
         assert!(diagnostics.iter().any(|message| message.contains(property)), "{property}: {diagnostics:?}");
     }
     assert_eq!(document.source_bytes(), source);
-    assert_eq!(document.text(), text);
+    assert_eq!(document.owned_text(), text);
     assert_eq!(document.revision(), revision);
     let after = document.history_status();
     assert_eq!(after, HistoryStatus {
@@ -306,7 +306,7 @@ fn saved_defaults_keep_valid_sibling_arrays_and_reject_invalid_whole_files_atomi
         assert!(document.initialize_style_defaults(invalid).is_err());
         assert_eq!(document.export_style_defaults().unwrap(), before);
     }
-    assert_eq!(document.text(), "Text");
+    assert_eq!(document.owned_text(), "Text");
 }
 
 #[test]
@@ -475,7 +475,7 @@ fn clearing_all_builtin_deltas_inherits_parent_and_survives_settings_reopen() {
         let changed = document.projection().style_sheet() != &before;
         assert_inherits_parent(&document, &id, character);
         let settings = document.export_style_defaults().unwrap();
-        document.insert(document.text().len(), " appended").unwrap();
+        document.insert(document.text_len(), " appended").unwrap();
         assert_inherits_parent(&document, &id, character);
         assert!(document.undo());
         if changed { assert!(document.undo()); }

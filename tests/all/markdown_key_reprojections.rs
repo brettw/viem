@@ -31,8 +31,8 @@ fn assert_reopened(document: &Document) {
     )
     .unwrap();
     assert_eq!(
-        document.text(),
-        fresh.text(),
+        document.owned_text(),
+        fresh.owned_text(),
         "source: {:?}",
         String::from_utf8_lossy(&document.source_bytes())
     );
@@ -96,7 +96,7 @@ fn check(source: &str, format: Format, at: usize, action: InputEvent, expected: 
         );
     }
     assert_eq!(
-        core.document().text(),
+        core.document().owned_text(),
         expected,
         "source: {:?}",
         String::from_utf8_lossy(&core.document().source_bytes())
@@ -155,7 +155,7 @@ fn opening_a_paragraph_after_a_thematic_rule_keeps_the_rule() {
         })
         .unwrap();
     assert_eq!(document.source_bytes(), b"---\n\n\n\npara");
-    assert_eq!(document.text(), "\n\npara");
+    assert_eq!(document.owned_text(), "\n\npara");
     for (keys, caret) in [("O", 1), ("i\n", 2)] {
         let mut editor = crate::support::Editor::open("---\npara", Format::Markdown);
         editor.place_at("para");
@@ -202,7 +202,7 @@ fn empty_paragraph_typing_keeps_separator_patches_and_neighbor_work_bounded() {
             assert_eq!(patches, vec![(0..0, b"x".to_vec())]);
             let saved = format!("x{}{neighbor}\n", "\n".repeat(endings));
             assert_eq!(document.source_bytes(), saved.as_bytes());
-            assert_eq!(document.text(), format!("x\n{neighbor}"));
+            assert_eq!(document.owned_text(), format!("x\n{neighbor}"));
             assert_eq!(document.projection().blocks()[1].id, neighbor_id);
             assert_reopened(&document);
             let work = committed.summary().projection_work();
@@ -256,11 +256,11 @@ fn typing_before_an_indented_setext_neighbor_matches_reopening() {
         Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
     let at = document
         .projection()
-        .hard_line_at_offset(document.text().rfind("foo").unwrap())
+        .hard_line_at_offset(document.owned_text().rfind("foo").unwrap())
         .and_then(|index| document.projection().hard_line_range(index))
         .unwrap()
         .start;
-    let mut expected = document.text().to_owned();
+    let mut expected = document.owned_text();
     expected.insert(at, 'x');
     check(
         source,
@@ -284,7 +284,7 @@ fn typing_before_an_indented_setext_neighbor_matches_reopening() {
         } else {
             document.insert(at, "x").unwrap();
         }
-        assert_eq!(document.text(), expected);
+        assert_eq!(document.owned_text(), expected);
         assert_eq!(
             document.source_bytes(),
             b"# Heading\n    foo\nHeading\n------\n    xfoo\n----\n"
@@ -305,7 +305,7 @@ fn october11_typing_boundaries_reopen_and_undo_exactly() {
         let document =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
-        let at = at.min(document.text().len());
+        let at = at.min(document.text_len());
         let mut core = Core::new(document);
         let view = core.add_view(MockTextMeasurementProvider::new(), 600., 600.);
         input(&mut core, view, InputEvent::key('i'));
@@ -320,7 +320,7 @@ fn october11_typing_boundaries_reopen_and_undo_exactly() {
         )
         .unwrap();
         input(&mut core, view, InputEvent::text(value));
-        assert_eq!(core.document().text(), expected, "{source:?}");
+        assert_eq!(core.document().owned_text(), expected, "{source:?}");
         assert_reopened(core.document());
         input(&mut core, view, InputEvent::Key(Key::Escape));
         input(&mut core, view, InputEvent::key('u'));
@@ -339,7 +339,7 @@ fn october11_list_prefixes_and_authored_rules_reopen() {
         input(&mut core, view, InputEvent::key('i'));
         input(&mut core, view, InputEvent::text("1"));
         input(&mut core, view, InputEvent::text(". "));
-        assert!(core.document().text().starts_with("1. "));
+        assert!(core.document().owned_text().starts_with("1. "));
         assert_reopened(core.document());
     }
     for source in ["- a\n- b", "- "] {
@@ -363,7 +363,7 @@ fn october11_list_prefixes_and_authored_rules_reopen() {
 fn october11_typing_after_emptied_setext_successor() {
     let mut document =
         Document::from_bytes(b"a\n=\n\n".to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
-    let at = document.text().len();
+    let at = document.text_len();
     document.insert(at, "x").unwrap();
     assert_eq!(document.source_bytes(), b"a\n=\n\nx");
     assert_reopened(&document);
@@ -471,7 +471,7 @@ fn october11_nested_list_style_final_projection_stays_local() {
         let mut document =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
-        let at = document.text().find("a\nb\nc\nd").unwrap() + 6;
+        let at = document.owned_text().find("a\nb\nc\nd").unwrap() + 6;
         let untouched = document.projection().blocks()[1_500].id;
         let payload =
             FormattedTextPayload::new(&document.hard_line_snapshot(), "x", vec![]).unwrap();
@@ -512,7 +512,7 @@ fn october11_removing_quote_preserves_literal_code_prefixes() {
         let mut document =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
-        let before_text = document.text().to_owned();
+        let before_text = document.owned_text();
         let prepared = document
             .prepare_model_request(ModelRequest::SetBlockQuote {
                 document: document.id(),
@@ -523,7 +523,7 @@ fn october11_removing_quote_preserves_literal_code_prefixes() {
             .unwrap_or_else(|error| panic!("{source:?}: {error:?}"));
         document.commit_model_transaction(prepared).unwrap();
         assert_eq!(document.source_bytes(), expected.as_bytes(), "{source:?}");
-        assert_eq!(document.text(), before_text);
+        assert_eq!(document.owned_text(), before_text);
         assert_reopened(&document);
         assert!(document.undo());
         assert_eq!(document.source_bytes(), source.as_bytes());
@@ -541,7 +541,7 @@ fn enter_replacing_a_folded_break_preserves_unrelated_source_and_bounded_project
     );
     let mut document =
         Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
-    let at = document.text().find("a b").unwrap() + 1;
+    let at = document.owned_text().find("a b").unwrap() + 1;
     let prepared = document
         .prepare_model_request(ModelRequest::ContinueList {
             document: document.id(),
@@ -571,7 +571,7 @@ fn prose_splits_next_to_lists_retain_their_full_source_owner_context() {
         let mut document =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
-        let at = document.text().find("Tail").unwrap();
+        let at = document.owned_text().find("Tail").unwrap();
         let prepared = document
             .prepare_model_request(ModelRequest::ContinueList {
                 document: document.id(),

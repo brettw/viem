@@ -1654,7 +1654,7 @@ mod tests {
         assert_eq!(old.comment_context(Some("cpp"), 1), before);
         assert_eq!(
             next.comment_context(Some("cpp"), 3),
-            context("cpp", doc.text(), 3)
+            context("cpp", &doc.owned_text(), 3)
         );
         assert!(next.comment_context(Some("python"), 3).comments.is_empty());
     }
@@ -1672,7 +1672,7 @@ mod tests {
         assert!(!new.comment_context(Some("rust"), 5001).is_unknown());
         let changed = new.comment_context(Some("rust"), 5001);
         assert_eq!(changed.comments[0].body, 0..7);
-        let fresh = document(doc.text());
+        let fresh = document(&doc.owned_text());
         let fresh = fresh.hard_line_snapshot();
         fresh.comment_context(Some("rust"), 5001);
         assert_eq!(changed, fresh.comment_context(Some("rust"), 5001));

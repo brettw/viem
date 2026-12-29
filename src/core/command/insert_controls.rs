@@ -55,7 +55,7 @@ mod tests {
                     key(&mut c, &mut d, Key::Ctrl(control)).status,
                     CommandStatus::Complete
                 );
-                assert_eq!(d.text(), "abcdef", "{format:?} Ctrl-{control}");
+                assert_eq!(d.owned_text(), "abcdef", "{format:?} Ctrl-{control}");
                 assert_eq!(
                     [0, 2].map(
                         |at| crate::layout::DocumentLayoutStyles::semantic_character_at(
@@ -71,11 +71,11 @@ mod tests {
                 assert_eq!(c.cursor(), 0);
                 keys(&mut c, &mut d, "Z");
                 key(&mut c, &mut d, Key::Escape);
-                assert_eq!(d.text(), "Zbcdef");
+                assert_eq!(d.owned_text(), "Zbcdef");
                 keys(&mut c, &mut d, "u");
                 assert_eq!(d.source_bytes(), source.as_bytes());
                 key(&mut c, &mut d, Key::Ctrl('r'));
-                assert_eq!(d.text(), "Zbcdef");
+                assert_eq!(d.owned_text(), "Zbcdef");
             }
             let mut d = Document::new("abcdef");
             let mut c = CommandInterpreter::new();
@@ -83,9 +83,9 @@ mod tests {
             key(&mut c, &mut d, Key::Ctrl(control));
             keys(&mut c, &mut d, "Z");
             key(&mut c, &mut d, Key::Escape);
-            assert_eq!(d.text(), "Zbcdef");
+            assert_eq!(d.owned_text(), "Zbcdef");
             keys(&mut c, &mut d, "u.");
-            assert_eq!(d.text(), "Zbcdef");
+            assert_eq!(d.owned_text(), "Zbcdef");
         }
     }
 
@@ -108,7 +108,7 @@ mod tests {
                 key(&mut c, &mut d, Key::Ctrl('y'));
                 let suffix = if mode == 'R' { 3 - column } else { 4 - column };
                 assert_eq!(
-                    d.text(),
+                    d.owned_text(),
                     format!(
                         "{above}\n{}{expected}{}",
                         "x".repeat(column),
@@ -117,7 +117,7 @@ mod tests {
                 );
                 if mode == 'R' {
                     key(&mut c, &mut d, Key::Backspace);
-                    assert_eq!(d.text(), format!("{above}\nxxxx"));
+                    assert_eq!(d.owned_text(), format!("{above}\nxxxx"));
                 }
             }
         }
@@ -131,12 +131,12 @@ mod tests {
         keys(&mut c, &mut d, "2i");
         key(&mut c, &mut d, Key::Ctrl('y'));
         key(&mut c, &mut d, Key::Escape);
-        assert_eq!(d.text(), "abc\naa\nXYZ\n\n");
+        assert_eq!(d.owned_text(), "abc\naa\nXYZ\n\n");
         c.set_cursor(&d, d.text_len() - 1);
         keys(&mut c, &mut d, ".");
-        assert_eq!(d.text(), "abc\naa\nXYZ\naa\n");
+        assert_eq!(d.owned_text(), "abc\naa\nXYZ\naa\n");
         keys(&mut c, &mut d, "u");
-        assert_eq!(d.text(), "abc\naa\nXYZ\n\n");
+        assert_eq!(d.owned_text(), "abc\naa\nXYZ\n\n");
     }
 
     #[test]
@@ -148,10 +148,10 @@ mod tests {
         key(&mut c, &mut d, Key::Ctrl('y'));
         key(&mut c, &mut d, Key::Escape);
         keys(&mut c, &mut d, "q");
-        assert_eq!(d.text(), "abc\na\nXYZ\n\n");
+        assert_eq!(d.owned_text(), "abc\na\nXYZ\n\n");
         assert!(c.set_cursor(&d, d.text_len() - 1));
         keys(&mut c, &mut d, "@a");
-        assert_eq!(d.text(), "abc\na\nXYZ\nX\n");
+        assert_eq!(d.owned_text(), "abc\na\nXYZ\nX\n");
     }
 
     #[test]
@@ -192,15 +192,15 @@ mod tests {
         key(&mut c, &mut d, Key::Ctrl('g'));
         c.handle(&mut d, InputEvent::Text("udef".into())).unwrap();
         key(&mut c, &mut d, Key::Escape);
-        assert_eq!(d.text(), "abcdef");
+        assert_eq!(d.owned_text(), "abcdef");
         keys(&mut c, &mut d, "u");
-        assert_eq!(d.text(), "abc");
+        assert_eq!(d.owned_text(), "abc");
         keys(&mut c, &mut d, "u");
-        assert_eq!(d.text(), "");
+        assert_eq!(d.owned_text(), "");
         keys(&mut c, &mut d, ".");
-        assert_eq!(d.text(), "abcdef");
+        assert_eq!(d.owned_text(), "abcdef");
         keys(&mut c, &mut d, "u");
-        assert_eq!(d.text(), "");
+        assert_eq!(d.owned_text(), "");
     }
 
     #[test]
@@ -221,13 +221,13 @@ mod tests {
             core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(input)))
                 .unwrap();
         }
-        assert_eq!(core.document().text(), "aXb");
+        assert_eq!(core.document().owned_text(), "aXb");
         core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(Key::Char('u'))))
             .unwrap();
-        assert_eq!(core.document().text(), "");
+        assert_eq!(core.document().owned_text(), "");
         core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(Key::Char('.'))))
             .unwrap();
-        assert_eq!(core.document().text(), "aXb");
+        assert_eq!(core.document().owned_text(), "aXb");
     }
 
     #[test]
@@ -267,7 +267,7 @@ mod tests {
                     command.status
                 );
             }
-            assert_eq!(core.document().text(), "abX");
+            assert_eq!(core.document().owned_text(), "abX");
         }
     }
 
@@ -307,10 +307,10 @@ mod tests {
             keys(&mut c, &mut d, "x");
             key(&mut c, &mut d, Key::Ctrl('u'));
             key(&mut c, &mut d, Key::Escape);
-            assert_eq!(d.text(), "abcd");
+            assert_eq!(d.owned_text(), "abcd");
             assert!(c.set_cursor(&d, 2));
             keys(&mut c, &mut d, ".");
-            assert_eq!(d.text(), "abcd", "{mode}");
+            assert_eq!(d.owned_text(), "abcd", "{mode}");
         }
     }
 
@@ -325,13 +325,13 @@ mod tests {
         keys(&mut c, &mut d, "Z");
         key(&mut c, &mut d, Key::Backspace);
         key(&mut c, &mut d, Key::Escape);
-        assert_eq!(d.text(), "XYcdef");
+        assert_eq!(d.owned_text(), "XYcdef");
         keys(&mut c, &mut d, "u");
-        assert_eq!(d.text(), "abcdef");
+        assert_eq!(d.owned_text(), "abcdef");
         keys(&mut c, &mut d, ".");
-        assert_eq!(d.text(), "XYcdef");
+        assert_eq!(d.owned_text(), "XYcdef");
         keys(&mut c, &mut d, "u");
-        assert_eq!(d.text(), "abcdef");
+        assert_eq!(d.owned_text(), "abcdef");
     }
 
     #[test]
@@ -348,7 +348,7 @@ mod tests {
                 core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(input)))
                     .unwrap();
             }
-            assert_eq!(core.document().text(), "abcdef");
+            assert_eq!(core.document().owned_text(), "abcdef");
             assert_eq!(core.command_state(view).unwrap().cursor(), 0);
         }
     }

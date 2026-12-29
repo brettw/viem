@@ -38,8 +38,8 @@ fn terminal_document_extent_matches_full_regional_and_streamed_long_rows() {
     let document = Document::new(format!(
         "first\n{}", "x".repeat(MAX_LONG_LINE_LAYOUT_SLICE_BYTES + 1),
     ));
-    let text = document.text();
-    let ranges = hard_line_ranges(text, 0);
+    let text = document.owned_text();
+    let ranges = hard_line_ranges(&text, 0);
     let mut styles = DocumentLayoutStyles::resolve(document.projection()).unwrap();
     styles.document_insets = EdgeInsets { top: 7.0, bottom: 11.0, ..Default::default() };
     styles.paragraphs[0].margin_top = 3.0;
@@ -60,7 +60,7 @@ fn terminal_document_extent_matches_full_regional_and_streamed_long_rows() {
             view.set_insets(EdgeInsets { top: 13.0, bottom: margin, ..Default::default() });
             assert_ne!(previous_configuration, view.configuration_generation());
             engine.relayout_styled_text(
-                document.id(), document.revision(), text, styles.clone(), &mut view,
+                document.id(), document.revision(), &text, styles.clone(), &mut view,
             ).unwrap();
             let full = view.snapshot().unwrap();
             assert!(full.default_row_advance.is_finite() && full.default_row_advance > 0.0);
@@ -73,7 +73,7 @@ fn terminal_document_extent_matches_full_regional_and_streamed_long_rows() {
             let expected = full.total_height;
             let captured = view.capture_for_regional_layout_job(0..text.len());
             let regional = engine.layout_hard_line_region_cancellable(
-                document.id(), document.revision(), text, 0, &ranges, 0,
+                document.id(), document.revision(), &text, 0, &ranges, 0,
                 ranges.len(), text.len(), None, &styles, &captured, &NeverCancelled,
             ).unwrap();
             let streamed = engine.layout_unwrapped_viewport_cancellable(
@@ -111,7 +111,7 @@ fn padded_block_decorations_only_scroll_when_the_box_overflows() {
     for width in [400.0, 320.0] {
         view.resize(width, 100.0);
         engine.relayout_styled_text(
-            document.id(), document.revision(), document.text(), styles.clone(), &mut view,
+            document.id(), document.revision(), &document.owned_text(), styles.clone(), &mut view,
         ).unwrap();
         assert_eq!(view.maximum_viewport_left(), Some(0.0),
             "fitting backgrounds and borders already include the block's padding");
@@ -120,7 +120,7 @@ fn padded_block_decorations_only_scroll_when_the_box_overflows() {
     // Keep genuine decoration overflow reachable even when the text fits.
     styles.paragraphs[0].block_box.margin.right = -100.0;
     engine.relayout_styled_text(
-        document.id(), document.revision(), document.text(), styles, &mut view,
+        document.id(), document.revision(), &document.owned_text(), styles, &mut view,
     ).unwrap();
     assert_eq!(view.maximum_viewport_left(), Some(76.0));
     view.set_viewport_left(f32::MAX).unwrap();

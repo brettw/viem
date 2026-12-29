@@ -24,7 +24,7 @@ fn verify_reopen(document: &Document) {
         Format::Markdown,
     )
     .unwrap();
-    assert_eq!(reopened.text(), document.text());
+    assert_eq!(reopened.owned_text(), document.owned_text());
     let blocks = |doc: &Document| {
         doc.projection()
             .blocks()
@@ -133,7 +133,7 @@ fn list_paragraph_split_retains_owner_and_roundtrips() {
             .map(|list| list.items.len())
             .sum::<usize>();
         split(&mut doc, at);
-        assert_eq!(doc.text(), expected, "{source:?}");
+        assert_eq!(doc.owned_text(), expected, "{source:?}");
         assert_eq!(
             doc.projection()
                 .list_structure()
@@ -220,7 +220,7 @@ fn enter_from_empty_continuation_creates_next_item() {
         at: 6,
     })
     .unwrap();
-    assert_eq!(doc.text(), "first\n\n");
+    assert_eq!(doc.owned_text(), "first\n\n");
     let lists = doc.projection().list_structure();
     assert_eq!(
         lists.lists[0].items.len(),
@@ -275,7 +275,7 @@ fn insertion_uses_original_encoding_and_current_fileformat() {
                 format,
             )
             .unwrap();
-            assert_eq!(reopened.text(), doc.text());
+            assert_eq!(reopened.owned_text(), doc.owned_text());
         }
     }
 }
@@ -373,9 +373,9 @@ fn list_paragraph_consumes_the_folded_source_ending() {
         Format::Markdown,
     )
     .unwrap();
-    assert_eq!(doc.text(), "first second");
+    assert_eq!(doc.owned_text(), "first second");
     split(&mut doc, 5);
-    assert_eq!(doc.text(), "first\nsecond");
+    assert_eq!(doc.owned_text(), "first\nsecond");
     assert_eq!(doc.projection().list_structure().lists[0].items.len(), 1);
     verify_reopen(&doc);
 }
@@ -410,7 +410,7 @@ fn enter_at_continuation_start_keeps_empty_paragraph_with_original_item() {
         at: 6,
     })
     .unwrap();
-    assert_eq!(doc.text(), "first\n\nsecond");
+    assert_eq!(doc.owned_text(), "first\n\nsecond");
     let lists = doc.projection().list_structure();
     assert_eq!(lists.lists[0].items.len(), 1);
     assert_eq!(lists.lists[0].items[0].paragraph_ids.len(), 3);
@@ -423,14 +423,14 @@ fn enter_on_empty_first_paragraph_does_not_exit_an_item_with_more_body() {
         let mut doc =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
-        let text = doc.text().to_owned();
+        let text = doc.owned_text();
         doc.apply_model_request(ModelRequest::ContinueList {
             document: doc.id(),
             revision: doc.revision(),
             at: 0,
         })
         .unwrap_or_else(|error| panic!("{source:?}: {error:?}"));
-        assert_eq!(doc.text(), format!("\n{text}"));
+        assert_eq!(doc.owned_text(), format!("\n{text}"));
         let lists = doc.projection().list_structure();
         assert_eq!(lists.lists[0].items.len(), 2, "{source}");
         verify_reopen(&doc);
@@ -461,7 +461,7 @@ fn folded_quote_prefix_uses_encoded_boundaries_and_preserves_inline_scopes() {
         )
         .unwrap();
         split(&mut doc, 5);
-        assert_eq!(doc.text(), "first\nsecond\ntail");
+        assert_eq!(doc.owned_text(), "first\nsecond\ntail");
         let result = doc.source_bytes();
         assert_eq!(
             result,
@@ -474,7 +474,7 @@ fn folded_quote_prefix_uses_encoded_boundaries_and_preserves_inline_scopes() {
             FileFormat::Dos,
         )
         .unwrap();
-        assert_eq!(reopened.text(), doc.text());
+        assert_eq!(reopened.owned_text(), doc.owned_text());
         assert_eq!(
             reopened.projection().style_spans(),
             doc.projection().style_spans()

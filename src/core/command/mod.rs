@@ -20543,7 +20543,7 @@ mod tests {
 
         keys(&mut commands, &mut document, "2l");
         assert_eq!(commands.cursor(), "a\u{301}é".len());
-        assert!(is_grapheme_boundary(document.text(), commands.cursor()));
+        assert!(is_grapheme_boundary(&document.owned_text(), commands.cursor()));
 
         keys(&mut commands, &mut document, "2h");
         assert_eq!(commands.cursor(), 0);
@@ -20555,7 +20555,7 @@ mod tests {
         let mut commands = CommandInterpreter::new();
 
         keys(&mut commands, &mut document, "2d2d");
-        assert_eq!(document.text(), "e");
+        assert_eq!(document.owned_text(), "e");
         assert_eq!(commands.register('1').unwrap().text, "a\nb\nc\nd\n");
     }
 
@@ -20568,7 +20568,7 @@ mod tests {
             .yank(None, RegisterValue::characterwise("seed"));
 
         keys(&mut commands, &mut document, "\"ayyG\"ap");
-        assert_eq!(document.text(), "one\ntwo\none");
+        assert_eq!(document.owned_text(), "one\ntwo\none");
         assert_eq!(commands.register('a').unwrap().text, "one\n");
         assert_eq!(commands.register('a').unwrap().kind, RegisterKind::Linewise);
         assert_eq!(commands.register('0').unwrap().text, "seed");
@@ -20601,7 +20601,7 @@ mod tests {
         );
 
         keys(&mut commands, &mut document, "\"_x");
-        assert_eq!(document.text(), "");
+        assert_eq!(document.owned_text(), "");
         assert_eq!(commands.register('"').unwrap().text, "b");
         assert_eq!(commands.register('-').unwrap().text, "a\u{301}");
     }
@@ -20629,7 +20629,7 @@ mod tests {
         let mut commands = CommandInterpreter::new();
 
         keys(&mut commands, &mut document, "dd\"add");
-        assert_eq!(document.text(), "three");
+        assert_eq!(document.owned_text(), "three");
         assert_eq!(commands.register('a').unwrap().text, "two\n");
         assert_eq!(commands.register('1').unwrap().text, "two\n");
         assert_eq!(commands.register('2').unwrap().text, "one\n");
@@ -20642,7 +20642,7 @@ mod tests {
         let mut document = Document::new("(a\u{301}😀) tail");
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut document, "d%");
-        assert_eq!(document.text(), " tail");
+        assert_eq!(document.owned_text(), " tail");
         assert_eq!(commands.register('1').unwrap().text, "(a\u{301}😀)");
         assert_eq!(commands.register('-').unwrap().text, "(a\u{301}😀)");
 
@@ -20654,7 +20654,7 @@ mod tests {
             DeletionClass::Small,
         );
         keys(&mut commands, &mut document, "\"ad)");
-        assert_eq!(document.text(), "Two.");
+        assert_eq!(document.owned_text(), "Two.");
         assert_eq!(commands.register('a').unwrap().text, "One. ");
         assert_eq!(commands.register('1').unwrap().text, "One. ");
         assert_eq!(commands.register('-').unwrap().text, "keep");
@@ -20666,12 +20666,12 @@ mod tests {
         assert_eq!(commands.register('1').unwrap().text, "One. ");
         assert_eq!(commands.register('-').unwrap().text, "One. ");
         key(&mut commands, &mut document, Key::Escape);
-        assert_eq!(document.text(), "Two.");
+        assert_eq!(document.owned_text(), "Two.");
 
         let mut document = Document::new("One. Two! Three.\n\nNext paragraph.");
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut document, "d}");
-        assert_eq!(document.text(), "\nNext paragraph.");
+        assert_eq!(document.owned_text(), "\nNext paragraph.");
         assert_eq!(commands.register('1').unwrap().text, "One. Two! Three.\n");
         assert_eq!(commands.register('1').unwrap().kind, RegisterKind::Linewise);
         assert!(commands.register('-').is_none());
@@ -20683,7 +20683,7 @@ mod tests {
         let mut commands = CommandInterpreter::new();
 
         keys(&mut commands, &mut document, "4lma0l2d`a");
-        assert_eq!(document.text(), "aef");
+        assert_eq!(document.owned_text(), "aef");
         assert_eq!(commands.register('1').unwrap().text, "bcd");
         assert_eq!(commands.register('-').unwrap().text, "bcd");
         assert_eq!(
@@ -20692,13 +20692,13 @@ mod tests {
         );
         assert_eq!(commands.jumps, vec![1, 1]);
         assert!(document.undo());
-        assert_eq!(document.text(), "abcdef");
+        assert_eq!(document.owned_text(), "abcdef");
         assert!(!document.undo(), "the mark operator is one undo unit");
 
         let mut document = Document::new("one\n  two\nthree\nfour");
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut document, "3Gma1Gd2'a");
-        assert_eq!(document.text(), "four");
+        assert_eq!(document.owned_text(), "four");
         assert_eq!(commands.register('1').unwrap().text, "one\n  two\nthree\n");
         assert_eq!(commands.register('1').unwrap().kind, RegisterKind::Linewise);
         assert!(commands.register('-').is_none());
@@ -20715,7 +20715,7 @@ mod tests {
         assert!(matches!(missing_mark.status, CommandStatus::Error(_)));
         assert_eq!(commands.mode(), Mode::Normal);
         assert_eq!(document.revision(), revision);
-        assert_eq!(document.text(), "one two");
+        assert_eq!(document.owned_text(), "one two");
         assert!(commands.register('1').is_none());
         assert!(commands.jumps.is_empty());
 
@@ -20746,7 +20746,7 @@ mod tests {
         let invalid = key(&mut commands, &mut document, Key::Enter);
         assert!(matches!(invalid.status, CommandStatus::Error(_)));
         assert_eq!(commands.mode(), Mode::Normal);
-        assert_eq!(document.text(), "one two");
+        assert_eq!(document.owned_text(), "one two");
         assert_eq!(document.revision(), revision);
         assert_eq!(commands.register('-').unwrap().text, "seed");
         assert!(commands.register('1').is_none());
@@ -20764,7 +20764,7 @@ mod tests {
         keys(&mut commands, &mut document, "d2/cat");
         let output = key(&mut commands, &mut document, Key::Enter);
         assert_eq!(output.status, CommandStatus::Complete);
-        assert_eq!(document.text(), "cat");
+        assert_eq!(document.owned_text(), "cat");
         assert_eq!(commands.register('1').unwrap().text, "cat xx cat yy ");
         assert_eq!(commands.register('-').unwrap().text, "cat xx cat yy ");
         assert_eq!(
@@ -20774,13 +20774,13 @@ mod tests {
         assert_eq!(commands.search_history, vec!["cat"]);
         assert_eq!(commands.jumps, vec![0, 0]);
         assert!(document.undo());
-        assert_eq!(document.text(), original);
+        assert_eq!(document.owned_text(), original);
         assert!(!document.undo());
 
         keys(&mut commands, &mut document, ".");
-        assert_eq!(document.text(), "cat");
+        assert_eq!(document.owned_text(), "cat");
         assert!(document.undo(), "dot replay is a separate undo unit");
-        assert_eq!(document.text(), original);
+        assert_eq!(document.owned_text(), original);
     }
 
     #[test]
@@ -20795,7 +20795,7 @@ mod tests {
 
         keys(&mut commands, &mut document, "\"ad/cat");
         key(&mut commands, &mut document, Key::Enter);
-        assert_eq!(document.text(), "cat");
+        assert_eq!(document.owned_text(), "cat");
         assert_eq!(commands.register('a').unwrap().text, "cat xx ");
         assert_eq!(commands.register('1').unwrap().text, "cat xx ");
         assert_eq!(
@@ -20816,9 +20816,9 @@ mod tests {
         assert_eq!(commands.mode(), Mode::Insert);
         keys(&mut commands, &mut document, "X");
         key(&mut commands, &mut document, Key::Escape);
-        assert_eq!(document.text(), "Xcat");
+        assert_eq!(document.owned_text(), "Xcat");
         assert!(document.undo());
-        assert_eq!(document.text(), original);
+        assert_eq!(document.owned_text(), original);
         assert!(!document.undo(), "change plus insertion is one undo unit");
     }
 
@@ -20829,7 +20829,7 @@ mod tests {
         commands.last_search = Some((SearchDirection::Forward, "cat".to_owned()));
 
         keys(&mut commands, &mut document, "d2n");
-        assert_eq!(document.text(), "cat");
+        assert_eq!(document.owned_text(), "cat");
         assert_eq!(commands.register('1').unwrap().text, "cat xx cat yy ");
 
         let mut document = Document::new("cat xx cat yy cat");
@@ -20837,7 +20837,7 @@ mod tests {
         commands.last_search = Some((SearchDirection::Forward, "cat".to_owned()));
         assert!(commands.set_cursor(&document, 14));
         keys(&mut commands, &mut document, "dN");
-        assert_eq!(document.text(), "cat xx cat");
+        assert_eq!(document.owned_text(), "cat xx cat");
         assert_eq!(commands.register('1').unwrap().text, "cat yy ");
         assert_eq!(commands.jumps, vec![7, 7]);
     }
@@ -20851,7 +20851,7 @@ mod tests {
             let mut document = Document::new(original);
             let mut commands = CommandInterpreter::new();
             keys(&mut commands, &mut document, command);
-            assert_eq!(document.text(), expected, "{command}");
+            assert_eq!(document.owned_text(), expected, "{command}");
             assert_eq!(commands.register('1').unwrap().text, captured, "{command}");
             assert_eq!(commands.register('-').unwrap().text, captured, "{command}");
             assert_eq!(commands.jumps, vec![0, 0], "{command}");
@@ -20862,7 +20862,7 @@ mod tests {
             let mut commands = CommandInterpreter::new();
             assert!(commands.set_cursor(&document, 12));
             keys(&mut commands, &mut document, command);
-            assert_ne!(document.text(), "cat scatter cat", "{command}");
+            assert_ne!(document.owned_text(), "cat scatter cat", "{command}");
             assert!(commands.register('1').is_some(), "{command}");
             assert!(commands.register('-').is_some(), "{command}");
             assert_eq!(commands.jumps.len(), 2, "{command}");
@@ -20877,7 +20877,7 @@ mod tests {
         assert!(commands.set_cursor(&document, 2));
         keys(&mut commands, &mut document, "d/  ccc");
         key(&mut commands, &mut document, Key::Enter);
-        assert_eq!(document.text(), "  ccc");
+        assert_eq!(document.owned_text(), "  ccc");
         assert_eq!(commands.register('1').unwrap().text, "  aaa\nbbb\n");
         assert_eq!(commands.register('1').unwrap().kind, RegisterKind::Linewise);
 
@@ -20886,7 +20886,7 @@ mod tests {
         assert!(commands.set_cursor(&document, 3));
         keys(&mut commands, &mut document, "d/  ccc");
         key(&mut commands, &mut document, Key::Enter);
-        assert_eq!(document.text(), "  a\n  ccc");
+        assert_eq!(document.owned_text(), "  a\n  ccc");
         assert_eq!(commands.register('1').unwrap().text, "aa\nbbb");
         assert_eq!(
             commands.register('1').unwrap().kind,
@@ -20901,9 +20901,9 @@ mod tests {
 
         keys(&mut commands, &mut document, "d/😀");
         key(&mut commands, &mut document, Key::Enter);
-        assert_eq!(document.text(), "😀 xx a\u{301}😀");
+        assert_eq!(document.owned_text(), "😀 xx a\u{301}😀");
         assert_eq!(commands.register('1').unwrap().text, "a\u{301}");
-        assert!(is_grapheme_boundary(document.text(), commands.cursor()));
+        assert!(is_grapheme_boundary(&document.owned_text(), commands.cursor()));
     }
 
     #[test]
@@ -20917,12 +20917,12 @@ mod tests {
         )
         .unwrap();
         let mut commands = CommandInterpreter::new();
-        assert_eq!(document.text(), "bold cat cat");
+        assert_eq!(document.owned_text(), "bold cat cat");
         assert!(commands.set_cursor(&document, 5));
 
         keys(&mut commands, &mut document, "d/cat");
         key(&mut commands, &mut document, Key::Enter);
-        assert_eq!(document.text(), "bold cat");
+        assert_eq!(document.owned_text(), "bold cat");
         assert_eq!(document.source_bytes(), b"**bold** cat".to_vec());
         assert_eq!(commands.register('1').unwrap().text, "cat ");
         assert!(document.undo());
@@ -20949,7 +20949,7 @@ mod tests {
                 ..
             })
         ));
-        assert_eq!(document.text(), "ÿ x");
+        assert_eq!(document.owned_text(), "ÿ x");
         assert_eq!(document.source_bytes(), source);
         assert_eq!(document.revision(), revision);
         assert_eq!(commands.mode(), Mode::CommandLine);
@@ -20998,13 +20998,13 @@ mod tests {
             .handle(&mut document, InputEvent::text("hé"))
             .unwrap();
         key(&mut commands, &mut document, Key::Escape);
-        assert_eq!(document.text(), "héworld");
+        assert_eq!(document.owned_text(), "héworld");
         assert_eq!(commands.mode(), Mode::Normal);
 
         keys(&mut commands, &mut document, "u");
-        assert_eq!(document.text(), "world");
+        assert_eq!(document.owned_text(), "world");
         key(&mut commands, &mut document, Key::Ctrl('r'));
-        assert_eq!(document.text(), "héworld");
+        assert_eq!(document.owned_text(), "héworld");
     }
 
     #[test]
@@ -21016,10 +21016,10 @@ mod tests {
         key(&mut commands, &mut document, Key::Ctrl('r'));
         keys(&mut commands, &mut document, "0");
         key(&mut commands, &mut document, Key::Escape);
-        assert_eq!(document.text(), "one\none\ntwo");
+        assert_eq!(document.owned_text(), "one\none\ntwo");
 
         keys(&mut commands, &mut document, "u");
-        assert_eq!(document.text(), "one\ntwo");
+        assert_eq!(document.owned_text(), "one\ntwo");
     }
 
     #[test]
@@ -21036,14 +21036,14 @@ mod tests {
             commands
                 .handle(&mut document, InputEvent::text(input))
                 .unwrap();
-            assert_eq!(document.text(), expected);
+            assert_eq!(document.owned_text(), expected);
             assert_eq!(commands.cursor(), caret, "{original:?} {mode} {input:?}");
             assert!(document.text_point(commands.cursor()).is_ok());
             key(&mut commands, &mut document, Key::Escape);
             keys(&mut commands, &mut document, "u");
-            assert_eq!(document.text(), original);
+            assert_eq!(document.owned_text(), original);
             key(&mut commands, &mut document, Key::Ctrl('r'));
-            assert_eq!(document.text(), expected);
+            assert_eq!(document.owned_text(), expected);
             assert!(document.text_point(commands.cursor()).is_ok());
         }
     }
@@ -21058,9 +21058,9 @@ mod tests {
             .handle(&mut document, InputEvent::text("XY"))
             .unwrap();
         key(&mut commands, &mut document, Key::Escape);
-        assert_eq!(document.text(), "XYc");
+        assert_eq!(document.owned_text(), "XYc");
         keys(&mut commands, &mut document, "u");
-        assert_eq!(document.text(), "a\u{301}bc");
+        assert_eq!(document.owned_text(), "a\u{301}bc");
     }
 
     #[test]
@@ -21072,14 +21072,14 @@ mod tests {
         commands
             .handle(&mut document, InputEvent::text("XYZ"))
             .unwrap();
-        assert_eq!(document.text(), "XYZ");
+        assert_eq!(document.owned_text(), "XYZ");
 
         key(&mut commands, &mut document, Key::Backspace);
-        assert_eq!(document.text(), "XY");
+        assert_eq!(document.owned_text(), "XY");
         key(&mut commands, &mut document, Key::Backspace);
-        assert_eq!(document.text(), "X");
+        assert_eq!(document.owned_text(), "X");
         key(&mut commands, &mut document, Key::Backspace);
-        assert_eq!(document.text(), "a");
+        assert_eq!(document.owned_text(), "a");
     }
 
     #[test]
@@ -21093,10 +21093,10 @@ mod tests {
             .unwrap();
         key(&mut commands, &mut document, Key::Backspace);
         key(&mut commands, &mut document, Key::Escape);
-        assert_eq!(document.text(), "Xbc");
+        assert_eq!(document.owned_text(), "Xbc");
 
         assert!(document.undo());
-        assert_eq!(document.text(), "abc");
+        assert_eq!(document.owned_text(), "abc");
         assert!(!document.undo());
     }
 
@@ -21113,7 +21113,7 @@ mod tests {
         key(&mut commands, &mut document, Key::Right);
         key(&mut commands, &mut document, Key::Backspace);
         assert_eq!(
-            document.text(),
+            document.owned_text(),
             "Xbc",
             "outside the restoration frontier Backspace moves without deleting"
         );
@@ -21127,7 +21127,7 @@ mod tests {
         key(&mut commands, &mut document, Key::Delete);
         key(&mut commands, &mut document, Key::Backspace);
         assert_eq!(
-            document.text(),
+            document.owned_text(),
             "Xc",
             "Delete ends the restore frontier; Backspace cannot undo or delete its prefix"
         );
@@ -21143,12 +21143,12 @@ mod tests {
             .handle(&mut document, InputEvent::text("X"))
             .unwrap();
         key(&mut commands, &mut document, Key::Enter);
-        assert_eq!(document.text(), "X\nbc");
+        assert_eq!(document.owned_text(), "X\nbc");
         key(&mut commands, &mut document, Key::Backspace);
-        assert_eq!(document.text(), "Xbc");
+        assert_eq!(document.owned_text(), "Xbc");
         key(&mut commands, &mut document, Key::Backspace);
         assert_eq!(
-            document.text(),
+            document.owned_text(),
             "Xbc",
             "the pre-newline a is not restored or deleted"
         );
@@ -21165,7 +21165,7 @@ mod tests {
                 keys(&mut commands, &mut document, "A");
                 key(&mut commands, &mut document, Key::Enter);
                 assert_eq!(
-                    document.text(),
+                    document.owned_text(),
                     if format == Format::Markdown {
                         "first\n"
                     } else if source.starts_with('-') {
@@ -21180,7 +21180,7 @@ mod tests {
                 key(&mut commands, &mut document, Key::Enter);
                 key(&mut commands, &mut document, Key::Enter);
                 assert_eq!(
-                    document.text(),
+                    document.owned_text(),
                     if format == Format::Markdown {
                         "first\nsecond\n"
                     } else if source.starts_with('-') {
@@ -21193,7 +21193,7 @@ mod tests {
                 keys(&mut commands, &mut document, "u");
                 assert_eq!(document.source_bytes(), source.as_bytes());
                 key(&mut commands, &mut document, Key::Ctrl('r'));
-                assert!(document.text().ends_with("second\n"));
+                assert!(document.owned_text().ends_with("second\n"));
             }
         }
     }
@@ -21209,7 +21209,7 @@ mod tests {
         commands
             .handle(&mut document, InputEvent::text("X"))
             .unwrap();
-        assert_eq!(document.text(), "Xb");
+        assert_eq!(document.owned_text(), "Xb");
 
         let result = commands.handle(&mut document, InputEvent::text("😀"));
         assert!(matches!(
@@ -21219,12 +21219,12 @@ mod tests {
                 ..
             })
         ));
-        assert_eq!(document.text(), "Xb");
+        assert_eq!(document.owned_text(), "Xb");
         assert_eq!(commands.cursor(), 1);
 
         key(&mut commands, &mut document, Key::Backspace);
         assert_eq!(
-            document.text(),
+            document.owned_text(),
             "ab",
             "the successful entry remains restorable"
         );
@@ -21235,13 +21235,13 @@ mod tests {
         let mut document = Document::new("aé日z");
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut document, "v2ld");
-        assert_eq!(document.text(), "z");
+        assert_eq!(document.owned_text(), "z");
         assert_eq!(commands.mode(), Mode::Normal);
 
         let mut document = Document::new("a\nb\nc");
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut document, "Vjd");
-        assert_eq!(document.text(), "c");
+        assert_eq!(document.owned_text(), "c");
     }
 
     #[test]
@@ -21250,7 +21250,7 @@ mod tests {
         let mut commands = CommandInterpreter::new();
 
         keys(&mut commands, &mut document, "lvjd");
-        assert_eq!(document.text(), "a");
+        assert_eq!(document.owned_text(), "a");
         assert_eq!(commands.register('1').unwrap().text, "b\ncd");
         assert_eq!(
             commands.register('1').unwrap().kind,
@@ -21266,7 +21266,7 @@ mod tests {
 
         keys(&mut commands, &mut document, "ve\"ay");
         assert_eq!(commands.register('a').unwrap().text, "one");
-        assert_eq!(document.text(), "one two");
+        assert_eq!(document.owned_text(), "one two");
     }
 
     #[test]
@@ -21291,13 +21291,13 @@ mod tests {
                 ..
             })
         ));
-        assert_eq!(document.text(), "ab");
+        assert_eq!(document.owned_text(), "ab");
         assert_eq!(document.revision(), revision);
         assert_eq!(commands.requested_register, None);
 
         let output = key(&mut commands, &mut document, Key::Char('p'));
         assert_eq!(output.status, CommandStatus::Complete);
-        assert_eq!(document.text(), "aXb", "the next command uses unnamed");
+        assert_eq!(document.owned_text(), "aXb", "the next command uses unnamed");
     }
 
     #[test]
@@ -21483,7 +21483,7 @@ mod tests {
                 ..
             })
         ));
-        assert_eq!(document.text(), "abc");
+        assert_eq!(document.owned_text(), "abc");
         assert_eq!(document.source_bytes(), source);
         assert_eq!(document.revision(), revision);
         assert_eq!(commands.register('0').unwrap().text, "seed");
@@ -21505,12 +21505,12 @@ mod tests {
         let mut commands = CommandInterpreter::new();
 
         keys(&mut commands, &mut document, "guw");
-        assert_eq!(document.text(), "one two THREE");
+        assert_eq!(document.owned_text(), "one two THREE");
         keys(&mut commands, &mut document, "w");
         keys(&mut commands, &mut document, "gUw");
-        assert_eq!(document.text(), "one TWO THREE");
+        assert_eq!(document.owned_text(), "one TWO THREE");
         keys(&mut commands, &mut document, "de");
-        assert_eq!(document.text(), "one  THREE");
+        assert_eq!(document.owned_text(), "one  THREE");
     }
 
     #[test]
@@ -21519,13 +21519,13 @@ mod tests {
         let mut commands = CommandInterpreter::new();
 
         keys(&mut commands, &mut document, ">>");
-        assert_eq!(document.text(), "    a\n    b");
+        assert_eq!(document.owned_text(), "    a\n    b");
         keys(&mut commands, &mut document, "<<");
-        assert_eq!(document.text(), "  a\n    b");
+        assert_eq!(document.owned_text(), "  a\n    b");
         keys(&mut commands, &mut document, "==");
-        assert_eq!(document.text(), "a\n    b");
+        assert_eq!(document.owned_text(), "a\n    b");
         keys(&mut commands, &mut document, "u");
-        assert_eq!(document.text(), "  a\n    b");
+        assert_eq!(document.owned_text(), "  a\n    b");
     }
 
     #[test]
@@ -21554,7 +21554,7 @@ mod tests {
         let output = key(&mut commands, &mut document, Key::Enter);
 
         assert!(matches!(output.status, CommandStatus::Error(_)));
-        assert_eq!(document.text(), "unchanged");
+        assert_eq!(document.owned_text(), "unchanged");
         assert_eq!(commands.mode(), Mode::Normal);
     }
 
@@ -21564,14 +21564,14 @@ mod tests {
         let mut commands = CommandInterpreter::new();
 
         keys(&mut commands, &mut document, "x2l.");
-        assert_eq!(document.text(), "bcef");
+        assert_eq!(document.owned_text(), "bcef");
 
         let mut document = Document::new("one");
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut document, "A!");
         key(&mut commands, &mut document, Key::Escape);
         keys(&mut commands, &mut document, ".");
-        assert_eq!(document.text(), "one!!");
+        assert_eq!(document.owned_text(), "one!!");
     }
 
     #[test]
@@ -21579,9 +21579,9 @@ mod tests {
         let mut document = Document::new("aé日\nnext");
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut document, "2rX");
-        assert_eq!(document.text(), "XX日\nnext");
+        assert_eq!(document.owned_text(), "XX日\nnext");
         keys(&mut commands, &mut document, "5rQ");
-        assert_eq!(document.text(), "XX日\nnext");
+        assert_eq!(document.owned_text(), "XX日\nnext");
     }
 
     #[test]
@@ -21589,9 +21589,9 @@ mod tests {
         let mut document = Document::new("one\n  two\nthree");
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut document, "J");
-        assert_eq!(document.text(), "one two\nthree");
+        assert_eq!(document.owned_text(), "one two\nthree");
         keys(&mut commands, &mut document, "gJ");
-        assert_eq!(document.text(), "one twothree");
+        assert_eq!(document.owned_text(), "one twothree");
     }
 
     #[test]
@@ -21616,11 +21616,11 @@ mod tests {
         let output = key(&mut commands, &mut document, Key::Escape);
         assert_eq!(output.status, CommandStatus::Cancelled);
         keys(&mut commands, &mut document, "w");
-        assert_eq!(document.text(), "one two");
+        assert_eq!(document.owned_text(), "one two");
 
         let output = keys(&mut commands, &mut document, "gz");
         assert!(matches!(output.status, CommandStatus::Unsupported(_)));
-        assert_eq!(document.text(), "one two");
+        assert_eq!(document.owned_text(), "one two");
     }
 
     #[test]
@@ -21630,15 +21630,15 @@ mod tests {
 
         keys(&mut commands, &mut document, "Otop");
         key(&mut commands, &mut document, Key::Escape);
-        assert_eq!(document.text(), "top\nmiddle");
+        assert_eq!(document.owned_text(), "top\nmiddle");
         keys(&mut commands, &mut document, "u");
-        assert_eq!(document.text(), "middle");
+        assert_eq!(document.owned_text(), "middle");
 
         keys(&mut commands, &mut document, "obottom");
         key(&mut commands, &mut document, Key::Escape);
-        assert_eq!(document.text(), "middle\nbottom\n");
+        assert_eq!(document.owned_text(), "middle\nbottom\n");
         keys(&mut commands, &mut document, "u");
-        assert_eq!(document.text(), "middle");
+        assert_eq!(document.owned_text(), "middle");
     }
 
     #[test]
@@ -21654,8 +21654,8 @@ mod tests {
         assert_eq!(commands.cursor(), 1);
 
         keys(&mut commands, &mut document, "0dtβ");
-        assert_eq!(document.text(), "βcβd");
-        assert!(is_grapheme_boundary(document.text(), commands.cursor()));
+        assert_eq!(document.owned_text(), "βcβd");
+        assert!(is_grapheme_boundary(&document.owned_text(), commands.cursor()));
     }
 
     #[test]
@@ -21681,7 +21681,7 @@ mod tests {
         let mut commands = CommandInterpreter::new();
 
         keys(&mut commands, &mut document, "%");
-        assert_eq!(&document.text()[commands.cursor()..=commands.cursor()], ")");
+        assert_eq!(&document.owned_text()[commands.cursor()..=commands.cursor()], ")");
         keys(&mut commands, &mut document, "%");
         assert_eq!(commands.cursor(), 1);
 
@@ -21695,7 +21695,7 @@ mod tests {
             for encoding in [Encoding::Utf8, Encoding::Latin1] {
                 let mut document = forced_mac_document(format, encoding);
                 let mut commands = CommandInterpreter::new();
-                assert_eq!(document.text(), "a\nb\nc");
+                assert_eq!(document.owned_text(), "a\nb\nc");
                 assert_eq!(document.line_count(), 2);
 
                 keys(&mut commands, &mut document, "j");
@@ -21762,7 +21762,7 @@ mod tests {
                     })
                     .unwrap();
                 keys(&mut commands, &mut document, "dd");
-                assert_eq!(document.text(), "b\nc", "{format:?} {encoding:?}: first dd");
+                assert_eq!(document.owned_text(), "b\nc", "{format:?} {encoding:?}: first dd");
                 assert_eq!(document.line_count(), 1);
                 assert_eq!(document.source_bytes(), forced_mac_source("b\nc", format));
                 assert_eq!(commands.register('1').unwrap().text, "a\n");
@@ -21777,7 +21777,7 @@ mod tests {
                     })
                     .unwrap();
                 keys(&mut commands, &mut document, "Gdd");
-                assert_eq!(document.text(), "a", "{format:?} {encoding:?}: final dd");
+                assert_eq!(document.owned_text(), "a", "{format:?} {encoding:?}: final dd");
                 assert_eq!(document.source_bytes(), forced_mac_source("a", format));
                 assert_eq!(commands.register('1').unwrap().text, "b\nc\n");
                 assert_eq!(commands.register('1').unwrap().hard_break_offsets(), &[3]);
@@ -21796,7 +21796,7 @@ mod tests {
                     })
                     .unwrap();
                 keys(&mut commands, &mut document, "GVd");
-                assert_eq!(document.text(), "a", "Visual Line final-line deletion");
+                assert_eq!(document.owned_text(), "a", "Visual Line final-line deletion");
 
                 let mut document = forced_mac_document(format, encoding);
                 let mut commands = CommandInterpreter::new();
@@ -21808,7 +21808,7 @@ mod tests {
                     .unwrap();
                 keys(&mut commands, &mut document, "J");
                 assert_eq!(
-                    document.text(),
+                    document.owned_text(),
                     "a b\nc",
                     "J removes only the Mac separator"
                 );
@@ -21825,7 +21825,7 @@ mod tests {
                     .unwrap();
                 keys(&mut commands, &mut document, "G>>");
                 assert_eq!(
-                    document.text(),
+                    document.owned_text(),
                     if format.is_markdown() {
                         "a\nb\nc"
                     } else {
@@ -21863,7 +21863,7 @@ mod tests {
                 assert!(captured.hard_break_offsets().is_empty());
 
                 keys(&mut commands, &mut characterwise, "ggP");
-                assert_eq!(characterwise.text(), "b\nca\nb\nc");
+                assert_eq!(characterwise.owned_text(), "b\nca\nb\nc");
                 assert_eq!(characterwise.line_count(), 2);
                 assert_eq!(
                     characterwise.source_bytes(),
@@ -21883,7 +21883,7 @@ mod tests {
                 assert_eq!(captured.hard_break_offsets(), &[3]);
 
                 keys(&mut commands, &mut linewise, "ggP");
-                assert_eq!(linewise.text(), "b\nc\na\nb\nc");
+                assert_eq!(linewise.owned_text(), "b\nc\na\nb\nc");
                 assert_eq!(linewise.line_count(), 3);
                 assert_eq!(
                     linewise.source_bytes(),
@@ -21898,7 +21898,7 @@ mod tests {
                 let mut counted = forced_mac_document(format, encoding);
                 let mut commands = CommandInterpreter::new();
                 keys(&mut commands, &mut counted, "jyygg2P");
-                assert_eq!(counted.text(), "b\nc\nb\nc\na\nb\nc");
+                assert_eq!(counted.owned_text(), "b\nc\nb\nc\na\nb\nc");
                 assert_eq!(counted.line_count(), 4);
                 assert_eq!(
                     counted.source_bytes(),
@@ -22026,7 +22026,7 @@ mod tests {
             .unwrap();
         key(&mut commands, &mut semantic, Key::Escape);
         assert_eq!(semantic.source_bytes(), b"\rX bb");
-        assert!(commands.set_cursor(&semantic, semantic.text().rfind("bb").unwrap()));
+        assert!(commands.set_cursor(&semantic, semantic.owned_text().rfind("bb").unwrap()));
         keys(&mut commands, &mut semantic, ".");
         assert_eq!(semantic.source_bytes(), b"\rX \rX\r");
         assert_eq!(semantic.addressable_hard_line_count(), 3);
@@ -22045,7 +22045,7 @@ mod tests {
             .unwrap();
         key(&mut commands, &mut literal, Key::Escape);
         assert_eq!(literal.source_bytes(), b"\nX bb");
-        assert!(commands.set_cursor(&literal, literal.text().rfind("bb").unwrap()));
+        assert!(commands.set_cursor(&literal, literal.owned_text().rfind("bb").unwrap()));
         keys(&mut commands, &mut literal, ".");
         assert_eq!(literal.source_bytes(), b"\nX \nX");
         assert_eq!(literal.line_count(), 1);
@@ -22099,7 +22099,7 @@ mod tests {
         let mut visual = forced_mac_document(Format::PlainText, Encoding::Latin1);
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut visual, "jv$yggvp");
-        assert_eq!(visual.text(), "b\nc\nb\nc");
+        assert_eq!(visual.owned_text(), "b\nc\nb\nc");
         assert_eq!(visual.line_count(), 2);
         assert_eq!(visual.source_bytes(), b"b\nc\rb\nc");
         keys(&mut commands, &mut visual, "u");
@@ -22111,7 +22111,7 @@ mod tests {
         key(&mut commands, &mut inserted, Key::Ctrl('r'));
         keys(&mut commands, &mut inserted, "0");
         key(&mut commands, &mut inserted, Key::Escape);
-        assert_eq!(inserted.text(), "b\nc\na\nb\nc");
+        assert_eq!(inserted.owned_text(), "b\nc\na\nb\nc");
         assert_eq!(inserted.line_count(), 3);
         assert_eq!(inserted.source_bytes(), b"b\nc\ra\rb\nc");
         keys(&mut commands, &mut inserted, "u");
@@ -22130,7 +22130,7 @@ mod tests {
 
         keys(&mut commands, &mut document, ":1put");
         key(&mut commands, &mut document, Key::Enter);
-        assert_eq!(document.text(), "a\nb\nc\nb\nc");
+        assert_eq!(document.owned_text(), "a\nb\nc\nb\nc");
         assert_eq!(document.line_count(), 3);
         assert_eq!(document.source_bytes(), b"a\rb\nc\rb\nc");
         keys(&mut commands, &mut document, "u");
@@ -22156,7 +22156,7 @@ mod tests {
             RegisterValue::try_new("x\ny\n", RegisterKind::Linewise, vec![1, 3]).unwrap(),
         );
         keys(&mut commands, &mut normal, "\"aP");
-        assert_eq!(normal.text(), "x\ny\na\nb");
+        assert_eq!(normal.owned_text(), "x\ny\na\nb");
         assert_eq!(normal.line_count(), 4);
         assert_eq!(normal.source_bytes(), b"x\r\ny\r\na\r\nb");
 
@@ -22170,7 +22170,7 @@ mod tests {
         key(&mut commands, &mut inserted, Key::Ctrl('r'));
         keys(&mut commands, &mut inserted, "a");
         key(&mut commands, &mut inserted, Key::Escape);
-        assert_eq!(inserted.text(), "x\nya\nb");
+        assert_eq!(inserted.owned_text(), "x\nya\nb");
         assert_eq!(inserted.line_count(), 3);
         assert_eq!(inserted.source_bytes(), b"x\r\nya\r\nb");
     }
@@ -22221,7 +22221,7 @@ mod tests {
         let mut document = forced_mac_document(Format::PlainText, Encoding::Latin1);
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut document, "jv2lrX");
-        assert_eq!(document.text(), "a\nXXX");
+        assert_eq!(document.owned_text(), "a\nXXX");
         assert_eq!(document.line_count(), 2);
         assert_eq!(document.source_bytes(), b"a\rXXX");
     }
@@ -22382,9 +22382,10 @@ mod tests {
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut document, "Ggg4G");
         assert_eq!(commands.jumps, vec![12, 0, 9]);
+        let text = document.owned_text();
         let remembered_lines = commands.jumps[..commands.jumps.len() - 1]
             .iter()
-            .map(|offset| line_start(document.text(), *offset))
+            .map(|offset| line_start(&text, *offset))
             .collect::<Vec<_>>();
         assert_eq!(remembered_lines, vec![12, 0]);
 
@@ -22418,10 +22419,8 @@ mod tests {
         }
         assert_eq!(commands.jumps.len(), 101);
         assert_eq!(commands.jump_index, 100);
-        assert_eq!(
-            line_start(document.text(), commands.jumps[0]),
-            nth_line_start(document.text(), 10)
-        );
+        let text = document.owned_text();
+        assert_eq!(line_start(&text, commands.jumps[0]), nth_line_start(&text, 10));
         keys(&mut commands, &mut document, "200");
         key(&mut commands, &mut document, Key::Ctrl('o'));
         assert_eq!(commands.jump_index, 0);
@@ -22484,7 +22483,7 @@ mod tests {
         assert_eq!(yank.status, CommandStatus::Complete);
         assert!(!yank.document_changed);
         assert!(yank.cursor_moved);
-        assert_eq!(document.text(), text);
+        assert_eq!(document.owned_text(), text);
         assert_eq!(commands.cursor(), snapshot.rows[2].text_range.start);
         assert_eq!(commands.register('a').unwrap().kind, RegisterKind::Linewise);
         assert_eq!(commands.register('a').unwrap().text, "2\n3\n4\n5\n6\n");
@@ -22497,7 +22496,7 @@ mod tests {
         key(&mut commands, &mut document, Key::Char('d'));
         let delete = layout_key(&mut commands, &mut document, &mut context, Key::Char('M'));
         assert!(delete.document_changed);
-        assert_eq!(document.text(), "0\n1\n2\n3\n7\n8");
+        assert_eq!(document.owned_text(), "0\n1\n2\n3\n7\n8");
         assert_eq!(commands.register('1').unwrap().text, "4\n5\n6\n");
 
         let mut document = Document::new(&text);
@@ -22509,7 +22508,7 @@ mod tests {
         let change = layout_key(&mut commands, &mut document, &mut context, Key::Char('L'));
         assert!(change.document_changed);
         assert_eq!(commands.mode(), Mode::Insert);
-        assert_eq!(document.text(), "0\n1\n\n7\n8");
+        assert_eq!(document.owned_text(), "0\n1\n\n7\n8");
         assert_eq!(commands.register('1').unwrap().text, "2\n3\n4\n5\n6\n");
     }
 
@@ -22569,7 +22568,7 @@ mod tests {
         assert!(commands.set_cursor(&document, snapshot.rows[2].text_range.start));
         key(&mut commands, &mut document, Key::Char('d'));
         layout_key(&mut commands, &mut document, &mut context, Key::Char('H'));
-        assert_eq!(document.text(), "TAIL\nEND");
+        assert_eq!(document.owned_text(), "TAIL\nEND");
         assert_eq!(
             commands.register('1').unwrap().text,
             "alpha beta gamma delta epsilon zeta eta theta iota kappa\n",
@@ -22670,7 +22669,7 @@ mod tests {
             let snapshot = layout_snapshot(&document, 500.0);
             let row_height = snapshot.rows[0].height();
             let initial = Viewport::new(0.0, row_height * 3.0).unwrap();
-            let target = nth_line_start(document.text(), 4) + 2;
+            let target = nth_line_start(&document.owned_text(), 4) + 2;
             let expected = align_viewport(
                 &snapshot,
                 VisualPosition {
@@ -22772,7 +22771,7 @@ mod tests {
             .unwrap(),
             Some(6)
         );
-        assert_eq!(document.text(), "ZZa\nmiddle");
+        assert_eq!(document.owned_text(), "ZZa\nmiddle");
         assert_eq!(commands.cursor(), 0);
         assert_eq!(commands.jumps, vec![6, 0]);
 
@@ -22811,7 +22810,7 @@ mod tests {
         let mut document = Document::new("One. Two.");
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut document, "d)");
-        assert_eq!(document.text(), "Two.");
+        assert_eq!(document.owned_text(), "Two.");
         assert_eq!(commands.jumps, vec![0, 0]);
 
         use crate::document::{Encoding, Format};
@@ -22832,7 +22831,7 @@ mod tests {
                 ..
             })
         ));
-        assert_eq!(document.text(), "ÿ. a");
+        assert_eq!(document.owned_text(), "ÿ. a");
         assert_eq!(document.revision(), revision);
         assert!(commands.jumps.is_empty());
     }
@@ -22871,7 +22870,7 @@ mod tests {
         let mut commands = CommandInterpreter::new();
 
         keys(&mut commands, &mut document, "yllgp");
-        assert_eq!(document.text(), "abac");
+        assert_eq!(document.owned_text(), "abac");
         assert_eq!(commands.cursor(), 3);
     }
 
@@ -22883,12 +22882,12 @@ mod tests {
         keys(&mut commands, &mut document, "qaA!");
         key(&mut commands, &mut document, Key::Escape);
         keys(&mut commands, &mut document, "q@a");
-        assert_eq!(document.text(), "x!!");
+        assert_eq!(document.owned_text(), "x!!");
         keys(&mut commands, &mut document, "@@");
-        assert_eq!(document.text(), "x!!!");
+        assert_eq!(document.owned_text(), "x!!!");
 
         keys(&mut commands, &mut document, "u");
-        assert_eq!(document.text(), "x!!");
+        assert_eq!(document.owned_text(), "x!!");
     }
 
     #[test]
@@ -22909,7 +22908,7 @@ mod tests {
                 register: 'a',
             })
         );
-        assert_eq!(document.text(), "ab");
+        assert_eq!(document.owned_text(), "ab");
         assert_eq!(document.revision(), revision);
         assert_eq!(commands.cursor(), 1);
         assert!(!document.undo());
@@ -22923,7 +22922,7 @@ mod tests {
             .yank(Some('b'), RegisterValue::characterwise("<Left>"));
         let literal = keys(&mut commands, &mut document, "\"bp");
         assert_eq!(literal.status, CommandStatus::Complete);
-        assert_eq!(document.text(), "a<Left>b");
+        assert_eq!(document.owned_text(), "a<Left>b");
     }
 
     #[test]
@@ -22937,7 +22936,7 @@ mod tests {
 
         let put = keys(&mut commands, &mut document, "\"ap");
         assert_eq!(put.status, CommandStatus::Complete);
-        assert_eq!(document.text(), "a\rb");
+        assert_eq!(document.owned_text(), "a\rb");
         assert_eq!(document.hard_line_snapshot().line_count(), 1);
         assert!(commands
             .register('a')
@@ -22946,7 +22945,7 @@ mod tests {
             .is_empty());
 
         keys(&mut commands, &mut document, "u");
-        assert_eq!(document.text(), "ab");
+        assert_eq!(document.owned_text(), "ab");
 
         let mut mac = Document::from_bytes_with_file_format(
             b"a\rb".to_vec(),
@@ -23002,7 +23001,7 @@ mod tests {
                 register: 'a',
             })
         );
-        assert_eq!(document.text(), "one\ntwo");
+        assert_eq!(document.owned_text(), "one\ntwo");
         assert_eq!(document.revision(), revision);
         assert!(!document.undo());
     }
@@ -23013,7 +23012,7 @@ mod tests {
         let mut commands = CommandInterpreter::new();
 
         keys(&mut commands, &mut document, "d2iw");
-        assert_eq!(document.text(), " three");
+        assert_eq!(document.owned_text(), " three");
         assert_eq!(commands.register('"').unwrap().text, "one two");
 
         let mut document = Document::new("say \"hello\" now");
@@ -23022,9 +23021,9 @@ mod tests {
         assert_eq!(commands.mode(), Mode::Insert);
         keys(&mut commands, &mut document, "world");
         key(&mut commands, &mut document, Key::Escape);
-        assert_eq!(document.text(), "say \"world\" now");
+        assert_eq!(document.owned_text(), "say \"world\" now");
         keys(&mut commands, &mut document, "u");
-        assert_eq!(document.text(), "say \"hello\" now");
+        assert_eq!(document.owned_text(), "say \"hello\" now");
     }
 
     #[test]
@@ -23041,7 +23040,7 @@ mod tests {
                 keys(&mut commands, &mut document, "l");
                 keys(&mut commands, &mut document, "di");
                 key(&mut commands, &mut document, Key::Char(alias));
-                assert_eq!(document.text(), expected, "alias {alias}");
+                assert_eq!(document.owned_text(), expected, "alias {alias}");
             }
         }
     }
@@ -23059,7 +23058,7 @@ mod tests {
         keys(&mut commands, &mut document, "yiw");
         assert_eq!(commands.register('0').unwrap().text, "word");
         keys(&mut commands, &mut document, "gUiw");
-        assert_eq!(document.text(), "WORD next");
+        assert_eq!(document.owned_text(), "WORD next");
 
         let mut document = Document::new("first line\nsecond line\n\nthird");
         let mut commands = CommandInterpreter::new();
@@ -23070,7 +23069,7 @@ mod tests {
             })
             .unwrap();
         keys(&mut commands, &mut document, ">ip");
-        assert_eq!(document.text(), "    first line\n    second line\n\nthird");
+        assert_eq!(document.owned_text(), "    first line\n    second line\n\nthird");
     }
 
     #[test]
@@ -23084,7 +23083,7 @@ mod tests {
         assert_eq!(commands.visual_anchor(), Some(4));
         assert_eq!(commands.cursor(), 6);
         keys(&mut commands, &mut document, "d");
-        assert_eq!(document.text(), "one  three");
+        assert_eq!(document.owned_text(), "one  three");
 
         let mut document = Document::new("one two three");
         let mut commands = CommandInterpreter::new();
@@ -23099,14 +23098,14 @@ mod tests {
 
         keys(&mut commands, &mut document, "A one a\u{301}bc");
         key(&mut commands, &mut document, Key::Ctrl('w'));
-        assert_eq!(document.text(), "base one ");
+        assert_eq!(document.owned_text(), "base one ");
         key(&mut commands, &mut document, Key::Ctrl('u'));
-        assert_eq!(document.text(), "base");
+        assert_eq!(document.owned_text(), "base");
         keys(&mut commands, &mut document, "done");
         key(&mut commands, &mut document, Key::Escape);
-        assert_eq!(document.text(), "basedone");
+        assert_eq!(document.owned_text(), "basedone");
         keys(&mut commands, &mut document, "u");
-        assert_eq!(document.text(), "base");
+        assert_eq!(document.owned_text(), "base");
     }
 
     #[test]
@@ -23121,15 +23120,15 @@ mod tests {
         assert_eq!(commands.mode(), Mode::Normal);
         keys(&mut commands, &mut document, "w");
         assert_eq!(commands.mode(), Mode::Insert);
-        assert_eq!(document.text(), "two");
+        assert_eq!(document.owned_text(), "two");
         keys(&mut commands, &mut document, "new ");
         key(&mut commands, &mut document, Key::Escape);
-        assert_eq!(document.text(), "new two");
+        assert_eq!(document.owned_text(), "new two");
 
         keys(&mut commands, &mut document, "u");
-        assert_eq!(document.text(), "two");
+        assert_eq!(document.owned_text(), "two");
         keys(&mut commands, &mut document, "u");
-        assert_eq!(document.text(), "one two");
+        assert_eq!(document.owned_text(), "one two");
     }
 
     #[test]
@@ -23138,11 +23137,11 @@ mod tests {
         let mut commands = CommandInterpreter::new();
 
         keys(&mut commands, &mut document, "qaxq");
-        assert_eq!(document.text(), "bcdef");
+        assert_eq!(document.owned_text(), "bcdef");
         keys(&mut commands, &mut document, "qAxq");
-        assert_eq!(document.text(), "cdef");
+        assert_eq!(document.owned_text(), "cdef");
         keys(&mut commands, &mut document, "@a");
-        assert_eq!(document.text(), "ef");
+        assert_eq!(document.owned_text(), "ef");
     }
 
     #[test]
@@ -23165,7 +23164,7 @@ mod tests {
         );
         assert_eq!(commands.cursor(), 0);
         assert_eq!(commands.last_macro, None);
-        assert_eq!(document.text(), "abc");
+        assert_eq!(document.owned_text(), "abc");
         assert_eq!(document.revision(), revision);
         assert!(!document.undo());
     }
@@ -23228,7 +23227,7 @@ mod tests {
 
         keys(&mut commands, &mut document, ":2delete a");
         let output = key(&mut commands, &mut document, Key::Enter);
-        assert_eq!(document.text(), "one\nthree");
+        assert_eq!(document.owned_text(), "one\nthree");
         assert_eq!(commands.register('a').unwrap().text, "two\n");
         assert_eq!(commands.register('1').unwrap().text, "two\n");
         assert_eq!(commands.register('2').unwrap().text, "older\n");
@@ -23239,7 +23238,7 @@ mod tests {
         );
 
         keys(&mut commands, &mut document, "u");
-        assert_eq!(document.text(), "one\ntwo\nthree");
+        assert_eq!(document.owned_text(), "one\ntwo\nthree");
     }
 
     #[test]
@@ -23289,7 +23288,7 @@ mod tests {
             assert_eq!(commands.register('"').unwrap(), &deleted);
             assert_eq!(commands.mode(), Mode::Normal);
             key(&mut commands, &mut document, Key::Char('u'));
-            assert_eq!(document.text(), "one two", "ZZ creates no undo entry");
+            assert_eq!(document.owned_text(), "one two", "ZZ creates no undo entry");
         }
     }
 
@@ -23306,12 +23305,12 @@ mod tests {
         assert!(key(&mut commands, &mut document, Key::Char('Z'))
             .ex_outcome
             .is_none());
-        assert_eq!(document.text(), "one two");
+        assert_eq!(document.owned_text(), "one two");
         key(&mut commands, &mut document, Key::Escape);
         key(&mut commands, &mut document, Key::Char('Z'));
         let unsupported = key(&mut commands, &mut document, Key::Char('x'));
         assert!(matches!(unsupported.status, CommandStatus::Unsupported(_)));
-        assert_eq!(document.text(), "one two");
+        assert_eq!(document.owned_text(), "one two");
         document.set_read_only(true);
         key(&mut commands, &mut document, Key::Char('Z'));
         let failure = key(&mut commands, &mut document, Key::Char('Z'));
@@ -23371,7 +23370,7 @@ mod tests {
 
         assert_eq!(output.status, CommandStatus::Complete);
         assert!(output.document_changed);
-        assert_eq!(document.text(), "one!\ntwo!\n三!");
+        assert_eq!(document.owned_text(), "one!\ntwo!\n三!");
         assert_eq!(commands.mode(), Mode::Normal);
         assert!(output
             .ex_outcome
@@ -23380,7 +23379,7 @@ mod tests {
             .frontend_requests
             .is_empty());
         assert!(document.undo(), "the complete range is one undo unit");
-        assert_eq!(document.text(), "one\ntwo\n三");
+        assert_eq!(document.owned_text(), "one\ntwo\n三");
         assert!(!document.undo());
 
         let mut document = Document::new("a\nb\nc");
@@ -23388,7 +23387,7 @@ mod tests {
         keys(&mut commands, &mut document, ":%normal! OX");
         key(&mut commands, &mut document, Key::Enter);
         assert_eq!(
-            document.text(),
+            document.owned_text(),
             "X\na\nX\nb\nX\nc",
             "new lines do not become additional range targets"
         );
@@ -23398,7 +23397,7 @@ mod tests {
         keys(&mut commands, &mut document, ":1,3normal! dd");
         key(&mut commands, &mut document, Key::Enter);
         assert_eq!(
-            document.text(),
+            document.owned_text(),
             "d",
             "each originally targeted stable line is visited once"
         );
@@ -23412,7 +23411,7 @@ mod tests {
         keys(&mut commands, &mut document, ":%normal! d");
         let incomplete = key(&mut commands, &mut document, Key::Enter);
         assert_eq!(incomplete.status, CommandStatus::Complete);
-        assert_eq!(document.text(), "ab\ncd");
+        assert_eq!(document.owned_text(), "ab\ncd");
         assert_eq!(commands.mode(), Mode::Normal);
         assert_eq!(commands.pending, Pending::None);
 
@@ -23420,7 +23419,7 @@ mod tests {
         let failure = key(&mut commands, &mut document, Key::Enter);
         assert!(matches!(failure.status, CommandStatus::Unsupported(_)));
         assert_eq!(
-            document.text(),
+            document.owned_text(),
             "b\ncd",
             "the successful prefix remains while later range targets are not visited"
         );
@@ -23430,7 +23429,7 @@ mod tests {
             document.undo(),
             "the retained prefix is still one undo unit"
         );
-        assert_eq!(document.text(), "ab\ncd");
+        assert_eq!(document.owned_text(), "ab\ncd");
         assert!(!document.undo());
     }
 
@@ -23442,7 +23441,7 @@ mod tests {
         let non_literal = key(&mut commands, &mut document, Key::Enter);
         assert_eq!(non_literal.status, CommandStatus::Complete);
         assert_eq!(
-            document.text(),
+            document.owned_text(),
             "text!",
             "without a mapping layer, non-bang uses the same built-in path as normal!"
         );
@@ -23453,7 +23452,7 @@ mod tests {
             layout_only.status,
             CommandStatus::Unsupported(ref message) if message.contains("viewport command")
         ));
-        assert_eq!(document.text(), "text!");
+        assert_eq!(document.owned_text(), "text!");
     }
 
     #[test]
@@ -23485,7 +23484,7 @@ mod tests {
                 .offset(),
             5
         );
-        assert_eq!(document.text(), "one!\ntwo!\n三!");
+        assert_eq!(document.owned_text(), "one!\ntwo!\n三!");
     }
 
     #[test]
@@ -23498,7 +23497,7 @@ mod tests {
         keys(&mut commands, &mut document, ":%normal! A😀");
         let failure = key(&mut commands, &mut document, Key::Enter);
         assert!(matches!(failure.status, CommandStatus::Error(_)));
-        assert_eq!(document.text(), "a\nb");
+        assert_eq!(document.owned_text(), "a\nb");
         assert_eq!(document.source_bytes(), b"a\nb");
         assert!(!document.undo());
         assert_eq!(commands.mode(), Mode::Normal);
@@ -23509,7 +23508,7 @@ mod tests {
         keys(&mut commands, &mut document, ":%normal! Aé😀");
         let failure = key(&mut commands, &mut document, Key::Enter);
         assert!(matches!(failure.status, CommandStatus::Error(_)));
-        assert_eq!(document.text(), "aé\nb");
+        assert_eq!(document.owned_text(), "aé\nb");
         assert_eq!(document.source_bytes(), &[b'a', 0xe9, b'\n', b'b']);
         assert!(document.undo());
         assert_eq!(document.source_bytes(), b"a\nb");
@@ -23519,7 +23518,7 @@ mod tests {
         keys(&mut commands, &mut document, ":%normal! A😀");
         let success = key(&mut commands, &mut document, Key::Enter);
         assert_eq!(success.status, CommandStatus::Complete);
-        assert_eq!(document.text(), "é😀\nβ😀");
+        assert_eq!(document.owned_text(), "é😀\nβ😀");
     }
 
     #[test]
@@ -23543,17 +23542,17 @@ mod tests {
             output.status,
             CommandStatus::Error(ref message) if message.contains("successful prefix")
         ));
-        assert_eq!(document.text(), "éabc");
+        assert_eq!(document.owned_text(), "éabc");
         assert_eq!(document.source_bytes(), &[0xe9, b'a', b'b', b'c']);
         assert_eq!(commands.mode(), Mode::Normal);
         assert_eq!(commands.pending, Pending::None);
         assert!(document.undo());
-        assert_eq!(document.text(), "abc");
+        assert_eq!(document.owned_text(), "abc");
         assert!(!document.undo());
 
         keys(&mut commands, &mut document, ".");
         assert_eq!(
-            document.text(),
+            document.owned_text(),
             "éabc",
             "Escape finalizes the successful insert prefix for dot replay"
         );
@@ -23566,7 +23565,7 @@ mod tests {
             .set_macro('b', vec![InputEvent::key('i'), InputEvent::text("é😀")]);
         let output = keys(&mut commands, &mut document, "@b");
         assert!(matches!(output.status, CommandStatus::Error(_)));
-        assert_eq!(document.text(), "abc", "one text event commits atomically");
+        assert_eq!(document.owned_text(), "abc", "one text event commits atomically");
         assert!(!document.undo());
     }
 
@@ -23585,7 +23584,7 @@ mod tests {
             CommandStatus::Error(ref message)
                 if message.contains("recursion limit") && message.contains("32")
         ));
-        assert_eq!(document.text(), "text");
+        assert_eq!(document.owned_text(), "text");
         assert_eq!(commands.mode(), Mode::Normal);
         assert_eq!(commands.pending, Pending::None);
         assert_eq!(commands.compound_replay_depth, 0);
@@ -23603,7 +23602,7 @@ mod tests {
             parse.status,
             CommandStatus::ExError(ExCommandError::Parse(_))
         ));
-        assert_eq!(document.text(), "unchanged");
+        assert_eq!(document.owned_text(), "unchanged");
 
         keys(&mut commands, &mut document, ":put z");
         let execute = key(&mut commands, &mut document, Key::Enter);
@@ -23613,7 +23612,7 @@ mod tests {
                 Some('z')
             )))
         ));
-        assert_eq!(document.text(), "unchanged");
+        assert_eq!(document.owned_text(), "unchanged");
     }
 
     #[test]
@@ -23626,10 +23625,10 @@ mod tests {
         assert!(moved.cursor_moved);
         assert!(!moved.document_changed);
         assert_eq!(commands.cursor(), 1);
-        assert_eq!(document.text(), "abc");
+        assert_eq!(document.owned_text(), "abc");
 
         keys(&mut commands, &mut document, "X");
-        assert_eq!(document.text(), "bc");
+        assert_eq!(document.owned_text(), "bc");
     }
 
     #[test]
@@ -23648,9 +23647,9 @@ mod tests {
                 Key::Char(command),
             );
         }
-        assert_eq!(document.text(), "two three");
+        assert_eq!(document.owned_text(), "two three");
         assert!(document.undo());
-        assert_eq!(document.text(), "one two three");
+        assert_eq!(document.owned_text(), "one two three");
 
         let mut document = Document::new("one two three");
         let mut commands = CommandInterpreter::new();
@@ -23659,7 +23658,7 @@ mod tests {
             headless.status,
             CommandStatus::Unsupported(message) if message.contains("requires layout context")
         ));
-        assert_eq!(document.text(), "one two three");
+        assert_eq!(document.owned_text(), "one two three");
     }
 
     #[test]
@@ -23679,7 +23678,7 @@ mod tests {
                 Key::Char(command),
             );
         }
-        assert_eq!(document.text(), "one o three");
+        assert_eq!(document.owned_text(), "one o three");
     }
 
     #[test]
@@ -23705,14 +23704,14 @@ mod tests {
                 }
                 if operator == 'r' {
                     layout_key(&mut commands, &mut document, &mut context, Key::Char('X'));
-                    assert_eq!(document.text(), "XXcd\nXXgh\nXXqr");
+                    assert_eq!(document.owned_text(), "XXcd\nXXgh\nXXqr");
                     assert!(commands.register('a').is_none());
                 } else {
                     let value = commands.register('a').unwrap();
                     assert_eq!(value.kind, RegisterKind::Blockwise);
                     assert_eq!(value.text, "ab\nef\nop");
                     assert_eq!(
-                        document.text(),
+                        document.owned_text(),
                         if operator == 'd' {
                             "cd\ngh\nqr"
                         } else {
@@ -23723,7 +23722,7 @@ mod tests {
                 assert_eq!(commands.mode(), Mode::Normal);
                 if operator != 'y' {
                     assert!(document.undo());
-                    assert_eq!(document.text(), "abcd\nefgh\nopqr");
+                    assert_eq!(document.owned_text(), "abcd\nefgh\nopqr");
                     assert!(document.redo());
                     assert!(document.undo());
                 }
@@ -23753,7 +23752,7 @@ mod tests {
             let cancelled = layout_key(&mut commands, &mut document, &mut context, Key::Ctrl('q'));
             assert_eq!(cancelled.status, CommandStatus::Cancelled);
             assert_eq!(commands.mode(), Mode::Normal);
-            assert_eq!(document.text(), "a\u{301}b\n\n😀z");
+            assert_eq!(document.owned_text(), "a\u{301}b\n\n😀z");
             assert!(!document.undo());
         }
     }
@@ -23773,7 +23772,7 @@ mod tests {
         let deleted = layout_key(&mut commands, &mut document, &mut context, Key::Char('d'));
         assert!(deleted.document_changed);
         assert_eq!(commands.mode(), Mode::Normal);
-        assert_eq!(document.text(), "cd\ngh");
+        assert_eq!(document.owned_text(), "cd\ngh");
         assert_eq!(commands.register('"').unwrap().text, "ab\nef");
         assert_eq!(commands.register('1').unwrap().text, "ab\nef");
         assert_eq!(
@@ -23782,7 +23781,7 @@ mod tests {
         );
         assert!(commands.register('-').is_none());
         assert!(document.undo(), "the rectangle is one undo transaction");
-        assert_eq!(document.text(), "abcd\nefgh");
+        assert_eq!(document.owned_text(), "abcd\nefgh");
 
         let snapshot = layout_snapshot(&document, 500.0);
         let mut context =
@@ -23796,9 +23795,9 @@ mod tests {
             layout_key(&mut commands, &mut document, &mut context, key);
         }
         layout_key(&mut commands, &mut document, &mut context, Key::Char('X'));
-        assert_eq!(document.text(), "XXcd\nXXgh");
+        assert_eq!(document.owned_text(), "XXcd\nXXgh");
         assert!(document.undo(), "block replacement is one undo transaction");
-        assert_eq!(document.text(), "abcd\nefgh");
+        assert_eq!(document.owned_text(), "abcd\nefgh");
     }
 
     #[test]
@@ -23813,10 +23812,10 @@ mod tests {
             for event_key in [Key::Char('g'), Key::Char(operator)] {
                 key(&mut commands, &mut document, event_key);
             }
-            assert_eq!(document.text(), expected, "g{operator} after {prefix}");
+            assert_eq!(document.owned_text(), expected, "g{operator} after {prefix}");
             assert_eq!(commands.mode(), Mode::Normal);
             assert!(document.undo(), "Visual g-case is one undo unit");
-            assert_eq!(document.text(), "AbCd\nEfGh\nTail");
+            assert_eq!(document.owned_text(), "AbCd\nEfGh\nTail");
             assert!(!document.undo());
         }
 
@@ -23834,10 +23833,10 @@ mod tests {
         ] {
             layout_key(&mut commands, &mut document, &mut context, key);
         }
-        assert_eq!(document.text(), "ABcd\nEFGh");
+        assert_eq!(document.owned_text(), "ABcd\nEFGh");
         assert_eq!(commands.mode(), Mode::Normal);
         assert!(document.undo(), "Visual Block gU is one undo unit");
-        assert_eq!(document.text(), "Abcd\neFGh");
+        assert_eq!(document.owned_text(), "Abcd\neFGh");
         assert!(!document.undo());
     }
 
@@ -23859,7 +23858,7 @@ mod tests {
                 .registers
                 .yank(None, RegisterValue::characterwise("old"));
             keys(&mut commands, &mut document, &format!("vl\"a3{paste}"));
-            assert_eq!(document.text(), "XYXYXYcdef");
+            assert_eq!(document.owned_text(), "XYXYXYcdef");
             assert_eq!(commands.mode(), Mode::Normal);
             if preserve_unnamed {
                 assert_eq!(commands.register('"').unwrap().text, "old");
@@ -23867,7 +23866,7 @@ mod tests {
                 assert_eq!(commands.register('"').unwrap().text, "ab");
             }
             assert!(document.undo());
-            assert_eq!(document.text(), "abcdef");
+            assert_eq!(document.owned_text(), "abcdef");
             assert!(!document.undo());
         }
 
@@ -23880,9 +23879,9 @@ mod tests {
             })
             .unwrap();
         keys(&mut commands, &mut document, "Vj3>");
-        assert_eq!(document.text(), "            aa\n            bb\ncc");
+        assert_eq!(document.owned_text(), "            aa\n            bb\ncc");
         assert!(document.undo());
-        assert_eq!(document.text(), "aa\nbb\ncc");
+        assert_eq!(document.owned_text(), "aa\nbb\ncc");
         assert!(!document.undo());
 
         let mut document = Document::new("            aa\n        bb\ncc");
@@ -23894,7 +23893,7 @@ mod tests {
             })
             .unwrap();
         keys(&mut commands, &mut document, "Vj2<");
-        assert_eq!(document.text(), "    aa\nbb\ncc");
+        assert_eq!(document.owned_text(), "    aa\nbb\ncc");
         assert!(document.undo());
 
         let mut document = Document::new("    aa\n  bb\ncc");
@@ -23906,7 +23905,7 @@ mod tests {
             })
             .unwrap();
         keys(&mut commands, &mut document, "Vj7=");
-        assert_eq!(document.text(), "aa\nbb\ncc");
+        assert_eq!(document.owned_text(), "aa\nbb\ncc");
         assert!(document.undo());
 
         let mut document = Document::new("AbCd");
@@ -23919,7 +23918,7 @@ mod tests {
             .unwrap();
         keys(&mut commands, &mut document, "vl2~");
         assert_eq!(
-            document.text(),
+            document.owned_text(),
             "aBCd",
             "a Visual case count is consumed once"
         );
@@ -23945,7 +23944,7 @@ mod tests {
         ] {
             layout_key(&mut commands, &mut document, &mut context, key);
         }
-        assert_eq!(document.text(), "ABcd\nEFGh");
+        assert_eq!(document.owned_text(), "ABcd\nEFGh");
         assert_eq!(commands.mode(), Mode::Normal);
     }
 
@@ -23960,7 +23959,7 @@ mod tests {
         layout_key(&mut commands, &mut document, &mut context, Key::Ctrl('v'));
         let deleted = layout_key(&mut commands, &mut document, &mut context, Key::Char('d'));
         assert!(deleted.document_changed);
-        assert_eq!(document.text(), "bc");
+        assert_eq!(document.owned_text(), "bc");
         assert_eq!(commands.register('"').unwrap().text, "a");
         assert_eq!(commands.register('-').unwrap().text, "a");
         assert_eq!(
@@ -23977,7 +23976,7 @@ mod tests {
         for key in [Key::Ctrl('v'), Key::Char('l'), Key::Char('d')] {
             layout_key(&mut commands, &mut document, &mut context, key);
         }
-        assert_eq!(document.text(), "c");
+        assert_eq!(document.owned_text(), "c");
         assert_eq!(commands.register('"').unwrap().text, "ab");
     }
 
@@ -23991,7 +23990,7 @@ mod tests {
         for key in [Key::Ctrl('v'), Key::Char('y')] {
             layout_key(&mut commands, &mut document, &mut context, key);
         }
-        assert_eq!(document.text(), "abc");
+        assert_eq!(document.owned_text(), "abc");
         assert_eq!(commands.register('"').unwrap().text, "a");
 
         let mut document = Document::new("abc");
@@ -24006,7 +24005,7 @@ mod tests {
             .handle(&mut document, InputEvent::Text("X".into()))
             .unwrap();
         key(&mut commands, &mut document, Key::Escape);
-        assert_eq!(document.text(), "Xbc");
+        assert_eq!(document.owned_text(), "Xbc");
 
         let mut document = Document::new("abc");
         let mut commands = CommandInterpreter::new();
@@ -24024,7 +24023,7 @@ mod tests {
         ] {
             layout_key(&mut commands, &mut document, &mut context, key);
         }
-        assert_eq!(document.text(), "Xbc");
+        assert_eq!(document.owned_text(), "Xbc");
 
         let mut document = Document::new("abc");
         let mut commands = CommandInterpreter::new();
@@ -24038,7 +24037,7 @@ mod tests {
             .handle(&mut document, InputEvent::Text("X".into()))
             .unwrap();
         key(&mut commands, &mut document, Key::Escape);
-        assert_eq!(document.text(), "Xabc");
+        assert_eq!(document.owned_text(), "Xabc");
 
         let mut document = Document::new("abc");
         let mut commands = CommandInterpreter::new();
@@ -24052,7 +24051,7 @@ mod tests {
             .handle(&mut document, InputEvent::Text("X".into()))
             .unwrap();
         key(&mut commands, &mut document, Key::Escape);
-        assert_eq!(document.text(), "aXbc");
+        assert_eq!(document.owned_text(), "aXbc");
     }
 
     #[test]
@@ -24070,16 +24069,16 @@ mod tests {
                 Key::Char('d'),
             ],
         );
-        assert_eq!(document.text(), "cd\ngh\nqrst\nuvwx");
-        let after_source = document.text().to_owned();
-        assert!(commands.set_cursor(&document, document.text().find("qrst").unwrap()));
+        assert_eq!(document.owned_text(), "cd\ngh\nqrst\nuvwx");
+        let after_source = document.owned_text();
+        assert!(commands.set_cursor(&document, document.owned_text().find("qrst").unwrap()));
         let repeated = layout_keys(
             &mut commands,
             &mut document,
             500.0,
             &[Key::Char('9'), Key::Char('9'), Key::Char('.')],
         );
-        assert_eq!(document.text(), "cd\ngh\nst\nwx");
+        assert_eq!(document.owned_text(), "cd\ngh\nst\nwx");
         assert!(
             !repeated.mode_changed,
             "dot never exposes its synthetic Visual mode"
@@ -24089,7 +24088,7 @@ mod tests {
             document.undo(),
             "the repeated multi-row edit is one undo unit"
         );
-        assert_eq!(document.text(), after_source);
+        assert_eq!(document.owned_text(), after_source);
 
         let mut document = Document::new("ab12\ncd34\nef56\ngh78");
         let mut commands = CommandInterpreter::new();
@@ -24105,9 +24104,9 @@ mod tests {
                 Key::Char('X'),
             ],
         );
-        assert!(commands.set_cursor(&document, document.text().find("ef56").unwrap()));
+        assert!(commands.set_cursor(&document, document.owned_text().find("ef56").unwrap()));
         layout_keys(&mut commands, &mut document, 500.0, &[Key::Char('.')]);
-        assert_eq!(document.text(), "XX12\nXX34\nXX56\nXX78");
+        assert_eq!(document.owned_text(), "XX12\nXX34\nXX56\nXX78");
 
         let mut document = Document::new("ab12\ncd34\nef56\ngh78");
         let mut commands = CommandInterpreter::new();
@@ -24122,9 +24121,9 @@ mod tests {
                 Key::Char('U'),
             ],
         );
-        assert!(commands.set_cursor(&document, document.text().find("ef56").unwrap()));
+        assert!(commands.set_cursor(&document, document.owned_text().find("ef56").unwrap()));
         layout_keys(&mut commands, &mut document, 500.0, &[Key::Char('.')]);
-        assert_eq!(document.text(), "AB12\nCD34\nEF56\nGH78");
+        assert_eq!(document.owned_text(), "AB12\nCD34\nEF56\nGH78");
     }
 
     #[test]
@@ -24142,11 +24141,11 @@ mod tests {
                 Key::Char('X'),
             ],
         );
-        assert_eq!(document.text(), "X\nX\nW\nW");
-        assert!(commands.set_cursor(&document, document.text().find('W').unwrap()));
+        assert_eq!(document.owned_text(), "X\nX\nW\nW");
+        assert!(commands.set_cursor(&document, document.owned_text().find('W').unwrap()));
         layout_keys(&mut commands, &mut document, 500.0, &[Key::Char('.')]);
         assert_eq!(
-            document.text(),
+            document.owned_text(),
             "X\nX\nX\nX",
             "a zero endpoint span still includes each wide destination item"
         );
@@ -24173,7 +24172,7 @@ mod tests {
                 Key::Char('>'),
             ],
         );
-        assert!(commands.set_cursor(&document, document.text().find("ef").unwrap()));
+        assert!(commands.set_cursor(&document, document.owned_text().find("ef").unwrap()));
         layout_keys(
             &mut commands,
             &mut document,
@@ -24181,7 +24180,7 @@ mod tests {
             &[Key::Char('7'), Key::Char('.')],
         );
         assert_eq!(
-            document.text(),
+            document.owned_text(),
             "        ab\n        cd\n        ef\n        gh"
         );
 
@@ -24204,11 +24203,11 @@ mod tests {
                 Key::Char('d'),
             ],
         );
-        assert_eq!(document.text(), "\n\nwxyz\nmnopq");
-        assert!(commands.set_cursor(&document, document.text().find("wxyz").unwrap()));
+        assert_eq!(document.owned_text(), "\n\nwxyz\nmnopq");
+        assert!(commands.set_cursor(&document, document.owned_text().find("wxyz").unwrap()));
         layout_keys(&mut commands, &mut document, 500.0, &[Key::Char('.')]);
         assert_eq!(
-            document.text(),
+            document.owned_text(),
             "\n\n\n",
             "MAXCOL is resolved against each longer destination row"
         );
@@ -24233,10 +24232,10 @@ mod tests {
                 Key::Char('d'),
             ],
         );
-        assert_eq!(document.text(), "b\nde\nwxyz\nmnopq");
-        assert!(commands.set_cursor(&document, document.text().find("wxyz").unwrap()));
+        assert_eq!(document.owned_text(), "b\nde\nwxyz\nmnopq");
+        assert!(commands.set_cursor(&document, document.owned_text().find("wxyz").unwrap()));
         layout_keys(&mut commands, &mut document, 500.0, &[Key::Char('.')]);
-        assert_eq!(document.text(), "b\nde\nxyz\nnopq");
+        assert_eq!(document.owned_text(), "b\nde\nxyz\nnopq");
     }
 
     #[test]
@@ -24260,18 +24259,18 @@ mod tests {
             .handle(&mut document, InputEvent::Text("Q".into()))
             .unwrap();
         key(&mut commands, &mut document, Key::Escape);
-        assert_eq!(document.text(), "abQQcd\nefQQgh\nwxyz\nx");
-        let after_source = document.text().to_owned();
-        assert!(commands.set_cursor(&document, document.text().find("wxyz").unwrap() + 2));
+        assert_eq!(document.owned_text(), "abQQcd\nefQQgh\nwxyz\nx");
+        let after_source = document.owned_text();
+        assert!(commands.set_cursor(&document, document.owned_text().find("wxyz").unwrap() + 2));
         layout_keys(
             &mut commands,
             &mut document,
             500.0,
             &[Key::Char('8'), Key::Char('.')],
         );
-        assert_eq!(document.text(), "abQQcd\nefQQgh\nwxQQyz\nx");
+        assert_eq!(document.owned_text(), "abQQcd\nefQQgh\nwxQQyz\nx");
         assert!(document.undo());
-        assert_eq!(document.text(), after_source);
+        assert_eq!(document.owned_text(), after_source);
 
         let mut document = Document::new("abcd\nefgh\nwxyz\nx");
         let mut commands = CommandInterpreter::new();
@@ -24292,10 +24291,10 @@ mod tests {
             .handle(&mut document, InputEvent::Text("Q".into()))
             .unwrap();
         key(&mut commands, &mut document, Key::Escape);
-        assert_eq!(document.text(), "abcdQQ\nefghQQ\nwxyz\nx");
-        assert!(commands.set_cursor(&document, document.text().find("wxyz").unwrap() + 2));
+        assert_eq!(document.owned_text(), "abcdQQ\nefghQQ\nwxyz\nx");
+        assert!(commands.set_cursor(&document, document.owned_text().find("wxyz").unwrap() + 2));
         layout_keys(&mut commands, &mut document, 500.0, &[Key::Char('.')]);
-        assert_eq!(document.text(), "abcdQQ\nefghQQ\nwxyzQQ\nxQQ");
+        assert_eq!(document.owned_text(), "abcdQQ\nefghQQ\nwxyzQQ\nxQQ");
 
         let mut document = Document::new("abcd\nefgh\nwxyz\nx");
         let mut commands = CommandInterpreter::new();
@@ -24316,11 +24315,11 @@ mod tests {
             .handle(&mut document, InputEvent::Text("Z".into()))
             .unwrap();
         key(&mut commands, &mut document, Key::Escape);
-        assert_eq!(document.text(), "abZ\nefZ\nwxyz\nx");
-        assert!(commands.set_cursor(&document, document.text().find("wxyz").unwrap() + 2));
+        assert_eq!(document.owned_text(), "abZ\nefZ\nwxyz\nx");
+        assert!(commands.set_cursor(&document, document.owned_text().find("wxyz").unwrap() + 2));
         layout_keys(&mut commands, &mut document, 500.0, &[Key::Char('.')]);
         assert_eq!(
-            document.text(),
+            document.owned_text(),
             "abZ\nefZ\nwxZ\nx",
             "block change skips a destination row that does not reach the rectangle"
         );
@@ -24346,10 +24345,10 @@ mod tests {
                 Key::Char('p'),
             ],
         );
-        assert_eq!(document.text(), "Q12\nQ34\nef56\ngh78");
-        assert!(commands.set_cursor(&document, document.text().find("ef56").unwrap()));
+        assert_eq!(document.owned_text(), "Q12\nQ34\nef56\ngh78");
+        assert!(commands.set_cursor(&document, document.owned_text().find("ef56").unwrap()));
         layout_keys(&mut commands, &mut document, 500.0, &[Key::Char('.')]);
-        assert_eq!(document.text(), "Q12\nQ34\n56\n78");
+        assert_eq!(document.owned_text(), "Q12\nQ34\n56\n78");
         assert_eq!(commands.register('"').unwrap().text, "ef\ngh");
 
         let mut document = Document::new("ab12\ncd34\nef56\ngh78");
@@ -24374,9 +24373,9 @@ mod tests {
             ],
         );
         assert_eq!(commands.register('"').unwrap().text, "seed");
-        assert!(commands.set_cursor(&document, document.text().find("ef56").unwrap()));
+        assert!(commands.set_cursor(&document, document.owned_text().find("ef56").unwrap()));
         layout_keys(&mut commands, &mut document, 500.0, &[Key::Char('.')]);
-        assert_eq!(document.text(), "Q12\nQ34\n56\n78");
+        assert_eq!(document.owned_text(), "Q12\nQ34\n56\n78");
         assert_eq!(
             commands.register('"').unwrap().text,
             "seed",
@@ -24394,10 +24393,10 @@ mod tests {
             500.0,
             &[Key::Ctrl('v'), Key::Char('j'), Key::Char('J')],
         );
-        assert_eq!(document.text(), "a b\nc\nd");
-        assert!(commands.set_cursor(&document, document.text().find("c\nd").unwrap()));
+        assert_eq!(document.owned_text(), "a b\nc\nd");
+        assert!(commands.set_cursor(&document, document.owned_text().find("c\nd").unwrap()));
         layout_keys(&mut commands, &mut document, 500.0, &[Key::Char('.')]);
-        assert_eq!(document.text(), "a b\nc d");
+        assert_eq!(document.owned_text(), "a b\nc d");
 
         let mut document = Document::new("a\nb\nc\nd");
         let mut commands = CommandInterpreter::new();
@@ -24412,17 +24411,17 @@ mod tests {
                 Key::Char('J'),
             ],
         );
-        assert_eq!(document.text(), "ab\nc\nd");
-        assert!(commands.set_cursor(&document, document.text().find("c\nd").unwrap()));
+        assert_eq!(document.owned_text(), "ab\nc\nd");
+        assert!(commands.set_cursor(&document, document.owned_text().find("c\nd").unwrap()));
         layout_keys(&mut commands, &mut document, 500.0, &[Key::Char('.')]);
-        assert_eq!(document.text(), "ab\ncd");
+        assert_eq!(document.owned_text(), "ab\ncd");
     }
 
     #[test]
     fn visual_block_dot_rehits_wrapped_visual_rows() {
         let mut document = Document::new("aa aa aa aa aa aa aa aa aa aa");
         let mut commands = CommandInterpreter::new();
-        let before = document.text().to_owned();
+        let before = document.owned_text();
         layout_keys(
             &mut commands,
             &mut document,
@@ -24435,7 +24434,7 @@ mod tests {
             ],
         );
         let after_source_uppercase = document
-            .text()
+            .owned_text()
             .chars()
             .filter(|character| character.is_uppercase())
             .count();
@@ -24450,20 +24449,20 @@ mod tests {
                 .start
         };
         assert!(commands.set_cursor(&document, destination));
-        let after_source = document.text().to_owned();
+        let after_source = document.owned_text();
         layout_keys(&mut commands, &mut document, 45.0, &[Key::Char('.')]);
         assert!(
             document
-                .text()
+                .owned_text()
                 .chars()
                 .filter(|character| character.is_uppercase())
                 .count()
                 > after_source_uppercase
         );
         assert!(document.undo());
-        assert_eq!(document.text(), after_source);
+        assert_eq!(document.owned_text(), after_source);
         assert!(document.undo());
-        assert_eq!(document.text(), before);
+        assert_eq!(document.owned_text(), before);
     }
 
     #[test]
@@ -24478,11 +24477,11 @@ mod tests {
             500.0,
             &[Key::Ctrl('v'), Key::Char('r'), Key::Char('a')],
         );
-        assert_eq!(document.text(), "abcd\nefgh");
-        assert!(commands.set_cursor(&document, document.text().find("efgh").unwrap()));
+        assert_eq!(document.owned_text(), "abcd\nefgh");
+        assert!(commands.set_cursor(&document, document.owned_text().find("efgh").unwrap()));
         layout_keys(&mut commands, &mut document, 500.0, &[Key::Char('.')]);
         assert_eq!(
-            document.text(),
+            document.owned_text(),
             "abcd\nafgh",
             "a successful same-character r replaces the older x recipe"
         );
@@ -24498,10 +24497,10 @@ mod tests {
             &[Key::Ctrl('v'), Key::Char('I')],
         );
         key(&mut commands, &mut document, Key::Escape);
-        assert!(commands.set_cursor(&document, document.text().find("efgh").unwrap()));
+        assert!(commands.set_cursor(&document, document.owned_text().find("efgh").unwrap()));
         layout_keys(&mut commands, &mut document, 500.0, &[Key::Char('.')]);
         assert_eq!(
-            document.text(),
+            document.owned_text(),
             "abcd\nefgh",
             "an empty block Insert publishes an explicit no-op"
         );
@@ -24524,10 +24523,10 @@ mod tests {
                 Key::Char('p'),
             ],
         );
-        assert!(commands.set_cursor(&document, document.text().find("efgh").unwrap()));
+        assert!(commands.set_cursor(&document, document.owned_text().find("efgh").unwrap()));
         layout_keys(&mut commands, &mut document, 500.0, &[Key::Char('.')]);
         assert_eq!(
-            document.text(),
+            document.owned_text(),
             "abcd\nfgh",
             "a byte-identical block put still records its block-delete repeat"
         );
@@ -24571,7 +24570,7 @@ mod tests {
                 ..
             })
         ));
-        assert_eq!(document.text(), "a\nb");
+        assert_eq!(document.owned_text(), "a\nb");
         assert_eq!(document.source_bytes(), b"a\nb");
         assert_eq!(document.revision(), revision);
         assert_eq!(commands.mode(), Mode::Normal);
@@ -24596,7 +24595,7 @@ mod tests {
         }
         let replaced = layout_key(&mut commands, &mut document, &mut context, Key::Char('X'));
         assert!(replaced.document_changed);
-        assert_eq!(document.text(), "XX\nXX");
+        assert_eq!(document.owned_text(), "XX\nXX");
         assert!(document.undo(), "all per-grapheme replacements are atomic");
         assert!(!document.undo());
 
@@ -24617,7 +24616,7 @@ mod tests {
         let noop = layout_key(&mut commands, &mut document, &mut context, Key::Char('a'));
         assert!(!noop.document_changed);
         assert_eq!(document.revision(), before_revision);
-        assert_eq!(document.text(), "aa\naa");
+        assert_eq!(document.owned_text(), "aa\naa");
         assert!(!document.undo());
     }
 
@@ -24667,7 +24666,7 @@ mod tests {
         ] {
             layout_key(&mut commands, &mut document, &mut context, key);
         }
-        assert_eq!(document.text(), "abQQ\nx\nwxQQ");
+        assert_eq!(document.owned_text(), "abQQ\nx\nwxQQ");
         assert!(document.undo());
         assert!(!document.undo());
     }
@@ -24675,7 +24674,7 @@ mod tests {
     #[test]
     fn saturated_visual_block_counts_report_errors_without_mutation() {
         let mut document = Document::new("ab\ncd");
-        let original = document.text().to_owned();
+        let original = document.owned_text();
         let mut commands = CommandInterpreter::new();
         let snapshot = layout_snapshot(&document, 500.0);
         let mut context =
@@ -24689,7 +24688,7 @@ mod tests {
             output.status,
             CommandStatus::CountError(CountError::Overflow)
         );
-        assert_eq!(document.text(), original);
+        assert_eq!(document.owned_text(), original);
         assert_eq!(commands.mode(), Mode::VisualBlock);
         assert_eq!(commands.visual_block_insert_payload(), None);
         assert!(!document.undo());
@@ -24713,7 +24712,7 @@ mod tests {
             output.status,
             CommandStatus::CountError(CountError::Overflow)
         );
-        assert_eq!(document.text(), "ab\ncd");
+        assert_eq!(document.owned_text(), "ab\ncd");
         assert_eq!(commands.mode(), Mode::VisualBlock);
         assert!(!document.undo());
 
@@ -24731,22 +24730,22 @@ mod tests {
             output.status,
             CommandStatus::CountError(CountError::Overflow)
         );
-        assert_eq!(document.text(), "ab");
+        assert_eq!(document.owned_text(), "ab");
         assert_eq!(commands.mode(), Mode::VisualBlock);
         // The failed replacement retired its pending key. X now performs its
         // ordinary Visual Block deletion instead of becoming replacement text.
         let output = layout_key(&mut commands, &mut document, &mut context, Key::Char('X'));
         assert!(output.document_changed);
-        assert_eq!(document.text(), "b");
+        assert_eq!(document.owned_text(), "b");
         assert_eq!(commands.mode(), Mode::Normal);
         assert!(document.undo());
-        assert_eq!(document.text(), "ab");
+        assert_eq!(document.owned_text(), "ab");
     }
 
     #[test]
     fn visual_block_insert_is_deferred_counted_and_one_undo_unit() {
         let mut document = Document::new("abcd\nefgh");
-        let original = document.text().to_owned();
+        let original = document.owned_text();
         let mut commands = CommandInterpreter::new();
         let snapshot = layout_snapshot(&document, 500.0);
         let mut context =
@@ -24767,19 +24766,19 @@ mod tests {
             Some(VisualBlockInsertKind::Insert)
         );
         assert_eq!(commands.visual_block_insert_payload(), Some(""));
-        assert_eq!(document.text(), original, "payload collection is deferred");
+        assert_eq!(document.owned_text(), original, "payload collection is deferred");
 
         commands
             .handle(&mut document, InputEvent::Text("X".into()))
             .unwrap();
         assert_eq!(commands.visual_block_insert_payload(), Some("X"));
-        assert_eq!(document.text(), original);
+        assert_eq!(document.owned_text(), original);
         let committed = key(&mut commands, &mut document, Key::Escape);
         assert!(committed.document_changed);
-        assert_eq!(document.text(), "XXabcd\nXXefgh");
+        assert_eq!(document.owned_text(), "XXabcd\nXXefgh");
         assert_eq!(commands.mode(), Mode::Normal);
         assert!(document.undo());
-        assert_eq!(document.text(), original);
+        assert_eq!(document.owned_text(), original);
         assert!(
             !document.undo(),
             "all row insertions share one history node"
@@ -24816,7 +24815,7 @@ mod tests {
             .handle(&mut document, InputEvent::Text("Q".into()))
             .unwrap();
         key(&mut commands, &mut document, Key::Escape);
-        assert_eq!(document.text(), "abQcd\nx\nwxQyz");
+        assert_eq!(document.owned_text(), "abQcd\nx\nwxQyz");
         assert!(document.undo());
 
         let snapshot = layout_snapshot(&document, 500.0);
@@ -24828,9 +24827,9 @@ mod tests {
             .handle(&mut document, InputEvent::Text("Q".into()))
             .unwrap();
         key(&mut commands, &mut document, Key::Escape);
-        assert_eq!(document.text(), "abcdQ\nxQ\nwxyzQ");
+        assert_eq!(document.owned_text(), "abcdQ\nxQ\nwxyzQ");
         assert!(document.undo());
-        assert_eq!(document.text(), "abcd\nx\nwxyz");
+        assert_eq!(document.owned_text(), "abcd\nx\nwxyz");
     }
 
     #[test]
@@ -24865,15 +24864,15 @@ mod tests {
         key(&mut commands, &mut document, Key::Ctrl('r'));
         key(&mut commands, &mut document, Key::Char('b'));
         assert_eq!(commands.visual_block_insert_payload(), Some("Z"));
-        assert_eq!(document.text(), "abcd\nefgh");
+        assert_eq!(document.owned_text(), "abcd\nefgh");
         key(&mut commands, &mut document, Key::Escape);
 
-        assert_eq!(document.text(), "Zd\nZh");
+        assert_eq!(document.owned_text(), "Zd\nZh");
         let captured = commands.register('a').unwrap();
         assert_eq!(captured.kind, RegisterKind::Blockwise);
         assert_eq!(captured.text, "abc\nefg");
         assert!(document.undo());
-        assert_eq!(document.text(), "abcd\nefgh");
+        assert_eq!(document.owned_text(), "abcd\nefgh");
     }
 
     #[test]
@@ -24899,7 +24898,7 @@ mod tests {
             line_break.status,
             CommandStatus::Unsupported(ref message) if message.contains("hard line break")
         ));
-        assert_eq!(document.text(), "ab\ncd");
+        assert_eq!(document.owned_text(), "ab\ncd");
 
         commands
             .handle(&mut document, InputEvent::Text("😀".into()))
@@ -24912,15 +24911,15 @@ mod tests {
                 ..
             })
         ));
-        assert_eq!(document.text(), "ab\ncd");
+        assert_eq!(document.owned_text(), "ab\ncd");
         assert_eq!(commands.mode(), Mode::Insert);
         assert_eq!(commands.visual_block_insert_payload(), Some("😀"));
 
         key(&mut commands, &mut document, Key::Backspace);
         key(&mut commands, &mut document, Key::Escape);
-        assert_eq!(document.text(), "\n");
+        assert_eq!(document.owned_text(), "\n");
         assert!(document.undo());
-        assert_eq!(document.text(), "ab\ncd");
+        assert_eq!(document.owned_text(), "ab\ncd");
     }
 
     #[test]
@@ -24945,14 +24944,14 @@ mod tests {
         ] {
             layout_key(&mut commands, &mut document, &mut context, key);
         }
-        assert_eq!(document.text(), "QQd\nQQh");
+        assert_eq!(document.owned_text(), "QQd\nQQh");
         assert_eq!(
             commands.register('"').unwrap().kind,
             RegisterKind::Blockwise
         );
         assert_eq!(commands.register('"').unwrap().text, "abc\nefg");
         assert!(document.undo());
-        assert_eq!(document.text(), "abcd\nefgh");
+        assert_eq!(document.owned_text(), "abcd\nefgh");
 
         commands
             .registers
@@ -24974,7 +24973,7 @@ mod tests {
         ] {
             layout_key(&mut commands, &mut document, &mut context, key);
         }
-        assert_eq!(document.text(), "Qd\nQh");
+        assert_eq!(document.owned_text(), "Qd\nQh");
         assert_eq!(commands.register('"').unwrap().text, "keep");
         assert!(document.undo());
         assert!(!document.undo());
@@ -25019,7 +25018,7 @@ mod tests {
         ] {
             layout_key(&mut commands, &mut document, &mut context, key);
         }
-        assert_eq!(document.text(), "aabc\neefg");
+        assert_eq!(document.owned_text(), "aabc\neefg");
         assert!(document.undo());
 
         commands
@@ -25040,9 +25039,9 @@ mod tests {
         let output = layout_key(&mut commands, &mut document, &mut context, Key::Char('p'));
         assert_eq!(output.status, CommandStatus::Complete);
         assert_eq!(commands.mode(), Mode::Normal);
-        assert_eq!(document.text(), "aoned\netwoh\nthree");
+        assert_eq!(document.owned_text(), "aoned\netwoh\nthree");
         assert!(document.undo());
-        assert_eq!(document.text(), "abcd\nefgh");
+        assert_eq!(document.owned_text(), "abcd\nefgh");
     }
 
     #[test]
@@ -25069,7 +25068,7 @@ mod tests {
         ] {
             layout_key(&mut commands, &mut document, &mut context, key);
         }
-        assert_eq!(document.text(), "ab         cd\nab         ef");
+        assert_eq!(document.owned_text(), "ab         cd\nab         ef");
         assert!(document.undo());
         assert!(!document.undo());
 
@@ -25094,7 +25093,7 @@ mod tests {
         ] {
             layout_key(&mut commands, &mut document, &mut context, key);
         }
-        assert_eq!(document.text(), "ab  cd\nabef");
+        assert_eq!(document.owned_text(), "ab  cd\nabef");
         assert!(document.undo());
 
         let mut document = Document::new("    one\n  two");
@@ -25116,7 +25115,7 @@ mod tests {
         ] {
             layout_key(&mut commands, &mut document, &mut context, key);
         }
-        assert_eq!(document.text(), "one\ntwo");
+        assert_eq!(document.owned_text(), "one\ntwo");
         assert!(document.undo());
         assert!(!document.undo());
     }
@@ -25155,7 +25154,7 @@ mod tests {
             positions[1] % 5,
             "the same x intersects different proportional character columns"
         );
-        let mut expected = document.text().to_owned();
+        let mut expected = document.owned_text();
         for at in positions.iter().rev() {
             expected.insert(*at, 'X');
         }
@@ -25164,7 +25163,7 @@ mod tests {
             .handle(&mut document, InputEvent::Text("X".into()))
             .unwrap();
         key(&mut commands, &mut document, Key::Escape);
-        assert_eq!(document.text(), expected);
+        assert_eq!(document.owned_text(), expected);
         assert!(document.undo());
 
         let mut document = Document::new("one two three four five");
@@ -25195,12 +25194,12 @@ mod tests {
             .filter(|row| row.ranges.iter().any(|range| !range.is_empty()))
             .map(|row| row.visual_left.point.text_offset)
             .collect::<Vec<_>>();
-        let mut expected = document.text().to_owned();
+        let mut expected = document.owned_text();
         for at in positions.iter().rev() {
             expected.insert_str(*at, "    ");
         }
         layout_key(&mut commands, &mut document, &mut context, Key::Char('>'));
-        assert_eq!(document.text(), expected);
+        assert_eq!(document.owned_text(), expected);
         assert!(document.undo());
         assert!(!document.undo());
     }
@@ -25227,7 +25226,7 @@ mod tests {
         ] {
             layout_key(&mut commands, &mut document, &mut context, key);
         }
-        assert_eq!(document.text(), "iQ\nQWW");
+        assert_eq!(document.owned_text(), "iQ\nQWW");
         assert!(document.undo());
         assert!(!document.undo());
 
@@ -25252,7 +25251,7 @@ mod tests {
             .iter()
             .map(|row| row.visual_right.point.text_offset)
             .collect::<Vec<_>>();
-        let mut expected = document.text().to_owned();
+        let mut expected = document.owned_text();
         insertion_offsets.sort_unstable();
         for offset in insertion_offsets.into_iter().rev() {
             expected.insert(offset, 'X');
@@ -25262,7 +25261,7 @@ mod tests {
             .handle(&mut document, InputEvent::Text("X".into()))
             .unwrap();
         key(&mut commands, &mut document, Key::Escape);
-        assert_eq!(document.text(), expected);
+        assert_eq!(document.owned_text(), expected);
         assert!(document.undo());
         assert!(!document.undo());
     }
@@ -25346,9 +25345,9 @@ mod tests {
         let mut document = Document::new("one two");
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut document, "vllU");
-        assert_eq!(document.text(), "ONE two");
+        assert_eq!(document.owned_text(), "ONE two");
         keys(&mut commands, &mut document, "u");
-        assert_eq!(document.text(), "one two");
+        assert_eq!(document.owned_text(), "one two");
     }
 
     #[test]
@@ -25362,11 +25361,11 @@ mod tests {
             })
             .unwrap();
         keys(&mut commands, &mut document, "dw.");
-        assert_eq!(document.text(), "three four");
+        assert_eq!(document.owned_text(), "three four");
         keys(&mut commands, &mut document, "2.");
-        assert_eq!(document.text(), "");
+        assert_eq!(document.owned_text(), "");
         keys(&mut commands, &mut document, "u");
-        assert_eq!(document.text(), "three four", "one dot is one undo unit");
+        assert_eq!(document.owned_text(), "three four", "one dot is one undo unit");
 
         let mut document = Document::new("one two three four");
         let mut commands = CommandInterpreter::new();
@@ -25379,9 +25378,9 @@ mod tests {
         keys(&mut commands, &mut document, "cwX");
         key(&mut commands, &mut document, Key::Escape);
         keys(&mut commands, &mut document, "w.");
-        assert_eq!(document.text(), "X X three four");
+        assert_eq!(document.owned_text(), "X X three four");
         keys(&mut commands, &mut document, "u");
-        assert_eq!(document.text(), "X two three four");
+        assert_eq!(document.owned_text(), "X two three four");
 
         let mut document = Document::new("a\nb");
         let mut commands = CommandInterpreter::new();
@@ -25392,7 +25391,7 @@ mod tests {
             })
             .unwrap();
         keys(&mut commands, &mut document, ">>j.");
-        assert_eq!(document.text(), "    a\n    b");
+        assert_eq!(document.owned_text(), "    a\n    b");
 
         let mut document = Document::new("one two");
         let mut commands = CommandInterpreter::new();
@@ -25403,7 +25402,7 @@ mod tests {
             })
             .unwrap();
         keys(&mut commands, &mut document, "gUiww.");
-        assert_eq!(document.text(), "ONE TWO");
+        assert_eq!(document.owned_text(), "ONE TWO");
 
         let mut document = Document::new("one two");
         let mut commands = CommandInterpreter::new();
@@ -25414,10 +25413,10 @@ mod tests {
             })
             .unwrap();
         keys(&mut commands, &mut document, "\"adw.");
-        assert_eq!(document.text(), "");
+        assert_eq!(document.owned_text(), "");
         assert_eq!(commands.register('a').unwrap().text, "two");
         keys(&mut commands, &mut document, "u");
-        assert_eq!(document.text(), "two");
+        assert_eq!(document.owned_text(), "two");
     }
 
     #[test]
@@ -25426,9 +25425,9 @@ mod tests {
         let mut commands = CommandInterpreter::new();
 
         keys(&mut commands, &mut document, "2x1.");
-        assert_eq!(document.text(), "def");
+        assert_eq!(document.owned_text(), "def");
         keys(&mut commands, &mut document, ".");
-        assert_eq!(document.text(), "f", "plain dot retains the recorded count");
+        assert_eq!(document.owned_text(), "f", "plain dot retains the recorded count");
     }
 
     #[test]
@@ -25439,18 +25438,18 @@ mod tests {
             .registers
             .yank(Some('a'), RegisterValue::characterwise("X"));
         keys(&mut commands, &mut document, "\"ap.2.");
-        assert_eq!(document.text(), "aXXXXb");
+        assert_eq!(document.owned_text(), "aXXXXb");
         keys(&mut commands, &mut document, "u");
-        assert_eq!(document.text(), "aXXb");
+        assert_eq!(document.owned_text(), "aXXb");
 
         let mut document = Document::new("a");
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut document, "ox");
         key(&mut commands, &mut document, Key::Escape);
         keys(&mut commands, &mut document, ".");
-        assert_eq!(document.text(), "a\nx\nx\n");
+        assert_eq!(document.owned_text(), "a\nx\nx\n");
         keys(&mut commands, &mut document, "u");
-        assert_eq!(document.text(), "a\nx\n");
+        assert_eq!(document.owned_text(), "a\nx\n");
     }
 
     #[test]
@@ -25471,7 +25470,7 @@ mod tests {
                 );
                 assert_eq!(commands.cursor(), 0);
                 assert!(commands.last_search.is_none());
-                assert_eq!(document.text(), "one one");
+                assert_eq!(document.owned_text(), "one one");
             }
         }
     }
@@ -25493,7 +25492,7 @@ mod tests {
         assert!(commands.set_cursor(&document, 0));
         keys(&mut commands, &mut document, "@a");
         assert_eq!(
-            document.text(),
+            document.owned_text(),
             "bc",
             "text overwrite changes macro playback"
         );
@@ -25504,20 +25503,20 @@ mod tests {
         let mut document = Document::new("a\nb\nc");
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut document, "d+");
-        assert_eq!(document.text(), "c");
+        assert_eq!(document.owned_text(), "c");
         keys(&mut commands, &mut document, "u");
         keys(&mut commands, &mut document, "jd-");
-        assert_eq!(document.text(), "c");
+        assert_eq!(document.owned_text(), "c");
 
         let mut document = Document::new("abcdef");
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut document, "4ld3|");
-        assert_eq!(document.text(), "abef");
+        assert_eq!(document.owned_text(), "abef");
         keys(&mut commands, &mut document, "l");
         key(&mut commands, &mut document, Key::Backspace);
         keys(&mut commands, &mut document, "d");
         key(&mut commands, &mut document, Key::Backspace);
-        assert_eq!(document.text(), "aef");
+        assert_eq!(document.owned_text(), "aef");
     }
 
     #[test]
@@ -25548,10 +25547,10 @@ mod tests {
 
         keys(&mut commands, &mut document, "\"a2cwX");
         key(&mut commands, &mut document, Key::Escape);
-        assert_eq!(document.text(), "X three four");
+        assert_eq!(document.owned_text(), "X three four");
         assert_eq!(commands.register('a').unwrap().text, "one two");
         assert!(document.undo());
-        assert_eq!(document.text(), "one two three four");
+        assert_eq!(document.owned_text(), "one two three four");
         assert!(
             !document.undo(),
             "the change and insertion are one undo unit"
@@ -25562,14 +25561,14 @@ mod tests {
         assert!(commands.set_cursor(&document, 3));
         keys(&mut commands, &mut document, "cwX");
         key(&mut commands, &mut document, Key::Escape);
-        assert_eq!(document.text(), "oneXtwo");
+        assert_eq!(document.owned_text(), "oneXtwo");
         assert_eq!(commands.register('"').unwrap().text, " ");
 
         let mut document = Document::new("one,two three four");
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut document, "2cWX");
         key(&mut commands, &mut document, Key::Escape);
-        assert_eq!(document.text(), "X four");
+        assert_eq!(document.owned_text(), "X four");
         assert_eq!(commands.register('"').unwrap().text, "one,two three");
     }
 
@@ -25581,10 +25580,10 @@ mod tests {
         keys(&mut commands, &mut document, "\"a2cwX");
         key(&mut commands, &mut document, Key::Escape);
         keys(&mut commands, &mut document, "w.");
-        assert_eq!(document.text(), "X X");
+        assert_eq!(document.owned_text(), "X X");
         assert_eq!(commands.register('a').unwrap().text, "three four");
         assert!(document.undo());
-        assert_eq!(document.text(), "X three four");
+        assert_eq!(document.owned_text(), "X three four");
     }
 
     #[test]
@@ -25602,10 +25601,10 @@ mod tests {
                 .handle(&mut document, InputEvent::text("X"))
                 .unwrap();
             key(&mut commands, &mut document, Key::Escape);
-            assert_eq!(document.text(), expected, "{command}");
+            assert_eq!(document.owned_text(), expected, "{command}");
             assert_eq!(commands.cursor(), cursor, "{command}");
             assert!(document.undo(), "{command}");
-            assert_eq!(document.text(), original, "{command}");
+            assert_eq!(document.owned_text(), original, "{command}");
             assert!(!document.undo(), "{command} must be one undo unit");
         }
 
@@ -25616,10 +25615,10 @@ mod tests {
             .handle(&mut document, InputEvent::text("XY"))
             .unwrap();
         key(&mut commands, &mut document, Key::Escape);
-        assert_eq!(document.text(), "XYXYXYghij");
+        assert_eq!(document.owned_text(), "XYXYXYghij");
         assert_eq!(commands.cursor(), 5);
         assert!(document.undo());
-        assert_eq!(document.text(), "abcdefghij");
+        assert_eq!(document.owned_text(), "abcdefghij");
         assert!(!document.undo());
     }
 
@@ -25636,10 +25635,10 @@ mod tests {
                 .handle(&mut document, InputEvent::text("X"))
                 .unwrap();
             key(&mut commands, &mut document, Key::Escape);
-            assert_eq!(document.text(), expected, "{command}");
+            assert_eq!(document.owned_text(), expected, "{command}");
             assert_eq!(commands.cursor(), cursor, "{command}");
             assert!(document.undo(), "{command}");
-            assert_eq!(document.text(), "one\ntwo", "{command}");
+            assert_eq!(document.owned_text(), "one\ntwo", "{command}");
             assert!(!document.undo(), "{command} must be one undo unit");
         }
 
@@ -25648,9 +25647,9 @@ mod tests {
         keys(&mut commands, &mut document, "2oX");
         key(&mut commands, &mut document, Key::Escape);
         keys(&mut commands, &mut document, ".");
-        assert_eq!(document.text(), "one\nX\nX\nX\nX\ntwo");
+        assert_eq!(document.owned_text(), "one\nX\nX\nX\nX\ntwo");
         assert!(document.undo());
-        assert_eq!(document.text(), "one\nX\nX\ntwo");
+        assert_eq!(document.owned_text(), "one\nX\nX\ntwo");
     }
 
     #[test]
@@ -25658,20 +25657,20 @@ mod tests {
         let original = "1\n2\n3\n4\n5\n6\n7\n8\n9\n10";
         let mut document = Document::new(original);
         let mut commands = CommandInterpreter::new();
-        assert!(commands.set_cursor(&document, nth_line_start(document.text(), 4)));
+        assert!(commands.set_cursor(&document, nth_line_start(&document.owned_text(), 4)));
         keys(&mut commands, &mut document, "2d3G");
-        assert_eq!(document.text(), "1\n2\n3\n7\n8\n9\n10");
+        assert_eq!(document.owned_text(), "1\n2\n3\n7\n8\n9\n10");
         assert_eq!(commands.register('1').unwrap().text, "4\n5\n6\n");
         assert!(document.undo());
 
-        assert!(commands.set_cursor(&document, nth_line_start(document.text(), 4)));
+        assert!(commands.set_cursor(&document, nth_line_start(&document.owned_text(), 4)));
         keys(&mut commands, &mut document, "d2G");
-        assert_eq!(document.text(), "1\n5\n6\n7\n8\n9\n10");
+        assert_eq!(document.owned_text(), "1\n5\n6\n7\n8\n9\n10");
         assert!(document.undo());
 
-        assert!(commands.set_cursor(&document, nth_line_start(document.text(), 8)));
+        assert!(commands.set_cursor(&document, nth_line_start(&document.owned_text(), 8)));
         keys(&mut commands, &mut document, "2d25%");
-        assert_eq!(document.text(), "1\n2\n3\n4\n9\n10");
+        assert_eq!(document.owned_text(), "1\n2\n3\n4\n9\n10");
         assert_eq!(commands.register('1').unwrap().text, "5\n6\n7\n8\n");
 
         let mut document = Document::new(original);
@@ -25682,13 +25681,13 @@ mod tests {
             output.status,
             CommandStatus::Error(ref message) if message.contains("between 1 and 100")
         ));
-        assert_eq!(document.text(), original);
+        assert_eq!(document.owned_text(), original);
         assert_eq!(document.revision(), revision);
         assert!(commands.register('1').is_none());
 
         let output = keys(&mut commands, &mut document, "101%");
         assert!(matches!(output.status, CommandStatus::Error(_)));
-        assert_eq!(document.text(), original);
+        assert_eq!(document.owned_text(), original);
     }
 
     #[test]
@@ -25712,7 +25711,7 @@ mod tests {
         key(&mut commands, &mut document, Key::Ctrl('o'));
         assert_eq!(commands.cursor(), 0);
         key(&mut commands, &mut document, Key::Ctrl('i'));
-        assert_eq!(commands.cursor(), document.text().find("body").unwrap());
+        assert_eq!(commands.cursor(), document.owned_text().find("body").unwrap());
     }
 
     #[test]
@@ -25734,22 +25733,22 @@ mod tests {
         let mut document = Document::new("ab cd");
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut document, "~");
-        assert_eq!(document.text(), "Ab cd");
+        assert_eq!(document.owned_text(), "Ab cd");
         assert_eq!(commands.cursor(), 1);
         keys(&mut commands, &mut document, "2~");
-        assert_eq!(document.text(), "AB cd");
+        assert_eq!(document.owned_text(), "AB cd");
         assert_eq!(commands.cursor(), 3);
 
         let mut document = Document::new("one\ntwo");
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut document, "J");
-        assert_eq!(document.text(), "one two");
+        assert_eq!(document.owned_text(), "one two");
         assert_eq!(commands.cursor(), 3);
 
         let mut document = Document::new("one\ntwo");
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut document, "gJ");
-        assert_eq!(document.text(), "onetwo");
+        assert_eq!(document.owned_text(), "onetwo");
         assert_eq!(commands.cursor(), 3);
 
         for (command, expected, cursor) in [
@@ -25765,7 +25764,7 @@ mod tests {
                 .registers
                 .yank(Some('a'), RegisterValue::characterwise("XY"));
             keys(&mut commands, &mut document, command);
-            assert_eq!(document.text(), expected, "{command}");
+            assert_eq!(document.owned_text(), expected, "{command}");
             assert_eq!(commands.cursor(), cursor, "{command}");
         }
 
@@ -25775,7 +25774,7 @@ mod tests {
             .registers
             .yank(Some('a'), RegisterValue::linewise("  X\n"));
         keys(&mut commands, &mut document, "\"ap");
-        assert_eq!(document.text(), "one\n  X\ntwo");
+        assert_eq!(document.owned_text(), "one\n  X\ntwo");
         assert_eq!(commands.cursor(), 6);
 
         let mut document = Document::new("one\ntwo");
@@ -25802,7 +25801,7 @@ mod tests {
             output.status,
             CommandStatus::CountError(CountError::Overflow)
         );
-        assert_eq!(document.text(), "ab");
+        assert_eq!(document.owned_text(), "ab");
         assert_eq!(document.revision(), revision);
 
         let output = keys(&mut commands, &mut document, &format!("{huge}i"));
@@ -25811,19 +25810,19 @@ mod tests {
             CommandStatus::CountError(CountError::Overflow)
         );
         assert_eq!(commands.mode(), Mode::Normal);
-        assert_eq!(document.text(), "ab");
+        assert_eq!(document.owned_text(), "ab");
 
         keys(&mut commands, &mut document, "iX");
         key(&mut commands, &mut document, Key::Escape);
         assert!(commands.set_cursor(&document, 2));
-        let before = document.text().to_owned();
+        let before = document.owned_text();
         let revision = document.revision();
         let output = keys(&mut commands, &mut document, &format!("{huge}."));
         assert_eq!(
             output.status,
             CommandStatus::CountError(CountError::Overflow)
         );
-        assert_eq!(document.text(), before);
+        assert_eq!(document.owned_text(), before);
         assert_eq!(document.revision(), revision);
     }
 
@@ -25853,7 +25852,7 @@ mod tests {
             CommandStatus::CountError(CountError::Overflow)
         );
         assert_eq!(commands.cursor(), 4);
-        assert_eq!(document.text(), "one two three");
+        assert_eq!(document.owned_text(), "one two three");
         assert_eq!(document.revision(), revision);
         assert!(!document.undo());
 
@@ -25871,7 +25870,7 @@ mod tests {
             output.status,
             CommandStatus::CountError(CountError::Overflow)
         );
-        assert_eq!(document.text(), "one two three");
+        assert_eq!(document.owned_text(), "one two three");
         assert_eq!(document.revision(), revision);
     }
 
@@ -25915,7 +25914,7 @@ mod tests {
         let mut commands = CommandInterpreter::new();
         let output = keys(&mut commands, &mut document, &format!("d{maximum}w"));
         assert_eq!(output.status, CommandStatus::Complete);
-        assert_eq!(document.text(), "");
+        assert_eq!(document.owned_text(), "");
 
         let mut document = Document::new("ab");
         let mut commands = CommandInterpreter::new();
@@ -25925,7 +25924,7 @@ mod tests {
         let revision = document.revision();
         let output = keys(&mut commands, &mut document, &format!("\"a{maximum}p"));
         assert_eq!(output.status, CommandStatus::Complete);
-        assert_eq!(document.text(), "ab");
+        assert_eq!(document.owned_text(), "ab");
         assert_eq!(document.revision(), revision);
     }
 
@@ -25980,7 +25979,7 @@ mod tests {
 
         assert_eq!(output.status, CommandStatus::Complete);
         assert!(output.document_changed);
-        assert_eq!(document.text(), "c");
+        assert_eq!(document.owned_text(), "c");
         let outcome = output
             .ex_outcome
             .as_ref()
@@ -25999,7 +25998,7 @@ mod tests {
         assert_eq!(transactions[0].summary().source_patches().len(), 1);
         assert_eq!(transactions[1].summary().source_patches().len(), 1);
         assert!(document.undo(), "the macro remains one undo unit");
-        assert_eq!(document.text(), "a\nb\nc");
+        assert_eq!(document.owned_text(), "a\nb\nc");
     }
 
     #[test]
@@ -26020,9 +26019,9 @@ mod tests {
             .handle(&mut document, InputEvent::text("X"))
             .unwrap();
         key(&mut commands, &mut document, Key::Escape);
-        assert_eq!(document.text(), "\tXab");
+        assert_eq!(document.owned_text(), "\tXab");
         assert!(document.undo());
-        assert_eq!(document.text(), "ab");
+        assert_eq!(document.owned_text(), "ab");
         assert!(!document.undo());
 
         let mut document = Document::new("ab");
@@ -26041,9 +26040,9 @@ mod tests {
             .handle(&mut document, InputEvent::text("X"))
             .unwrap();
         key(&mut commands, &mut document, Key::Escape);
-        assert_eq!(document.text(), "\tX");
+        assert_eq!(document.owned_text(), "\tX");
         assert!(document.undo());
-        assert_eq!(document.text(), "ab");
+        assert_eq!(document.owned_text(), "ab");
         assert!(!document.undo());
     }
 
@@ -26057,7 +26056,7 @@ mod tests {
             .handle(&mut document, InputEvent::text(combined))
             .unwrap();
         assert_eq!(replaced.status, CommandStatus::Complete);
-        assert_eq!(document.text(), "a\u{301}y");
+        assert_eq!(document.owned_text(), "a\u{301}y");
 
         let mut document = Document::new("x a\u{301} y");
         let mut commands = CommandInterpreter::new();
@@ -26073,7 +26072,7 @@ mod tests {
         commands
             .handle(&mut document, InputEvent::text(combined))
             .unwrap();
-        assert_eq!(document.text(), "a\u{301}a\u{301}");
+        assert_eq!(document.owned_text(), "a\u{301}a\u{301}");
 
         let mut document = Document::new("ab\ncd");
         let mut commands = CommandInterpreter::new();
@@ -26086,7 +26085,7 @@ mod tests {
         commands
             .handle_with_layout(&mut document, InputEvent::text(combined), &mut context)
             .unwrap();
-        assert_eq!(document.text(), "a\u{301}b\na\u{301}d");
+        assert_eq!(document.owned_text(), "a\u{301}b\na\u{301}d");
     }
 
     #[test]
@@ -26095,19 +26094,19 @@ mod tests {
             let mut document = Document::new("Ab C\nDe F");
             let mut commands = CommandInterpreter::new();
             keys(&mut commands, &mut document, command);
-            assert_eq!(document.text(), "aB c\nDe F", "{command}");
+            assert_eq!(document.owned_text(), "aB c\nDe F", "{command}");
         }
         for command in ["guu", "gugu"] {
             let mut document = Document::new("AB C\nDE F");
             let mut commands = CommandInterpreter::new();
             keys(&mut commands, &mut document, command);
-            assert_eq!(document.text(), "ab c\nDE F", "{command}");
+            assert_eq!(document.owned_text(), "ab c\nDE F", "{command}");
         }
         for command in ["2gUU", "2gUgU"] {
             let mut document = Document::new("ab c\nde f\ngh i");
             let mut commands = CommandInterpreter::new();
             keys(&mut commands, &mut document, command);
-            assert_eq!(document.text(), "AB C\nDE F\ngh i", "{command}");
+            assert_eq!(document.owned_text(), "AB C\nDE F\ngh i", "{command}");
         }
     }
 
@@ -26169,17 +26168,17 @@ mod tests {
         };
 
         let mut short = run(RegisterValue::blockwise("XY"), 3, 1);
-        assert_eq!(short.text(), "XYcd\ngh\nkl\nmnop");
+        assert_eq!(short.owned_text(), "XYcd\ngh\nkl\nmnop");
         assert!(short.undo());
-        assert_eq!(short.text(), "abcd\nefgh\nijkl\nmnop");
+        assert_eq!(short.owned_text(), "abcd\nefgh\nijkl\nmnop");
 
         let mut long = run(RegisterValue::blockwise("one\ntwo\nthree"), 2, 1);
-        assert_eq!(long.text(), "onecd\ntwogh\nthreeijkl\nmnop");
+        assert_eq!(long.owned_text(), "onecd\ntwogh\nthreeijkl\nmnop");
         assert!(long.undo());
         assert!(!long.undo());
 
         let counted = run(RegisterValue::blockwise("one\ntwo\nthree"), 2, 2);
-        assert_eq!(counted.text(), "oneonecd\ntwotwogh\nthreethreeijkl\nmnop");
+        assert_eq!(counted.owned_text(), "oneonecd\ntwotwogh\nthreethreeijkl\nmnop");
     }
 
     #[test]
@@ -26202,7 +26201,7 @@ mod tests {
         ] {
             layout_key(&mut commands, &mut document, &mut context, key);
         }
-        assert_eq!(document.text(), "X\nYcd\ngh\nijkl\nmnop");
+        assert_eq!(document.owned_text(), "X\nYcd\ngh\nijkl\nmnop");
         assert_eq!(commands.register('"').unwrap().text, "ab\nef");
         assert_eq!(commands.cursor(), 0);
         assert!(document.undo());
@@ -26232,7 +26231,7 @@ mod tests {
             ] {
                 layout_key(&mut commands, &mut document, &mut context, key);
             }
-            assert_eq!(document.text(), expected, "Visual Block {put}");
+            assert_eq!(document.owned_text(), expected, "Visual Block {put}");
             assert_eq!(commands.cursor(), if put == 'P' { 0 } else { 6 });
             if put == 'P' {
                 assert_eq!(commands.register('"').unwrap().text, "keep");
@@ -26269,7 +26268,7 @@ mod tests {
         ] {
             layout_key(&mut commands, &mut document, &mut context, key);
         }
-        assert_eq!(document.text(), "X\nYb\nX\nYd\nz");
+        assert_eq!(document.owned_text(), "X\nYb\nX\nYd\nz");
         assert_eq!(document.source_bytes(), b"X\nYb\rX\nYd\nz");
         assert_eq!(document.line_count(), 2);
     }
@@ -26292,7 +26291,7 @@ mod tests {
             for key in [Key::Char('"'), Key::Char('a'), Key::Char(command)] {
                 layout_key(&mut commands, &mut document, &mut context, key);
             }
-            assert_eq!(document.text(), expected, "{command}");
+            assert_eq!(document.owned_text(), expected, "{command}");
             assert_eq!(commands.cursor(), cursor, "{command}");
             assert!(document.undo());
             assert!(!document.undo());
@@ -26309,7 +26308,7 @@ mod tests {
         for key in [Key::Char('"'), Key::Char('a'), Key::Char('P')] {
             layout_key(&mut commands, &mut document, &mut context, key);
         }
-        assert_eq!(document.text(), "Xabcd\nYefgh\nijkl\nmnop");
+        assert_eq!(document.owned_text(), "Xabcd\nYefgh\nijkl\nmnop");
 
         assert!(commands.set_cursor(&document, document.line_start(2).unwrap()));
         let snapshot = layout_snapshot(&document, 500.0);
@@ -26317,11 +26316,11 @@ mod tests {
             LayoutCommandContext::new(&snapshot, true, Viewport::new(0.0, 500.0).unwrap());
         layout_key(&mut commands, &mut document, &mut context, Key::Char('2'));
         layout_key(&mut commands, &mut document, &mut context, Key::Char('.'));
-        assert_eq!(document.text(), "Xabcd\nYefgh\nXXijkl\nYYmnop");
+        assert_eq!(document.owned_text(), "Xabcd\nYefgh\nXXijkl\nYYmnop");
         assert!(document.undo());
-        assert_eq!(document.text(), "Xabcd\nYefgh\nijkl\nmnop");
+        assert_eq!(document.owned_text(), "Xabcd\nYefgh\nijkl\nmnop");
         assert!(document.undo());
-        assert_eq!(document.text(), "abcd\nefgh\nijkl\nmnop");
+        assert_eq!(document.owned_text(), "abcd\nefgh\nijkl\nmnop");
 
         for (put, expected, cursor) in [
             ('p', "abcXYd\nefgZZh\nijkl", 12),
@@ -26344,7 +26343,7 @@ mod tests {
             ] {
                 layout_key(&mut commands, &mut document, &mut context, key);
             }
-            assert_eq!(document.text(), expected, "g{put}");
+            assert_eq!(document.owned_text(), expected, "g{put}");
             assert_eq!(commands.cursor(), cursor, "g{put} follows the final row");
         }
     }
@@ -26366,9 +26365,9 @@ mod tests {
         let second = nearest_layout_caret_offset(&snapshot.rows[row + 1], x).unwrap();
         let third = nearest_layout_caret_offset(&snapshot.rows[row + 2], x).unwrap();
         for boundary in [first, second, third] {
-            assert!(is_grapheme_boundary(document.text(), boundary));
+            assert!(is_grapheme_boundary(&document.owned_text(), boundary));
         }
-        let mut expected = document.text().to_owned();
+        let mut expected = document.owned_text();
         for (at, value) in [(third, "Z"), (second, "Y"), (first, "X")] {
             expected.insert_str(at, value);
         }
@@ -26377,7 +26376,7 @@ mod tests {
         for key in [Key::Char('"'), Key::Char('a'), Key::Char('p')] {
             layout_key(&mut commands, &mut document, &mut context, key);
         }
-        assert_eq!(document.text(), expected);
+        assert_eq!(document.owned_text(), expected);
     }
 
     #[test]
@@ -26418,7 +26417,7 @@ mod tests {
             .registers
             .yank(Some('a'), RegisterValue::characterwise("XY"));
         keys(&mut commands, &mut document, "lvl\"ap");
-        assert_eq!(document.text(), "aXYd");
+        assert_eq!(document.owned_text(), "aXYd");
         assert_eq!(commands.cursor(), 2);
         assert_eq!(commands.register('"').unwrap().text, "bc");
         assert_eq!(commands.register('-').unwrap().text, "bc");
@@ -26432,7 +26431,7 @@ mod tests {
             .registers
             .yank(Some('b'), RegisterValue::characterwise("keep"));
         keys(&mut commands, &mut document, "lvl\"aP");
-        assert_eq!(document.text(), "aXYd");
+        assert_eq!(document.owned_text(), "aXYd");
         assert_eq!(commands.cursor(), 2);
         assert_eq!(commands.register('"').unwrap().text, "keep");
         assert!(commands.register('-').is_none());
@@ -26443,7 +26442,7 @@ mod tests {
             .registers
             .yank(Some('a'), RegisterValue::linewise("XX\nYY\n"));
         keys(&mut commands, &mut document, "lvl\"aP");
-        assert_eq!(document.text(), "a\nXX\nYY\nd\nefgh\nijkl");
+        assert_eq!(document.owned_text(), "a\nXX\nYY\nd\nefgh\nijkl");
         assert_eq!(commands.cursor(), 2);
 
         let mut document = Document::new("abcd\nefgh\nijkl");
@@ -26452,7 +26451,7 @@ mod tests {
             .registers
             .yank(Some('a'), RegisterValue::characterwise("XY"));
         keys(&mut commands, &mut document, "Vj\"ap");
-        assert_eq!(document.text(), "XY\nijkl");
+        assert_eq!(document.owned_text(), "XY\nijkl");
         assert_eq!(commands.cursor(), 0);
         assert_eq!(commands.register('1').unwrap().text, "abcd\nefgh\n");
 
@@ -26462,7 +26461,7 @@ mod tests {
             .registers
             .yank(Some('a'), RegisterValue::linewise("XX\nYY\n"));
         keys(&mut commands, &mut document, "Vj\"aP");
-        assert_eq!(document.text(), "XX\nYY\nijkl");
+        assert_eq!(document.owned_text(), "XX\nYY\nijkl");
         assert_eq!(commands.cursor(), 0);
     }
 
@@ -26472,14 +26471,14 @@ mod tests {
         let mut commands = CommandInterpreter::new();
 
         keys(&mut commands, &mut document, "vlrX");
-        assert_eq!(document.text(), "XX😀c xxYYz");
+        assert_eq!(document.owned_text(), "XX😀c xxYYz");
         keys(&mut commands, &mut document, "f l3.");
-        assert_eq!(document.text(), "XX😀c XXYYz");
+        assert_eq!(document.owned_text(), "XX😀c XXYYz");
 
         assert!(document.undo(), "one Visual dot is one undo unit");
-        assert_eq!(document.text(), "XX😀c xxYYz");
+        assert_eq!(document.owned_text(), "XX😀c xxYYz");
         assert!(document.undo());
-        assert_eq!(document.text(), "a\u{301}b😀c xxYYz");
+        assert_eq!(document.owned_text(), "a\u{301}b😀c xxYYz");
     }
 
     #[test]
@@ -26488,14 +26487,14 @@ mod tests {
         let mut commands = CommandInterpreter::new();
 
         keys(&mut commands, &mut document, "2lvj2ld");
-        assert_eq!(document.text(), "abl\nmnopqr\nstuvwx\nyzABCD");
+        assert_eq!(document.owned_text(), "abl\nmnopqr\nstuvwx\nyzABCD");
         keys(&mut commands, &mut document, "2j3.");
-        assert_eq!(document.text(), "abl\nmnopqr\nstD");
+        assert_eq!(document.owned_text(), "abl\nmnopqr\nstD");
 
         assert!(document.undo());
-        assert_eq!(document.text(), "abl\nmnopqr\nstuvwx\nyzABCD");
+        assert_eq!(document.owned_text(), "abl\nmnopqr\nstuvwx\nyzABCD");
         assert!(document.undo());
-        assert_eq!(document.text(), "abcdef\nghijkl\nmnopqr\nstuvwx\nyzABCD");
+        assert_eq!(document.owned_text(), "abcdef\nghijkl\nmnopqr\nstuvwx\nyzABCD");
     }
 
     #[test]
@@ -26504,16 +26503,16 @@ mod tests {
         let mut commands = CommandInterpreter::new();
 
         keys(&mut commands, &mut document, "v$jrQ");
-        assert_eq!(document.text(), "QQ\nQQQQ\nXX\nuvwxyz\nTAIL");
+        assert_eq!(document.owned_text(), "QQ\nQQQQ\nXX\nuvwxyz\nTAIL");
         assert!(commands.last_visual.unwrap().to_line_end);
 
         keys(&mut commands, &mut document, "2j9.");
-        assert_eq!(document.text(), "QQ\nQQQQ\nQQ\nQQQQQQ\nTAIL");
+        assert_eq!(document.owned_text(), "QQ\nQQQQ\nQQ\nQQQQQQ\nTAIL");
         assert!(
             document.undo(),
             "one repeated Visual replace is one undo unit"
         );
-        assert_eq!(document.text(), "QQ\nQQQQ\nXX\nuvwxyz\nTAIL");
+        assert_eq!(document.owned_text(), "QQ\nQQQQ\nXX\nuvwxyz\nTAIL");
     }
 
     #[test]
@@ -26523,19 +26522,19 @@ mod tests {
 
         keys(&mut commands, &mut document, "VjcX");
         key(&mut commands, &mut document, Key::Escape);
-        assert_eq!(document.text(), "X\ncc\ndd\nee\nff");
+        assert_eq!(document.owned_text(), "X\ncc\ndd\nee\nff");
         keys(&mut commands, &mut document, "j4.");
-        assert_eq!(document.text(), "X\nX\nee\nff");
+        assert_eq!(document.owned_text(), "X\nX\nee\nff");
         assert!(
             document.undo(),
             "the repeated change and insert are one unit"
         );
-        assert_eq!(document.text(), "X\ncc\ndd\nee\nff");
+        assert_eq!(document.owned_text(), "X\ncc\ndd\nee\nff");
 
         let mut document = Document::new("abc\ndefgh\nijkl\nmnop\nqrst");
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut document, "VjrX2j5.");
-        assert_eq!(document.text(), "XXX\nXXXXX\nXXXX\nXXXX\nqrst");
+        assert_eq!(document.owned_text(), "XXX\nXXXXX\nXXXX\nXXXX\nqrst");
     }
 
     #[test]
@@ -26552,12 +26551,12 @@ mod tests {
         keys(&mut commands, &mut document, "Vj3>2j2.");
         let padding = " ".repeat(12);
         assert_eq!(
-            document.text(),
+            document.owned_text(),
             format!("{padding}aa\n{padding}bb\n{padding}cc\n{padding}dd\nee")
         );
         assert!(document.undo());
         assert_eq!(
-            document.text(),
+            document.owned_text(),
             format!("{padding}aa\n{padding}bb\ncc\ndd\nee")
         );
     }
@@ -26567,19 +26566,19 @@ mod tests {
         let mut document = Document::new("abCD efGH");
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut document, "vl~w3.");
-        assert_eq!(document.text(), "ABCD EFGH");
+        assert_eq!(document.owned_text(), "ABCD EFGH");
 
         let mut document = Document::new("aa\nbb\ncc\ndd\nee\nff");
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut document, "VjJj3.");
-        assert_eq!(document.text(), "aa bb\ncc dd\nee\nff");
+        assert_eq!(document.owned_text(), "aa bb\ncc dd\nee\nff");
         assert!(document.undo());
-        assert_eq!(document.text(), "aa bb\ncc\ndd\nee\nff");
+        assert_eq!(document.owned_text(), "aa bb\ncc\ndd\nee\nff");
 
         let mut document = Document::new("aa\nbb\ncc\ndd");
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut document, "VjgJj9.");
-        assert_eq!(document.text(), "aabb\nccdd");
+        assert_eq!(document.owned_text(), "aabb\nccdd");
     }
 
     #[test]
@@ -26590,7 +26589,7 @@ mod tests {
             .registers
             .yank(Some('a'), RegisterValue::characterwise("XY"));
         keys(&mut commands, &mut document, "vl\"ap0f l7.");
-        assert_eq!(document.text(), "XYcdef wxyz");
+        assert_eq!(document.owned_text(), "XYcdef wxyz");
         assert_eq!(commands.register('a').unwrap().text, "XY");
         assert_eq!(commands.register('"').unwrap().text, "uv");
 
@@ -26603,7 +26602,7 @@ mod tests {
             .registers
             .yank(Some('b'), RegisterValue::characterwise("keep"));
         keys(&mut commands, &mut document, "vl\"aP0f l7.");
-        assert_eq!(document.text(), "XYcdef wxyz");
+        assert_eq!(document.owned_text(), "XYcdef wxyz");
         assert_eq!(commands.register('a').unwrap().text, "XY");
         assert_eq!(commands.register('"').unwrap().text, "keep");
     }
@@ -26619,7 +26618,7 @@ mod tests {
             let mut document = Document::new("abcd");
             let mut commands = CommandInterpreter::new();
             keys(&mut commands, &mut document, "x");
-            assert_eq!(document.text(), "bcd");
+            assert_eq!(document.owned_text(), "bcd");
 
             keys(&mut commands, &mut document, "i");
             if let Some(deletion_key) = deletion {
@@ -26636,9 +26635,9 @@ mod tests {
             ));
 
             keys(&mut commands, &mut document, ".");
-            assert_eq!(document.text(), "bcd", "failed deletion: {deletion:?}");
+            assert_eq!(document.owned_text(), "bcd", "failed deletion: {deletion:?}");
             assert!(document.undo(), "only the seeded delete is undoable");
-            assert_eq!(document.text(), "abcd");
+            assert_eq!(document.owned_text(), "abcd");
             assert!(!document.undo());
         }
     }
@@ -26653,9 +26652,9 @@ mod tests {
         assert!(!deletion.document_changed, "Delete is accepted at EOF");
         key(&mut commands, &mut document, Key::Escape);
         keys(&mut commands, &mut document, "0.");
-        assert_eq!(document.text(), "acd");
+        assert_eq!(document.owned_text(), "acd");
         assert!(document.undo());
-        assert_eq!(document.text(), "abcd");
+        assert_eq!(document.owned_text(), "abcd");
         assert!(!document.undo(), "the EOF no-op created no history node");
     }
 
@@ -26667,9 +26666,9 @@ mod tests {
         key(&mut commands, &mut document, Key::Backspace);
         key(&mut commands, &mut document, Key::Escape);
         keys(&mut commands, &mut document, "w.");
-        assert_eq!(document.text(), "acdefgh");
+        assert_eq!(document.owned_text(), "acdefgh");
         assert!(document.undo());
-        assert_eq!(document.text(), "acd efgh");
+        assert_eq!(document.owned_text(), "acd efgh");
 
         let mut document = Document::new("abcd efgh");
         let mut commands = CommandInterpreter::new();
@@ -26678,7 +26677,7 @@ mod tests {
         keys(&mut commands, &mut document, "Q");
         key(&mut commands, &mut document, Key::Escape);
         keys(&mut commands, &mut document, "w.");
-        assert_eq!(document.text(), "Qbcd Qfgh");
+        assert_eq!(document.owned_text(), "Qbcd Qfgh");
 
         let mut document = Document::new("one two three four");
         let mut commands = CommandInterpreter::new();
@@ -26686,7 +26685,7 @@ mod tests {
         key(&mut commands, &mut document, Key::Ctrl('w'));
         key(&mut commands, &mut document, Key::Escape);
         keys(&mut commands, &mut document, "e.");
-        assert_eq!(document.text(), "one   four");
+        assert_eq!(document.owned_text(), "one   four");
     }
 
     #[test]
@@ -26725,14 +26724,14 @@ mod tests {
         key(&mut commands, &mut document, Key::Delete);
         keys(&mut commands, &mut document, "Q");
         key(&mut commands, &mut document, Key::Escape);
-        assert_eq!(document.text(), "QQQdef ghijkl mnopqr");
+        assert_eq!(document.owned_text(), "QQQdef ghijkl mnopqr");
 
         keys(&mut commands, &mut document, "w2.");
-        assert_eq!(document.text(), "QQQdef QQijkl mnopqr");
+        assert_eq!(document.owned_text(), "QQQdef QQijkl mnopqr");
         keys(&mut commands, &mut document, "w.");
-        assert_eq!(document.text(), "QQQdef QQijkl QQQpqr");
+        assert_eq!(document.owned_text(), "QQQdef QQijkl QQQpqr");
         assert!(document.undo());
-        assert_eq!(document.text(), "QQQdef QQijkl mnopqr");
+        assert_eq!(document.owned_text(), "QQQdef QQijkl mnopqr");
     }
 
     #[test]
@@ -26746,7 +26745,7 @@ mod tests {
         key(&mut commands, &mut document, Key::Backspace);
         key(&mut commands, &mut document, Key::Escape);
         keys(&mut commands, &mut document, "W.");
-        assert_eq!(document.text(), "é👩‍💻z éβγ");
+        assert_eq!(document.owned_text(), "é👩‍💻z éβγ");
 
         let mut document = Document::new("abcdefghij KLMNOPQRST uvwxyz");
         let mut commands = CommandInterpreter::new();
@@ -26756,11 +26755,11 @@ mod tests {
             .unwrap();
         key(&mut commands, &mut document, Key::Backspace);
         key(&mut commands, &mut document, Key::Escape);
-        assert_eq!(document.text(), "XXXdefghij KLMNOPQRST uvwxyz");
+        assert_eq!(document.owned_text(), "XXXdefghij KLMNOPQRST uvwxyz");
         keys(&mut commands, &mut document, "w.");
-        assert_eq!(document.text(), "XXXdefghij XXXNOPQRST uvwxyz");
+        assert_eq!(document.owned_text(), "XXXdefghij XXXNOPQRST uvwxyz");
         keys(&mut commands, &mut document, "w2.");
-        assert_eq!(document.text(), "XXXdefghij XXXNOPQRST XXwxyz");
+        assert_eq!(document.owned_text(), "XXXdefghij XXXNOPQRST XXwxyz");
     }
 
     #[test]
@@ -26798,32 +26797,32 @@ mod tests {
         let revision = document.revision();
         let output = keys(&mut commands, &mut document, "2u");
         assert!(matches!(output.status, CommandStatus::Error(_)));
-        assert_eq!(document.text(), "a");
+        assert_eq!(document.owned_text(), "a");
         assert_eq!(document.revision(), revision);
 
         keys(&mut commands, &mut document, "u");
-        assert_eq!(document.text(), "");
+        assert_eq!(document.owned_text(), "");
         key(&mut commands, &mut document, Key::Char('2'));
         let output = key(&mut commands, &mut document, Key::Ctrl('r'));
         assert!(matches!(output.status, CommandStatus::Error(_)));
-        assert_eq!(document.text(), "");
+        assert_eq!(document.owned_text(), "");
         key(&mut commands, &mut document, Key::Ctrl('r'));
-        assert_eq!(document.text(), "a");
+        assert_eq!(document.owned_text(), "a");
 
         keys(&mut commands, &mut document, "ib");
         key(&mut commands, &mut document, Key::Escape);
         keys(&mut commands, &mut document, "uic");
         key(&mut commands, &mut document, Key::Escape);
         keys(&mut commands, &mut document, "u");
-        assert_eq!(document.text(), "a");
+        assert_eq!(document.owned_text(), "a");
 
         key(&mut commands, &mut document, Key::Char('2'));
         let output = key(&mut commands, &mut document, Key::Ctrl('r'));
         assert!(matches!(output.status, CommandStatus::Error(_)));
-        assert_eq!(document.text(), "a");
+        assert_eq!(document.owned_text(), "a");
         key(&mut commands, &mut document, Key::Ctrl('r'));
         assert_eq!(
-            document.text(),
+            document.owned_text(),
             "ca",
             "failed over-count preserves the preferred branch"
         );
@@ -26856,13 +26855,13 @@ mod tests {
         let mut document = Document::new("abacadaba");
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut document, "tad;");
-        assert_eq!(document.text(), "aadaba");
+        assert_eq!(document.owned_text(), "aadaba");
         assert_eq!(commands.register('-').unwrap().text, "bac");
 
         let mut document = Document::new("abacadaba");
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut document, "vta;d");
-        assert_eq!(document.text(), "adaba");
+        assert_eq!(document.owned_text(), "adaba");
     }
 
     #[test]
@@ -26880,7 +26879,7 @@ mod tests {
         assert!(commands.set_cursor(&document, 0));
         let failed = keys(&mut commands, &mut document, "dfz");
         assert_eq!(failed.status, CommandStatus::SearchNotFound);
-        assert_eq!(document.text(), "abacadaba");
+        assert_eq!(document.owned_text(), "abacadaba");
         let repeated = keys(&mut commands, &mut document, ";");
         assert_eq!(repeated.status, CommandStatus::SearchNotFound);
         assert_eq!(commands.cursor(), 0);
@@ -26899,17 +26898,17 @@ mod tests {
 
         let mut document = Document::new("abcd\nxy\nijkl");
         let mut commands = CommandInterpreter::new();
-        let third_column_four = document.text().find("ijkl").unwrap() + 3;
+        let third_column_four = document.owned_text().find("ijkl").unwrap() + 3;
         assert!(commands.set_cursor(&document, third_column_four));
         let output = keys(&mut commands, &mut document, "yk");
-        assert_eq!(commands.cursor(), document.text().find("xy").unwrap() + 1);
+        assert_eq!(commands.cursor(), document.owned_text().find("xy").unwrap() + 1);
         assert!(output.cursor_moved);
 
         let mut document = Document::new("one two three");
         let mut commands = CommandInterpreter::new();
-        assert!(commands.set_cursor(&document, document.text().find("three").unwrap()));
+        assert!(commands.set_cursor(&document, document.owned_text().find("three").unwrap()));
         keys(&mut commands, &mut document, "yge");
-        assert_eq!(commands.cursor(), document.text().find("two").unwrap() + 2);
+        assert_eq!(commands.cursor(), document.owned_text().find("two").unwrap() + 2);
     }
 
     #[test]
@@ -26922,7 +26921,7 @@ mod tests {
             let mut document = Document::new(text);
             let mut commands = CommandInterpreter::new();
             keys(&mut commands, &mut document, command);
-            assert_eq!(document.text(), expected, "{command}");
+            assert_eq!(document.owned_text(), expected, "{command}");
             assert_eq!(commands.cursor(), 0, "{command}");
         }
 
@@ -26930,7 +26929,7 @@ mod tests {
         let mut commands = CommandInterpreter::new();
         assert!(commands.set_cursor(&document, 4));
         keys(&mut commands, &mut document, "gUb");
-        assert_eq!(document.text(), "ONE two");
+        assert_eq!(document.owned_text(), "ONE two");
         assert_eq!(commands.cursor(), 0);
     }
 
@@ -26939,17 +26938,17 @@ mod tests {
         let mut document = Document::new("abcdef");
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut document, "3vd");
-        assert_eq!(document.text(), "def");
+        assert_eq!(document.owned_text(), "def");
 
         let mut document = Document::new("ab\ncd");
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut document, "3vd");
-        assert_eq!(document.text(), "cd");
+        assert_eq!(document.owned_text(), "cd");
 
         let mut document = Document::new("a\nb\nc\nd");
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut document, "3Vd");
-        assert_eq!(document.text(), "d");
+        assert_eq!(document.owned_text(), "d");
 
         let mut document = Document::new("abcdef");
         let mut commands = CommandInterpreter::new();
@@ -26959,7 +26958,7 @@ mod tests {
         for input in [Key::Char('3'), Key::Ctrl('v'), Key::Char('d')] {
             layout_key(&mut commands, &mut document, &mut context, input);
         }
-        assert_eq!(document.text(), "def");
+        assert_eq!(document.owned_text(), "def");
     }
 
     #[test]
@@ -26972,7 +26971,7 @@ mod tests {
         assert!(!cancelled.mode_changed);
         assert_eq!(commands.mode(), Mode::VisualCharacter);
         keys(&mut commands, &mut document, "x");
-        assert_eq!(document.text(), "cdef");
+        assert_eq!(document.owned_text(), "cdef");
 
         let mut document = Document::new("one\ntwo");
         let mut commands = CommandInterpreter::new();
@@ -26980,7 +26979,7 @@ mod tests {
         key(&mut commands, &mut document, Key::Escape);
         assert_eq!(commands.mode(), Mode::VisualLine);
         keys(&mut commands, &mut document, "x");
-        assert_eq!(document.text(), "two");
+        assert_eq!(document.owned_text(), "two");
 
         let mut document = Document::new("abcdef");
         let mut commands = CommandInterpreter::new();
@@ -26994,7 +26993,7 @@ mod tests {
         assert!(!cancelled.mode_changed);
         assert_eq!(commands.mode(), Mode::VisualBlock);
         layout_key(&mut commands, &mut document, &mut context, Key::Char('d'));
-        assert_eq!(document.text(), "cdef");
+        assert_eq!(document.owned_text(), "cdef");
 
         let mut document = Document::new("abcdef");
         let mut commands = CommandInterpreter::new();
@@ -27032,11 +27031,11 @@ mod tests {
         ] {
             layout_key(&mut commands, &mut document, &mut context, input);
         }
-        assert_eq!(document.text(), "XXcd\nXXgh");
+        assert_eq!(document.owned_text(), "XXcd\nXXgh");
         let after = ['"', '0', '1', '-', 'a', '.'].map(|name| commands.register(name).cloned());
         assert_eq!(after, before);
         assert!(document.undo());
-        assert_eq!(document.text(), "abcd\nefgh");
+        assert_eq!(document.owned_text(), "abcd\nefgh");
         assert!(!document.undo());
 
         let snapshot = layout_snapshot(&document, 500.0);
@@ -27055,11 +27054,11 @@ mod tests {
             .handle(&mut document, InputEvent::text("X"))
             .unwrap();
         key(&mut commands, &mut document, Key::Escape);
-        assert_eq!(document.text(), "Xcd\nXgh");
+        assert_eq!(document.owned_text(), "Xcd\nXgh");
         assert_eq!(commands.register('"').unwrap().text, "ab\nef");
         assert_eq!(commands.register('.').unwrap().text, "X");
         assert!(document.undo());
-        assert_eq!(document.text(), "abcd\nefgh");
+        assert_eq!(document.owned_text(), "abcd\nefgh");
     }
 
     #[test]
@@ -27082,9 +27081,9 @@ mod tests {
         ));
         keys(&mut commands, &mut document, "b");
         key(&mut commands, &mut document, Key::Escape);
-        assert_eq!(document.text(), "ab");
+        assert_eq!(document.owned_text(), "ab");
         assert!(document.undo());
-        assert_eq!(document.text(), "");
+        assert_eq!(document.owned_text(), "");
         assert!(!document.undo());
 
         let mut document =
@@ -27105,9 +27104,9 @@ mod tests {
         ));
         keys(&mut commands, &mut document, "b");
         key(&mut commands, &mut document, Key::Escape);
-        assert_eq!(document.text(), "ab");
+        assert_eq!(document.owned_text(), "ab");
         assert!(document.undo());
-        assert_eq!(document.text(), "");
+        assert_eq!(document.owned_text(), "");
         assert!(!document.undo());
     }
 
@@ -27120,7 +27119,7 @@ mod tests {
         keys(&mut commands, &mut document, ":s/foo/X/");
         let substituted = key(&mut commands, &mut document, Key::Enter);
         assert_eq!(substituted.status, CommandStatus::Complete);
-        assert_eq!(document.text(), "X foo foo foo");
+        assert_eq!(document.owned_text(), "X foo foo foo");
         assert_eq!(
             commands.last_search,
             Some((SearchDirection::Backward, "foo".into()))
@@ -27129,13 +27128,13 @@ mod tests {
         keys(&mut commands, &mut document, ":~");
         let repeated = key(&mut commands, &mut document, Key::Enter);
         assert_eq!(repeated.status, CommandStatus::Complete);
-        assert_eq!(document.text(), "X X foo foo");
+        assert_eq!(document.owned_text(), "X X foo foo");
 
         assert!(commands.set_cursor(&document, 0));
         keys(&mut commands, &mut document, "n");
-        assert_eq!(commands.cursor(), document.text().rfind("foo").unwrap());
+        assert_eq!(commands.cursor(), document.owned_text().rfind("foo").unwrap());
         keys(&mut commands, &mut document, "N");
-        assert_eq!(commands.cursor(), document.text().find("foo").unwrap());
+        assert_eq!(commands.cursor(), document.owned_text().find("foo").unwrap());
 
         let saved_search = commands.last_search.clone();
         keys(&mut commands, &mut document, ":s/missing/nope/");
@@ -27157,7 +27156,7 @@ mod tests {
         assert_eq!(commands.visual_anchor, Some(origin));
         let extent = commands.visual_extent(&document);
         assert_eq!(
-            document.text()[extent.range].graphemes(true).count(),
+            document.owned_text()[extent.range].graphemes(true).count(),
             6,
             "the combining sequence remains one selected character"
         );
@@ -27169,16 +27168,16 @@ mod tests {
         let mut document = Document::new(&text);
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut document, "Vjy");
-        assert!(commands.set_cursor(&document, nth_line_start(document.text(), 3)));
+        assert!(commands.set_cursor(&document, nth_line_start(&document.owned_text(), 3)));
         keys(&mut commands, &mut document, "3v");
         assert_eq!(commands.mode(), Mode::VisualLine);
         let extent = commands.visual_extent(&document);
-        assert_eq!(document.text()[extent.range].lines().count(), 6);
+        assert_eq!(document.owned_text()[extent.range].lines().count(), 6);
 
         let mut document = Document::new("aa\nbbbb\ncccc\ndddd\neeee\nffff\ngggg");
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut document, "vjly");
-        assert!(commands.set_cursor(&document, nth_line_start(document.text(), 3)));
+        assert!(commands.set_cursor(&document, nth_line_start(&document.owned_text(), 3)));
         let snapshot = layout_snapshot(&document, 500.0);
         let mut context =
             LayoutCommandContext::new(&snapshot, true, Viewport::new(0.0, 500.0).unwrap());
@@ -27213,7 +27212,7 @@ mod tests {
             layout_key(&mut commands, &mut document, &mut context, key);
         }
         assert_eq!(commands.register('0').unwrap().text, "ii\nii");
-        assert!(commands.set_cursor(&document, nth_line_start(document.text(), 3)));
+        assert!(commands.set_cursor(&document, nth_line_start(&document.owned_text(), 3)));
         layout_key(&mut commands, &mut document, &mut context, Key::Char('2'));
         assert!(commands.requires_layout_for_input(
             &document,
@@ -27239,12 +27238,12 @@ mod tests {
         let mut document = Document::new("<one> (two)");
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut document, "%");
-        assert_eq!(commands.cursor(), document.text().find(')').unwrap());
+        assert_eq!(commands.cursor(), document.owned_text().find(')').unwrap());
 
         let mut document = Document::new("<inside>");
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut document, "ldi<");
-        assert_eq!(document.text(), "<>");
+        assert_eq!(document.owned_text(), "<>");
     }
 
     #[test]
@@ -27259,7 +27258,7 @@ mod tests {
             let mut document = Document::new(source);
             let mut commands = CommandInterpreter::new();
             keys(&mut commands, &mut document, command);
-            assert_eq!(document.text(), expected, "{command} on {source:?}");
+            assert_eq!(document.owned_text(), expected, "{command} on {source:?}");
             assert_eq!(commands.cursor(), cursor, "{command} on {source:?}");
         }
     }
@@ -27272,7 +27271,7 @@ mod tests {
         let mut commands = CommandInterpreter::new();
         commands.registers.yank(Some('a'), seeded.clone());
         keys(&mut commands, &mut document, "\"alx");
-        assert_eq!(document.text(), "acd");
+        assert_eq!(document.owned_text(), "acd");
         assert_eq!(commands.register('a'), Some(&seeded));
 
         let mut document = Document::new("abcd");
@@ -27280,7 +27279,7 @@ mod tests {
         keys(&mut commands, &mut document, "x");
         commands.registers.yank(Some('a'), seeded.clone());
         keys(&mut commands, &mut document, "\"au");
-        assert_eq!(document.text(), "abcd");
+        assert_eq!(document.owned_text(), "abcd");
         keys(&mut commands, &mut document, "x");
         assert_eq!(commands.register('a'), Some(&seeded));
 
@@ -27301,14 +27300,14 @@ mod tests {
             .set_macro('b', vec![InputEvent::key('l')]);
         keys(&mut commands, &mut document, "\"a@b");
         keys(&mut commands, &mut document, "x");
-        assert_eq!(document.text(), "acd");
+        assert_eq!(document.owned_text(), "acd");
         assert_eq!(commands.register('a'), Some(&seeded));
 
         let mut document = Document::new("abcd");
         let mut commands = CommandInterpreter::new();
         commands.registers.yank(Some('a'), seeded.clone());
         keys(&mut commands, &mut document, "v\"alx");
-        assert_eq!(document.text(), "cd");
+        assert_eq!(document.owned_text(), "cd");
         assert_eq!(commands.register('a'), Some(&seeded));
     }
 
@@ -27386,27 +27385,27 @@ mod tests {
         let mut commands = CommandInterpreter::new();
         key(&mut commands, &mut document, Key::Char('r'));
         key(&mut commands, &mut document, Key::Tab);
-        assert_eq!(document.text(), "\tbcd");
+        assert_eq!(document.owned_text(), "\tbcd");
         assert!(commands.set_cursor(&document, 2));
         key(&mut commands, &mut document, Key::Char('.'));
-        assert_eq!(document.text(), "\tb\td");
+        assert_eq!(document.owned_text(), "\tb\td");
         assert!(document.undo());
-        assert_eq!(document.text(), "\tbcd");
+        assert_eq!(document.owned_text(), "\tbcd");
 
         let mut document = Document::new("abcd");
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut document, "vlr");
         key(&mut commands, &mut document, Key::Tab);
-        assert_eq!(document.text(), "\t\tcd");
+        assert_eq!(document.owned_text(), "\t\tcd");
         assert!(commands.set_cursor(&document, 2));
         key(&mut commands, &mut document, Key::Char('.'));
-        assert_eq!(document.text(), "\t\t\t\t");
+        assert_eq!(document.owned_text(), "\t\t\t\t");
 
         let mut document = Document::new("ab\ncd");
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut document, "Vjr");
         key(&mut commands, &mut document, Key::Tab);
-        assert_eq!(document.text(), "\t\t\n\t\t");
+        assert_eq!(document.owned_text(), "\t\t\n\t\t");
     }
 
     #[test]
@@ -27428,10 +27427,10 @@ mod tests {
         ] {
             layout_key(&mut commands, &mut document, &mut context, key);
         }
-        assert_eq!(document.text(), "\t\tcd\n\t\tgh");
+        assert_eq!(document.owned_text(), "\t\tcd\n\t\tgh");
         assert_eq!(commands.register('a').unwrap().text, "KEEP");
         assert!(document.undo());
-        assert_eq!(document.text(), "abcd\nefgh");
+        assert_eq!(document.owned_text(), "abcd\nefgh");
     }
 
     #[test]
@@ -27443,33 +27442,33 @@ mod tests {
         keys(&mut commands, &mut document, "3r");
         let replaced = key(&mut commands, &mut document, Key::Enter);
         assert!(replaced.document_changed);
-        assert_eq!(document.text(), "a\nef ghijkl");
+        assert_eq!(document.owned_text(), "a\nef ghijkl");
         assert_eq!(commands.cursor(), 2, "cursor starts the following line");
         assert_eq!(document.line_count(), 2);
         assert_eq!(commands.register('.').unwrap().text, "\n");
         assert_eq!(commands.register('.').unwrap().hard_break_offsets(), &[0]);
 
         key(&mut commands, &mut document, Key::Char('.'));
-        assert_eq!(document.text(), "a\n\nghijkl");
+        assert_eq!(document.owned_text(), "a\n\nghijkl");
         assert_eq!(commands.cursor(), 3);
         assert!(document.undo(), "dot is one undo unit");
-        assert_eq!(document.text(), "a\nef ghijkl");
+        assert_eq!(document.owned_text(), "a\nef ghijkl");
 
         assert!(commands.set_cursor(&document, 2));
         keys(&mut commands, &mut document, "2.");
-        assert_eq!(document.text(), "a\n\nghijkl");
+        assert_eq!(document.owned_text(), "a\n\nghijkl");
         assert_eq!(document.line_count(), 3);
         assert!(document.undo(), "counted dot is one undo unit");
-        assert_eq!(document.text(), "a\nef ghijkl");
+        assert_eq!(document.owned_text(), "a\nef ghijkl");
         assert!(document.undo(), "the original replacement is one undo unit");
-        assert_eq!(document.text(), "abcdef ghijkl");
+        assert_eq!(document.owned_text(), "abcdef ghijkl");
         assert!(!document.undo());
 
         let mut document = Document::new("abc");
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut document, "3r");
         key(&mut commands, &mut document, Key::Enter);
-        assert_eq!(document.text(), "\n");
+        assert_eq!(document.owned_text(), "\n");
         assert_eq!(commands.cursor(), 1, "the trailing empty line owns EOF");
         assert_eq!(
             document
@@ -27494,7 +27493,7 @@ mod tests {
             failed.status,
             CommandStatus::Error("not enough characters on line".into())
         );
-        assert_eq!(document.text(), "ab\ncd");
+        assert_eq!(document.owned_text(), "ab\ncd");
         assert_eq!(document.revision(), revision);
         assert_eq!(commands.cursor(), 0);
         assert_eq!(commands.pending, Pending::None);
@@ -27529,7 +27528,7 @@ mod tests {
 
                     keys(&mut commands, &mut document, "3r");
                     key(&mut commands, &mut document, Key::Enter);
-                    assert_eq!(document.text(), "a\nef");
+                    assert_eq!(document.owned_text(), "a\nef");
                     assert_eq!(
                         document.source_bytes(),
                         encoding
@@ -27554,7 +27553,7 @@ mod tests {
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut document, "vllr");
         key(&mut commands, &mut document, Key::Enter);
-        assert_eq!(document.text(), "\r\r\r\ndef");
+        assert_eq!(document.owned_text(), "\r\r\r\ndef");
         assert_eq!(document.source_bytes(), b"\r\r\r\ndef");
         assert_eq!(document.line_count(), 2);
         assert!(document.text_point(3).is_ok());
@@ -27565,23 +27564,23 @@ mod tests {
             .hard_break_offsets()
             .is_empty());
 
-        assert!(commands.set_cursor(&document, document.text().find('d').unwrap()));
+        assert!(commands.set_cursor(&document, document.owned_text().find('d').unwrap()));
         key(&mut commands, &mut document, Key::Char('.'));
-        assert_eq!(document.text(), "\r\r\r\n\r\r\r");
+        assert_eq!(document.owned_text(), "\r\r\r\n\r\r\r");
         assert_eq!(document.line_count(), 2);
         assert!(document.undo());
-        assert_eq!(document.text(), "\r\r\r\ndef");
+        assert_eq!(document.owned_text(), "\r\r\r\ndef");
         assert!(document.undo());
-        assert_eq!(document.text(), "abc\ndef");
+        assert_eq!(document.owned_text(), "abc\ndef");
 
         let mut document = Document::new("ab\ncd");
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut document, "Vjr");
         key(&mut commands, &mut document, Key::Enter);
-        assert_eq!(document.text(), "\r\r\n\r\r");
+        assert_eq!(document.owned_text(), "\r\r\n\r\r");
         assert_eq!(document.line_count(), 2);
         assert!(document.undo(), "Visual Line replacement is one undo unit");
-        assert_eq!(document.text(), "ab\ncd");
+        assert_eq!(document.owned_text(), "ab\ncd");
     }
 
     #[test]
@@ -27597,7 +27596,7 @@ mod tests {
             let mut commands = CommandInterpreter::new();
             keys(&mut commands, &mut dos, "vr");
             key(&mut commands, &mut dos, Key::Enter);
-            assert_eq!(dos.text(), "\r\nb");
+            assert_eq!(dos.owned_text(), "\r\nb");
             assert_eq!(dos.source_bytes(), b"\r\r\nb");
             assert_eq!(dos.line_count(), 2);
             assert!(dos.text_point(1).is_ok());
@@ -27669,7 +27668,7 @@ mod tests {
         ] {
             layout_key(&mut commands, &mut document, &mut context, input);
         }
-        assert_eq!(document.text(), "\nc\n\nF\nghi\nJKL");
+        assert_eq!(document.owned_text(), "\nc\n\nF\nghi\nJKL");
         assert_eq!(document.line_count(), 6);
         assert_eq!(
             commands.cursor(),
@@ -27682,17 +27681,17 @@ mod tests {
             "Visual Block r is register-pure"
         );
 
-        assert!(commands.set_cursor(&document, document.text().find("ghi").unwrap()));
+        assert!(commands.set_cursor(&document, document.owned_text().find("ghi").unwrap()));
         let snapshot = layout_snapshot(&document, 500.0);
         let mut context =
             LayoutCommandContext::new(&snapshot, true, Viewport::new(0.0, 500.0).unwrap());
         layout_key(&mut commands, &mut document, &mut context, Key::Char('.'));
-        assert_eq!(document.text(), "\nc\n\nF\n\ni\n\nL");
+        assert_eq!(document.owned_text(), "\nc\n\nF\n\ni\n\nL");
         assert_eq!(document.line_count(), 8);
         assert!(document.undo(), "block dot is one undo unit");
-        assert_eq!(document.text(), "\nc\n\nF\nghi\nJKL");
+        assert_eq!(document.owned_text(), "\nc\n\nF\nghi\nJKL");
         assert!(document.undo(), "block replacement is one undo unit");
-        assert_eq!(document.text(), "abc\nDEF\nghi\nJKL");
+        assert_eq!(document.owned_text(), "abc\nDEF\nghi\nJKL");
         assert!(!document.undo());
     }
 
@@ -27714,10 +27713,10 @@ mod tests {
         ] {
             layout_key(&mut commands, &mut document, &mut context, input);
         }
-        assert_eq!(document.text(), "ab\n\nx\n\nwx\n");
+        assert_eq!(document.owned_text(), "ab\n\nx\n\nwx\n");
         assert_eq!(document.line_count(), 6);
         assert!(document.undo());
-        assert_eq!(document.text(), "abcd\nx\n\nwxyz");
+        assert_eq!(document.owned_text(), "abcd\nx\n\nwxyz");
         assert!(!document.undo());
     }
 
@@ -27771,7 +27770,7 @@ mod tests {
                 for input in [Key::Ctrl('v'), Key::Char('j'), Key::Char('r'), Key::Enter] {
                     layout_key(&mut commands, &mut document, &mut context, input);
                 }
-                assert_eq!(document.text(), "\nb\n\nd");
+                assert_eq!(document.owned_text(), "\nb\n\nd");
                 assert_eq!(
                     document.source_bytes(),
                     expected,
@@ -27814,7 +27813,7 @@ mod tests {
         assert_eq!(replacement.text, "\n");
         assert!(replacement.hard_break_offsets().is_empty());
 
-        assert!(commands.set_cursor(&document, document.text().find("ef").unwrap()));
+        assert!(commands.set_cursor(&document, document.owned_text().find("ef").unwrap()));
         let snapshot = layout_snapshot(&document, 500.0);
         let mut context =
             LayoutCommandContext::new(&snapshot, true, Viewport::new(0.0, 500.0).unwrap());
@@ -27871,18 +27870,18 @@ mod tests {
         key(&mut commands, &mut document, Key::Char('a'));
         keys(&mut commands, &mut document, "B");
         key(&mut commands, &mut document, Key::Escape);
-        assert_eq!(document.text(), "AλBabcd efgh");
-        assert!(commands.set_cursor(&document, document.text().find('e').unwrap()));
+        assert_eq!(document.owned_text(), "AλBabcd efgh");
+        assert!(commands.set_cursor(&document, document.owned_text().find('e').unwrap()));
         key(&mut commands, &mut document, Key::Char('.'));
-        assert_eq!(document.text(), "AλBabcd AλBefgh");
+        assert_eq!(document.owned_text(), "AλBabcd AλBefgh");
         assert!(document.undo(), "dot is one undo unit");
-        assert_eq!(document.text(), "AλBabcd efgh");
+        assert_eq!(document.owned_text(), "AλBabcd efgh");
         assert!(document.undo(), "post-register typing is its own unit");
-        assert_eq!(document.text(), "Aλabcd efgh");
+        assert_eq!(document.owned_text(), "Aλabcd efgh");
         assert!(document.undo(), "Ctrl-R payload is its own unit");
-        assert_eq!(document.text(), "Aabcd efgh");
+        assert_eq!(document.owned_text(), "Aabcd efgh");
         assert!(document.undo(), "pre-register typing is its own unit");
-        assert_eq!(document.text(), "abcd efgh");
+        assert_eq!(document.owned_text(), "abcd efgh");
 
         let mut document = Document::new("abcd wxyz");
         let mut commands = CommandInterpreter::new();
@@ -27893,10 +27892,10 @@ mod tests {
         key(&mut commands, &mut document, Key::Ctrl('r'));
         key(&mut commands, &mut document, Key::Char('a'));
         key(&mut commands, &mut document, Key::Escape);
-        assert_eq!(document.text(), "XYcd wxyz");
-        assert!(commands.set_cursor(&document, document.text().find('w').unwrap()));
+        assert_eq!(document.owned_text(), "XYcd wxyz");
+        assert!(commands.set_cursor(&document, document.owned_text().find('w').unwrap()));
         key(&mut commands, &mut document, Key::Char('.'));
-        assert_eq!(document.text(), "XYcd XYyz");
+        assert_eq!(document.owned_text(), "XYcd XYyz");
     }
 
     #[test]
@@ -27935,10 +27934,10 @@ mod tests {
             .handle(&mut document, InputEvent::text("β"))
             .unwrap();
         key(&mut commands, &mut document, Key::Escape);
-        assert_eq!(document.text(), "Xaβbcd efgh");
-        assert!(commands.set_cursor(&document, document.text().find('e').unwrap()));
+        assert_eq!(document.owned_text(), "Xaβbcd efgh");
+        assert!(commands.set_cursor(&document, document.owned_text().find('e').unwrap()));
         key(&mut commands, &mut document, Key::Char('.'));
-        assert_eq!(document.text(), "Xaβbcd βefgh");
+        assert_eq!(document.owned_text(), "Xaβbcd βefgh");
 
         let mut document = Document::new("ab\ncd");
         let mut commands = CommandInterpreter::new();
@@ -27951,8 +27950,8 @@ mod tests {
         key(&mut commands, &mut document, Key::Escape);
         assert!(commands.set_cursor(&document, 0));
         key(&mut commands, &mut document, Key::Char('.'));
-        assert!(document.text().starts_with('Y'));
-        assert!(!document.text().starts_with("XY"));
+        assert!(document.owned_text().starts_with('Y'));
+        assert!(!document.owned_text().starts_with("XY"));
     }
 
     #[test]
@@ -27964,9 +27963,9 @@ mod tests {
         key(&mut commands, &mut document, Key::Char('x'));
         assert_eq!(commands.mode(), Mode::Insert);
         key(&mut commands, &mut document, Key::Escape);
-        assert!(commands.set_cursor(&document, document.text().find('e').unwrap()));
+        assert!(commands.set_cursor(&document, document.owned_text().find('e').unwrap()));
         key(&mut commands, &mut document, Key::Char('.'));
-        assert_eq!(document.text(), "bcd fgh");
+        assert_eq!(document.owned_text(), "bcd fgh");
 
         let mut document = Document::new("abcd efgh");
         let mut commands = CommandInterpreter::new();
@@ -27977,9 +27976,9 @@ mod tests {
             .handle(&mut document, InputEvent::text("β"))
             .unwrap();
         key(&mut commands, &mut document, Key::Escape);
-        assert!(commands.set_cursor(&document, document.text().find('e').unwrap()));
+        assert!(commands.set_cursor(&document, document.owned_text().find('e').unwrap()));
         key(&mut commands, &mut document, Key::Char('.'));
-        assert_eq!(document.text(), "βbcd βefgh");
+        assert_eq!(document.owned_text(), "βbcd βefgh");
     }
 
     #[test]

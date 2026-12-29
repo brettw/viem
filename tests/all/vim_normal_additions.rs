@@ -208,7 +208,7 @@ fn zq_quits_without_writing_and_ctrl_l_changes_nothing() {
     run(&mut core, view, "x");
     let output = run(&mut core, view, "ZQ");
     assert_eq!(file_requests(&output), [ExFileRequest::Quit { force: true }]);
-    assert_eq!(core.document().text(), "ne two", "ZQ never writes or reverts");
+    assert_eq!(core.document().owned_text(), "ne two", "ZQ never writes or reverts");
     assert!(matches!(attempt(&mut core, view, "ZX"), CommandStatus::Unsupported(_)));
 
     let revision = core.document().revision();
@@ -226,46 +226,46 @@ fn gi_resumes_insert_where_it_stopped_and_g_capital_i_uses_column_one() {
     run(&mut core, view, "A!<Esc>");
     assert_eq!(cursor(&core, view), 5, "Escape steps back from the line end");
     run(&mut core, view, "jgi?<Esc>");
-    assert_eq!(core.document().text(), "  one!?\n  two\n", "gi resumes past the last character");
+    assert_eq!(core.document().owned_text(), "  one!?\n  two\n", "gi resumes past the last character");
     run(&mut core, view, "u");
-    assert_eq!(core.document().text(), "  one!\n  two\n", "gi typing is one undo unit");
+    assert_eq!(core.document().owned_text(), "  one!\n  two\n", "gi typing is one undo unit");
 
     let (mut core, view) = text_editor("abc");
     run(&mut core, view, "gix<Esc>");
-    assert_eq!(core.document().text(), "xabc", "without '^ gi inserts at the cursor");
+    assert_eq!(core.document().owned_text(), "xabc", "without '^ gi inserts at the cursor");
 
     let (mut core, view) = text_editor("  one\n  two");
     run(&mut core, view, "$gI#<Esc>");
-    assert_eq!(core.document().text(), "#  one\n  two", "gI ignores indentation");
+    assert_eq!(core.document().owned_text(), "#  one\n  two", "gI ignores indentation");
     run(&mut core, view, "j$.");
-    assert_eq!(core.document().text(), "#  one\n#  two", "dot repeats gI at column one");
+    assert_eq!(core.document().owned_text(), "#  one\n#  two", "dot repeats gI at column one");
     run(&mut core, view, "u");
     run(&mut core, view, "2gI-<Esc>");
-    assert_eq!(core.document().text(), "#  one\n--  two", "gI counts repeat the insertion");
+    assert_eq!(core.document().owned_text(), "#  one\n--  two", "gI counts repeat the insertion");
 
     let (mut core, view) = text_editor("ab");
     run(&mut core, view, "ax<C-o>l");
     run(&mut core, view, "y<Esc>0gi!<Esc>");
-    assert_eq!(core.document().text(), "axy!b", "the last Insert exit wins");
+    assert_eq!(core.document().owned_text(), "axy!b", "the last Insert exit wins");
 }
 
 #[test]
 fn ampersand_repeats_the_last_substitution_without_its_flags() {
     let (mut core, view) = text_editor("a a\na a\na a\na a");
     run(&mut core, view, ":s/a/b/g<CR>");
-    assert_eq!(core.document().text(), "b b\na a\na a\na a");
+    assert_eq!(core.document().owned_text(), "b b\na a\na a\na a");
     run(&mut core, view, "j&");
-    assert_eq!(core.document().text(), "b b\nb a\na a\na a", "& drops the g flag");
+    assert_eq!(core.document().owned_text(), "b b\nb a\na a\na a", "& drops the g flag");
     run(&mut core, view, "j2&");
-    assert_eq!(core.document().text(), "b b\nb a\nb a\nb a", "[count]& covers count lines");
+    assert_eq!(core.document().owned_text(), "b b\nb a\nb a\nb a", "[count]& covers count lines");
     run(&mut core, view, "u");
-    assert_eq!(core.document().text(), "b b\nb a\na a\na a", "one & is one undo unit");
+    assert_eq!(core.document().owned_text(), "b b\nb a\na a\na a", "one & is one undo unit");
 
     let (mut core, view) = text_editor("x x\nx x\ny");
     run(&mut core, view, ":s/x/z/g<CR>/y<CR>");
     run(&mut core, view, "u");
     run(&mut core, view, "/x<CR>g&");
-    assert_eq!(core.document().text(), "z z\nz z\ny", "g& uses the last search, replacement and flags everywhere");
+    assert_eq!(core.document().owned_text(), "z z\nz z\ny", "g& uses the last search, replacement and flags everywhere");
 
     let (mut core, view) = text_editor("abc");
     let revision = core.document().revision();
@@ -286,7 +286,7 @@ fn go_jumps_to_source_bytes_and_works_as_an_operator_motion() {
     run(&mut core, view, "go");
     assert_eq!(cursor(&core, view), 0);
     run(&mut core, view, "d4go");
-    assert_eq!(core.document().text(), "cd\nef", "dgo is exclusive");
+    assert_eq!(core.document().owned_text(), "cd\nef", "dgo is exclusive");
     run(&mut core, view, "vgoy");
 
     let (mut core, view) = editor("**bold** text", Format::Markdown);
@@ -304,7 +304,7 @@ fn g_capital_m_moves_by_percentage_of_line_width() {
     run(&mut core, view, "100gM");
     assert_eq!(cursor(&core, view), 9, "beyond the text lands on the last character");
     run(&mut core, view, "0dgM");
-    assert_eq!(core.document().text(), "56789\n\tx", "dgM is exclusive");
+    assert_eq!(core.document().owned_text(), "56789\n\tx", "dgM is exclusive");
     run(&mut core, view, "jgM");
     assert_eq!(cursor(&core, view), 6, "tabs count as display columns");
 }
@@ -313,20 +313,20 @@ fn g_capital_m_moves_by_percentage_of_line_width() {
 fn g_question_rot13_operator_covers_motions_lines_visual_and_repeat() {
     let (mut core, view) = text_editor("Hello, World!\nabc xyz");
     run(&mut core, view, "g?w");
-    assert_eq!(core.document().text(), "Uryyb, World!\nabc xyz");
+    assert_eq!(core.document().owned_text(), "Uryyb, World!\nabc xyz");
     run(&mut core, view, "u");
     run(&mut core, view, "g??");
-    assert_eq!(core.document().text(), "Uryyb, Jbeyq!\nabc xyz", "g?? is linewise, not a search");
+    assert_eq!(core.document().owned_text(), "Uryyb, Jbeyq!\nabc xyz", "g?? is linewise, not a search");
     run(&mut core, view, "j.");
-    assert_eq!(core.document().text(), "Uryyb, Jbeyq!\nnop klm");
+    assert_eq!(core.document().owned_text(), "Uryyb, Jbeyq!\nnop klm");
     run(&mut core, view, "g?g?");
-    assert_eq!(core.document().text(), "Uryyb, Jbeyq!\nabc xyz");
+    assert_eq!(core.document().owned_text(), "Uryyb, Jbeyq!\nabc xyz");
     run(&mut core, view, "0vlg?");
-    assert_eq!(core.document().text(), "Uryyb, Jbeyq!\nnoc xyz");
+    assert_eq!(core.document().owned_text(), "Uryyb, Jbeyq!\nnoc xyz");
     assert_eq!(mode(&core, view), Mode::Normal);
     run(&mut core, view, "u");
     run(&mut core, view, "0<C-v>kllg?");
-    assert_eq!(core.document().text(), "Helyb, Jbeyq!\nnop xyz", "Visual Block g? rotates the block");
+    assert_eq!(core.document().owned_text(), "Helyb, Jbeyq!\nnop xyz", "Visual Block g? rotates the block");
 }
 
 #[test]
@@ -344,9 +344,9 @@ fn unmatched_delimiter_motions_move_jump_and_drive_operators() {
     assert!(matches!(attempt(&mut core, view, "[("), CommandStatus::SearchNotFound));
     assert_eq!(cursor(&core, view), 0);
     run(&mut core, view, "fcd])");
-    assert_eq!(core.document().text(), "f(a, (b), g())", "d]) is exclusive");
+    assert_eq!(core.document().owned_text(), "f(a, (b), g())", "d]) is exclusive");
     run(&mut core, view, "u0fbd])");
-    assert_eq!(core.document().text(), "f(a, (), g(c))");
+    assert_eq!(core.document().owned_text(), "f(a, (), g(c))");
     run(&mut core, view, "u0fbvl])");
     assert_eq!((mode(&core, view), cursor(&core, view)), (Mode::VisualCharacter, 14));
     assert!(matches!(attempt(&mut core, view, "<Esc>[x"), CommandStatus::Unsupported(_)));
@@ -357,7 +357,7 @@ fn unmatched_delimiter_motions_move_jump_and_drive_operators() {
     run(&mut core, view, "fb]}");
     assert_eq!(cursor(&core, view), 8);
     run(&mut core, view, "0fbc]}X<Esc>");
-    assert_eq!(core.document().text(), "{ a { X} c }");
+    assert_eq!(core.document().owned_text(), "{ a { X} c }");
 }
 
 #[test]
@@ -396,13 +396,13 @@ fn section_motions_stop_at_braces_and_nroff_macros() {
     assert_eq!(cursor(&core, view), 0, "no earlier section end reaches the first line");
     run(&mut core, view, "gg");
     run(&mut core, view, "d]]");
-    assert_eq!(core.document().text(), "{\none\n}\n.SH X\n  last", "d]] is linewise from column one");
+    assert_eq!(core.document().owned_text(), "{\none\n}\n.SH X\n  last", "d]] is linewise from column one");
     run(&mut core, view, "d]]");
-    assert_eq!(core.document().text(), ".SH X\n  last", "the operator form also stops after a }} line");
+    assert_eq!(core.document().owned_text(), ".SH X\n  last", "the operator form also stops after a }} line");
     run(&mut core, view, "u");
     run(&mut core, view, "u");
     run(&mut core, view, "G0d[[");
-    assert_eq!(core.document().text(), "intro\n{\none\n}\n  last");
+    assert_eq!(core.document().owned_text(), "intro\n{\none\n}\n  last");
 }
 
 fn visual_range(core: &TestCore, view: ViewId) -> (usize, usize) {
@@ -427,19 +427,19 @@ fn gn_selects_the_match_under_or_after_the_cursor_and_repeats_operators() {
     assert_eq!(visual_range(&core, view), (8, 10), "a count skips matches");
 
     run(&mut core, view, "<Esc>ggdgn");
-    assert_eq!(core.document().text(), " bar foo baz foo");
+    assert_eq!(core.document().owned_text(), " bar foo baz foo");
     run(&mut core, view, ".");
-    assert_eq!(core.document().text(), " bar  baz foo", "dot repeats dgn on the next match");
+    assert_eq!(core.document().owned_text(), " bar  baz foo", "dot repeats dgn on the next match");
     run(&mut core, view, "u");
-    assert_eq!(core.document().text(), " bar foo baz foo");
+    assert_eq!(core.document().owned_text(), " bar foo baz foo");
 
     let (mut core, view) = text_editor("x foo foo foo");
     run(&mut core, view, "/foo<CR>0cgnbar<Esc>");
-    assert_eq!(core.document().text(), "x bar foo foo");
+    assert_eq!(core.document().owned_text(), "x bar foo foo");
     run(&mut core, view, "..");
-    assert_eq!(core.document().text(), "x bar bar bar", "cgn and dot replace successive matches");
+    assert_eq!(core.document().owned_text(), "x bar bar bar", "cgn and dot replace successive matches");
     assert!(matches!(attempt(&mut core, view, "."), CommandStatus::SearchNotFound | CommandStatus::Complete));
-    assert_eq!(core.document().text(), "x bar bar bar");
+    assert_eq!(core.document().owned_text(), "x bar bar bar");
 
     let (mut core, view) = text_editor("no search");
     let status = attempt(&mut core, view, "gn");
@@ -456,7 +456,7 @@ fn change_list_navigates_older_and_newer_changes() {
     assert!(matches!(attempt(&mut core, view, "g;"), CommandStatus::Error(message) if message.contains("E664")));
     run(&mut core, view, "x3Gx");
     run(&mut core, view, "GAend<Esc>");
-    assert_eq!(core.document().text(), "ne\ntwo\nhree\nfourend");
+    assert_eq!(core.document().owned_text(), "ne\ntwo\nhree\nfourend");
     run(&mut core, view, "gg");
     run(&mut core, view, "g;");
     assert_eq!(cursor(&core, view), "ne\ntwo\nhree\nfour".len(), "g; first returns to the newest change");
@@ -512,7 +512,7 @@ fn horizontal_z_commands_scroll_unwrapped_views_and_keep_the_cursor_visible() {
     run(&mut core, view, "jzl");
     assert_eq!(cursor(&core, view), line.len() + 1 + 4, "the cursor stays on the short line's last grapheme");
     assert!(left(&core, view) < before, "a short line limits the scroll to its last grapheme");
-    assert_eq!(core.document().text(), format!("{line}\nshort"), "scrolling never edits");
+    assert_eq!(core.document().owned_text(), format!("{line}\nshort"), "scrolling never edits");
 }
 
 #[test]
@@ -543,7 +543,7 @@ fn gm_moves_to_the_middle_of_the_screen_row() {
     let row_end = cursor(&core, view);
     assert!(middle < row_end, "gm stays on the first row ({middle} < {row_end})");
     run(&mut core, view, "0dgm");
-    assert_eq!(core.document().text().len(), 1000 - middle, "dgm is exclusive");
+    assert_eq!(core.document().text_len(), 1000 - middle, "dgm is exclusive");
 
     let (mut core, view) = text_editor("abc");
     run(&mut core, view, "gm");
@@ -579,5 +579,5 @@ fn ctrl_caret_requests_the_alternate_file() {
     assert_eq!(file_requests(&output), [ExFileRequest::EditAlternate { force: false }]);
     let status = attempt(&mut core, view, "2<C-^>");
     assert!(matches!(&status, CommandStatus::Error(message) if message.starts_with("E86")), "{status:?}");
-    assert_eq!(core.document().text(), "text");
+    assert_eq!(core.document().owned_text(), "text");
 }

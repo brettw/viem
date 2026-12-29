@@ -73,7 +73,7 @@ fn line_deletion_stays_in_surviving_code_and_quote_owners() {
             "gutter-cut",
         ] {
             let (mut core, view) = open(source, 600.);
-            let at = core.document().text().find("last").unwrap();
+            let at = core.document().owned_text().find("last").unwrap();
             place(&mut core, view, at, BoundaryAffinity::Downstream);
             if command == "d-up" {
                 keys(&mut core, view, "d");
@@ -131,13 +131,13 @@ fn line_deletion_stays_in_surviving_code_and_quote_owners() {
             } else {
                 "second"
             };
-            let expected = core.document().text().find(retained).unwrap() + retained.len() - 1;
+            let expected = core.document().owned_text().find(retained).unwrap() + retained.len() - 1;
             let state = core.command_state(view).unwrap();
             assert_eq!(
                 state.cursor(),
                 expected,
                 "{source:?} {command}: {:?}",
-                core.document().text()
+                core.document().owned_text()
             );
             assert_eq!(state.boundary_affinity(), BoundaryAffinity::Downstream);
             // History must restore the recorded caret, not reapply containment.
@@ -165,12 +165,12 @@ fn explicit_crossing_whole_owners_and_lists_keep_forward_recovery() {
     // must not turn a single 2dd into two independent, backward-stepping dd's.
     for command in ["dj", "2dd", "Vjd"] {
         let (mut core, view) = open("```\nfirst\nlast\n```\n\nFollowing\n\nAfter", 600.);
-        let at = core.document().text().find("last").unwrap();
+        let at = core.document().owned_text().find("last").unwrap();
         place(&mut core, view, at, BoundaryAffinity::Downstream);
         keys(&mut core, view, command);
         assert_eq!(
             core.command_state(view).unwrap().cursor(),
-            core.document().text().find("After").unwrap(),
+            core.document().owned_text().find("After").unwrap(),
             "{command}"
         );
     }
@@ -180,12 +180,12 @@ fn explicit_crossing_whole_owners_and_lists_keep_forward_recovery() {
         "- first\n- last\n- Following",
     ] {
         let (mut core, view) = open(source, 600.);
-        let at = core.document().text().find("last").unwrap();
+        let at = core.document().owned_text().find("last").unwrap();
         place(&mut core, view, at, BoundaryAffinity::Downstream);
         keys(&mut core, view, "dd");
         assert_eq!(
             core.command_state(view).unwrap().cursor(),
-            core.document().text().find("Following").unwrap(),
+            core.document().owned_text().find("Following").unwrap(),
             "{source}"
         );
     }
@@ -195,13 +195,13 @@ fn explicit_crossing_whole_owners_and_lists_keep_forward_recovery() {
 fn repeated_deletion_walks_back_inside_but_can_remove_the_whole_owner() {
     for command in ["dd.", "qaddq@a"] {
         let (mut core, view) = open("```\nfirst\nsecond\nlast\n```\n\nFollowing", 600.);
-        let at = core.document().text().find("last").unwrap();
+        let at = core.document().owned_text().find("last").unwrap();
         place(&mut core, view, at, BoundaryAffinity::Downstream);
         keys(&mut core, view, command);
-        assert_eq!(core.document().text(), "first\nFollowing");
+        assert_eq!(core.document().owned_text(), "first\nFollowing");
         assert_eq!(core.command_state(view).unwrap().cursor(), 4);
         keys(&mut core, view, ".");
-        assert_eq!(core.document().text(), "Following");
+        assert_eq!(core.document().owned_text(), "Following");
         assert_eq!(core.command_state(view).unwrap().cursor(), 0);
     }
 }
@@ -229,11 +229,11 @@ fn wrapped_prose_follows_the_next_character_with_downstream_affinity() {
             keys(&mut core, view, "$");
             assert_eq!(core.command_state(view).unwrap().boundary_affinity(), BoundaryAffinity::Upstream);
             keys(&mut core, view, "dd");
-            assert_eq!(core.document().text(), expected_text);
+            assert_eq!(core.document().owned_text(), expected_text);
             let state = core.command_state(view).unwrap();
             assert_eq!(state.cursor(), row.start);
             assert_eq!(state.boundary_affinity(), BoundaryAffinity::Downstream);
-            assert_eq!(core.document().text()[state.cursor()..].chars().next(), Some(next));
+            assert_eq!(core.document().owned_text()[state.cursor()..].chars().next(), Some(next));
             let at = state.cursor();
             let snapshot = core.layout(view).unwrap().snapshot().unwrap();
             moved_up |= snapshot.rows[0].text_range.contains(&at);
@@ -260,7 +260,7 @@ fn deleting_final_wrapped_prose_row_advances_across_the_retained_separator() {
         for command in ["dd", "Vd", "gutter-delete"] {
             let source = format!("{prose}{tail}");
             let (mut core, view) = open(&source, 140.);
-            let before = core.document().text().to_owned();
+            let before = core.document().owned_text();
             let snapshot = core.layout(view).unwrap().snapshot().unwrap();
             let row = snapshot
                 .rows
@@ -289,7 +289,7 @@ fn deleting_final_wrapped_prose_row_advances_across_the_retained_separator() {
                 keys(&mut core, view, command);
             }
             let expected_text = format!("{}{}", &before[..selected.start], &before[selected.end..]);
-            assert_eq!(core.document().text(), expected_text);
+            assert_eq!(core.document().owned_text(), expected_text);
             let expected = if tail.is_empty() {
                 selected.start - 1
             } else {
@@ -391,10 +391,10 @@ fn nested_empty_and_adjacent_owners_use_identity_and_surviving_content() {
     ] {
         let (mut core, view) = open(source, 600.);
         let before = core.document().projection().blocks().to_vec();
-        let at = core.document().text().find(marker).unwrap();
+        let at = core.document().owned_text().find(marker).unwrap();
         place(&mut core, view, at, BoundaryAffinity::Downstream);
         keys(&mut core, view, "dd");
-        assert_eq!(core.document().text(), expected_text, "{source}");
+        assert_eq!(core.document().owned_text(), expected_text, "{source}");
         assert_eq!(
             core.command_state(view).unwrap().cursor(),
             expected_cursor,
@@ -441,14 +441,14 @@ fn containment_is_view_local_and_does_not_override_explicit_ex_navigation() {
     let source = "```\nfirst\nlast\n```\n\nFollowing";
     let (mut core, view) = open(source, 600.);
     let other = core.add_view(MockTextMeasurementProvider::new(), 100., 600.);
-    let following = core.document().text().find("Following").unwrap();
+    let following = core.document().owned_text().find("Following").unwrap();
     place(&mut core, other, following, BoundaryAffinity::Downstream);
     place(&mut core, view, 6, BoundaryAffinity::Downstream);
     keys(&mut core, view, "dd");
     assert_eq!(core.command_state(view).unwrap().cursor(), 4);
     assert_eq!(
         core.command_state(other).unwrap().cursor(),
-        core.document().text().find("Following").unwrap()
+        core.document().owned_text().find("Following").unwrap()
     );
 
     let (mut core, view) = open(source, 600.);
@@ -458,6 +458,6 @@ fn containment_is_view_local_and_does_not_override_explicit_ex_navigation() {
         .unwrap();
     assert_eq!(
         core.command_state(view).unwrap().cursor(),
-        core.document().text().find("Following").unwrap()
+        core.document().owned_text().find("Following").unwrap()
     );
 }

@@ -9,7 +9,7 @@ fn inserting_delimiters_preserves_literal_block_prefixes_and_existing_spaces() {
         let original =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
-        for at in 0..=original.text().len() {
+        for at in 0..=original.text_len() {
             if original.text_point(at).is_err() {
                 continue;
             }
@@ -42,16 +42,16 @@ fn inserting_delimiters_preserves_literal_block_prefixes_and_existing_spaces() {
                     result.unwrap_or_else(|error| {
                         panic!("{source:?} at{at} input{input:?} payload{payload}: {error:?}")
                     });
-                    let mut expected = original.text().to_owned();
+                    let mut expected = original.owned_text();
                     expected.insert_str(at, input);
-                    assert_eq!(document.text(), expected);
+                    assert_eq!(document.owned_text(), expected);
                     let reopened = Document::from_bytes(
                         document.source_bytes(),
                         Encoding::Utf8,
                         Format::Markdown,
                     )
                     .unwrap();
-                    assert_eq!(reopened.text(), expected);
+                    assert_eq!(reopened.owned_text(), expected);
                     assert!(document.undo());
                     assert_eq!(document.source_bytes(), source.as_bytes());
                 }
@@ -78,6 +78,6 @@ fn ordinary_punctuation_keeps_its_original_source_spelling() {
                 .unwrap();
         let mut expected = source.to_owned();
         expected.insert_str(at, input);
-        assert_eq!(reopened.text(), expected);
+        assert_eq!(reopened.owned_text(), expected);
     }
 }

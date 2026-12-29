@@ -109,7 +109,7 @@ fn every_normal_mode_position_covers_exactly_the_grapheme_under_the_cursor() {
     ] {
         let (mut core, view) = new_core(text);
         press(&mut core, view, &keys);
-        let document_text = core.document().text().to_owned();
+        let document_text = core.document().owned_text();
         let state = core.command_state(view).unwrap();
         let cursor = state.cursor();
         let snapshot = core.document().hard_line_snapshot();

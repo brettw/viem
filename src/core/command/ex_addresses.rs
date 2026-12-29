@@ -1043,7 +1043,7 @@ mod domain_tests {
         assert!(matches!(retained.submit_command_line(&mut document).unwrap().status,
             super::super::CommandStatus::ExError(super::super::ExCommandError::Execute(
                 ExExecuteError::StalePlan { .. }))));
-        assert_eq!(document.text(), "Xhead\ntail\nend");
+        assert_eq!(document.owned_text(), "Xhead\ntail\nend");
 
         interpreter.command_line_state.as_mut().unwrap().buffer.set("2s/tail/T/".into());
         let preview = interpreter.search_presentation(&document);
@@ -1057,7 +1057,7 @@ mod domain_tests {
         interpreter.command_line_state.as_mut().unwrap().buffer.set("2d".into());
         assert_eq!(interpreter.submit_command_line(&mut document).unwrap().status,
             super::super::CommandStatus::Complete);
-        assert_eq!(document.text(), "Xhead\nend");
+        assert_eq!(document.owned_text(), "Xhead\nend");
     }
 
     #[test]
@@ -1120,8 +1120,8 @@ mod domain_tests {
         assert_eq!(output.status, super::super::CommandStatus::Complete);
         let mut expected = original.to_owned();
         for row in rows.iter().rev() { expected.insert(row.text_range.start, 'X'); }
-        assert_eq!(document.text(), expected);
+        assert_eq!(document.owned_text(), expected);
         assert!(document.undo());
-        assert_eq!(document.text(), original);
+        assert_eq!(document.owned_text(), original);
     }
 }

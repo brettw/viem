@@ -55,7 +55,7 @@ impl Editor {
 
     /// Place the caret at the first occurrence of `needle` in the formatted text.
     pub fn place_at(&mut self, needle: &str) {
-        let offset = self.document().text().find(needle).unwrap_or_else(|| panic!("{needle:?} in text"));
+        let offset = self.document().owned_text().find(needle).unwrap_or_else(|| panic!("{needle:?} in text"));
         self.place(offset);
     }
 
@@ -139,7 +139,7 @@ pub fn shape(document: &Document) -> (String, Vec<String>) {
             format!("{:?} {:?} {:?} q{}{list}", block.range, block.kind, block.style.0, block.quote_depth)
         })
         .collect();
-    (document.text().to_owned(), blocks)
+    (document.owned_text(), blocks)
 }
 
 /// Saving and reopening must reproduce exactly what the editor displays.

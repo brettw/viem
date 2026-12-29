@@ -341,7 +341,7 @@ fn counted_j_opens_the_paragraph_only_when_it_runs_out_of_rows() {
         view,
         [InputEvent::key('5'), InputEvent::key('j')],
     );
-    assert_eq!(core.document().text(), "a\nb\nc\n");
+    assert_eq!(core.document().owned_text(), "a\nb\nc\n");
     assert_eq!(core.command_state(view).unwrap().cursor(), 6);
 }
 
@@ -479,7 +479,7 @@ fn wrapped_table_exits_follow_presentation_divs_but_stay_inside_details() {
     ] {
         let original = format!("{before}{table}{after}");
         let (mut core, view) = editor(&original, table_shape(&original).0);
-        assert!(core.document().text().ends_with('A'), "{original}");
+        assert!(core.document().owned_text().ends_with('A'), "{original}");
         press(
             &mut core,
             view,
@@ -495,7 +495,7 @@ fn wrapped_table_exits_follow_presentation_divs_but_stay_inside_details() {
             format!("{before}{table}{suffix}"),
             "{original}"
         );
-        assert!(core.document().text().ends_with("A\nx"));
+        assert!(core.document().owned_text().ends_with("A\nx"));
         undo(&mut core, view);
         assert_eq!(source(&core), original);
     }
@@ -535,7 +535,7 @@ fn down_at_a_wrapped_table_opens_and_cancels_the_temporary_paragraph() {
             view,
             [InputEvent::key('A'), InputEvent::Key(Key::Down)],
         );
-        assert_eq!(core.document().text(), "A\n");
+        assert_eq!(core.document().owned_text(), "A\n");
         press(&mut core, view, [InputEvent::Key(Key::Escape)]);
         assert_eq!(source(&core), original);
         assert!(!core.document().is_dirty());
@@ -555,7 +555,7 @@ fn exiting_after_a_same_line_comment_keeps_the_comment_visible_and_anchored() {
             other,
             CoreEvent::PlaceCursor {
                 document_revision: core.document().revision(),
-                text_offset: core.document().text().find("note").unwrap(),
+                text_offset: core.document().owned_text().find("note").unwrap(),
                 affinity: BoundaryAffinity::Downstream,
                 extend_selection: false,
             },
@@ -567,7 +567,7 @@ fn exiting_after_a_same_line_comment_keeps_the_comment_visible_and_anchored() {
             [InputEvent::key('i'), InputEvent::Key(Key::Enter)],
         );
         assert_eq!(
-            core.document().text(),
+            core.document().owned_text(),
             format!("A\n{comment}\n\nnext"),
             "{original}"
         );
@@ -582,10 +582,10 @@ fn exiting_after_a_same_line_comment_keeps_the_comment_visible_and_anchored() {
         );
         let expected = format!("{table}</table>  {comment} \t\n\nx\n\nnext\n");
         assert_eq!(source(&core), expected);
-        assert_eq!(core.document().text(), format!("A\n{comment}\nx\nnext"));
+        assert_eq!(core.document().owned_text(), format!("A\n{comment}\nx\nnext"));
         assert_eq!(
             core.command_state(other).unwrap().cursor(),
-            core.document().text().find("note").unwrap()
+            core.document().owned_text().find("note").unwrap()
         );
         undo(&mut core, view);
         assert_eq!(source(&core), original);
@@ -651,7 +651,7 @@ fn insertions_at_a_trailing_comment_keep_the_table_and_literal_whitespace() {
     ] {
         let at = "solo\n".len() + offset;
         let (mut core, view) = editor(&original, at);
-        let mut expected = core.document().text().to_owned();
+        let mut expected = core.document().owned_text();
         expected.insert_str(at, inserted);
         press(
             &mut core,
@@ -660,11 +660,11 @@ fn insertions_at_a_trailing_comment_keep_the_table_and_literal_whitespace() {
         );
         let edited = source(&core);
         assert!(edited.starts_with(table), "{offset}: {edited}");
-        assert_eq!(core.document().text(), expected, "{offset}: {edited}");
+        assert_eq!(core.document().owned_text(), expected, "{offset}: {edited}");
         let fresh =
             Document::from_bytes(edited.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
-        assert_eq!(fresh.text(), expected, "{offset}: {edited}");
+        assert_eq!(fresh.owned_text(), expected, "{offset}: {edited}");
         assert_eq!(fresh.projection().tables().len(), 1);
         undo(&mut core, view);
         assert_eq!(source(&core), original);

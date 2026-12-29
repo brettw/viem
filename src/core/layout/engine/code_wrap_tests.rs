@@ -335,7 +335,7 @@ fn continuation_margin_has_no_text_whitespace_markers_or_extra_caret_stops() {
                 || caret.point.text_offset == row.text_range.end));
     }
     assert_eq!(document.source_bytes(), source);
-    assert_eq!(document.text(), text);
+    assert_eq!(document.owned_text(), text);
 }
 
 #[test]

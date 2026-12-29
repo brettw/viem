@@ -78,7 +78,7 @@ fn mark_addresses_and_offsets_resolve_at_execution_and_support_destinations() {
     success(ex(&mut c, &mut d, ":'a+1"));
     assert_eq!(c.cursor(), 9);
     success(ex(&mut c, &mut d, ":1copy 'b"));
-    assert_eq!(d.text(), "zero\none\ntwo\nthree\nzero\nfour");
+    assert_eq!(d.owned_text(), "zero\none\ntwo\nthree\nzero\nfour");
     let before = d.source_bytes();
     assert!(format!("{:?}", ex(&mut c, &mut d, ":'zd").status).contains("MarkNotSet"));
     assert_eq!(d.source_bytes(), before);
@@ -98,7 +98,7 @@ fn pattern_addresses_distinguish_comma_semicolon_direction_wrap_and_empty_patter
     assert!(format!("{:?}", ex(&mut c, &mut d, ":/start/d").status).contains("PatternNotFound"));
     success(ex(&mut c, &mut d, ":1;/end/y b"));
     assert_eq!(c.register('b').unwrap().text, "end\nstart\nmiddle\nend\n");
-    assert_eq!(d.text(), "end\nstart\nmiddle\nend\nlast");
+    assert_eq!(d.owned_text(), "end\nstart\nmiddle\nend\nlast");
 }
 
 #[test]
@@ -131,18 +131,18 @@ fn global_delete_inverse_registers_and_one_undo_unit() {
         let mut d = Document::new(original);
         let mut c = CommandInterpreter::new();
         success(ex(&mut c, &mut d, command));
-        assert_eq!(d.text(), "keep\ntail");
+        assert_eq!(d.owned_text(), "keep\ntail");
         assert_eq!(c.register('a').unwrap().text, "x3\n");
         assert!(d.undo());
-        assert_eq!(d.text(), original);
+        assert_eq!(d.owned_text(), original);
         assert!(!d.undo());
         assert!(d.redo());
-        assert_eq!(d.text(), "keep\ntail");
+        assert_eq!(d.owned_text(), "keep\ntail");
     }
     let mut d = Document::new("x1\nkeep\nx2\nx3\ntail");
     let mut c = CommandInterpreter::new();
     success(ex(&mut c, &mut d, ":2,4g!/x/d _"));
-    assert_eq!(d.text(), "x1\nx2\nx3\ntail");
+    assert_eq!(d.owned_text(), "x1\nx2\nx3\ntail");
 }
 
 #[test]
@@ -163,9 +163,9 @@ fn global_rebases_moves_deletions_insertions_and_multiline_starts() {
         let mut d = Document::new("x1\nkeep\nx2\nx3\ntail");
         let mut c = CommandInterpreter::new();
         success(ex(&mut c, &mut d, command));
-        assert_eq!(d.text(), expected, "{command}");
+        assert_eq!(d.owned_text(), expected, "{command}");
         assert!(d.undo());
-        assert_eq!(d.text(), "x1\nkeep\nx2\nx3\ntail");
+        assert_eq!(d.owned_text(), "x1\nkeep\nx2\nx3\ntail");
         assert!(!d.undo());
     }
 }
@@ -176,7 +176,7 @@ fn global_skips_markdown_paragraphs_merged_into_an_earlier_target() {
     let mut d = Document::from_bytes(source.to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
     let mut c = CommandInterpreter::new();
     success(ex(&mut c, &mut d, r":g/x/.,+1s/\n/ /"));
-    assert_eq!(d.text(), "x1 x2\nx3 end");
+    assert_eq!(d.owned_text(), "x1 x2\nx3 end");
     assert!(d.undo());
     assert_eq!(d.source_bytes(), source);
     assert!(!d.undo());
@@ -187,16 +187,16 @@ fn global_nested_filters_empty_patterns_print_and_per_line_errors() {
     let mut d = Document::new("xkeep\nxdelete\nother\nxagain");
     let mut c = CommandInterpreter::new();
     success(ex(&mut c, &mut d, ":g/x/v/keep/d"));
-    assert_eq!(d.text(), "xkeep\nother");
+    assert_eq!(d.owned_text(), "xkeep\nother");
     assert!(d.undo());
     success(ex(&mut c, &mut d, ":g/x/s//Q/g"));
-    assert_eq!(d.text(), "Qkeep\nQdelete\nother\nQagain");
+    assert_eq!(d.owned_text(), "Qkeep\nQdelete\nother\nQagain");
     assert!(d.undo());
     let result = ex(&mut c, &mut d, ":g/x/s/delete/gone/");
     assert!(format!("{:?}", result.status).contains("PatternNotFound"));
-    assert_eq!(d.text(), "xkeep\nxgone\nother\nxagain");
+    assert_eq!(d.owned_text(), "xkeep\nxgone\nother\nxagain");
     assert!(d.undo());
-    assert_eq!(d.text(), "xkeep\nxdelete\nother\nxagain");
+    assert_eq!(d.owned_text(), "xkeep\nxdelete\nother\nxagain");
     let output = ex(&mut c, &mut d, ":g/x/");
     success(output.clone());
     assert!(output.ex_outcome.is_some());
@@ -231,7 +231,7 @@ fn coordinator_global_uses_stable_lines_and_restores_other_views_and_undo() {
         let other = core.add_view(MockTextMeasurementProvider::new(), 250., 200.);
         core_keys(&mut core, other, "G");
         success(core_ex(&mut core, view, command));
-        assert_eq!(core.document().text(), expected, "{command}");
+        assert_eq!(core.document().owned_text(), expected, "{command}");
         assert_eq!(
             core.document()
                 .hard_line_at_offset(core.command_state(other).unwrap().cursor())
@@ -239,7 +239,7 @@ fn coordinator_global_uses_stable_lines_and_restores_other_views_and_undo() {
             expected.lines().position(|line| line == "tail").unwrap()
         );
         success(core_ex(&mut core, view, ":u"));
-        assert_eq!(core.document().text(), original);
+        assert_eq!(core.document().owned_text(), original);
         assert!(format!("{:?}", core_ex(&mut core, view, ":u").status).contains("NoUndo"));
     }
 }
@@ -250,7 +250,7 @@ fn coordinator_global_continues_errors_keeps_outer_history_and_reuses_marks() {
     let view = core.add_view(MockTextMeasurementProvider::new(), 250., 200.);
     let result = core_ex(&mut core, view, ":g/x/s/delete/gone/");
     assert!(format!("{:?}", result.status).contains("PatternNotFound"));
-    assert_eq!(core.document().text(), "xkeep\nxgone\nxagain");
+    assert_eq!(core.document().owned_text(), "xkeep\nxgone\nxagain");
     core_keys(&mut core, view, ":");
     core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Up)))
         .unwrap();
@@ -272,7 +272,7 @@ fn coordinator_global_scans_search_matches_once_for_any_number_of_targets() {
             core_ex(&mut core, view, ":g/alpha/normal Ax")
         });
         success(output);
-        assert_eq!(core.document().text(), "alphax\n".repeat(lines));
+        assert_eq!(core.document().owned_text(), "alphax\n".repeat(lines));
         work.search_scan_batches
     };
     // One and ten edits distinguish a scan per command from a scan per
@@ -317,7 +317,7 @@ fn pattern_addresses_use_pending_search_and_preserve_literal_backward_delimiter(
     let mut d = Document::new("foo?bar\nother\nfoo?bar\ntail");
     let mut c = CommandInterpreter::new();
     success(ex(&mut c, &mut d, r":?foo\?bar?s//new/"));
-    assert_eq!(d.text(), "foo?bar\nother\nnew\ntail");
+    assert_eq!(d.owned_text(), "foo?bar\nother\nnew\ntail");
     assert!(d.undo());
     keys(&mut c, &mut d, "G");
     assert!(
@@ -345,13 +345,13 @@ fn global_restores_one_jump_origin_and_accepts_inherited_confirmation() {
     let output = ex(&mut c, &mut d, ":g/x/&&");
     assert_eq!(output.status, CommandStatus::Pending);
     assert!(c.substitute_confirmation_prompt().is_some());
-    assert_eq!(d.text(), "x\nx\nx");
+    assert_eq!(d.owned_text(), "x\nx\nx");
     for _ in 0..3 {
         c.handle(&mut d, InputEvent::Key(Key::Char('a'))).unwrap();
     }
-    assert_eq!(d.text(), "y\ny\ny");
+    assert_eq!(d.owned_text(), "y\ny\ny");
     assert!(d.undo());
-    assert_eq!(d.text(), "x\nx\nx");
+    assert_eq!(d.owned_text(), "x\nx\nx");
     assert!(!d.undo());
 }
 
@@ -371,7 +371,7 @@ fn incremental_substitute_resolves_visual_and_pattern_addresses_without_changing
     assert_eq!(preview.incremental_match.unwrap().matched_range, 26..33);
     c.handle(&mut d, InputEvent::Key(Key::Escape)).unwrap();
     assert_eq!(c.search_presentation(&d).pattern, None);
-    assert_eq!(d.text(), "xoutside\nxinside\nxinside\nxoutside");
+    assert_eq!(d.owned_text(), "xoutside\nxinside\nxinside\nxoutside");
 }
 
 #[test]

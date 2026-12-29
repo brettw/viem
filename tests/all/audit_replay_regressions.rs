@@ -23,7 +23,7 @@ fn input(core: &mut Editor, view: ViewId, event: InputEvent) {
         .unwrap_or_else(|error| {
             panic!(
                 "{event:?} in {:?}: {error:?}",
-                core.document().text().chars().take(80).collect::<String>()
+                core.document().owned_text().chars().take(80).collect::<String>()
             )
         });
     let status = output.command.unwrap().status;
@@ -61,7 +61,7 @@ fn fresh(core: &Editor, format: Format, file_format: FileFormat) {
         file_format,
     )
     .unwrap();
-    assert_eq!(reopened.text(), core.document().text());
+    assert_eq!(reopened.owned_text(), core.document().owned_text());
     let blocks = |document: &Document| {
         document
             .projection()
@@ -100,7 +100,7 @@ fn multiline_heading_typeover_keeps_closing_syntax_out_of_visible_prose() {
         "# Heading #\n\nuntouched",
     ] {
         let (mut core, view) = editor(source, Format::Markdown, FileFormat::Unix);
-        let mut expected = core.document().text().to_owned();
+        let mut expected = core.document().owned_text();
         expected.replace_range(0..3, "one\ntwo");
         key(&mut core, view, Key::Char('i'));
         core.handle_with_layout(
@@ -114,7 +114,7 @@ fn multiline_heading_typeover_keeps_closing_syntax_out_of_visible_prose() {
         .unwrap();
         place(&mut core, view, 3, true);
         text(&mut core, view, "one\ntwo");
-        assert_eq!(core.document().text(), expected);
+        assert_eq!(core.document().owned_text(), expected);
         fresh(&core, Format::Markdown, FileFormat::Unix);
         let edited = core.document().source_bytes();
         if source.ends_with("untouched") {
@@ -134,7 +134,7 @@ fn substitution_line_break_splits_inline_code_and_restores_exact_source() {
     let (mut core, view) = editor(source, Format::Markdown, FileFormat::Unix);
     text(&mut core, view, ":s/ b /\\r/");
     key(&mut core, view, Key::Enter);
-    assert_eq!(core.document().text(), "a\nc");
+    assert_eq!(core.document().owned_text(), "a\nc");
     fresh(&core, Format::Markdown, FileFormat::Unix);
     let edited = core.document().source_bytes();
     key(&mut core, view, Key::Char('u'));
@@ -172,12 +172,12 @@ fn unrepresentable_substitute_literal_lf_explains_the_format_constraint() {
             assert_eq!(core.document().revision(), revision);
             key(&mut core, view, Key::Char('i'));
             text(&mut core, view, "x");
-            assert_eq!(core.document().text(), "xabc");
+            assert_eq!(core.document().owned_text(), "xabc");
         }
         let (mut core, view) = editor("abc", format, FileFormat::Mac);
         text(&mut core, view, ":s/b/\\n/");
         key(&mut core, view, Key::Enter);
-        assert_eq!(core.document().text(), "a\nc");
+        assert_eq!(core.document().owned_text(), "a\nc");
         assert_eq!(core.document().line_count(), 1);
         fresh(&core, format, FileFormat::Mac);
     }
@@ -199,7 +199,7 @@ fn replacing_only_a_paragraph_separator_with_unicode_keeps_positions_valid() {
             },
         );
         text(&mut core, view, replacement);
-        assert_eq!(core.document().text(), format!("{replacement}\n"));
+        assert_eq!(core.document().owned_text(), format!("{replacement}\n"));
         fresh(&core, Format::Markdown, FileFormat::Unix);
         key(&mut core, view, Key::Escape);
         key(&mut core, view, Key::Char('u'));
@@ -257,7 +257,7 @@ fn structural_edits_keep_live_markdown_equal_to_reopened_source() {
         ("a\n- \nb", "", "jdw", ""),
     ] {
         let (mut core, view) = editor(source, Format::Markdown, FileFormat::Unix);
-        let offset = core.document().text().find(target).unwrap();
+        let offset = core.document().owned_text().find(target).unwrap();
         place(&mut core, view, offset, false);
         for ch in command.chars() {
             key(&mut core, view, Key::Char(ch));
@@ -283,10 +283,10 @@ fn structural_edits_keep_live_markdown_equal_to_reopened_source() {
 fn copying_a_heading_ignores_unrelated_table_source_mapping() {
     let source = "# Heading\n\nParagraph\n\n| a | b |\n| - | - |\n| x | y |\n\nAfter";
     let (mut core, view) = editor(source, Format::Markdown, FileFormat::Unix);
-    let before = core.document().text().to_owned();
+    let before = core.document().owned_text();
     text(&mut core, view, ":t.");
     key(&mut core, view, Key::Enter);
-    assert_eq!(core.document().text(), format!("Heading\n{before}"));
+    assert_eq!(core.document().owned_text(), format!("Heading\n{before}"));
     fresh(&core, Format::Markdown, FileFormat::Unix);
     key(&mut core, view, Key::Char('u'));
     assert_eq!(core.document().source_bytes(), source.as_bytes());
@@ -303,12 +303,12 @@ fn deleting_the_final_prose_body_preserves_its_unselected_boundary() {
         "> # a\n> b",
     ] {
         let (mut core, view) = editor(source, Format::Markdown, FileFormat::Unix);
-        let before = core.document().text().to_owned();
+        let before = core.document().owned_text();
         place(&mut core, view, before.len() - 1, false);
         key(&mut core, view, Key::Char('d'));
         key(&mut core, view, Key::Char('w'));
         assert_eq!(
-            core.document().text(),
+            core.document().owned_text(),
             &before[..before.len() - 1],
             "{source:?}"
         );
@@ -393,7 +393,7 @@ fn repository_markdown_structural_actions_use_current_content_positions() {
             "comment-break" => "A standalone comment",
             _ => "Setext heading level two",
         };
-        let offset = core.document().text().find(target).unwrap();
+        let offset = core.document().owned_text().find(target).unwrap();
         place(&mut core, view, offset, false);
         if matches!(action, "code-enter" | "comment-break") {
             key(&mut core, view, Key::Char('i'));
@@ -453,7 +453,7 @@ fn default_character_choice_on_partial_underline_is_verified() {
         },
     )
     .unwrap();
-    assert_eq!(core.document().text(), "under after");
+    assert_eq!(core.document().owned_text(), "under after");
     fresh(&core, Format::Markdown, FileFormat::Unix);
     if core.document().source_bytes() != source.as_bytes() {
         key(&mut core, view, Key::Escape);

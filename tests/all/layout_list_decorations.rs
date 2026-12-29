@@ -32,7 +32,7 @@ fn labels_are_furniture_outside_body_selection_and_empty_item_carets() {
     let source = "9. Alpha words wrap into several rows here\n10.\n11. Third\n\n    continuation";
     let document = markdown(source);
     assert_eq!(
-        document.text(),
+        document.owned_text(),
         "Alpha words wrap into several rows here\n\nThird\ncontinuation"
     );
     let mut engine = LayoutEngine::new(MockTextMeasurementProvider::new());
@@ -127,7 +127,7 @@ fn marker_shape_cache_tracks_style_spelling_zoom_metrics_and_paint() {
                 .relayout_styled_text(
                     document.id(),
                     document.revision(),
-                    document.text(),
+                    &document.owned_text(),
                     styles,
                     view,
                 )
@@ -179,7 +179,7 @@ fn rtl_markers_use_right_gutter_and_source_modes_keep_literal_text() {
         .relayout_styled_text(
             document.id(),
             document.revision(),
-            document.text(),
+            &document.owned_text(),
             styles,
             &mut view,
         )
@@ -193,7 +193,7 @@ fn rtl_markers_use_right_gutter_and_source_modes_keep_literal_text() {
         let document =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, format).unwrap();
         engine.relayout(&document, &mut view).unwrap();
-        assert_eq!(document.text(), source);
+        assert_eq!(document.owned_text(), source);
         assert!(view
             .snapshot()
             .unwrap()

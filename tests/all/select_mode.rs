@@ -48,11 +48,11 @@ fn shift_selection_replaces_exactly_one_grapheme_and_undoes_as_one_edit() {
     assert!(c.is_text_selection());
     assert!(!c.caret_target(&d).is_cell());
     text(&mut c, &mut d, "QQ");
-    assert_eq!(d.text(), "QQbc xyz");
+    assert_eq!(d.owned_text(), "QQbc xyz");
     assert_eq!(c.mode(), Mode::Insert);
     key(&mut c, &mut d, Key::Escape);
     key(&mut c, &mut d, Key::Char('u'));
-    assert_eq!(d.text(), "abc xyz");
+    assert_eq!(d.owned_text(), "abc xyz");
 }
 #[test]
 fn options_choose_visual_or_select_independently_for_keys_and_commands() {
@@ -76,7 +76,7 @@ fn options_choose_visual_or_select_independently_for_keys_and_commands() {
     key(&mut c, &mut d, Key::Char('h'));
     assert!(c.is_text_selection());
     text(&mut c, &mut d, "X");
-    assert_eq!(d.text(), "abcdeX");
+    assert_eq!(d.owned_text(), "abcdeX");
 }
 #[test]
 fn select_register_blackhole_and_stopsel() {
@@ -87,7 +87,7 @@ fn select_register_blackhole_and_stopsel() {
     key(&mut c, &mut d, Key::Ctrl('r'));
     key(&mut c, &mut d, Key::Char('_'));
     text(&mut c, &mut d, "Z");
-    assert_eq!(d.text(), "Zbcdef");
+    assert_eq!(d.owned_text(), "Zbcdef");
     assert!(c.register('"').is_none_or(|v| v.text.is_empty()));
     key(&mut c, &mut d, Key::Escape);
     key(&mut c, &mut d, Key::Char('i'));
@@ -106,9 +106,9 @@ fn select_replacement_dot_preserves_selection_size_and_count() {
     key(&mut c, &mut d, Key::Escape);
     key(&mut c, &mut d, Key::Char('l'));
     key(&mut c, &mut d, Key::Char('.'));
-    assert_eq!(d.text(), "ZZcdef");
+    assert_eq!(d.owned_text(), "ZZcdef");
     key(&mut c, &mut d, Key::Char('u'));
-    assert_eq!(d.text(), "Zbcdef");
+    assert_eq!(d.owned_text(), "Zbcdef");
 }
 #[test]
 fn explicit_select_count_line_and_temporary_visual_command() {
@@ -117,7 +117,7 @@ fn explicit_select_count_line_and_temporary_visual_command() {
     keys(&mut c, &mut d, "3gh");
     assert!(c.is_text_selection());
     text(&mut c, &mut d, "Q");
-    assert_eq!(d.text(), "Qd\nefgh\nijkl");
+    assert_eq!(d.owned_text(), "Qd\nefgh\nijkl");
     key(&mut c, &mut d, Key::Escape);
     key(&mut c, &mut d, Key::Char('u'));
     keys(&mut c, &mut d, "gH");
@@ -126,7 +126,7 @@ fn explicit_select_count_line_and_temporary_visual_command() {
     key(&mut c, &mut d, Key::Char('$'));
     assert!(c.is_text_selection());
     key(&mut c, &mut d, Key::Backspace);
-    assert_eq!(d.text(), "efgh\nijkl");
+    assert_eq!(d.owned_text(), "efgh\nijkl");
 }
 #[test]
 fn startsel_from_insert_and_backwards_unicode_boundaries() {
@@ -136,10 +136,10 @@ fn startsel_from_insert_and_backwards_unicode_boundaries() {
     key(&mut c, &mut d, shifted(NavigationKey::Left));
     assert!(c.is_text_selection());
     text(&mut c, &mut d, "Q");
-    assert_eq!(d.text(), "á🙂Q");
+    assert_eq!(d.owned_text(), "á🙂Q");
     key(&mut c, &mut d, Key::Escape);
     key(&mut c, &mut d, Key::Char('u'));
-    assert_eq!(d.text(), "á🙂z");
+    assert_eq!(d.owned_text(), "á🙂z");
 }
 #[test]
 fn core_layout_shift_selection_and_block_replacement() {
@@ -162,7 +162,7 @@ fn core_layout_shift_selection_and_block_replacement() {
             "{out:?}"
         );
     }
-    assert_eq!(core.document().text(), "Qbcd\nefgh");
+    assert_eq!(core.document().owned_text(), "Qbcd\nefgh");
     for event in [
         InputEvent::Key(Key::Char('g')),
         InputEvent::Key(Key::Ctrl('h')),
@@ -179,7 +179,7 @@ fn core_layout_shift_selection_and_block_replacement() {
             "{out:?}"
         );
     }
-    assert_eq!(core.document().text(), "Xbcd\nXfgh");
+    assert_eq!(core.document().owned_text(), "Xbcd\nXfgh");
 }
 #[test]
 fn select_composition_cancel_restores_selection_and_commit_replaces_atomically() {
@@ -203,7 +203,7 @@ fn select_composition_cancel_restores_selection_and_commit_replaces_atomically()
         CoreEvent::Composition(CompositionEvent::Update(CompositionUpdate::new("界", 3..3))),
     )
     .unwrap();
-    assert_eq!(core.document().text(), "abc xyz");
+    assert_eq!(core.document().owned_text(), "abc xyz");
     core.handle(v, CoreEvent::Composition(CompositionEvent::Cancel))
         .unwrap();
     assert!(core.command_state(v).unwrap().is_text_selection());
@@ -216,7 +216,7 @@ fn select_composition_cancel_restores_selection_and_commit_replaces_atomically()
     .unwrap();
     core.handle(v, CoreEvent::Composition(CompositionEvent::Commit))
         .unwrap();
-    assert_eq!(core.document().text(), "界bc xyz");
+    assert_eq!(core.document().owned_text(), "界bc xyz");
     assert_eq!(core.command_state(v).unwrap().mode(), Mode::Insert);
     assert_eq!(core.command_state(v).unwrap().cursor(), 3);
     assert_eq!(
@@ -227,7 +227,7 @@ fn select_composition_cancel_restores_selection_and_commit_replaces_atomically()
         .unwrap();
     core.handle(v, CoreEvent::Input(InputEvent::Key(Key::Char('u'))))
         .unwrap();
-    assert_eq!(core.document().text(), "abc xyz");
+    assert_eq!(core.document().owned_text(), "abc xyz");
 }
 #[test]
 fn native_stopsel_collapses_bounds_and_empty_selection_types_without_deletion() {
@@ -245,17 +245,17 @@ fn native_stopsel_collapses_bounds_and_empty_selection_types_without_deletion() 
     key(&mut c, &mut d, shifted(NavigationKey::Left));
     key(&mut c, &mut d, shifted(NavigationKey::Right));
     text(&mut c, &mut d, "Q");
-    assert_eq!(d.text(), "aQbcd");
+    assert_eq!(d.owned_text(), "aQbcd");
     key(&mut c, &mut d, Key::Escape);
     key(&mut c, &mut d, Key::Char('u'));
-    assert_eq!(d.text(), "abcd");
+    assert_eq!(d.owned_text(), "abcd");
     key(&mut c, &mut d, Key::Char('A'));
     key(&mut c, &mut d, shifted(NavigationKey::Left));
     key(&mut c, &mut d, Key::Right);
     assert_eq!(c.mode(), Mode::Insert);
     assert_eq!(c.cursor(), 4);
     text(&mut c, &mut d, "!");
-    assert_eq!(d.text(), "abcd!");
+    assert_eq!(d.owned_text(), "abcd!");
 }
 #[test]
 fn temporary_visual_yank_retains_reversed_native_selection_and_register() {
@@ -273,7 +273,7 @@ fn temporary_visual_yank_retains_reversed_native_selection_and_register() {
     assert_eq!(c.cursor(), active);
     assert_eq!(c.register('"').unwrap().text, "cd");
     text(&mut c, &mut d, "Q");
-    assert_eq!(d.text(), "abQ");
+    assert_eq!(d.owned_text(), "abQ");
 }
 #[test]
 fn mappings_distinguish_visual_and_select_and_shift_notation() {
@@ -290,7 +290,7 @@ fn mappings_distinguish_visual_and_select_and_shift_notation() {
             modifiers: 0,
         },
     );
-    assert_eq!(d.text(), "Qbcd");
+    assert_eq!(d.owned_text(), "Qbcd");
     key(&mut c, &mut d, Key::Escape);
     key(&mut c, &mut d, Key::Char('l'));
     key(&mut c, &mut d, Key::Char('v'));
@@ -302,7 +302,7 @@ fn mappings_distinguish_visual_and_select_and_shift_notation() {
             modifiers: 0,
         },
     );
-    assert_eq!(d.text(), "QBcd");
+    assert_eq!(d.owned_text(), "QBcd");
     assert_eq!(
         viem_core::command::mappings::parse_key_notation("<S-Left><C-S-Right>").unwrap(),
         vec![
@@ -335,7 +335,7 @@ fn host_selection_option_setter_preserves_all_view_pending_input() {
     assert_eq!(core.selection_options().keymodel, "");
     core.handle(a, CoreEvent::Input(InputEvent::Key(Key::Char('w'))))
         .unwrap();
-    assert_eq!(core.document().text(), "two three");
+    assert_eq!(core.document().owned_text(), "two three");
 }
 #[test]
 fn select_backspace_and_delete_enter_insert_and_group_continued_typing() {
@@ -346,13 +346,13 @@ fn select_backspace_and_delete_enter_insert_and_group_continued_typing() {
         key(&mut c, &mut d, shifted(NavigationKey::Right));
         key(&mut c, &mut d, deletion);
         assert_eq!(c.mode(), Mode::Insert);
-        assert_eq!(d.text(), "bcd");
+        assert_eq!(d.owned_text(), "bcd");
         assert_eq!(c.register('"').unwrap().text, "a");
         text(&mut c, &mut d, "XYZ");
-        assert_eq!(d.text(), "XYZbcd");
+        assert_eq!(d.owned_text(), "XYZbcd");
         key(&mut c, &mut d, Key::Escape);
         key(&mut c, &mut d, Key::Char('u'));
-        assert_eq!(d.text(), "abcd");
+        assert_eq!(d.owned_text(), "abcd");
     }
 }
 #[test]
@@ -370,14 +370,14 @@ fn visual_mapping_in_select_runs_as_visual_and_first_replacement_uses_insert_map
             modifiers: 0,
         },
     );
-    assert_eq!(d.text(), "Abcd");
+    assert_eq!(d.owned_text(), "Abcd");
     key(&mut c, &mut d, Key::Char('i'));
     key(&mut c, &mut d, shifted(NavigationKey::Right));
     key(&mut c, &mut d, Key::Char('x'));
-    assert_eq!(d.text(), "XYZbcd");
+    assert_eq!(d.owned_text(), "XYZbcd");
     key(&mut c, &mut d, Key::Escape);
     key(&mut c, &mut d, Key::Char('u'));
-    assert_eq!(d.text(), "Abcd");
+    assert_eq!(d.owned_text(), "Abcd");
 }
 #[test]
 fn select_line_replacement_is_characterwise_and_native_selection_gv_preserves_extent() {
@@ -385,7 +385,7 @@ fn select_line_replacement_is_characterwise_and_native_selection_gv_preserves_ex
     let mut c = CommandInterpreter::new();
     keys(&mut c, &mut d, "gH");
     text(&mut c, &mut d, "X");
-    assert_eq!(d.text(), "Xdef");
+    assert_eq!(d.owned_text(), "Xdef");
     key(&mut c, &mut d, Key::Escape);
     key(&mut c, &mut d, Key::Char('u'));
     key(&mut c, &mut d, Key::Char('i'));
@@ -435,7 +435,7 @@ fn selected_clean_character_style_survives_replacement_and_replacement_undo() {
         assert!(core.command_state(v).unwrap().is_text_selection());
         core.handle(v, CoreEvent::Input(InputEvent::Text("XY".into())))
             .unwrap();
-        assert_eq!(core.document().text(), "XYord tail");
+        assert_eq!(core.document().owned_text(), "XYord tail");
         for at in 0..2 {
             assert_eq!(
                 DocumentLayoutStyles::semantic_character_at(
@@ -478,12 +478,12 @@ fn select_all_delete_clears_content_and_retains_paragraph_style_for_replacement(
         .unwrap();
         core.handle(v, CoreEvent::Input(InputEvent::Key(Key::Backspace)))
             .unwrap();
-        assert_eq!(core.document().text(), "");
+        assert_eq!(core.document().owned_text(), "");
         assert_eq!(core.command_state(v).unwrap().mode(), Mode::Insert);
         assert!(core.document().projection().blocks().iter().all(|block| block.quote_depth == 0));
         core.handle(v, CoreEvent::Input(InputEvent::Text("replacement".into())))
             .unwrap();
-        assert_eq!(core.document().text(), "replacement");
+        assert_eq!(core.document().owned_text(), "replacement");
         assert_eq!(core.document().projection().blocks()[0].quote_depth, 1);
     }
 }
@@ -515,7 +515,7 @@ fn counted_shift_motion_and_unshifted_modified_navigation_dispatch_normally() {
     assert!(!c.is_text_selection());
     key(&mut c, &mut d, Key::Char('c'));
     text(&mut c, &mut d, "X");
-    assert_eq!(d.text(), "Xtwo three");
+    assert_eq!(d.owned_text(), "Xtwo three");
 }
 #[test]
 fn option_lists_query_modify_reset_and_invalid_compound_assignment_is_atomic() {
@@ -608,7 +608,7 @@ fn collapsed_native_selection_accepts_clean_pending_style_then_typing() {
     assert_eq!(core.document().source_bytes(), before);
     core.handle(v, CoreEvent::Input(InputEvent::text("X")))
         .unwrap();
-    assert_eq!(core.document().text(), "Xword");
+    assert_eq!(core.document().owned_text(), "Xword");
     let style = DocumentLayoutStyles::semantic_character_at(core.document().projection(), 0, false)
         .unwrap();
     assert!(!style.bold);
@@ -627,7 +627,7 @@ fn native_control_word_key_matches_the_same_mapping_as_control_notation() {
             modifiers: 2,
         },
     );
-    assert_eq!(d.text(), "Qabcd");
+    assert_eq!(d.owned_text(), "Qabcd");
     let mut c = CommandInterpreter::new();
     let mut d = doc("abc");
     assert!(c
@@ -711,7 +711,7 @@ fn oversized_shift_motion_stops_at_the_document_boundary() {
     assert_eq!(commands.cursor(), 2);
     key(&mut commands, &mut document, Key::Char('c'));
     text(&mut commands, &mut document, "X");
-    assert_eq!(document.text(), "X");
+    assert_eq!(document.owned_text(), "X");
 }
 
 #[test]
@@ -745,7 +745,7 @@ fn select_register_operand_accepts_native_text_and_batched_replacement() {
                 "{outcome:?}"
             );
         }
-        assert_eq!(core.document().text(), "XYbc");
+        assert_eq!(core.document().owned_text(), "XYbc");
         assert_eq!(core.command_state(view).unwrap().mode(), Mode::Insert);
         if register == '_' {
             assert!(core
@@ -767,7 +767,7 @@ fn select_register_operand_accepts_native_text_and_batched_replacement() {
             .unwrap();
         core.handle(view, CoreEvent::Input(InputEvent::key('u')))
             .unwrap();
-        assert_eq!(core.document().text(), "abc");
+        assert_eq!(core.document().owned_text(), "abc");
     }
 }
 
@@ -780,7 +780,7 @@ fn select_register_text_operand_is_not_remapped_and_invalid_operands_do_not_repl
     key(&mut commands, &mut document, shifted(NavigationKey::Right));
     key(&mut commands, &mut document, Key::Ctrl('r'));
     text(&mut commands, &mut document, "_Q");
-    assert_eq!(document.text(), "Qbc");
+    assert_eq!(document.owned_text(), "Qbc");
     assert!(commands
         .register('"')
         .is_none_or(|value| value.text.is_empty()));
@@ -794,6 +794,6 @@ fn select_register_text_operand_is_not_remapped_and_invalid_operands_do_not_repl
         .handle(&mut document, InputEvent::text("界Q"))
         .unwrap();
     assert!(matches!(output.status, CommandStatus::Unsupported(_)));
-    assert_eq!(document.text(), "abc");
+    assert_eq!(document.owned_text(), "abc");
     assert!(commands.is_text_selection());
 }

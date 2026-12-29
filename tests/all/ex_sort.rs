@@ -22,7 +22,7 @@ fn restored(mut document: Document, command: &str, expected: &str) {
     let original = document.source_bytes();
     let original_revision = document.revision();
     let outcome = run(&mut document, command);
-    assert_eq!(document.text(), expected);
+    assert_eq!(document.owned_text(), expected);
     assert!(outcome.register_effects.is_empty());
     assert_ne!(document.revision(), original_revision);
     let sorted = document.source_bytes();
@@ -166,7 +166,7 @@ fn pattern_uses_ignorecase_without_smartcase_or_search_history_mutation() {
         &(),
     )
     .unwrap();
-    assert_eq!(document.text(), "x1\nX2\nx3");
+    assert_eq!(document.owned_text(), "x1\nX2\nx3");
     assert_eq!(context.last_search_pattern.as_deref(), Some("X"));
     assert!(!state.has_previous_substitute());
 }
@@ -238,7 +238,7 @@ fn source_delimiters_encoding_and_literal_lf_are_preserved() {
     let mut doc =
         Document::from_bytes(bytes.clone(), Encoding::Utf16Le, Format::PlainText).unwrap();
     run(&mut doc, ":sort");
-    assert_eq!(doc.text(), "a\nz");
+    assert_eq!(doc.owned_text(), "a\nz");
     assert_eq!(&doc.source_bytes()[..2], &[0xff, 0xfe]);
     assert!(doc.undo());
     assert_eq!(doc.source_bytes(), bytes);
@@ -247,7 +247,7 @@ fn source_delimiters_encoding_and_literal_lf_are_preserved() {
 fn markdown_rich_paragraphs_keep_delimiters_and_styles() {
     let mut doc = source("__z__\n\n**a**\n\nplain", Format::Markdown);
     run(&mut doc, ":.,$sort");
-    assert_eq!(doc.text(), "a\nplain\nz");
+    assert_eq!(doc.owned_text(), "a\nplain\nz");
     assert_eq!(doc.source_bytes(), b"**a**\n\nplain\n\n__z__");
 }
 
@@ -275,15 +275,15 @@ fn command_prompt_sort_preserves_registers_and_undo_grouping() {
     for key in ":sort".chars().map(Key::Char).chain([Key::Enter]) {
         commands.handle(&mut doc, InputEvent::Key(key)).unwrap();
     }
-    assert_eq!(doc.text(), "a\nz");
+    assert_eq!(doc.owned_text(), "a\nz");
     commands
         .handle(&mut doc, InputEvent::Key(Key::Char('u')))
         .unwrap();
-    assert_eq!(doc.text(), "z\na");
+    assert_eq!(doc.owned_text(), "z\na");
     commands
         .handle(&mut doc, InputEvent::Key(Key::Char('p')))
         .unwrap();
-    assert_eq!(doc.text(), "z\nz\na");
+    assert_eq!(doc.owned_text(), "z\nz\na");
 }
 
 #[test]
@@ -319,12 +319,12 @@ fn sorted_line_identity_keeps_anchor_and_large_document_history() {
         )
         .unwrap();
     run(&mut doc, ":sort");
-    assert!(doc.text().starts_with("row00000\nrow00001\n"));
+    assert!(doc.owned_text().starts_with("row00000\nrow00001\n"));
     assert!(
         matches!(doc.resolve_text_anchor(anchor).unwrap(), MappingOutcome::Moved(point) if point.offset()==1_999*9+2)
     );
     assert!(doc.undo());
-    assert_eq!(doc.text(), before);
+    assert_eq!(doc.owned_text(), before);
 }
 
 #[test]
@@ -368,7 +368,7 @@ fn numeric_overflow_saturates_and_pattern_resource_failure_is_atomic() {
 fn markdown_multiline_soft_paragraph_reorders_as_one_styled_line() {
     let mut doc = source("__zebra\nlast__\n\n**apple**", Format::Markdown);
     run(&mut doc, ":.,$sort");
-    assert_eq!(doc.text(), "apple\nzebra last");
+    assert_eq!(doc.owned_text(), "apple\nzebra last");
     assert_eq!(doc.source_bytes(), b"**apple**\n\n__zebra\nlast__");
 }
 
@@ -384,7 +384,7 @@ fn preview_table_sort_preserves_header_and_sorts_complete_source_body_rows() {
             assert_eq!(document.source_bytes(), expected.as_bytes(), "{command} {prefix:?}");
             assert_eq!(document.projection().tables().len(), 1);
             let reopened = source(&expected, Format::Markdown);
-            assert_eq!(document.text(), reopened.text());
+            assert_eq!(document.owned_text(), reopened.owned_text());
             assert!(document.undo());
             assert_eq!(document.source_bytes(), before.as_bytes());
             assert!(!document.undo());
@@ -514,10 +514,10 @@ fn visual_line_sort_uses_selected_hard_line_range_and_one_undo() {
             .handle(&mut document, InputEvent::Key(key))
             .unwrap();
     }
-    assert_eq!(document.text(), "a\nz\noutside");
+    assert_eq!(document.owned_text(), "a\nz\noutside");
     assert_eq!(commands.cursor(), 0);
     assert!(document.undo());
-    assert_eq!(document.text(), "z\na\noutside");
+    assert_eq!(document.owned_text(), "z\na\noutside");
     assert!(!document.undo());
 }
 #[test]
@@ -544,17 +544,17 @@ fn visual_character_line_and_block_enter_checked_hard_line_ex_ranges() {
             core.command_state(view).unwrap().command_line(),
             Some(expected_range)
         );
-        assert_eq!(core.document().text(), "z\na\nb\noutside");
+        assert_eq!(core.document().owned_text(), "z\na\nb\noutside");
         for key in "sort".chars().map(Key::Char).chain([Key::Enter]) {
             core.handle(view, CoreEvent::Input(InputEvent::Key(key)))
                 .unwrap();
         }
-        assert_eq!(core.document().text(), expected);
+        assert_eq!(core.document().owned_text(), expected);
         assert_eq!(core.command_state(view).unwrap().mode(), Mode::Normal);
         assert_eq!(core.command_state(view).unwrap().cursor(), 0);
         core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Char('u'))))
             .unwrap();
-        assert_eq!(core.document().text(), "z\na\nb\noutside");
+        assert_eq!(core.document().owned_text(), "z\na\nb\noutside");
     }
 }
 #[test]
@@ -569,7 +569,7 @@ fn visual_ex_escape_remembers_selection_and_foreign_edit_makes_prefill_stale() {
         core.handle(first, CoreEvent::Input(InputEvent::Key(key)))
             .unwrap();
     }
-    assert_eq!(core.document().text(), "z\na\noutside");
+    assert_eq!(core.document().owned_text(), "z\na\noutside");
     assert_eq!(core.command_state(first).unwrap().mode(), Mode::Normal);
     for key in "gv:".chars().map(Key::Char) {
         core.handle(first, CoreEvent::Input(InputEvent::Key(key)))
@@ -596,6 +596,6 @@ fn visual_ex_escape_remembers_selection_and_foreign_edit_makes_prefill_stale() {
                 viem_core::command::ex_execute::ExExecuteError::StalePlan { expected, actual }
             )) if expected != actual)
     );
-    assert_eq!(core.document().text(), "Xz\na\noutside");
+    assert_eq!(core.document().owned_text(), "Xz\na\noutside");
     assert_eq!(core.command_state(first).unwrap().mode(), Mode::Normal);
 }

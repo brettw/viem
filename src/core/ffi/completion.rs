@@ -447,7 +447,7 @@ mod tests {
         let info = fixture.finish_search();
         assert_eq!(info.selected_index, 0);
         with_core(fixture.handle, |core| {
-            assert_eq!(core.document().text(), "é\néclair élève");
+            assert_eq!(core.document().owned_text(), "é\néclair élève");
             Ok(())
         })
         .unwrap();
@@ -459,7 +459,7 @@ mod tests {
         assert_eq!(changed, 1);
         assert_eq!(fixture.info().flags, 0);
         with_core(fixture.handle, |core| {
-            assert_eq!(core.document().text(), "éclair\néclair élève");
+            assert_eq!(core.document().owned_text(), "éclair\néclair élève");
             assert_eq!(
                 core.command_state(ViewId(fixture.view)).unwrap().mode(),
                 Mode::Insert

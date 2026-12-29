@@ -45,7 +45,7 @@ fn rich_fragments_transform_prose_and_rebase_styles_without_changing_original() 
     for (format, source) in [(Format::Markdown, "**\"prose\"** `\"code\"`")] {
         let document = open(source, format);
         let fragment = document
-            .clipboard_fragment(0..document.text().len())
+            .clipboard_fragment(0..document.text_len())
             .unwrap();
         let original = fragment.json().to_owned();
         let (text, transformed) = fragment.transform_quotes(None, quote).unwrap();
@@ -83,7 +83,7 @@ fn fragment_quotes_keep_configuration_only_typography_and_combining_graphemes() 
         ))
         .unwrap();
     let fragment = document
-        .clipboard_fragment(0..document.text().len())
+        .clipboard_fragment(0..document.text_len())
         .unwrap();
     let (text, transformed) = fragment.transform_quotes(None, quote).unwrap();
     assert_eq!(text, "“\u{301}word”");

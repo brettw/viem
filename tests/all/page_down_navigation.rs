@@ -149,7 +149,7 @@ fn wysiwyg_paging_stays_in_the_table_column_at_desired_x() {
         Document::from_bytes(source.into_bytes(), Encoding::Utf8, Format::Markdown).unwrap(),
     );
     let view = core.add_view(MockTextMeasurementProvider::new(), 660., 240.);
-    let at = core.document().text().find("Middle 008").unwrap();
+    let at = core.document().owned_text().find("Middle 008").unwrap();
     core.handle(
         view,
         CoreEvent::PlaceCursor {
@@ -239,7 +239,7 @@ fn page_down_demand_is_atomic_and_resumes_after_exact_layout_is_installed() {
                 assert_eq!(core.layout(view).unwrap().viewport_top(), top);
                 assert_eq!(core.document().revision(), revision);
                 assert_eq!(core.document().source_bytes(), source.as_bytes());
-                assert!(cursor < core.document().text().len() / 2);
+                assert!(cursor < core.document().text_len() / 2);
                 let request = core
                     .prepare_view_layout_demand(
                         view,

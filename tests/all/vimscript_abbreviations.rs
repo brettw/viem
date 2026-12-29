@@ -55,9 +55,9 @@ fn insert_abbreviations_expand_only_newly_typed_words_and_undo_together() {
     press(&mut core, view, InputEvent::key(' '));
     for c in "teh".chars() { press(&mut core, view, InputEvent::key(c)); }
     press(&mut core, view, InputEvent::Key(Key::Escape));
-    assert_eq!(core.document().text(), "teh the");
+    assert_eq!(core.document().owned_text(), "teh the");
     press(&mut core, view, InputEvent::key('u'));
-    assert_eq!(core.document().text(), "teh");
+    assert_eq!(core.document().owned_text(), "teh");
 }
 
 #[test]
@@ -70,7 +70,7 @@ fn abbreviation_shapes_custom_keywords_expression_and_command_line() {
     press(&mut core, view, InputEvent::key('i'));
     for c in "x#i #i teh foo-bar ".chars() { press(&mut core, view, InputEvent::key(c)); }
     press(&mut core, view, InputEvent::Key(Key::Escape));
-    assert_eq!(core.document().text(), "xinclude include THE joined ");
+    assert_eq!(core.document().owned_text(), "xinclude include THE joined ");
     ex(&mut core, view, "cabbrev say echo");
     assert_eq!(messages(&ex(&mut core, view, "say 'expanded'")), vec!["expanded"]);
     assert_eq!(messages(&ex(&mut core, view, "echo maparg('teh', 'i', 1, 1).expr")), vec!["1"]);
@@ -89,7 +89,7 @@ fn buffer_local_maps_and_abbreviations_preserve_global_definitions() {
     press(&mut core, view, InputEvent::key('i'));
     for c in "teh ".chars() { press(&mut core, view, InputEvent::key(c)); }
     press(&mut core, view, InputEvent::Key(Key::Escape));
-    assert_eq!(core.document().text(), "local ");
+    assert_eq!(core.document().owned_text(), "local ");
     ex(&mut core, view, "iunabbrev <buffer> teh");
     assert_eq!(messages(&ex(&mut core, view, "echo maparg('teh', 'i', 1)")), vec!["global"]);
 }
@@ -103,6 +103,6 @@ fn abbreviation_remaps_rhs_and_control_bracket_only_expands() {
     press(&mut core, view, InputEvent::key('a'));
     press(&mut core, view, InputEvent::key('a'));
     press(&mut core, view, InputEvent::Key(Key::Ctrl(']')));
-    assert_eq!(core.document().text(), "X");
+    assert_eq!(core.document().owned_text(), "X");
     press(&mut core, view, InputEvent::Key(Key::Escape));
 }

@@ -757,9 +757,9 @@ mod tests {
             resolve_block_selection(&selection, &snapshot, &document.hard_line_snapshot()).unwrap();
         assert_eq!(resolved.rows[0].ranges, vec![1..2, 4..6]);
         apply_block_edits(&mut document, delete_text_edits(&resolved)).unwrap();
-        assert_eq!(document.text(), "aאcd");
+        assert_eq!(document.owned_text(), "aאcd");
         assert!(document.undo());
-        assert_eq!(document.text(), "abאבcd");
+        assert_eq!(document.owned_text(), "abאבcd");
         assert!(!document.undo());
     }
 
@@ -853,7 +853,7 @@ mod tests {
                     .unwrap();
             assert_eq!(resolved.rows[0].ranges.len(), 1);
             assert_eq!(
-                &document.text()[resolved.rows[0].ranges[0].clone()],
+                &document.owned_text()[resolved.rows[0].ranges[0].clone()],
                 expected
             );
             assert_eq!(
@@ -882,7 +882,7 @@ mod tests {
         let resolved =
             resolve_block_selection(&selection, &snapshot, &document.hard_line_snapshot()).unwrap();
         assert_eq!(resolved.rows[0].ranges[0], 0..3);
-        assert_eq!(&document.text()[resolved.rows[1].ranges[0].clone()], "😀");
+        assert_eq!(&document.owned_text()[resolved.rows[1].ranges[0].clone()], "😀");
     }
 
     #[test]
@@ -903,12 +903,12 @@ mod tests {
             resolve_block_selection(&selection, &snapshot, &document.hard_line_snapshot()).unwrap();
 
         apply_block_edits(&mut document, replace_text_edits(&resolved, "X").unwrap()).unwrap();
-        assert_eq!(document.text(), "aXXd\neXXh");
+        assert_eq!(document.owned_text(), "aXXd\neXXh");
         assert!(document.undo());
-        assert_eq!(document.text(), "abcd\nefgh");
+        assert_eq!(document.owned_text(), "abcd\nefgh");
 
         apply_block_edits(&mut document, delete_text_edits(&resolved)).unwrap();
-        assert_eq!(document.text(), "ad\neh");
+        assert_eq!(document.owned_text(), "ad\neh");
         assert!(document.undo());
 
         apply_block_edits(
@@ -916,7 +916,7 @@ mod tests {
             insert_text_edits(&resolved, BlockInsertEdge::Left, "!"),
         )
         .unwrap();
-        assert_eq!(document.text(), "a!bcd\ne!fgh");
+        assert_eq!(document.owned_text(), "a!bcd\ne!fgh");
         assert!(document.undo());
         assert!(!document.undo());
     }
@@ -940,7 +940,7 @@ mod tests {
             replace_text_edits(&resolved, "XX"),
             Err(VisualBlockError::ReplacementTooLarge { .. })
         ));
-        assert_eq!(document.text(), "ab");
+        assert_eq!(document.owned_text(), "ab");
         assert!(!document.undo());
     }
 
@@ -1000,7 +1000,7 @@ mod tests {
                 actual: other.id()
             })
         );
-        assert_eq!(document.text(), "text");
+        assert_eq!(document.owned_text(), "text");
     }
     #[test]
     fn regional_block_resolution_does_not_flatten_and_rejects_newer_text() {

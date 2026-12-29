@@ -182,11 +182,11 @@ mod tests {
             result.unwrap();
             assert!(work.source_decoded_bytes > 0, "{target:?}");
             assert_eq!(prepared.format(), target);
-            assert_eq!(prepared.text(), synchronous.text());
+            assert_eq!(prepared.owned_text(), synchronous.owned_text());
             assert_eq!(prepared.source_bytes(), synchronous.source_bytes());
             assert_eq!(prepared.revision(), synchronous.revision());
             prepared.set_view_format(Format::Markdown).unwrap();
-            assert_eq!(prepared.text(), markdown().text());
+            assert_eq!(prepared.owned_text(), markdown().owned_text());
         }
     }
 
@@ -203,6 +203,6 @@ mod tests {
         let (result, work) = measure_document_work(|| document.set_view_format(Format::Code));
         result.unwrap();
         assert!(work.source_decoded_bytes > 0, "a stale preparation is never used");
-        assert!(document.text().starts_with("# xTitle"), "{:?}", &document.text()[..12]);
+        assert!(document.owned_text().starts_with("# xTitle"), "{:?}", &document.owned_text()[..12]);
     }
 }

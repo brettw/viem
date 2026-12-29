@@ -93,8 +93,8 @@ fuzz_target!(|data: &[u8]| {
         Document::from_bytes_with_file_format(saved, Encoding::Utf8, document.format(), FileFormat::Unix)
     {
         assert_eq!(
-            document.text(),
-            reopened.text(),
+            document.owned_text(),
+            reopened.owned_text(),
             "pasted source must reproduce its projection"
         );
     }

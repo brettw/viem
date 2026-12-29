@@ -55,7 +55,7 @@ fn verify_history(core: &mut Core<MockTextMeasurementProvider>, view: ViewId, so
     let bytes = core.document().source_bytes();
     let reopened =
         Document::from_bytes(bytes.clone(), Encoding::Utf8, core.document().format()).unwrap();
-    assert_eq!(core.document().text(), reopened.text());
+    assert_eq!(core.document().owned_text(), reopened.owned_text());
     input(core, view, InputEvent::key('u'));
     assert_eq!(core.document().source_bytes(), source.as_bytes());
     input(core, view, InputEvent::Key(Key::Ctrl('r')));
@@ -65,14 +65,14 @@ fn verify_history(core: &mut Core<MockTextMeasurementProvider>, view: ViewId, so
 fn verification_rich_case(source: &str, keys: &str, expected: &str) {
     let (mut core, view) = open(source, Format::Markdown);
     for key in keys.chars() { input(&mut core, view, InputEvent::key(key)); }
-    assert_eq!(core.document().text(), expected, "{source:?}: {keys}");
+    assert_eq!(core.document().owned_text(), expected, "{source:?}: {keys}");
     let bytes = core.document().source_bytes();
     let text = String::from_utf8(bytes.clone()).unwrap();
     assert!(!text.contains("[]()"), "{text:?}");
     if source.starts_with("| abc") { assert!(!text.contains("**"), "{text:?}"); }
     if source.starts_with("p\n") { assert_eq!(text, "```\nc2\n```\n\nz"); }
     let fresh = Document::from_bytes(bytes, Encoding::Utf8, Format::Markdown).unwrap();
-    assert_eq!(core.document().text(), fresh.text());
+    assert_eq!(core.document().owned_text(), fresh.owned_text());
     if keys != "xp" { verify_history(&mut core, view, source); }
 }
 
@@ -104,7 +104,7 @@ fn verification_reference_and_indented_code_transfers() {
         let (mut core, view) = open(source, Format::Markdown);
         for key in format!("{prefix}:t.").chars() { input(&mut core, view, InputEvent::key(key)); }
         input(&mut core, view, InputEvent::Key(Key::Enter));
-        assert_eq!(core.document().text(), expected);
+        assert_eq!(core.document().owned_text(), expected);
         verify_history(&mut core, view, source);
     }
 }
@@ -118,7 +118,7 @@ fn emptied_fence_can_be_typed_again() {
     ] {
         let (mut core, view) = open(source, Format::Markdown);
         input(&mut core, view, InputEvent::key('i'));
-        let end = core.document().text().find('x').unwrap() + 1;
+        let end = core.document().owned_text().find('x').unwrap() + 1;
         place(&mut core, view, end);
         input(&mut core, view, InputEvent::Key(Key::Backspace));
         input(&mut core, view, InputEvent::text("y"));
@@ -149,7 +149,7 @@ fn semantic_selection_formatting_handles_paragraphs_and_edge_spaces() {
             let mut document =
                 Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                     .unwrap();
-            let text = document.text().to_owned();
+            let text = document.owned_text();
             document
                 .apply_model_request(ModelRequest::SetSemanticStyle {
                     document: document.id(),
@@ -159,7 +159,7 @@ fn semantic_selection_formatting_handles_paragraphs_and_edge_spaces() {
                     enabled: true,
                 })
                 .unwrap_or_else(|error| panic!("{source:?} {range:?} {style:?}: {error:?}"));
-            assert_eq!(document.text(), text);
+            assert_eq!(document.owned_text(), text);
             for (offset, ch) in text
                 .char_indices()
                 .filter(|(at, ch)| range.contains(at) && *ch != '\n')
@@ -177,7 +177,7 @@ fn semantic_selection_formatting_handles_paragraphs_and_edge_spaces() {
             let after = document.source_bytes();
             let fresh =
                 Document::from_bytes(after.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-            assert_eq!(fresh.text(), text);
+            assert_eq!(fresh.owned_text(), text);
             assert!(document.undo());
             assert_eq!(document.source_bytes(), source.as_bytes());
             assert!(document.redo());
@@ -194,7 +194,7 @@ fn empty_list_items_can_indent_before_typing() {
         place(&mut core, view, 2);
         input(&mut core, view, InputEvent::Key(Key::Tab));
         input(&mut core, view, InputEvent::text("child"));
-        let text = core.document().text().to_owned();
+        let text = core.document().owned_text();
         assert!(text.starts_with("a\nchild"));
         verify_history(&mut core, view, source);
     }
@@ -209,12 +209,12 @@ fn hard_break_before_folded_source_ending_preserves_retained_space() {
         ("- a\n  b", 1),
     ] {
         let (mut core, view) = open(source, Format::Markdown);
-        let mut expected = core.document().text().to_owned();
+        let mut expected = core.document().owned_text();
         expected.insert(at, '\n');
         input(&mut core, view, InputEvent::key('i'));
         place(&mut core, view, at);
         input(&mut core, view, InputEvent::Key(Key::ShiftEnter));
-        assert_eq!(core.document().text(), expected);
+        assert_eq!(core.document().owned_text(), expected);
         verify_history(&mut core, view, source);
     }
 }
@@ -227,7 +227,7 @@ fn code_change_line_retains_its_existing_empty_fence() {
         "before\n\n```\ncode\n```\n\nafter",
     ] {
         let (mut core, view) = open(source, Format::Markdown);
-        let at = core.document().text().find("code").unwrap();
+        let at = core.document().owned_text().find("code").unwrap();
         place(&mut core, view, at);
         input(&mut core, view, InputEvent::key('c'));
         input(&mut core, view, InputEvent::key('c'));
@@ -245,16 +245,16 @@ fn enter_splits_inline_code_scope_and_can_undo_exactly() {
     for source in ["`code`", "before `code` after", "`a\nb`"] {
         let (mut core, view) = open(source, Format::Markdown);
         let at = if source.contains("code") {
-            core.document().text().find("code").unwrap() + 1
+            core.document().owned_text().find("code").unwrap() + 1
         } else {
             1
         };
-        let mut expected = core.document().text().to_owned();
+        let mut expected = core.document().owned_text();
         expected.insert(at, '\n');
         input(&mut core, view, InputEvent::key('i'));
         place(&mut core, view, at);
         input(&mut core, view, InputEvent::Key(Key::Enter));
-        assert_eq!(core.document().text(), expected);
+        assert_eq!(core.document().owned_text(), expected);
         verify_history(&mut core, view, source);
     }
 }
@@ -263,12 +263,12 @@ fn enter_splits_inline_code_scope_and_can_undo_exactly() {
 fn paragraph_joins_preserve_emphasis_and_literal_delimiters() {
     for (source, at) in [("*i*\n\n*t*", 2), ("_i_\n\n_t_", 2), ("**a\n\nb**", 4)] {
         let (mut core, view) = open(source, Format::Markdown);
-        let mut expected = core.document().text().to_owned();
+        let mut expected = core.document().owned_text();
         expected.remove(at - 1);
         input(&mut core, view, InputEvent::key('i'));
         place(&mut core, view, at);
         input(&mut core, view, InputEvent::Key(Key::Backspace));
-        assert_eq!(core.document().text(), expected);
+        assert_eq!(core.document().owned_text(), expected);
         verify_history(&mut core, view, source);
     }
 }
@@ -304,7 +304,7 @@ fn empty_heading_list_items_accept_text_and_empty_quotes_accept_spaces() {
         input(&mut core, view, InputEvent::key('i'));
         place(&mut core, view, 0);
         input(&mut core, view, InputEvent::text(typed));
-        assert_eq!(core.document().text(), typed, "{source:?}");
+        assert_eq!(core.document().owned_text(), typed, "{source:?}");
         verify_history(&mut core, view, source);
     }
 }
@@ -313,7 +313,7 @@ fn empty_heading_list_items_accept_text_and_empty_quotes_accept_spaces() {
 fn upstream_after_fold_keeps_hidden_container_prefix_outside_text() {
     for source in ["> a\n> b", "- a\n  b", "a\n  b", "> a\n> *b*"] {
         let (mut core, view) = open(source, Format::Markdown);
-        let mut expected = core.document().text().to_owned();
+        let mut expected = core.document().owned_text();
         expected.insert(2, 'x');
         input(&mut core, view, InputEvent::key('i'));
         core.handle_with_layout(
@@ -327,7 +327,7 @@ fn upstream_after_fold_keeps_hidden_container_prefix_outside_text() {
         )
         .unwrap();
         input(&mut core, view, InputEvent::text("x"));
-        assert_eq!(core.document().text(), expected);
+        assert_eq!(core.document().owned_text(), expected);
         verify_history(&mut core, view, source);
     }
 }
@@ -342,13 +342,13 @@ fn retained_whitespace_survives_typing_into_otherwise_blank_lines() {
         ("abc\n\nend\n  ", 10),
     ] {
         let (mut core, view) = open(source, Format::Markdown);
-        let at = at.min(core.document().text().len());
-        let mut expected = core.document().text().to_owned();
+        let at = at.min(core.document().text_len());
+        let mut expected = core.document().owned_text();
         expected.insert(at, 'x');
         input(&mut core, view, InputEvent::key('i'));
         place(&mut core, view, at);
         input(&mut core, view, InputEvent::text("x"));
-        assert_eq!(core.document().text(), expected, "{source:?}");
+        assert_eq!(core.document().owned_text(), expected, "{source:?}");
         verify_history(&mut core, view, source);
     }
 }
@@ -361,7 +361,7 @@ fn empty_heading_and_list_markers_accept_hard_breaks() {
         place(&mut core, view, 0);
         input(&mut core, view, InputEvent::Key(Key::ShiftEnter));
         input(&mut core, view, InputEvent::text("x"));
-        assert_eq!(core.document().text(), "\nx", "{source:?}");
+        assert_eq!(core.document().owned_text(), "\nx", "{source:?}");
         verify_history(&mut core, view, source);
     }
 }
@@ -370,12 +370,12 @@ fn empty_heading_and_list_markers_accept_hard_breaks() {
 fn deleting_last_list_continuation_character_preserves_retained_folded_space() {
     for (source, at) in [("- a\n  b", 3), ("- ab\n  c\n- d", 4), ("> - a\n>   b", 3)] {
         let (mut core, view) = open(source, Format::Markdown);
-        let mut expected = core.document().text().to_owned();
+        let mut expected = core.document().owned_text();
         expected.remove(at - 1);
         input(&mut core, view, InputEvent::key('i'));
         place(&mut core, view, at);
         input(&mut core, view, InputEvent::Key(Key::Backspace));
-        assert_eq!(core.document().text(), expected);
+        assert_eq!(core.document().owned_text(), expected);
         verify_history(&mut core, view, source);
     }
 }
@@ -387,7 +387,7 @@ fn change_line_does_not_duplicate_retained_quote_markers() {
         input(&mut core, view, InputEvent::key('c'));
         input(&mut core, view, InputEvent::key('c'));
         input(&mut core, view, InputEvent::text("x"));
-        assert_eq!(core.document().text(), "x", "{source:?}");
+        assert_eq!(core.document().owned_text(), "x", "{source:?}");
         assert_eq!(
             core.document().source_bytes(),
             source
@@ -405,7 +405,7 @@ fn change_line_does_not_duplicate_retained_quote_markers() {
     }
     for source in ["> # > x", "- > # > x"] {
         let (core, _) = open(source, Format::Markdown);
-        assert_eq!(core.document().text(), "> x", "{source:?}");
+        assert_eq!(core.document().owned_text(), "> x", "{source:?}");
     }
 }
 
@@ -417,7 +417,7 @@ fn punctuation_typed_after_inline_code_fold_remains_literal_code() {
         input(&mut core, view, InputEvent::key('i'));
         place(&mut core, view, 2);
         input(&mut core, view, InputEvent::text(typed));
-        assert_eq!(core.document().text(), format!("a {typed}b"));
+        assert_eq!(core.document().owned_text(), format!("a {typed}b"));
         verify_history(&mut core, view, source);
     }
 }
@@ -437,19 +437,19 @@ fn setext_heading_full_text_change_retains_heading_and_deletion_retains_followin
             }
             if command != "dd" {
                 input(&mut core, view, InputEvent::text("x"));
-                assert!(core.document().text().starts_with('x'));
+                assert!(core.document().owned_text().starts_with('x'));
                 assert!(core.document().projection().blocks()[0]
                     .style
                     .0
                     .starts_with("Heading"));
             } else if source.contains("Body") {
-                assert_eq!(core.document().text(), "Body text.");
+                assert_eq!(core.document().owned_text(), "Body text.");
                 assert_eq!(
                     core.document().projection().blocks()[0].style.0,
                     "Paragraph"
                 );
             } else {
-                assert_eq!(core.document().text(), "");
+                assert_eq!(core.document().owned_text(), "");
             }
             verify_history(&mut core, view, source);
         }
@@ -464,7 +464,7 @@ fn typing_space_beside_atx_closing_hashes_keeps_it_visible() {
         place(&mut core, view, 7);
         input(&mut core, view, InputEvent::text("#"));
         input(&mut core, view, InputEvent::text(" "));
-        assert_eq!(core.document().text(), "Heading# ");
+        assert_eq!(core.document().owned_text(), "Heading# ");
         verify_history(&mut core, view, source);
     }
 }
@@ -499,15 +499,15 @@ fn retiring_first_reference_definition_keeps_following_definition_separate() {
     ] {
         let (mut core, view) = open(source, Format::Markdown);
         let expected = if matches!(event, InputEvent::Key(Key::Delete)) {
-            core.document().text()[1..].to_owned()
+            core.document().owned_text()[1..].to_owned()
         } else if matches!(event, InputEvent::Text(ref value) if value == " ") {
-            format!(" {}", core.document().text())
+            format!(" {}", core.document().owned_text())
         } else {
-            format!("x{}", core.document().text())
+            format!("x{}", core.document().owned_text())
         };
         input(&mut core, view, InputEvent::key('i'));
         input(&mut core, view, event);
-        assert_eq!(core.document().text(), expected);
+        assert_eq!(core.document().owned_text(), expected);
         verify_history(&mut core, view, source);
     }
 }
@@ -534,7 +534,7 @@ fn heading_and_list_assignment_preserve_body_and_container_content() {
     ] {
         for list in [None, Some(ListStyle::Bullet), Some(ListStyle::Numbered)] {
             let (mut core, view) = open(source, Format::Markdown);
-            let text = core.document().text().to_owned();
+            let text = core.document().owned_text();
             let expected = core.list_selection_identity(view).unwrap();
             let event = if let Some(style) = list {
                 CoreEvent::SetListStyle {
@@ -549,7 +549,7 @@ fn heading_and_list_assignment_preserve_body_and_container_content() {
             };
             core.handle_with_layout(view, event)
                 .unwrap_or_else(|error| panic!("{source:?}, {list:?}: {error:?}"));
-            assert_eq!(core.document().text(), text, "{source:?}, {list:?}");
+            assert_eq!(core.document().owned_text(), text, "{source:?}, {list:?}");
             if core.document().source_bytes() != source.as_bytes() {
                 verify_history(&mut core, view, source);
             }
@@ -567,10 +567,10 @@ fn whitespace_before_visible_comments_stays_visible() {
     ] {
         for typed in [" ", "\t"] {
             let (mut core, view) = open(source, Format::Markdown);
-            let expected = format!("{typed}{}", core.document().text());
+            let expected = format!("{typed}{}", core.document().owned_text());
             input(&mut core, view, InputEvent::key('i'));
             input(&mut core, view, InputEvent::text(typed));
-            assert_eq!(core.document().text(), expected);
+            assert_eq!(core.document().owned_text(), expected);
             verify_history(&mut core, view, source);
         }
     }
@@ -581,15 +581,15 @@ fn splitting_after_a_leading_empty_paragraph_preserves_both_boundaries() {
     // A leading empty paragraph needs a pair of endings; one is trivia.
     for source in ["\n\na", "\n\nab", "\n\n\na", " \n \na"] {
         let (mut core, view) = open(source, Format::Markdown);
-        let original = core.document().text().to_owned();
+        let original = core.document().owned_text();
         input(&mut core, view, InputEvent::key('i'));
         place(&mut core, view, 1);
         input(&mut core, view, InputEvent::Key(Key::Enter));
-        assert_eq!(core.document().text(), format!("\n{original}"));
+        assert_eq!(core.document().owned_text(), format!("\n{original}"));
         input(&mut core, view, InputEvent::Key(Key::Backspace));
-        assert_eq!(core.document().text(), original);
+        assert_eq!(core.document().owned_text(), original);
         input(&mut core, view, InputEvent::text("x"));
-        assert_eq!(core.document().text(), format!("\nx{}", &original[1..]));
+        assert_eq!(core.document().owned_text(), format!("\nx{}", &original[1..]));
         verify_history(&mut core, view, source);
     }
 }
@@ -599,11 +599,11 @@ fn typing_at_the_start_of_a_retained_trailing_whitespace_row_has_no_extra_fold()
     // The whitespace row is retained trivia, never visible paragraph text.
     let source = "abc\n\nend\n  ";
     let (mut core, view) = open(source, Format::Markdown);
-    assert_eq!(core.document().text(), "abc\nend");
+    assert_eq!(core.document().owned_text(), "abc\nend");
     input(&mut core, view, InputEvent::key('i'));
     place(&mut core, view, 7);
     input(&mut core, view, InputEvent::text("x"));
-    assert_eq!(core.document().text(), "abc\nendx");
+    assert_eq!(core.document().owned_text(), "abc\nendx");
     verify_history(&mut core, view, source);
 }
 
@@ -623,7 +623,7 @@ fn native_whole_paragraph_replacement_preserves_nested_owners_and_literal_punctu
             core.handle_with_layout(view, CoreEvent::SetMarkdownAutodetect(false))
                 .unwrap();
             input(&mut core, view, InputEvent::key('i'));
-            let end = core.document().text().len();
+            let end = core.document().text_len();
             place(&mut core, view, 0);
             core.handle_with_layout(
                 view,
@@ -636,7 +636,7 @@ fn native_whole_paragraph_replacement_preserves_nested_owners_and_literal_punctu
             )
             .unwrap();
             input(&mut core, view, InputEvent::text(typed));
-            assert_eq!(core.document().text(), typed, "{source:?}");
+            assert_eq!(core.document().owned_text(), typed, "{source:?}");
             let after = &core.document().projection().blocks()[0];
             assert_eq!(after.style, before.style, "{source:?}");
             assert_eq!(after.quote_depth, before.quote_depth, "{source:?}");
@@ -722,7 +722,7 @@ fn pending_emphasis_can_style_new_text_inside_inline_code() {
     ] {
         for style in [SemanticInlineStyle::Strong, SemanticInlineStyle::Emphasis] {
             let (mut core, view) = open(source, Format::Markdown);
-            let original = core.document().text().to_owned();
+            let original = core.document().owned_text();
             let expected = core.list_selection_identity(view).unwrap();
             core.handle_with_layout(
                 view,
@@ -734,7 +734,7 @@ fn pending_emphasis_can_style_new_text_inside_inline_code() {
             )
             .unwrap();
             input(&mut core, view, InputEvent::text("x"));
-            assert_eq!(core.document().text(), format!("x{original}"));
+            assert_eq!(core.document().owned_text(), format!("x{original}"));
             assert!(core
                 .document()
                 .projection()
@@ -755,7 +755,7 @@ fn consecutive_reference_definitions_accept_tab_and_shift_enter() {
         input(&mut core, view, InputEvent::key('i'));
         input(&mut core, view, event);
         input(&mut core, view, InputEvent::text("x"));
-        assert!(core.document().text().ends_with("[other]: <x y>"));
+        assert!(core.document().owned_text().ends_with("[other]: <x y>"));
         verify_history(&mut core, view, source);
     }
 }
@@ -775,7 +775,7 @@ fn code_typing_choice_preserves_literal_punctuation_and_passive_inline_contexts(
         ("| a \\| b |\n| --- |", 2),
     ] {
         let (mut core, view) = open(source, Format::Markdown);
-        let original = core.document().text().to_owned();
+        let original = core.document().owned_text();
         input(&mut core, view, InputEvent::key('i'));
         place(&mut core, view, at);
         let expected = core.list_selection_identity(view).unwrap();
@@ -791,7 +791,7 @@ fn code_typing_choice_preserves_literal_punctuation_and_passive_inline_contexts(
         .unwrap();
         input(&mut core, view, InputEvent::text("x"));
         assert_eq!(
-            core.document().text(),
+            core.document().owned_text(),
             format!("{}x{}", &original[..at], &original[at..])
         );
         assert!(core
@@ -820,12 +820,12 @@ fn literal_html_and_multiline_comments_accept_ordinary_typing_and_breaks() {
         (comment, 4, "\n"),
     ] {
         let (mut core, view) = open(source, Format::Markdown);
-        let original = core.document().text().to_owned();
+        let original = core.document().owned_text();
         input(&mut core, view, InputEvent::key('i'));
         place(&mut core, view, at);
         input(&mut core, view, InputEvent::text(typed));
         assert_eq!(
-            core.document().text(),
+            core.document().owned_text(),
             format!("{}{typed}{}", &original[..at], &original[at..])
         );
         input(&mut core, view, InputEvent::text("y"));
@@ -840,7 +840,7 @@ fn native_selection_replacement_preserves_single_tilde_strikethrough() {
         for count in [1, 2] {
             let (mut core, view) = open(source, Format::Markdown);
             input(&mut core, view, InputEvent::key('i'));
-            let mut expected = core.document().text().to_owned();
+            let mut expected = core.document().owned_text();
             expected.replace_range(start..start + count, "x");
             core.handle_with_layout(
                 view,
@@ -862,7 +862,7 @@ fn native_selection_replacement_preserves_single_tilde_strikethrough() {
             )
             .unwrap();
             input(&mut core, view, InputEvent::text("x"));
-            assert_eq!(core.document().text(), expected);
+            assert_eq!(core.document().owned_text(), expected);
             assert!(core
                 .document()
                 .projection()
@@ -891,9 +891,9 @@ fn change_commands_preserve_deep_container_markers() {
         }
         input(&mut core, view, InputEvent::text("x"));
         assert!(
-            !core.document().text().contains(['>', '#']),
+            !core.document().owned_text().contains(['>', '#']),
             "{keys}: {:?}",
-            core.document().text()
+            core.document().owned_text()
         );
         verify_history(&mut core, view, source);
     }
@@ -912,7 +912,7 @@ fn list_assignment_wraps_code_without_clearing_its_leaf_style() {
             let mut document =
                 Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                     .unwrap();
-            let text = document.text().to_owned();
+            let text = document.owned_text();
             document
                 .apply_model_request(ModelRequest::SetListStyle {
                     document: document.id(),
@@ -921,7 +921,7 @@ fn list_assignment_wraps_code_without_clearing_its_leaf_style() {
                     style: Some(style),
                 })
                 .unwrap_or_else(|error| panic!("{source:?} {style:?}: {error:?}"));
-            assert_eq!(document.text(), text);
+            assert_eq!(document.owned_text(), text);
             assert_eq!(document.projection().blocks()[0].style.0, "Code Block");
             assert!(matches!(
                 document.projection().blocks()[0].kind,
@@ -931,7 +931,7 @@ fn list_assignment_wraps_code_without_clearing_its_leaf_style() {
             assert_eq!(
                 Document::from_bytes(after.clone(), Encoding::Utf8, Format::Markdown)
                     .unwrap()
-                    .text(),
+                    .owned_text(),
                 text
             );
             assert!(document.undo());
@@ -948,8 +948,7 @@ fn reference_definition_interior_hard_breaks_keep_literal_text_editable() {
         let initial =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap()
-                .text()
-                .to_owned();
+                .owned_text();
         for at in 0..=initial.len() {
             let (mut core, view) = open(source, Format::Markdown);
             input(&mut core, view, InputEvent::key('i'));
@@ -957,7 +956,7 @@ fn reference_definition_interior_hard_breaks_keep_literal_text_editable() {
             input(&mut core, view, InputEvent::Key(Key::ShiftEnter));
             input(&mut core, view, InputEvent::text("x"));
             assert_eq!(
-                core.document().text(),
+                core.document().owned_text(),
                 format!("{}\nx{}", &initial[..at], &initial[at..]),
                 "{source:?}@{at}"
             );
@@ -993,7 +992,7 @@ fn typing_in_a_blank_paragraph_after_an_unclosed_comment_matches_reopening() {
             .unwrap();
         input(&mut core, view, InputEvent::key('o'));
         input(&mut core, view, InputEvent::text("---"));
-        assert_eq!(core.document().text(), format!("{source}\n---"));
+        assert_eq!(core.document().owned_text(), format!("{source}\n---"));
         verify_history(&mut core, view, source);
     }
 }
@@ -1009,7 +1008,7 @@ fn reference_definition_edits_keep_following_definitions_separate() {
             let (mut core, view) = open(source, Format::Markdown);
             input(&mut core, view, InputEvent::key('i'));
             place(&mut core, view, at);
-            let mut expected = core.document().text().to_owned();
+            let mut expected = core.document().owned_text();
             match &event {
                 InputEvent::Text(text) => expected.insert_str(at, text),
                 _ if at > 0 => {
@@ -1018,7 +1017,7 @@ fn reference_definition_edits_keep_following_definitions_separate() {
                 _ => {}
             }
             input(&mut core, view, event);
-            assert_eq!(core.document().text(), expected, "at {at}");
+            assert_eq!(core.document().owned_text(), expected, "at {at}");
             input(&mut core, view, InputEvent::text("x"));
             verify_history(&mut core, view, source);
         }
@@ -1047,7 +1046,7 @@ fn visible_multiline_comments_keep_literal_internal_breaks() {
             );
             let hard_break = matches!(event, InputEvent::Key(Key::ShiftEnter));
             input(&mut core, view, event);
-            assert_eq!(core.document().text(), expected, "comment break at {at}");
+            assert_eq!(core.document().owned_text(), expected, "comment break at {at}");
             if hard_break {
                 assert_eq!(core.document().projection().blocks().len(), 1);
             }
@@ -1104,7 +1103,7 @@ fn deleting_code_rows_before_an_indented_block_preserves_remaining_text() {
     let source = "  ```\n  This fence is indented.\n    Two additional spaces.\n  ```\n\n    Four spaces code.";
     for row in [0, 1] {
         let (mut core, view) = open(source, Format::Markdown);
-        let initial = core.document().text().to_owned();
+        let initial = core.document().owned_text();
         let first_end = initial.find('\n').unwrap() + 1;
         let range = if row == 0 {
             0..first_end
@@ -1116,7 +1115,7 @@ fn deleting_code_rows_before_an_indented_block_preserves_remaining_text() {
         place(&mut core, view, range.start);
         input(&mut core, view, InputEvent::key('d'));
         input(&mut core, view, InputEvent::key('d'));
-        assert_eq!(core.document().text(), expected);
+        assert_eq!(core.document().owned_text(), expected);
         verify_history(&mut core, view, source);
     }
 }
@@ -1129,9 +1128,9 @@ fn repository_paragraph_deletion_preserves_later_code_paragraphs() {
         for key in keys.chars() {
             input(&mut core, view, InputEvent::key(key));
         }
-        assert!(core.document().text().contains("This fence is indented by two spaces."));
-        assert!(core.document().text().contains("Four spaces"));
-        assert!(!core.document().text().contains("Viem Markdown demo"));
+        assert!(core.document().owned_text().contains("This fence is indented by two spaces."));
+        assert!(core.document().owned_text().contains("Four spaces"));
+        assert!(!core.document().owned_text().contains("Viem Markdown demo"));
         verify_history(&mut core, view, source);
     }
 }
@@ -1145,7 +1144,7 @@ fn repository_fence_line_commands_use_current_content_positions() {
     ] {
         for keys in ["dd", "D", "J", "Vjd", ":d"] {
             let (mut core, view) = open(source, Format::Markdown);
-            let at = core.document().text().find(target).unwrap();
+            let at = core.document().owned_text().find(target).unwrap();
             place(&mut core, view, at);
             for key in keys.chars() {
                 input(&mut core, view, InputEvent::key(key));
@@ -1169,7 +1168,7 @@ fn linewise_put_in_code_block_stays_inside_code_block() {
     ] {
         let (mut core, view) = open(source, Format::Markdown);
         for key in keys.chars() { input(&mut core, view, InputEvent::key(key)); }
-        assert_eq!(core.document().text(), expected_text, "{source:?}: {keys}");
+        assert_eq!(core.document().owned_text(), expected_text, "{source:?}: {keys}");
         assert_eq!(core.document().source_bytes(), expected_source.as_bytes(), "{source:?}: {keys}");
         assert_eq!(core.command_state(view).unwrap().cursor(), cursor, "{source:?}: {keys}");
         verify_history(&mut core, view, source);
@@ -1187,7 +1186,7 @@ fn open_above_alert_first_paragraph_stays_in_alert() {
         for key in keys.chars() {
             input(&mut core, view, if key == '\x1b' { InputEvent::Key(Key::Escape) } else { InputEvent::key(key) });
         }
-        assert_eq!(core.document().text(), expected_text, "{keys:?}");
+        assert_eq!(core.document().owned_text(), expected_text, "{keys:?}");
         assert_eq!(core.document().source_bytes(), expected_source.as_bytes(), "{keys:?}");
         verify_history(&mut core, view, source);
     }

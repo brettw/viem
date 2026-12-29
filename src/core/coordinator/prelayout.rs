@@ -1588,12 +1588,13 @@ mod tests {
             .unwrap();
         fill(&mut core, view, true);
         assert!(verified_everywhere(&core, view));
+        let text = core.document().owned_text();
         let table = core
             .document()
             .projection()
             .tables()
             .iter()
-            .find(|table| core.document().text()[table.range.clone()].contains("Inside the list"))
+            .find(|table| text[table.range.clone()].contains("Inside the list"))
             .unwrap()
             .clone();
         let reordered = &core.document().projection().tables()[1];

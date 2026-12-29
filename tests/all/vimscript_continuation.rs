@@ -30,15 +30,15 @@ fn messages(out: &CoreOutcome) -> Vec<String> {
 fn host_commands_suspend_in_order_and_tokens_are_single_use() {
     let (mut core, view) = editor();
     let first = ex(&mut core, view, "let g:step = 1 | pwd | let g:step = 2 | pwd | call setline(1, 'done') | echo g:step");
-    assert_eq!(core.document().text(), "one\ntwo");
+    assert_eq!(core.document().owned_text(), "one\ntwo");
     let first = token(&first);
     let second = core.resume_script(view, first, true, None).unwrap();
     let second = token(&second);
     assert_ne!(first, second);
-    assert_eq!(core.document().text(), "one\ntwo");
+    assert_eq!(core.document().owned_text(), "one\ntwo");
     assert_eq!(core.resume_script(view, first, false, None), Err(CoreError::StaleScriptContinuation));
     let done = core.resume_script(view, second, true, None).unwrap();
-    assert_eq!(core.document().text(), "done\ntwo");
+    assert_eq!(core.document().owned_text(), "done\ntwo");
     assert_eq!(messages(&done), ["2"]);
     assert_eq!(core.resume_script(view, second, true, None), Err(CoreError::StaleScriptContinuation));
 }
@@ -47,11 +47,11 @@ fn host_commands_suspend_in_order_and_tokens_are_single_use() {
 fn cancellation_keeps_completed_prefix_and_abandons_later_edits() {
     let (mut core, view) = editor();
     let out = ex(&mut core, view, "call setline(1, 'prefix') | cd / | call setline(2, 'never')");
-    assert_eq!(core.document().text(), "prefix\ntwo");
+    assert_eq!(core.document().owned_text(), "prefix\ntwo");
     core.resume_script(view, token(&out), false, None).unwrap();
-    assert_eq!(core.document().text(), "prefix\ntwo");
+    assert_eq!(core.document().owned_text(), "prefix\ntwo");
     core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(Key::Char('u')))).unwrap();
-    assert_eq!(core.document().text(), "one\ntwo");
+    assert_eq!(core.document().owned_text(), "one\ntwo");
     assert_eq!(messages(&ex(&mut core, view, "echo 42")), ["42"]);
 }
 
@@ -65,7 +65,7 @@ fn new_input_and_view_closure_cancel_pending_continuations() {
     let out = ex(&mut core, view, "pwd | call setline(1, 'never')");
     core.remove_view(view).unwrap();
     assert_eq!(core.resume_script(view, token(&out), true, None), Err(CoreError::UnknownView(view)));
-    assert_eq!(core.document().text(), "one\ntwo");
+    assert_eq!(core.document().owned_text(), "one\ntwo");
 }
 
 #[test]
@@ -97,7 +97,7 @@ fn source_policy_options_use_verified_undoable_document_transactions() {
     assert_eq!(messages(&out), ["utf-16le 1"]);
     assert_eq!(core.document().encoding(), Encoding::Utf16Le);
     assert!(core.document().has_bom());
-    assert_eq!(core.document().text(), "one\ntwo");
+    assert_eq!(core.document().owned_text(), "one\ntwo");
     core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(Key::Char('u')))).unwrap();
     assert_eq!(core.document().source_bytes(), before);
     assert_eq!(core.document().encoding(), Encoding::Utf8);
@@ -150,7 +150,7 @@ fn cancelled_ctrl_o_returns_to_typing(new_input: bool) {
         let out = ex(&mut core, view, "call setline(2, 'prefix') | pwd | call setline(1, 'never')");
         let pending = token(&out);
         assert_eq!(core.command_state(view).unwrap().mode(), Mode::Normal);
-        assert_eq!(core.document().text(), format!("{before}\nprefix"));
+        assert_eq!(core.document().owned_text(), format!("{before}\nprefix"));
         if new_input {
             let out = key(&mut core, Key::Char('B'));
             assert!(out.command.unwrap().mode_changed);
@@ -161,16 +161,16 @@ fn cancelled_ctrl_o_returns_to_typing(new_input: bool) {
             key(&mut core, Key::Char('B'));
         }
         assert_eq!(core.command_state(view).unwrap().mode(), mode);
-        assert_eq!(core.document().text(), format!("{after}\nprefix"));
+        assert_eq!(core.document().owned_text(), format!("{after}\nprefix"));
         assert_eq!(core.resume_script(view, pending, true, None), Err(CoreError::StaleScriptContinuation));
         key(&mut core, Key::Escape);
         for expected in [format!("{before}\nprefix"), format!("{before}\ntwo"), "one\ntwo".into()] {
             key(&mut core, Key::Char('u'));
-            assert_eq!(core.document().text(), expected);
+            assert_eq!(core.document().owned_text(), expected);
         }
         for expected in [format!("{before}\ntwo"), format!("{before}\nprefix"), format!("{after}\nprefix")] {
             key(&mut core, Key::Ctrl('r'));
-            assert_eq!(core.document().text(), expected);
+            assert_eq!(core.document().owned_text(), expected);
         }
     }
 }

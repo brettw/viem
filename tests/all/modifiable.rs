@@ -57,7 +57,7 @@ fn option_is_buffer_local_script_visible_and_independent_of_history_and_save_pol
     assert!(core.document().is_modifiable());
     ex(&mut core, a, "set readonly");
     keys(&mut core, a, "x");
-    assert_eq!(core.document().text(), "ne\ntwo\n");
+    assert_eq!(core.document().owned_text(), "ne\ntwo\n");
     ex(&mut core, a, "set noma");
     assert!(core.document().is_read_only());
     let other = Document::new("new buffer");
@@ -121,7 +121,7 @@ fn model_policy_rejects_preparation_and_late_publication() {
     assert!(matches!(doc.prepare_model_request(request), Err(ModelTransactionError::Document(DocumentError::NotModifiable))));
     assert!(matches!(doc.commit_model_transaction(prepared), Err(ModelTransactionError::Document(DocumentError::NotModifiable))));
     assert_eq!(doc.history_status(), history);
-    assert_eq!(doc.text(), "one\ntwo");
+    assert_eq!(doc.owned_text(), "one\ntwo");
     assert_eq!(doc.insert(0, "x"), Err(DocumentError::NotModifiable));
     doc.set_modifiable(true);
     doc.insert(0, "x").unwrap();
@@ -133,7 +133,7 @@ fn model_policy_rejects_preparation_and_late_publication() {
     blocked(doc.select_history_change(target.change));
     doc.set_modifiable(true);
     assert!(doc.undo());
-    assert_eq!(doc.text(), "one\ntwo");
+    assert_eq!(doc.owned_text(), "one\ntwo");
 }
 
 #[test]

@@ -32,7 +32,7 @@ fn legal_visible_replacement_ranges_preserve_requested_text() {
     for &(format, source) in CASES {
         let mut document =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, format).unwrap();
-        let boundaries = (0..=document.text().len())
+        let boundaries = (0..=document.text_len())
             .filter(|&at| document.text_point(at).is_ok())
             .collect::<Vec<_>>();
         for (index, &start) in boundaries.iter().enumerate() {
@@ -44,7 +44,7 @@ fn legal_visible_replacement_ranges_preserve_requested_text() {
                     );
                     let before_revision = document.revision();
                     let before_history = document.history_status();
-                    let mut expected = document.text().to_owned();
+                    let mut expected = document.owned_text();
                     expected.replace_range(start..end, replacement);
                     match document.prepare_model_request(ModelRequest::ApplyTextEdits {
                         document: document.id(),
@@ -56,19 +56,19 @@ fn legal_visible_replacement_ranges_preserve_requested_text() {
                             assert_eq!(document.revision(), before_revision);
                             assert_eq!(document.history_status(), before_history);
                         }
-                        Err(error) => failures.push(format!("{format:?} source={source:?} text={:?} {start}..{end} => {replacement:?}: {error:?}", document.text())),
+                        Err(error) => failures.push(format!("{format:?} source={source:?} text={:?} {start}..{end} => {replacement:?}: {error:?}", document.owned_text())),
                         Ok(prepared) => {
                             let no_op = prepared.is_no_op();
                             document.commit_model_transaction(prepared).unwrap();
                             // HTML intentionally protects authored edge spaces
                             // with NBSP; their displayed value remains a space.
                             let visible = |text: &str| { text.to_owned() };
-                            if visible(document.text()) != visible(&expected) {
-                                failures.push(format!("visible {format:?} {source:?} {start}..{end} => {replacement:?}: expected {expected:?}, got {:?}", document.text()));
+                            if visible(&document.owned_text()) != visible(&expected) {
+                                failures.push(format!("visible {format:?} {source:?} {start}..{end} => {replacement:?}: expected {expected:?}, got {:?}", document.owned_text()));
                             }
                             let reopened = Document::from_bytes(document.source_bytes(), Encoding::Utf8, format).unwrap();
-                            if reopened.text() != document.text() {
-                                failures.push(format!("reopen {format:?} {source:?} {start}..{end} => {replacement:?}: expected {:?}, got {:?}; source={:?}", document.text(), reopened.text(), String::from_utf8_lossy(&document.source_bytes())));
+                            if reopened.owned_text() != document.owned_text() {
+                                failures.push(format!("reopen {format:?} {source:?} {start}..{end} => {replacement:?}: expected {:?}, got {:?}; source={:?}", document.owned_text(), reopened.owned_text(), String::from_utf8_lossy(&document.source_bytes())));
                             }
                             if !no_op {
                                 assert!(document.undo());
@@ -105,7 +105,7 @@ fn markdown_link_break_repairs_preserve_styles_destinations_source_and_history()
             for range in [2..3, 3..3, 3..4, 2..4] {
                 let mut document =
                     Document::from_bytes(original.clone(), encoding, Format::Markdown).unwrap();
-                let old_text = document.text().to_owned();
+                let old_text = document.owned_text();
                 let mut expected = old_text.clone();
                 expected.replace_range(range.clone(), "\n");
                 let retained = old_text
@@ -133,7 +133,7 @@ fn markdown_link_break_repairs_preserve_styles_destinations_source_and_history()
                     .unwrap();
                 let patches = prepared.summary().source_patches().to_vec();
                 document.commit_model_transaction(prepared).unwrap();
-                assert_eq!(document.text(), expected);
+                assert_eq!(document.owned_text(), expected);
                 let after = document.source_bytes();
                 let (mut before_at, mut after_at) = (0, 0);
                 for patch in patches {
@@ -170,7 +170,7 @@ fn markdown_link_break_repairs_preserve_styles_destinations_source_and_history()
                 }
                 let reopened =
                     Document::from_bytes(after.clone(), encoding, Format::Markdown).unwrap();
-                assert_eq!(reopened.text(), expected);
+                assert_eq!(reopened.owned_text(), expected);
                 assert_eq!(
                     reopened.projection().style_spans(),
                     document.projection().style_spans()
@@ -204,7 +204,7 @@ fn image_object_deletion_remains_local_in_a_large_markdown_document() {
     assert_eq!(prepared.summary().source_patches().len(), 1);
     document.commit_model_transaction(prepared).unwrap();
     assert_eq!(document.projection().blocks()[5000].id, untouched);
-    assert!(document.text().ends_with("a  c"));
+    assert!(document.owned_text().ends_with("a  c"));
     assert!(document.undo());
     assert_eq!(document.source_bytes(), source.as_bytes());
 }
@@ -259,7 +259,7 @@ fn deleting_complete_emphasis_removes_empty_markers_and_replacement_keeps_its_st
                     )
                 });
         }
-        assert_eq!(core.document().text(), "plain XYail");
+        assert_eq!(core.document().owned_text(), "plain XYail");
         for at in [6, 7] {
             assert_eq!(
                 DocumentLayoutStyles::semantic_character_at(
@@ -292,7 +292,7 @@ fn crossing_markdown_inline_breaks_keeps_retained_emphasis_and_links() {
         let original =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
-        let before = original.text().to_owned();
+        let before = original.owned_text();
         for start in 0..before.len() {
             for end in start + 1..=before.len() {
                 if !before[start..end].contains('\n') {
@@ -312,7 +312,7 @@ fn crossing_markdown_inline_breaks_keeps_retained_emphasis_and_links() {
                         .unwrap_or_else(|error| {
                             panic!("{source:?} {start}..{end} {replacement:?}: {error:?}")
                         });
-                    assert_eq!(document.text(), expected);
+                    assert_eq!(document.owned_text(), expected);
                     for old in (0..start)
                         .chain(end..before.len())
                         .filter(|&at| before.as_bytes()[at] != b'\n')
@@ -349,7 +349,7 @@ fn crossing_markdown_inline_breaks_keeps_retained_emphasis_and_links() {
                         Format::Markdown,
                     )
                     .unwrap();
-                    assert_eq!(reopened.text(), expected);
+                    assert_eq!(reopened.owned_text(), expected);
                     assert_eq!(
                         reopened.projection().style_spans(),
                         document.projection().style_spans()

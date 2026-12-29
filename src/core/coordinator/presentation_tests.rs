@@ -179,7 +179,7 @@ fn undo_after_a_preview_switch_restores_the_caret_in_the_shown_projection() {
         Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
     let mut core = Editor::new(document);
     let view = core.add_view(MockTextMeasurementProvider::new(), 400., 200.);
-    let at = core.document.text().find("here").unwrap();
+    let at = core.document.owned_text().find("here").unwrap();
     core.handle(
         view,
         CoreEvent::PlaceCursor {
@@ -218,7 +218,7 @@ fn undo_after_a_preview_switch_restores_the_caret_in_the_shown_projection() {
     assert_eq!(core.document.source_bytes(), source.as_bytes());
     assert_eq!(core.view_format(view).unwrap(), Format::Code);
     let cursor = core.views[&view].commands.cursor();
-    assert_eq!(cursor, core.document.text().find("here").unwrap());
+    assert_eq!(cursor, core.document.owned_text().find("here").unwrap());
 }
 
 mod concurrent {
@@ -270,13 +270,13 @@ mod concurrent {
             Document::from_bytes(source.clone(), Encoding::Utf8, Format::Markdown).unwrap();
         let fresh_literal =
             Document::from_bytes(source, Encoding::Utf8, Format::PlainText).unwrap();
-        assert_eq!(core.view_document(preview).text(), fresh_preview.text());
+        assert_eq!(core.view_document(preview).owned_text(), fresh_preview.owned_text());
         assert!(core
             .view_document(preview)
             .projection()
             .semantic_difference(fresh_preview.projection())
             .is_none());
-        assert_eq!(core.view_document(code).text(), fresh_literal.text());
+        assert_eq!(core.view_document(code).owned_text(), fresh_literal.owned_text());
     }
 
     #[test]
@@ -293,33 +293,33 @@ mod concurrent {
     #[test]
     fn typing_in_the_source_view_advances_the_preview_view() {
         let (mut core, preview, code) = preview_and_code();
-        let at = core.view_document(code).text().find("here").unwrap();
+        let at = core.view_document(code).owned_text().find("here").unwrap();
         place(&mut core, code, at);
         type_text(&mut core, code, "new ");
-        assert!(core.view_document(preview).text().contains("word new here"));
+        assert!(core.view_document(preview).owned_text().contains("word new here"));
         assert_fresh(&core, preview, code);
     }
 
     #[test]
     fn typing_in_preview_keeps_the_source_view_caret_on_its_text() {
         let (mut core, preview, code) = preview_and_code();
-        let target = core.view_document(code).text().find("target").unwrap();
+        let target = core.view_document(code).owned_text().find("target").unwrap();
         place(&mut core, code, target);
-        let at = core.view_document(preview).text().find("here").unwrap();
+        let at = core.view_document(preview).owned_text().find("here").unwrap();
         place(&mut core, preview, at);
         type_text(&mut core, preview, "X");
         assert_fresh(&core, preview, code);
         let cursor = core.views[&code].commands.cursor();
         assert_eq!(
             cursor,
-            core.view_document(code).text().find("target").unwrap()
+            core.view_document(code).owned_text().find("target").unwrap()
         );
     }
 
     #[test]
     fn undo_from_either_view_keeps_both_projections_current() {
         let (mut core, preview, code) = preview_and_code();
-        let at = core.view_document(preview).text().find("here").unwrap();
+        let at = core.view_document(preview).owned_text().find("here").unwrap();
         place(&mut core, preview, at);
         type_text(&mut core, preview, "X");
         core.handle(
@@ -334,14 +334,14 @@ mod concurrent {
             CoreEvent::NavigateHistory(crate::document::HistoryNavigationRequest::Redo),
         )
         .unwrap();
-        assert!(core.view_document(code).text().contains("Xhere"));
+        assert!(core.view_document(code).owned_text().contains("Xhere"));
         assert_fresh(&core, preview, code);
     }
 
     #[test]
     fn a_mark_set_in_one_projection_is_used_in_the_other() {
         let (mut core, preview, code) = preview_and_code();
-        let target = core.view_document(code).text().find("target").unwrap();
+        let target = core.view_document(code).owned_text().find("target").unwrap();
         place(&mut core, code, target);
         core.handle(code, CoreEvent::Input(InputEvent::key('m')))
             .unwrap();
@@ -354,14 +354,14 @@ mod concurrent {
             .unwrap();
         assert_eq!(
             core.views[&preview].commands.cursor(),
-            core.view_document(preview).text().find("target").unwrap()
+            core.view_document(preview).owned_text().find("target").unwrap()
         );
     }
 
     #[test]
     fn a_change_list_entry_is_recorded_in_each_views_projection() {
         let (mut core, preview, code) = preview_and_code();
-        let at = core.view_document(code).text().find("target").unwrap();
+        let at = core.view_document(code).owned_text().find("target").unwrap();
         place(&mut core, code, at);
         // Several keystrokes: each validates every view's change list.
         type_text(&mut core, code, "new ");
@@ -373,7 +373,7 @@ mod concurrent {
         let cursor = core.views[&preview].commands.cursor();
         let changed = core
             .view_document(preview)
-            .text()
+            .owned_text()
             .find("new target")
             .unwrap();
         assert!(
@@ -385,7 +385,7 @@ mod concurrent {
     #[test]
     fn a_mark_survives_the_release_of_the_projection_it_was_set_in() {
         let (mut core, preview, code) = preview_and_code();
-        let target = core.view_document(preview).text().find("target").unwrap();
+        let target = core.view_document(preview).owned_text().find("target").unwrap();
         place(&mut core, preview, target);
         core.handle(preview, CoreEvent::Input(InputEvent::key('m')))
             .unwrap();
@@ -402,7 +402,7 @@ mod concurrent {
                 .unwrap();
             assert_eq!(
                 core.views[&view].commands.cursor(),
-                core.view_document(view).text().find("target").unwrap()
+                core.view_document(view).owned_text().find("target").unwrap()
             );
         }
     }
@@ -437,7 +437,7 @@ mod concurrent {
         for view in [preview, code] {
             let at = core
                 .view_document(view)
-                .text()
+                .owned_text()
                 .find("Paragraph 1000")
                 .unwrap();
             place(&mut core, view, at);
@@ -492,7 +492,7 @@ mod concurrent {
                 ViewPresentation::diff(),
             )
             .unwrap();
-        let at = core.view_document(preview).text().find("here").unwrap();
+        let at = core.view_document(preview).owned_text().find("here").unwrap();
         place(&mut core, preview, at);
         type_text(&mut core, preview, "\n\nnew paragraph");
         let lines = core

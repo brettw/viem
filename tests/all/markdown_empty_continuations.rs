@@ -35,13 +35,13 @@ fn deleting_continuation_body_keeps_both_paragraph_boundaries_after_reopening() 
                     file_format,
                 )
                 .unwrap();
-                let mut expected = document.text().to_owned();
+                let mut expected = document.owned_text();
                 let at = expected.find('b').unwrap();
                 expected.remove(at);
                 document.replace(at..at + 1, "").unwrap_or_else(|error| {
                     panic!("{source:?} {encoding:?} {file_format:?}: {error:?}")
                 });
-                assert_eq!(document.text(), expected);
+                assert_eq!(document.owned_text(), expected);
                 let after = document.source_bytes();
                 let reopened = Document::from_bytes_with_file_format(
                     after.clone(),
@@ -51,7 +51,7 @@ fn deleting_continuation_body_keeps_both_paragraph_boundaries_after_reopening() 
                 )
                 .unwrap();
                 assert_eq!(
-                    reopened.text(),
+                    reopened.owned_text(),
                     expected,
                     "{source:?} {encoding:?} {file_format:?}"
                 );
@@ -96,12 +96,12 @@ fn deleting_first_paragraph_promotes_surviving_continuation_into_the_same_list_i
                 last_visual_row: None,
             })
             .unwrap();
-        assert_eq!(document.text(), "b\nc");
+        assert_eq!(document.owned_text(), "b\nc");
         assert_eq!(document.source_bytes(), expected_source.as_bytes());
         let reopened =
             Document::from_bytes(document.source_bytes(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
-        assert_eq!(reopened.text(), document.text());
+        assert_eq!(reopened.owned_text(), document.owned_text());
         assert_eq!(
             reopened.projection().list_structure().lists[0].items.len(),
             2

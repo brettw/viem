@@ -50,7 +50,7 @@ fn plus_and_star_read_distinct_per_turn_clipboard_snapshots() {
             .unwrap();
 
         assert_eq!(output.status, CommandStatus::Complete);
-        assert_eq!(document.text(), format!("a{pasted}b"));
+        assert_eq!(document.owned_text(), format!("a{pasted}b"));
         assert!(commands.register(register).is_none());
     }
 }
@@ -91,14 +91,14 @@ fn unavailable_and_read_only_register_events_are_atomic_and_clear_pending_state(
             ClipboardTarget::Clipboard
         ))
     );
-    assert_eq!(document.text(), "one\ntwo");
+    assert_eq!(document.owned_text(), "one\ntwo");
     assert_eq!(document.revision(), before_revision);
     assert!(unavailable.clipboard_writes.is_empty());
 
     // The failed doubled operator and its register selection do not leak into
     // the next event.
     keys(&mut commands, &mut document, "dd");
-    assert_eq!(document.text(), "two");
+    assert_eq!(document.owned_text(), "two");
 
     for register in ['.', '%'] {
         let mut document = Document::new("one\ntwo");
@@ -110,7 +110,7 @@ fn unavailable_and_read_only_register_events_are_atomic_and_clear_pending_state(
             output.status,
             CommandStatus::RegisterWriteError(RegisterWriteError::ReadOnly(register))
         );
-        assert_eq!(document.text(), "one\ntwo");
+        assert_eq!(document.owned_text(), "one\ntwo");
         assert_eq!(document.revision(), revision);
     }
 
@@ -124,9 +124,9 @@ fn unavailable_and_read_only_register_events_are_atomic_and_clear_pending_state(
             ClipboardTarget::Clipboard
         ))
     );
-    assert_eq!(document.text(), "ab");
+    assert_eq!(document.owned_text(), "ab");
     keys(&mut commands, &mut document, "p");
-    assert_eq!(document.text(), "aabb");
+    assert_eq!(document.owned_text(), "aabb");
 }
 
 #[test]
@@ -232,7 +232,7 @@ fn core_accepts_turn_scoped_clipboard_context_and_returns_write_requests() {
         },
     )
     .unwrap();
-    assert_eq!(core.document().text(), "aXb");
+    assert_eq!(core.document().owned_text(), "aXb");
 
     let mut core = Core::new(Document::new("one\ntwo"));
     let view = core.add_view(MockTextMeasurementProvider::new(), 200.0, 100.0);

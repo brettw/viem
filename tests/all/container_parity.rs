@@ -110,7 +110,7 @@ fn container_count(document: &Document) -> usize {
 }
 
 fn line_starts(document: &Document) -> Vec<usize> {
-    let text = document.text();
+    let text = document.owned_text();
     std::iter::once(0).chain(text.match_indices('\n').map(|(at, _)| at + 1)).collect()
 }
 
@@ -145,11 +145,11 @@ fn run(editor: &mut Editor, operation: Operation) -> Result<(), String> {
 fn check(name: &str, source: &str, operation: Operation, line: &str) -> Option<String> {
     let context = format!("{name} {operation:?} on {line:?}");
     let mut editor = Editor::open(source, Format::Markdown);
-    let text = editor.document().text().to_owned();
+    let text = editor.document().owned_text();
     let at = text.find(line).unwrap_or_else(|| panic!("{context}: {line:?} in {text:?}"));
     let origin_line = line_starts(editor.document()).iter().rposition(|start| *start <= at).unwrap();
     let expected = container_path(editor.document(), at);
-    let line_text = |document: &Document, index: usize| document.text().split('\n').nth(index).map(str::to_owned);
+    let line_text = |document: &Document, index: usize| document.owned_text().split('\n').nth(index).map(str::to_owned);
     let copied = line_text(editor.document(), origin_line).unwrap();
     let added_text = match operation {
         Operation::YankPut | Operation::YankPutAbove | Operation::YankPutCount => copied,
@@ -171,7 +171,7 @@ fn check(name: &str, source: &str, operation: Operation, line: &str) -> Option<S
     let after = editor.source();
     let document = editor.document();
     let starts = line_starts(document);
-    let text = document.text();
+    let text = document.owned_text();
     for offset in operation.added() {
         let index = origin_line.checked_add_signed(*offset).unwrap();
         let Some(&start) = starts.get(index) else {

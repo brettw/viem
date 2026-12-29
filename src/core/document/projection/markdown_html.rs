@@ -322,8 +322,8 @@ mod tests {
                 COUNT
             );
             assert_eq!(
-                document.text().chars().filter(|ch| *ch == 'x').count(),
-                if document.text().contains('\n') {
+                document.owned_text().chars().filter(|ch| *ch == 'x').count(),
+                if document.owned_text().contains('\n') {
                     COUNT
                 } else {
                     1
@@ -334,7 +334,7 @@ mod tests {
         let empty =
             Document::from_bytes(b"a<sup></sup>b".to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
-        assert_eq!(empty.text(), "ab");
+        assert_eq!(empty.owned_text(), "ab");
         assert!(empty
             .projection()
             .style_spans()

@@ -84,7 +84,7 @@ fn percentage_sizes_refresh_visible_and_distant_text_without_shaping_a_large_doc
     assert!((core.selected_character_style(view).unwrap().size - 36.0).abs() < 0.0001);
     let at = core
         .document
-        .text()
+        .owned_text()
         .match_indices("heading")
         .nth(5_000)
         .unwrap()
@@ -144,7 +144,7 @@ fn fixture_for_format(
         CoreEvent::PlaceCursor {
             document_revision: core.document.revision(),
             text_offset: if format == Format::Markdown {
-                core.document.text().find("narrow").unwrap() + 500_000
+                core.document.owned_text().find("narrow").unwrap() + 500_000
             } else {
                 LINE.len() * 10_000 + 6
             },
@@ -839,7 +839,7 @@ fn document_end_including_an_empty_final_line_can_scroll_above_bottom_margin() {
             view,
             CoreEvent::PlaceCursor {
                 document_revision: core.document.revision(),
-                text_offset: core.document.text().len(),
+                text_offset: core.document.text_len(),
                 affinity: BoundaryAffinity::Upstream,
                 extend_selection: false,
             },
@@ -867,7 +867,7 @@ fn document_end_including_an_empty_final_line_can_scroll_above_bottom_margin() {
             view,
             CoreEvent::PlaceCursor {
                 document_revision: core.document.revision(),
-                text_offset: core.document.text().len(),
+                text_offset: core.document.text_len(),
                 affinity: BoundaryAffinity::Upstream,
                 extend_selection: false,
             },
@@ -915,7 +915,7 @@ fn exact_line_spacing_at_document_end_keeps_full_row_above_bottom_margin() {
             view,
             CoreEvent::PlaceCursor {
                 document_revision: core.document.revision(),
-                text_offset: core.document.text().len(),
+                text_offset: core.document.text_len(),
                 affinity: BoundaryAffinity::Upstream,
                 extend_selection: false,
             },

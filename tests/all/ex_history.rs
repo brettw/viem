@@ -31,23 +31,23 @@ fn ex_history_crosses_abandoned_branches_and_restores_command_state() {
     let abandoned = d.history_status().current;
     keys(&mut c, &mut d, "u");
     keys(&mut c, &mut d, "lx");
-    assert_eq!(d.text(), "bdef");
+    assert_eq!(d.owned_text(), "bdef");
     let register = c.register('"').cloned();
     let nodes = d.history_status().node_count;
     let earlier = ex(&mut c, &mut d, ":earlier");
     complete(&earlier);
     assert!(earlier.history_navigation);
-    assert_eq!(d.text(), "cdef");
+    assert_eq!(d.owned_text(), "cdef");
     assert_eq!(d.history_status().current, abandoned);
     assert_eq!(c.mode(), Mode::Normal);
     assert_eq!(c.register('"'), register.as_ref());
     complete(&ex(&mut c, &mut d, ":lat"));
-    assert_eq!(d.text(), "bdef");
+    assert_eq!(d.owned_text(), "bdef");
     assert_eq!(d.history_status().node_count, nodes);
     // Ordinary undo follows the selected branch's parent rather than undoing
     // a newly-created navigation transaction.
     keys(&mut c, &mut d, "u");
-    assert_eq!(d.text(), "bcdef");
+    assert_eq!(d.owned_text(), "bcdef");
 }
 
 #[test]
@@ -60,18 +60,18 @@ fn file_write_units_restore_saved_identity_and_do_not_replay_register_effects() 
     d.mark_saved();
     keys(&mut c, &mut d, "x");
     complete(&ex(&mut c, &mut d, ":ea 1f"));
-    assert_eq!(d.text(), "cdef");
+    assert_eq!(d.owned_text(), "cdef");
     assert!(!d.is_dirty());
     complete(&ex(&mut c, &mut d, ":ea 1f"));
-    assert_eq!(d.text(), "bcdef");
+    assert_eq!(d.owned_text(), "bcdef");
     assert!(d.is_dirty());
     complete(&ex(&mut c, &mut d, ":ea 1f"));
-    assert_eq!(d.text(), "abcdef");
+    assert_eq!(d.owned_text(), "abcdef");
     complete(&ex(&mut c, &mut d, ":lat 2f"));
-    assert_eq!(d.text(), "cdef");
+    assert_eq!(d.owned_text(), "cdef");
     assert!(!d.is_dirty());
     complete(&ex(&mut c, &mut d, ":lat 1f"));
-    assert_eq!(d.text(), "def");
+    assert_eq!(d.owned_text(), "def");
 }
 
 #[test]
@@ -82,7 +82,7 @@ fn elapsed_time_units_and_counts_zero_or_beyond_boundary_are_nondestructive() {
         keys(&mut c, &mut d, "xx");
         let changed = d.history_status().current;
         complete(&ex(&mut c, &mut d, &format!(":earlier 99{unit}")));
-        assert_eq!(d.text(), "abcdef");
+        assert_eq!(d.owned_text(), "abcdef");
         complete(&ex(&mut c, &mut d, &format!(":later 99{unit}")));
         assert_eq!(d.history_status().current, changed);
         complete(&ex(&mut c, &mut d, ":earlier 0"));

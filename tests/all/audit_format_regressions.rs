@@ -16,10 +16,10 @@ fn verify(
     source: &str,
     original: &str,
 ) {
-    assert_eq!(core.document().text(), original);
+    assert_eq!(core.document().owned_text(), original);
     let result = core.document().source_bytes();
     let reopened = Document::from_bytes(result.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-    assert_eq!(reopened.text(), core.document().text());
+    assert_eq!(reopened.owned_text(), core.document().owned_text());
     // A selection of table cells returns to Insert, so leave that as well.
     for _ in 0..2 {
         core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(Key::Escape)))
@@ -37,7 +37,7 @@ fn verify(
 fn headings_preserve_empty_and_deep_list_owners() {
     for source in ["-", "- ", "- - - deep", "> - > - deep", "1. 2. deep"] {
         let (mut core, view) = open(source);
-        let original = core.document().text().to_owned();
+        let original = core.document().owned_text();
         let containers = core.document().projection().blocks()[0].containers.len();
         let expected = core.list_selection_identity(view).unwrap();
         core.handle_with_layout(
@@ -72,7 +72,7 @@ fn quotes_keep_setext_underlines_and_list_code_owners() {
         ("para\n```\ncode\n```", "code"),
     ] {
         let (mut core, view) = open(source);
-        let original = core.document().text().to_owned();
+        let original = core.document().owned_text();
         let cursor = original.find(target).unwrap();
         core.handle_with_layout(
             view,
@@ -124,7 +124,7 @@ fn special_owner_list_and_heading_assignments_reopen_and_undo() {
     ] {
         for list in [None, Some(ListStyle::Bullet), Some(ListStyle::Numbered)] {
             let (mut core, view) = open(source);
-            let original = core.document().text().to_owned();
+            let original = core.document().owned_text();
             let expected = core.list_selection_identity(view).unwrap();
             let action = match list {
                 Some(style) => CoreEvent::SetListStyle {
@@ -161,7 +161,7 @@ fn pending_emphasis_inside_and_after_table_code_preserves_columns() {
                 },
             )
             .unwrap();
-            let mut expected_text = core.document().text().to_owned();
+            let mut expected_text = core.document().owned_text();
             expected_text.insert(at, 'x');
             let expected = core.list_selection_identity(view).unwrap();
             core.handle_with_layout(
@@ -193,7 +193,7 @@ fn selected_emphasis_keeps_passive_html_and_table_cell_boundaries() {
     ] {
         for style in [SemanticInlineStyle::Strong, SemanticInlineStyle::Emphasis] {
             let (mut core, view) = open(source);
-            let original = core.document().text().to_owned();
+            let original = core.document().owned_text();
             // Front matter is literal YAML code. Exercise prose formatting
             // beside that owner without trying to style its literal body.
             let selection_start = if source.starts_with("---\n") {
@@ -296,9 +296,9 @@ fn repository_global_delete_preserves_completed_prefix_on_supported_targets() {
         let result = core.document().source_bytes();
         let reopened =
             Document::from_bytes(result.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-        assert_eq!(reopened.text(), core.document().text());
+        assert_eq!(reopened.owned_text(), core.document().owned_text());
         if result == before {
-            let remaining = core.document().text().match_indices('a')
+            let remaining = core.document().owned_text().match_indices('a')
                 .map(|(at, _)| at).collect::<Vec<_>>();
             let projection = core.document().projection();
             let protected = |at: usize| projection.table_cell_at(at).is_some()
@@ -362,7 +362,7 @@ fn passive_html_emphasis_scope_can_be_cleared_without_changing_other_markup() {
         let mut document =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
-        let range = 0..document.text().len();
+        let range = 0..document.text_len();
         let unchanged = document.source_bytes();
         document
             .set_semantic_style(range.clone(), style, true)
@@ -370,7 +370,7 @@ fn passive_html_emphasis_scope_can_be_cleared_without_changing_other_markup() {
         assert_eq!(document.source_bytes(), unchanged);
         document.set_semantic_style(range, style, false).unwrap();
         assert_eq!(document.source_bytes(), expected.as_bytes());
-        assert_eq!(document.text(), "text *literal*");
+        assert_eq!(document.owned_text(), "text *literal*");
     }
 }
 
@@ -387,7 +387,7 @@ fn passive_html_emphasis_toggles_independently_across_existing_tags() {
             let mut document =
                 Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                     .unwrap();
-            let original = document.text().to_owned();
+            let original = document.owned_text();
             let range = 0..original.len();
             for style in order {
                 document
@@ -400,7 +400,7 @@ fn passive_html_emphasis_toggles_independently_across_existing_tags() {
                     .unwrap();
             }
             assert_eq!(document.source_bytes(), source.as_bytes());
-            assert_eq!(document.text(), original);
+            assert_eq!(document.owned_text(), original);
         }
     }
 }
@@ -414,7 +414,7 @@ fn october11_block_actions_preserve_special_source_owners() {
         ("para\n| a | b |\n| - | - |\n| 1 | 2 |", 0, 3, "- para\n\n| a | b |\n| - | - |\n| 1 | 2 |"),
     ] {
         let (mut core, view) = open(source);
-        let original = core.document().text().to_owned();
+        let original = core.document().owned_text();
         core.handle_with_layout(view, CoreEvent::PlaceCursor {
             document_revision: core.document().revision(), text_offset: at,
             affinity: BoundaryAffinity::Downstream, extend_selection: false,
@@ -461,7 +461,7 @@ fn ex_line_deletion_preserves_following_markdown_owners() {
                 assert_eq!(core.document().source_bytes(), retained.as_bytes(), "{command}: {source}");
                 let reopened = Document::from_bytes(core.document().source_bytes(), Encoding::Utf8, Format::Markdown)
                     .unwrap();
-                assert_eq!(reopened.text(), core.document().text());
+                assert_eq!(reopened.owned_text(), core.document().owned_text());
                 core.handle_with_layout(view, CoreEvent::Input(InputEvent::key('u'))).unwrap();
                 assert_eq!(core.document().source_bytes(), source.as_bytes());
                 core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(Key::Ctrl('r'))))
@@ -483,7 +483,7 @@ fn ex_line_deletion_preserves_retained_code_rows() {
     ] {
         for command in [":d", ":g/^a/d"] {
             let (mut core, view) = open(source);
-            let original = core.document().text().to_owned();
+            let original = core.document().owned_text();
             let at = original.find('a').unwrap();
             let range = core.document().hard_line_snapshot().line_at_offset(at).unwrap().linewise_range();
             let mut expected = original.clone();
@@ -498,10 +498,10 @@ fn ex_line_deletion_preserves_retained_code_rows() {
             let status = core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(Key::Enter)))
                 .unwrap().command.unwrap().status;
             assert!(matches!(status, CommandStatus::Complete), "{command}: {source}: {status:?}");
-            assert_eq!(core.document().text(), expected, "{command}: {source}");
+            assert_eq!(core.document().owned_text(), expected, "{command}: {source}");
             let result = core.document().source_bytes();
             let reopened = Document::from_bytes(result.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-            assert_eq!(reopened.text(), expected);
+            assert_eq!(reopened.owned_text(), expected);
             let retained = expected.find('b').unwrap();
             assert_eq!(reopened.projection().blocks().iter()
                 .find(|block| block.range.contains(&retained)).unwrap().style.0, "Code Block");
@@ -576,10 +576,10 @@ fn ex_deletion_preserves_nested_list_children() {
             let status = core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(Key::Enter)))
                 .unwrap().command.unwrap().status;
             assert!(matches!(status, CommandStatus::Complete), "{command}: {offset}: {status:?}");
-            assert_eq!(core.document().text(), expected);
+            assert_eq!(core.document().owned_text(), expected);
             let result = core.document().source_bytes();
             let reopened = Document::from_bytes(result.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-            assert_eq!(reopened.text(), expected);
+            assert_eq!(reopened.owned_text(), expected);
             assert!(reopened.projection().blocks().iter().all(|block|
                 matches!(block.kind, viem_core::document::BlockKind::ListItem { .. })
                     && block.style.0 != "Code Block"));
@@ -622,7 +622,7 @@ fn ex_final_line_deletion_preserves_preceding_table() {
                 assert!(matches!(status, CommandStatus::Complete), "{command}: {source}: {status:?}");
                 assert_eq!(core.document().source_bytes(), retained.as_bytes());
                 let reopened = Document::from_bytes(core.document().source_bytes(), Encoding::Utf8, Format::Markdown).unwrap();
-                assert_eq!(reopened.text(), core.document().text());
+                assert_eq!(reopened.owned_text(), core.document().owned_text());
                 core.handle_with_layout(view, CoreEvent::Input(InputEvent::key('u'))).unwrap();
                 assert_eq!(core.document().source_bytes(), source.as_bytes());
                 core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(Key::Ctrl('r')))).unwrap();
@@ -646,7 +646,7 @@ fn deleting_the_block_between_tables_keeps_both_source_boundaries() {
     ] {
         let source = format!("{first}\n{block}\n\n{next}");
         let (mut core, view) = open(&source);
-        let expected = core.document().text().replace("alpha\n", "");
+        let expected = core.document().owned_text().replace("alpha\n", "");
         for key in ":g/alpha/d".chars() {
             core.handle_with_layout(view, CoreEvent::Input(InputEvent::key(key))).unwrap();
         }

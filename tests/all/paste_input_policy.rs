@@ -59,7 +59,7 @@ fn plain_clipboard_line_endings_become_semantic_breaks_in_each_format() {
             let before = document.source_bytes();
             let clipboard = context(ClipboardContent::from_plain_text("x\r\ny\rz\nq"));
             let mut commands = paste(&mut document, &clipboard);
-            assert_eq!(document.text(), "Ax\ny\nz\nqB", "{format:?}/{ending:?}");
+            assert_eq!(document.owned_text(), "Ax\ny\nz\nqB", "{format:?}/{ending:?}");
             let reopened = Document::from_bytes_with_file_format(
                 document.source_bytes(),
                 Encoding::Utf8,
@@ -67,7 +67,7 @@ fn plain_clipboard_line_endings_become_semantic_breaks_in_each_format() {
                 ending,
             )
             .unwrap();
-            assert_eq!(reopened.text(), document.text());
+            assert_eq!(reopened.owned_text(), document.owned_text());
             assert_eq!(
                 clipboard
                     .read(ClipboardTarget::Clipboard)
@@ -93,7 +93,7 @@ fn paste_does_not_change_representable_null_or_private_literal_carriage_return()
         let mut document =
             Document::from_bytes(b"AB".to_vec(), Encoding::Utf8, Format::PlainText).unwrap();
         paste(&mut document, &clipboard);
-        assert_eq!(document.text(), format!("A{inserted}B"));
+        assert_eq!(document.owned_text(), format!("A{inserted}B"));
     }
 }
 

@@ -28,7 +28,7 @@ fn language_mutation_is_local_verified_undoable_and_snapshot_checked() {
             FileFormat::Dos,
         )
         .unwrap();
-        let at = document.text().find("const").unwrap();
+        let at = document.owned_text().find("const").unwrap();
         assert_eq!(
             document
                 .projection()
@@ -70,7 +70,7 @@ fn language_mutation_is_local_verified_undoable_and_snapshot_checked() {
             FileFormat::Dos,
         )
         .unwrap();
-        assert_eq!(reopened.text(), document.text());
+        assert_eq!(reopened.owned_text(), document.owned_text());
         assert_eq!(
             reopened
                 .projection()
@@ -113,7 +113,7 @@ fn first_code_block_has_none_and_new_blocks_inherit_nearest_existing_language() 
         ] {
             let mut document =
                 Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, format).unwrap();
-            let at = document.text().find(needle).unwrap();
+            let at = document.owned_text().find(needle).unwrap();
             document
                 .set_paragraph_style(at..at, StyleId::from("Code Block"))
                 .unwrap();
@@ -152,7 +152,7 @@ fn changing_code_language_preserves_scrolled_viewports_with_offscreen_carets() {
     document
         .initialize_style_defaults(&serde_json::to_vec(&defaults).unwrap())
         .unwrap();
-    let at = document.text().find("let value").unwrap();
+    let at = document.owned_text().find("let value").unwrap();
     let code_line = document.physical_line_index_at_source(source.find("let value").unwrap()).unwrap();
     let calls = Arc::new(Mutex::new(Vec::new()));
     let captured = calls.clone();
@@ -324,7 +324,7 @@ fn language_change_retains_wrapped_prefix_heights_and_visible_scroll_coverage() 
             "/assets/vim/runtime/syntax"
         ));
         let view = core.add_view(MockTextMeasurementProvider::new(), width, height);
-        let at = core.document().text().find(needle).unwrap();
+        let at = core.document().owned_text().find(needle).unwrap();
         core.handle(
             view,
             CoreEvent::PlaceCursor {
@@ -462,7 +462,7 @@ fn shrinking_final_code_block_keeps_scroll_origin_and_real_blank_tail() {
     document
         .initialize_style_defaults(&serde_json::to_vec(&defaults).unwrap())
         .unwrap();
-    let at = document.text().find("let first").unwrap();
+    let at = document.owned_text().find("let first").unwrap();
     let line = document.physical_line_index_at_source(source.find("let first").unwrap()).unwrap();
     let calls = Arc::new(Mutex::new(Vec::new()));
     let captured = calls.clone();
@@ -574,7 +574,7 @@ fn language_labels_are_nontext_furniture_inside_code_border_including_empty_bloc
             }
             document.initialize_style_defaults(&serde_json::to_vec(&defaults).unwrap()).unwrap();
         }
-        let text = document.text().to_owned();
+        let text = document.owned_text();
         let mut core = Core::new(document);
         let view = core.add_view(MockTextMeasurementProvider::new(), 500., 200.);
         let snapshot = core.layout(view).unwrap().snapshot().unwrap();
@@ -633,7 +633,7 @@ fn language_labels_are_nontext_furniture_inside_code_border_including_empty_bloc
             "restoring selector presentation after cache invalidation retains exact geometry");
         assert_eq!(layout.snapshot().unwrap().rows.iter().flat_map(|row| &row.decorations)
             .filter(|item| matches!(item.kind, DecorationKind::CodeLanguage { .. })).count(), 1);
-        assert_eq!(core.document().text(), text);
+        assert_eq!(core.document().owned_text(), text);
         assert_eq!(core.document().source_bytes(), source.as_bytes());
         assert!(!core.document().is_dirty());
     }
@@ -708,7 +708,7 @@ fn first_code_token_uses_its_syntax_style_over_the_full_body_base() {
             Box::new(EdgeSyntax(FixtureSyntax(captured.clone())))
         }));
         core.add_view(MockTextMeasurementProvider::new(), 500., 180.);
-        let tail = core.document().text().len() - 1;
+        let tail = core.document().text_len() - 1;
         wait_for_fixture_syntax(&mut core, &calls, tail);
         let first = viem_core::layout::DocumentLayoutStyles::character_at(
             core.document().projection(), 0, false,
@@ -829,7 +829,7 @@ fn markdown_syntax_uses_code_provider_preserves_prose_and_only_requests_visible_
         .iter()
         .any(|span| span.range == (0..5)
             && matches!(&span.application, StyleApplication::Semantic(_))));
-    let plain = core.document().text().find("unhighlighted").unwrap();
+    let plain = core.document().owned_text().find("unhighlighted").unwrap();
     assert!(!core.document().projection().style_spans().iter().any(|span| matches!(&span.application, StyleApplication::Automatic(id) if id.0.starts_with("__code/")) && span.range.contains(&plain)));
     assert!(core.layout(view).unwrap().snapshot().unwrap().rows.len() < 200);
 }
@@ -852,7 +852,7 @@ fn language_assignment_supports_empty_and_indented_code_bodies() {
             .find(|block| block.style.0 == "Code Block")
             .unwrap()
             .clone();
-        let text = document.text().to_owned();
+        let text = document.owned_text();
         let prepared = document
             .prepare_code_block_language(
                 document.id(),
@@ -862,7 +862,7 @@ fn language_assignment_supports_empty_and_indented_code_bodies() {
             )
             .unwrap();
         document.commit_model_transaction(prepared).unwrap();
-        assert_eq!(document.text(), text, "{source}");
+        assert_eq!(document.owned_text(), text, "{source}");
         assert_eq!(
             document
                 .projection()
@@ -877,7 +877,7 @@ fn language_assignment_supports_empty_and_indented_code_bodies() {
         let reopened =
             Document::from_bytes(document.source_bytes(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
-        assert_eq!(reopened.text(), text, "{source}");
+        assert_eq!(reopened.owned_text(), text, "{source}");
         assert!(document.undo());
         assert_eq!(document.source_bytes(), source.as_bytes());
     }
@@ -927,7 +927,7 @@ fn passive_html_language_edits_preserve_attribute_spelling_body_and_history() {
             let mut document = Document::from_bytes_with_file_format(
                 original.clone(), encoding, Format::Markdown, FileFormat::Dos,
             ).unwrap();
-            let text = document.text().to_owned();
+            let text = document.owned_text();
             let at = document.projection().blocks().iter()
                 .find(|block| block.style.0 == "Code Block").unwrap().range.start;
             let check = |bytes: Vec<u8>, expected: Option<&str>| {
@@ -938,9 +938,9 @@ fn passive_html_language_edits_preserve_attribute_spelling_body_and_history() {
                     assert_eq!(language(&reopened), expected, "{opening}, {format:?}, {encoding:?}");
                     assert_eq!(reopened.source_bytes(), bytes);
                     if format == Format::Markdown {
-                        assert_eq!(reopened.text(), text, "{opening}");
+                        assert_eq!(reopened.owned_text(), text, "{opening}");
                     } else if !body.is_empty() {
-                        assert!(reopened.text().contains("literal &amp; café"), "{opening}");
+                        assert!(reopened.owned_text().contains("literal &amp; café"), "{opening}");
                     }
                 }
             };
@@ -967,7 +967,7 @@ fn passive_html_language_edits_preserve_attribute_spelling_body_and_history() {
                 document.commit_model_transaction(prepared).unwrap();
                 let bytes = encode(&source(opening), encoding);
                 assert_eq!(document.source_bytes(), bytes, "{opening}");
-                assert_eq!(document.text(), text);
+                assert_eq!(document.owned_text(), text);
                 check(bytes.clone(), expected);
                 states.push(bytes);
             }
@@ -989,7 +989,7 @@ fn passive_html_language_edits_preserve_attribute_spelling_body_and_history() {
         let mut document = Document::from_bytes_with_file_format(
             source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown, FileFormat::Dos,
         ).unwrap();
-        let text = document.text().to_owned();
+        let text = document.owned_text();
         let block = document.projection().blocks().iter().find(|block| block.style.0 == "Code Block").unwrap();
         let at = block.range.start;
         let ownership = (block.kind.clone(), block.quote_depth);
@@ -997,7 +997,7 @@ fn passive_html_language_edits_preserve_attribute_spelling_body_and_history() {
         document.commit_model_transaction(prepared).unwrap();
         let changed = source.replace("rust", "c");
         assert_eq!(document.source_bytes(), changed.as_bytes());
-        assert_eq!(document.text(), text);
+        assert_eq!(document.owned_text(), text);
         let revision = document.revision();
         let dirty = document.is_dirty();
         let prepared = document.prepare_code_block_language(document.id(), revision, at, None);
@@ -1015,7 +1015,7 @@ fn passive_html_language_edits_preserve_attribute_spelling_body_and_history() {
             }
             Err(error) => panic!("{source}: {error:?}"),
         };
-        assert_eq!(document.text(), text);
+        assert_eq!(document.owned_text(), text);
         let block = document.projection().blocks().iter().find(|block| block.style.0 == "Code Block").unwrap();
         assert_eq!((block.kind.clone(), block.quote_depth), ownership);
         for format in [Format::Markdown] {
@@ -1023,7 +1023,7 @@ fn passive_html_language_edits_preserve_attribute_spelling_body_and_history() {
                 document.source_bytes(), Encoding::Utf8, format, FileFormat::Dos,
             ).unwrap();
             assert_eq!(language(&reopened), if accepted { None } else { Some("c") });
-            if format == Format::Markdown { assert_eq!(reopened.text(), text); }
+            if format == Format::Markdown { assert_eq!(reopened.owned_text(), text); }
         }
         if accepted {
             assert!(document.undo());

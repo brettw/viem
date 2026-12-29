@@ -63,7 +63,7 @@ fn verify_reopened(doc: &Document) -> Result<(), String> {
         doc.file_format(),
     )
     .unwrap();
-    if doc.text() != fresh.text()
+    if doc.owned_text() != fresh.owned_text()
         || doc
             .projection()
             .blocks()
@@ -77,12 +77,12 @@ fn verify_reopened(doc: &Document) -> Result<(), String> {
         || doc.projection().style_spans() != fresh.projection().style_spans()
         || doc
             .hard_line_snapshot()
-            .capture(0..doc.text().len())
+            .capture(0..doc.text_len())
             .unwrap()
             .break_offsets()
             != fresh
                 .hard_line_snapshot()
-                .capture(0..fresh.text().len())
+                .capture(0..fresh.text_len())
                 .unwrap()
                 .break_offsets()
     {
@@ -141,16 +141,16 @@ fn check(source: &str, format: Format, at: usize, action: &str) -> Result<(), St
         "O" => InputEvent::key('O'),
         text => InputEvent::text(text),
     };
-    let mut expected = core.document().text().to_owned();
+    let mut expected = core.document().owned_text();
     let literal_input = matches!(action, "x" | "*" | "`" | " " | "x\ny");
     if literal_input {
         expected.insert_str(at, action);
     }
     event(&mut core, view, input)?;
-    if format == Format::Markdown && literal_input && core.document().text() != expected {
+    if format == Format::Markdown && literal_input && core.document().owned_text() != expected {
         return Err(format!(
             "input differs: expected {expected:?}, got {:?}",
-            core.document().text()
+            core.document().owned_text()
         ));
     }
     verify_reopened(core.document())?;
@@ -195,7 +195,7 @@ fn sweep_every_legal_caret(name: &str, actions: &[&str]) {
         let doc =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
-        for at in 0..=doc.text().len() {
+        for at in 0..=doc.text_len() {
             if doc.text_point(at).is_err() {
                 continue;
             }
@@ -235,8 +235,7 @@ fn indented_markdown_code_editing() {
         for at in
             0..=Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap()
-                .text()
-                .len()
+                .text_len()
         {
             for action in [
                 "x",
@@ -267,8 +266,8 @@ fn unindenting_a_numbered_item_keeps_later_siblings_nested_with_marker_padding()
         let mut doc =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
-        let at = doc.text().find("child").unwrap();
-        let expected = doc.text().to_owned();
+        let at = doc.owned_text().find("child").unwrap();
+        let expected = doc.owned_text();
         doc.apply_model_request(ModelRequest::IndentList {
             document: doc.id(),
             revision: doc.revision(),
@@ -276,8 +275,8 @@ fn unindenting_a_numbered_item_keeps_later_siblings_nested_with_marker_padding()
             unindent: true,
         })
         .unwrap();
-        assert_eq!(doc.text(), expected);
-        let next = doc.text().find("next").unwrap();
+        assert_eq!(doc.owned_text(), expected);
+        let next = doc.owned_text().find("next").unwrap();
         assert!(doc.projection().blocks().iter().any(
             |b| b.range.start == next && matches!(b.kind, BlockKind::ListItem { level: 1, .. })
         ));
@@ -337,7 +336,7 @@ fn paragraphs_opened_beside_code_keep_their_neighbors_in_encoded_sources() {
                 ] {
                     event(&mut core, view, input).unwrap();
                 }
-                assert_eq!(core.document().text(), expected);
+                assert_eq!(core.document().owned_text(), expected);
                 verify_reopened(core.document()).unwrap();
                 event(&mut core, view, InputEvent::key('u')).unwrap();
                 assert_eq!(core.document().source_bytes(), bytes);

@@ -34,7 +34,7 @@ fn hard_breaks_inside_inline_scopes_and_visible_html_preserve_text_and_history()
         let document =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
-        cases.push((source, (0..=document.text().len()).collect()));
+        cases.push((source, (0..=document.text_len()).collect()));
     }
     for (source, positions) in cases {
         for at in positions {
@@ -45,7 +45,7 @@ fn hard_breaks_inside_inline_scopes_and_visible_html_preserve_text_and_history()
                     Format::Markdown,
                 )
                 .unwrap();
-                let before = document.text().to_owned();
+                let before = document.owned_text();
                 let before_lines = document.line_count();
                 let before_owners = document
                     .projection()
@@ -111,7 +111,7 @@ fn hard_breaks_inside_inline_scopes_and_visible_html_preserve_text_and_history()
                     }
                 }
                 assert_eq!(
-                    core.document().text(),
+                    core.document().owned_text(),
                     expected,
                     "{source:?} at {at} {affinity:?}"
                 );
@@ -155,7 +155,7 @@ fn hard_breaks_inside_inline_scopes_and_visible_html_preserve_text_and_history()
                 let reopened =
                     Document::from_bytes(changed.clone(), Encoding::Utf8, Format::Markdown)
                         .unwrap();
-                assert_eq!(reopened.text(), expected);
+                assert_eq!(reopened.owned_text(), expected);
                 assert_eq!(
                     core.document()
                         .projection()
@@ -176,7 +176,7 @@ fn hard_breaks_inside_inline_scopes_and_visible_html_preserve_text_and_history()
                 )
                 .unwrap();
                 assert_eq!(core.document().source_bytes(), source.as_bytes());
-                assert_eq!(core.document().text(), before);
+                assert_eq!(core.document().owned_text(), before);
                 core.handle(
                     view,
                     CoreEvent::NavigateHistory(HistoryNavigationRequest::Redo),
@@ -199,7 +199,7 @@ fn typing_after_an_emphasis_boundary_break_shares_exact_undo() {
     ] {
         for affinity in [BoundaryAffinity::Downstream, BoundaryAffinity::Upstream] {
             let document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
-            let mut expected = document.text().to_owned();
+            let mut expected = document.owned_text();
             expected.insert_str(at, "\nx");
             let mut core = Core::new(document);
             let view = core.add_view(MockTextMeasurementProvider::new(), 600., 2000.);
@@ -214,10 +214,10 @@ fn typing_after_an_emphasis_boundary_break_shares_exact_undo() {
                     assert!(matches!(command.status, CommandStatus::Complete | CommandStatus::Pending));
                 }
             }
-            assert_eq!(core.document().text(), expected);
+            assert_eq!(core.document().owned_text(), expected);
             let changed = core.document().source_bytes();
             let reopened = Document::from_bytes(changed.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-            assert_eq!(reopened.text(), expected);
+            assert_eq!(reopened.owned_text(), expected);
             core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo)).unwrap();
             assert_eq!(core.document().source_bytes(), source.as_bytes());
             core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Redo)).unwrap();
@@ -250,7 +250,7 @@ fn comment_body_break_preserves_encoded_source_and_owner_prefixes() {
             let mut document =
                 Document::from_bytes(bytes.clone(), encoding, Format::Markdown).unwrap();
             assert_eq!(document.file_format(), FileFormat::Dos);
-            let before = document.text().to_owned();
+            let before = document.owned_text();
             let before_lines = document.line_count();
             let before_owners = document
                 .projection()
@@ -282,7 +282,7 @@ fn comment_body_break_preserves_encoded_source_and_owner_prefixes() {
             assert_eq!(prepared.summary().source_patches().len(), 1);
             assert!(prepared.summary().source_patches()[0].range().is_empty());
             document.commit_model_transaction(prepared).unwrap();
-            assert_eq!(document.text(), expected);
+            assert_eq!(document.owned_text(), expected);
             assert_eq!(document.line_count(), before_lines + 1);
             assert_eq!(
                 document
@@ -308,7 +308,7 @@ fn comment_body_break_preserves_encoded_source_and_owner_prefixes() {
             assert_eq!(document.source_bytes(), changed);
             let reopened =
                 Document::from_bytes(changed.clone(), encoding, Format::Markdown).unwrap();
-            assert_eq!(reopened.text(), expected);
+            assert_eq!(reopened.owned_text(), expected);
             assert_eq!(reopened.line_count(), document.line_count());
             assert_eq!(
                 reopened
@@ -326,7 +326,7 @@ fn comment_body_break_preserves_encoded_source_and_owner_prefixes() {
             );
             assert!(document.undo());
             assert_eq!(document.source_bytes(), bytes);
-            assert_eq!(document.text(), before);
+            assert_eq!(document.owned_text(), before);
             assert!(document.redo());
             assert_eq!(document.source_bytes(), changed);
         }
@@ -345,7 +345,7 @@ fn comment_continuations_preserve_whitespace_beyond_list_indentation() {
             let mut document =
                 Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                     .unwrap();
-            assert_eq!(document.text(), "<!-- a\n  b -->", "{source:?}");
+            assert_eq!(document.owned_text(), "<!-- a\n  b -->", "{source:?}");
             assert_eq!(
                 document.line_count(),
                 2,
@@ -390,7 +390,7 @@ fn comment_continuations_preserve_whitespace_beyond_list_indentation() {
             document.commit_model_transaction(prepared).unwrap();
             let mut expected = "<!-- a\n  b -->".to_owned();
             expected.insert(at, '\n');
-            assert_eq!(document.text(), expected, "{source:?} at {at}");
+            assert_eq!(document.owned_text(), expected, "{source:?} at {at}");
             assert_eq!(document.line_count(), 3);
             assert_eq!(
                 document
@@ -412,7 +412,7 @@ fn comment_continuations_preserve_whitespace_beyond_list_indentation() {
             let changed = document.source_bytes();
             let reopened =
                 Document::from_bytes(changed.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-            assert_eq!(reopened.text(), document.text());
+            assert_eq!(reopened.owned_text(), document.owned_text());
             assert_eq!(reopened.line_count(), 3);
             assert!(document.undo());
             assert_eq!(document.source_bytes(), source.as_bytes());

@@ -33,7 +33,7 @@ fn check_source(core: &Editor, body: &str) {
     let saved = core.document().source_bytes();
     assert_eq!(std::str::from_utf8(&saved).unwrap(), table(body));
     let reopened = document(&table(body));
-    assert_eq!(reopened.text(), core.document().text());
+    assert_eq!(reopened.owned_text(), core.document().owned_text());
     assert_eq!(reopened.projection().tables()[0].rows.len(), 2);
 }
 
@@ -63,7 +63,7 @@ fn typing_a_space_at_the_end_of_an_html_cell_advances_the_caret_and_survives_reo
         assert_eq!(core.command_state(view).unwrap().cursor(), start + 3);
         input(&mut core, view, InputEvent::text(" "));
         assert_eq!(core.command_state(view).unwrap().cursor(), start + 4);
-        assert_eq!(core.document().text(), "left\none \nsafe");
+        assert_eq!(core.document().owned_text(), "left\none \nsafe");
         check_source(&core, protected);
         input(&mut core, view, InputEvent::text("two"));
         input(&mut core, view, InputEvent::Key(Key::Escape));
@@ -103,7 +103,7 @@ fn filling_an_empty_cell_preserves_multiple_spaces_and_backspace() {
     for key in "ione  ".chars() {
         input(&mut core, view, InputEvent::key(key));
     }
-    assert_eq!(core.document().text(), "left\none  \nsafe");
+    assert_eq!(core.document().owned_text(), "left\none  \nsafe");
     check_source(&core, "\n\none&#32;&#32;\n\n");
     input(&mut core, view, InputEvent::Key(Key::Backspace));
     check_source(&core, "\n\none&#32;\n\n");
@@ -141,14 +141,14 @@ fn edges_of_each_html_cell_line_accept_spaces_including_before_and_after_breaks(
         for at in range.start..=range.end {
             for spaces in [" ", "  "] {
                 let mut doc = document(&source);
-                let mut expected = original.text().to_owned();
+                let mut expected = original.owned_text();
                 expected.insert_str(at, spaces);
                 doc.insert(at, spaces)
                     .unwrap_or_else(|e| panic!("{body:?} at {at}: {e:?}"));
-                assert_eq!(doc.text(), expected);
+                assert_eq!(doc.owned_text(), expected);
                 let result = doc.source_bytes();
                 assert_eq!(
-                    document(std::str::from_utf8(&result).unwrap()).text(),
+                    document(std::str::from_utf8(&result).unwrap()).owned_text(),
                     expected
                 );
                 assert!(doc.undo());
@@ -177,7 +177,7 @@ fn deleting_words_or_adding_breaks_keeps_adjacent_visible_spaces() {
         let source = table(body);
         let mut doc = document(&source);
         let start = doc.projection().tables()[0].rows[0].cells[1].range.start;
-        let mut text = doc.text().to_owned();
+        let mut text = doc.owned_text();
         let edit = start + range.start..start + range.end;
         text.replace_range(edit.clone(), insert);
         doc.replace(edit, insert)
@@ -187,7 +187,7 @@ fn deleting_words_or_adding_breaks_keeps_adjacent_visible_spaces() {
             table(expected),
             "{body:?} {range:?}"
         );
-        assert_eq!(document(&table(expected)).text(), text);
+        assert_eq!(document(&table(expected)).owned_text(), text);
         assert!(doc.undo());
         assert_eq!(doc.source_bytes(), source.as_bytes());
     }
@@ -206,7 +206,7 @@ fn editing_across_inline_styles_preserves_tags_and_unselected_text() {
         let at = doc.projection().tables()[0].rows[0].cells[1].range.start + 1;
         doc.replace(at..at + 2, "X").unwrap();
         assert_eq!(doc.source_bytes(), table(after).as_bytes());
-        assert_eq!(doc.text(), "left\naXd\nsafe");
+        assert_eq!(doc.owned_text(), "left\naXd\nsafe");
         assert!(doc.undo());
         assert_eq!(doc.source_bytes(), table(before).as_bytes());
     }
@@ -252,14 +252,14 @@ fn replacing_text_across_cell_paragraphs_preserves_unselected_content_and_markup
         let source = table(before);
         let mut doc = document(&source);
         let start = doc.projection().tables()[0].rows[0].cells[1].range.start;
-        let mut expected = doc.text().to_owned();
+        let mut expected = doc.owned_text();
         let edit = start + range.start..start + range.end;
         expected.replace_range(edit.clone(), insert);
         doc.replace(edit, insert)
             .unwrap_or_else(|e| panic!("{before:?}: {e:?}"));
-        assert_eq!(doc.text(), expected);
+        assert_eq!(doc.owned_text(), expected);
         assert_eq!(doc.source_bytes(), table(after).as_bytes(), "{before:?}");
-        assert_eq!(document(&table(after)).text(), expected);
+        assert_eq!(document(&table(after)).owned_text(), expected);
         assert!(doc.undo());
         assert_eq!(doc.source_bytes(), source.as_bytes());
         assert!(doc.redo());
@@ -279,13 +279,13 @@ fn joining_styled_paragraphs_preserves_utf16_offsets_and_surrounding_line_ending
     let original = encode("<p><b>一</b></p>\r\n  <p id='目'><i>二</i></p>");
     let mut doc =
         Document::from_bytes(original.clone(), Encoding::Utf16Le, Format::Markdown).unwrap();
-    let at = doc.text().find("\n二").unwrap();
+    let at = doc.owned_text().find("\n二").unwrap();
     doc.replace(at..at + 1, " ").unwrap();
     let expected = encode("<p><b>一</b> <span id='目'><i>二</i></span></p>");
     assert_eq!(doc.source_bytes(), expected);
     let reopened =
         Document::from_bytes(expected.clone(), Encoding::Utf16Le, Format::Markdown).unwrap();
-    assert_eq!(reopened.text(), doc.text());
+    assert_eq!(reopened.owned_text(), doc.owned_text());
     assert!(doc.undo());
     assert_eq!(doc.source_bytes(), original);
     assert!(doc.redo());
@@ -334,13 +334,13 @@ fn trailing_spaces_preserve_the_encoding_and_mixed_line_endings() {
         let at = doc.projection().tables()[0].rows[0].cells[1].range.end;
         doc.insert(at, " ").unwrap();
         assert_eq!(doc.source_bytes(), encode("café&#32;"));
-        assert_eq!(doc.text(), "left\ncafé \nsafe");
+        assert_eq!(doc.owned_text(), "left\ncafé \nsafe");
         let saved = doc.source_bytes();
         assert_eq!(
             Document::from_bytes(saved.clone(), encoding, Format::Markdown)
                 .unwrap()
-                .text(),
-            doc.text()
+                .owned_text(),
+            doc.owned_text()
         );
         assert!(doc.undo());
         assert_eq!(doc.source_bytes(), original);
@@ -361,11 +361,11 @@ fn continuing_after_spaces_keeps_each_space_and_preserves_authored_entities() {
         } else {
             "one  two"
         };
-        assert_eq!(doc.text(), format!("left\n{expected}\nsafe"));
+        assert_eq!(doc.owned_text(), format!("left\n{expected}\nsafe"));
         let saved = doc.source_bytes();
         let source = std::str::from_utf8(&saved).unwrap();
         assert_eq!(source.contains("&#x20;"), body.contains("&#x20;"));
-        assert_eq!(document(source).text(), doc.text());
+        assert_eq!(document(source).owned_text(), doc.owned_text());
     }
 }
 
@@ -385,7 +385,7 @@ fn raw_cell_prose_keeps_ordinary_spaces_and_backslashes_literal() {
         }
         let saved = table(r"abc de&#32;&#32;f\g &amp; &lt;tag&gt; z&#32;");
         assert_eq!(doc.source_bytes(), saved.as_bytes());
-        assert_eq!(document(&saved).text(), format!("left\nabc{text}\nsafe"));
+        assert_eq!(document(&saved).owned_text(), format!("left\nabc{text}\nsafe"));
     }
 }
 
@@ -394,11 +394,11 @@ fn optional_cell_and_row_closes_stay_omitted_when_editing_their_authored_content
     let source = "<table><tr><td>one<td>two<tr><td>three<td>four</table>";
     for word in ["one", "two", "three", "four"] {
         let mut doc = document(source);
-        let at = doc.text().find(word).unwrap() + word.len();
+        let at = doc.owned_text().find(word).unwrap() + word.len();
         doc.insert(at, "!").unwrap();
         let saved = source.replace(word, &format!("{word}!"));
         assert_eq!(doc.source_bytes(), saved.as_bytes());
-        assert_eq!(document(&saved).text(), doc.text());
+        assert_eq!(document(&saved).owned_text(), doc.owned_text());
         assert!(doc.undo());
         assert_eq!(doc.source_bytes(), source.as_bytes());
     }
@@ -412,7 +412,7 @@ fn damaged_grids_show_each_origin_once_without_exposing_ambiguous_cell_edits() {
         ("<table><tr><td>a</td><td rowspan=2>b</td></tr><tr><td colspan=2>c</td></tr></table>", "a\nb\nc"),
     ] {
         let mut doc = document(source);
-        assert_eq!(doc.text(), expected, "{source}");
+        assert_eq!(doc.owned_text(), expected, "{source}");
         let grid = &doc.projection().tables()[0];
         assert!(!grid.html.as_ref().unwrap().editable);
         assert!(doc.insert(0, "x").is_err());

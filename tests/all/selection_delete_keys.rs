@@ -61,7 +61,7 @@ fn delete_keys_remove_native_unicode_selection_and_round_trip_source() {
                 }
                 assert_eq!(core.list_selection_identity(view).unwrap().range(), 5..18);
                 key(&mut core, view, delete);
-                assert_eq!(core.document().text(), "left right");
+                assert_eq!(core.document().owned_text(), "left right");
                 assert_eq!(core.command_state(view).unwrap().mode(), Mode::Insert);
                 assert_eq!(
                     core.command_state(view)
@@ -73,7 +73,7 @@ fn delete_keys_remove_native_unicode_selection_and_round_trip_source() {
                 );
                 let saved = core.document().source_bytes();
                 let reopened = Document::from_bytes(saved.clone(), Encoding::Utf8, format).unwrap();
-                assert_eq!(reopened.text(), "left right");
+                assert_eq!(reopened.owned_text(), "left right");
                 key(&mut core, view, Key::Escape);
                 key(&mut core, view, Key::Char('u'));
                 assert_eq!(core.document().source_bytes(), source.as_bytes());
@@ -129,9 +129,9 @@ fn without_selection_backspace_still_moves_and_forward_delete_deletes_at_caret()
     let (mut core, view) = editor("abc", Format::PlainText, 300.);
     key(&mut core, view, Key::Char('l'));
     key(&mut core, view, Key::Backspace);
-    assert_eq!(core.document().text(), "abc");
+    assert_eq!(core.document().owned_text(), "abc");
     assert_eq!(core.command_state(view).unwrap().cursor(), 0);
     assert!(!core.document().history_status().can_undo);
     key(&mut core, view, Key::Delete);
-    assert_eq!(core.document().text(), "bc");
+    assert_eq!(core.document().owned_text(), "bc");
 }

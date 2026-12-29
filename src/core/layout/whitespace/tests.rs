@@ -74,7 +74,7 @@ fn listchars_validates_all_categories_escapes_width_and_duplicates() {
 fn leading_advances_ignore_character_styles_body_spaces_keep_their_font() {
     let (document, mut engine, mut view) = fixture(" \t  x x\t", Format::Code, 4);
     view.set_style_runs(vec![ShapeStyleRun {
-        text_range: 0..document.text().len(),
+        text_range: 0..document.text_len(),
         style: ResolvedTextStyle {
             size: 42.0,
             letter_spacing: 3.0,
@@ -102,8 +102,8 @@ fn leading_advances_ignore_character_styles_body_spaces_keep_their_font() {
         .iter()
         .map(|c| c.point.text_offset)
         .collect();
-    assert!(stops.iter().all(|offset| *offset <= document.text().len()));
-    assert_eq!(document.text(), " \t  x x\t");
+    assert!(stops.iter().all(|offset| *offset <= document.text_len()));
+    assert_eq!(document.owned_text(), " \t  x x\t");
 }
 
 #[test]

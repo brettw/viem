@@ -64,7 +64,7 @@ fn check_source(source: &str, offset: usize, keys: &[Key], expected: &str) {
         "{source:?} {keys:?}"
     );
     let fresh = Document::from_bytes(saved.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-    assert_eq!(core.document().text(), fresh.text(), "{source:?} {keys:?}");
+    assert_eq!(core.document().owned_text(), fresh.owned_text(), "{source:?} {keys:?}");
     let grid = &fresh.projection().tables()[0];
     assert_eq!((grid.rows.len(), grid.columns.len()), (2, 2));
     if expected == source {
@@ -376,7 +376,7 @@ fn single_cell_commands_at_each_character_preserve_the_rest_of_the_grid() {
                 let open = |bytes: Vec<u8>| Document::from_bytes(bytes, Encoding::Utf8, Format::Markdown).unwrap();
                 let mut core = Core::new(open(source.as_bytes().to_vec()));
                 let view = core.add_view(MockTextMeasurementProvider::new(), 600., 400.);
-                let at = core.document().text().find(text).unwrap() + offset;
+                let at = core.document().owned_text().find(text).unwrap() + offset;
                 core.handle_with_layout(view, CoreEvent::PlaceCursor {
                     document_revision: core.document().revision(), text_offset: at,
                     affinity: BoundaryAffinity::Downstream, extend_selection: false,
@@ -391,8 +391,8 @@ fn single_cell_commands_at_each_character_preserve_the_rest_of_the_grid() {
                 for doc in [core.document(), &open(saved.clone())] {
                     let grid = &doc.projection().tables()[0];
                     assert_eq!((grid.rows.len(), grid.columns.len()), (2, 2), "{label}");
-                    assert_eq!(doc.text(), format!("left\n{expected}\nlower\nlast"), "{label}");
-                    assert_eq!(&doc.text()[grid.rows[0].cells[1].range.clone()], expected, "{label}");
+                    assert_eq!(doc.owned_text(), format!("left\n{expected}\nlower\nlast"), "{label}");
+                    assert_eq!(&doc.owned_text()[grid.rows[0].cells[1].range.clone()], expected, "{label}");
                 }
                 core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo)).unwrap();
                 assert_eq!(core.document().source_bytes(), source.as_bytes(), "{label}");
@@ -432,7 +432,7 @@ fn putting_yanked_lines_across_a_grid_boundary_uses_only_their_text_in_the_cell(
         let saved = core.document().source_bytes();
         assert_eq!(saved, source.replace("two", expected).as_bytes(), "{key}");
         let fresh = Document::from_bytes(saved.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-        assert_eq!(fresh.text(), core.document().text());
+        assert_eq!(fresh.owned_text(), core.document().owned_text());
         core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo)).unwrap();
         assert_eq!(core.document().source_bytes(), source.as_bytes());
         core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Redo)).unwrap();

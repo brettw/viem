@@ -68,11 +68,11 @@ fn verify_reopen_and_history(
     let saved = core.document().source_bytes();
     let reopened = Document::from_bytes(saved.clone(), Encoding::Utf8, format)
         .map_err(|error| format!("reopen: {error:?}"))?;
-    if reopened.text() != core.document().text() {
+    if reopened.owned_text() != core.document().owned_text() {
         return Err(format!(
             "reopen changes {:?} to {:?}; saved={:?}",
-            core.document().text(),
-            reopened.text(),
+            core.document().owned_text(),
+            reopened.owned_text(),
             String::from_utf8_lossy(&saved)
         ));
     }
@@ -109,7 +109,7 @@ fn native_character_selection_deletes_every_legal_range_and_reopens_exactly() {
     for &(format, source) in CASES {
         let document =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, format).unwrap();
-        let original = document.text().to_owned();
+        let original = document.owned_text();
         let boundaries = (0..=original.len())
             .filter(|at| document.text_point(*at).is_ok())
             .collect::<Vec<_>>();
@@ -124,11 +124,11 @@ fn native_character_selection_deletes_every_legal_range_and_reopens_exactly() {
                             place(&mut core, view, if reverse { start } else { end }, true)?;
                             key(&mut core, view, deletion)?;
                             let expected = format!("{}{}", &original[..start], &original[end..]);
-                            if visible(core.document().text()) != visible(&expected)
+                            if visible(&core.document().owned_text()) != visible(&expected)
                             {
                                 return Err(format!(
                                     "expected {expected:?}, got {:?}",
-                                    core.document().text()
+                                    core.document().owned_text()
                                 ));
                             }
                             verify_reopen_and_history(&mut core, view, format, source)
@@ -160,7 +160,7 @@ fn insert_mode_caret_deletion_handles_structural_edges_without_edit_errors() {
     for &(format, source) in CASES {
         let document =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, format).unwrap();
-        let boundaries = (0..=document.text().len())
+        let boundaries = (0..=document.text_len())
             .filter(|at| document.text_point(*at).is_ok())
             .collect::<Vec<_>>();
         for at in boundaries {
@@ -199,7 +199,7 @@ fn repeated_caret_deletion_preserves_whitespace_separator_boundaries() {
     let mut failures = Vec::new();
     for source in ["a\n \n \n \nb", "# h\n \n \n \n- b"] {
         let original = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
-        for at in 0..=original.text().len() {
+        for at in 0..=original.text_len() {
             for deletion in [Key::Backspace, Key::Delete] {
                 let (mut core, view) = editor(Format::Markdown, source);
                 let result = (|| {
@@ -244,14 +244,14 @@ fn disjoint_visual_block_deletions_keep_empty_rows_and_exact_history() {
                     &core.document().hard_line_snapshot(),
                 )
                 .unwrap();
-                let mut expected = core.document().text().to_owned();
+                let mut expected = core.document().owned_text();
                 for segment in selected.range_set.segments.iter().rev() {
                     expected.replace_range(segment.range.clone(), "");
                 }
                 key(&mut core, view, Key::Delete)
                     .unwrap_or_else(|error| panic!("{source} down={down}, right={right}: {error}"));
                 assert_eq!(
-                    visible(core.document().text()),
+                    visible(&core.document().owned_text()),
                     visible(&expected),
                     "{source}"
                 );

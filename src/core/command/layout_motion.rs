@@ -1270,7 +1270,7 @@ mod tests {
                 .position,
             start
         );
-        assert_eq!(document.text(), "one two three");
+        assert_eq!(document.owned_text(), "one two three");
     }
 
     #[test]
@@ -1281,7 +1281,7 @@ mod tests {
             affinity: BoundaryAffinity::Upstream,
         };
         assert_eq!(
-            g_caret(&snapshot, document.text(), end).unwrap(),
+            g_caret(&snapshot, &document.owned_text(), end).unwrap(),
             VisualPosition {
                 text_offset: 3,
                 affinity: BoundaryAffinity::Downstream,

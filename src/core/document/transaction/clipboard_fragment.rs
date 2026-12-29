@@ -2619,7 +2619,7 @@ mod tests {
         let mut compared = 0;
         for source in sources {
             let document = open(source.as_bytes(), Format::Markdown);
-            let text = document.text().to_owned();
+            let text = document.owned_text();
             let whole = 0..document.source_byte_len();
             let boundaries: Vec<usize> = (0..=text.len())
                 .filter(|at| text.is_char_boundary(*at))
@@ -2653,7 +2653,7 @@ mod tests {
     }
 
     fn export(document: &Document, text: &str) -> (ClipboardFragment, Export) {
-        let start = document.text().find(text).unwrap();
+        let start = document.owned_text().find(text).unwrap();
         let fragment = document
             .clipboard_fragment(start..start + text.len())
             .unwrap();
@@ -2680,7 +2680,7 @@ mod tests {
             let fragment = original.clipboard_fragment(0..original.text_len()).unwrap();
             let value: Export = serde_json::from_str(fragment.json()).unwrap();
             assert_eq!(value.source_bytes, source);
-            let imported = ClipboardFragment::from_json(fragment.json(), original.text()).unwrap();
+            let imported = ClipboardFragment::from_json(fragment.json(), &original.owned_text()).unwrap();
             let mut pasted = paste_empty(&imported, &value, format);
             assert_eq!(pasted.source_bytes(), source);
             assert!(pasted.undo());
@@ -2709,7 +2709,7 @@ mod tests {
             .with_register("X\nY\n", 2, &[1, 3]);
         let source = b"before\n\nabcdef\n\nuntouched \\*tail\\*";
         let mut target = open(source, Format::Markdown);
-        let selected = target.text().find("bc").unwrap();
+        let selected = target.owned_text().find("bc").unwrap();
         let (prepared, caret) = target
             .prepare_native_clipboard_replacement(
                 selected..selected + 2,
@@ -2722,14 +2722,14 @@ mod tests {
         assert_eq!(target.source_bytes(), source, "preparation is read-only");
         assert_eq!(caret, "before\nX\nY\n".len());
         target.commit_model_transaction(prepared).unwrap();
-        assert_eq!(target.text(), "before\nX\nY\nadef\nuntouched *tail*");
+        assert_eq!(target.owned_text(), "before\nX\nY\nadef\nuntouched *tail*");
         let saved = target.source_bytes();
         assert_eq!(
             saved,
             b"before\n\n__X__\n\n*Y*\n\nadef\n\nuntouched \\*tail\\*"
         );
         let reopened = open(&saved, Format::Markdown);
-        assert_eq!(reopened.text(), target.text());
+        assert_eq!(reopened.owned_text(), target.owned_text());
         let style = crate::layout::DocumentLayoutStyles::semantic_character_at(
             reopened.projection(),
             "before\n".len(),
@@ -2761,9 +2761,9 @@ mod tests {
                 .unwrap();
             assert_eq!(caret, 4);
             target.commit_model_transaction(prepared).unwrap();
-            assert_eq!(target.text(), expected);
+            assert_eq!(target.owned_text(), expected);
             assert_eq!(target.source_bytes(), saved);
-            assert_eq!(open(saved, Format::Markdown).text(), expected);
+            assert_eq!(open(saved, Format::Markdown).owned_text(), expected);
         }
     }
 
@@ -2815,11 +2815,11 @@ mod tests {
             .unwrap();
         assert_eq!(caret, 2);
         target.commit_model_transaction(prepared).unwrap();
-        assert_eq!(target.text(), "X\n\ndef");
+        assert_eq!(target.owned_text(), "X\n\ndef");
         assert_eq!(target.source_bytes(), b"__X__\n\n\n\ndef");
         let saved = target.source_bytes();
         let reopened = open(&saved, Format::Markdown);
-        assert_eq!(reopened.text(), target.text());
+        assert_eq!(reopened.owned_text(), target.owned_text());
         let style = crate::layout::DocumentLayoutStyles::semantic_character_at(
             reopened.projection(),
             0,
@@ -2845,11 +2845,11 @@ mod tests {
             .unwrap();
         assert_eq!(caret, 1);
         target.commit_model_transaction(prepared).unwrap();
-        assert_eq!(target.text(), "X\ndef");
+        assert_eq!(target.owned_text(), "X\ndef");
         assert_eq!(target.source_bytes(), b"__X__\n\ndef");
         let saved = target.source_bytes();
         let reopened = open(&saved, Format::Markdown);
-        assert_eq!(reopened.text(), target.text());
+        assert_eq!(reopened.owned_text(), target.owned_text());
         let style = crate::layout::DocumentLayoutStyles::semantic_character_at(
             reopened.projection(),
             0,
@@ -2872,7 +2872,7 @@ mod tests {
         assert!(empty_value.source_segments.is_empty());
         for (format, source) in [(Format::Markdown, "__ab__ outside-one\n\n__cd__ outside-two")] {
             let original = open(source.as_bytes(), format);
-            let second = original.text().find("cd").unwrap();
+            let second = original.owned_text().find("cd").unwrap();
             let fragment = original
                 .clipboard_fragment_rows(&[vec![0..2], vec![second..second + 2]])
                 .unwrap();
@@ -2891,7 +2891,7 @@ mod tests {
                     ClipboardFragment(Arc::from(serde_json::to_string(&segment.fragment).unwrap()));
                 let pasted = paste_empty(&own_fragment, &segment.fragment, format);
                 assert_eq!(pasted.source_bytes(), segment.fragment.source_bytes);
-                assert_eq!(pasted.text(), &value.plain_text[segment.start..segment.end]);
+                assert_eq!(pasted.owned_text(), &value.plain_text[segment.start..segment.end]);
             }
             assert_eq!(original.source_bytes(), source.as_bytes());
         }
@@ -2936,7 +2936,7 @@ mod tests {
             .contains(r"***A * B & C***"));
         let reopened = open(&saved, Format::Markdown);
         for document in [&document, &reopened] {
-            assert_eq!(document.text(), plain);
+            assert_eq!(document.owned_text(), plain);
             assert_eq!(
                 document
                     .projection()
@@ -3191,7 +3191,7 @@ mod image_tests {
                 .unwrap()
                 .unwrap();
             target.commit_model_transaction(prepared).unwrap();
-            assert_eq!(target.text(), "\u{fffc}");
+            assert_eq!(target.owned_text(), "\u{fffc}");
             assert_eq!(
                 target
                     .image_snapshot_at(target.text_point(0).unwrap())

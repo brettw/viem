@@ -44,7 +44,7 @@ fn verify_history(core: &mut Editor, view: ViewId, source: &str) {
     let bytes = core.document().source_bytes();
     let reopened =
         Document::from_bytes(bytes.clone(), Encoding::Utf8, core.document().format()).unwrap();
-    assert_eq!(reopened.text(), core.document().text());
+    assert_eq!(reopened.owned_text(), core.document().owned_text());
     let kinds = |document: &Document| {
         document
             .projection()
@@ -69,7 +69,7 @@ fn continuation_backspace_joins_same_item_without_removing_label() {
         (Format::Markdown, "> - a\n> \n>   b\n> - c"),
     ] {
         let (mut core, view) = backspace(source, format, 2);
-        assert_eq!(core.document().text(), "ab\nc", "{source}");
+        assert_eq!(core.document().owned_text(), "ab\nc", "{source}");
         assert_eq!(core.command_state(view).unwrap().cursor(), 1);
         assert_eq!(core.command_state(view).unwrap().mode(), Mode::Insert);
         assert!(
@@ -94,7 +94,7 @@ fn first_body_backspace_removes_label_and_hidden_continuation_indent() {
         "> - a\n> \n>   b\n> - c",
     ] {
         let (mut core, view) = backspace(source, Format::Markdown, 0);
-        assert_eq!(core.document().text(), "a\nb\nc", "{source}");
+        assert_eq!(core.document().owned_text(), "a\nb\nc", "{source}");
         assert_eq!(core.command_state(view).unwrap().cursor(), 0);
         assert_eq!(core.command_state(view).unwrap().mode(), Mode::Insert);
         let blocks = core.document().projection().blocks();
@@ -130,7 +130,7 @@ fn first_body_reset_preserves_flowed_text_and_child_labels() {
         ("- \n\n  b\n- c", "\nb\nc", false),
     ] {
         let (mut core, view) = backspace(source, Format::Markdown, 0);
-        assert_eq!(core.document().text(), expected, "{source}");
+        assert_eq!(core.document().owned_text(), expected, "{source}");
         let blocks = core.document().projection().blocks();
         assert!(
             !matches!(blocks[0].kind, BlockKind::ListItem { .. }),
@@ -173,7 +173,7 @@ fn removing_selected_list_style_handles_continuation_and_single_paragraph_items_
                 .unwrap(),
         );
         let view = core.add_view(MockTextMeasurementProvider::new(), 600.0, 500.0);
-        let text = core.document().text().to_owned();
+        let text = core.document().owned_text();
         input(&mut core, view, InputEvent::Key(Key::SelectAll));
         core.handle(
             view,
@@ -183,7 +183,7 @@ fn removing_selected_list_style_handles_continuation_and_single_paragraph_items_
             },
         )
         .unwrap();
-        assert_eq!(core.document().text(), text);
+        assert_eq!(core.document().owned_text(), text);
         assert!(core
             .document()
             .projection()

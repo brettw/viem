@@ -32,7 +32,7 @@ fn directional_word_searches_preserve_counts_direction_and_repeat() {
     assert_eq!(c.cursor(), 0);
     success(keys(&mut c, &mut d, "N"));
     assert_eq!(c.cursor(), 13);
-    assert_eq!(d.text(), "old old_name old older old");
+    assert_eq!(d.owned_text(), "old old_name old older old");
     assert!(!d.undo());
 }
 #[test]
@@ -41,11 +41,11 @@ fn directional_operator_search_uses_an_exclusive_extent_and_named_register() {
     let mut d = Document::new(original);
     let mut c = CommandInterpreter::new();
     success(command(&mut c, &mut d, r#""ad/\<old\>"#));
-    assert_eq!(d.text(), "old tail");
+    assert_eq!(d.owned_text(), "old tail");
     assert_eq!(c.register('a').unwrap().text, "one older ");
     assert_eq!(c.cursor(), 0);
     assert!(d.undo());
-    assert_eq!(d.text(), original);
+    assert_eq!(d.owned_text(), original);
     assert!(!d.undo());
 }
 #[test]
@@ -54,12 +54,12 @@ fn directional_whole_word_substitution_renames_identifiers_in_one_undo_unit() {
     let mut d = Document::new(original);
     let mut c = CommandInterpreter::new();
     success(command(&mut c, &mut d, r":%s/\<old\>/new/g"));
-    assert_eq!(d.text(), "new old_name older (new) new-new");
+    assert_eq!(d.owned_text(), "new old_name older (new) new-new");
     assert!(d.undo());
-    assert_eq!(d.text(), original);
+    assert_eq!(d.owned_text(), original);
     assert!(!d.undo());
     assert!(d.redo());
-    assert_eq!(d.text(), "new old_name older (new) new-new");
+    assert_eq!(d.owned_text(), "new old_name older (new) new-new");
 }
 #[test]
 fn directional_substitution_checks_every_grapheme_endpoint_before_editing() {
@@ -97,7 +97,7 @@ fn star_and_hash_keep_existing_boundaries_for_non_regex_word_numbers() {
         success(keys(&mut c, &mut d, "n"));
         assert_eq!(c.cursor(), repeated, "{search}");
         success(command(&mut c, &mut d, ":%s//Q/g"));
-        assert_eq!(d.text(), "² xQx yQy", "{search}");
+        assert_eq!(d.owned_text(), "² xQx yQy", "{search}");
     }
 }
 #[test]
@@ -105,12 +105,12 @@ fn multiline_matches_are_contained_and_selected_once_by_start_line() {
     let mut d = Document::new("a\nb a\nb");
     let mut c = CommandInterpreter::new();
     success(command(&mut c, &mut d, r":%s/a\nb/X/g"));
-    assert_eq!(d.text(), "X X");
+    assert_eq!(d.owned_text(), "X X");
     assert!(d.undo());
-    assert_eq!(d.text(), "a\nb a\nb");
+    assert_eq!(d.owned_text(), "a\nb a\nb");
     assert!(!d.undo());
     success(command(&mut c, &mut d, r":1s/a\nb/X/e"));
-    assert_eq!(d.text(), "a\nb a\nb");
+    assert_eq!(d.owned_text(), "a\nb a\nb");
 }
 #[test]
 fn replacement_capture_preserves_break_kinds_and_named_optional_groups() {
@@ -127,7 +127,7 @@ fn replacement_capture_preserves_break_kinds_and_named_optional_groups() {
         &mut d,
         r":%s/(?P<first>a\nb)\n(c)(x)?/\2\r\g{first}\3/",
     ));
-    assert_eq!(d.text(), "c\na\nb");
+    assert_eq!(d.owned_text(), "c\na\nb");
     assert_eq!(d.source_bytes(), b"c\ra\nb");
     assert_eq!(d.hard_line_snapshot().line_count(), 2);
 }
@@ -160,7 +160,7 @@ fn navigation_skips_unusable_scalar_starts_without_rounding_them() {
     let mut d = Document::new("a\u{301} \u{301}\na");
     let mut c = CommandInterpreter::new();
     success(command(&mut c, &mut d, "/a"));
-    assert_eq!(c.cursor(), d.text().len() - 1);
+    assert_eq!(c.cursor(), d.text_len() - 1);
 }
 #[test]
 fn search_options_commit_valid_prefixes_and_apply_to_substitution() {
@@ -180,14 +180,14 @@ fn search_options_commit_valid_prefixes_and_apply_to_substitution() {
         format!("{:?}", command(&mut c, &mut d, ":set noic unknown")).contains("UnsupportedOption")
     );
     success(command(&mut c, &mut d, ":%s/cat/dog/g"));
-    assert_eq!(d.text(), "dog CAT Cat", "valid noic commits before the unknown option");
+    assert_eq!(d.owned_text(), "dog CAT Cat", "valid noic commits before the unknown option");
     assert!(d.undo());
     success(command(&mut c, &mut d, ":set ic"));
     success(command(&mut c, &mut d, ":%s/cat/dog/gI"));
-    assert_eq!(d.text(), "dog CAT Cat");
+    assert_eq!(d.owned_text(), "dog CAT Cat");
     assert!(d.undo());
     success(command(&mut c, &mut d, ":%s/(?i:CAT)/dog/gI"));
-    assert_eq!(d.text(), "dog dog dog");
+    assert_eq!(d.owned_text(), "dog dog dog");
 }
 #[test]
 fn invalid_and_undeclared_replacements_fail_before_editing() {
@@ -209,7 +209,7 @@ fn invalid_and_undeclared_replacements_fail_before_editing() {
                 || format!("{status:?}").contains("Parse"),
             "{replacement:?}: {status:?}"
         );
-        assert_eq!(d.text(), "a");
+        assert_eq!(d.owned_text(), "a");
         assert!(!d.undo());
     }
 }
@@ -224,7 +224,7 @@ fn captures_across_style_boundaries_keep_rich_formatting_and_one_undo() {
     let before = d.source_bytes();
     let mut c = CommandInterpreter::new();
     success(command(&mut c, &mut d, r":s/(one) (two)/\2 \1/"));
-    assert_eq!(d.text(), "two one");
+    assert_eq!(d.owned_text(), "two one");
     let styles = d.projection().style_spans();
     assert!(styles.iter().any(|span| span.range.start == 0));
     assert!(d.undo());
@@ -249,7 +249,7 @@ fn failed_word_search_keeps_previous_search_in_normal_and_operator_forms() {
             format!("{:?}", last.unwrap().status).contains("RegexResourceLimit"),
             "{keys}"
         );
-        assert_eq!(d.text(), text);
+        assert_eq!(d.owned_text(), text);
         assert_eq!(c.cursor(), 0);
         let output = c.handle(&mut d, InputEvent::Key(Key::Char('n'))).unwrap();
         success(output.status);

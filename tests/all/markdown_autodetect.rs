@@ -51,10 +51,10 @@ fn inline_completion_waits_then_formats_and_exits() {
         let (mut d, mut c) = fixture("");
         key(&mut d, &mut c, Key::Char('i'));
         type_keys(&mut d, &mut c, &format!("{markers}word"));
-        assert_eq!(d.text(), format!("{markers}word"));
+        assert_eq!(d.owned_text(), format!("{markers}word"));
         type_keys(&mut d, &mut c, markers);
         assert_eq!(
-            d.text(),
+            d.owned_text(),
             "word",
             "{markers}: {:?}",
             String::from_utf8_lossy(&d.source_bytes())
@@ -77,9 +77,9 @@ fn inline_completion_waits_then_formats_and_exits() {
                 .any(|s| s.application == StyleApplication::direct(CharacterProperties { strikethrough: Some(true), ..Default::default() })),
             strike
         );
-        assert_eq!(reopened(&d).text(), "word");
+        assert_eq!(reopened(&d).owned_text(), "word");
         type_keys(&mut d, &mut c, " tail");
-        assert_eq!(d.text(), "word tail");
+        assert_eq!(d.owned_text(), "word tail");
         let tail = DocumentLayoutStyles::semantic_character_at(d.projection(), 6, false).unwrap();
         assert!(
             !tail.bold && tail.slant != FontSlant::Italic,
@@ -111,10 +111,10 @@ fn block_prefixes_wait_for_space_and_fences_trigger_immediately() {
         let (mut d, mut c) = fixture("");
         key(&mut d, &mut c, Key::Char('i'));
         type_keys(&mut d, &mut c, &prefix[..prefix.len() - 1]);
-        assert_eq!(d.text(), &prefix[..prefix.len() - 1]);
+        assert_eq!(d.owned_text(), &prefix[..prefix.len() - 1]);
         type_keys(&mut d, &mut c, &prefix[prefix.len() - 1..]);
         assert_eq!(
-            d.text(),
+            d.owned_text(),
             "",
             "{prefix:?}: {:?}",
             String::from_utf8_lossy(&d.source_bytes())
@@ -122,7 +122,7 @@ fn block_prefixes_wait_for_space_and_fences_trigger_immediately() {
         assert_eq!(c.cursor(), 0);
         assert_eq!(d.projection().blocks()[0].style.0, style, "{prefix}");
         type_keys(&mut d, &mut c, "body");
-        assert_eq!(reopened(&d).text(), "body");
+        assert_eq!(reopened(&d).owned_text(), "body");
         key(&mut d, &mut c, Key::Escape);
         key(&mut d, &mut c, Key::Char('u'));
         assert_eq!(d.source_bytes(), b"");
@@ -148,8 +148,8 @@ fn literal_next_survives_more_typing_reopen_and_repeat() {
             key(&mut d, &mut c, Key::Char(quoted));
         }
         type_keys(&mut d, &mut c, rest);
-        assert_eq!(d.text(), format!("{quoted}{rest}"));
-        assert_eq!(reopened(&d).text(), d.text());
+        assert_eq!(d.owned_text(), format!("{quoted}{rest}"));
+        assert_eq!(reopened(&d).owned_text(), d.owned_text());
         assert!(String::from_utf8_lossy(&d.source_bytes()).contains("&#x0000"));
         key(&mut d, &mut c, Key::Escape);
         let bytes = d.source_bytes();
@@ -173,7 +173,7 @@ fn preference_off_and_other_formats_keep_literal_input() {
         }
         key(&mut d, &mut c, Key::Char('i'));
         type_keys(&mut d, &mut c, "**word**");
-        assert_eq!(d.text(), "**word**");
+        assert_eq!(d.owned_text(), "**word**");
     }
 }
 
@@ -187,7 +187,7 @@ fn text_batches_links_and_core_layout_entry_share_detection() {
             .unwrap();
         core.handle_with_layout(view, CoreEvent::Input(InputEvent::Text(input.into())))
             .unwrap();
-        assert_eq!(core.document().text(), "word", "{input}");
+        assert_eq!(core.document().owned_text(), "word", "{input}");
         assert_eq!(core.command_state(view).unwrap().cursor(), 4);
     }
 }
@@ -204,8 +204,8 @@ fn code_delimiters_take_precedence_and_preserve_straight_quotes() {
         } else {
             type_keys(&mut d, &mut c, input);
         }
-        assert_eq!(d.text(), "**word** \"quoted\"");
-        assert_eq!(reopened(&d).text(), d.text());
+        assert_eq!(d.owned_text(), "**word** \"quoted\"");
+        assert_eq!(reopened(&d).owned_text(), d.owned_text());
         assert!(d
             .projection()
             .style_spans()
@@ -222,16 +222,16 @@ fn inline_detection_in_list_continuations_preserves_ownership() {
     ] {
         let (mut d, mut c) = fixture(source);
         key(&mut d, &mut c, Key::Char('i'));
-        let at = d.text().find("continued").unwrap();
+        let at = d.owned_text().find("continued").unwrap();
         assert!(c.set_cursor(&d, at));
         type_keys(&mut d, &mut c, "*word*");
         assert!(
-            d.text().contains("wordcontinued"),
+            d.owned_text().contains("wordcontinued"),
             "text: {:?}, source: {:?}",
-            d.text(),
+            d.owned_text(),
             String::from_utf8_lossy(&d.source_bytes())
         );
-        assert_eq!(reopened(&d).text(), d.text());
+        assert_eq!(reopened(&d).owned_text(), d.owned_text());
         assert_eq!(
             DocumentLayoutStyles::semantic_character_at(d.projection(), at + 1, false)
                 .unwrap()
@@ -248,7 +248,7 @@ fn replace_backspace_restores_completion_and_exact_source() {
     type_keys(&mut d, &mut c, "*word");
     let before = d.source_bytes();
     key(&mut d, &mut c, Key::Char('*'));
-    assert_eq!(d.text(), "wordghij");
+    assert_eq!(d.owned_text(), "wordghij");
     key(&mut d, &mut c, Key::Backspace);
     assert_eq!(d.source_bytes(), before);
     assert_eq!(c.cursor(), 5);
@@ -263,7 +263,7 @@ fn counted_insert_dot_macros_and_local_work_preserve_semantics() {
         let (mut d, mut c) = fixture("");
         type_keys(&mut d, &mut c, &format!("2i{marker}word{marker}"));
         key(&mut d, &mut c, Key::Escape);
-        assert_eq!(d.text(), "wordword", "{marker}");
+        assert_eq!(d.owned_text(), "wordword", "{marker}");
         let bytes = d.source_bytes();
         key(&mut d, &mut c, Key::Char('u'));
         key(&mut d, &mut c, Key::Char('.'));
@@ -273,7 +273,7 @@ fn counted_insert_dot_macros_and_local_work_preserve_semantics() {
     type_keys(&mut d, &mut c, "qai**word**");
     key(&mut d, &mut c, Key::Escape);
     type_keys(&mut d, &mut c, "qu@a");
-    assert_eq!(d.text(), "word");
+    assert_eq!(d.owned_text(), "word");
 
     for count in [100, 1_000] {
         let source = format!("front\n\n{}", "unrelated paragraph\n\n".repeat(count));
@@ -351,14 +351,14 @@ fn encoding_line_endings_quoted_closers_and_invalid_patterns_remain_exact() {
         let (mut d, mut c) = fixture("");
         key(&mut d, &mut c, Key::Char('i'));
         type_keys(&mut d, &mut c, input);
-        assert_eq!(d.text(), input);
+        assert_eq!(d.owned_text(), input);
     }
     let (mut d, mut c) = fixture("");
     type_keys(&mut d, &mut c, "i*word");
     key(&mut d, &mut c, Key::Ctrl('q'));
     key(&mut d, &mut c, Key::Char('*'));
-    assert_eq!(d.text(), "*word*");
-    assert_eq!(reopened(&d).text(), "*word*");
+    assert_eq!(d.owned_text(), "*word*");
+    assert_eq!(reopened(&d).owned_text(), "*word*");
 }
 
 #[test]
@@ -380,7 +380,7 @@ fn block_shortcuts_preserve_empty_inline_markup() {
                 continue;
             }
             let fresh = reopened(&d);
-            assert_eq!(fresh.text(), d.text());
+            assert_eq!(fresh.owned_text(), d.owned_text());
             for doc in [&d, &fresh] {
                 let block = &doc.projection().blocks()[index];
                 let ok = match marker {
@@ -429,7 +429,7 @@ fn empty_inline_markup_survives_encoded_block_shortcuts() {
             type_keys(&mut d, &mut c, marker);
             let saved = d.source_bytes();
             assert_eq!(saved, [prefix.as_slice(), &encode(syntax), &suffix].concat(), "{encoding:?} {marker}");
-            assert_eq!(open(saved.clone()).text(), d.text());
+            assert_eq!(open(saved.clone()).owned_text(), d.owned_text());
             key(&mut d, &mut c, Key::Escape);
             key(&mut d, &mut c, Key::Char('u'));
             assert_eq!(d.source_bytes(), original);
@@ -463,9 +463,9 @@ fn fenced_blocks_and_rules_preserve_paragraph_owners_and_nearby_source() {
             String::from_utf8_lossy(&d.source_bytes())
         );
         assert_eq!(d.projection().blocks()[0].style.0, "Code Block", "{source}");
-        assert_eq!(reopened(&d).text(), d.text());
+        assert_eq!(reopened(&d).owned_text(), d.owned_text());
         type_keys(&mut d, &mut c, "new ");
-        assert!(d.text().starts_with("new "), "{source}");
+        assert!(d.owned_text().starts_with("new "), "{source}");
         key(&mut d, &mut c, Key::Escape);
         key(&mut d, &mut c, Key::Char('u'));
         assert_eq!(d.source_bytes(), prior);
@@ -478,7 +478,7 @@ fn fenced_blocks_and_rules_preserve_paragraph_owners_and_nearby_source() {
         assert_eq!(c.cursor(), 0);
         assert!(d.projection().blocks()[0].thematic_break, "{marker}");
         assert!(d.source_bytes().ends_with(source.as_bytes()));
-        assert_eq!(reopened(&d).text(), d.text());
+        assert_eq!(reopened(&d).owned_text(), d.owned_text());
     }
 }
 
@@ -523,10 +523,10 @@ fn marked_input_waits_for_commit_and_cancellation_is_source_preserving() {
     .unwrap();
     core.handle(view, CoreEvent::Composition(CompositionEvent::Commit))
         .unwrap();
-    assert_eq!(core.document().text(), "word");
+    assert_eq!(core.document().owned_text(), "word");
     core.handle(view, CoreEvent::Input(InputEvent::text(" tail")))
         .unwrap();
-    assert_eq!(core.document().text(), "word tail");
+    assert_eq!(core.document().owned_text(), "word tail");
     assert!(
         !DocumentLayoutStyles::semantic_character_at(core.document().projection(), 6, false)
             .unwrap()
@@ -545,7 +545,7 @@ fn authored_prefixes_in_list_items_match_fresh_container_projection() {
             let summary = |d: &Document| d.projection().blocks().iter().map(|b|
                 (b.range.clone(), b.kind.clone(), b.style.clone(), b.quote_depth)).collect::<Vec<_>>();
             assert_eq!(summary(&d), summary(&fresh), "source={source:?}, prefix={prefix:?}, result={:?}", String::from_utf8_lossy(&d.source_bytes()));
-            assert_eq!(d.text(), fresh.text());
+            assert_eq!(d.owned_text(), fresh.owned_text());
             key(&mut d, &mut c, Key::Escape);
             let after = d.source_bytes();
             key(&mut d, &mut c, Key::Char('u'));
@@ -577,14 +577,14 @@ fn leading_hyphen_in_a_bullet_body_stays_literal() {
         for batched in [false, true] {
             let mut editor = crate::support::Editor::open(source, Format::Markdown);
             editor.type_keys("i");
-            let at = editor.document().text().rfind('a').unwrap_or(0);
+            let at = editor.document().owned_text().rfind('a').unwrap_or(0);
             editor.place(at);
-            let before = editor.document().text().to_owned();
+            let before = editor.document().owned_text();
             let count = editor.document().projection().list_structure().lists.len();
             if batched {
                 editor.core.handle_with_layout(editor.view, CoreEvent::Input(InputEvent::text("- "))).unwrap();
             } else { editor.type_keys("- "); }
-            assert_eq!(editor.document().text(), format!("{}- {}", &before[..at], &before[at..]), "{source:?}");
+            assert_eq!(editor.document().owned_text(), format!("{}- {}", &before[..at], &before[at..]), "{source:?}");
             assert_eq!(editor.document().projection().list_structure().lists.len(), count, "{source:?}");
             crate::support::assert_reopens_as_displayed(editor.document(), source);
             let edited = editor.source();

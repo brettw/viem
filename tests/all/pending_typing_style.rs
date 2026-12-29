@@ -22,7 +22,7 @@ fn literal_code_block_character_controls_reject_without_entering_insert_or_chang
     for format in [Format::Markdown] {
         for source in ["```\nword\n```", "    word", "> ```\n> word\n> ```"] {
             let (mut core, view) = fixture(format, source);
-            let at = core.document().text().find("word").unwrap();
+            let at = core.document().owned_text().find("word").unwrap();
             core.handle(
                 view,
                 CoreEvent::PlaceCursor {
@@ -160,7 +160,7 @@ fn wys_italic_cycle_before_existing_strong_word_in_flowed_paragraph() {
     assert_eq!(core.document().source_bytes(), source.as_bytes());
     core.handle(view, key(Key::Ctrl('r'))).unwrap();
     assert_eq!(
-        core.document().text(),
+        core.document().owned_text(),
         "A é👩🏽‍💻 plain word and more prose. A continuation.\nLast paragraph."
     );
 }
@@ -215,7 +215,7 @@ fn pending_italic_is_clean_until_text_and_undo_restores_exact_source() {
                 .slant
                 != viem_core::document::FontSlant::Upright,
             "{format:?}: {:?}",
-            core.document().text()
+            core.document().owned_text()
         );
         core.handle(view, key(Key::Escape)).unwrap();
         core.handle(
@@ -284,7 +284,7 @@ fn typing_can_disable_existing_style_and_continue_inherited_run() {
                     .unwrap()
                     .bold,
                 "{format:?} {:?}",
-                core.document().text()
+                core.document().owned_text()
             );
         }
         core.handle(view, key(Key::Escape)).unwrap();
@@ -321,7 +321,7 @@ fn combined_bold_italic_repeats_and_is_one_insert_undo() {
         assert!(
             style.bold && style.slant != viem_core::document::FontSlant::Upright,
             "{format:?} {:?}",
-            core.document().text()
+            core.document().owned_text()
         );
         core.handle(view, key(Key::Escape)).unwrap();
         let before_repeat = core.document().source_bytes();
@@ -397,7 +397,7 @@ fn whitespace_does_not_create_empty_markdown_spans_and_counts_replay_style() {
         core.handle(view, CoreEvent::Input(InputEvent::Text(" ".into())))
             .unwrap();
         assert_eq!(core.document().source_bytes(), b"&#32;x".as_slice());
-        assert_eq!(core.document().text(), " x");
+        assert_eq!(core.document().owned_text(), " x");
         core.handle(view, CoreEvent::Input(InputEvent::Text("é".into())))
             .unwrap();
         core.handle(view, key(Key::Escape)).unwrap();
@@ -455,7 +455,7 @@ fn pending_style_insertion_keeps_extended_graphemes_indivisible() {
         .handle(view, CoreEvent::Input(InputEvent::Text("\u{301}".into())))
         .unwrap();
     assert!(out.document_changed);
-    assert_eq!(core.document().text(), "a\u{301}");
+    assert_eq!(core.document().owned_text(), "a\u{301}");
     assert!(core
         .document()
         .text_point(core.command_state(view).unwrap().cursor())
@@ -490,7 +490,7 @@ fn markdown_typing_uses_canonical_asterisks_and_keeps_nested_intraword_styles() 
                 .unwrap();
             let mut expected = "word".to_owned();
             expected.insert(at, 'X');
-            assert_eq!(core.document().text(), expected, "{source} at{at}");
+            assert_eq!(core.document().owned_text(), expected, "{source} at{at}");
             let caret = core.command_state(view).unwrap().cursor();
             let active =
                 DocumentLayoutStyles::character_at(core.document().projection(), caret, true)

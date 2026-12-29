@@ -131,7 +131,7 @@ fn native_cut_publishes_register_after_preserving_table_shape() {
             },
         )
         .unwrap();
-    assert_eq!(core.document().text(), "\n\nC\n\n\nz");
+    assert_eq!(core.document().owned_text(), "\n\nC\n\n\nz");
     assert_eq!(
         outcome.command.unwrap().clipboard_writes[0]
             .content()
@@ -159,7 +159,7 @@ fn native_matrix_paste_preserves_styles_and_requires_exact_dimensions() {
         },
     )
     .unwrap();
-    assert_eq!(core.document().text(), "A\nm\nn\nx\np\nq");
+    assert_eq!(core.document().owned_text(), "A\nm\nn\nx\np\nq");
     assert!(String::from_utf8(core.document().source_bytes())
         .unwrap()
         .contains("**p**"));
@@ -214,7 +214,7 @@ fn tab_separated_paste_fills_the_selected_cells_as_a_matrix() {
     )
     .unwrap();
     // Spreadsheet text fills cells; the short second row leaves `y` empty.
-    assert_eq!(core.document().text(), "one\ntwo\nC\nthree\n\nz");
+    assert_eq!(core.document().owned_text(), "one\ntwo\nC\nthree\n\nz");
     assert_eq!(core.document().projection().tables()[0].columns.len(), 3);
 }
 #[test]
@@ -237,11 +237,11 @@ fn ex_delete_to_last_line_includes_wrapped_cells_in_document_order() {
         let output = core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(Key::Enter))).unwrap();
         let status = output.command.unwrap().status;
         assert_eq!(status, viem_core::command::CommandStatus::Complete, "at {at}");
-        assert_eq!(core.document().text(), expected);
+        assert_eq!(core.document().owned_text(), expected);
         assert!(core.document().projection().tables().is_empty());
         let result = core.document().source_bytes();
         let reopened = Document::from_bytes(result.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-        assert_eq!(reopened.text(), expected);
+        assert_eq!(reopened.owned_text(), expected);
         core.handle_with_layout(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo)).unwrap();
         assert_eq!(core.document().source_bytes(), source.as_bytes());
         core.handle_with_layout(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Redo)).unwrap();
@@ -256,7 +256,7 @@ fn dd_clears_only_active_cell_line_and_undo_restores_exact_bytes() {
     for input in [InputEvent::key('d'), InputEvent::key('d')] {
         core.handle(view, CoreEvent::Input(input)).unwrap();
     }
-    assert_eq!(core.document().text(), "def\nneighbor\nbody\nother");
+    assert_eq!(core.document().owned_text(), "def\nneighbor\nbody\nother");
     assert_eq!(core.document().projection().tables()[0].rows.len(), 2);
     core.handle(
         view,
@@ -284,10 +284,10 @@ fn editing_only_header_cell_retains_table_structure() {
             assert_eq!(tables.len(), 1, "{source:?}, expected {expected:?}");
             assert_eq!(tables[0].rows.len(), 1);
             assert_eq!(tables[0].columns.len(), 1);
-            assert_eq!(&core.document().text()[tables[0].rows[0].cells[0].range.clone()], expected);
+            assert_eq!(&core.document().owned_text()[tables[0].rows[0].cells[0].range.clone()], expected);
             let bytes = core.document().source_bytes();
             let fresh = Document::from_bytes(bytes.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-            assert_eq!(fresh.text(), core.document().text());
+            assert_eq!(fresh.owned_text(), core.document().owned_text());
             assert_eq!(fresh.projection().tables().len(), 1);
             core.handle_with_layout(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo)).unwrap();
             assert_eq!(core.document().source_bytes(), source.as_bytes());
@@ -324,7 +324,7 @@ fn one_column_dd_removes_the_header_and_follows_the_first_data_row() {
     for input in [InputEvent::key('d'), InputEvent::key('d')] {
         core.handle(view, CoreEvent::Input(input)).unwrap();
     }
-    assert_eq!(core.document().text(), "body\nlast");
+    assert_eq!(core.document().owned_text(), "body\nlast");
     let table = &core.document().projection().tables()[0];
     assert_eq!(table.rows.len(), 2);
     assert_eq!(core.command_state(view).unwrap().cursor(), table.rows[0].cells[0].range.start);
@@ -363,7 +363,7 @@ fn insert_register_matrix_grows_right_and_down_with_exact_undo() {
         )
         .unwrap();
     }
-    assert_eq!(core.document().text(), "A\nB\nx\ny");
+    assert_eq!(core.document().owned_text(), "A\nB\nx\ny");
     assert_eq!(
         core.document().projection().tables()[0].columns,
         vec![viem_core::document::TableAlignment::Center; 2]
@@ -390,7 +390,7 @@ fn header_only_tab_appends_row_and_shift_tab_at_first_cell_is_noop() {
         .unwrap();
     core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape)))
         .unwrap();
-    assert_eq!(core.document().text(), "H\nvalue");
+    assert_eq!(core.document().owned_text(), "H\nvalue");
     core.handle(
         view,
         CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo),
@@ -457,9 +457,9 @@ fn native_cut_and_paste_mixed_rich_matrix_with_empty_cells_round_trips() {
         }
         assert!(core
             .document()
-            .text()
+            .owned_text()
             .contains("bold\nHello, world!\nready"));
-        assert!(core.document().text().contains("italic\ntest"));
+        assert!(core.document().owned_text().contains("italic\ntest"));
         assert_eq!(core.document().projection().tables()[0].rows.len(), 4);
         for style in [
             viem_core::document::SemanticInlineStyle::Strong,
@@ -506,7 +506,7 @@ fn appending_with_tab_closes_previous_cell_typing_undo_group() {
         CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo),
     )
     .unwrap();
-    assert_eq!(core.document().text(), "firstH");
+    assert_eq!(core.document().owned_text(), "firstH");
     assert_eq!(core.document().projection().tables()[0].rows.len(), 1);
     core.handle(
         view,
@@ -528,7 +528,7 @@ fn open_line_commands_create_internal_cell_breaks_without_adding_table_rows() {
         }
         assert_eq!(core.document().projection().tables()[0].rows.len(), 2);
         assert_eq!(
-            core.document().text(),
+            core.document().owned_text(),
             if key == 'o' {
                 "head\nnew\nneighbor\nbody\nother"
             } else {
@@ -625,7 +625,7 @@ fn tab_selected_multiline_cell_exposes_and_applies_bold_and_italic() {
     )
     .unwrap();
     assert_eq!(
-        core.document().text(),
+        core.document().owned_text(),
         "Label\nValue\nrow\nbold\nHello, world!"
     );
     core.handle(
@@ -650,7 +650,7 @@ fn normal_matrix_put_replaces_existing_cell_scopes_and_keeps_outside_columns() {
         )
         .unwrap();
     }
-    assert_eq!(core.document().text(), "m\nn\nC\np\nq\nz");
+    assert_eq!(core.document().owned_text(), "m\nn\nC\np\nq\nz");
     assert!(!String::from_utf8(core.document().source_bytes())
         .unwrap()
         .contains("**"));
@@ -671,7 +671,7 @@ fn typed_digit_replaces_insert_and_replace_origin_cell_rectangles() {
         select(&mut core, view, (1, 1), (1, 2));
         core.handle(view, CoreEvent::Input(InputEvent::key('2')))
             .unwrap();
-        assert_eq!(core.document().text(), "A\nB\nC\nx\n2\n");
+        assert_eq!(core.document().owned_text(), "A\nB\nC\nx\n2\n");
         assert!(core.table_selection(view).unwrap().is_none());
         assert_eq!(
             core.command_state(view).unwrap().mode(),
@@ -698,7 +698,7 @@ fn code_span_boundary_affinity_matches_toolbar_and_typing_in_prose_and_cells() {
         for at_end in [false, true] {
             for affinity in [BoundaryAffinity::Downstream, BoundaryAffinity::Upstream] {
                 let (mut core, view) = editor(source);
-                let start = core.document().text().find("c|d").unwrap();
+                let start = core.document().owned_text().find("c|d").unwrap();
                 let at = start + if at_end { 3 } else { 0 };
                 core.handle(view, CoreEvent::Input(InputEvent::key('i')))
                     .unwrap();
@@ -754,7 +754,7 @@ fn code_span_boundary_affinity_matches_toolbar_and_typing_in_prose_and_cells() {
                     Format::Markdown,
                 )
                 .unwrap();
-                assert_eq!(reopened.text(), core.document().text());
+                assert_eq!(reopened.owned_text(), core.document().owned_text());
                 assert_eq!(
                     reopened
                         .is_code_at(at, BoundaryAffinity::Downstream)
@@ -789,7 +789,7 @@ fn append_to_code_span_uses_upstream_typing_context_in_toolbar() {
     ] {
         for keys in ["a", "$a", "A"] {
             let (mut core, view) = editor(source);
-            let end = core.document().text().find("c|d").unwrap() + 3;
+            let end = core.document().owned_text().find("c|d").unwrap() + 3;
             core.handle(
                 view,
                 CoreEvent::PlaceCursor {
@@ -834,7 +834,7 @@ fn downstream_code_exit_keeps_table_pipes_literal_and_following_input_outside_co
     use viem_core::document::BoundaryAffinity;
     let source = "| H | V |\n| - | - |\n| prefix `c\\|d` | z |";
     let (mut core, view) = editor(source);
-    let end = core.document().text().find("c|d").unwrap() + 3;
+    let end = core.document().owned_text().find("c|d").unwrap() + 3;
     core.handle(view, CoreEvent::Input(InputEvent::key('i')))
         .unwrap();
     core.handle(
@@ -857,7 +857,7 @@ fn downstream_code_exit_keeps_table_pipes_literal_and_following_input_outside_co
         .is_code_at(end, BoundaryAffinity::Downstream)
         .unwrap());
     assert_eq!(
-        core.document().text()[end..]
+        core.document().owned_text()[end..]
             .chars()
             .take(2)
             .collect::<String>(),
@@ -888,7 +888,7 @@ fn audit_table_duplicate_then_type_keeps_ordered_metadata() {
             core.handle_with_layout(view, CoreEvent::Input(InputEvent::key(ch))).unwrap();
         }
         let reopened = Document::from_bytes(core.document().source_bytes(), Encoding::Utf8, Format::Markdown).unwrap();
-        assert_eq!(reopened.text(), core.document().text());
+        assert_eq!(reopened.owned_text(), core.document().owned_text());
     }
 }
 
@@ -940,7 +940,7 @@ fn audit_gutter_rows_use_vim_deletion_and_keep_table_row_controls() {
         assert!(table.rows[1].cells[1].range.is_empty());
         assert!(table.rows[1].cells[0].range.is_empty());
         assert_eq!(core.command_state(view).unwrap().mode(), viem_core::command::Mode::Normal);
-        assert!(core.document().text().ends_with("end"));
+        assert!(core.document().owned_text().ends_with("end"));
         core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo)).unwrap();
         assert_eq!(core.document().source_bytes(), source.as_bytes());
     }
@@ -988,9 +988,9 @@ const WHOLE_TABLE_SOURCES: [&str; 4] = [
 /// Remove the table's text exactly as an ordinary selection of it would.
 fn assert_table_replaced(core: &mut Editor, view: ViewId, source: &str, replacement: &str, label: &str) {
     let original = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
-    let mut expected = original.text().to_owned();
+    let mut expected = original.owned_text();
     expected.replace_range(original.projection().tables()[0].range.clone(), replacement);
-    assert_eq!(core.document().text(), expected, "{label}: {source:?}");
+    assert_eq!(core.document().owned_text(), expected, "{label}: {source:?}");
     assert!(core.document().projection().tables().is_empty(), "{label}: {source:?}");
     // The text left in the table's place stays in the table's owners.
     let owners = |document: &Document, at: usize| document.projection().blocks().iter()
@@ -1002,7 +1002,7 @@ fn assert_table_replaced(core: &mut Editor, view: ViewId, source: &str, replacem
     assert!(core.table_selection(view).unwrap().is_none(), "{label}: {source:?}");
     let edited = core.document().source_bytes();
     let fresh = Document::from_bytes(edited.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-    assert_eq!(fresh.text(), expected, "{label}: {source:?}");
+    assert_eq!(fresh.owned_text(), expected, "{label}: {source:?}");
     core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo)).unwrap();
     assert_eq!(core.document().source_bytes(), source.as_bytes(), "{label}: {source:?}");
     core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Redo)).unwrap();
@@ -1095,7 +1095,7 @@ fn dd_before_an_empty_last_cell_does_not_select_that_cell() {
         let saved = core.document().source_bytes();
         assert_eq!(saved, format!("before\n\n{expected}\n\nafter").as_bytes(), "{grid:?}");
         let fresh = Document::from_bytes(saved.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-        assert_eq!(fresh.text(), core.document().text(), "{grid:?}");
+        assert_eq!(fresh.owned_text(), core.document().owned_text(), "{grid:?}");
         assert_eq!(core.command_state(view).unwrap().cursor(), "before\n".len(), "{grid:?}");
         round_trip_history(&mut core, view, original.as_bytes(), &saved).unwrap();
     }
@@ -1113,7 +1113,7 @@ fn dd_on_a_single_column_header_keeps_the_body_even_when_a_cell_is_empty() {
                 core.handle_with_layout(view, CoreEvent::Input(InputEvent::key('d'))).unwrap();
             }
             let saved = core.document().source_bytes();
-            assert_eq!(core.document().text(), body, "{source}");
+            assert_eq!(core.document().owned_text(), body, "{source}");
             let tables = core.document().projection().tables();
             assert_eq!(tables.len(), 1, "{source}");
             assert_eq!(tables[0].rows.len(), 1, "{source}");
@@ -1138,7 +1138,7 @@ fn dd_on_the_only_table_line_leaves_a_same_line_comment() {
             core.handle_with_layout(view, CoreEvent::Input(InputEvent::key('d')))
                 .unwrap_or_else(|error| panic!("{original:?}: {error:?}"));
         }
-        assert_eq!(core.document().text(), "before\n<!-- note -->\nafter", "{original:?}");
+        assert_eq!(core.document().owned_text(), "before\n<!-- note -->\nafter", "{original:?}");
         assert_eq!(core.command_state(view).unwrap().cursor(), "before\n".len());
         let saved = core.document().source_bytes();
         assert_eq!(saved, b"before\n\n<!-- note -->\n\nafter");
@@ -1150,14 +1150,14 @@ fn dd_on_the_only_table_line_leaves_a_same_line_comment() {
 fn backspace_from_wrapped_table_through_comment_deletes_only_selected_text() {
     let original = "before\r\n\r\n<p><table><tr><td>solo\\</td><td></td></tr></table></p><!-- note -->\r\n\r\nafter";
     let (mut core, view) = editor(original);
-    let end = core.document().text().len();
+    let end = core.document().text_len();
     place(&mut core, view, "before\nsolo".len(), false);
     place(&mut core, view, end, true);
     core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(Key::Backspace))).unwrap();
-    assert_eq!(core.document().text(), "before\n");
+    assert_eq!(core.document().owned_text(), "before\n");
     let saved = core.document().source_bytes();
     let reopened = Document::from_bytes(saved.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-    assert_eq!(reopened.text(), "before\n");
+    assert_eq!(reopened.owned_text(), "before\n");
     assert!(reopened.projection().tables().is_empty());
     round_trip_history(&mut core, view, original.as_bytes(), &saved).unwrap();
 }
@@ -1172,7 +1172,7 @@ fn selection_reaching_into_a_table_from_outside_selects_the_whole_table() {
         let (mut core, view) = editor(source);
         core.handle(view, CoreEvent::Input(InputEvent::key('i'))).unwrap();
         let table = core.document().projection().tables()[0].range.clone();
-        let text = core.document().text().to_owned();
+        let text = core.document().owned_text();
         let (before, after) = (text.find("fore").unwrap(), text.find("ter").unwrap());
         let inside = text.find('B').unwrap();
         for (anchor, active, expected) in [
@@ -1202,7 +1202,7 @@ fn selection_reaching_into_a_table_from_outside_selects_the_whole_table() {
     for (input, expected) in [(InputEvent::Key(Key::Delete), "be\n\nafter"), (InputEvent::text("z"), "bez\n\nafter")] {
         let (mut core, view) = editor(source);
         core.handle(view, CoreEvent::Input(InputEvent::key('i'))).unwrap();
-        let text = core.document().text().to_owned();
+        let text = core.document().owned_text();
         place(&mut core, view, text.find("fore").unwrap(), false);
         place(&mut core, view, text.find('B').unwrap(), true);
         core.handle_with_layout(view, CoreEvent::Input(input.clone())).unwrap();
@@ -1347,7 +1347,7 @@ fn changing_all_raw_text_starts_a_markdown_region_in_the_emptied_cell() {
         core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(Key::Escape))).unwrap();
         let edited = b"<table><tr><td>\n\nx\n\n</td></tr></table>";
         assert_eq!(core.document().source_bytes(), edited, "{change}");
-        assert_eq!(core.document().text(), "x");
+        assert_eq!(core.document().owned_text(), "x");
         round_trip_history(&mut core, view, source.as_bytes(), edited).unwrap();
     }
 }
@@ -1362,11 +1362,11 @@ fn deleting_only_the_grid_text_retains_the_comment_on_its_own_line() {
         place(&mut core, view, table.end, false);
         place(&mut core, view, table.start, true);
         core.handle_with_layout(view, CoreEvent::Input(InputEvent::key('x'))).unwrap();
-        assert_eq!(core.document().text(), "before\n\n<!--\t note -->\nafter");
+        assert_eq!(core.document().owned_text(), "before\n\n<!--\t note -->\nafter");
         let saved = core.document().source_bytes();
         assert!(saved.ends_with(b"<!--\t note -->\n\nafter"));
         let fresh = Document::from_bytes(saved.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-        assert_eq!(fresh.text(), core.document().text());
+        assert_eq!(fresh.owned_text(), core.document().owned_text());
         assert!(fresh.projection().tables().is_empty());
         round_trip_history(&mut core, view, original.as_bytes(), &saved).unwrap();
     }

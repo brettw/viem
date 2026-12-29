@@ -59,12 +59,12 @@ fn geometry_line_selection_honors_command_selectmode_counts_and_shape_changes() 
             assert!(core.command_state(view).unwrap().is_select_mode());
             assert_eq!(core.list_selection_identity(view).unwrap().range(), 0..end);
             core.handle(view, CoreEvent::Input(InputEvent::Text("X".into()))).unwrap();
-            assert_eq!(core.document().text(), format!("X{}", &source[end..]));
+            assert_eq!(core.document().owned_text(), format!("X{}", &source[end..]));
             key(&mut core, view, Key::Escape);
             keys(&mut core, view, "u");
             assert_eq!(core.document().source_bytes(), source.as_bytes());
             key(&mut core, view, Key::Ctrl('r'));
-            assert_eq!(core.document().text(), format!("X{}", &source[end..]));
+            assert_eq!(core.document().owned_text(), format!("X{}", &source[end..]));
         }
     }
 }
@@ -88,7 +88,7 @@ fn command_line_selection_retires_prior_native_return_mode() {
             assert_eq!(core.command_state(view).unwrap().mode(), Mode::Normal,
                 "new command selection must not resume the previous {insert} session");
             assert!(!core.command_state(view).unwrap().is_text_selection());
-            assert_eq!(core.document().text(), "abcdef ghi jkl\nsecond");
+            assert_eq!(core.document().owned_text(), "abcdef ghi jkl\nsecond");
         }
     }
 }
@@ -122,7 +122,7 @@ fn visual_row_end_delete_counts_repeat_and_exact_undo() {
     keys(&mut core, view, "$");
     assert_eq!(core.command_state(view).unwrap().cursor(), row.end - 1);
     keys(&mut core, view, "0\"add");
-    assert_eq!(core.document().text(), &original[row.end..]);
+    assert_eq!(core.document().owned_text(), &original[row.end..]);
     assert_eq!(
         core.command_state(view)
             .unwrap()
@@ -132,14 +132,14 @@ fn visual_row_end_delete_counts_repeat_and_exact_undo() {
         &original[row.clone()]
     );
     keys(&mut core, view, "u");
-    assert_eq!(core.document().text(), original);
+    assert_eq!(core.document().owned_text(), original);
     keys(&mut core, view, "2dd");
-    let after = core.document().text().to_owned();
+    let after = core.document().owned_text();
     assert!(after.len() < original.len() - row.len());
     keys(&mut core, view, ".");
-    assert!(core.document().text().len() < after.len());
+    assert!(core.document().text_len() < after.len());
     keys(&mut core, view, "u");
-    assert_eq!(core.document().text(), after);
+    assert_eq!(core.document().owned_text(), after);
 }
 
 #[test]
@@ -193,9 +193,9 @@ fn row_change_and_physical_change_have_one_undo_unit() {
         core.handle(view, CoreEvent::Input(InputEvent::Text("XYZ".into())))
             .unwrap();
         key(&mut core, view, Key::Escape);
-        assert_eq!(core.document().text(), format!("abXYZ{}", &original[end..]));
+        assert_eq!(core.document().owned_text(), format!("abXYZ{}", &original[end..]));
         keys(&mut core, view, "u");
-        assert_eq!(core.document().text(), original);
+        assert_eq!(core.document().owned_text(), original);
     }
 }
 
@@ -204,14 +204,14 @@ fn macro_line_delete_relayouts_each_event_and_is_one_undo_unit() {
     let original = "abc def ghi jkl mno pqr stu vwx yzA BCD EFG HIJ KLM NOP QRSTUVWXYZ\nTail";
     let (mut core, view) = editor(Document::new(original), 55.0);
     keys(&mut core, view, "qaddq");
-    let recorded = core.document().text().to_owned();
+    let recorded = core.document().owned_text();
     keys(&mut core, view, "2@a");
-    let played = core.document().text().to_owned();
+    let played = core.document().owned_text();
     assert!(played.len() < recorded.len());
     keys(&mut core, view, "u");
-    assert_eq!(core.document().text(), recorded);
+    assert_eq!(core.document().owned_text(), recorded);
     keys(&mut core, view, "@@");
-    assert!(core.document().text().len() < recorded.len());
+    assert!(core.document().text_len() < recorded.len());
 }
 #[test]
 fn location_and_width_changes_keep_large_document_layout_local() {
@@ -304,17 +304,17 @@ fn visual_line_selection_and_insert_placements_follow_row_boundaries() {
         .text_range
         .clone();
     keys(&mut core, view, "Vd");
-    assert_eq!(core.document().text(), &original[row.end..]);
+    assert_eq!(core.document().owned_text(), &original[row.end..]);
     keys(&mut core, view, "uA");
     core.handle(view, CoreEvent::Input(InputEvent::Text("!".into())))
         .unwrap();
     key(&mut core, view, Key::Escape);
     assert_eq!(
-        core.document().text(),
+        core.document().owned_text(),
         format!("{}!{}", &original[..row.end], &original[row.end..])
     );
     keys(&mut core, view, "u");
-    assert_eq!(core.document().text(), original);
+    assert_eq!(core.document().owned_text(), original);
 }
 #[test]
 fn narrow_list_row_contains_body_text_and_partial_deletion_retains_decoration() {
@@ -328,7 +328,7 @@ fn narrow_list_row_contains_body_text_and_partial_deletion_retains_decoration() 
     assert_eq!(row.decorations.len(), 1);
     assert_eq!(row.clusters[0].text_range.start, 0);
     keys(&mut core, view, "dd");
-    assert_eq!(core.document().text(), &"abcdefgh ijklmnop qrstuvwxyz"[end..]);
+    assert_eq!(core.document().owned_text(), &"abcdefgh ijklmnop qrstuvwxyz"[end..]);
     assert_eq!(core.document().projection().list_structure().lists.len(), 1);
     assert_eq!(
         core.layout(view).unwrap().snapshot().unwrap().rows[0]
@@ -348,9 +348,9 @@ fn counted_visual_line_uses_the_selected_domain() {
         .text_range
         .end;
     keys(&mut core, view, "2Vd");
-    assert_eq!(core.document().text(), &original[end..]);
+    assert_eq!(core.document().owned_text(), &original[end..]);
     keys(&mut core, view, "u");
-    assert_eq!(core.document().text(), original);
+    assert_eq!(core.document().owned_text(), original);
 
 }
 
@@ -360,9 +360,9 @@ fn first_nonblank_operator_preserves_leading_indent() {
         let (mut core, view) = editor(Document::new("  abcdef"), 200.0);
         core.handle(view, CoreEvent::SetLineMode(mode)).unwrap();
         keys(&mut core, view, "5|d^");
-        assert_eq!(core.document().text(), "  cdef");
+        assert_eq!(core.document().owned_text(), "  cdef");
         keys(&mut core, view, "u");
-        assert_eq!(core.document().text(), "  abcdef");
+        assert_eq!(core.document().owned_text(), "  abcdef");
     }
 }
 #[test]
@@ -374,19 +374,19 @@ fn indentation_of_visual_rows_is_batched_counted_and_repeatable() {
         .start;
     keys(&mut core, view, "2>>");
     assert_eq!(
-        core.document().text(),
+        core.document().owned_text(),
         format!("  {}  {}", &original[..second], &original[second..])
     );
     keys(&mut core, view, "uV2>");
-    assert!(core.document().text().starts_with("    abcdefgh"));
-    let after = core.document().text().to_owned();
+    assert!(core.document().owned_text().starts_with("    abcdefgh"));
+    let after = core.document().owned_text();
     keys(&mut core, view, ".");
     assert!(core
         .document()
-        .text()
+        .owned_text()
         .starts_with("        abcdefgh"));
     keys(&mut core, view, "u");
-    assert_eq!(core.document().text(), after);
+    assert_eq!(core.document().owned_text(), after);
 }
 #[test]
 fn physical_utf16_dos_lines_preserve_encoding_bom_and_undo() {
@@ -406,7 +406,7 @@ fn physical_utf16_dos_lines_preserve_encoding_bom_and_undo() {
     core.handle(view, CoreEvent::SetLineMode(LineMode::PhysicalSource))
         .unwrap();
     keys(&mut core, view, "jdd");
-    assert_eq!(core.document().text(), "αβ\n終");
+    assert_eq!(core.document().owned_text(), "αβ\n終");
     assert_eq!(&core.document().source_bytes()[..2], &[0xff, 0xfe]);
     keys(&mut core, view, "u");
     assert_eq!(core.document().source_bytes(), bytes);
@@ -417,20 +417,20 @@ fn joins_use_actual_boundaries_in_the_selected_line_domain() {
     let (mut core, view) = editor(Document::new(original), 85.0);
     keys(&mut core, view, "J");
     assert_eq!(
-        core.document().text(),
+        core.document().owned_text(),
         original,
         "soft wrap adds no separator to remove"
     );
     core.handle(view, CoreEvent::SetLineMode(LineMode::PhysicalSource))
         .unwrap();
     keys(&mut core, view, "J");
-    assert_eq!(core.document().text(), "abcdefgh ijklmnop qrstuv\nwxyz");
+    assert_eq!(core.document().owned_text(), "abcdefgh ijklmnop qrstuv\nwxyz");
     keys(&mut core, view, ".");
-    assert_eq!(core.document().text(), "abcdefgh ijklmnop qrstuv wxyz");
+    assert_eq!(core.document().owned_text(), "abcdefgh ijklmnop qrstuv wxyz");
     keys(&mut core, view, "u");
-    assert_eq!(core.document().text(), "abcdefgh ijklmnop qrstuv\nwxyz");
+    assert_eq!(core.document().owned_text(), "abcdefgh ijklmnop qrstuv\nwxyz");
     keys(&mut core, view, "ugJ");
-    assert_eq!(core.document().text(), "abcdefgh ijklmnopqrstuv\nwxyz");
+    assert_eq!(core.document().owned_text(), "abcdefgh ijklmnopqrstuv\nwxyz");
 }
 
 #[test]
@@ -635,11 +635,11 @@ fn document_edge_keys_use_prompt_boundaries_and_split_insert_undo_units() {
     key(&mut core, view, Key::DocumentEnd);
     keys(&mut core, view, "Y");
     key(&mut core, view, Key::Escape);
-    assert_eq!(core.document().text(), "aXbcd\ntailY");
+    assert_eq!(core.document().owned_text(), "aXbcd\ntailY");
     keys(&mut core, view, "u");
-    assert_eq!(core.document().text(), "aXbcd\ntail");
+    assert_eq!(core.document().owned_text(), "aXbcd\ntail");
     keys(&mut core, view, "u");
-    assert_eq!(core.document().text(), "abcd\ntail");
+    assert_eq!(core.document().owned_text(), "abcd\ntail");
 }
 
 #[test]
@@ -694,10 +694,10 @@ fn home_matches_caret_and_insert_line_navigation_splits_undo_units() {
     keys(&mut core, view, "Y");
     key(&mut core, view, Key::Escape);
     keys(&mut core, view, "u");
-    assert!(core.document().text().contains("Xalpha"));
-    assert!(!core.document().text().contains('Y'));
+    assert!(core.document().owned_text().contains("Xalpha"));
+    assert!(!core.document().owned_text().contains('Y'));
     keys(&mut core, view, "u");
-    assert_eq!(core.document().text(), "  alpha beta gamma delta epsilon\ntail");
+    assert_eq!(core.document().owned_text(), "  alpha beta gamma delta epsilon\ntail");
 }
 
 #[test]
@@ -736,13 +736,13 @@ fn smart_home_operator_from_first_nonblank_deletes_indent_and_repeats_resolved_m
         core.handle(view, CoreEvent::SetLineMode(line_mode)).unwrap();
         keys(&mut core, view, "^d");
         key(&mut core, view, Key::Home);
-        assert_eq!(core.document().text(), "alpha\n    beta", "{line_mode:?}");
+        assert_eq!(core.document().owned_text(), "alpha\n    beta", "{line_mode:?}");
         // The repeat replays the line-start motion Home resolved to; from `e`
         // a fresh Home would instead have meant the first nonblank.
         keys(&mut core, view, "j6|.");
-        assert_eq!(core.document().text(), "alpha\neta", "{line_mode:?}");
+        assert_eq!(core.document().owned_text(), "alpha\neta", "{line_mode:?}");
         keys(&mut core, view, "uu");
-        assert_eq!(core.document().text(), "    alpha\n    beta");
+        assert_eq!(core.document().owned_text(), "    alpha\n    beta");
     }
 }
 
@@ -768,9 +768,9 @@ fn counted_registered_home_operator_matches_first_nonblank_and_undo() {
             key(&mut core, view, motion);
             let deleted = core.command_state(view).unwrap().register('a').unwrap().text.clone();
             assert!(!deleted.is_empty());
-            results.push((core.document().text().to_owned(), deleted));
+            results.push((core.document().owned_text(), deleted));
             keys(&mut core, view, "u");
-            assert_eq!(core.document().text(), source);
+            assert_eq!(core.document().owned_text(), source);
         }
         assert_eq!(results[0], results[1], "{mode:?}");
     }
@@ -829,7 +829,7 @@ fn absolute_line_jumps_retain_hidden_physical_destinations() {
     let (mut core, view) = editor(document, 200.);
     keys(&mut core, view, "3G");
     assert_eq!(core.command_state(view).unwrap().physical_source_line_index(core.document()).unwrap(), 2);
-    assert_eq!(core.command_state(view).unwrap().cursor(), core.document().text().find("body").unwrap());
+    assert_eq!(core.command_state(view).unwrap().cursor(), core.document().owned_text().find("body").unwrap());
     core.handle(view, CoreEvent::SetLineMode(LineMode::PhysicalSource)).unwrap();
     keys(&mut core, view, "3Gj");
     assert_eq!(core.command_state(view).unwrap().physical_source_line_index(core.document()).unwrap(), 3);
@@ -866,7 +866,7 @@ fn numbered_navigation_uses_source_ordinals_in_normal_and_visual_modes() {
                     }
                     keys(&mut core, view, command);
                     let state = core.command_state(view).unwrap();
-                    assert_eq!(state.cursor(), core.document().text().find(needle).unwrap(), "{format:?} {line_mode:?} {mode:?} {command}");
+                    assert_eq!(state.cursor(), core.document().owned_text().find(needle).unwrap(), "{format:?} {line_mode:?} {mode:?} {command}");
                     assert_eq!(state.physical_source_line_index(core.document()).unwrap(), ordinal);
                     assert_eq!(state.mode(), mode);
                     assert_eq!(core.document().source_bytes(), source.as_bytes());
@@ -902,7 +902,7 @@ fn numbered_viewport_alignment_uses_physical_source_lines() {
                         "{mode:?} {line_mode:?} 42{suffix} at {character:?}");
                 }
                 let state = core.command_state(view).unwrap();
-                assert_eq!(state.cursor(), core.document().text().find("continuation").unwrap(), "{mode:?} {line_mode:?} {suffix}");
+                assert_eq!(state.cursor(), core.document().owned_text().find("continuation").unwrap(), "{mode:?} {line_mode:?} {suffix}");
                 assert_eq!(state.physical_source_line_index(core.document()).unwrap(), 41);
                 assert_eq!(state.mode(), mode);
                 assert_eq!(core.document().source_bytes(), source.as_bytes());
@@ -928,12 +928,12 @@ fn counted_g_preserves_utf16_bom_dos_endings_and_graphemes() {
         keys(&mut core, view, "1G");
         assert_eq!(core.command_state(view).unwrap().cursor(), 2);
         keys(&mut core, view, "2G");
-        assert_eq!(core.command_state(view).unwrap().cursor(), core.document().text().find('👩').unwrap());
+        assert_eq!(core.command_state(view).unwrap().cursor(), core.document().owned_text().find('👩').unwrap());
         assert_eq!(core.command_state(view).unwrap().physical_source_line_index(core.document()).unwrap(), 1);
         key(&mut core, view, Key::Ctrl('o'));
         assert_eq!(core.command_state(view).unwrap().cursor(), 2);
         key(&mut core, view, Key::Ctrl('i'));
-        assert_eq!(core.command_state(view).unwrap().cursor(), core.document().text().find('👩').unwrap());
+        assert_eq!(core.command_state(view).unwrap().cursor(), core.document().owned_text().find('👩').unwrap());
         assert_eq!(core.document().source_bytes(), bytes);
         assert!(!core.document().history_status().is_dirty);
     }

@@ -169,7 +169,7 @@ mod tests {
         assert_eq!(document.revision(), revision);
         document.commit_model_transaction(prepared).unwrap();
         assert_eq!(document.source_bytes(), b"X\nlast");
-        assert_eq!(document.text(), "X last");
+        assert_eq!(document.owned_text(), "X last");
         assert_eq!(caret.offset(), 1);
         assert_eq!(source.offset(), 1);
         assert_eq!(caret.revision(), document.revision());
@@ -187,7 +187,7 @@ mod tests {
         ).unwrap();
         document.commit_model_transaction(prepared).unwrap();
         assert_eq!(document.source_bytes(), b"**X**\nlast");
-        assert_eq!(document.text(), "X last");
+        assert_eq!(document.owned_text(), "X last");
         assert_eq!(caret.offset(), 1);
         assert_eq!(source.offset(), 3);
 
@@ -197,7 +197,7 @@ mod tests {
         ).unwrap();
         let candidate = document.prepared_candidate_document(&prepared).unwrap();
         assert_eq!(candidate.source_bytes(), b"\\#\nlast");
-        assert_eq!(candidate.text(), "# last");
+        assert_eq!(candidate.owned_text(), "# last");
     }
 
     #[test]

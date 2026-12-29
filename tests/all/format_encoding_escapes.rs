@@ -37,10 +37,10 @@ fn markdown_latin1_prose_escapes_unicode_without_changing_encoding_or_neighbors(
     ] {
         let mut document = document(source, Format::Markdown);
         let original = document.source_bytes();
-        let before = document.text().to_owned();
+        let before = document.owned_text();
         document.replace(5..11, "中🙂é").unwrap();
         assert_eq!(
-            document.text(),
+            document.owned_text(),
             format!("{}中🙂é{}", &before[..5], &before[11..])
         );
         assert_eq!(document.encoding(), Encoding::Latin1);
@@ -50,7 +50,7 @@ fn markdown_latin1_prose_escapes_unicode_without_changing_encoding_or_neighbors(
             .windows(b"&#x4E2D;&#x1F642;".len())
             .any(|value| value == b"&#x4E2D;&#x1F642;"));
         assert!(changed.contains(&0xe9));
-        assert_eq!(reopened(&document).text(), document.text());
+        assert_eq!(reopened(&document).owned_text(), document.owned_text());
         assert_eq!(
             DocumentLayoutStyles::semantic_character_at(document.projection(), 5, false)
                 .unwrap()
@@ -101,8 +101,8 @@ fn native_markdown_replacement_and_continued_typing_preserve_unicode_and_link() 
             core.handle(view, CoreEvent::Input(InputEvent::text(value)))
                 .unwrap();
         }
-        assert_eq!(core.document().text(), "left 中🙂 right");
-        assert_eq!(reopened(core.document()).text(), core.document().text());
+        assert_eq!(core.document().owned_text(), "left 中🙂 right");
+        assert_eq!(reopened(core.document()).owned_text(), core.document().owned_text());
         for at in [5, 8] {
             assert_eq!(
                 DocumentLayoutStyles::semantic_character_at(
@@ -139,19 +139,19 @@ fn markdown_multiline_payloads_and_batch_edits_escape_prose_segments() {
         "> before middle after",
     ] {
         let mut document = document(source, Format::Markdown);
-        let at = document.text().find("middle").unwrap();
+        let at = document.owned_text().find("middle").unwrap();
         document
             .replace(at..at + 6, "中\n🙂")
             .unwrap_or_else(|error| panic!("{source}: {error:?}"));
-        assert_eq!(reopened(&document).text(), document.text());
-        assert!(document.text().contains("中\n🙂"));
+        assert_eq!(reopened(&document).owned_text(), document.owned_text());
+        assert!(document.owned_text().contains("中\n🙂"));
     }
     let mut document = document("a &#x4E2D; b", Format::Markdown);
     document
         .apply_edits(vec![TextEdit::new(0..1, "🙂"), TextEdit::new(2..5, "界")])
         .unwrap();
-    assert_eq!(document.text(), "🙂 界 b");
-    assert_eq!(reopened(&document).text(), document.text());
+    assert_eq!(document.owned_text(), "🙂 界 b");
+    assert_eq!(reopened(&document).owned_text(), document.owned_text());
 }
 
 #[test]
@@ -186,15 +186,15 @@ fn literal_and_markdown_code_keep_exact_encoding_failures_atomic() {
 fn imported_numeric_references_are_editable_without_rewriting_neighbor_spelling() {
     let source = "a &#x4e2d;&#128578; &amp; &#x65;&#x301; z";
     let mut document = document(source, Format::Markdown);
-    assert_eq!(document.text(), "a 中🙂 & e\u{301} z");
+    assert_eq!(document.owned_text(), "a 中🙂 & e\u{301} z");
     assert_eq!(document.source_bytes(), source.as_bytes());
     document.replace(5..9, "界").unwrap();
-    assert_eq!(document.text(), "a 中界 & e\u{301} z");
+    assert_eq!(document.owned_text(), "a 中界 & e\u{301} z");
     assert_eq!(
         document.source_bytes(),
         b"a &#x4e2d;&#x754C; &amp; &#x65;&#x301; z"
     );
-    let cluster = document.text().find("e\u{301}").unwrap();
+    let cluster = document.owned_text().find("e\u{301}").unwrap();
     let original = document.source_bytes();
     assert!(matches!(
         document.replace(cluster..cluster + 1, "X"),
@@ -202,7 +202,7 @@ fn imported_numeric_references_are_editable_without_rewriting_neighbor_spelling(
     ));
     assert_eq!(document.source_bytes(), original);
     document.replace(cluster..cluster + 3, "🙂").unwrap();
-    assert_eq!(reopened(&document).text(), document.text());
+    assert_eq!(reopened(&document).owned_text(), document.owned_text());
     assert!(document.undo());
     assert_eq!(document.source_bytes(), original);
     assert!(document.undo());
@@ -219,21 +219,21 @@ fn references_follow_gfm_replacements_without_creating_hard_lines_or_decoding_co
         let document = document(source, Format::Markdown);
         assert_eq!(document.source_bytes(), source.as_bytes());
         if source.starts_with('`') {
-            assert_eq!(document.text(), "&#x4E2D;");
+            assert_eq!(document.owned_text(), "&#x4E2D;");
         } else {
-            assert_eq!(document.text(), "� \n \r \u{7f} � �");
+            assert_eq!(document.owned_text(), "� \n \r \u{7f} � �");
         }
         assert_eq!(document.hard_line_snapshot().line_count(), 1);
     }
     let source = "**&#x4E2D;**";
-    assert_eq!(document(source, Format::Code).text(), source);
+    assert_eq!(document(source, Format::Code).owned_text(), source);
 }
 
 #[test]
 fn typed_reference_spelling_stays_literal_beside_generated_unicode_escapes() {
     let mut document = document("before after", Format::Markdown);
     document.replace(7..7, "&#65; 中 ").unwrap();
-    assert_eq!(document.text(), "before &#65; 中 after");
+    assert_eq!(document.owned_text(), "before &#65; 中 after");
     assert_eq!(document.source_bytes(), b"before \\&#65; &#x4E2D; after");
-    assert_eq!(reopened(&document).text(), document.text());
+    assert_eq!(reopened(&document).owned_text(), document.owned_text());
 }

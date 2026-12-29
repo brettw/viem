@@ -76,7 +76,7 @@ mod tests {
         let parsed =
             crate::layout::ListChars::parse(commands.visible_whitespace().listchars()).unwrap();
         assert_eq!(parsed.get("tab"), Some(['>', char::from(92)].as_slice()));
-        assert_eq!(document.text(), "\t");
+        assert_eq!(document.owned_text(), "\t");
     }
     #[test]
     fn listchars_modifiers_match_native_vim_comma_option_behavior() {
@@ -102,7 +102,7 @@ mod tests {
             set(&mut commands, &mut document, &format!(":set lcs={initial}"));
             set(&mut commands, &mut document, &format!(":set lcs{modifier}"));
             assert_eq!(commands.visible_whitespace().listchars(), expected, "{initial} {modifier}");
-            assert_eq!(document.text(), " ");
+            assert_eq!(document.owned_text(), " ");
         }
     }
 

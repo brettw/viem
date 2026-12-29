@@ -47,7 +47,7 @@ fn defaults_keep_vim_options_and_start_visual_selection_from_normal() {
     assert_eq!(c.mode(), Mode::VisualCharacter);
     assert!(!c.is_text_selection());
     text(&mut c, &mut d, "d");
-    assert_eq!(d.text(), "c def");
+    assert_eq!(d.owned_text(), "c def");
     assert_eq!(c.mode(), Mode::Normal);
 }
 
@@ -67,7 +67,7 @@ fn shift_selection_option_is_independent_of_insert_selection_option() {
                 assert_eq!(c.cursor(), if shiftselect { 1 } else { 4 });
                 if shiftselect && mode == Mode::Insert {
                     text(&mut c, &mut d, "X");
-                    assert_eq!(d.text(), "Xbc def");
+                    assert_eq!(d.owned_text(), "Xbc def");
                     assert_eq!(c.mode(), Mode::Insert);
                 }
             }
@@ -112,7 +112,7 @@ fn visual_entry_and_shift_extension_stay_visual_and_accept_operators() {
             }
         );
         text(&mut c, &mut d, "d");
-        assert_eq!(d.text(), if entry == "v" { " def" } else { "" });
+        assert_eq!(d.owned_text(), if entry == "v" { " def" } else { "" });
         assert_eq!(c.mode(), Mode::Normal);
     }
 }
@@ -197,7 +197,7 @@ fn vim_shift_selection_is_inclusive_and_stopsel_moves_instead_of_collapsing() {
     text(&mut c, &mut d, "0");
     key(&mut c, &mut d, shifted(NavigationKey::Right));
     text(&mut c, &mut d, "X");
-    assert_eq!(d.text(), "Xc def");
+    assert_eq!(d.owned_text(), "Xc def");
 }
 
 #[test]
@@ -208,13 +208,13 @@ fn vim_select_delete_returns_normal_native_delete_continues_typing() {
         assert!(c.is_select_mode());
         key(&mut c, &mut d, deletion);
         assert_eq!(c.mode(), Mode::Normal);
-        assert_eq!(d.text(), "bc def");
+        assert_eq!(d.owned_text(), "bc def");
         let (mut d, mut c) = fixture();
         text(&mut c, &mut d, "i");
         key(&mut c, &mut d, shifted(NavigationKey::Right));
         key(&mut c, &mut d, deletion);
         assert_eq!(c.mode(), Mode::Insert);
-        assert_eq!(d.text(), "bc def");
+        assert_eq!(d.owned_text(), "bc def");
     }
 }
 
@@ -227,11 +227,11 @@ fn native_selection_does_not_run_vim_select_mappings_and_ctrl_g_is_explicit() {
     text(&mut c, &mut d, "i");
     key(&mut c, &mut d, shifted(NavigationKey::Right));
     key(&mut c, &mut d, Key::Char('x'));
-    assert_eq!(d.text(), "xbc def");
+    assert_eq!(d.owned_text(), "xbc def");
     key(&mut c, &mut d, Key::Escape);
     keys(&mut c, &mut d, "gh");
     key(&mut c, &mut d, Key::Char('x'));
-    assert_eq!(d.text(), "Qbc def");
+    assert_eq!(d.owned_text(), "Qbc def");
     key(&mut c, &mut d, Key::Escape);
     text(&mut c, &mut d, "i");
     key(&mut c, &mut d, shifted(NavigationKey::Right));
@@ -308,7 +308,7 @@ fn changing_global_option_preserves_current_selection_and_pending_commands() {
     );
     core.handle(b, CoreEvent::Input(InputEvent::key('w')))
         .unwrap();
-    assert_eq!(core.document().text(), "def");
+    assert_eq!(core.document().owned_text(), "def");
     assert!(
         !core
             .command_state(b)
@@ -329,7 +329,7 @@ fn native_copy_preserves_its_own_policy() {
     assert!(!c.is_select_mode());
     assert_eq!(c.register('"').unwrap().text, "a");
     text(&mut c, &mut d, "X");
-    assert_eq!(d.text(), "Xbc def");
+    assert_eq!(d.owned_text(), "Xbc def");
 }
 
 #[test]
@@ -351,7 +351,7 @@ fn native_tab_replaces_selection_instead_of_running_vim_jump_forward() {
     key(&mut c, &mut d, Key::Tab);
     assert_eq!(c.mode(), Mode::Insert);
     // Native replacement still respects the configured two-space smart Tab.
-    assert_eq!(d.text(), "  bc def");
+    assert_eq!(d.owned_text(), "  bc def");
 }
 
 #[test]
@@ -375,7 +375,7 @@ fn native_line_selection_collapses_to_its_edges_and_resumes_the_originating_mode
             assert_eq!(commands.mode(), resume);
             assert_eq!(commands.cursor(), boundary);
             assert!(!commands.is_text_selection());
-            assert_eq!(core.document().text(), "abc def");
+            assert_eq!(core.document().owned_text(), "abc def");
         }
     }
 }
@@ -402,7 +402,7 @@ fn explicit_shift_mappings_override_both_settings_from_startup_and_commands() {
                 assert_eq!(c.mode(), mode);
                 assert_eq!(c.cursor(), 1);
                 assert!(!c.is_text_selection());
-                assert_eq!(d.text(), "abc def");
+                assert_eq!(d.owned_text(), "abc def");
             }
         }
     }
@@ -420,7 +420,7 @@ fn insert_navigation_mapping_overrides_an_active_insert_selection() {
         key(&mut c, &mut d, navigation);
         assert_eq!(c.mode(), Mode::Normal);
         assert!(!c.is_text_selection());
-        assert_eq!(d.text(), "abc def");
+        assert_eq!(d.owned_text(), "abc def");
     }
 }
 
@@ -440,7 +440,7 @@ fn insert_selection_navigation_mapping_prefix_retains_the_selection_until_resolv
     key(&mut c, &mut d, Key::Char('x'));
     assert_eq!(c.mode(), Mode::Normal);
     assert!(!c.is_text_selection());
-    assert_eq!(d.text(), "abc def");
+    assert_eq!(d.owned_text(), "abc def");
 }
 
 #[test]
@@ -451,7 +451,7 @@ fn insert_selection_replacement_still_uses_insert_typing_mappings() {
     key(&mut c, &mut d, shifted(NavigationKey::Right));
     key(&mut c, &mut d, Key::Char('x'));
     assert_eq!(c.mode(), Mode::Insert);
-    assert_eq!(d.text(), "Qbc def");
+    assert_eq!(d.owned_text(), "Qbc def");
 }
 
 #[test]
@@ -506,11 +506,11 @@ fn clicking_an_insert_selection_resumes_typing_with_a_fresh_undo_and_repeat_unit
     for input in [Key::Char('X'), Key::Char('Y'), Key::Escape] {
         core.handle(view, CoreEvent::Input(InputEvent::Key(input))).unwrap();
     }
-    assert_eq!(core.document().text(), "AabcXY def");
+    assert_eq!(core.document().owned_text(), "AabcXY def");
     core.handle(view, CoreEvent::Input(InputEvent::key('u'))).unwrap();
-    assert_eq!(core.document().text(), "Aabc def");
+    assert_eq!(core.document().owned_text(), "Aabc def");
     core.handle(view, CoreEvent::Input(InputEvent::key('.'))).unwrap();
-    assert_eq!(core.document().text(), "AabcXY def");
+    assert_eq!(core.document().owned_text(), "AabcXY def");
 }
 
 #[test]

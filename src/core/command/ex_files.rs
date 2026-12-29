@@ -113,7 +113,7 @@ mod tests {
         )
         .unwrap();
         read(&mut document, 1, b"\xef\xbb\xbf  middle\r\n  next\r\n");
-        assert_eq!(document.text(), "first\n  middle\n  next\nlast");
+        assert_eq!(document.owned_text(), "first\n  middle\n  next\nlast");
         assert_eq!(
             document.source_bytes(),
             b"first\r\n  middle\r\n  next\r\nlast"
@@ -122,16 +122,16 @@ mod tests {
         assert_eq!(document.source_bytes(), b"first\r\nlast");
         assert!(!document.undo());
         assert!(document.redo());
-        assert_eq!(document.text(), "first\n  middle\n  next\nlast");
+        assert_eq!(document.owned_text(), "first\n  middle\n  next\nlast");
     }
 
     #[test]
     fn read_zero_eof_empty_file_and_unicode_produce_single_verified_changes() {
         let mut document = Document::new("tail");
         read(&mut document, 0, &[0xff, 0xfe, 0xe9, 0x00, 0x0a, 0x00]);
-        assert_eq!(document.text(), "é\ntail");
+        assert_eq!(document.owned_text(), "é\ntail");
         read(&mut document, 2, b"end");
-        assert_eq!(document.text(), "é\ntail\nend");
+        assert_eq!(document.owned_text(), "é\ntail\nend");
         let before = document.history_status();
         read(&mut document, 1, b"");
         assert_eq!(document.history_status(), before);
@@ -152,7 +152,7 @@ mod tests {
         assert_eq!(d.revision(), Revision(0));
         assert!(matches!(run(&mut c, &mut d, "map Y iabc  \r").status, CommandStatus::Complete));
         c.handle(&mut d, InputEvent::Key(Key::Char('Y'))).unwrap();
-        assert!(d.text().starts_with("abc  first"), "{}", d.text());
+        assert!(d.owned_text().starts_with("abc  first"), "{}", d.owned_text());
     }
 
     #[test]
@@ -162,7 +162,7 @@ mod tests {
         let output = run(&mut c, &mut d, "exe \"normal :s/one/two/gc\\r\" | echo 'after'");
         assert!(!matches!(output.status, CommandStatus::Pending));
         assert!(c.substitute_confirmation_prompt().is_none());
-        assert_eq!(d.text(), "one one");
+        assert_eq!(d.owned_text(), "one one");
         let output = run(&mut c, &mut d, "s/one/two/gc | echo 'after'");
         assert!(format!("{:?}", output.status).contains("Substitute confirmation is not available in scripts"), "{output:?}");
         assert!(c.substitute_confirmation_prompt().is_none());
@@ -173,7 +173,7 @@ mod tests {
         assert!(c.stage_command_line("set wrap").is_err());
         c.handle(&mut d, InputEvent::Key(Key::Char('q'))).unwrap();
         assert!(c.substitute_confirmation_prompt().is_none());
-        assert_eq!(d.text(), "one one");
+        assert_eq!(d.owned_text(), "one one");
     }
 
     #[test]

@@ -54,7 +54,7 @@ fn deleting_empty_rows_preserves_unselected_structure_and_exact_history() {
                 let expected = format!("before{}{}", "\n".repeat(if count == 6 { 4 } else { 2 }), neighbor);
                 assert_eq!(after, expected.as_bytes(), "{action} count={count} neighbor={neighbor:?}");
                 let reopened = Document::from_bytes(after.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-                assert_eq!(core.document().text(), reopened.text());
+                assert_eq!(core.document().owned_text(), reopened.owned_text());
                 let signature = |document: &Document| document.projection().blocks().iter()
                     .map(|block| (block.range.clone(), block.kind.clone(), block.style.clone(), block.thematic_break)).collect::<Vec<_>>();
                 assert_eq!(signature(core.document()), signature(&reopened));

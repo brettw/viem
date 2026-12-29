@@ -48,7 +48,7 @@ fn normalized_html_styles_survive_real_clipboard_paste_and_undo() {
             )
             .unwrap_or_else(|error| panic!("{format:?}: {error:?}"));
         }
-        assert_eq!(core.document().text(), "Bold red", "{format:?}");
+        assert_eq!(core.document().owned_text(), "Bold red", "{format:?}");
         let saved = core.document().source_bytes();
         let reopened = open(&saved, format);
         for document in [core.document(), &reopened] {
@@ -139,7 +139,7 @@ fn private_paste_protects_a_copied_whitespace_paragraph_without_losing_later_sty
             ("", 0, true),
         ] {
             let mut document = open(target.as_bytes(), Format::Markdown);
-            let original = document.text().to_owned();
+            let original = document.owned_text();
             let mut commands = paste_private_fragment(&mut document, &fragment, at);
             let expected = format!("{}{}{}", &original[..at], copied, &original[at..]);
             let saved = document.source_bytes();
@@ -150,7 +150,7 @@ fn private_paste_protects_a_copied_whitespace_paragraph_without_losing_later_sty
             }
             let reopened = open(&saved, Format::Markdown);
             for candidate in [&document, &reopened] {
-                assert_eq!(candidate.text(), expected);
+                assert_eq!(candidate.owned_text(), expected);
                 let double = DocumentLayoutStyles::semantic_character_at(
                     candidate.projection(), at + copied.find("double").unwrap(), false,
                 ).unwrap();
@@ -171,19 +171,19 @@ fn private_whitespace_paste_keeps_literal_destinations_and_code_sources_literal(
         let mut commands = paste_private_fragment(&mut document, &fragment, 0);
         let saved = document.source_bytes();
         assert_eq!(saved, copied.as_bytes(), "{format:?}");
-        assert_eq!(open(&saved, format).text(), copied);
+        assert_eq!(open(&saved, format).owned_text(), copied);
         exact_paste_history(&mut document, &mut commands, b"", &saved);
     }
     for source in ["`  code`", "```\n  \n  code\n```"] {
         let donor = open(source.as_bytes(), Format::Markdown);
-        let fragment = donor.clipboard_fragment(0..donor.text().len()).unwrap();
+        let fragment = donor.clipboard_fragment(0..donor.text_len()).unwrap();
         let mut document = open(b"", Format::Markdown);
         let mut commands = paste_private_fragment(&mut document, &fragment, 0);
         let saved = document.source_bytes();
         assert_eq!(saved, source.as_bytes());
         let reopened = open(&saved, Format::Markdown);
         for candidate in [&document, &reopened] {
-            assert_eq!(candidate.text(), donor.text());
+            assert_eq!(candidate.owned_text(), donor.owned_text());
             assert_eq!(candidate.projection().style_spans(), donor.projection().style_spans());
         }
         exact_paste_history(&mut document, &mut commands, b"", &saved);
@@ -215,13 +215,13 @@ fn private_whitespace_paste_protects_encoded_prefixes_and_preserves_dos_breaks()
             let reopened = Document::from_bytes_with_file_format(
                 saved.clone(), target_encoding, Format::Markdown, FileFormat::Dos,
             ).unwrap();
-            assert_eq!(document.text(), format!("{copied}target"));
-            assert_eq!(document.text(), reopened.text());
+            assert_eq!(document.owned_text(), format!("{copied}target"));
+            assert_eq!(document.owned_text(), reopened.owned_text());
             assert_eq!(document.projection().style_spans(), reopened.projection().style_spans());
             let source_view = Document::from_bytes_with_file_format(
                 saved.clone(), target_encoding, Format::Code, FileFormat::Unix,
             ).unwrap();
-            assert!(source_view.text().contains("\r\n  \r\nafter **double**"));
+            assert!(source_view.owned_text().contains("\r\n  \r\nafter **double**"));
             exact_paste_history(&mut document, &mut commands, &before, &saved);
         }
     }
@@ -260,7 +260,7 @@ fn whitespace_rich_paste_retains_styles_on_both_sides_of_its_changed_paragraphs(
         assert!(saved.ends_with(suffix.as_bytes()));
         let reopened = open(&saved, Format::Markdown);
         for candidate in [&document, &reopened] {
-            assert_eq!(candidate.text(), expected);
+            assert_eq!(candidate.owned_text(), expected);
             let style_at = |at| DocumentLayoutStyles::semantic_character_at(candidate.projection(), at, false).unwrap();
             assert!(style_at(0).bold);
             assert!(style_at(7 + copied.find("double").unwrap()).bold);
@@ -280,7 +280,7 @@ fn whitespace_rich_paste_preserves_neighboring_independent_lists() {
     let fragment = donor.clipboard_fragment(4..4 + copied.len()).unwrap();
     let source = b"+ before\n\n- first\n\n  <span></span>\n- tail\n\n+ after";
     let mut document = open(source, Format::Markdown);
-    let before = document.text().to_owned();
+    let before = document.owned_text();
     let at = "before\nfirst\n".len();
     let mut commands = paste_private_fragment(&mut document, &fragment, at);
     let saved = document.source_bytes();
@@ -301,7 +301,7 @@ fn whitespace_rich_paste_preserves_neighboring_independent_lists() {
         }).collect::<Vec<_>>()
     };
     for candidate in [&document, &reopened] {
-        assert_eq!(candidate.text(), expected);
+        assert_eq!(candidate.owned_text(), expected);
         assert!(DocumentLayoutStyles::semantic_character_at(candidate.projection(),
             at + copied.find("double").unwrap(), false).unwrap().bold);
         let lists = list_items(candidate);
@@ -319,7 +319,7 @@ fn whitespace_rich_paste_preserves_neighboring_independent_lists() {
 #[test]
 fn multiline_rich_paste_uses_the_first_touching_list_owner() {
     let donor = open(b"X\n\nY", Format::Markdown);
-    let fragment = donor.clipboard_fragment(0..donor.text().len()).unwrap();
+    let fragment = donor.clipboard_fragment(0..donor.text_len()).unwrap();
     for (source, at, expected_source) in [
         ("- - - body", 0, "- - - X\n    - Ybody"),
         ("> - parent\n>   - child\n> - tail", 7,
@@ -331,14 +331,14 @@ fn multiline_rich_paste_uses_the_first_touching_list_owner() {
         ("-\n- tail", 0, "- X\n- Y\n- tail"),
     ] {
         let mut document = open(source.as_bytes(), Format::Markdown);
-        let mut expected = document.text().to_owned();
+        let mut expected = document.owned_text();
         expected.insert_str(at, "X\nY");
         let mut commands = paste_private_fragment(&mut document, &fragment, at);
         let saved = document.source_bytes();
         assert_eq!(saved, expected_source.as_bytes(), "{source:?}");
         let reopened = open(&saved, Format::Markdown);
-        assert_eq!(document.text(), expected, "{source:?}");
-        assert_eq!(reopened.text(), expected, "{source:?}");
+        assert_eq!(document.owned_text(), expected, "{source:?}");
+        assert_eq!(reopened.owned_text(), expected, "{source:?}");
         assert_eq!(document.projection().style_spans(), reopened.projection().style_spans());
         let shape = |document: &Document| {
             let mut owners = std::collections::HashMap::new();
@@ -369,7 +369,7 @@ fn linewise_rich_put_restores_deleted_empty_paragraphs_between_whitespace_separa
         ("# h\n \n \n \n- b", "# h\n \n- b", "# h\n \n- \n- b"),
     ] {
         let mut document = open(source.as_bytes(), Format::Markdown);
-        let expected_text = document.text().to_owned();
+        let expected_text = document.owned_text();
         let mut commands = CommandInterpreter::new();
         assert!(commands.set_cursor_from_pointer(&document, 2, BoundaryAffinity::Downstream, false));
         commands.handle(&mut document, InputEvent::key('d')).unwrap();
@@ -384,9 +384,9 @@ fn linewise_rich_put_restores_deleted_empty_paragraphs_between_whitespace_separa
         assert!(output.document_changed);
         assert_eq!(commands.register('"'), Some(&register));
         assert_eq!(document.source_bytes(), after_put.as_bytes());
-        assert_eq!(document.text(), expected_text);
+        assert_eq!(document.owned_text(), expected_text);
         let reopened = open(after_put.as_bytes(), Format::Markdown);
-        assert_eq!(document.text(), reopened.text());
+        assert_eq!(document.owned_text(), reopened.owned_text());
         assert_eq!(document.projection().style_spans(), reopened.projection().style_spans());
         commands.handle(&mut document, InputEvent::key('u')).unwrap();
         assert_eq!(document.source_bytes(), before_put.as_bytes());
@@ -408,7 +408,7 @@ fn enter_replacing_an_empty_paragraph_retains_whitespace_separator_boundaries() 
         ("# h\n \n \n \n- b", "# h\n \n \n\nb"),
     ] {
         let mut document = open(source.as_bytes(), Format::Markdown);
-        let expected_text = document.text().to_owned();
+        let expected_text = document.owned_text();
         let mut commands = CommandInterpreter::new();
         assert!(commands.set_cursor_from_pointer(&document, 2, BoundaryAffinity::Downstream, false));
         commands.handle(&mut document, InputEvent::key('i')).unwrap();
@@ -417,9 +417,9 @@ fn enter_replacing_an_empty_paragraph_retains_whitespace_separator_boundaries() 
         assert_eq!(output.status, CommandStatus::Complete);
         assert!(output.document_changed);
         assert_eq!(document.source_bytes(), expected.as_bytes());
-        assert_eq!(document.text(), expected_text);
+        assert_eq!(document.owned_text(), expected_text);
         let reopened = open(expected.as_bytes(), Format::Markdown);
-        assert_eq!(document.text(), reopened.text());
+        assert_eq!(document.owned_text(), reopened.owned_text());
         assert_eq!(document.projection().style_spans(), reopened.projection().style_spans());
         commands.handle(&mut document, InputEvent::Key(Key::Escape)).unwrap();
         exact_paste_history(&mut document, &mut commands, source.as_bytes(), expected.as_bytes());

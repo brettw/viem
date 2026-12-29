@@ -45,7 +45,7 @@ fn mermaid_fixture(format: Format) -> (Core<MockTextMeasurementProvider>, ViewId
     let document = Document::from_bytes(source.into_bytes(), Encoding::Utf8, format).unwrap();
     let mut core = Core::new(document);
     let view = core.add_view(MockTextMeasurementProvider::new(), 600., 240.);
-    let at = core.document.text().find("Writing").unwrap();
+    let at = core.document.owned_text().find("Writing").unwrap();
     core.handle(view, CoreEvent::PlaceCursor {
         document_revision: core.document.revision(), text_offset: at,
         affinity: BoundaryAffinity::Downstream, extend_selection: false,
@@ -83,7 +83,7 @@ fn history_keeps_a_visible_code_block_stationary() {
 fn history_reveals_the_whole_fitting_change_with_minimal_scrolling() {
     for native in [true, false] {
         let (mut core, view) = mermaid_fixture(Format::Markdown);
-        let start = core.document.text().find("graph LR").unwrap();
+        let start = core.document.owned_text().find("graph LR").unwrap();
         core.handle(view, CoreEvent::PlaceCursor {
             document_revision: core.document.revision(), text_offset: start,
             affinity: BoundaryAffinity::Downstream, extend_selection: false,
@@ -98,7 +98,7 @@ fn history_reveals_the_whole_fitting_change_with_minimal_scrolling() {
         core.handle(view, event).unwrap();
         let layout = core.layout(view).unwrap();
         let snapshot = layout.snapshot().unwrap();
-        let last = core.document.text().find("Editing --> Saving").unwrap();
+        let last = core.document.owned_text().find("Editing --> Saving").unwrap();
         let row = snapshot.rows.iter().find(|row| row.text_range.contains(&last)).unwrap();
         assert!((row.reveal_bounds().end - layout.viewport_top() - layout.height()).abs() < 0.01,
             "the final changed row should just fit: native={native}, bottom={}, top={}, height={}", row.reveal_bounds().end, layout.viewport_top(), layout.height());
@@ -113,7 +113,7 @@ fn distant_history_keeps_work_bounded_and_prioritizes_the_caret_for_a_tall_chang
         "long code block line\n".repeat(500), "After\n\n".repeat(10_000));
     let mut core = Core::new(Document::from_bytes(source.into_bytes(), Encoding::Utf8, Format::Markdown).unwrap());
     let view = core.add_view(MockTextMeasurementProvider::new(), 600., 240.);
-    let at = core.document.text().find("long code block line").unwrap() + "long code block line\n".len() * 250;
+    let at = core.document.owned_text().find("long code block line").unwrap() + "long code block line\n".len() * 250;
     core.handle(view, CoreEvent::PlaceCursor {
         document_revision: core.document.revision(), text_offset: at,
         affinity: BoundaryAffinity::Downstream, extend_selection: false,
@@ -142,7 +142,7 @@ fn undo_of_visible_inline_formatting_does_not_reveal_unrelated_paragraph_rows() 
     let mut core = Core::new(Document::from_bytes(source.into_bytes(), Encoding::Utf8, Format::Markdown).unwrap());
     let view = core.add_view(MockTextMeasurementProvider::new(), 600., 240.);
     core.handle(view, CoreEvent::Input(InputEvent::key('i'))).unwrap();
-    let at = core.document.text().find("word").unwrap();
+    let at = core.document.owned_text().find("word").unwrap();
     for (offset, extend) in [(at, false), (at + 4, true)] {
         core.handle(view, CoreEvent::PlaceCursor {
             document_revision: core.document.revision(), text_offset: offset,

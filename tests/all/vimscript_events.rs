@@ -105,7 +105,7 @@ fn native_lifecycle_events_match_names_and_keep_successful_prefix_on_error() {
     ex(&mut core, view, "autocmd BufWritePre *.txt call setline(1, 'saved')");
     let outcome = core.fire_autocmd(view, "BufWritePre", Some("/tmp/file.txt")).unwrap();
     assert_eq!(status(&outcome), CommandStatus::Complete);
-    assert_eq!(core.document().text(), "saved");
+    assert_eq!(core.document().owned_text(), "saved");
     ex(&mut core, view, "autocmd BufWritePost *.txt let g:saved = expand('<afile>')");
     core.fire_autocmd(view, "BufWritePost", Some("/tmp/file.txt")).unwrap();
     assert_eq!(messages(&ex(&mut core, view, "echo g:saved")), vec!["/tmp/file.txt"]);
@@ -165,11 +165,11 @@ fn yank_handlers_cannot_edit_text_and_black_hole_yanks_do_not_fire() {
     let (mut core, view) = editor("text");
     ex(&mut core, view, "autocmd TextYankPost * call setline(1, 'bad')");
     for c in "\"_yy".chars() { press(&mut core, view, InputEvent::key(c)); }
-    assert_eq!(core.document().text(), "text");
+    assert_eq!(core.document().owned_text(), "text");
     press(&mut core, view, InputEvent::key('y'));
     let outcome = press(&mut core, view, InputEvent::key('y'));
     assert!(error_text(&outcome).contains("E565"));
-    assert_eq!(core.document().text(), "text");
+    assert_eq!(core.document().owned_text(), "text");
 }
 
 #[test]
@@ -215,7 +215,7 @@ fn native_save_pre_rejects_host_effects_before_publishing_options_or_theme() {
                 ExFrontendRequest::File(_) | ExFrontendRequest::Window(_) | ExFrontendRequest::Application(_) | ExFrontendRequest::ScriptContinuation(_)
             ))), "{command}");
         assert_eq!(messages(&ex(&mut core, view, "echo &timeoutlen g:colors_name")), vec!["1000 before"], "{command}");
-        assert_eq!(core.document().text(), "old");
+        assert_eq!(core.document().owned_text(), "old");
         // The synchronous guard is retired even after an error.
         let ordinary = ex(&mut core, view, "set timeoutlen=42");
         assert!(ordinary.command.as_ref().and_then(|command| command.ex_outcome.as_ref()).is_some_and(|ex|
@@ -232,7 +232,7 @@ fn native_save_pre_keeps_core_edits_synchronous_and_callback_rejection_keeps_pen
     ex(&mut core, view, "autocmd BufWritePre * call setline(1, 'saved')");
     let outcome = core.fire_autocmd(view, "BufWritePre", None).unwrap();
     assert_eq!(status(&outcome), CommandStatus::Complete);
-    assert_eq!(core.document().text(), "saved");
+    assert_eq!(core.document().owned_text(), "saved");
     assert_eq!(messages(&ex(&mut core, view, "echo &ignorecase")), vec!["1"]);
 
     ex(&mut core, view, "autocmd FocusGained * let &timeoutlen = 2");

@@ -1715,7 +1715,7 @@ mod tests {
         style_spans: &[StyleSpan],
     ) -> Result<DocumentLayoutStyles, DocumentStyleError> {
         DocumentLayoutStyles::resolve_input(DocumentStyleInput {
-            text: projection.text(),
+            text: &projection.owned_text(),
             blocks,
             style_spans,
             style_sheet: sheet,
@@ -2060,7 +2060,7 @@ mod tests {
         assert_eq!(heading.style.size, 24.0);
         assert_eq!(heading.style.weight, 700.0);
 
-        let text = document.text();
+        let text = document.owned_text();
         let bold_start = text.find("bold").unwrap();
         let italic_start = text.find("italic").unwrap();
         let code_start = text.find("code").unwrap();
@@ -2093,8 +2093,8 @@ mod tests {
         )
         .unwrap();
         let projection = document.projection();
-        let start = projection.text().find("bold").unwrap();
-        let end = projection.text().find("last").unwrap() + "last".len();
+        let start = projection.owned_text().find("bold").unwrap();
+        let end = projection.owned_text().find("last").unwrap() + "last".len();
         let range = start..end;
 
         let blocks = projection.blocks();
@@ -2108,7 +2108,7 @@ mod tests {
             .cloned()
             .collect::<Vec<_>>();
         let oracle = DocumentLayoutStyles::resolve_input(DocumentStyleInput {
-            text: projection.text(),
+            text: &projection.owned_text(),
             blocks: &oracle_blocks,
             style_spans: &oracle_spans,
             style_sheet: projection.style_sheet(),

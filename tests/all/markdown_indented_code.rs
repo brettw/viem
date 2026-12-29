@@ -12,7 +12,7 @@ fn typing_on_blank_indented_code_lines_reopens_with_exact_history() {
     ] {
         for at in positions {
             let mut core = Core::new(open(source, Format::Markdown));
-            let mut expected = core.document().text().to_owned();
+            let mut expected = core.document().owned_text();
             expected.insert(at, 'x');
             let view = core.add_view(MockTextMeasurementProvider::new(), 700., 500.);
             core.handle(view, CoreEvent::PlaceCursor {
@@ -25,10 +25,10 @@ fn typing_on_blank_indented_code_lines_reopens_with_exact_history() {
                     assert!(matches!(command.status, CommandStatus::Complete | CommandStatus::Pending), "{at}: {:?}", command.status);
                 }
             }
-            assert_eq!(core.document().text(), expected);
+            assert_eq!(core.document().owned_text(), expected);
             let saved = core.document().source_bytes();
             let reopened = Document::from_bytes(saved.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-            assert_eq!(reopened.text(), expected, "saved {:?}", String::from_utf8_lossy(&saved));
+            assert_eq!(reopened.owned_text(), expected, "saved {:?}", String::from_utf8_lossy(&saved));
             assert_eq!(core.document().projection().style_spans(), reopened.projection().style_spans());
             core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo)).unwrap();
             assert_eq!(core.document().source_bytes(), source.as_bytes());
@@ -74,7 +74,7 @@ fn gfm_indented_code_preserves_literal_body_and_source() {
         ("- item\n\n    continuation", "item\ncontinuation", 0),
     ] {
         let doc = open(source, Format::Markdown);
-        assert_eq!(doc.text(), expected, "{source:?}");
+        assert_eq!(doc.owned_text(), expected, "{source:?}");
         assert_eq!(
             doc.projection()
                 .blocks()
@@ -127,11 +127,11 @@ fn indented_code_editing_preserves_encodings_endings_and_unrelated_source() {
                 ending,
             )
             .unwrap();
-            let at = doc.text().find("café").unwrap();
+            let at = doc.owned_text().find("café").unwrap();
             doc.replace(at..at, "*").unwrap();
             let mut expected = "Before\ncafé\nnext\nAfter".to_owned();
             expected.insert(at, '*');
-            assert_eq!(doc.text(), expected);
+            assert_eq!(doc.owned_text(), expected);
             let saved = doc.source_bytes();
             let reopened = Document::from_bytes_with_file_format(
                 saved.clone(),
@@ -140,7 +140,7 @@ fn indented_code_editing_preserves_encodings_endings_and_unrelated_source() {
                 ending,
             )
             .unwrap();
-            assert_eq!(reopened.text(), expected);
+            assert_eq!(reopened.owned_text(), expected);
             assert_eq!(reopened.projection().blocks()[1].style.0, "Code Block");
             assert!(doc.undo());
             assert_eq!(doc.source_bytes(), bytes);
@@ -158,20 +158,20 @@ fn indented_code_typing_breaks_deletion_and_toolbar_reopen_exactly() {
         for at in body.clone().chain(std::iter::once(body.end)) {
             for inserted in ["x", "*", "`", "\n", "x\ny"] {
                 let mut doc = open(source, Format::Markdown);
-                let mut expected = doc.text().to_owned();
+                let mut expected = doc.owned_text();
                 expected.insert_str(at, inserted);
                 doc.replace(at..at, inserted)
                     .unwrap_or_else(|e| panic!("{source:?} at {at} {inserted:?}: {e:?}"));
-                assert_eq!(doc.text(), expected);
+                assert_eq!(doc.owned_text(), expected);
                 let reopened =
                     Document::from_bytes(doc.source_bytes(), Encoding::Utf8, Format::Markdown)
                         .unwrap();
-                assert_eq!(reopened.text(), expected);
+                assert_eq!(reopened.owned_text(), expected);
                 assert_eq!(reopened.projection().blocks()[0].style.0, "Code Block");
                 assert!(doc.undo());
                 assert_eq!(doc.source_bytes(), source.as_bytes());
                 assert!(doc.redo());
-                assert_eq!(doc.text(), expected);
+                assert_eq!(doc.owned_text(), expected);
             }
         }
         for format in [Format::Markdown] {
@@ -205,7 +205,7 @@ fn clearing_indented_code_in_containers_removes_the_code_treatment() {
             }));
             let edited = doc.source_bytes();
             let reopened = Document::from_bytes(edited.clone(), Encoding::Utf8, format).unwrap();
-            assert_eq!(reopened.text(), doc.text());
+            assert_eq!(reopened.owned_text(), doc.owned_text());
             assert_eq!(reopened.projection().blocks()[0].kind, block.kind);
             assert_eq!(reopened.projection().blocks()[0].quote_depth, block.quote_depth);
             assert!(doc.undo());
@@ -227,13 +227,13 @@ fn indented_code_after_grammar_block_boundaries_stays_literal_and_editable() {
     ] {
         for format in [Format::Markdown] {
             let mut document = open(source, format);
-            if format == Format::Markdown { assert_eq!(document.text(), expected, "{source:?}"); }
+            if format == Format::Markdown { assert_eq!(document.owned_text(), expected, "{source:?}"); }
             assert_eq!(document.projection().blocks().last().unwrap().style.0, "Code Block", "{source:?} {format:?}");
-            let at = document.text().rfind('*').or_else(|| document.text().rfind('&')).unwrap();
+            let at = document.owned_text().rfind('*').or_else(|| document.owned_text().rfind('&')).unwrap();
             document.replace(at..at + 1, "").unwrap_or_else(|error| panic!("{source:?} {format:?}: {error:?}"));
             let saved = document.source_bytes();
             let fresh = Document::from_bytes(saved.clone(), Encoding::Utf8, format).unwrap();
-            assert_eq!(document.text(), fresh.text(), "{source:?} {format:?}");
+            assert_eq!(document.owned_text(), fresh.owned_text(), "{source:?} {format:?}");
             assert_eq!(document.projection().blocks().last().unwrap().style.0, "Code Block");
             assert!(document.undo());
             assert_eq!(document.source_bytes(), source.as_bytes());

@@ -1034,7 +1034,7 @@ mod tests {
         let mut document =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
-        let before = document.text().to_owned();
+        let before = document.owned_text();
         assert!(document
             .projection()
             .blocks()
@@ -1043,7 +1043,7 @@ mod tests {
         let at = before.find("child").unwrap();
         let transaction = document.prepare_list_indent(at..at, false).unwrap();
         document.commit_model_transaction(transaction).unwrap();
-        assert_eq!(document.text(), before);
+        assert_eq!(document.owned_text(), before);
         assert_eq!(
             document.source_bytes(),
             b"> ---\n> - parent\n>   - child\n> ---"

@@ -7,7 +7,7 @@ use viem_core::{Core, CoreEvent, Document};
 fn changing_the_last_word_of_a_link_after_a_cell_break_preserves_the_link() {
     let source = "| A | B |\n| - | - |\n| [x<br>&](<url>) | next |";
     let doc = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
-    let at = doc.text().find('&').unwrap();
+    let at = doc.owned_text().find('&').unwrap();
     let mut core = Core::new(doc);
     let view = core.add_view(MockTextMeasurementProvider::new(), 600., 240.);
     core.handle_with_layout(view, CoreEvent::PlaceCursor {
@@ -19,8 +19,8 @@ fn changing_the_last_word_of_a_link_after_a_cell_break_preserves_the_link() {
     }
     let edited = core.document().source_bytes();
     let fresh = Document::from_bytes(edited.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-    assert_eq!(fresh.text(), "A\nB\nx\n | \nnext");
-    assert_eq!(fresh.text(), core.document().text());
+    assert_eq!(fresh.owned_text(), "A\nB\nx\n | \nnext");
+    assert_eq!(fresh.owned_text(), core.document().owned_text());
     assert_eq!(fresh.link_at(fresh.text_point(at + 1).unwrap()).unwrap().as_deref(), Some("url"));
     assert!(edited.starts_with(source[..source.find('&').unwrap()].as_bytes()));
     assert!(edited.ends_with(b"](<url>) | next |"));
@@ -72,7 +72,7 @@ fn editing_keys_preserve_table_edges_without_backend_errors() {
                 )
                 .unwrap();
                 let at = if backward {
-                    document.text().find("after").unwrap()
+                    document.owned_text().find("after").unwrap()
                 } else {
                     "before".len()
                 };
@@ -155,7 +155,7 @@ fn insert_delete_motions_stop_at_cell_boundaries_but_delete_internal_breaks() {
             assert_eq!(core.document().revision(), revision);
         }
     }
-    let at = document.text().find('c').unwrap();
+    let at = document.owned_text().find('c').unwrap();
     let mut core = Core::new(document);
     let view = core.add_view(MockTextMeasurementProvider::new(), 700., 500.);
     core.handle_with_layout(view, CoreEvent::Input(InputEvent::key('i')))
@@ -197,7 +197,7 @@ fn backspace_after_a_table_still_removes_list_or_code_treatment() {
         let view = core.add_view(MockTextMeasurementProvider::new(), 700., 500.);
         core.handle_with_layout(view, CoreEvent::Input(InputEvent::key('i')))
             .unwrap();
-        let text = core.document().text().to_owned();
+        let text = core.document().owned_text();
         let at = text.find("item").unwrap();
         core.handle_with_layout(
             view,
@@ -211,7 +211,7 @@ fn backspace_after_a_table_still_removes_list_or_code_treatment() {
         .unwrap();
         core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(Key::Backspace)))
             .unwrap();
-        assert_eq!(core.document().text(), text);
+        assert_eq!(core.document().owned_text(), text);
         assert_eq!(
             core.document().source_bytes(),
             format!("{table}item").as_bytes()
@@ -221,7 +221,7 @@ fn backspace_after_a_table_still_removes_list_or_code_treatment() {
         let saved = core.document().source_bytes();
         let reopened =
             Document::from_bytes(saved.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-        assert_eq!(reopened.text(), text);
+        assert_eq!(reopened.owned_text(), text);
         core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(Key::Escape)))
             .unwrap();
         core.handle_with_layout(view, CoreEvent::Input(InputEvent::key('u')))

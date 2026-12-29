@@ -74,7 +74,7 @@ fn first_strong_edit_changes_the_gutter_and_reuses_unchanged_line_shaping() {
     }
     assert_eq!(original_x, leading_x(&document, true));
     let shaped = engine.provider().request_calls();
-    let at = document.text().find("שלום").unwrap();
+    let at = document.owned_text().find("שלום").unwrap();
     document.replace(at..at + "שלום".len(), "hello").unwrap();
     engine.relayout(&document, &mut view).unwrap();
     assert_eq!(
@@ -112,7 +112,7 @@ fn long_line_checkpoints_keep_the_initial_rtl_direction_without_recapturing_the_
     )
     .unwrap();
     assert!(request.captured_text_len() <= MAX_LONG_LINE_LAYOUT_SLICE_BYTES + 256);
-    assert!(request.captured_text_len() < document.text().len() / 4);
+    assert!(request.captured_text_len() < document.text_len() / 4);
     let candidate =
         compute_layout_job(&mut engine, &request, LayoutExecutionContext::WorkerPool).unwrap();
     let line = &candidate.regional_snapshot().lines()[0];

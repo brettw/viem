@@ -11,7 +11,7 @@ fn matches(document: &Document, pattern: &str) -> Vec<RegexMatch> {
         .unwrap()
         .find_all(
             &RegexInput::new(&snapshot),
-            0..document.text().len(),
+            0..document.text_len(),
             &mut RegexWork::new(RegexLimits::default()),
         )
         .unwrap()
@@ -238,7 +238,7 @@ fn every_regex_construct_and_vim_rejection_family_has_a_fixture() {
     ] {
         let d = doc(text);
         let found = matches(&d, pattern);
-        assert_eq!(&d.text()[found[0].range()], expected, "{pattern}");
+        assert_eq!(&d.owned_text()[found[0].range()], expected, "{pattern}");
     }
     for pattern in [
         r"\m", r"\M", r"\V", r"\c", r"\C", r"\(", r"\)", r"\=", r"\?", r"\|", r"\{2}", r"\}",

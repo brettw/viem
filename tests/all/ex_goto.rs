@@ -72,7 +72,7 @@ fn bare_line_address_past_eof_moves_to_last_file_line_and_reports_vim_diagnostic
             let mut commands = CommandInterpreter::new();
             let output = enter_ex(&mut commands, &mut document, "99");
             assert_eq!(output.status, CommandStatus::Complete);
-            assert_eq!(commands.cursor(), document.text().find('c').unwrap(), "{format:?}");
+            assert_eq!(commands.cursor(), document.owned_text().find('c').unwrap(), "{format:?}");
             assert!(output.ex_outcome.as_ref().unwrap().frontend_requests.iter().any(|request|
                 matches!(request, ExFrontendRequest::Info(ExInfoRequest::Message(message)) if message.contains("E16"))));
             let before = commands.cursor();

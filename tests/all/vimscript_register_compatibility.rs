@@ -49,11 +49,11 @@ fn semicolon_offsets_resolve_from_the_preceding_address() {
     let (mut core, view) = editor("one\ntwo\nthree\nfour\nfive\n");
     ex(&mut core, view, "command! -range Drop <line1>,<line2>delete _");
     ex(&mut core, view, "3;+1Drop");
-    assert_eq!(core.document().text(), "one\ntwo\nfive\n");
+    assert_eq!(core.document().owned_text(), "one\ntwo\nfive\n");
     keys(&mut core, view, "u");
-    assert_eq!(core.document().text(), "one\ntwo\nthree\nfour\nfive\n");
+    assert_eq!(core.document().owned_text(), "one\ntwo\nthree\nfour\nfive\n");
     press(&mut core, view, InputEvent::Key(Key::Ctrl('r')));
-    assert_eq!(core.document().text(), "one\ntwo\nfive\n");
+    assert_eq!(core.document().owned_text(), "one\ntwo\nfive\n");
 }
 
 #[test]
@@ -176,11 +176,11 @@ fn counted_block_puts_pad_declared_width_before_surviving_text() {
     ex(&mut core, view, "call setreg('a', ['x', 'y'], 'b4')");
     assert_eq!(messages(&ex(&mut core, view, "echo getregtype('a')")), ["^V4"]);
     keys(&mut core, view, "\"a2p");
-    assert_eq!(core.document().text(), "ax   x   b\ncy   y   d");
+    assert_eq!(core.document().owned_text(), "ax   x   b\ncy   y   d");
     keys(&mut core, view, "u");
-    assert_eq!(core.document().text(), "ab\ncd");
+    assert_eq!(core.document().owned_text(), "ab\ncd");
     press(&mut core, view, InputEvent::Key(Key::Ctrl('r')));
-    assert_eq!(core.document().text(), "ax   x   b\ncy   y   d");
+    assert_eq!(core.document().owned_text(), "ax   x   b\ncy   y   d");
 }
 
 #[test]
@@ -188,5 +188,5 @@ fn counted_block_puts_omit_only_the_last_copys_padding_at_line_end() {
     let (mut core, view) = editor("ab\ncd");
     ex(&mut core, view, "call setreg('a', ['x', 'y'], 'b4')");
     keys(&mut core, view, "$\"a2p");
-    assert_eq!(core.document().text(), "abx   x\ncdy   y");
+    assert_eq!(core.document().owned_text(), "abx   x\ncdy   y");
 }

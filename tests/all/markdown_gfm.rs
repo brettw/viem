@@ -29,7 +29,7 @@ fn gfm_inline_recognition_and_reference_labels() {
         ),
     ] {
         let doc = open(source);
-        assert_eq!(doc.text(), expected, "{source:?}");
+        assert_eq!(doc.owned_text(), expected, "{source:?}");
         assert_eq!(doc.source_bytes(), source.as_bytes());
     }
     let doc = open("![alt](image.png) <!-- comment --> ~~old~~");
@@ -61,7 +61,7 @@ fn gfm_block_recognition() {
         ("Before\n\n---\n\nAfter", "Before\n\nAfter"),
     ] {
         let doc = open(source);
-        assert_eq!(doc.text(), expected, "{source:?}");
+        assert_eq!(doc.owned_text(), expected, "{source:?}");
         assert_eq!(doc.source_bytes(), source.as_bytes());
     }
     let doc = open("- # Title\n- tail");
@@ -97,7 +97,7 @@ fn passive_html_and_comments() {
         ),
     ] {
         let doc = open(source);
-        assert_eq!(doc.text(), expected, "{source:?}");
+        assert_eq!(doc.owned_text(), expected, "{source:?}");
         assert_eq!(doc.source_bytes(), source.as_bytes());
     }
     for source in [
@@ -155,7 +155,7 @@ fn autolinks_resolve_and_stop_at_punctuation() {
         for format in [Format::Markdown] {
             let doc =
                 Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, format).unwrap();
-            let at = doc.text().find(label).unwrap();
+            let at = doc.owned_text().find(label).unwrap();
             assert_eq!(
                 doc.link_at(doc.text_point(at).unwrap()).unwrap().as_deref(),
                 Some(destination),
@@ -185,24 +185,24 @@ fn new_syntax_accepts_edits_reopens_and_undoes_exactly() {
     ] {
         let original = open(source);
         for at in original
-            .text()
+            .owned_text()
             .char_indices()
             .map(|(at, _)| at)
-            .chain(std::iter::once(original.text().len()))
+            .chain(std::iter::once(original.text_len()))
         {
             let mut doc = open(source);
-            let mut expected = doc.text().to_owned();
+            let mut expected = doc.owned_text();
             expected.insert(at, 'X');
             doc.replace(at..at, "X")
                 .unwrap_or_else(|error| panic!("{source:?} at {at}: {error:?}"));
-            assert_eq!(doc.text(), expected);
+            assert_eq!(doc.owned_text(), expected);
             let reopened =
                 Document::from_bytes(doc.source_bytes(), Encoding::Utf8, Format::Markdown).unwrap();
-            assert_eq!(reopened.text(), expected);
+            assert_eq!(reopened.owned_text(), expected);
             assert!(doc.undo());
             assert_eq!(doc.source_bytes(), source.as_bytes());
             assert!(doc.redo());
-            assert_eq!(doc.text(), expected);
+            assert_eq!(doc.owned_text(), expected);
         }
     }
 }
@@ -254,7 +254,7 @@ fn quote_rules_and_loose_lists_invalidate_layout_and_keep_large_documents_local(
             .advance
             < width
     );
-    let at = core.document().text().find("inner").unwrap();
+    let at = core.document().owned_text().find("inner").unwrap();
     core.handle(
         view,
         CoreEvent::PlaceCursor {
@@ -301,7 +301,7 @@ fn reference_style_is_light_purple_and_definition_edits_refresh_other_paragraphs
         Format::Markdown,
     )
     .unwrap();
-    let at = doc.text().rfind("label").unwrap();
+    let at = doc.owned_text().rfind("label").unwrap();
     doc.replace(at..at + 5, "other").unwrap();
     let fresh = Document::from_bytes(doc.source_bytes(), Encoding::Utf8, Format::Markdown).unwrap();
     assert_eq!(
@@ -314,9 +314,9 @@ fn reference_style_is_light_purple_and_definition_edits_refresh_other_paragraphs
 fn multi_character_entities_remain_editable_and_share_one_source_rewrite() {
     use viem_core::document::{ModelRequest, TextEdit};
     let mut doc = open("a &fjlig; b");
-    assert_eq!(doc.text(), "a fj b");
+    assert_eq!(doc.owned_text(), "a fj b");
     doc.replace(3..3, "X").unwrap();
-    assert_eq!(doc.text(), "a fXj b");
+    assert_eq!(doc.owned_text(), "a fXj b");
     assert!(doc.undo());
     doc.apply_model_request(ModelRequest::ApplyTextEdits {
         document: doc.id(),
@@ -324,9 +324,9 @@ fn multi_character_entities_remain_editable_and_share_one_source_rewrite() {
         edits: vec![TextEdit::new(2..3, "F"), TextEdit::new(3..4, "J")],
     })
     .unwrap();
-    assert_eq!(doc.text(), "a FJ b");
+    assert_eq!(doc.owned_text(), "a FJ b");
     assert_eq!(
-        open(&String::from_utf8(doc.source_bytes()).unwrap()).text(),
+        open(&String::from_utf8(doc.source_bytes()).unwrap()).owned_text(),
         "a FJ b"
     );
     assert!(doc.undo());
@@ -348,12 +348,12 @@ fn demo_loads_in_both_views_and_lays_out_without_changing_source() {
         assert_eq!(core.document().source_bytes(), source.as_bytes());
         assert!(core
             .document()
-            .text()
+            .owned_text()
             .contains("Unsupported GitHub features"));
         let images = core
             .document()
             .projection()
-            .inline_images_for_region(&(0..core.document().text().len()));
+            .inline_images_for_region(&(0..core.document().text_len()));
         assert!(!images.is_empty());
     }
 }
@@ -377,19 +377,19 @@ fn editing_a_rule_preserves_surrounding_paragraph_boundaries() {
             .start;
         for inserted in ["X", " ", "\n", "x\ny"] {
             let mut doc = open(source);
-            let mut expected = original.text().to_owned();
+            let mut expected = original.owned_text();
             expected.insert_str(at, inserted);
             doc.replace(at..at, inserted)
                 .unwrap_or_else(|error| panic!("{source:?} {inserted:?}: {error:?}"));
-            assert_eq!(doc.text(), expected);
+            assert_eq!(doc.owned_text(), expected);
             assert_eq!(
-                open(&String::from_utf8(doc.source_bytes()).unwrap()).text(),
+                open(&String::from_utf8(doc.source_bytes()).unwrap()).owned_text(),
                 expected
             );
             assert!(doc.undo());
             assert_eq!(doc.source_bytes(), source.as_bytes());
             assert!(doc.redo());
-            assert_eq!(doc.text(), expected);
+            assert_eq!(doc.owned_text(), expected);
         }
     }
 }

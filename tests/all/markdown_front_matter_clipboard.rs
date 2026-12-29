@@ -28,7 +28,7 @@ fn paste(document: &mut Document, at: usize, fragment: &ClipboardFragment) {
     ).unwrap_or_else(|error| panic!(
         "paste failed: {error:?}; encoding={} file_format={} plain_text={} source_text={} source_prefix={:?} destination={:?}",
         value["encoding"], value["file_format"], value["plain_text"], value["source_text"],
-        value["source_bytes"].as_array().map(|bytes| &bytes[..bytes.len().min(8)]), document.text(),
+        value["source_bytes"].as_array().map(|bytes| &bytes[..bytes.len().min(8)]), document.owned_text(),
     ));
     assert_eq!(result.status, CommandStatus::Complete);
     assert!(result.document_changed);
@@ -36,7 +36,7 @@ fn paste(document: &mut Document, at: usize, fragment: &ClipboardFragment) {
 }
 
 fn assert_code_copy(document: &Document, expected: &str) {
-    assert_eq!(document.text(), expected);
+    assert_eq!(document.owned_text(), expected);
     assert!(document.projection().blocks().iter().all(|block| !block.is_front_matter()));
     let block = &document.projection().blocks()[0];
     assert_eq!(block.style.0, "Code Block");
@@ -54,7 +54,7 @@ fn whole_front_matter_clipboard_pastes_as_yaml_code_with_original_encoded_body()
                 let normalized = format!("---\n{body}\n---");
                 let original = fixture.bytes(&normalized);
                 let donor = fixture.open(&normalized);
-                let fragment = donor.clipboard_fragment(0..donor.text().len()).unwrap();
+                let fragment = donor.clipboard_fragment(0..donor.text_len()).unwrap();
                 let mut target = Document::from_bytes_with_file_format(Vec::new(), encoding, Format::Markdown, file_format).unwrap();
                 paste(&mut target, 0, &fragment);
                 assert_code_copy(&target, body);
@@ -74,10 +74,10 @@ fn whole_front_matter_clipboard_pastes_as_yaml_code_with_original_encoded_body()
 fn whole_document_clipboard_preserves_prose_after_the_converted_metadata_owner() {
     let source = "--- \t\nname: example\n---\t\n\n# Heading\n\n__untouched__ prose\n";
     let donor = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
-    let fragment = donor.clipboard_fragment(0..donor.text().len()).unwrap();
+    let fragment = donor.clipboard_fragment(0..donor.text_len()).unwrap();
     let mut target = Document::from_bytes(Vec::new(), Encoding::Utf8, Format::Markdown).unwrap();
     paste(&mut target, 0, &fragment);
-    assert_eq!(target.text(), donor.text());
+    assert_eq!(target.owned_text(), donor.owned_text());
     assert_eq!(target.source_bytes(), b"```yaml\nname: example\n```\n\n# Heading\n\n__untouched__ prose\n");
     assert!(target.projection().blocks().iter().all(|block| !block.is_front_matter()));
     assert_eq!(donor.source_bytes(), source.as_bytes());
@@ -89,7 +89,7 @@ fn metadata_owner_and_partial_copies_paste_into_empty_documents_as_yaml_code() {
     let donor = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
     let owner = donor.projection().blocks()[0].range.clone();
     for range in [owner, 6..15, 6.."name: `literal`\nvalue: **literal**".len()] {
-        let copied = donor.text()[range.clone()].to_owned();
+        let copied = donor.owned_text()[range.clone()].to_owned();
         let fragment = donor.clipboard_fragment(range).unwrap();
         let mut target = Document::from_bytes(Vec::new(), Encoding::Utf8, Format::Markdown).unwrap();
         paste(&mut target, 0, &fragment);
@@ -109,16 +109,16 @@ fn metadata_owner_and_partial_copies_paste_into_empty_documents_as_yaml_code() {
 fn metadata_and_following_prose_partial_copy_keeps_the_code_owner() {
     let source = "---\nname: example\nvalue: **literal**\n---\n\nTail __styled__\n\nUnselected";
     let donor = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
-    let end = donor.text().find("\nUnselected").unwrap();
+    let end = donor.owned_text().find("\nUnselected").unwrap();
     for start in [0, 6] {
-        let copied = &donor.text()[start..end];
+        let copied = &donor.owned_text()[start..end];
         let fragment = donor.clipboard_fragment(start..end).unwrap();
         let mut target = Document::from_bytes(Vec::new(), Encoding::Utf8, Format::Markdown).unwrap();
         paste(&mut target, 0, &fragment);
         assert_code_copy(&target, copied);
         assert!(String::from_utf8(target.source_bytes()).unwrap().ends_with("Tail __styled__"));
         let reopened = Document::from_bytes(target.source_bytes(), Encoding::Utf8, Format::Markdown).unwrap();
-        assert_eq!(reopened.text(), copied);
+        assert_eq!(reopened.owned_text(), copied);
     }
     assert_eq!(donor.source_bytes(), source.as_bytes());
 }
@@ -128,14 +128,14 @@ fn single_line_metadata_copies_preserve_literal_text_when_pasted_into_prose() {
     for copied in ["name: example", " `literal` ", "````", "**literal**"] {
         let source = format!("---\n{copied}\n---");
         let donor = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
-        let fragment = donor.clipboard_fragment(0..donor.text().len()).unwrap();
+        let fragment = donor.clipboard_fragment(0..donor.text_len()).unwrap();
         let mut target = Document::from_bytes(b"before after".to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
         paste(&mut target, 7, &fragment);
-        assert_eq!(target.text(), format!("before {copied}after"));
+        assert_eq!(target.owned_text(), format!("before {copied}after"));
         assert!(target.projection().blocks().iter().all(|block| !block.is_front_matter()));
         let saved = target.source_bytes();
         let reopened = Document::from_bytes(saved.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-        assert_eq!(reopened.text(), target.text());
+        assert_eq!(reopened.owned_text(), target.owned_text());
         assert!(target.undo());
         assert_eq!(target.source_bytes(), b"before after");
         assert!(target.redo());
@@ -149,7 +149,7 @@ fn source_view_clipboard_keeps_front_matter_bytes_literal() {
     for encoding in [Encoding::Utf8, Encoding::Utf16Le, Encoding::Utf16Be] {
         let original = encoded(source, encoding);
         let donor = Document::from_bytes_with_file_format(original.clone(), encoding, Format::Code, FileFormat::Dos).unwrap();
-        let fragment = donor.clipboard_fragment(0..donor.text().len()).unwrap();
+        let fragment = donor.clipboard_fragment(0..donor.text_len()).unwrap();
         let exported: serde_json::Value = serde_json::from_str(fragment.json()).unwrap();
         let bytes: Vec<u8> = serde_json::from_value(exported["source_bytes"].clone()).unwrap();
         assert_eq!(bytes, original);
@@ -164,7 +164,7 @@ fn whole_metadata_clipboard_distinguishes_bom_metadata_from_visible_feff_content
             let body = "\u{feff}name: example";
             let source = encoded(&format!("{prefix}---\n{body}\n---"), encoding);
             let donor = Document::from_bytes(source, encoding, Format::Markdown).unwrap();
-            let fragment = donor.clipboard_fragment(0..donor.text().len()).unwrap();
+            let fragment = donor.clipboard_fragment(0..donor.text_len()).unwrap();
             let original = encoded(target_prefix, encoding);
             let mut target = Document::from_bytes(original.clone(), encoding, Format::Markdown).unwrap();
             paste(&mut target, 0, &fragment);

@@ -78,7 +78,7 @@ fn styled_replace_backspace_restores_each_original_grapheme_and_exact_source() {
         )
         .unwrap();
         assert_eq!(
-            reopened.text(),
+            reopened.owned_text(),
             "abrd",
             "{format:?}: source {:?}",
             String::from_utf8_lossy(&core.document().source_bytes())
@@ -141,7 +141,7 @@ fn styled_replace_batch_is_atomic_but_backspace_restores_one_grapheme() {
             format,
         )
         .unwrap();
-        assert_eq!(reopened.text(), "éord", "{format:?}");
+        assert_eq!(reopened.owned_text(), "éord", "{format:?}");
         key(&mut core, view, Key::Backspace);
         assert_eq!(
             core.document().source_bytes(),
@@ -181,8 +181,8 @@ fn pointer_and_external_edits_invalidate_recorded_replace_frontiers() {
     core.handle(other, CoreEvent::Input(InputEvent::text("X")))
         .unwrap();
     key(&mut core, view, Key::Backspace);
-    assert!(core.document().text().starts_with('X'));
-    assert!(!core.document().text().contains('w'));
+    assert!(core.document().owned_text().starts_with('X'));
+    assert!(!core.document().owned_text().contains('w'));
     let document_revision = core.document().revision();
     core.handle(
         view,
@@ -195,7 +195,7 @@ fn pointer_and_external_edits_invalidate_recorded_replace_frontiers() {
     )
     .unwrap();
     key(&mut core, view, Key::Backspace);
-    assert!(!core.document().text().contains('w'));
+    assert!(!core.document().owned_text().contains('w'));
 }
 
 #[test]
@@ -228,7 +228,7 @@ fn styled_replace_counts_backspace_and_dot_keep_one_undo_unit() {
             format,
         )
         .unwrap();
-        assert_eq!(reopened.text(), "aaad", "{format:?}");
+        assert_eq!(reopened.owned_text(), "aaad", "{format:?}");
         let after_count = core.document().source_bytes();
         key(&mut core, view, Key::Char('.'));
         core.handle(
@@ -261,13 +261,13 @@ fn latin1_styled_markdown_replace_uses_escapes_and_restores_each_grapheme() {
     key(&mut core, view, Key::Char('a'));
     let before = core.document().source_bytes();
     core.handle(view, CoreEvent::Input(InputEvent::text("b猫"))).unwrap();
-    assert_eq!(core.document().text(), "ab猫d");
+    assert_eq!(core.document().owned_text(), "ab猫d");
     let reopened = Document::from_bytes(core.document().source_bytes(), Encoding::Latin1, Format::Markdown).unwrap();
-    assert_eq!(reopened.text(), core.document().text());
+    assert_eq!(reopened.owned_text(), core.document().owned_text());
     assert_eq!(DocumentLayoutStyles::semantic_character_at(reopened.projection(), 2, false).unwrap().slant,
         viem_core::document::FontSlant::Italic);
     key(&mut core, view, Key::Backspace);
-    assert_eq!(core.document().text(), "abrd");
+    assert_eq!(core.document().owned_text(), "abrd");
     key(&mut core, view, Key::Backspace);
     assert_eq!(core.document().source_bytes(), before);
     key(&mut core, view, Key::Backspace);

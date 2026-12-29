@@ -71,7 +71,7 @@ fn middle_click_interprets_markdown_at_the_hit() {
     let outcome = pointer_paste(&mut core, view, 5, "**bold**").unwrap();
     assert!(outcome.document_changed);
     assert_eq!(core.document.source_bytes(), b"left **bold**right");
-    assert_eq!(core.document.text(), "left boldright");
+    assert_eq!(core.document.owned_text(), "left boldright");
 }
 
 #[test]
@@ -144,13 +144,13 @@ fn block_fixture(middle: &str) -> (Core<MockTextMeasurementProvider>, ViewId) {
     let at = core.document.projection().blocks().iter()
         .find(|block| block.style.is_code_block())
         .map(|block| block.range.start)
-        .unwrap_or_else(|| core.document.text().find("Target").unwrap());
+        .unwrap_or_else(|| core.document.owned_text().find("Target").unwrap());
     let view = core.add_view(MockTextMeasurementProvider::new(), 600., 400.);
     core.handle(view, CoreEvent::PlaceCursor {
         document_revision: core.document.revision(), text_offset: at,
         affinity: BoundaryAffinity::Downstream, extend_selection: false,
     }).unwrap();
-    let landmark = core.document.text().find("Landmark").unwrap();
+    let landmark = core.document.owned_text().find("Landmark").unwrap();
     let snapshot = core.layout(view).unwrap().snapshot().unwrap();
     let geometry = snapshot.logical_endpoint_geometry(landmark, BoundaryAffinity::Downstream).unwrap();
     let top = snapshot.rows[geometry.row_index].baseline - 40.;
@@ -161,7 +161,7 @@ fn block_fixture(middle: &str) -> (Core<MockTextMeasurementProvider>, ViewId) {
 }
 
 fn landmark_baseline(core: &Core<MockTextMeasurementProvider>, view: ViewId) -> f32 {
-    let at = core.document.text().find("Landmark").unwrap();
+    let at = core.document.owned_text().find("Landmark").unwrap();
     let layout = core.layout(view).unwrap();
     let snapshot = layout.snapshot().unwrap();
     let geometry = snapshot.logical_endpoint_geometry(at, BoundaryAffinity::Downstream).unwrap();
@@ -193,7 +193,7 @@ fn visible_line_edits_and_their_undo_and_redo_keep_the_regular_view_stationary()
             let mut core = Core::new(document);
             let view = core.add_view(MockTextMeasurementProvider::new(), 320., 120.);
             core.handle(view, CoreEvent::PlaceCursor {
-                document_revision: core.document.revision(), text_offset: core.document.text().find("Edit").unwrap(),
+                document_revision: core.document.revision(), text_offset: core.document.owned_text().find("Edit").unwrap(),
                 affinity: BoundaryAffinity::Downstream, extend_selection: false,
             }).unwrap();
             let top = caret_row(&core, view).y - 48.5;
@@ -224,7 +224,7 @@ fn a_distant_addressed_delete_reveals_the_result_at_the_nearest_viewport_edge() 
         let insets = crate::layout::EdgeInsets { top: 7., bottom: 12., ..Default::default() };
         core.set_view_insets(view, insets).unwrap();
         core.handle(view, CoreEvent::PlaceCursor {
-            document_revision: core.document.revision(), text_offset: core.document.text().find("Line 40").unwrap(),
+            document_revision: core.document.revision(), text_offset: core.document.owned_text().find("Line 40").unwrap(),
             affinity: BoundaryAffinity::Downstream, extend_selection: false,
         }).unwrap();
         let top = caret_row(&core, view).y - 50.;
@@ -263,7 +263,7 @@ fn deleting_at_a_scrolled_away_caret_in_a_wrapped_line_reveals_the_edited_slice(
     assert!(!core.layout(view).unwrap().snapshot().unwrap().coverage.contains_text_offset(at));
     let outcome = core.handle_with_layout(view, CoreEvent::Input(InputEvent::key('x'))).unwrap();
     assert!(outcome.document_changed);
-    assert!(core.document.text()[at..].starts_with("ord "));
+    assert!(core.document.owned_text()[at..].starts_with("ord "));
     let layout = core.layout(view).unwrap();
     assert!((caret_row(&core, view).reveal_bounds().end - layout.viewport_top() - layout.height()).abs() < 0.05);
 }
@@ -364,12 +364,12 @@ fn explicit_code_sheet_change_supersedes_pending_syntax_baseline_even_with_compl
         core.set_syntax_provider_factory(Arc::new(|| Box::new(DeferredProvider)));
         core.set_code_language(crate::document::syntax::detection::LanguageSelection::None);
         let view = core.add_view(MockTextMeasurementProvider::new(), 600., 400.);
-        let at = core.document.text().find("Editing").unwrap();
+        let at = core.document.owned_text().find("Editing").unwrap();
         core.handle(view, CoreEvent::PlaceCursor {
             document_revision: core.document.revision(), text_offset: at,
             affinity: BoundaryAffinity::Downstream, extend_selection: false,
         }).unwrap();
-        let landmark = core.document.text().find("Landmark").unwrap();
+        let landmark = core.document.owned_text().find("Landmark").unwrap();
         let snapshot = core.layout(view).unwrap().snapshot().unwrap();
         let geometry = snapshot.logical_endpoint_geometry(landmark, BoundaryAffinity::Downstream).unwrap();
         let top = snapshot.rows[geometry.row_index].y;

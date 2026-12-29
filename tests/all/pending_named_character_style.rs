@@ -48,7 +48,7 @@ fn assign(core: &mut Editor, view: ViewId, style: &str) {
 }
 
 fn named_at(document: &Document, range: Range<usize>, name: &str) {
-    for (offset, _) in document.text()[range.clone()].char_indices() {
+    for (offset, _) in document.owned_text()[range.clone()].char_indices() {
         let at = range.start + offset;
         assert!(
             document.projection().style_spans().iter().any(|span| {
@@ -107,7 +107,7 @@ fn named_choice_is_pending_in_normal_insert_and_replace_until_text_commits() {
             key(&mut core, view, Key::Escape);
             let after = core.document().source_bytes();
             let reopened = Document::from_bytes(after.clone(), Encoding::Utf8, format).unwrap();
-            assert_eq!(reopened.text(), core.document().text());
+            assert_eq!(reopened.owned_text(), core.document().owned_text());
             named_at(&reopened, at..at + "é👩‍💻".len(), name);
             key(&mut core, view, Key::Char('u'));
             assert_eq!(core.document().source_bytes(), source.as_bytes());
@@ -165,7 +165,7 @@ fn named_choice_replays_with_dot_and_resets_on_normal_movement() {
     key(&mut core, view, Key::Escape);
     key(&mut core, view, Key::DocumentEnd);
     key(&mut core, view, Key::Char('.'));
-    assert_eq!(core.document().text(), "XworXd");
+    assert_eq!(core.document().owned_text(), "XworXd");
     named_at(core.document(), 0..1, "Code");
     named_at(core.document(), 4..5, "Code");
 }
@@ -212,7 +212,7 @@ fn selected_text_assignment_changes_only_the_selection_and_does_not_start_typing
     key(&mut core, view, Key::Char('l'));
     assign(&mut core, view, "Code");
     named_at(core.document(), 0..2, "Code");
-    assert_eq!(core.document().text(), "word");
+    assert_eq!(core.document().owned_text(), "word");
     assert!(core
         .document()
         .projection()

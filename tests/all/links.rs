@@ -28,7 +28,7 @@ fn markdown_wysiwyg_shows_only_label_with_link_and_inline_styles() {
         "before [**bold** and `code`](https://example.test/) after",
         Format::Markdown,
     );
-    assert_eq!(document.text(), "before bold and code after");
+    assert_eq!(document.owned_text(), "before bold and code after");
     assert_eq!(link_ranges(&document), vec![7..20]);
     for offset in 7..20 {
         assert_eq!(
@@ -94,7 +94,7 @@ fn code_images_escaped_openers_and_invalid_links_remain_literal() {
         for format in [Format::Markdown] {
             let document = document(source, format);
             assert!(link_ranges(&document).is_empty(), "{source:?} {format:?}");
-            for (at, _) in document.text().char_indices() {
+            for (at, _) in document.owned_text().char_indices() {
                 assert_eq!(destination(&document, at), None, "{source:?} at {at}");
             }
         }
@@ -127,7 +127,7 @@ fn links_validate_snapshot_and_document_identity_before_lookup() {
         destination(&document, 8).as_deref(),
         Some("https://example.test/")
     );
-    assert_eq!(destination(&document, document.text().len()), None);
+    assert_eq!(destination(&document, document.text_len()), None);
 }
 
 #[test]
@@ -151,7 +151,7 @@ fn link_queries_map_normalized_newlines_and_non_utf8_source_bytes() {
                 _ => unreachable!(),
             };
             let document = Document::from_bytes(bytes.clone(), encoding, format).unwrap();
-            let at = document.text().rfind("café").unwrap();
+            let at = document.owned_text().rfind("café").unwrap();
             assert_eq!(
                 destination(&document, at).as_deref(),
                 Some("https://example.test/café?x=1&y=2"),
@@ -168,7 +168,7 @@ fn malformed_prior_paragraph_cannot_override_the_actual_link_destination() {
         "[unclosed\n\n[real](https://real.test/)](https://wrong.test/)",
         Format::Markdown,
     );
-    let at = document.text().find("real").unwrap();
+    let at = document.owned_text().find("real").unwrap();
     assert_eq!(
         destination(&document, at).as_deref(),
         Some("https://real.test/")
@@ -184,7 +184,7 @@ fn link_style_defaults_are_blue_underlined_and_not_applied_to_neighbors() {
         ),
     ] {
         let document = document(source, format);
-        let at = document.text().find("label").unwrap();
+        let at = document.owned_text().find("label").unwrap();
         let style = DocumentLayoutStyles::character_at(document.projection(), at, false).unwrap();
         assert!(style.underline, "{format:?}");
         assert_eq!(
@@ -212,7 +212,7 @@ fn code_delimiters_cannot_create_an_outer_link_during_destination_lookup() {
     ] {
         for format in [Format::Markdown] {
             let document = document(source, format);
-            let at = document.text().find("real").unwrap();
+            let at = document.owned_text().find("real").unwrap();
             assert_eq!(
                 destination(&document, at).as_deref(),
                 Some("https://good.test/"),
@@ -230,13 +230,13 @@ fn nested_links_reject_the_outer_construct_but_code_labels_do_not() {
             "[[inner](https://inner.test/)](https://outer.test/)",
         ] {
             let document = document(source, format);
-            let at = document.text().find("inner").unwrap();
+            let at = document.owned_text().find("inner").unwrap();
             assert_eq!(
                 destination(&document, at).as_deref(),
                 Some("https://inner.test/"),
                 "{source:?} {format:?}"
             );
-            if let Some(at) = document.text().find("outer ") {
+            if let Some(at) = document.owned_text().find("outer ") {
                 assert_eq!(destination(&document, at).as_deref(), None);
             }
         }
@@ -244,7 +244,7 @@ fn nested_links_reject_the_outer_construct_but_code_labels_do_not() {
             "[`[fake](https://wrong.test/)`](https://real.test/)",
             format,
         );
-        let at = document.text().find("fake").unwrap();
+        let at = document.owned_text().find("fake").unwrap();
         assert_eq!(
             destination(&document, at).as_deref(),
             Some("https://real.test/"),
@@ -258,13 +258,13 @@ fn physical_multiline_link_labels_resolve_in_both_markdown_modes() {
     let source = "before [multi\nline](https://example.test/) after";
     for format in [Format::Markdown] {
         let document = document(source, format);
-        let at = document.text().find("multi").unwrap();
+        let at = document.owned_text().find("multi").unwrap();
         assert_eq!(
             destination(&document, at).as_deref(),
             Some("https://example.test/"),
             "{format:?}"
         );
-        let at = document.text().find("line").unwrap();
+        let at = document.owned_text().find("line").unwrap();
         assert_eq!(
             destination(&document, at).as_deref(),
             Some("https://example.test/"),
@@ -396,7 +396,7 @@ fn large_link_document_captures_and_shapes_only_requested_viewports() {
             .any(|run| run.paint.underline && run.paint.foreground.blue == 1.0));
         assert!(engine.provider().request_calls() - before <= 8);
     }
-    let at = document.text().find("link 1999").unwrap();
+    let at = document.owned_text().find("link 1999").unwrap();
     assert_eq!(
         destination(&document, at).as_deref(),
         Some("https://example.test/1999")
@@ -430,14 +430,14 @@ fn deleting_link_style_never_leaves_an_undefined_layout_reference() {
         engine.relayout(&document, &mut view).unwrap();
         assert_eq!(document.source_bytes(), source.as_bytes());
         assert!(document.undo());
-        let at = document.text().find("label").unwrap();
+        let at = document.owned_text().find("label").unwrap();
         assert!(
             DocumentLayoutStyles::character_at(document.projection(), at, false)
                 .unwrap()
                 .underline
         );
         assert!(document.redo());
-        let at = document.text().find("tail").unwrap();
+        let at = document.owned_text().find("tail").unwrap();
         document.replace(at..at + 1, "T").unwrap();
         assert!(
             DocumentLayoutStyles::resolve(document.projection()).is_ok(),
@@ -484,7 +484,7 @@ fn deleted_link_appearance_survives_core_viewport_capture_install_and_edit() {
         let mut worker = LayoutEngine::new(MockTextMeasurementProvider::new());
         for edited in [false, true] {
             if edited {
-                let tail = core.document().text().find("tail").unwrap();
+                let tail = core.document().owned_text().find("tail").unwrap();
                 core.handle(
                     view,
                     CoreEvent::PlaceCursor {
@@ -496,7 +496,7 @@ fn deleted_link_appearance_survives_core_viewport_capture_install_and_edit() {
                 )
                 .unwrap();
                 for ch in "rT".chars() { core.handle(view, CoreEvent::Input(InputEvent::key(ch))).unwrap(); }
-                assert!(core.document().text().contains("Tail"));
+                assert!(core.document().owned_text().contains("Tail"));
             }
             let lines = core.document().projection().hard_line_count();
             let request = core
@@ -516,7 +516,7 @@ fn deleted_link_appearance_survives_core_viewport_capture_install_and_edit() {
             let snapshot = core.layout(view).unwrap().snapshot().unwrap();
             assert!(!snapshot.rows.is_empty());
             assert_eq!(snapshot.coverage.hard_lines(), 0..lines);
-            let label = core.document().text().find("label").unwrap();
+            let label = core.document().owned_text().find("label").unwrap();
             assert_eq!(
                 destination(core.document(), label).as_deref(),
                 Some("https://example.test/")

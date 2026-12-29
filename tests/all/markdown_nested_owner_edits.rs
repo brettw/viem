@@ -104,16 +104,16 @@ fn exercise_selection(
             return Err(format!("{context}: {outcome:?}"));
         }
     }
-    if core.document().text() != expected {
+    if core.document().owned_text() != expected {
         return Err(format!(
             "{context}: expected{expected:?}, actual{:?}, source={:?}",
-            core.document().text(),
+            core.document().owned_text(),
             String::from_utf8_lossy(&core.document().source_bytes())
         ));
     }
     let saved = core.document().source_bytes();
     let reopened = Document::from_bytes(saved.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-    assert_eq!(reopened.text(), expected, "{context}");
+    assert_eq!(reopened.owned_text(), expected, "{context}");
     assert_eq!(
         shape(core.document()),
         shape(&reopened),
@@ -162,7 +162,7 @@ fn deleting_nested_item_rows_preserves_surviving_descendants() {
                 assert_eq!(blocks.len(), expected.lines().count());
                 for block in &blocks {
                     let retained = &expected[block.range.clone()];
-                    let old_at = original.text().find(retained).unwrap();
+                    let old_at = original.owned_text().find(retained).unwrap();
                     let old = original
                         .projection()
                         .blocks()
@@ -256,7 +256,7 @@ fn removing_list_treatment_preserves_a_contained_table() {
         "- item\n\n  | a | b | c | d |\n  |---|---|---|---|\n  | 1 | 2 | 3 | 4 |\n\n- next";
     let document =
         Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
-    let expected = document.text().to_owned();
+    let expected = document.owned_text();
     for insert in ['i', 'I'] {
         exercise(
             source,
@@ -284,7 +284,7 @@ fn native_selection_edits_keep_descendants_of_joined_list_owners() {
                 ("", InputEvent::Key(Key::Delete)),
                 ("x", InputEvent::text("x")),
             ] {
-                let expected = format!("{replacement}{}", &original.text()[end..]);
+                let expected = format!("{replacement}{}", &original.owned_text()[end..]);
                 let (anchor, cursor) = if reverse { (end, 0) } else { (0, end) };
                 match exercise_selection(
                     DEEP,

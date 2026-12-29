@@ -74,7 +74,7 @@ fn paging_after_a_scrollbar_move_does_not_reverse_to_reveal_the_old_caret() {
         }).unwrap();
         core.handle(view, CoreEvent::PlaceCursor {
             document_revision: core.document.revision(),
-            text_offset: if down { 0 } else { core.document.text().len() },
+            text_offset: if down { 0 } else { core.document.text_len() },
             affinity: if down { BoundaryAffinity::Downstream } else { BoundaryAffinity::Upstream },
             extend_selection: false,
         }).unwrap();
@@ -225,7 +225,7 @@ fn regional_paging_endpoints_follow_width_metrics_and_margin_invalidation() {
     }).unwrap();
     core.handle(view, CoreEvent::PlaceCursor {
         document_revision: core.document.revision(),
-        text_offset: core.document.text().len() - paragraph.len(),
+        text_offset: core.document.text_len() - paragraph.len(),
         affinity: BoundaryAffinity::Downstream, extend_selection: false,
     }).unwrap();
     for invalidation in 0..4 {

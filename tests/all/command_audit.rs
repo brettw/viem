@@ -69,7 +69,7 @@ fn resolved_vim_failed_changes_keep_normal_and_existing_registers() {
         );
         keys(&mut core, view, "x");
         assert_eq!(
-            core.document().text(),
+            core.document().owned_text(),
             "ne two",
             "following keys retain Vim Normal meaning"
         );
@@ -85,7 +85,7 @@ fn resolved_vim_failed_changes_keep_normal_and_existing_registers() {
     );
     keys(&mut core, view, "x");
     assert_eq!(
-        core.document().text(),
+        core.document().owned_text(),
         "bc",
         "Vim also remains Normal after a failed find-motion change"
     );
@@ -290,7 +290,7 @@ fn resolved_vim_insert_word_and_line_delete_join_at_line_start() {
             let (mut core, view) = editor(source, format);
             keys(&mut core, view, "ji");
             key(&mut core, view, input);
-            assert_eq!(core.document().text(), "aé👩‍💻b", "{format:?} {input:?}");
+            assert_eq!(core.document().owned_text(), "aé👩‍💻b", "{format:?} {input:?}");
             assert_eq!(core.command_state(view).unwrap().cursor(), "aé".len());
             assert_eq!(core.command_state(view).unwrap().mode(), Mode::Insert);
             keys(&mut core, view, "x");
@@ -309,12 +309,12 @@ fn resolved_vim_insert_word_and_line_delete_join_at_line_start() {
         key(&mut core, view, Key::Escape);
         keys(&mut core, view, "j.");
         assert_eq!(
-            core.document().text(),
+            core.document().owned_text(),
             "abc",
             "dot repeats the backward operation at its new line start"
         );
         keys(&mut core, view, "u");
-        assert_eq!(core.document().text(), "ab\nc");
+        assert_eq!(core.document().owned_text(), "ab\nc");
         keys(&mut core, view, "ggi");
         let revision = core.document().revision();
         key(&mut core, view, input);
@@ -367,7 +367,7 @@ fn resolved_vim_visual_uppercase_operators_are_linewise_and_repeatable() {
     }
     let (mut core, view) = editor("a\nb\nc\nd\ne", Format::PlainText);
     keys(&mut core, view, "vjD4.");
-    assert_eq!(core.document().text(), "e");
+    assert_eq!(core.document().owned_text(), "e");
 }
 
 #[test]
@@ -405,7 +405,7 @@ fn resolved_vim_visual_uppercase_failure_preserves_selection_mode_and_extent() {
             assert_eq!(core.document().revision(), revision);
             keys(&mut core, view, "d");
             assert_eq!(
-                core.document().text(),
+                core.document().owned_text(),
                 if entry == "block" {
                     "c\nf\nghi"
                 } else if entry == "Vj" {
@@ -539,7 +539,7 @@ fn resolved_vim_number_changes_follow_default_bases_width_sign_cursor_and_overfl
             .unwrap();
             key(&mut core, view, input);
             assert_eq!(
-                core.document().text(),
+                core.document().owned_text(),
                 expected,
                 "{format:?} {source:?} {at} {input:?}"
             );
@@ -562,7 +562,7 @@ fn resolved_vim_number_counts_dot_registers_and_missing_targets() {
     let (mut core, view) = editor("a 10\nb 20\nc 30", Format::PlainText);
     keys(&mut core, view, "yiw\"a3");
     key(&mut core, view, Key::Ctrl('a'));
-    assert_eq!(core.document().text(), "a 13\nb 20\nc 30");
+    assert_eq!(core.document().owned_text(), "a 13\nb 20\nc 30");
     assert_eq!(
         core.command_state(view)
             .unwrap()
@@ -573,7 +573,7 @@ fn resolved_vim_number_counts_dot_registers_and_missing_targets() {
     );
     assert!(core.command_state(view).unwrap().register('a').is_none());
     keys(&mut core, view, "j0.j02.");
-    assert_eq!(core.document().text(), "a 13\nb 23\nc 32");
+    assert_eq!(core.document().owned_text(), "a 13\nb 23\nc 32");
     keys(&mut core, view, "gg0");
     // A missing target does not edit or search the next hard line.
     keys(&mut core, view, "Oword");
@@ -581,7 +581,7 @@ fn resolved_vim_number_counts_dot_registers_and_missing_targets() {
     let revision = core.document().revision();
     key(&mut core, view, Key::Ctrl('x'));
     assert_eq!(core.document().revision(), revision);
-    assert_eq!(core.document().text(), "word\na 13\nb 23\nc 32");
+    assert_eq!(core.document().owned_text(), "word\na 13\nb 23\nc 32");
     let (mut core, view) = editor("nothing\n10", Format::PlainText);
     keys(&mut core, view, "j");
     key(&mut core, view, Key::Ctrl('a'));
@@ -589,7 +589,7 @@ fn resolved_vim_number_counts_dot_registers_and_missing_targets() {
     key(&mut core, view, Key::Ctrl('x'));
     keys(&mut core, view, "j.");
     assert_eq!(
-        core.document().text(),
+        core.document().owned_text(),
         "nothing\n12",
         "a missing target retains the previous dot recipe"
     );
@@ -597,10 +597,10 @@ fn resolved_vim_number_counts_dot_registers_and_missing_targets() {
     keys(&mut core, view, "qa");
     key(&mut core, view, Key::Ctrl('a'));
     keys(&mut core, view, "jq2@a");
-    assert_eq!(core.document().text(), "11\n21\n31\n40");
+    assert_eq!(core.document().owned_text(), "11\n21\n31\n40");
     keys(&mut core, view, "u");
     assert_eq!(
-        core.document().text(),
+        core.document().owned_text(),
         "11\n20\n30\n40",
         "the counted macro is one undo unit"
     );
@@ -625,7 +625,7 @@ fn jump_operator_rebases_retained_multibyte_locations_before_deduplicating() {
     for format in [Format::PlainText] {
         let (mut core, view) = editor(" 中文", format);
         keys(&mut core, view, "$gg=G");
-        assert_eq!(core.document().text(), "中文");
+        assert_eq!(core.document().owned_text(), "中文");
         keys(&mut core, view, "ix");
         key(&mut core, view, Key::Escape);
         keys(&mut core, view, "uu");
@@ -688,9 +688,9 @@ fn word_end_advances_from_word_end_and_operators_include_next_word() {
             keys(&mut core, view, &format!("{motion}{motion}"));
             assert_eq!(core.command_state(view).unwrap().cursor(), 9);
             keys(&mut core, view, &format!("gg{motion}d{motion}"));
-            assert_eq!(core.document().text(), "alph gamma");
+            assert_eq!(core.document().owned_text(), "alph gamma");
             keys(&mut core, view, "u");
-            assert_eq!(core.document().text(), "alpha beta gamma");
+            assert_eq!(core.document().owned_text(), "alpha beta gamma");
         }
     }
 }
@@ -723,11 +723,11 @@ fn replace_backspace_and_word_delete_never_remove_preexisting_prefix() {
             key(&mut core, view, Key::Backspace);
         }
         key(&mut core, view, Key::Escape);
-        assert_eq!(core.document().text(), "First paragraph.");
+        assert_eq!(core.document().owned_text(), "First paragraph.");
         keys(&mut core, view, "ggw6lRxyz");
         key(&mut core, view, Key::Ctrl('w'));
         key(&mut core, view, Key::Escape);
-        assert_eq!(core.document().text(), "First paragraph.");
+        assert_eq!(core.document().owned_text(), "First paragraph.");
     }
 }
 
@@ -744,10 +744,10 @@ fn command_text_with_multiple_mutations_is_rejected_without_changing_history() {
             output.command.unwrap().status,
             CommandStatus::Unsupported(_)
         ));
-        assert_eq!(core.document().text(), "qabcdef\nghij");
+        assert_eq!(core.document().owned_text(), "qabcdef\nghij");
     }
     keys(&mut core, view, "u");
-    assert_eq!(core.document().text(), "abcdef\nghij");
+    assert_eq!(core.document().owned_text(), "abcdef\nghij");
 }
 
 #[test]
@@ -923,9 +923,9 @@ fn partial_last_visual_row_deletion_retains_the_following_separator() {
             key(&mut core, view, Key::Escape);
         }
         assert!(
-            core.document().text().contains("\nSecond line."),
+            core.document().owned_text().contains("\nSecond line."),
             "{command}: {:?}",
-            core.document().text()
+            core.document().owned_text()
         );
     }
 }
@@ -1112,9 +1112,9 @@ fn whitespace_objects_and_insert_word_delete_keep_session_and_line_boundaries() 
         let (mut core, view) = editor("paragraph", format);
         keys(&mut core, view, "5lixyz");
         key(&mut core, view, Key::Ctrl('w'));
-        assert_eq!(core.document().text(), "paragraph");
+        assert_eq!(core.document().owned_text(), "paragraph");
         key(&mut core, view, Key::Ctrl('w'));
-        assert_eq!(core.document().text(), "raph");
+        assert_eq!(core.document().owned_text(), "raph");
     }
     let (mut core, view) = editor("x\n\n   y", Format::Code);
     keys(&mut core, view, "2j0diw");
@@ -1167,7 +1167,7 @@ fn rich_open_above_preserves_consecutive_heading_and_reference_owners() {
         ("[ref]: /url \"title\"\n[other]: <x y>", "[other]"),
     ] {
         let (mut core, view) = editor(source, Format::Markdown);
-        let cursor = core.document().text().find(target).unwrap();
+        let cursor = core.document().owned_text().find(target).unwrap();
         core.handle(
             view,
             CoreEvent::PlaceCursor {
@@ -1186,7 +1186,7 @@ fn rich_open_above_preserves_consecutive_heading_and_reference_owners() {
             Format::Markdown,
         )
         .unwrap();
-        assert_eq!(reopened.text(), core.document().text(), "{source:?}");
+        assert_eq!(reopened.owned_text(), core.document().owned_text(), "{source:?}");
         keys(&mut core, view, "u");
         assert_eq!(core.document().source_bytes(), source.as_bytes());
     }
@@ -1205,7 +1205,7 @@ fn rich_linewise_put_preserves_markdown_owners_and_exact_undo() {
         ("`**not bold**`", "yyp"),
     ] {
         let (mut core, view) = editor(source, Format::Markdown);
-        let original = core.document().text().to_owned();
+        let original = core.document().owned_text();
         keys(&mut core, view, operation);
         let expected = if operation.starts_with("dd") {
             original.clone()
@@ -1214,7 +1214,7 @@ fn rich_linewise_put_preserves_markdown_owners_and_exact_undo() {
         } else {
             format!("{original}\n{original}")
         };
-        assert_eq!(core.document().text(), expected, "{source:?} {operation}");
+        assert_eq!(core.document().owned_text(), expected, "{source:?} {operation}");
         let reopened = Document::from_bytes(
             core.document().source_bytes(),
             Encoding::Utf8,
@@ -1222,8 +1222,8 @@ fn rich_linewise_put_preserves_markdown_owners_and_exact_undo() {
         )
         .unwrap();
         assert_eq!(
-            reopened.text(),
-            core.document().text(),
+            reopened.owned_text(),
+            core.document().owned_text(),
             "{source:?} {operation}"
         );
         if source.starts_with("# ") {
@@ -1282,7 +1282,7 @@ fn preview_shift_leaves_prose_and_literal_reference_definitions_unchanged() {
             Format::Markdown,
         )
         .unwrap();
-        assert_eq!(reopened.text(), core.document().text(), "{source:?}");
+        assert_eq!(reopened.owned_text(), core.document().owned_text(), "{source:?}");
         assert_eq!(core.document().source_bytes(), source.as_bytes());
         assert_eq!(core.document().history_status(), history);
     }
@@ -1294,19 +1294,19 @@ fn rich_linewise_register_count_and_repeat_preserve_copied_treatments() {
         let (mut core, view) = editor(source, Format::Markdown);
         let first = core
             .document()
-            .text()
+            .owned_text()
             .split('\n')
             .next()
             .unwrap()
             .to_owned();
         keys(&mut core, view, "\"ayy\"a2p");
         assert_eq!(
-            core.document().text(),
+            core.document().owned_text(),
             format!("{first}\n{first}\n{first}\nuntouched")
         );
         keys(&mut core, view, ".");
         assert_eq!(
-            core.document().text(),
+            core.document().owned_text(),
             format!("{first}\n{first}\n{first}\n{first}\n{first}\nuntouched")
         );
         keys(&mut core, view, "uu");
@@ -1339,7 +1339,7 @@ fn global_independent_edits_batch_once_and_preserve_registers_history() {
         );
         if body == "d" {
             assert_eq!(
-                core.document().text().split('\n').collect::<Vec<_>>(),
+                core.document().owned_text().split('\n').collect::<Vec<_>>(),
                 vec![expected_word; 200]
             );
             assert_eq!(
@@ -1352,13 +1352,13 @@ fn global_independent_edits_batch_once_and_preserve_registers_history() {
             );
         } else {
             assert_eq!(
-                core.document().text().split('\n').next(),
+                core.document().owned_text().split('\n').next(),
                 Some(expected_word)
             );
         }
         let reopened =
             Document::from_bytes(core.document().source_bytes(), Encoding::Utf8, format).unwrap();
-        assert_eq!(reopened.text(), core.document().text());
+        assert_eq!(reopened.owned_text(), core.document().owned_text());
         keys(&mut core, view, "u");
         assert_eq!(core.document().source_bytes(), source.as_bytes());
     }
@@ -1373,7 +1373,7 @@ fn rich_linewise_put_inside_multiline_code_retains_the_code_owner() {
     ] {
         let source = "```\none\ntwo\n```";
         let (mut core, view) = editor(source, Format::Markdown);
-        let cursor = core.document().text().find(target).unwrap();
+        let cursor = core.document().owned_text().find(target).unwrap();
         core.handle(
             view,
             CoreEvent::PlaceCursor {
@@ -1385,14 +1385,14 @@ fn rich_linewise_put_inside_multiline_code_retains_the_code_owner() {
         )
         .unwrap();
         keys(&mut core, view, command);
-        assert_eq!(core.document().text(), expected);
+        assert_eq!(core.document().owned_text(), expected);
         let reopened = Document::from_bytes(
             core.document().source_bytes(),
             Encoding::Utf8,
             Format::Markdown,
         )
         .unwrap();
-        assert_eq!(reopened.text(), expected);
+        assert_eq!(reopened.owned_text(), expected);
         assert_eq!(reopened.projection().blocks().len(), 1);
         assert_eq!(reopened.projection().blocks()[0].style.0, "Code Block");
         keys(
@@ -1519,7 +1519,7 @@ fn fix_verification_markdown_paragraph_objects_use_semantic_owners() {
     for format in [Format::Markdown] {
         for command in ["dap", "dip", "cipX", "d}", ">ap", "yap", "}"] {
             let (mut core, view) = editor(source, format);
-            let at = core.document().text().find("First").unwrap();
+            let at = core.document().owned_text().find("First").unwrap();
             core.handle(
                 view,
                 CoreEvent::PlaceCursor {
@@ -1536,7 +1536,7 @@ fn fix_verification_markdown_paragraph_objects_use_semantic_owners() {
                 after.contains("item a") && after.contains("Last para."),
                 "{format:?} {command}: {after:?}"
             );
-            assert!(core.command_state(view).unwrap().cursor() < core.document().text().len() - 10);
+            assert!(core.command_state(view).unwrap().cursor() < core.document().text_len() - 10);
         }
     }
 }
@@ -1603,7 +1603,7 @@ fn fix_verification_wrapped_heading_transfer_accepts_before_document_destination
             Format::Markdown,
         )
         .unwrap();
-        assert_eq!(core.document().text(), reopened.text());
+        assert_eq!(core.document().owned_text(), reopened.owned_text());
         if command == ":t0" {
             assert_eq!(
                 core.document()
@@ -1656,7 +1656,7 @@ fn markdown_counted_paragraph_objects_keep_exact_undo_units() {
             let source = "one\n\ntwo\n\nthree";
             let (mut core, view) = editor(source, format);
             keys(&mut core, view, command);
-            assert_eq!(core.document().text(), "three", "{format:?} {command}");
+            assert_eq!(core.document().owned_text(), "three", "{format:?} {command}");
             keys(&mut core, view, "u");
             assert_eq!(core.document().source_bytes(), source.as_bytes());
         }

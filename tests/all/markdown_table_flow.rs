@@ -49,7 +49,7 @@ fn table_container_and_following_block_share_normal_flow_in_full_and_regional_la
     for suffix in ["\n\nAfter", "\n## After", "\n\n## After"] {
         let source = format!("Before\n\n| A | B |\n| - | - |\n| x | y |{suffix}");
         let document = styled_document(&source);
-        let after = document.text().find("After").unwrap();
+        let after = document.owned_text().find("After").unwrap();
         let heading = suffix.contains("##");
         let mut full_view = ViewLayout::new(1200., 1000.);
         LayoutEngine::new(MockTextMeasurementProvider::new())
@@ -97,7 +97,7 @@ fn huge_cell_tree_layout_preserves_the_gap_after_its_table() {
         "wide ".repeat(2500)
     );
     let document = styled_document(&source);
-    let after = document.text().find("After").unwrap();
+    let after = document.owned_text().find("After").unwrap();
     let mut core = Core::new(document);
     let view = core.add_view(MockTextMeasurementProvider::new(), 1200., 1000.);
     let snapshot = core.layout(view).unwrap().snapshot().unwrap();

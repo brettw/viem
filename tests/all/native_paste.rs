@@ -34,20 +34,20 @@ fn verification_audit_private_inline_paste_in_headings_links_and_passive_html() 
         ("[a](x)[b](y)\n\nz", 0..2, 3),
     ] {
         let mut document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
-        let initial = document.text().to_owned();
+        let initial = document.owned_text();
         let fragment = document.clipboard_fragment(selection.clone()).unwrap();
         let context = clipboard(ClipboardContent::from_register(RegisterValue::from_clipboard_fragment(fragment).unwrap()));
         let mut commands = CommandInterpreter::new();
         key(&mut commands, &mut document, Key::Char('i'));
         assert!(commands.set_cursor(&document, at));
         paste(&mut commands, &mut document, &context);
-        assert_eq!(document.text(), format!("{}{}{}", &initial[..at], &initial[selection], &initial[at..]));
+        assert_eq!(document.owned_text(), format!("{}{}{}", &initial[..at], &initial[selection], &initial[at..]));
         let edited = document.source_bytes();
         if source.starts_with("[a]") {
             assert!(!String::from_utf8_lossy(&edited).contains("<ins>"));
         }
         let reopened = Document::from_bytes(edited.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-        assert_eq!(document.text(), reopened.text());
+        assert_eq!(document.owned_text(), reopened.owned_text());
         exact_history(&mut commands, &mut document, source.as_bytes(), &edited);
     }
 }
@@ -60,21 +60,21 @@ fn verification_audit_private_link_paste_splits_destination_link_locally() {
         ("[a](x)[b](z)", "[yz](y 'title')"),
     ] {
         let donor = Document::from_bytes(donor_source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
-        let fragment = donor.clipboard_fragment(0..donor.text().len()).unwrap();
+        let fragment = donor.clipboard_fragment(0..donor.text_len()).unwrap();
         let context = clipboard(ClipboardContent::from_register(RegisterValue::from_clipboard_fragment(fragment).unwrap()));
         let mut document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
         let mut commands = CommandInterpreter::new();
         key(&mut commands, &mut document, Key::Char('i'));
         assert!(commands.set_cursor(&document, 1));
         paste(&mut commands, &mut document, &context);
-        assert_eq!(document.text(), format!("y{}z", donor.text()));
+        assert_eq!(document.owned_text(), format!("y{}z", donor.owned_text()));
         let edited = document.source_bytes();
         let reopened = Document::from_bytes(edited.clone(), Encoding::Utf8, Format::Markdown).unwrap();
         for candidate in [&document, &reopened] {
             assert_eq!(candidate.link_at(candidate.text_point(0).unwrap()).unwrap().as_deref(), Some("y"));
-            assert_eq!(candidate.link_at(candidate.text_point(candidate.text().len() - 1).unwrap()).unwrap().as_deref(), Some("y"));
+            assert_eq!(candidate.link_at(candidate.text_point(candidate.text_len() - 1).unwrap()).unwrap().as_deref(), Some("y"));
             assert_eq!(candidate.link_at(candidate.text_point(1).unwrap()).unwrap().as_deref(), Some("x"));
-            if donor.text().len() == 2 {
+            if donor.text_len() == 2 {
                 assert_eq!(candidate.link_at(candidate.text_point(2).unwrap()).unwrap().as_deref(), Some("z"));
             }
             if donor_source.contains("**") {
@@ -101,7 +101,7 @@ fn verification_audit_private_link_paste_retains_donor_titles() {
         ("[a](y)", "y", ""),
     ] {
         let donor = Document::from_bytes(donor_source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
-        let fragment = donor.clipboard_fragment(0..donor.text().len()).unwrap();
+        let fragment = donor.clipboard_fragment(0..donor.text_len()).unwrap();
         let context = clipboard(ClipboardContent::from_register(RegisterValue::from_clipboard_fragment(fragment).unwrap()));
         let source = "[yz](y 'retained title')";
         let mut document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
@@ -109,7 +109,7 @@ fn verification_audit_private_link_paste_retains_donor_titles() {
         key(&mut commands, &mut document, Key::Char('i'));
         assert!(commands.set_cursor(&document, 1));
         paste(&mut commands, &mut document, &context);
-        assert_eq!(document.text(), "yaz");
+        assert_eq!(document.owned_text(), "yaz");
         let edited = document.source_bytes();
         let syntax = String::from_utf8(edited.clone()).unwrap();
         let links = pulldown_cmark::Parser::new(&syntax).filter_map(|event| match event {
@@ -120,7 +120,7 @@ fn verification_audit_private_link_paste_retains_donor_titles() {
         assert_eq!(links, vec![("y".into(), "retained title".into()),
             (destination.into(), title.into()), ("y".into(), "retained title".into())], "{syntax}");
         let reopened = Document::from_bytes(edited.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-        assert_eq!(reopened.text(), document.text());
+        assert_eq!(reopened.owned_text(), document.owned_text());
         assert_eq!(reopened.projection().style_spans(), document.projection().style_spans());
         exact_history(&mut commands, &mut document, source.as_bytes(), &edited);
     }
@@ -129,7 +129,7 @@ fn verification_audit_private_link_paste_retains_donor_titles() {
 #[test]
 fn verification_audit_quoted_link_paste_rebases_metadata_and_retains_titles() {
     let donor = Document::from_bytes(b"\"before\" [\"label\"](x 'donor title')".to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
-    let (text, fragment) = donor.clipboard_fragment(0..donor.text().len()).unwrap()
+    let (text, fragment) = donor.clipboard_fragment(0..donor.text_len()).unwrap()
         .transform_quotes(None, |character, _| if character == '"' { '“' } else { character }).unwrap();
     assert_eq!(text, "“before“ “label“");
     let context = clipboard(ClipboardContent::from_register(RegisterValue::from_clipboard_fragment(fragment).unwrap()));
@@ -139,7 +139,7 @@ fn verification_audit_quoted_link_paste_rebases_metadata_and_retains_titles() {
     key(&mut commands, &mut document, Key::Char('i'));
     assert!(commands.set_cursor(&document, 1));
     paste(&mut commands, &mut document, &context);
-    assert_eq!(document.text(), format!("y{text}z"));
+    assert_eq!(document.owned_text(), format!("y{text}z"));
     let edited = document.source_bytes();
     let reopened = Document::from_bytes(edited.clone(), Encoding::Utf8, Format::Markdown).unwrap();
     let label = 1 + text.find("“label“").unwrap();
@@ -236,7 +236,7 @@ fn normal_paste_precedes_the_current_character_and_follows_inserted_graphemes() 
         let mut commands = CommandInterpreter::new();
         assert!(commands.set_cursor(&document, at));
         paste(&mut commands, &mut document, &external(payload));
-        assert_eq!(document.text(), expected);
+        assert_eq!(document.owned_text(), expected);
         assert_eq!(commands.mode(), Mode::Normal);
         assert_eq!(commands.cursor(), caret);
         exact_history(
@@ -263,7 +263,7 @@ fn linewise_paste_precedes_empty_and_nonempty_lines_without_a_leading_blank() {
         let mut commands = CommandInterpreter::new();
         assert!(commands.set_cursor(&document, at));
         paste(&mut commands, &mut document, &external(payload));
-        assert_eq!(document.text(), expected, "{source:?}/{payload:?}");
+        assert_eq!(document.owned_text(), expected, "{source:?}/{payload:?}");
         assert_eq!(commands.mode(), Mode::Normal);
         assert_eq!(commands.cursor(), caret);
         exact_history(
@@ -284,7 +284,7 @@ fn private_character_shape_wins_over_a_trailing_newline() {
     let mut commands = CommandInterpreter::new();
     keys(&mut commands, &mut document, "l");
     paste(&mut commands, &mut document, &context);
-    assert_eq!(document.text(), "aX\nbc");
+    assert_eq!(document.owned_text(), "aX\nbc");
     assert_eq!(commands.cursor(), 3);
     exact_history(&mut commands, &mut document, b"abc", b"aX\nbc");
 }
@@ -302,7 +302,7 @@ fn insert_and_replace_native_paste_insert_and_resume_at_the_following_boundary()
         keys(&mut commands, &mut document, "l");
         key(&mut commands, &mut document, Key::Char(entry));
         paste(&mut commands, &mut document, &external(payload));
-        assert_eq!(document.text(), expected);
+        assert_eq!(document.owned_text(), expected);
         assert_eq!(commands.cursor(), caret);
         assert_eq!(commands.mode(), mode);
         exact_history(&mut commands, &mut document, b"abc", expected.as_bytes());
@@ -312,11 +312,11 @@ fn insert_and_replace_native_paste_insert_and_resume_at_the_following_boundary()
     let mut commands = CommandInterpreter::new();
     keys(&mut commands, &mut document, "A");
     paste(&mut commands, &mut document, &external("XY"));
-    assert_eq!(document.text(), "abcXY");
+    assert_eq!(document.owned_text(), "abcXY");
     assert_eq!(commands.cursor(), 5);
     assert_eq!(commands.mode(), Mode::Insert);
     text(&mut commands, &mut document, "Z");
-    assert_eq!(document.text(), "abcXYZ");
+    assert_eq!(document.owned_text(), "abcXYZ");
 }
 
 #[test]
@@ -341,7 +341,7 @@ fn visual_paste_uses_change_then_put_and_preserves_its_deleted_register() {
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut document, selection);
         paste(&mut commands, &mut document, &external(payload));
-        assert_eq!(document.text(), expected, "{selection}/{payload:?}");
+        assert_eq!(document.owned_text(), expected, "{selection}/{payload:?}");
         assert_eq!(commands.mode(), Mode::Normal);
         assert_eq!(commands.cursor(), caret);
         assert_eq!(commands.register('-').unwrap().text, removed);
@@ -376,7 +376,7 @@ fn native_selection_replacement_is_half_open_in_both_directions() {
         ));
         assert!(commands.is_native_selection());
         paste(&mut commands, &mut document, &external("XY"));
-        assert_eq!(document.text(), "aXYb");
+        assert_eq!(document.owned_text(), "aXYb");
         assert_eq!(commands.cursor(), 3);
         assert_eq!(commands.mode(), Mode::Normal);
         assert_eq!(commands.register('-').unwrap().text, "👩‍💻é");
@@ -395,22 +395,22 @@ fn normal_dot_repeats_native_put_and_visual_dot_repeats_only_the_change_extent()
             .handle_with_clipboard_context(&mut document, InputEvent::key('.'), &context)
             .unwrap(),
     );
-    assert_eq!(document.text(), "XYXYabc");
+    assert_eq!(document.owned_text(), "XYXYabc");
     assert_eq!(commands.cursor(), 4);
     key(&mut commands, &mut document, Key::Char('u'));
-    assert_eq!(document.text(), "XYabc");
+    assert_eq!(document.owned_text(), "XYabc");
 
     let mut document = plain("abcdef");
     let mut commands = CommandInterpreter::new();
     keys(&mut commands, &mut document, "lvl");
     paste(&mut commands, &mut document, &context);
     key(&mut commands, &mut document, Key::Char('.'));
-    assert_eq!(document.text(), "aXYf");
+    assert_eq!(document.owned_text(), "aXYf");
     assert_eq!(commands.register('-').unwrap().text, "de");
     key(&mut commands, &mut document, Key::Char('u'));
-    assert_eq!(document.text(), "aXYdef");
+    assert_eq!(document.owned_text(), "aXYdef");
     key(&mut commands, &mut document, Key::Char('u'));
-    assert_eq!(document.text(), "abcdef");
+    assert_eq!(document.owned_text(), "abcdef");
 }
 
 #[test]
@@ -419,7 +419,7 @@ fn visual_line_native_paste_dot_repeats_change_and_retains_the_empty_line() {
     let mut commands = CommandInterpreter::new();
     key(&mut commands, &mut document, Key::Char('V'));
     paste(&mut commands, &mut document, &external("XY"));
-    assert_eq!(document.text(), "XY\ndef\nghi");
+    assert_eq!(document.owned_text(), "XY\ndef\nghi");
     key(&mut commands, &mut document, Key::Char('.'));
     assert_eq!(document.source_bytes(), b"\ndef\nghi");
     assert_eq!(commands.mode(), Mode::Normal);
@@ -444,7 +444,7 @@ fn native_paste_has_undo_breaks_on_both_sides_of_typing() {
     paste(&mut commands, &mut document, &external("XY"));
     text(&mut commands, &mut document, "Z");
     key(&mut commands, &mut document, Key::Escape);
-    assert_eq!(document.text(), "TXYZabc");
+    assert_eq!(document.owned_text(), "TXYZabc");
     for expected in ["TXYabc", "Tabc", "abc"] {
         key(&mut commands, &mut document, Key::Char('u'));
         assert_eq!(document.source_bytes(), expected.as_bytes());
@@ -464,11 +464,11 @@ fn native_paste_completes_one_normal_command_and_resumes_insert_after_ctrl_o() {
     key(&mut commands, &mut document, Key::Ctrl('o'));
     assert_eq!(commands.mode(), Mode::Normal);
     paste(&mut commands, &mut document, &external("XY"));
-    assert_eq!(document.text(), "TXYabc");
+    assert_eq!(document.owned_text(), "TXYabc");
     assert_eq!(commands.mode(), Mode::Insert);
     assert_eq!(commands.cursor(), 3);
     text(&mut commands, &mut document, "Z");
-    assert_eq!(document.text(), "TXYZabc");
+    assert_eq!(document.owned_text(), "TXYZabc");
     key(&mut commands, &mut document, Key::Escape);
     for expected in ["TXYabc", "Tabc", "abc"] {
         key(&mut commands, &mut document, Key::Char('u'));
@@ -506,7 +506,7 @@ fn native_paste_commits_pending_rich_choices_on_the_actual_caret_affinity() {
         .unwrap();
         assert_eq!(core.document().source_bytes(), source);
         core_paste(&mut core, view, &external("X"));
-        assert_eq!(core.document().text(), "aXbc");
+        assert_eq!(core.document().owned_text(), "aXbc");
         assert_eq!(core.command_state(view).unwrap().mode(), Mode::Insert);
         let inserted = core.document().source_bytes();
         let appearance =
@@ -520,7 +520,7 @@ fn native_paste_commits_pending_rich_choices_on_the_actual_caret_affinity() {
                 .command
                 .unwrap(),
         );
-        assert_eq!(core.document().text(), "aXYbc");
+        assert_eq!(core.document().owned_text(), "aXYbc");
         for at in [1, 2] {
             let appearance = DocumentLayoutStyles::semantic_character_at(
                 core.document().projection(),
@@ -534,7 +534,7 @@ fn native_paste_commits_pending_rich_choices_on_the_actual_caret_affinity() {
         let after = core.document().source_bytes();
         let reopened =
             Document::from_bytes(after.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-        assert_eq!(reopened.text(), "aXYbc");
+        assert_eq!(reopened.owned_text(), "aXYbc");
         core_key(&mut core, view, Key::Escape);
         core_key(&mut core, view, Key::Char('u'));
         assert_eq!(core.document().source_bytes(), inserted);
@@ -561,7 +561,7 @@ fn native_paste_commits_pending_rich_choices_on_the_actual_caret_affinity() {
     .unwrap();
     assert_eq!(core.document().source_bytes(), b"word");
     core_paste(&mut core, view, &external("X"));
-    assert_eq!(core.document().text(), "Xword");
+    assert_eq!(core.document().owned_text(), "Xword");
     assert_eq!(
         core.selected_named_styles(view).unwrap().character,
         Some("Code".into())
@@ -597,9 +597,9 @@ fn successful_native_paste_retires_pending_operator_count_register_and_mapping()
     let mut commands = CommandInterpreter::new();
     keys(&mut commands, &mut document, "\"a2d");
     paste(&mut commands, &mut document, &external("XY"));
-    assert_eq!(document.text(), "XYalpha beta");
+    assert_eq!(document.owned_text(), "XYalpha beta");
     key(&mut commands, &mut document, Key::Char('w'));
-    assert_eq!(document.text(), "XYalpha beta");
+    assert_eq!(document.owned_text(), "XYalpha beta");
     assert!(commands.register('a').is_none());
 
     let mut document = plain("alpha beta");
@@ -612,7 +612,7 @@ fn successful_native_paste_retires_pending_operator_count_register_and_mapping()
     );
     paste(&mut commands, &mut document, &external("XY"));
     key(&mut commands, &mut document, Key::Char('x'));
-    assert_eq!(document.text(), "XYlpha beta");
+    assert_eq!(document.owned_text(), "XYlpha beta");
 }
 
 #[test]
@@ -653,7 +653,7 @@ fn failed_native_paste_preserves_pending_operator_mapping_and_selection() {
             &mut document,
             Key::Char(if pending_mapping { 'x' } else { 'w' }),
         );
-        assert_eq!(document.text(), "beta");
+        assert_eq!(document.owned_text(), "beta");
     }
 
     let mut document = plain("abcdef");
@@ -673,7 +673,7 @@ fn failed_native_paste_preserves_pending_operator_mapping_and_selection() {
     assert_eq!(commands.cursor(), 3);
     assert_eq!(document.source_bytes(), b"abcdef");
     text(&mut commands, &mut document, "Z");
-    assert_eq!(document.text(), "aZdef");
+    assert_eq!(document.owned_text(), "aZdef");
 }
 
 #[test]
@@ -689,7 +689,7 @@ fn literal_next_is_retired_only_when_native_paste_succeeds() {
             paste(&mut commands, &mut document, &external("XY"));
             assert!(!commands.literal_input_pending());
             text(&mut commands, &mut document, "5");
-            assert_eq!(document.text(), "XY5abc");
+            assert_eq!(document.owned_text(), "XY5abc");
         } else {
             let history = document.history_status();
             let output = commands
@@ -702,9 +702,9 @@ fn literal_next_is_retired_only_when_native_paste_succeeds() {
             assert!(matches!(output.status, CommandStatus::RegisterReadError(_)));
             assert!(commands.literal_input_pending());
             assert_eq!(document.history_status(), history);
-            assert_eq!(document.text(), "abc");
+            assert_eq!(document.owned_text(), "abc");
             keys(&mut commands, &mut document, "5");
-            assert_eq!(document.text(), "Aabc");
+            assert_eq!(document.owned_text(), "Aabc");
         }
         assert_eq!(commands.mode(), Mode::Insert);
     }
@@ -733,7 +733,7 @@ fn encoding_rejection_preserves_source_selection_registers_and_history() {
     assert_eq!(commands.cursor(), 2);
     assert!(commands.register('-').is_none());
     key(&mut commands, &mut document, Key::Char('d'));
-    assert_eq!(document.text(), "adef");
+    assert_eq!(document.owned_text(), "adef");
 }
 
 type Editor = Core<MockTextMeasurementProvider>;
@@ -760,7 +760,7 @@ fn copied_markdown_fragments_paste_inside_inline_contexts() {
             clipboard: ClipboardCommandContext::new().with_write(ClipboardTarget::Clipboard),
         }).unwrap().command.unwrap();
         let content = copied.clipboard_writes[0].content().clone();
-        let mut expected = core.document().text().to_owned();
+        let mut expected = core.document().owned_text();
         expected.insert_str(at, content.plain_text());
         core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(Key::Escape))).unwrap();
         core_key(&mut core, view, Key::Char('i'));
@@ -775,12 +775,12 @@ fn copied_markdown_fragments_paste_inside_inline_contexts() {
             Ok(result) if result.command.as_ref().is_some_and(|c| matches!(c.status, CommandStatus::Complete)) => {},
             result => { failures.push(format!("{source:?} {range:?} at {at}: {result:?}")); continue; }
         }
-        assert_eq!(core.document().text(), expected, "{source:?}");
+        assert_eq!(core.document().owned_text(), expected, "{source:?}");
         let after = core.document().source_bytes();
         if source == "**bold**" && range == (0..4) { assert_eq!(after, b"**boldbold**"); }
         let fresh = Document::from_bytes(after.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-        if fresh.text() != expected {
-            failures.push(format!("{source:?} {range:?} at {at}: reopened {:?}, expected {expected:?}, bytes {:?}", fresh.text(), String::from_utf8_lossy(&after)));
+        if fresh.owned_text() != expected {
+            failures.push(format!("{source:?} {range:?} at {at}: reopened {:?}, expected {expected:?}, bytes {:?}", fresh.owned_text(), String::from_utf8_lossy(&after)));
         }
         core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(Key::Escape))).unwrap();
         core_key(&mut core, view, Key::Char('u'));
@@ -983,7 +983,7 @@ fn private_paste_into_the_only_html_cell_preserves_the_grid() {
         Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap()
     };
     let donor = open("**Word**");
-    let fragment = donor.clipboard_fragment(0..donor.text().len()).unwrap();
+    let fragment = donor.clipboard_fragment(0..donor.text_len()).unwrap();
     let context = clipboard(ClipboardContent::from_register(
         RegisterValue::from_clipboard_fragment(fragment).unwrap(),
     ));
@@ -998,7 +998,7 @@ fn private_paste_into_the_only_html_cell_preserves_the_grid() {
         assert_eq!(document.source_bytes(), edited.as_bytes());
         let reopened = open(&edited);
         for candidate in [&document, &reopened] {
-            assert_eq!(candidate.text(), "Word");
+            assert_eq!(candidate.owned_text(), "Word");
             assert_eq!(candidate.projection().tables()[0].rows[0].cells[0].range, 0..4);
             assert!(candidate.projection().style_spans().iter().any(|span|
                 span.range == (0..4)
@@ -1046,7 +1046,7 @@ fn native_table_matrix_paste_resumes_replace_and_accepts_an_empty_single_cell() 
         core_key(&mut core, view, Key::Char('R'));
         assert!(core.table_selection(view).unwrap().is_none());
         core_paste(&mut core, view, &context);
-        assert_eq!(core.document().text(), expected);
+        assert_eq!(core.document().owned_text(), expected);
         assert_eq!(core.document().source_bytes(), pasted_source);
         assert_eq!(core.command_state(view).unwrap().mode(), Mode::Replace);
         assert_eq!(core.command_state(view).unwrap().cursor(), 0);
@@ -1086,7 +1086,7 @@ fn block_clipboard_inserts_each_row_and_follows_the_last_row_in_each_mode() {
             core_key(&mut core, view, Key::Char(entry));
         }
         core_paste(&mut core, view, &context);
-        assert_eq!(core.document().text(), "aXYbcd\neZZfgh");
+        assert_eq!(core.document().owned_text(), "aXYbcd\neZZfgh");
         assert_eq!(core.command_state(view).unwrap().mode(), expected_mode);
         assert_eq!(core.command_state(view).unwrap().cursor(), 10);
         if entry.is_some() {
@@ -1125,7 +1125,7 @@ fn visual_block_paste_deletes_the_rectangle_then_applies_the_donor_shape() {
             core_key(&mut core, view, event);
         }
         core_paste(&mut core, view, &clipboard(content));
-        assert_eq!(core.document().text(), expected);
+        assert_eq!(core.document().owned_text(), expected);
         assert_eq!(core.command_state(view).unwrap().mode(), Mode::Normal);
         assert_eq!(core.command_state(view).unwrap().cursor(), caret);
         assert_eq!(
@@ -1161,7 +1161,7 @@ fn unequal_block_rows_pad_only_before_retained_suffixes() {
             core_key(&mut core, view, Key::Char(entry));
         }
         core_paste(&mut core, view, &context);
-        assert_eq!(core.document().text(), expected);
+        assert_eq!(core.document().owned_text(), expected);
         assert_eq!(core.command_state(view).unwrap().mode(), mode);
         assert_eq!(core.command_state(view).unwrap().cursor(), caret);
         if entry.is_some() {
@@ -1187,7 +1187,7 @@ fn unequal_block_rows_pad_only_before_retained_suffixes() {
             core_key(&mut core, view, event);
         }
         core_paste(&mut core, view, &context);
-        assert_eq!(core.document().text(), expected);
+        assert_eq!(core.document().owned_text(), expected);
         assert_eq!(core.command_state(view).unwrap().mode(), Mode::Normal);
         assert_eq!(core.command_state(view).unwrap().cursor(), caret);
         core_key(&mut core, view, Key::Char('u'));
@@ -1211,7 +1211,7 @@ fn selected_block_donor_round_trip(
         core_key(&mut core, view, *event);
     }
     core_paste(&mut core, view, &context);
-    assert_eq!(core.document().text(), expected);
+    assert_eq!(core.document().owned_text(), expected);
     assert_eq!(core.document().source_bytes(), expected.as_bytes());
     assert_eq!(core.command_state(view).unwrap().mode(), Mode::Normal);
     assert_eq!(core.command_state(view).unwrap().cursor(), caret);
@@ -1280,7 +1280,7 @@ fn native_rich_markdown_paste_retains_authored_spelling_and_exact_history() {
     let source = b"__bold__ and *italic*";
     let donor = Document::from_bytes(source.to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
     let value = RegisterValue::from_clipboard_fragment(
-        donor.clipboard_fragment(0..donor.text().len()).unwrap(),
+        donor.clipboard_fragment(0..donor.text_len()).unwrap(),
     )
     .unwrap();
     let context = clipboard(ClipboardContent::from_register(value));
@@ -1292,11 +1292,11 @@ fn native_rich_markdown_paste_retains_authored_spelling_and_exact_history() {
         }
         paste(&mut commands, &mut document, &context);
         assert_eq!(document.source_bytes(), source);
-        assert_eq!(document.text(), "bold and italic");
+        assert_eq!(document.owned_text(), "bold and italic");
         let reopened =
             Document::from_bytes(document.source_bytes(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
-        assert_eq!(reopened.text(), document.text());
+        assert_eq!(reopened.owned_text(), document.owned_text());
         exact_history(&mut commands, &mut document, b"", source);
     }
 }
@@ -1330,14 +1330,14 @@ fn native_linewise_rich_donor_replaces_character_selection_above_the_joined_line
     keys(&mut commands, &mut document, "lvl");
     paste(&mut commands, &mut document, &context);
     let expected = b"__X__\n\n*Y*\n\nadef";
-    assert_eq!(document.text(), "X\nY\nadef");
+    assert_eq!(document.owned_text(), "X\nY\nadef");
     assert_eq!(document.source_bytes(), expected);
     assert_eq!(commands.mode(), Mode::Normal);
     assert_eq!(commands.cursor(), 4);
     assert_eq!(commands.register('-').unwrap().text, "bc");
     let reopened =
         Document::from_bytes(document.source_bytes(), Encoding::Utf8, Format::Markdown).unwrap();
-    assert_eq!(reopened.text(), document.text());
+    assert_eq!(reopened.owned_text(), document.owned_text());
     exact_history(&mut commands, &mut document, b"abcdef", expected);
 }
 

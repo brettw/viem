@@ -18,7 +18,7 @@ fn paragraph_boundary_and_selection_merges_keep_the_preceding_style() {
         for selection in [false, true] {
             let mut document =
                 Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, format).unwrap();
-            let start = document.text().find('\n').unwrap();
+            let start = document.owned_text().find('\n').unwrap();
             let range = if selection {
                 start - 2..start + 3
             } else {
@@ -27,13 +27,13 @@ fn paragraph_boundary_and_selection_merges_keep_the_preceding_style() {
             let before = document.projection().blocks().to_vec();
             let expected = format!(
                 "{}{}",
-                &document.text()[..range.start],
-                &document.text()[range.end..]
+                &document.owned_text()[..range.start],
+                &document.owned_text()[range.end..]
             );
             document.replace(range, "").unwrap_or_else(|error| {
                 panic!("{format:?} selection={selection} {source:?}: {error:?}")
             });
-            assert_eq!(document.text(), expected, "{source}");
+            assert_eq!(document.owned_text(), expected, "{source}");
             let after = document.projection().blocks();
             assert_eq!(after.len(), before.len() - 1, "{source}");
             assert_eq!(after[0].style, before[0].style, "{source}");
@@ -60,7 +60,7 @@ fn check_reopen_and_history(document: &mut Document, original: &[u8]) {
     let bytes = document.source_bytes();
     let reopened =
         Document::from_bytes(bytes.clone(), document.encoding(), document.format()).unwrap();
-    assert_eq!(reopened.text(), document.text());
+    assert_eq!(reopened.owned_text(), document.owned_text());
     let properties = |document: &Document| {
         document
             .projection()
@@ -94,14 +94,14 @@ fn markdown_code_merges_convert_literal_lines_and_keep_unselected_inline_syntax(
         let mut document =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
-        let at = document.text().find("alpha").unwrap() + 3;
-        let end = document.text().find("bravo").unwrap() + 2;
-        let expected = format!("{}{}", &document.text()[..at], &document.text()[end..]);
+        let at = document.owned_text().find("alpha").unwrap() + 3;
+        let end = document.owned_text().find("bravo").unwrap() + 2;
+        let expected = format!("{}{}", &document.owned_text()[..at], &document.owned_text()[end..]);
         let style = document.projection().blocks()[0].style.clone();
         document
             .delete(at..end)
             .unwrap_or_else(|error| panic!("{source}: {error:?}"));
-        assert_eq!(document.text(), expected);
+        assert_eq!(document.owned_text(), expected);
         assert_eq!(document.projection().blocks()[0].style, style);
         assert_eq!(document.projection().blocks().len(), 2);
         check_reopen_and_history(&mut document, source.as_bytes());
@@ -117,7 +117,7 @@ fn deleting_across_multiple_paragraphs_uses_the_same_rule_for_payloads() {
         for payload in [false, true] {
             let mut document =
                 Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, format).unwrap();
-            let end = document.text().find("charlie").unwrap() + 2;
+            let end = document.owned_text().find("charlie").unwrap() + 2;
             let before = document.projection().blocks().to_vec();
             if payload {
                 let content =
@@ -133,7 +133,7 @@ fn deleting_across_multiple_paragraphs_uses_the_same_rule_for_payloads() {
             } else {
                 document.delete(3..end).unwrap();
             }
-            assert_eq!(document.text(), "alparlie\ndelta");
+            assert_eq!(document.owned_text(), "alparlie\ndelta");
             assert_eq!(document.projection().blocks().len(), 2);
             assert_eq!(document.projection().blocks()[0].style, before[0].style);
             assert_eq!(
@@ -173,8 +173,8 @@ fn markdown_empty_and_adjacent_code_paragraphs_merge_at_visible_boundaries() {
         let boundary = document.projection().blocks()[index].range.end;
         let expected = format!(
             "{}{}",
-            &document.text()[..boundary],
-            &document.text()[boundary + 1..]
+            &document.owned_text()[..boundary],
+            &document.owned_text()[boundary + 1..]
         );
         let style = document.projection().blocks()[index].style.clone();
         document
@@ -202,7 +202,7 @@ fn markdown_empty_and_adjacent_code_paragraphs_merge_at_visible_boundaries() {
                         .collect::<Vec<_>>()
                 )
             });
-        assert_eq!(document.text(), expected, "{source}");
+        assert_eq!(document.owned_text(), expected, "{source}");
         assert_eq!(
             document.projection().blocks()[index].style,
             style,
@@ -227,7 +227,7 @@ fn every_selection_deletes_across_markdown_paragraph_boundaries() {
     ] {
         let original =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, format).unwrap();
-        let text = original.text().to_owned();
+        let text = original.owned_text();
         for start in 0..text.len() {
             for end in start + 1..=text.len() {
                 let mut document =
@@ -235,10 +235,10 @@ fn every_selection_deletes_across_markdown_paragraph_boundaries() {
                         .unwrap();
                 let expected = format!("{}{}", &text[..start], &text[end..]);
                 match document.delete(start..end) {
-                    Ok(()) if document.text() == expected => {}
+                    Ok(()) if document.owned_text() == expected => {}
                     outcome => failures.push(format!(
                         "{format:?} {source:?} {start}..{end}: {outcome:?}, text={:?}",
-                        document.text()
+                        document.owned_text()
                     )),
                 }
             }

@@ -1267,7 +1267,7 @@ mod rich_tests {
             key(&mut commands, &mut document, &context, c);
         }
         assert_eq!(commands.mode(), Mode::Insert);
-        assert_eq!(document.text(), " two");
+        assert_eq!(document.owned_text(), " two");
     }
 
     #[test]
@@ -1281,7 +1281,7 @@ mod rich_tests {
         assert_eq!(commands.register('"').unwrap().kind, RegisterKind::Linewise);
 
         key(&mut commands, &mut document, &context, 'p');
-        assert_eq!(document.text(), "one\none\ntwo");
+        assert_eq!(document.owned_text(), "one\none\ntwo");
     }
 
     #[test]
@@ -1310,7 +1310,7 @@ mod rich_tests {
         for character in "\"*p".chars() {
             key(&mut commands, &mut target, &read_context, character);
         }
-        assert_eq!(target.text(), "tail\none");
+        assert_eq!(target.owned_text(), "tail\none");
     }
 
     #[test]
@@ -1326,7 +1326,7 @@ mod rich_tests {
                 .text_range
                 .clone();
             assert!(row.end < core.document().text_len());
-            let selected = core.document().text()[row].to_owned();
+            let selected = core.document().owned_text()[row].to_owned();
             let context = ClipboardCommandContext::new().with_write(ClipboardTarget::Primary);
             let mut writes = Vec::new();
             for character in input.chars() {
@@ -1735,18 +1735,18 @@ mod rich_tests {
             assert_eq!(output.clipboard_writes.len(), 1, "{prefix}");
             assert_eq!(output.clipboard_writes[0].content().plain_text(), "ab");
             assert_eq!(document.revision(), revision);
-            assert_eq!(document.text(), "abcdef");
+            assert_eq!(document.owned_text(), "abcdef");
             assert_pending_copy_state(&before, &commands);
             key(&mut commands, &mut document, &context, continuation);
             match prefix {
                 "vld" => {
                     assert_eq!(commands.mode(), Mode::Normal);
-                    assert_eq!(document.text(), "abcdef");
+                    assert_eq!(document.owned_text(), "abcdef");
                 }
                 "vl\"a" => assert_eq!(commands.register('a').unwrap().text, "ab"),
-                "vlr" => assert_eq!(document.text(), "XXcdef"),
+                "vlr" => assert_eq!(document.owned_text(), "XXcdef"),
                 "vl3" => assert_eq!(commands.cursor(), 4),
-                _ => assert_eq!(document.text(), "abcdef"),
+                _ => assert_eq!(document.owned_text(), "abcdef"),
             }
         }
     }
@@ -1787,7 +1787,7 @@ mod rich_tests {
             assert_pending_copy_state(&before, core.command_state(view).unwrap());
             core.handle_with_layout(view, CoreEvent::Input(InputEvent::key('d')))
                 .unwrap();
-            assert_eq!(core.document().text(), "abcdef\nghijkl");
+            assert_eq!(core.document().owned_text(), "abcdef\nghijkl");
             assert_eq!(core.command_state(view).unwrap().mode(), Mode::Normal);
         }
         let mut core = Core::new(Document::new("abcdef"));
@@ -1813,7 +1813,7 @@ mod rich_tests {
         assert_pending_copy_state(&before, core.command_state(view).unwrap());
         core.handle_with_layout(view, CoreEvent::Input(InputEvent::key('y')))
             .unwrap();
-        assert_eq!(core.document().text(), "abcdef");
+        assert_eq!(core.document().owned_text(), "abcdef");
         assert_eq!(
             core.command_state(view)
                 .unwrap()

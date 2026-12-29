@@ -298,7 +298,7 @@ mod tests {
                 let doc =
                     Document::from_bytes(source.into_bytes(), Encoding::Utf8, format).unwrap();
                 let projection = doc.projection();
-                let at = doc.text().find("graph").unwrap();
+                let at = doc.owned_text().find("graph").unwrap();
                 assert!(
                     projection
                         .selected_named_styles(at..at, BoundaryAffinity::Downstream)
@@ -315,13 +315,13 @@ mod tests {
                         .selected_named_styles(0..6, BoundaryAffinity::Downstream)
                         .has_code_block
                 );
-                let inline = doc.text().find("inline").unwrap();
+                let inline = doc.owned_text().find("inline").unwrap();
                 assert!(
                     !projection
                         .selected_named_styles(inline..inline, BoundaryAffinity::Downstream)
                         .has_code_block
                 );
-                let after = doc.text().find("After").unwrap();
+                let after = doc.owned_text().find("After").unwrap();
                 assert!(
                     !projection
                         .selected_named_styles(after..after, BoundaryAffinity::Downstream)

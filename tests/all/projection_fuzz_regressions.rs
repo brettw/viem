@@ -29,10 +29,10 @@ fn authored_marker_on_markdown_source_continuation_stays_literal() {
             )
             .unwrap();
             assert_eq!(
-                document.text(),
+                document.owned_text(),
                 format!("first {replacement}ntinuation\nsecond")
             );
-            assert_eq!(document.text(), fresh.text());
+            assert_eq!(document.owned_text(), fresh.owned_text());
             assert_eq!(
                 document.projection().provenance(),
                 fresh.projection().provenance()
@@ -57,7 +57,7 @@ fn counted_open_lines_in_markdown_lists_keep_structural_ownership_and_repeat() {
                 Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                     .unwrap();
             let original = document.source_bytes();
-            let first = document.text().split('\n').next().unwrap().to_owned();
+            let first = document.owned_text().split('\n').next().unwrap().to_owned();
             let mut commands = CommandInterpreter::new();
             for key in [Key::Char('2'), Key::Char(if above { 'O' } else { 'o' })] {
                 commands
@@ -75,7 +75,7 @@ fn counted_open_lines_in_markdown_lists_keep_structural_ownership_and_repeat() {
             } else {
                 format!("{first}\nNext\nNext\nsecond")
             };
-            assert_eq!(document.text(), expected, "{source:?} above={above}");
+            assert_eq!(document.owned_text(), expected, "{source:?} above={above}");
             assert!(document.projection().blocks().iter().all(|block| matches!(
                 block.kind,
                 viem_core::document::BlockKind::ListItem { .. }
@@ -84,7 +84,7 @@ fn counted_open_lines_in_markdown_lists_keep_structural_ownership_and_repeat() {
             commands
                 .handle(&mut document, InputEvent::Key(Key::Char('.')))
                 .unwrap();
-            assert_eq!(document.text().matches("Next").count(), 4);
+            assert_eq!(document.owned_text().matches("Next").count(), 4);
             commands
                 .handle(&mut document, InputEvent::Key(Key::Char('u')))
                 .unwrap();
@@ -127,7 +127,7 @@ fn contextual_markdown_sort_owners_return_precise_atomic_policy() {
             ),
             "{source:?}: {error:?}; blocks={:?}; text={:?}",
             document.projection().blocks(),
-            document.text()
+            document.owned_text()
         );
         assert_eq!(document.source_bytes(), before);
         assert_eq!(document.revision(), revision);
@@ -146,20 +146,20 @@ fn backspace_new_empty_markdown_item_becomes_an_ordinary_empty_paragraph() {
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
         let original = document.source_bytes();
-        let before = document.text().to_owned();
+        let before = document.owned_text();
         let mut commands = CommandInterpreter::new();
         for key in [Key::Char('A'), Key::Enter, Key::Backspace, Key::Escape] {
             commands
                 .handle(&mut document, InputEvent::Key(key))
                 .unwrap();
         }
-        assert_eq!(document.text(), before.replacen('\n', "\n\n", 1));
+        assert_eq!(document.owned_text(), before.replacen('\n', "\n\n", 1));
         let blocks = document.projection().blocks();
         assert_eq!(blocks[1].style.0, "Paragraph");
         assert!(blocks[1].range.is_empty());
         let after = document.source_bytes();
         let reopened = Document::from_bytes(after.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-        assert_eq!(reopened.text(), document.text());
+        assert_eq!(reopened.owned_text(), document.owned_text());
         assert_eq!(reopened.projection().blocks()[1].style.0, "Paragraph");
         assert!(document.undo());
         assert_eq!(document.source_bytes(), original);
@@ -182,14 +182,14 @@ fn encode(text: &str, encoding: Encoding) -> Vec<u8> {
 
 
 fn reopened_text(document: &Document) -> String {
-    Document::from_bytes(document.source_bytes(), document.encoding(), Format::Markdown).unwrap().text().to_owned()
+    Document::from_bytes(document.source_bytes(), document.encoding(), Format::Markdown).unwrap().owned_text()
 }
 
 #[test]
 fn nul_is_rejected_in_passive_html_and_kept_in_markdown_prose() {
     for source in ["<pre>\npre block\n</pre>\n", "<div>\nblock\n</div>\n"] {
         let mut document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
-        let at = document.text().find("block").unwrap();
+        let at = document.owned_text().find("block").unwrap();
         assert!(matches!(
             document.insert(at, "\0"),
             Err(DocumentError::UnrepresentableFormattedCharacter { format: Format::Markdown, character: '\0' })
@@ -198,8 +198,8 @@ fn nul_is_rejected_in_passive_html_and_kept_in_markdown_prose() {
     }
     let mut document = Document::from_bytes(b"para block\n".to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
     document.insert(5, "\0").unwrap();
-    assert_eq!(document.text(), "para \0block");
-    assert_eq!(reopened_text(&document), document.text());
+    assert_eq!(document.owned_text(), "para \0block");
+    assert_eq!(reopened_text(&document), document.owned_text());
 }
 
 #[test]
@@ -208,18 +208,18 @@ fn edits_beside_tag_openers_in_passive_pre_blocks_reparse_their_tags() {
     // spelling. The edit cannot keep the visible NULs, so it is refused.
     let source = "<pre>\npre block\n<pr\t\0\0,after";
     let mut document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
-    let at = document.text().find("<pr").unwrap() + 1;
+    let at = document.owned_text().find("<pr").unwrap() + 1;
     assert!(document.insert(at, "*").is_err());
     assert_eq!(document.source_bytes(), source.as_bytes());
     // A name after a literal angle opens a tag that hides the text up to
     // `</pre>`; text that cannot open a tag is still edited beside it.
     let source = "<pre>\na < b 1<2\n</pre>\n";
     let mut document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
-    assert!(document.insert(document.text().find('<').unwrap() + 1, "x").is_err());
+    assert!(document.insert(document.owned_text().find('<').unwrap() + 1, "x").is_err());
     assert_eq!(document.source_bytes(), source.as_bytes());
-    document.insert(document.text().find('2').unwrap() + 1, "x").unwrap();
-    assert_eq!(document.text(), "a < b 1<2x\n");
-    assert_eq!(reopened_text(&document), document.text());
+    document.insert(document.owned_text().find('2').unwrap() + 1, "x").unwrap();
+    assert_eq!(document.owned_text(), "a < b 1<2x\n");
+    assert_eq!(reopened_text(&document), document.owned_text());
 }
 
 #[test]
@@ -236,7 +236,7 @@ fn typed_container_markers_beside_a_container_match_the_reopened_source() {
         core.handle(view, CoreEvent::Input(InputEvent::key('i'))).unwrap();
         core.handle(view, CoreEvent::Input(InputEvent::text(typed))).unwrap();
         assert_eq!(String::from_utf8_lossy(&core.document().source_bytes()), expected, "{source:?}");
-        assert_eq!(reopened_text(core.document()), core.view_document(view).text(), "{source:?}");
+        assert_eq!(reopened_text(core.document()), core.view_document(view).owned_text(), "{source:?}");
     }
 }
 
@@ -248,8 +248,8 @@ fn replacing_the_last_character_before_a_list_soft_break_with_a_space_keeps_both
         affinity: viem_core::document::BoundaryAffinity::Downstream, extend_selection: false }).unwrap();
     core.handle(view, CoreEvent::Input(InputEvent::key('R'))).unwrap();
     core.handle(view, CoreEvent::Input(InputEvent::text(" "))).unwrap();
-    assert_eq!(core.view_document(view).text(), "firs  continuation");
-    assert_eq!(reopened_text(core.document()), core.view_document(view).text());
+    assert_eq!(core.view_document(view).owned_text(), "firs  continuation");
+    assert_eq!(reopened_text(core.document()), core.view_document(view).owned_text());
 }
 
 #[test]
@@ -259,10 +259,10 @@ fn punctuation_typed_before_a_literal_marker_keeps_it_literal_across_soft_breaks
     // an emphasis that took only one of its stars.
     for source in ["**e co **", "**e\nco **", "**e\n_*\nco **", "> **e\n> _*\n> co **"] {
         let mut document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
-        let at = document.text().find("o *").unwrap();
-        let expected = format!("{}<{}", &document.text()[..at], &document.text()[at + 2..]);
+        let at = document.owned_text().find("o *").unwrap();
+        let expected = format!("{}<{}", &document.owned_text()[..at], &document.owned_text()[at + 2..]);
         document.replace(at..at + 2, "<").unwrap_or_else(|error| panic!("{source:?}: {error:?}"));
-        assert_eq!(document.text(), expected, "{source:?}");
+        assert_eq!(document.owned_text(), expected, "{source:?}");
         assert_eq!(reopened_text(&document), expected, "{source:?}");
         let source_text = String::from_utf8(document.source_bytes()).unwrap();
         assert!(source_text.ends_with("c<*\\*"), "{source:?}: {source_text:?}");

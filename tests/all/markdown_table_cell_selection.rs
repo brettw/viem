@@ -106,7 +106,7 @@ fn undo(core: &mut Editor, view: ViewId) {
 fn shift_click_into_another_cell_selects_cells_and_typing_replaces_them() {
     let (mut core, view) = editor(SOURCE);
     keys(&mut core, view, "i");
-    let text = core.document().text().to_owned();
+    let text = core.document().owned_text();
     place(&mut core, view, text.find('B').unwrap(), false);
     place(&mut core, view, text.find('z').unwrap(), true);
     assert_eq!(cells(&core, view), Some(((0, 1), (1, 2))));
@@ -170,7 +170,7 @@ fn composed_text_replaces_the_whole_table_across_opposite_corners() {
         // Replacement inherits the first selected character's bold style.
         let expected = "**é**".as_bytes();
         assert_eq!(core.document().source_bytes(), expected);
-        assert_eq!(core.document().text(), "é");
+        assert_eq!(core.document().owned_text(), "é");
         assert_eq!(mode(&core, view), Mode::Insert);
         assert_eq!(cells(&core, view), None);
         undo(&mut core, view);
@@ -188,7 +188,7 @@ fn composed_text_replaces_the_whole_table_across_opposite_corners() {
 fn shift_arrow_across_a_cell_edge_selects_cells_and_extends_the_rectangle() {
     let (mut core, view) = editor(SOURCE);
     keys(&mut core, view, "i");
-    let text = core.document().text().to_owned();
+    let text = core.document().owned_text();
     place(&mut core, view, text.find('x').unwrap() + 1, false);
     shift(&mut core, view, NavigationKey::Right);
     assert_eq!(cells(&core, view), Some(((1, 0), (1, 1))));
@@ -278,7 +278,7 @@ fn vim_case_and_replace_operators_edit_every_selected_cell() {
     let (mut core, view) = editor(SPANS);
     select(&mut core, view, (0, 0), (1, 2));
     keys(&mut core, view, "U");
-    assert_eq!(core.document().text(), "AB\nC\nD\nE\nF");
+    assert_eq!(core.document().owned_text(), "AB\nC\nD\nE\nF");
     let revision = core.document().revision();
     select(&mut core, view, (0, 0), (1, 2));
     keys(&mut core, view, "U");
@@ -311,7 +311,7 @@ fn vim_change_clears_cells_and_types_into_the_first_as_one_undo_unit() {
         // The cleared cells went to the unnamed register as `d` puts them.
         select(&mut core, view, (0, 1), (1, 2));
         keys(&mut core, view, "p");
-        assert_eq!(core.document().text(), "A\nA\nB\nx\nx\ny", "{change}");
+        assert_eq!(core.document().owned_text(), "A\nA\nB\nx\nx\ny", "{change}");
     }
 }
 
@@ -413,13 +413,13 @@ fn shift_arrow_out_of_a_merged_cell_restores_the_original_corners() {
     shift(&mut core, view, NavigationKey::Down);
     assert_eq!(cells(&core, view), Some(((1, 1), (1, 1))));
     keys(&mut core, view, "d");
-    assert_eq!(core.document().text(), "ab\nc\nd\n\nf");
+    assert_eq!(core.document().owned_text(), "ab\nc\nd\n\nf");
 }
 
 #[test]
 fn typing_after_shift_up_into_a_merged_cell_replaces_at_the_starting_cell() {
     let (mut core, view) = editor(SPANS);
-    let at = core.document().text().find('e').unwrap();
+    let at = core.document().owned_text().find('e').unwrap();
     place(&mut core, view, at, false);
     keys(&mut core, view, "i");
     shift(&mut core, view, NavigationKey::Up);
@@ -427,7 +427,7 @@ fn typing_after_shift_up_into_a_merged_cell_replaces_at_the_starting_cell() {
         input(&mut core, view, InputEvent::text("x")),
         Some(CommandStatus::Complete)
     );
-    assert_eq!(core.document().text(), "\nc\n\nx\nf");
+    assert_eq!(core.document().owned_text(), "\nc\n\nx\nf");
     undo(&mut core, view);
     assert_eq!(core.document().source_bytes(), SPANS.as_bytes());
 }
@@ -435,7 +435,7 @@ fn typing_after_shift_up_into_a_merged_cell_replaces_at_the_starting_cell() {
 #[test]
 fn ime_after_shift_up_into_a_merged_cell_previews_and_commits_at_the_starting_cell() {
     let (mut core, view) = editor(SPANS);
-    let at = core.document().text().find('e').unwrap();
+    let at = core.document().owned_text().find('e').unwrap();
     place(&mut core, view, at, false);
     keys(&mut core, view, "i");
     shift(&mut core, view, NavigationKey::Up);
@@ -455,7 +455,7 @@ fn ime_after_shift_up_into_a_merged_cell_previews_and_commits_at_the_starting_ce
     assert_eq!(core.document().source_bytes(), SPANS.as_bytes());
     core.handle(view, CoreEvent::Composition(CompositionEvent::Commit))
         .unwrap();
-    assert_eq!(core.document().text(), "\nc\n\né\nf");
+    assert_eq!(core.document().owned_text(), "\nc\n\né\nf");
     undo(&mut core, view);
     assert_eq!(core.document().source_bytes(), SPANS.as_bytes());
 }
@@ -464,7 +464,7 @@ fn ime_after_shift_up_into_a_merged_cell_previews_and_commits_at_the_starting_ce
 fn reversing_the_first_shift_arrow_into_a_merged_cell_keeps_the_starting_column() {
     for insert in [false, true] {
         let (mut core, view) = editor(SPANS);
-        let at = core.document().text().find('e').unwrap();
+        let at = core.document().owned_text().find('e').unwrap();
         place(&mut core, view, at, false);
         if insert {
             keys(&mut core, view, "i");
@@ -477,7 +477,7 @@ fn reversing_the_first_shift_arrow_into_a_merged_cell_keeps_the_starting_column(
             input(&mut core, view, InputEvent::Key(Key::Delete)),
             Some(CommandStatus::Complete)
         );
-        assert_eq!(core.document().text(), "ab\nc\nd\n\nf");
+        assert_eq!(core.document().owned_text(), "ab\nc\nd\n\nf");
         undo(&mut core, view);
         assert_eq!(core.document().source_bytes(), SPANS.as_bytes());
     }
@@ -490,7 +490,7 @@ fn reversing_a_shift_click_into_a_rowspan_keeps_the_starting_row() {
         "<tr><td>c</td></tr></table>"
     );
     let (mut core, view) = editor(source);
-    let at = core.document().text().find('c').unwrap();
+    let at = core.document().owned_text().find('c').unwrap();
     place(&mut core, view, at, false);
     place(&mut core, view, 0, true);
     shift(&mut core, view, NavigationKey::Right);
@@ -500,7 +500,7 @@ fn reversing_a_shift_click_into_a_rowspan_keeps_the_starting_row() {
 #[test]
 fn typing_after_escaping_a_keyboard_cell_selection_is_one_undo_unit() {
     let (mut core, view) = editor(SOURCE);
-    let text = core.document().text().to_owned();
+    let text = core.document().owned_text();
     place(&mut core, view, text.find('B').unwrap(), false);
     keys(&mut core, view, "i");
     shift(&mut core, view, NavigationKey::Down);
@@ -519,7 +519,7 @@ fn typing_after_escaping_a_keyboard_cell_selection_is_one_undo_unit() {
 fn backspace_and_delete_clear_a_cell_selection_started_in_normal() {
     for key in [Key::Backspace, Key::Delete] {
         let (mut core, view) = editor(SOURCE);
-        let text = core.document().text().to_owned();
+        let text = core.document().owned_text();
         place(&mut core, view, text.find('B').unwrap(), false);
         shift(&mut core, view, NavigationKey::Down);
         assert_eq!(mode(&core, view), Mode::VisualCharacter);

@@ -21,7 +21,7 @@ fn sweep(grids: &[&str]) {
     let original = open(source.as_bytes());
     let tables = original.projection().tables();
     assert_eq!(tables.len(), grids.len());
-    let after = original.text().len() - 2;
+    let after = original.text_len() - 2;
     let mut points = vec![(2, 2..2)];
     for table in tables.iter() {
         points.push((table.range.start + 1, table.range.clone()));
@@ -80,7 +80,7 @@ fn check(
             }).unwrap_or_else(|e| panic!("{case} copy: {e:?}")).command.unwrap();
             assert_eq!(copied.clipboard_writes.len(), 1, "{case}: {:?}", copied.status);
             let register = copied.clipboard_writes[0].content().portable_register().unwrap();
-            assert_eq!(register.text, original.text()[range.clone()], "{case}");
+            assert_eq!(register.text, original.owned_text()[range.clone()], "{case}");
             assert_eq!(core.list_selection_identity(view).unwrap(), selected, "{case}");
         }
         let history = core.document().history_status();
@@ -108,12 +108,12 @@ fn check(
         }
         let status = outcome.unwrap_or_else(|e| panic!("{case}: {e:?}"));
         assert_eq!(status, CommandStatus::Complete, "{case}");
-        let mut expected = original.text().to_owned();
+        let mut expected = original.owned_text();
         expected.replace_range(range.clone(), replacement);
         let edited = core.document().source_bytes();
         let fresh = open(&edited);
         for document in [core.document(), &fresh] {
-            assert_eq!(document.text(), expected, "{case}");
+            assert_eq!(document.owned_text(), expected, "{case}");
             let retained: Vec<_> = document.projection().tables().iter()
                 .map(|t| &edited[t.source_range.clone()]).collect();
             assert_eq!(retained, untouched, "{case}");

@@ -40,7 +40,7 @@ fn formatting_selected_cells_after_scrolling_keeps_the_visible_text_in_place() {
     let expected = core.list_selection_identity(view).unwrap();
     core.handle(view, CoreEvent::SetViewportOrigin { left: 0., top: Some(f32::MAX) }).unwrap();
     let landmark_y = |core: &Editor| {
-        let at = core.document().text().find("Landmark").unwrap();
+        let at = core.document().owned_text().find("Landmark").unwrap();
         let layout = core.layout(view).unwrap();
         let snapshot = layout.snapshot().unwrap();
         let row = snapshot.rows.iter().find(|row| row.text_range.contains(&at)).unwrap();
@@ -83,7 +83,7 @@ fn rectangle_formatting_does_not_touch_intervening_unselected_cells() {
         },
     )
     .unwrap();
-    assert_eq!(core.document().text(), "A\nB\nC\nx\ny\nz");
+    assert_eq!(core.document().owned_text(), "A\nB\nC\nx\ny\nz");
     let source = String::from_utf8(core.document().source_bytes()).unwrap();
     assert!(source.contains("| B | C |"));
     assert!(source.contains("| y | z |"));
@@ -131,12 +131,12 @@ fn rectangle_ime_cancellation_and_commit_are_atomic_and_use_anchor() {
             assert!(core.table_selection(view).unwrap().is_some());
         }
     }
-    assert_eq!(core.document().text(), "\n\nC\n\n猫\nz");
+    assert_eq!(core.document().owned_text(), "\n\nC\n\n猫\nz");
     assert!(core.table_selection(view).unwrap().is_none());
     assert_eq!(core.command_state(view).unwrap().mode(), Mode::Insert);
     core.handle(view, CoreEvent::Input(InputEvent::text("!")))
         .unwrap();
-    assert_eq!(core.document().text(), "\n\nC\n\n猫!\nz");
+    assert_eq!(core.document().owned_text(), "\n\nC\n\n猫!\nz");
     core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape)))
         .unwrap();
     core.handle(
@@ -144,7 +144,7 @@ fn rectangle_ime_cancellation_and_commit_are_atomic_and_use_anchor() {
         CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo),
     )
     .unwrap();
-    assert_eq!(core.document().text(), "\n\nC\n\n猫\nz");
+    assert_eq!(core.document().owned_text(), "\n\nC\n\n猫\nz");
     core.handle(
         view,
         CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo),
@@ -195,7 +195,7 @@ fn insert_table_on_final_empty_span_after_list() {
             let (mut core, view) = editor(source);
             core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(Key::Char('G')))).unwrap();
             let range = core.list_selection_identity(view).unwrap().range();
-            assert_eq!(core.document().text(), "Item\n");
+            assert_eq!(core.document().owned_text(), "Item\n");
             assert_eq!(range, "Item\n".len().."Item\n".len());
             let intent = if header {
                 TableEditIntent::Insert { range, columns: 2, body_rows: 1 }
@@ -218,7 +218,7 @@ fn insert_table_on_final_empty_span_after_list() {
             assert!(inserted.starts_with(prefix.as_bytes()));
             assert!(inserted.ends_with(suffix.as_bytes()));
             let reopened = Document::from_bytes(inserted.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-            assert_eq!(reopened.text(), core.document().text());
+            assert_eq!(reopened.owned_text(), core.document().owned_text());
             assert_eq!(reopened.projection().tables()[0].range, table.range);
             core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape))).unwrap();
             core.handle(view, CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo)).unwrap();
@@ -237,7 +237,7 @@ fn insert_table_on_opened_blank_line_after_heading() {
             for key in &keys {
                 core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(*key))).unwrap();
             }
-            assert_eq!(core.document().text(), "Heading\n\nFollowing paragraph", "{source:?}, {keys:?}");
+            assert_eq!(core.document().owned_text(), "Heading\n\nFollowing paragraph", "{source:?}, {keys:?}");
             let opened = core.document().source_bytes();
             let range = core.list_selection_identity(view).unwrap().range();
             assert_eq!(range, 8..8);
@@ -252,11 +252,11 @@ fn insert_table_on_opened_blank_line_after_heading() {
             assert_eq!(core.command_state(view).unwrap().cursor(), table.rows[0].cells[0].range.start);
             assert_eq!(core.command_state(view).unwrap().mode(), Mode::Insert);
             assert_eq!(core.document().projection().blocks()[0].style.0, "Heading2");
-            assert!(core.document().text().starts_with("Heading\n"));
-            assert!(core.document().text().ends_with("\nFollowing paragraph"));
+            assert!(core.document().owned_text().starts_with("Heading\n"));
+            assert!(core.document().owned_text().ends_with("\nFollowing paragraph"));
             let inserted = core.document().source_bytes();
             let reopened = Document::from_bytes(inserted.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-            assert_eq!(reopened.text(), core.document().text());
+            assert_eq!(reopened.owned_text(), core.document().owned_text());
             assert_eq!(reopened.projection().tables()[0].range, table.range);
             assert_eq!(reopened.projection().blocks()[0].style.0, "Heading2");
 
@@ -398,7 +398,7 @@ fn nested_insertions_keep_the_second_views_selection_on_the_original_cell() {
             }
             assert_eq!(core.table_selection(passive).unwrap(), Some(selection(1 + row, col)));
             let selected = &current.rows[1 + row].cells[col];
-            assert_eq!(&core.document().text()[selected.range.clone()], "Y");
+            assert_eq!(&core.document().owned_text()[selected.range.clone()], "Y");
         };
         verify(&core, true);
         core.handle(active, CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo)).unwrap();
@@ -432,7 +432,7 @@ fn deleting_selected_cells_in_another_view_retires_the_rectangle() {
         .range()
         .is_empty());
     assert_eq!(core.command_state(view).unwrap().mode(), Mode::Normal);
-    assert_eq!(core.document().text(), "A\nB\nC");
+    assert_eq!(core.document().owned_text(), "A\nB\nC");
 }
 
 #[test]
@@ -616,7 +616,7 @@ fn end_motion_in_a_giant_table_cell_reveals_exact_caret_geometry() {
                     if let Some(candidate) = pending {
                         assert!(!core.install_view_table_refinement(view, candidate).unwrap());
                     }
-                    assert!(core.document().text().contains('Z'));
+                    assert!(core.document().owned_text().contains('Z'));
                     let layout = core.layout(view).unwrap();
                     let command = core.command_state(view).unwrap();
                     let geometry = layout
@@ -718,7 +718,7 @@ fn whole_multiline_cell_trait_state_ignores_its_hard_break() {
             SemanticStyleState::Off
         );
     }
-    assert_eq!(core.document().text(), "A\nB\nfirst\nbold\nplain");
+    assert_eq!(core.document().owned_text(), "A\nB\nfirst\nbold\nplain");
 }
 
 #[test]

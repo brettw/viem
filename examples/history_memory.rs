@@ -68,7 +68,7 @@ fn main() {
         let end = start + old.len_utf8();
         expected.replace_range(start..end, replacement);
         document.replace(start..end, replacement).unwrap();
-        assert_eq!(document.text(), expected);
+        assert_eq!(document.owned_text(), expected);
         if (index + 1) % 100 == 0 || index + 1 == steps {
             let status = document.history_status();
             println!(

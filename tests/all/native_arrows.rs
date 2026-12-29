@@ -12,8 +12,8 @@ fn key(core: &mut Core<MockTextMeasurementProvider>, view: ViewId, key: Key) {
 fn normal_arrows_cross_image_paragraphs_both_directions_without_changing_source() {
     let source = "a\u{301}b\n\n![diagram](local.png)\n\nz";
     let document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
-    let image_at = document.text().find('\u{fffc}').unwrap();
-    let last_at = document.text().rfind('z').unwrap();
+    let image_at = document.owned_text().find('\u{fffc}').unwrap();
+    let last_at = document.owned_text().rfind('z').unwrap();
     let mut core = Core::new(document);
     let view = core.add_view(MockTextMeasurementProvider::new(), 400., 300.);
     key(&mut core, view, Key::End);
@@ -60,12 +60,12 @@ fn operator_arrows_retain_vim_line_limited_edit_semantics() {
     key(&mut core, view, Key::End);
     key(&mut core, view, Key::Char('d'));
     key(&mut core, view, Key::Right);
-    assert_eq!(core.document().text(), "a\ncd", "operator Right consumes the last character without crossing the boundary");
+    assert_eq!(core.document().owned_text(), "a\ncd", "operator Right consumes the last character without crossing the boundary");
     key(&mut core, view, Key::Char('u'));
     key(&mut core, view, Key::Left);
     key(&mut core, view, Key::Char('d'));
     key(&mut core, view, Key::Right);
-    assert_eq!(core.document().text(), "b\ncd");
+    assert_eq!(core.document().owned_text(), "b\ncd");
     key(&mut core, view, Key::Char('u'));
-    assert_eq!(core.document().text(), "ab\ncd");
+    assert_eq!(core.document().owned_text(), "ab\ncd");
 }

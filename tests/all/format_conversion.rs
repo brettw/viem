@@ -21,7 +21,7 @@ fn explicit_latin1_conversion_reports_count_and_undo_restores_unicode() {
         [ConversionWarning::UnrepresentableCharacters { count: 6, .. }]
     ));
     document.commit_model_transaction(prepared).unwrap();
-    assert_eq!(document.text(), "Café ????? ?");
+    assert_eq!(document.owned_text(), "Café ????? ?");
     assert_eq!(document.encoding(), Encoding::Latin1);
     assert!(document.undo());
     assert_eq!(document.source_bytes(), original);
@@ -32,7 +32,7 @@ fn markdown_code_styles_preserve_source_while_editing() {
     for (source, format) in [("Use `x < y`.\n```rust\n  a\n  b\n```", Format::Markdown)] {
         let mut document = open(source, format);
         assert_eq!(document.source_bytes(), source.as_bytes());
-        assert_eq!(document.text(), "Use x < y.\n  a\n  b");
+        assert_eq!(document.owned_text(), "Use x < y.\n  a\n  b");
         assert!(document
             .projection()
             .style_spans()
@@ -43,7 +43,7 @@ fn markdown_code_styles_preserve_source_while_editing() {
             .blocks()
             .iter()
             .any(|block| block.style.0 == "Code Block"));
-        let at = document.text().find("  a").unwrap() + 2;
+        let at = document.owned_text().find("  a").unwrap() + 2;
         document.replace(at..at + 1, "A").unwrap();
         assert!(String::from_utf8(document.source_bytes())
             .unwrap()
@@ -60,7 +60,7 @@ fn large_fenced_code_edit_is_local_and_fresh_projection_matches() {
             .join("\n")
     );
     let mut document = open(&source, Format::Markdown);
-    let at = document.text().find("line 5000").unwrap();
+    let at = document.owned_text().find("line 5000").unwrap();
     let prepared = document
         .prepare_model_request(ModelRequest::ApplyTextEdits {
             document: document.id(),
@@ -125,11 +125,11 @@ fn named_code_edits_invalidate_only_code_and_keep_raw_source() {
 fn empty_code_blocks_accept_first_typing_inside_the_source_wrappers() {
     for (source, format) in [("```\n```", Format::Markdown)] {
         let mut document = open(source, format);
-        assert_eq!(document.text(), "");
+        assert_eq!(document.owned_text(), "");
         document
             .insert(0, "word")
             .unwrap_or_else(|e| panic!("{format:?} {e:?}"));
-        assert_eq!(document.text(), "word");
+        assert_eq!(document.owned_text(), "word");
         assert!(document
             .projection()
             .blocks()
@@ -149,7 +149,7 @@ fn ordinary_prose_after_a_fence_keeps_regional_editing_in_a_large_document() {
             .join("\n\n")
     );
     let mut document = open(&source, Format::Markdown);
-    let at = document.text().find("prose 5000").unwrap();
+    let at = document.owned_text().find("prose 5000").unwrap();
     let prepared = document
         .prepare_model_request(ModelRequest::ApplyTextEdits {
             document: document.id(),
@@ -189,15 +189,15 @@ fn literal_backticks_in_code_grow_only_required_delimiters() {
     let mut document = open("```\na\n```\ntail", Format::Markdown);
     document.replace(0..1, "```").unwrap();
     assert_eq!(document.source_bytes(), b"````\n```\n````\ntail");
-    assert_eq!(document.text(), "```\ntail");
+    assert_eq!(document.owned_text(), "```\ntail");
 }
 #[test]
 fn grown_inline_code_delimiters_can_be_cleared_with_exact_visible_text() {
     let mut document = open("Use `` a`b `` now", Format::Markdown);
-    assert_eq!(document.text(), "Use a`b now");
+    assert_eq!(document.owned_text(), "Use a`b now");
     document
         .set_semantic_style(4..7, viem_core::document::SemanticInlineStyle::Code, false)
         .unwrap();
-    assert_eq!(document.text(), "Use a`b now");
+    assert_eq!(document.owned_text(), "Use a`b now");
     assert_eq!(document.source_bytes(), b"Use a`b now");
 }

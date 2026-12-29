@@ -45,7 +45,7 @@ fn opening_above_and_below_uses_the_originating_heading_following_style() {
             );
             input(&mut commands, &mut document, InputEvent::text("body"));
             input(&mut commands, &mut document, InputEvent::Key(Key::Escape));
-            assert_eq!(document.text(), expected, "{format:?} {key}");
+            assert_eq!(document.owned_text(), expected, "{format:?} {key}");
             assert_eq!(styles(&document), expected_styles, "{format:?} {key}");
             let changed = document.source_bytes();
             let reopened = Document::from_bytes(changed.clone(), Encoding::Utf8, format).unwrap();
@@ -71,7 +71,7 @@ fn code_open_adds_a_code_line_and_keeps_the_fence() {
         input(&mut commands, &mut document, InputEvent::key(key));
         input(&mut commands, &mut document, InputEvent::text("body"));
         input(&mut commands, &mut document, InputEvent::Key(Key::Escape));
-        assert_eq!(document.text(), expected, "{key}");
+        assert_eq!(document.owned_text(), expected, "{key}");
         assert_eq!(document.source_bytes(), bytes.as_bytes(), "{key}");
         assert_eq!(styles(&document), vec!["Code Block"], "{key}");
         assert!(document.undo());
@@ -88,13 +88,13 @@ fn list_open_retains_item_style_including_empty_items() {
     ] {
         for key in ['o', 'O'] {
             let mut document = open(source, format);
-            let original = document.text().to_owned();
+            let original = document.owned_text();
             let mut commands = CommandInterpreter::new();
             input(&mut commands, &mut document, InputEvent::key(key));
             input(&mut commands, &mut document, InputEvent::text("new"));
             input(&mut commands, &mut document, InputEvent::Key(Key::Escape));
             assert_eq!(
-                document.text(),
+                document.owned_text(),
                 if key == 'o' {
                     format!("{original}\nnew")
                 } else {
@@ -149,7 +149,7 @@ fn counted_open_and_dot_evaluate_each_new_paragraph_style_and_share_undo() {
             input(&mut commands, &mut document, InputEvent::text("X"));
             input(&mut commands, &mut document, InputEvent::Key(Key::Escape));
             assert_eq!(
-                document.text(),
+                document.owned_text(),
                 if key == 'o' {
                     "Title\nX\nX"
                 } else {
@@ -186,7 +186,7 @@ fn open_from_a_middle_code_row_stays_in_the_code_block() {
     input(&mut commands, &mut document, InputEvent::key('o'));
     input(&mut commands, &mut document, InputEvent::text("X"));
     input(&mut commands, &mut document, InputEvent::Key(Key::Escape));
-    assert_eq!(document.text(), "one\nX\ntwo");
+    assert_eq!(document.owned_text(), "one\nX\ntwo");
     assert_eq!(document.source_bytes(), b"```rust\none\nX\ntwo\n```");
     assert_eq!(styles(&document), vec!["Code Block"]);
     assert!(document.undo());
@@ -203,12 +203,12 @@ fn open_adds_lines_to_empty_and_unclosed_code_paragraphs() {
     ] {
         for (key, expected) in [('o', below), ('O', above)] {
             let mut document = open(source, Format::Markdown);
-            let original = document.text().to_owned();
+            let original = document.owned_text();
             let mut commands = CommandInterpreter::new();
             input(&mut commands, &mut document, InputEvent::key(key));
             input(&mut commands, &mut document, InputEvent::text("X"));
             assert_eq!(
-                document.text(),
+                document.owned_text(),
                 if key == 'o' {
                     format!("{original}\nX")
                 } else {

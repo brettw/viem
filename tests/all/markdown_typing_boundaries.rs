@@ -76,7 +76,7 @@ fn markdown_off_exits_exact_closing_markers_and_preserves_nested_emphasis() {
             let reopened =
                 Document::from_bytes(saved.clone(), Encoding::Utf8, Format::Markdown).unwrap();
             assert_eq!(
-                reopened.text(),
+                reopened.owned_text(),
                 "wordXY",
                 "{format:?} {source} {:?}",
                 String::from_utf8_lossy(&saved)
@@ -160,7 +160,7 @@ fn markdown_off_in_middle_does_not_skip_text_or_remove_suffix_emphasis() {
                 Format::Markdown,
             )
             .unwrap();
-            assert_eq!(reopened.text(), "woXrd");
+            assert_eq!(reopened.owned_text(), "woXrd");
             for (offset, expected) in [(0, true), (2, false), (3, true)] {
                 assert_eq!(
                     DocumentLayoutStyles::semantic_character_at(

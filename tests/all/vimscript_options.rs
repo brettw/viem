@@ -27,13 +27,13 @@ fn editor(text: &str) -> (CommandInterpreter, Document) { (CommandInterpreter::n
 fn gdefault_toggles_explicit_g_and_repeats_effective_flags() {
     let (mut c, mut d) = editor("a a a\na a a\na a a\n");
     assert_eq!(ex(&mut c, &mut d, "set gdefault | s/a/x/").status, CommandStatus::Complete);
-    assert_eq!(d.text(), "x x x\na a a\na a a\n");
+    assert_eq!(d.owned_text(), "x x x\na a a\na a a\n");
     ex(&mut c, &mut d, "2s/a/y/g");
-    assert_eq!(d.text(), "x x x\ny a a\na a a\n");
+    assert_eq!(d.owned_text(), "x x x\ny a a\na a a\n");
     ex(&mut c, &mut d, "3&&");
-    assert_eq!(d.text(), "x x x\ny a a\ny a a\n");
+    assert_eq!(d.owned_text(), "x x x\ny a a\ny a a\n");
     keys(&mut c, &mut d, "u");
-    assert_eq!(d.text(), "x x x\ny a a\na a a\n");
+    assert_eq!(d.owned_text(), "x x x\ny a a\na a a\n");
 }
 
 #[test]
@@ -42,13 +42,13 @@ fn joinspaces_changes_normal_ex_and_bang_joins() {
         let (mut c, mut d) = editor("Hello.\nWorld!\nAgain");
         ex(&mut c, &mut d, &format!("set {setting}"));
         keys(&mut c, &mut d, "3J");
-        assert_eq!(d.text(), expected);
+        assert_eq!(d.owned_text(), expected);
         keys(&mut c, &mut d, "u");
         ex(&mut c, &mut d, "%join");
-        assert_eq!(d.text(), expected);
+        assert_eq!(d.owned_text(), expected);
         keys(&mut c, &mut d, "u");
         ex(&mut c, &mut d, "%join!");
-        assert_eq!(d.text(), "Hello.World!Again");
+        assert_eq!(d.owned_text(), "Hello.World!Again");
     }
 }
 
@@ -58,15 +58,15 @@ fn shiftround_uses_indent_levels_for_normal_visual_and_ex() {
         let (mut c, mut d) = editor("  one\n      two");
         ex(&mut c, &mut d, "set sw=4 et shiftround");
         keys(&mut c, &mut d, command);
-        assert_eq!(d.text(), expected, "{command}");
+        assert_eq!(d.owned_text(), expected, "{command}");
     }
     let (mut c, mut d) = editor("  one\n      two");
     ex(&mut c, &mut d, "set sw=4 et shiftround | %>");
-    assert_eq!(d.text(), "    one\n        two");
+    assert_eq!(d.owned_text(), "    one\n        two");
     ex(&mut c, &mut d, "%<");
-    assert_eq!(d.text(), "one\n    two");
+    assert_eq!(d.owned_text(), "one\n    two");
     keys(&mut c, &mut d, "u");
-    assert_eq!(d.text(), "    one\n        two");
+    assert_eq!(d.owned_text(), "    one\n        two");
 }
 
 #[test]
@@ -76,16 +76,16 @@ fn keyword_option_controls_motions_operators_text_objects_and_insert_deletion() 
     keys(&mut c, &mut d, "w");
     assert_eq!(c.cursor(), 8);
     keys(&mut c, &mut d, "bdw");
-    assert_eq!(d.text(), "three");
+    assert_eq!(d.owned_text(), "three");
     keys(&mut c, &mut d, "u0diw");
-    assert_eq!(d.text(), " three");
+    assert_eq!(d.owned_text(), " three");
     keys(&mut c, &mut d, "uA");
     c.handle(&mut d, InputEvent::Key(Key::Ctrl('w'))).unwrap();
     c.handle(&mut d, InputEvent::Key(Key::Ctrl('w'))).unwrap();
-    assert_eq!(d.text(), "");
+    assert_eq!(d.owned_text(), "");
     c.handle(&mut d, InputEvent::Key(Key::Escape)).unwrap();
     keys(&mut c, &mut d, "u");
-    assert_eq!(d.text(), "one-two three");
+    assert_eq!(d.owned_text(), "one-two three");
 }
 
 #[test]
@@ -138,13 +138,13 @@ fn clipboard_unnamed_reads_and_yanks_preserve_numbered_registers() {
     assert_eq!(c.register('0').unwrap().text, "one\n");
     let context = ClipboardCommandContext::new().with_read(ClipboardSnapshot::new(ClipboardTarget::Clipboard, ClipboardGeneration(1), ClipboardContent::from_plain_text("CLIP")));
     c.handle_with_clipboard_context(&mut d, InputEvent::key('p'), &context).unwrap();
-    assert_eq!(d.text(), "oCLIPne\ntwo");
-    let before = d.text().to_owned();
+    assert_eq!(d.owned_text(), "oCLIPne\ntwo");
+    let before = d.owned_text();
     let output = keys(&mut c, &mut d, "x");
     assert!(matches!(output.status, CommandStatus::RegisterWriteError(_)));
-    assert_eq!(d.text(), before);
+    assert_eq!(d.owned_text(), before);
     keys(&mut c, &mut d, "\"_x");
-    assert_ne!(d.text(), before);
+    assert_ne!(d.owned_text(), before);
 }
 
 #[test]
@@ -177,9 +177,9 @@ fn explicit_keywords_preserve_editor_search_extraction_and_regex_boundaries() {
         assert_eq!(c.cursor(), 1);
         let result = ex(&mut c, &mut d, r"%s/\b-foo\b/MATCH/g");
         assert!(matches!(result.status, CommandStatus::ExError(_) | CommandStatus::Error(_)));
-        assert_eq!(d.text(), "-foo -fooX -foo");
+        assert_eq!(d.owned_text(), "-foo -fooX -foo");
         ex(&mut c, &mut d, r"%s/\<foo\>/MATCH/g");
-        assert_eq!(d.text(), "-MATCH -fooX -MATCH");
+        assert_eq!(d.owned_text(), "-MATCH -fooX -MATCH");
     }
     let (mut c, mut d) = editor("café café_ café");
     ex(&mut c, &mut d, "set isk=");
@@ -198,7 +198,7 @@ fn startofline_retains_column_after_linewise_edits_and_ex_addresses() {
     assert_eq!(c.cursor(), "abcdef\n    ".len());
     keys(&mut c, &mut d, "dd");
     assert_eq!(c.cursor(), "abcdef\n  mn".len());
-    assert_eq!(d.text(), "abcdef\n  mnopqr");
+    assert_eq!(d.owned_text(), "abcdef\n  mnopqr");
 }
 
 #[test]
@@ -211,11 +211,11 @@ fn whichwrap_flags_are_independent_and_wrapped_delete_counts_newline() {
     assert_eq!(c.cursor(), 4);
     ex(&mut c, &mut d, "set ww=h");
     keys(&mut c, &mut d, "dh");
-    assert_eq!(d.text(), "abcdef");
+    assert_eq!(d.owned_text(), "abcdef");
     keys(&mut c, &mut d, "u0");
     ex(&mut c, &mut d, "set ww=~");
     keys(&mut c, &mut d, "4~");
-    assert_eq!(d.text(), "ABC\nDef");
+    assert_eq!(d.owned_text(), "ABC\nDef");
     assert_eq!(c.cursor(), 5);
 }
 
@@ -233,7 +233,7 @@ fn clipboard_combined_flags_duplicate_yanks_but_not_deletes() {
     assert_eq!(deleted.status, CommandStatus::Complete);
     assert_eq!(deleted.clipboard_writes.len(), 1);
     assert_eq!(deleted.clipboard_writes[0].target(), ClipboardTarget::Clipboard);
-    assert_eq!(d.text(), "ne\ntwo");
+    assert_eq!(d.owned_text(), "ne\ntwo");
     assert_eq!(c.register('-').unwrap().text, "o");
 }
 
@@ -249,7 +249,7 @@ fn keyword_option_applies_to_deferred_visual_block_insert_deletion() {
     send(Key::Ctrl('w'));
     send(Key::Char('X'));
     send(Key::Escape);
-    assert_eq!(core.document().text(), "Xone\nXtwo");
+    assert_eq!(core.document().owned_text(), "Xone\nXtwo");
     core.handle_with_layout(view, CoreEvent::Input(InputEvent::key('u'))).unwrap();
-    assert_eq!(core.document().text(), "one\ntwo");
+    assert_eq!(core.document().owned_text(), "one\ntwo");
 }

@@ -147,7 +147,7 @@ fn counted_and_mapped_paragraph_navigation_replays_through_macros() {
     commands.set_cursor(&document, 0);
     for ch in "@q".chars() { send(&mut commands, &mut document, InputEvent::key(ch)); }
     assert_eq!(commands.cursor(), 7);
-    assert_eq!(document.text(), "one\ntwo\nthree\nfour");
+    assert_eq!(document.owned_text(), "one\ntwo\nthree\nfour");
 }
 
 #[test]
@@ -194,7 +194,7 @@ fn paragraph_navigation_uses_semantic_paragraphs_not_wrapped_or_hard_rows() {
         key(&mut core, view, Key::ParagraphEnd);
         assert_eq!(core.command_state(view).unwrap().cursor(), first.end);
         assert_eq!(core.command_state(view).unwrap().boundary_affinity(), BoundaryAffinity::Upstream);
-        let next_start = core.document().text().find("second").unwrap();
+        let next_start = core.document().owned_text().find("second").unwrap();
         key(&mut core, view, Key::NextParagraph);
         assert_eq!(core.command_state(view).unwrap().cursor(), next_start);
         assert_eq!(core.command_state(view).unwrap().boundary_affinity(), BoundaryAffinity::Downstream);
@@ -242,7 +242,7 @@ fn paragraph_shift_selection_replaces_and_undoes_exactly() {
     );
     assert_eq!(extent(&core, view), 4..23);
     key(&mut core, view, Key::Char('X'));
-    assert_eq!(core.document().text(), "firsX\nlast");
+    assert_eq!(core.document().owned_text(), "firsX\nlast");
     key(&mut core, view, Key::Escape);
     key(&mut core, view, Key::Char('u'));
     assert_eq!(core.document().source_bytes(), source.as_bytes());

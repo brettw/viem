@@ -253,7 +253,7 @@ fn literal_newlines_and_joins_are_local_and_undoable_with_default_budget() {
         assert_eq!(document.projection().hard_line_count(), 65_537);
         let reopened =
             Document::from_bytes(document.source_bytes(), Encoding::Utf8, format).unwrap();
-        assert_eq!(document.text(), reopened.text());
+        assert_eq!(document.owned_text(), reopened.owned_text());
     }
 }
 
@@ -417,7 +417,7 @@ fn literal_chunk_edits_preserve_encoding_bom_and_line_endings() {
                     expected_source,
                     "{format:?} {encoding:?} {file_format:?}"
                 );
-                assert_eq!(document.text(), expected_text);
+                assert_eq!(document.owned_text(), expected_text);
                 let reopened = Document::from_bytes_with_file_format(
                     expected_source,
                     encoding,
@@ -480,7 +480,7 @@ fn mac_literal_payload_typing_and_newlines_keep_bounded_projection_work() {
                 document.state().source_hard_lines,
                 reopened.state().source_hard_lines
             );
-            assert_eq!(document.text(), reopened.text());
+            assert_eq!(document.owned_text(), reopened.owned_text());
         }
     }
 }

@@ -42,7 +42,7 @@ fn leading_metadata_is_literal_yaml_code_with_hidden_delimiters() {
         ("---\n---", ""),
     ] {
         let document = open(source);
-        assert_eq!(document.text(), expected, "{source:?}");
+        assert_eq!(document.owned_text(), expected, "{source:?}");
         let block = &document.projection().blocks()[0];
         assert!(block.is_front_matter(), "{source:?}");
         assert_eq!(block.style.0, "Code Block");
@@ -113,7 +113,7 @@ fn body_edits_preserve_bom_encoding_line_endings_and_exact_history() {
                 .unwrap();
                 assert_eq!(document.source_bytes(), bytes);
                 assert!(document.projection().blocks()[0].is_front_matter());
-                let at = document.text().find("café").unwrap();
+                let at = document.owned_text().find("café").unwrap();
                 document.replace(at..at + "café".len(), "thé").unwrap();
                 let expected = encode(&source.replace("café", "thé"), encoding);
                 assert_eq!(
@@ -128,7 +128,7 @@ fn body_edits_preserve_bom_encoding_line_endings_and_exact_history() {
                     file_format,
                 )
                 .unwrap();
-                assert_eq!(reopened.text(), document.text());
+                assert_eq!(reopened.owned_text(), document.owned_text());
                 assert!(reopened.projection().blocks()[0].is_front_matter());
                 assert_eq!(
                     reopened.projection().style_spans(),
@@ -148,7 +148,7 @@ fn native_insert_into_metadata_retains_literal_punctuation_and_undo_group() {
     let source = "---\nname: example\n---\n\nTail";
     let mut core = Core::new(open(source));
     let view = core.add_view(MockTextMeasurementProvider::new(), 700., 400.);
-    let at = core.document().text().find("example").unwrap();
+    let at = core.document().owned_text().find("example").unwrap();
     core.handle(
         view,
         CoreEvent::PlaceCursor {
@@ -182,8 +182,8 @@ fn native_insert_into_metadata_retains_literal_punctuation_and_undo_group() {
     }
     let expected = source.replace("example", "*x*example");
     assert_eq!(core.document().source_bytes(), expected.as_bytes());
-    assert_eq!(core.document().text(), "name: *x*example\nTail");
-    assert_eq!(open(&expected).text(), core.document().text());
+    assert_eq!(core.document().owned_text(), "name: *x*example\nTail");
+    assert_eq!(open(&expected).owned_text(), core.document().owned_text());
     core.handle(
         view,
         CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo),
@@ -227,7 +227,7 @@ fn assert_key_edit(source: &str, at: usize, keys: &[Key], expected: &str, front_
         }
     }
     assert_eq!(
-        core.document().text(),
+        core.document().owned_text(),
         expected,
         "{source:?}, at {at}, {keys:?}"
     );
@@ -238,7 +238,7 @@ fn assert_key_edit(source: &str, at: usize, keys: &[Key], expected: &str, front_
     let saved = core.document().source_bytes();
     let reopened = Document::from_bytes(saved.clone(), Encoding::Utf8, Format::Markdown).unwrap();
     assert_eq!(
-        reopened.text(),
+        reopened.owned_text(),
         expected,
         "saved {:?}",
         String::from_utf8_lossy(&saved)
@@ -309,14 +309,14 @@ fn empty_metadata_body_insertion_materializes_content_before_its_closer() {
             let expected = format!("---\n{replacement}\n---{suffix}");
             assert_eq!(document.source_bytes(), expected.as_bytes());
             assert_eq!(
-                document.text(),
+                document.owned_text(),
                 format!(
                     "{replacement}{}",
                     if suffix.is_empty() { "" } else { "\nTail" }
                 )
             );
             assert!(document.projection().blocks()[0].is_front_matter());
-            assert_eq!(open(&expected).text(), document.text());
+            assert_eq!(open(&expected).owned_text(), document.owned_text());
             assert!(document.undo());
             assert_eq!(document.source_bytes(), source.as_bytes());
             assert!(document.redo());
@@ -336,14 +336,14 @@ fn replacing_the_complete_body_keeps_its_metadata_owner() {
         let mut document = open(source);
         let range = document.projection().blocks()[0].range.clone();
         document.replace(range, replacement).unwrap();
-        assert_eq!(document.text(), format!("{replacement}\nTail"));
+        assert_eq!(document.owned_text(), format!("{replacement}\nTail"));
         assert!(document.projection().blocks()[0].is_front_matter());
         let saved = document.source_bytes();
         assert!(saved.starts_with(b"---\n"));
         assert!(saved.ends_with(b"---\n\nTail"));
         let reopened =
             Document::from_bytes(saved.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-        assert_eq!(reopened.text(), document.text());
+        assert_eq!(reopened.owned_text(), document.owned_text());
         assert!(reopened.projection().blocks()[0].is_front_matter());
         assert!(document.undo());
         assert_eq!(document.source_bytes(), source.as_bytes());
@@ -430,7 +430,7 @@ fn deleting_complete_metadata_preserves_the_document_bom() {
                 expected,
                 "{encoding:?}, {file_format:?}"
             );
-            assert_eq!(core.document().text(), "Tail");
+            assert_eq!(core.document().owned_text(), "Tail");
             assert!(!core.document().projection().blocks()[0].is_front_matter());
             let reopened = Document::from_bytes_with_file_format(
                 expected.clone(),
@@ -439,7 +439,7 @@ fn deleting_complete_metadata_preserves_the_document_bom() {
                 file_format,
             )
             .unwrap();
-            assert_eq!(reopened.text(), "Tail");
+            assert_eq!(reopened.owned_text(), "Tail");
             core.handle(
                 view,
                 CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo),
@@ -466,14 +466,14 @@ fn edits_that_create_an_early_metadata_closer_reject_atomically() {
         let mut document = open(source);
         let revision = document.revision();
         let history = document.history_status();
-        let text = document.text().to_owned();
+        let text = document.owned_text();
         assert!(
             document.replace(range, replacement).is_err(),
             "{source:?}, {replacement:?}"
         );
         assert_eq!(document.revision(), revision);
         assert_eq!(document.history_status(), history);
-        assert_eq!(document.text(), text);
+        assert_eq!(document.owned_text(), text);
         assert_eq!(document.source_bytes(), source.as_bytes());
         assert!(!document.is_dirty());
     }
@@ -486,13 +486,13 @@ fn metadata_language_changes_are_rejected_without_mutation() {
     for language in [None, Some("yaml"), Some("rust"), Some("front matter")] {
         let revision = document.revision();
         let history = document.history_status();
-        let text = document.text().to_owned();
+        let text = document.owned_text();
         assert!(document
             .prepare_code_block_language(document.id(), revision, 0, language)
             .is_err());
         assert_eq!(document.revision(), revision);
         assert_eq!(document.history_status(), history);
-        assert_eq!(document.text(), text);
+        assert_eq!(document.owned_text(), text);
         assert_eq!(document.source_bytes(), source.as_bytes());
         assert!(!document.is_dirty());
     }
@@ -509,7 +509,7 @@ fn new_code_blocks_do_not_inherit_language_from_front_matter() {
         ),
     ] {
         let mut document = open(source);
-        let at = document.text().find("Prose").unwrap();
+        let at = document.owned_text().find("Prose").unwrap();
         document
             .set_paragraph_style(at..at, StyleId::from("Code Block"))
             .unwrap();
@@ -541,7 +541,7 @@ fn preview_switches_keep_source_and_metadata_body_anchors() {
     )
     .unwrap();
     for target in [Format::Markdown, Format::Code, Format::Markdown] {
-        let at = document.text().find("example").unwrap();
+        let at = document.owned_text().find("example").unwrap();
         let anchor = document
             .text_anchor(
                 document.text_point(at).unwrap(),
@@ -567,14 +567,14 @@ fn preview_switches_keep_source_and_metadata_body_anchors() {
             other => panic!("metadata content lost its identity: {other:?}"),
         };
         document.commit_model_transaction(prepared).unwrap();
-        assert_eq!(mapped.offset(), document.text().find("example").unwrap());
+        assert_eq!(mapped.offset(), document.owned_text().find("example").unwrap());
         assert_eq!(document.source_bytes(), source.as_bytes());
         assert_eq!(
             document.projection().blocks()[0].is_front_matter(),
             target == Format::Markdown
         );
         if target == Format::Code {
-            assert!(document.text().starts_with("---\n"));
+            assert!(document.owned_text().starts_with("---\n"));
         }
     }
     assert_eq!(document.source_bytes(), source.as_bytes());
@@ -727,7 +727,7 @@ fn ex_rule_transfers_preserve_thematic_rules_without_creating_metadata() {
                 }
             }
             assert_eq!(
-                core.document().text(),
+                core.document().owned_text(),
                 expected_text,
                 "{source:?}, :{command}"
             );
@@ -750,7 +750,7 @@ fn ex_rule_transfers_preserve_thematic_rules_without_creating_metadata() {
                 FileFormat::Unix,
             )
             .unwrap();
-            assert_eq!(reopened.text(), expected_text);
+            assert_eq!(reopened.owned_text(), expected_text);
             assert!(reopened
                 .projection()
                 .blocks()

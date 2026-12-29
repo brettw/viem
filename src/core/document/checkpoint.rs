@@ -152,7 +152,7 @@ mod tests {
         document.close_edit_group();
         document.replace(0..5, "OMEGA").unwrap();
         document.rollback_command_checkpoint(failed);
-        assert_eq!(document.text(), "ALPHA beta");
+        assert_eq!(document.owned_text(), "ALPHA beta");
         assert_eq!(document.revision(), prefix_revision);
         assert_eq!(document.history_status(), prefix_history);
         assert_eq!(
@@ -166,9 +166,9 @@ mod tests {
         document.commit_command_checkpoint(replay);
         document.history.assert_memory_matches_full_recount();
         document.try_undo().unwrap();
-        assert_eq!(document.text(), "alpha beta");
+        assert_eq!(document.owned_text(), "alpha beta");
         document.try_redo().unwrap();
-        assert_eq!(document.text(), "ALPHA beta");
+        assert_eq!(document.owned_text(), "ALPHA beta");
     }
 
     #[test]
@@ -185,9 +185,9 @@ mod tests {
         let failed = document.begin_command_checkpoint();
         document.replace(0..5, "OMEGA").unwrap();
         document.rollback_command_checkpoint(failed);
-        assert_eq!(document.text(), "ALPHA BETA");
+        assert_eq!(document.owned_text(), "ALPHA BETA");
         document.rollback_command_checkpoint(outer);
-        assert_eq!(document.text(), "ALPHA beta");
+        assert_eq!(document.owned_text(), "ALPHA beta");
         assert_eq!(document.revision(), before_revision);
         assert_eq!(document.history_status(), before_history);
         document.history.assert_memory_matches_full_recount();
@@ -218,7 +218,7 @@ mod tests {
         document.mark_saved();
         document.set_history_retention_policy(HistoryRetentionPolicy::new(1, 1));
         document.rollback_command_checkpoint(checkpoint);
-        assert_eq!(document.text(), "b");
+        assert_eq!(document.owned_text(), "b");
         assert_eq!(document.history_status(), before);
         assert_eq!(document.redo_branches(), branches);
         for detail in details {
@@ -229,7 +229,7 @@ mod tests {
         }
         document.history.assert_memory_matches_full_recount();
         document.try_redo().unwrap();
-        assert_eq!(document.text(), "d");
+        assert_eq!(document.owned_text(), "d");
     }
 
     #[test]
@@ -246,7 +246,7 @@ mod tests {
             Err::<(), _>(super::super::DocumentError::NotGraphemeBoundary(1))
         });
         assert!(result.is_err());
-        assert_eq!(document.text(), "é");
+        assert_eq!(document.owned_text(), "é");
         assert_eq!(document.history_status(), status);
         assert_eq!(document.edit_group_depth, 0);
         assert_eq!(document.edit_group_generation, generation);

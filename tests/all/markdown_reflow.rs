@@ -46,7 +46,7 @@ fn source(core: &Core<MockTextMeasurementProvider>) -> String {
 }
 
 fn assert_same_preview(expected: &Document, actual: &Document) {
-    assert_eq!(actual.text(), expected.text());
+    assert_eq!(actual.owned_text(), expected.owned_text());
     assert_eq!(actual.projection().style_spans(), expected.projection().style_spans());
     assert_eq!(actual.projection().blocks().len(), expected.projection().blocks().len());
     for (before, after) in expected.projection().blocks().iter().zip(actual.projection().blocks()) {
@@ -55,8 +55,8 @@ fn assert_same_preview(expected: &Document, actual: &Document) {
         // list restart, or lost code owner must fail this assertion as well.
         assert_eq!(after.attributes, before.attributes);
     }
-    assert_eq!(actual.hard_line_snapshot().capture(0..actual.text().len()).unwrap().break_offsets(),
-        expected.hard_line_snapshot().capture(0..expected.text().len()).unwrap().break_offsets());
+    assert_eq!(actual.hard_line_snapshot().capture(0..actual.text_len()).unwrap().break_offsets(),
+        expected.hard_line_snapshot().capture(0..expected.text_len()).unwrap().break_offsets());
 }
 
 const LONG: &str = "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa quebec romeo sierra tango uniform victor whiskey xray yankee zulu";
@@ -235,7 +235,7 @@ fn linewise_reflow_can_cross_a_table_boundary_and_format_the_selected_prose() {
             format!("alpha beta\ngamma delta\n\n{table}")),
     ] {
         let (mut core, view) = open(&initial, 500., 11);
-        let at = core.document().text().find(start_word).unwrap();
+        let at = core.document().owned_text().find(start_word).unwrap();
         place(&mut core, view, at);
         // A table cell owns special motion boundaries for other operators.
         // Reflow must still cover the checked displayed rows, skip the table,
@@ -282,7 +282,7 @@ fn inline_syntax_and_line_start_punctuation_keep_their_meaning() {
             if initial.contains(protected) { assert!(source(&core).contains(protected), "{protected}"); }
         }
         if initial.contains("linked words") {
-            let at = core.document().text().find("linked").unwrap();
+            let at = core.document().owned_text().find("linked").unwrap();
             assert_eq!(core.document().link_at(core.document().text_point(at).unwrap()).unwrap(),
                 Some("https://example.test/a/b".into()));
         }
@@ -385,10 +385,10 @@ fn literal_lf_in_a_mac_source_line_never_resets_its_reflow_column() {
     ] {
         let mut document = Document::from_bytes_with_file_format(initial.as_bytes().to_vec(),
             Encoding::Utf8, Format::Markdown, FileFormat::Mac).unwrap();
-        let before = document.text().to_owned();
+        let before = document.owned_text();
         assert!(document.reflow_markdown(0..before.len(), width, 2).unwrap());
         assert_eq!(document.source_bytes(), expected.as_bytes());
-        assert_eq!(document.text(), before);
+        assert_eq!(document.owned_text(), before);
         let reopened = Document::from_bytes_with_file_format(document.source_bytes(),
             Encoding::Utf8, Format::Markdown, FileFormat::Mac).unwrap();
         assert_same_preview(&document, &reopened);

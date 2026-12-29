@@ -36,7 +36,7 @@ fn quote_containers_project_bodies_and_keep_original_bytes() {
         ),
     ] {
         let doc = document(source, Format::Markdown);
-        assert_eq!(doc.text(), expected, "{source:?}");
+        assert_eq!(doc.owned_text(), expected, "{source:?}");
         assert_eq!(
             doc.projection()
                 .blocks()
@@ -54,7 +54,7 @@ fn quote_containers_project_bodies_and_keep_original_bytes() {
 fn quote_preserves_nested_heading_list_and_fenced_code_syntax() {
     let source = "> # Heading\n>\n> - one\n>   continuation\n> - two\n>\n> ```\n> > literal\n> ```";
     let doc = document(source, Format::Markdown);
-    assert_eq!(doc.text(), "Heading\none continuation\ntwo\n> literal");
+    assert_eq!(doc.owned_text(), "Heading\none continuation\ntwo\n> literal");
     assert_eq!(doc.projection().blocks()[0].kind, BlockKind::Heading(1));
     assert!(matches!(
         doc.projection().blocks()[1].kind,
@@ -80,14 +80,14 @@ fn quote_assignment_is_local_and_restores_exact_source_on_removal_and_history() 
             let source =
                 format!("Before{ending}{ending}__first__{ending}second{ending}{ending}After");
             let mut doc = document(&source, format);
-            let at = doc.text().find("first").unwrap();
+            let at = doc.owned_text().find("first").unwrap();
             doc.set_paragraph_style(at..at, "Block quote".into())
                 .unwrap();
             let expected =
                 format!("Before{ending}{ending}> __first__{ending}> second{ending}{ending}After");
             assert_eq!(doc.source_bytes(), expected.as_bytes(), "{format:?}");
             let reopened = document(&expected, format);
-            assert_eq!(reopened.text(), doc.text());
+            assert_eq!(reopened.owned_text(), doc.owned_text());
             assert_eq!(
                 reopened.projection().blocks()[1].style,
                 if format == Format::Markdown { "Paragraph" } else { "Block quote" }.into()
@@ -96,7 +96,7 @@ fn quote_assignment_is_local_and_restores_exact_source_on_removal_and_history() 
             assert_eq!(doc.source_bytes(), source.as_bytes());
             assert!(doc.redo());
             assert_eq!(doc.source_bytes(), expected.as_bytes());
-            let at = doc.text().find("first").unwrap();
+            let at = doc.owned_text().find("first").unwrap();
             doc.set_paragraph_style(at..at, "Paragraph".into()).unwrap();
             assert_eq!(doc.source_bytes(), source.as_bytes(), "{format:?}");
         }
@@ -112,7 +112,7 @@ fn quote_removal_preserves_body_structure_and_neighbor_boundaries() {
         ("> ```\n> > literal\n> ```", "> \\> literal"),
     ] {
         let mut doc = document(source, Format::Markdown);
-        let before = doc.text().to_owned();
+        let before = doc.owned_text();
         let at = doc
             .projection()
             .blocks()
@@ -121,10 +121,10 @@ fn quote_removal_preserves_body_structure_and_neighbor_boundaries() {
             .unwrap()
             .range
             .start;
-        doc.set_paragraph_style(at..doc.text().len(), "Paragraph".into())
+        doc.set_paragraph_style(at..doc.text_len(), "Paragraph".into())
             .unwrap();
         assert_eq!(doc.source_bytes(), expected.as_bytes(), "{source:?}");
-        assert_eq!(doc.text(), before);
+        assert_eq!(doc.owned_text(), before);
         assert!(doc.undo());
         assert_eq!(doc.source_bytes(), source.as_bytes());
         assert!(doc.redo());
@@ -159,7 +159,7 @@ fn enter_continues_a_quoted_prose_paragraph_with_exact_history() {
             .all(|block| block.quote_depth == 1));
         let saved = core.document().source_bytes();
         let reopened = Document::from_bytes(saved.clone(), Encoding::Utf8, format).unwrap();
-        assert_eq!(reopened.text(), core.document().text());
+        assert_eq!(reopened.owned_text(), core.document().owned_text());
         core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Char('u'))))
             .unwrap();
         assert_eq!(core.document().source_bytes(), source.as_bytes());
@@ -184,7 +184,7 @@ fn native_quote_toggle_preserves_inner_treatments_and_exact_history() {
                 assert_eq!(selected.has_quotes, enabled);
                 assert_eq!(selected.has_non_quote, !enabled);
                 let reopened = document(std::str::from_utf8(expected_bytes).unwrap(), format);
-                assert_eq!(reopened.text(), core.document().text());
+                assert_eq!(reopened.owned_text(), core.document().owned_text());
             }
             core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Char('u')))).unwrap();
             assert_eq!(core.document().source_bytes(), expected_source.as_bytes());
@@ -219,7 +219,7 @@ fn quote_mapping_and_edits_preserve_utf16_bom_and_non_ascii_source() {
             doc.set_paragraph_style(0..0, "Block quote".into()).unwrap();
             assert_eq!(doc.source_bytes(), quoted);
             let reopened = Document::from_bytes(quoted.clone(), encoding, format).unwrap();
-            assert_eq!(doc.text(), reopened.text());
+            assert_eq!(doc.owned_text(), reopened.owned_text());
             doc.set_paragraph_style(0..0, "Paragraph".into()).unwrap();
             assert_eq!(doc.source_bytes(), original);
             assert!(doc.undo());
@@ -236,7 +236,7 @@ fn empty_quote_paragraph_has_a_valid_caret_and_can_return_to_plain_prose() {
         assert_eq!(doc.source_bytes(), b"> ");
         assert_eq!(doc.projection().blocks()[0].style, if format == Format::Markdown { "Paragraph" } else { "Block quote" }.into());
         assert_eq!(doc.projection().blocks()[0].quote_depth, 1);
-        doc.text_point(doc.text().len()).unwrap();
+        doc.text_point(doc.text_len()).unwrap();
         doc.set_paragraph_style(0..0, "Paragraph".into()).unwrap();
         assert_eq!(doc.source_bytes(), b"");
         assert_eq!(doc.projection().blocks()[0].style, "Paragraph".into());
@@ -248,7 +248,7 @@ fn late_quote_assignment_declares_only_local_source_prefix_patches() {
     let before = "earlier untouched paragraph\n\n".repeat(2_000);
     let source = format!("{before}__target__\ncontinuation\n\nunchanged tail");
     let mut doc = document(&source, Format::Markdown);
-    let at = doc.text().find("target").unwrap();
+    let at = doc.owned_text().find("target").unwrap();
     let revision = doc.revision();
     let history = doc.history_status();
     let prepared = doc
@@ -308,7 +308,7 @@ fn quoted_list_and_code_enter_keep_their_native_body_structure() {
                 expected.as_bytes(),
                 "{format:?}"
             );
-            assert_eq!(document(expected, format).text(), core.document().text());
+            assert_eq!(document(expected, format).owned_text(), core.document().owned_text());
         }
     }
 }
@@ -322,7 +322,7 @@ fn literal_quote_punctuation_typed_in_wysiwyg_stays_text() {
         .unwrap();
     core.handle(view, CoreEvent::Input(InputEvent::text("> literal")))
         .unwrap();
-    assert_eq!(core.document().text(), "> literal");
+    assert_eq!(core.document().owned_text(), "> literal");
     assert_eq!(core.document().source_bytes(), b"\\> literal");
     assert_eq!(
         core.document().projection().blocks()[0].style,
@@ -336,7 +336,7 @@ fn quoted_prose_after_a_closed_fence_still_enters_a_paragraph() {
         let source = "> ```\n> code\n> ```\n> prose";
         let mut core = Core::new(document(source, format));
         let view = core.add_view(MockTextMeasurementProvider::new(), 500., 250.);
-        let at = core.document().text().find("prose").unwrap();
+        let at = core.document().owned_text().find("prose").unwrap();
         core.handle(
             view,
             CoreEvent::PlaceCursor {
@@ -390,7 +390,7 @@ fn enter_on_an_empty_quoted_list_item_exits_its_visible_paragraph_style() {
                 visible.projection().blocks().last().unwrap().kind,
                 BlockKind::Paragraph
             );
-            assert!(visible.text().ends_with("prose"));
+            assert!(visible.owned_text().ends_with("prose"));
             core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Char('u'))))
                 .unwrap();
             assert_eq!(core.document().source_bytes(), source.as_bytes());
@@ -452,7 +452,7 @@ fn a_paragraph_opened_before_an_interrupting_quote_is_an_empty_quoted_paragraph(
         editor.place_at("quote");
         editor.type_keys(keys);
         assert_eq!(editor.source(), expected, "{context}");
-        assert_eq!(editor.document().text(), text, "{context}");
+        assert_eq!(editor.document().owned_text(), text, "{context}");
         assert_eq!(editor.document().projection().blocks()[1].quote_depth, 1, "{context}");
         assert_eq!(editor.core.command_state(editor.view).unwrap().cursor(), caret, "{context}");
         crate::support::assert_reopens_as_displayed(editor.document(), &context);
@@ -488,7 +488,7 @@ fn quote_button_on_a_final_empty_quote_paragraph_ends_the_quote_like_enter() {
         ("> quoted\n>\n> \n\nNext", "> quoted\n>\nX\n\nNext"),
     ] {
         let mut editor = quote_editor(source);
-        let text = editor.document().text().to_owned();
+        let text = editor.document().owned_text();
         let at = text.find("Next").map_or(text.len(), |at| at - 1);
         editor.key(Key::Char('i'));
         editor.place(at);

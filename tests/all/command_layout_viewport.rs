@@ -59,6 +59,7 @@ fn visible_targets(core: &TestCore, view: ViewId) -> Vec<usize> {
     let layout = core.layout(view).unwrap();
     let top = layout.viewport_top();
     let bottom = top + layout.height();
+    let document_text = core.document().owned_text();
     let targets: Vec<_> = layout
         .snapshot()
         .unwrap()
@@ -66,7 +67,7 @@ fn visible_targets(core: &TestCore, view: ViewId) -> Vec<usize> {
         .iter()
         .filter(|row| row.y < bottom && row.y + row.height() > top)
         .map(|row| {
-            let text = &core.document().text()[row.text_range.clone()];
+            let text = &document_text[row.text_range.clone()];
             row.text_range.start
                 + text
                     .char_indices()
@@ -144,7 +145,7 @@ fn viewport_operator_motions_yank_through_the_original_scrolled_target() {
             .hard_line_snapshot()
             .line_at_offset(expected)
             .unwrap();
-        let expected_yank = core.document().text()[..target_line.linewise_range().end].to_owned();
+        let expected_yank = core.document().owned_text()[..target_line.linewise_range().end].to_owned();
         let source = core.document().source_bytes();
         let revision = core.document().revision();
         input(&mut core, view, keys);

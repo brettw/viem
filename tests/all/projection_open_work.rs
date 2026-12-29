@@ -60,7 +60,7 @@ fn opening_decodes_each_encoding_once_and_preserves_exact_source() {
                 source_text.len(),
                 "{encoding:?} {format:?}"
             );
-            assert_eq!(work.projected_formatted_bytes(), document.text().len());
+            assert_eq!(work.projected_formatted_bytes(), document.text_len());
             assert_eq!(
                 work.projected_hard_lines(),
                 document.projection().hard_line_count()

@@ -27,7 +27,7 @@ fn continuing_or_ending_a_final_list_before_a_terminator_stays_regional() {
         let source = intro.clone() + tail;
         let mut editor = Editor::open(&source, Format::Markdown);
         editor.type_keys("i");
-        editor.place(editor.document().text().rfind("two").unwrap() + 3);
+        editor.place(editor.document().owned_text().rfind("two").unwrap() + 3);
         assert_not_reprojected(tail, || editor.key(Key::Enter));
         assert_eq!(editor.source(), intro.clone() + continued, "{tail:?}");
         assert_reopens_as_displayed(editor.document(), tail);
@@ -38,7 +38,7 @@ fn continuing_or_ending_a_final_list_before_a_terminator_stays_regional() {
         assert_reopens_as_displayed(editor.document(), tail);
         let last = editor.document().projection().blocks().iter()
             .rfind(|block| !block.range.is_empty()).expect("typed paragraph").clone();
-        assert_eq!(&editor.document().text()[last.range.clone()], "after", "{tail:?}");
+        assert_eq!(&editor.document().owned_text()[last.range.clone()], "after", "{tail:?}");
         assert!(matches!(last.kind, BlockKind::Paragraph) && last.containers.iter()
             .all(|member| !matches!(member.container.kind, ContainerKind::List { .. } | ContainerKind::ListItem)),
             "{tail:?}: {:?}", &editor.source()[intro.len()..]);
@@ -52,7 +52,7 @@ fn continuing_a_final_list_with_dos_endings_stays_regional() {
     let source = "Intro paragraph.\r\n\r\n".repeat(200) + "- one\r\n- two\r\n";
     let mut editor = Editor::open(&source, Format::Markdown);
     editor.type_keys("i");
-    editor.place(editor.document().text().rfind("two").unwrap() + 3);
+    editor.place(editor.document().owned_text().rfind("two").unwrap() + 3);
     assert_not_reprojected("dos", || editor.key(Key::Enter));
     assert!(editor.source().ends_with("- two\r\n- \r\n"), "{:?}", &editor.source()[source.len() - 20..]);
     assert_reopens_as_displayed(editor.document(), "dos");
@@ -72,7 +72,7 @@ fn continuing_or_ending_a_final_list_before_a_blank_final_row_stays_regional() {
         let source = intro.clone() + tail;
         let mut editor = Editor::open(&source, Format::Markdown);
         editor.type_keys("i");
-        editor.place(editor.document().text().rfind("two").unwrap() + 3);
+        editor.place(editor.document().owned_text().rfind("two").unwrap() + 3);
         assert_not_reprojected(tail, || editor.key(Key::Enter));
         assert_eq!(editor.source(), intro.clone() + continued, "{tail:?}");
         assert_reopens_as_displayed(editor.document(), tail);

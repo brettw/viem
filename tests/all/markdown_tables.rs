@@ -39,7 +39,7 @@ fn table_insertion_at_paragraph_boundaries_preserves_neighbors_and_history() {
         "> ## \n>\n> P",
     ] {
         let original = doc(source, Format::Markdown);
-        let text = original.text().to_string();
+        let text = original.owned_text();
         let offsets: Vec<_> = text
             .char_indices()
             .map(|(at, _)| at)
@@ -103,14 +103,14 @@ fn table_insertion_at_paragraph_boundaries_preserves_neighbors_and_history() {
                 "{source:?} at {at}: table list owner"
             );
             assert_eq!(
-                document.text().replace('\n', ""),
+                document.owned_text().replace('\n', ""),
                 text.replace('\n', ""),
                 "{source:?} at {at}"
             );
             let saved = document.source_bytes();
             assert_eq!(
-                doc(std::str::from_utf8(&saved).unwrap(), Format::Markdown).text(),
-                document.text()
+                doc(std::str::from_utf8(&saved).unwrap(), Format::Markdown).owned_text(),
+                document.owned_text()
             );
             assert!(document.undo());
             assert_eq!(document.source_bytes(), source.as_bytes());
@@ -147,9 +147,9 @@ fn gfm_alignment_ragged_extra_and_source_fidelity() {
         assert_eq!(table.rows[1].cells.len(), 4);
         assert_eq!(table.source_rows[3].source_cells.len(), 5);
         if format == Format::Markdown {
-            assert!(!document.text().contains("ignored"));
+            assert!(!document.owned_text().contains("ignored"));
         } else {
-            assert!(document.text().contains("ignored"));
+            assert!(document.owned_text().contains("ignored"));
         }
     }
 }
@@ -159,7 +159,7 @@ fn gfm_inline_pipes_entities_breaks_and_code() {
         "| `a\\|b` | a\\|b | &#124; | **b**<br />c |\n| - | - | - | - |\n",
         Format::Markdown,
     );
-    assert_eq!(document.text(), "a|b\na|b\n|\nb\nc");
+    assert_eq!(document.owned_text(), "a|b\na|b\n|\nb\nc");
     assert_eq!(document.projection().tables()[0].rows.len(), 1);
 }
 #[test]
@@ -226,7 +226,7 @@ fn rows_columns_and_alignment_survive_header_removal() {
             TableAlignment::Right
         ]
     );
-    assert_eq!(document.text(), "A\n\nB\nx\n\ny");
+    assert_eq!(document.owned_text(), "A\n\nB\nx\n\ny");
     let table = table.id;
     action(
         &mut document,
@@ -244,13 +244,13 @@ fn rows_columns_and_alignment_survive_header_removal() {
             columns: 1..2,
         },
     );
-    assert_eq!(document.text(), "A\nB\nx\ny");
+    assert_eq!(document.owned_text(), "A\nB\nx\ny");
     let table = document.projection().tables()[0].id;
     action(
         &mut document,
         TableEditIntent::DeleteRows { table, rows: 0..1 },
     );
-    assert_eq!(document.text(), "x\ny");
+    assert_eq!(document.owned_text(), "x\ny");
     let grid = &document.projection().tables()[0];
     assert_eq!(grid.rows.len(), 1);
     assert_eq!(grid.columns, [TableAlignment::Left, TableAlignment::Right]);
@@ -275,7 +275,7 @@ fn rows_columns_and_alignment_survive_header_removal() {
         },
     );
     assert!(document.projection().tables().is_empty());
-    assert_eq!(document.text(), "");
+    assert_eq!(document.owned_text(), "");
 }
 #[test]
 fn deleting_row_groups_promotes_only_when_the_header_is_removed_and_body_rows_remain() {
@@ -304,7 +304,7 @@ fn deleting_row_groups_promotes_only_when_the_header_is_removed_and_body_rows_re
         &mut document,
         TableEditIntent::DeleteRows { table, rows: 0..2 },
     );
-    assert_eq!(document.text(), "e\nf\ng\nh");
+    assert_eq!(document.owned_text(), "e\nf\ng\nh");
     let grid = &document.projection().tables()[0];
     assert_eq!(grid.rows.len(), 2);
     assert!(grid.rows.iter().all(|row| !row.html.as_ref().unwrap().head));
@@ -339,8 +339,8 @@ fn deleting_an_empty_pipe_header_preserves_formatted_data_and_neighbors() {
     assert!(edited.contains("<td align=\"center\">\r\n\r\n**one**\r\n\r\n</td>"));
     assert!(edited.contains("<td align=\"right\">\r\n\r\n[two](target)\r\n\r\n</td>"));
     let reopened = doc(&edited, Format::Markdown);
-    assert_eq!(reopened.text(), "before\none\ntwo\nafter");
-    assert_eq!(document.text(), reopened.text());
+    assert_eq!(reopened.owned_text(), "before\none\ntwo\nafter");
+    assert_eq!(document.owned_text(), reopened.owned_text());
     let grid = &reopened.projection().tables()[0];
     assert_eq!(grid.rows[0].cells[0].range.start, caret);
     assert_eq!(
@@ -408,7 +408,7 @@ fn typing_pipe_multiline_and_missing_cell() {
             edits: vec![TextEdit::new(missing..missing, "p|q\nr")],
         })
         .unwrap();
-    assert_eq!(document.text(), "a\nb\nx\np|q\nr");
+    assert_eq!(document.owned_text(), "a\nb\nx\np|q\nr");
     assert!(String::from_utf8(document.source_bytes())
         .unwrap()
         .contains("p\\|q<br>r"));
@@ -437,7 +437,7 @@ fn deleting_the_header_rejects_surplus_source_cells_only_in_surviving_rows() {
         &mut document,
         TableEditIntent::DeleteRows { table, rows: 0..2 },
     );
-    assert_eq!(document.text(), "p\nq");
+    assert_eq!(document.owned_text(), "p\nq");
     assert!(document.projection().tables()[0].html.is_some());
     assert!(document.undo());
     assert_eq!(document.source_bytes(), original);
@@ -454,7 +454,7 @@ fn inserting_a_column_keeps_surplus_source_cells_hidden() {
             after: true,
         },
     );
-    assert_eq!(document.text(), "a\nb\n\nx\ny\n");
+    assert_eq!(document.owned_text(), "a\nb\n\nx\ny\n");
     assert!(String::from_utf8(document.source_bytes())
         .unwrap()
         .contains("hidden"));
@@ -474,7 +474,7 @@ fn rectangle_clear_retains_shape_and_reversed_replacement_anchor() {
             anchor_column: 1,
         },
     );
-    assert_eq!(document.text(), "\n\n\nnew");
+    assert_eq!(document.owned_text(), "\n\n\nnew");
     assert_eq!(document.projection().tables()[0].rows.len(), 2);
     let table = document.projection().tables()[0].id;
     action(
@@ -485,7 +485,7 @@ fn rectangle_clear_retains_shape_and_reversed_replacement_anchor() {
             columns: 0..2,
         },
     );
-    assert_eq!(document.text(), "\n\n\n");
+    assert_eq!(document.owned_text(), "\n\n\n");
 }
 #[test]
 fn export_semantic_tables_in_both_views() {
@@ -503,7 +503,7 @@ fn export_semantic_tables_in_both_views() {
 fn gfm_owned_tables_and_termination() {
     for source in ["> a | b\n> - | -\n> c | d\n", "- a | b\n  - | -\n  c | d\n"] {
         let document = doc(source, Format::Markdown);
-        assert_eq!(document.text(), "a\nb\nc\nd");
+        assert_eq!(document.owned_text(), "a\nb\nc\nd");
         assert_eq!(document.projection().tables()[0].rows.len(), 2);
         assert!(
             document.projection().blocks()[0].quote_depth > 0
@@ -515,7 +515,7 @@ fn gfm_owned_tables_and_termination() {
         Format::Markdown,
     );
     assert_eq!(document.projection().tables()[0].rows.len(), 3);
-    assert!(document.text().ends_with("Heading"));
+    assert!(document.owned_text().ends_with("Heading"));
 }
 #[test]
 fn cell_local_typing_keeps_ids_and_bounded_projection_work_in_both_views() {
@@ -587,7 +587,7 @@ fn table_matrix_clipboard_is_quoted_and_pastes_rich_cells_atomically() {
         },
     );
     assert_eq!(destination.projection().tables()[0].columns.len(), 2);
-    assert!(destination.text().contains("bold\nline"));
+    assert!(destination.owned_text().contains("bold\nline"));
     assert!(String::from_utf8(destination.source_bytes())
         .unwrap()
         .contains("**bold**"));
@@ -605,7 +605,7 @@ fn table_cell_breaks_and_boundary_space_typing() {
             })
             .unwrap();
     }
-    assert_eq!(document.text(), "a\nb\nx |\nz\ny");
+    assert_eq!(document.owned_text(), "a\nb\nx |\nz\ny");
 }
 #[test]
 fn insertion_preserves_split_prose_and_quote_owners() {
@@ -619,12 +619,12 @@ fn insertion_preserves_split_prose_and_quote_owners() {
                 body_rows: 1,
             },
         );
-        assert!(document.text().starts_with("ab"));
-        assert!(document.text().ends_with("cd"));
+        assert!(document.owned_text().starts_with("ab"));
+        assert!(document.owned_text().ends_with("cd"));
         assert_eq!(document.projection().tables().len(), 1);
         let saved = document.source_bytes();
         let reopened = Document::from_bytes(saved, Encoding::Utf8, Format::Markdown).unwrap();
-        assert_eq!(reopened.text(), document.text());
+        assert_eq!(reopened.owned_text(), document.owned_text());
         assert!(document.undo());
         assert_eq!(document.source_bytes(), source.as_bytes());
     }
@@ -645,7 +645,7 @@ fn inserting_a_table_preserves_spaces_folded_breaks_and_inline_scopes() {
     ] {
         for at in [1, 2] {
             let mut document = doc(source, Format::Markdown);
-            let before = document.text().to_owned();
+            let before = document.owned_text();
             let (prepared, _) = document
                 .prepare_table_edit(
                     document.id(),
@@ -660,17 +660,17 @@ fn inserting_a_table_preserves_spaces_folded_breaks_and_inline_scopes() {
             document.commit_model_transaction(prepared).unwrap();
             let table = &document.projection().tables()[0];
             assert_eq!(
-                document.text()[..table.range.start].trim_end_matches('\n'),
+                document.owned_text()[..table.range.start].trim_end_matches('\n'),
                 &before[..at]
             );
             assert_eq!(
-                document.text()[table.range.end..].trim_start_matches('\n'),
+                document.owned_text()[table.range.end..].trim_start_matches('\n'),
                 &before[at..]
             );
             let saved = document.source_bytes();
             let reopened =
                 Document::from_bytes(saved.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-            assert_eq!(reopened.text(), document.text());
+            assert_eq!(reopened.owned_text(), document.owned_text());
             assert_eq!(
                 reopened.projection().style_spans(),
                 document.projection().style_spans()
@@ -713,8 +713,8 @@ fn table_insertion_preserves_both_heading_halves_and_has_no_empty_leading_headin
             assert_eq!(
                 Document::from_bytes(saved.clone(), Encoding::Utf8, Format::Markdown)
                     .unwrap()
-                    .text(),
-                document.text()
+                    .owned_text(),
+                document.owned_text()
             );
             assert!(document.undo());
             assert_eq!(document.source_bytes(), source.as_bytes());
@@ -738,13 +738,13 @@ fn inserting_a_table_at_a_quoted_paragraph_start_adds_no_empty_paragraph() {
         );
         let table = &document.projection().tables()[0];
         assert_eq!(table.range.start, 0, "{source:?}");
-        assert_eq!(document.text(), "\n\nab", "{source:?}");
+        assert_eq!(document.owned_text(), "\n\nab", "{source:?}");
         let saved = document.source_bytes();
         assert_eq!(
             Document::from_bytes(saved.clone(), Encoding::Utf8, Format::Markdown)
                 .unwrap()
-                .text(),
-            document.text()
+                .owned_text(),
+            document.owned_text()
         );
         assert!(document.undo());
         assert_eq!(document.source_bytes(), source.as_bytes());
@@ -761,7 +761,7 @@ fn table_insertion_in_a_large_document_only_reprojects_its_local_paragraph() {
         "after\n\n".repeat(2_000)
     );
     let mut document = doc(&source, Format::Markdown);
-    let at = document.text().find("a b").unwrap() + 1;
+    let at = document.owned_text().find("a b").unwrap() + 1;
     let source_at = source.find("**a b**").unwrap();
     let unaffected = document.projection().blocks()[100].id;
     let (prepared, _) = document
@@ -805,7 +805,7 @@ fn table_insertion_into_an_empty_paragraph_keeps_local_work_and_source_patches()
     let suffix = "\n\nFollowing paragraph\n\n".to_owned() + &"after\n\n".repeat(2_000);
     let source = format!("{prefix}{suffix}");
     let mut document = doc(&source, Format::Markdown);
-    let at = document.text().find("Heading").unwrap() + "Heading\n".len();
+    let at = document.owned_text().find("Heading").unwrap() + "Heading\n".len();
     assert!(document.paragraph_range_at(at).unwrap().is_empty());
     let (prepared, _) = document
         .prepare_table_edit(
@@ -836,8 +836,8 @@ fn table_insertion_into_an_empty_paragraph_keeps_local_work_and_source_patches()
     assert_eq!(
         Document::from_bytes(saved.clone(), Encoding::Utf8, Format::Markdown)
             .unwrap()
-            .text(),
-        document.text()
+            .owned_text(),
+        document.owned_text()
     );
     assert!(document.undo());
     assert_eq!(document.source_bytes(), source.as_bytes());
@@ -858,7 +858,7 @@ fn inserting_below_header_retains_adjacent_delimiter_and_terminal_spelling() {
             after: true,
         },
     );
-    assert_eq!(document.text(), "A\nB\n\n\none\ntwo");
+    assert_eq!(document.owned_text(), "A\nB\n\n\none\ntwo");
     assert_eq!(
         document.source_bytes(),
         b"| A | B |\n| :-- | --: |\n|  |  |\n| one | two |"
@@ -885,7 +885,7 @@ fn table_cell_inline_style_can_span_internal_breaks_and_existing_traits() {
             enabled: true,
         })
         .unwrap();
-    assert_eq!(document.text(), "H\nbold\nHello world");
+    assert_eq!(document.owned_text(), "H\nbold\nHello world");
     document
         .apply_model_request(ModelRequest::SetSemanticStyle {
             document: document.id(),
@@ -917,7 +917,7 @@ fn unicode_and_utf16_crlf_tables_preserve_untouched_artifact_bytes() {
         FileFormat::Dos,
     )
     .unwrap();
-    assert_eq!(document.text(), "猫\ncafé\n😀\nfin");
+    assert_eq!(document.owned_text(), "猫\ncafé\n😀\nfin");
     assert_eq!(document.source_bytes(), bytes);
     let table = document.projection().tables()[0].id;
     action(
@@ -983,7 +983,7 @@ fn official_gfm_table_examples_198_through_205() {
                 assert_eq!(table.rows.len(), rows, "{number}");
                 if format == Format::Markdown {
                     assert_eq!(
-                        &document.text()[table.range.clone()].trim_end_matches('\n'),
+                        &document.owned_text()[table.range.clone()].trim_end_matches('\n'),
                         &text.trim_end_matches('\n'),
                         "{number}"
                     );
@@ -1056,14 +1056,14 @@ fn missing_cells_can_clear_and_remain_empty_after_header_removal() {
             columns: 0..3,
         },
     );
-    assert_eq!(document.text(), "a\nb\nc\n\n\n");
+    assert_eq!(document.owned_text(), "a\nb\nc\n\n\n");
     assert!(document.undo());
     let table = document.projection().tables()[0].id;
     action(
         &mut document,
         TableEditIntent::DeleteRows { table, rows: 0..1 },
     );
-    assert_eq!(document.text(), "value\n\n");
+    assert_eq!(document.owned_text(), "value\n\n");
     let grid = &document.projection().tables()[0];
     assert_eq!(grid.columns.len(), 3);
     assert!(grid.rows[0].cells.iter().all(|cell| !cell.missing));
@@ -1079,9 +1079,9 @@ fn table_insertion_splits_inline_style_without_exposing_delimiters() {
             body_rows: 1,
         },
     );
-    assert!(document.text().starts_with("ab"));
-    assert!(document.text().ends_with("cd"));
-    assert!(!document.text().contains('*'));
+    assert!(document.owned_text().starts_with("ab"));
+    assert!(document.owned_text().ends_with("cd"));
+    assert!(!document.owned_text().contains('*'));
     let source = String::from_utf8(document.source_bytes()).unwrap();
     assert!(source.starts_with("**ab**"));
     assert!(source.ends_with("**cd**"));
@@ -1098,7 +1098,7 @@ fn table_insertion_at_inline_style_edges_keeps_delimiters_with_text() {
                 body_rows: 1,
             },
         );
-        assert!(!document.text().contains('*'));
+        assert!(!document.owned_text().contains('*'));
         assert!(String::from_utf8(document.source_bytes())
             .unwrap()
             .contains("**abcd**"));
@@ -1156,7 +1156,7 @@ fn owned_table_row_insertion_and_header_removal_keep_list_and_quote_prefixes() {
             &mut document,
             TableEditIntent::DeleteRows { table, rows: 0..1 },
         );
-        assert_eq!(document.text(), "c\nd");
+        assert_eq!(document.owned_text(), "c\nd");
         assert!(document.projection().tables()[0].html.is_some());
         assert!(
             document.projection().blocks()[0].quote_depth > 0
@@ -1176,7 +1176,7 @@ fn typed_code_pipe_and_cell_break_keep_both_literal_segments() {
             edits: vec![TextEdit::new(1..1, "|")],
         })
         .unwrap();
-    assert_eq!(document.text(), "a|b\nplain");
+    assert_eq!(document.owned_text(), "a|b\nplain");
     assert!(String::from_utf8(document.source_bytes())
         .unwrap()
         .contains("`a\\|b`"));
@@ -1188,7 +1188,7 @@ fn typed_code_pipe_and_cell_break_keep_both_literal_segments() {
             edits: vec![TextEdit::new(1..1, "\n")],
         })
         .unwrap();
-    assert_eq!(document.text(), "a\n|b\nplain");
+    assert_eq!(document.owned_text(), "a\n|b\nplain");
     let after = document.source_bytes();
     assert_eq!(after, b"| `a`<br>`\\|b` | plain |\n| - | - |");
     assert!(document.undo());
@@ -1206,7 +1206,7 @@ fn whole_table_text_replacement_removes_hidden_owner_and_retains_neighboring_pro
         for replacement in ["", "text", " ", "\n", "a\nb"] {
             let mut document = doc(source, Format::Markdown);
             let range = document.projection().tables()[0].range.clone();
-            let mut expected = document.text().to_owned();
+            let mut expected = document.owned_text();
             expected.replace_range(range.clone(), replacement);
             let prepared = document
                 .prepare_model_request(ModelRequest::ApplyTextEdits {
@@ -1216,20 +1216,20 @@ fn whole_table_text_replacement_removes_hidden_owner_and_retains_neighboring_pro
                 })
                 .unwrap_or_else(|error| panic!("{source:?} -> {replacement:?}: {error:?}"));
             document.commit_model_transaction(prepared).unwrap();
-            assert_eq!(document.text(), expected);
+            assert_eq!(document.owned_text(), expected);
             assert!(document.projection().tables().is_empty());
             assert_eq!(
                 doc(
                     &String::from_utf8(document.source_bytes()).unwrap(),
                     Format::Markdown
                 )
-                .text(),
+                .owned_text(),
                 expected
             );
             assert!(document.undo());
             assert_eq!(document.source_bytes(), source.as_bytes());
             assert!(document.redo());
-            assert_eq!(document.text(), expected);
+            assert_eq!(document.owned_text(), expected);
         }
     }
 }
@@ -1309,7 +1309,7 @@ fn table_following_prose_has_independent_block_ownership_and_header_inherits_cel
     ] {
         let source = format!("| H | V |\n| - | - |\n| x | y |{separator}{following}");
         let document = doc(&source, Format::Markdown);
-        let at = document.text().find("After").unwrap();
+        let at = document.owned_text().find("After").unwrap();
         let block = document
             .projection()
             .blocks()
@@ -1368,7 +1368,7 @@ fn literal_carriage_returns_are_line_content_rather_than_grammar_breaks() {
     ] {
         let wysiwyg = doc(source, Format::Markdown);
         assert!(wysiwyg.projection().tables().is_empty(), "{source:?}");
-        assert!(wysiwyg.text().contains('\r'), "{source:?}");
+        assert!(wysiwyg.owned_text().contains('\r'), "{source:?}");
         assert!(
             !wysiwyg
                 .projection()
@@ -1394,7 +1394,7 @@ fn audit_empty_table_cells_keep_padding_and_quote_ownership() {
                 let updated = String::from_utf8(document.source_bytes()).unwrap();
                 assert!(updated.contains("| x |"), "{updated}");
                 let reopened = doc(&updated, Format::Markdown);
-                assert_eq!(reopened.text(), document.text());
+                assert_eq!(reopened.owned_text(), document.owned_text());
                 assert_eq!(
                     reopened.projection().tables()[0].rows[row].cells[column]
                         .range
@@ -1635,7 +1635,7 @@ fn nested_table_intents_stay_regional_and_match_a_fresh_parse() {
                 assert!(grid.html.is_some(), "{source:?} {intent:?}");
                 assert_eq!(grid.rows.len(), rows - 1, "{source:?} {intent:?}");
             }
-            assert_eq!(document.text(), fresh.text(), "{source:?} {intent:?}");
+            assert_eq!(document.owned_text(), fresh.owned_text(), "{source:?} {intent:?}");
             assert_eq!(
                 table_shape(&document),
                 table_shape(&fresh),
@@ -1671,11 +1671,11 @@ fn text_edits_reaching_exactly_a_whole_table_edge_remove_the_table() {
     ] {
         let probe = doc(source, Format::Markdown);
         let table = probe.projection().tables()[0].range.clone();
-        let len = probe.text().len();
+        let len = probe.text_len();
         for range in [2..table.end, table.start..len - 2] {
             for replacement in ["", "new"] {
                 let mut document = doc(source, Format::Markdown);
-                let mut expected = document.text().to_owned();
+                let mut expected = document.owned_text();
                 expected.replace_range(range.clone(), replacement);
                 document
                     .apply_model_request(ModelRequest::ApplyTextEdits {
@@ -1686,7 +1686,7 @@ fn text_edits_reaching_exactly_a_whole_table_edge_remove_the_table() {
                     .unwrap_or_else(|error| {
                         panic!("{source:?} {range:?} {replacement:?}: {error:?}")
                     });
-                assert_eq!(document.text(), expected, "{source:?} {range:?}");
+                assert_eq!(document.owned_text(), expected, "{source:?} {range:?}");
                 assert!(document.projection().tables().is_empty());
                 let edited = document.source_bytes();
                 assert_eq!(
@@ -1694,7 +1694,7 @@ fn text_edits_reaching_exactly_a_whole_table_edge_remove_the_table() {
                         &String::from_utf8(edited.clone()).unwrap(),
                         Format::Markdown
                     )
-                    .text(),
+                    .owned_text(),
                     expected
                 );
                 assert!(document.undo());
@@ -1722,7 +1722,7 @@ fn text_edits_covering_a_whole_one_cell_table_remove_it_like_any_table() {
             let range = if before {
                 0..table.end
             } else {
-                table.start..document.text().len()
+                table.start..document.text_len()
             };
             document
                 .apply_model_request(ModelRequest::ApplyTextEdits {
@@ -1771,7 +1771,7 @@ fn html_grid_tracks_origins_group_boundaries_and_effective_hints() {
         .table_cell_at(grid.rows[2].cells[0].range.start)
         .unwrap();
     assert_eq!(&text[origin.source_range.clone()], "2");
-    assert_eq!(d.text(), "Name\nCost\nA\n1\n2\nsubtotal");
+    assert_eq!(d.owned_text(), "Name\nCost\nA\n1\n2\nsubtotal");
     assert_eq!(&text[info(1, 0).element.clone()], "<td rowspan='0'>A</td>");
 }
 
@@ -1782,7 +1782,7 @@ fn html_grid_respects_markdown_boundaries_and_raw_html_whitespace() {
         "**bold**\n\nnext\n\n</td></tr>\n</table>\n\nAfter"
     );
     let d = doc(source, Format::Markdown);
-    assert_eq!(d.text(), "Before\n**x** & y\nz\nbold\nnext\nAfter");
+    assert_eq!(d.owned_text(), "Before\n**x** & y\nz\nbold\nnext\nAfter");
     let cells = &d.projection().tables()[0].rows[0].cells;
     assert!(!cells[0].html.as_ref().unwrap().markdown);
     assert!(cells[1].html.as_ref().unwrap().markdown);
@@ -1790,7 +1790,7 @@ fn html_grid_respects_markdown_boundaries_and_raw_html_whitespace() {
         &source[cells[1].source_range.clone()],
         "\n\n**bold**\n\nnext\n\n"
     );
-    assert_eq!(&d.text()[cells[1].range.clone()], "bold\nnext");
+    assert_eq!(&d.owned_text()[cells[1].range.clone()], "bold\nnext");
 }
 
 #[test]
@@ -1801,7 +1801,7 @@ fn html_grid_moves_caption_and_first_footer_without_reordering_source() {
         "<tr><td>one</td></tr></table>"
     );
     let d = doc(text, Format::Markdown);
-    assert_eq!(d.text(), "title\none\ntotal");
+    assert_eq!(d.owned_text(), "title\none\ntotal");
     let grid = &d.projection().tables()[0];
     assert!(grid.rows[1].html.as_ref().unwrap().foot);
     assert!(grid.rows[0].source_range.start > grid.rows[1].source_range.start);
@@ -1815,8 +1815,8 @@ fn html_grid_omitted_tags_recover_and_fenced_lookalikes_stay_literal() {
     assert_eq!(d.projection().tables().len(), 1);
     let grid = &d.projection().tables()[0];
     assert!(!grid.html.as_ref().unwrap().editable);
-    assert_eq!(&d.text()[grid.range.clone()], "a\nb");
-    assert!(d.text().contains("<table><td>code</table>"));
+    assert_eq!(&d.owned_text()[grid.range.clone()], "a\nb");
+    assert!(d.owned_text().contains("<table><td>code</table>"));
 }
 
 #[test]
@@ -1825,7 +1825,7 @@ fn html_grid_quoted_utf16_retains_physical_source_ranges() {
     let source: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
     let d = Document::from_bytes(source.clone(), Encoding::Utf16Le, Format::Markdown).unwrap();
     let cells = &d.projection().tables()[0].rows[0].cells;
-    assert_eq!(d.text(), "猫\n");
+    assert_eq!(d.owned_text(), "猫\n");
     assert_eq!(
         source[cells[0].source_range.clone()],
         ('猫' as u16).to_le_bytes()
@@ -1845,14 +1845,14 @@ fn promotion_preserves_inline_styles_and_live_links_inside_and_outside_a_merge()
     let mut d = doc(source, Format::Markdown);
     let check = |d: &Document, page: &str| {
         for (label, expected) in [("outside", "x\\|y"), ("direct", "x|y"), ("label", page)] {
-            let point = d.text_point(d.text().find(label).unwrap()).unwrap();
+            let point = d.text_point(d.owned_text().find(label).unwrap()).unwrap();
             assert_eq!(
                 d.link_at(point).unwrap().as_deref(),
                 Some(expected),
                 "{label}"
             );
         }
-        let at = d.text().find("bold").unwrap();
+        let at = d.owned_text().find("bold").unwrap();
         assert!(d
             .projection()
             .style_spans()
@@ -1939,7 +1939,7 @@ fn html_grid_nested_syntaxes_retain_their_own_identity_and_ranges() {
         let outer = &tables[0];
         assert_eq!(outer.html.is_some(), outer_is_html);
         let cell = &outer.rows[outer.rows.len() - 1].cells[0];
-        assert_eq!(&d.text()[cell.range.clone()], content, "{source}");
+        assert_eq!(&d.owned_text()[cell.range.clone()], content, "{source}");
         let child = &cell.nested.as_ref().unwrap()[0];
         assert_eq!(child.html.is_some(), inner_is_html);
         assert_ne!(child.id, outer.id);
@@ -2013,10 +2013,10 @@ fn html_grid_covered_slots_and_holes_never_create_logical_lines_or_caret_stops()
         ),
         Format::Markdown,
     );
-    assert_eq!(d.text(), "one\ntwo\n\nthree");
+    assert_eq!(d.owned_text(), "one\ntwo\n\nthree");
     let grid = &d.projection().tables()[0];
     assert_eq!(grid.rows.len(), 4);
-    for offset in 0..=d.text().len() {
+    for offset in 0..=d.text_len() {
         let (_, _, cell) = d.projection().table_cell_at(offset).unwrap();
         assert!(!cell.missing);
         assert!(cell.range.start <= offset && offset <= cell.range.end);
@@ -2049,8 +2049,8 @@ fn html_grid_typing_in_empty_wrappers_keeps_the_innermost_context() {
             .unwrap_or_else(|error| panic!("{source:?}: {error:?}"));
         let expected = table("x");
         assert_eq!(d.source_bytes(), expected.as_bytes(), "{source:?}");
-        assert_eq!(d.text(), "left\nx\nright");
-        assert_eq!(doc(&expected, Format::Markdown).text(), d.text());
+        assert_eq!(d.owned_text(), "left\nx\nright");
+        assert_eq!(doc(&expected, Format::Markdown).owned_text(), d.owned_text());
         assert!(d.undo());
         assert_eq!(d.source_bytes(), source.as_bytes());
         assert!(d.redo());
@@ -2078,16 +2078,16 @@ fn mixed_html_join_preserves_inline_styles_links_and_neighbors() {
     ] {
         let source = table(body);
         let mut d = doc(&source, Format::Markdown);
-        assert_eq!(d.text(), "left\none\ntwo\nright");
-        let at = d.text().find("\ntwo").unwrap();
+        assert_eq!(d.owned_text(), "left\none\ntwo\nright");
+        let at = d.owned_text().find("\ntwo").unwrap();
         d.replace(at..at + 1, separator)
             .unwrap_or_else(|e| panic!("{body:?}: {e:?}"));
         let expected = table(joined);
         assert_eq!(d.source_bytes(), expected.as_bytes());
         let reopened = doc(&expected, Format::Markdown);
         for current in [&d, &reopened] {
-            assert_eq!(current.text(), format!("left\none{separator}two\nright"));
-            let two = current.text().find("two").unwrap();
+            assert_eq!(current.owned_text(), format!("left\none{separator}two\nright"));
+            let two = current.owned_text().find("two").unwrap();
             let link = current.link_at(current.text_point(two).unwrap()).unwrap();
             assert_eq!(
                 link.as_deref(),
@@ -2133,7 +2133,7 @@ fn html_grid_mixed_regions_reuse_markdown_block_grammar_within_a_single_cell() {
     let cells = &d.projection().tables()[0].rows[0].cells;
     let first = cells[0].html.as_ref().unwrap();
     assert_eq!(
-        &d.text()[cells[0].range.clone()],
+        &d.owned_text()[cells[0].range.clone()],
         "**literal**\nformatted\nfirst\nsecond\nquote\nlet x = \"</td>\";"
     );
     assert!(!first.markdown_at(0..2));
@@ -2148,7 +2148,7 @@ fn html_grid_mixed_regions_reuse_markdown_block_grammar_within_a_single_cell() {
     );
     assert_eq!(first.blocks.last().unwrap().kind, HtmlTableBlockKind::Code);
     let second = cells[1].html.as_ref().unwrap();
-    assert_eq!(&d.text()[cells[1].range.clone()], "  raw\n  spacing");
+    assert_eq!(&d.owned_text()[cells[1].range.clone()], "  raw\n  spacing");
     assert_eq!(second.blocks[0].kind, HtmlTableBlockKind::Code);
     assert_eq!(d.source_bytes(), source.as_bytes());
 }
@@ -2163,7 +2163,7 @@ fn html_grid_caption_without_cells_and_unclosed_neighbor_stay_in_order() {
         ),
     ] {
         let d = doc(source, Format::Markdown);
-        assert_eq!(d.text(), text);
+        assert_eq!(d.owned_text(), text);
         assert!(d.projection().tables().is_empty());
         assert_eq!(d.source_bytes(), source.as_bytes());
     }
@@ -2172,7 +2172,7 @@ fn html_grid_caption_without_cells_and_unclosed_neighbor_stay_in_order() {
         "<table><tr><td>Second</td></tr></table>\n\nNext"
     );
     let d = doc(source, Format::Markdown);
-    assert_eq!(d.text(), "First\nImplicit\nSecond\nNext");
+    assert_eq!(d.owned_text(), "First\nImplicit\nSecond\nNext");
     assert_eq!(d.projection().tables().len(), 2);
     assert!(!d.projection().tables()[0].html.as_ref().unwrap().editable);
 }

@@ -9,15 +9,16 @@ use viem_core::{Core, CoreEvent};
 
 fn paragraphs(source: &str, format: Format) -> Vec<String> {
     let document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, format).unwrap();
+    let text = document.owned_text();
     document.projection().blocks().iter()
-        .map(|block| document.text()[block.range.clone()].to_owned()).collect()
+        .map(|block| text[block.range.clone()].to_owned()).collect()
 }
 
 fn shape(document: &Document) -> (String, Vec<String>) {
     let blocks = document.projection().blocks().iter()
         .map(|block| format!("{:?} {:?} {:?} q{}", block.range, block.kind, block.style, block.quote_depth))
         .collect();
-    (document.text().to_owned(), blocks)
+    (document.owned_text(), blocks)
 }
 
 #[test]
@@ -77,7 +78,7 @@ fn typing_into_empty_paragraphs_reopens_as_displayed() {
             }).unwrap();
             core.handle(view, CoreEvent::Input(InputEvent::text("x")))
                 .unwrap_or_else(|error| panic!("{source:?} at {at}: {error:?}"));
-            let mut expected = core.document().text().to_owned();
+            let mut expected = core.document().owned_text();
             assert_eq!(expected.remove(at), 'x', "{source:?} at {at}");
             let saved = core.document().source_bytes();
             let fresh = Document::from_bytes(saved.clone(), Encoding::Utf8, Format::Markdown).unwrap();
@@ -275,7 +276,7 @@ fn inline_authoring_in_empty_paragraphs_keeps_neighbors_and_exact_history() {
         for at in empties {
             for action in ["plain", "link", "image", "sized image", "bold", "italic", "code", "underline", "superscript", "subscript"] {
                 let document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
-                let mut expected_text = document.text().to_owned();
+                let mut expected_text = document.owned_text();
                 let mut core = Core::new(document);
                 let view = core.add_view(MockTextMeasurementProvider::new(), 600., 400.);
                 core.handle(view, CoreEvent::Input(InputEvent::key('i'))).unwrap();
@@ -291,7 +292,7 @@ fn inline_authoring_in_empty_paragraphs_keeps_neighbors_and_exact_history() {
                     }
                 };
                 expected_text.insert_str(at, inserted);
-                assert_eq!(core.document().text(), expected_text, "{source:?}, {action}");
+                assert_eq!(core.document().owned_text(), expected_text, "{source:?}, {action}");
                 verify_inline_authoring(core.document(), at, action);
                 reopens_as_displayed(&core, &format!("{source:?}, {action}"));
                 core.handle(view, CoreEvent::Input(InputEvent::Key(viem_core::command::Key::Escape))).unwrap();
@@ -318,7 +319,7 @@ fn inline_authoring_after_opening_a_heading_boundary_keeps_exact_history() {
             let at = core.command_state(view).unwrap().cursor();
             assert!(core.document().projection().blocks().iter().any(|block| block.range == (at..at)));
             let opened = core.document().source_bytes();
-            let mut expected_text = core.document().text().to_owned();
+            let mut expected_text = core.document().owned_text();
             let inserted = match author_inline_at_empty_caret(&mut core, view, action) {
                 Ok(inserted) => inserted,
                 Err(error) => {
@@ -327,7 +328,7 @@ fn inline_authoring_after_opening_a_heading_boundary_keeps_exact_history() {
                 }
             };
             expected_text.insert_str(at, inserted);
-            assert_eq!(core.document().text(), expected_text, "{source:?}, {action}");
+            assert_eq!(core.document().owned_text(), expected_text, "{source:?}, {action}");
             verify_inline_authoring(core.document(), at, action);
             reopens_as_displayed(&core, &format!("{source:?}, {action}"));
             core.handle(view, CoreEvent::Input(InputEvent::Key(viem_core::command::Key::Escape))).unwrap();
@@ -427,7 +428,7 @@ fn empty_inline_markup_keeps_block_insertions_at_the_paragraph_body() {
             assert_eq!(raw.matches(hidden).count(), 1, "{context}: {raw:?}");
             match action {
                 "Comment" => {
-                    assert!(core.document().text()[at..].starts_with("<!--  -->"), "{context}");
+                    assert!(core.document().owned_text()[at..].starts_with("<!--  -->"), "{context}");
                     assert_eq!(caret, at + 5, "{context}");
                 }
                 "Shift-Enter" => assert_eq!(caret, at + 1, "{context}"),
@@ -454,7 +455,7 @@ fn empty_inline_markup_keeps_block_insertions_at_the_paragraph_body() {
                 }
                 core.handle(view, CoreEvent::Input(InputEvent::text("X"))).unwrap();
                 let code = core.document().projection().blocks().iter().find(|b| b.style.0 == "Code Block").unwrap();
-                assert_eq!(&core.document().text()[code.range.clone()], "X", "{context}");
+                assert_eq!(&core.document().owned_text()[code.range.clone()], "X", "{context}");
                 reopens_as_displayed(&core, &context);
             }
         }

@@ -86,7 +86,7 @@ fn composition_begin_accepts_and_rebases_its_old_caret_then_has_separate_undo() 
         )
         .unwrap();
     assert!(outcome.document_changed);
-    assert_eq!(core.document().text(), "alphabet\nalphabet");
+    assert_eq!(core.document().owned_text(), "alphabet\nalphabet");
     assert!(core.completion_presentation(view).unwrap().is_none());
     assert_eq!(
         core.composition_overlay(view)
@@ -100,14 +100,14 @@ fn composition_begin_accepts_and_rebases_its_old_caret_then_has_separate_undo() 
         CoreEvent::Composition(CompositionEvent::Update(CompositionUpdate::new("é", 2..2))),
     )
     .unwrap();
-    assert_eq!(core.document().text(), "alphabet\nalphabet");
+    assert_eq!(core.document().owned_text(), "alphabet\nalphabet");
     core.handle(view, CoreEvent::Composition(CompositionEvent::Commit))
         .unwrap();
     key(&mut core, view, Key::Escape);
     key(&mut core, view, Key::Char('u'));
-    assert_eq!(core.document().text(), "alphabet\nalphabet");
+    assert_eq!(core.document().owned_text(), "alphabet\nalphabet");
     key(&mut core, view, Key::Char('u'));
-    assert_eq!(core.document().text(), "alphabet\nal");
+    assert_eq!(core.document().owned_text(), "alphabet\nal");
 }
 
 #[test]
@@ -195,7 +195,7 @@ fn literal_register_and_control_g_operands_keep_completion_key_ownership() {
     key(&mut core, view, Key::Ctrl('v'));
     key(&mut core, view, Key::Ctrl('n'));
     assert!(core.completion_presentation(view).unwrap().is_none());
-    assert!(core.document().text().ends_with('\u{e}'));
+    assert!(core.document().owned_text().ends_with('\u{e}'));
     key(&mut core, view, Key::Ctrl('r'));
     key(&mut core, view, Key::Ctrl('p'));
     assert!(core.completion_presentation(view).unwrap().is_none());
@@ -218,7 +218,7 @@ fn save_capture_accepts_visible_completion_and_removal_retires_preview() {
             overwrite: ArtifactOverwrite::RefuseExisting,
         })
         .unwrap();
-    assert_eq!(core.document().text(), "alphabet\nalphabet");
+    assert_eq!(core.document().owned_text(), "alphabet\nalphabet");
     assert!(core.completion_presentation(view).unwrap().is_none());
     assert_eq!(core.command_state(view).unwrap().mode(), Mode::Insert);
     place(&mut core, view, 11);

@@ -1542,7 +1542,7 @@ mod tests {
         let mut document = Document::new(input);
         let count = document.line_count();
         reflow_document(&mut document, 0..count, width, None);
-        document.text().to_owned()
+        document.owned_text()
     }
 
     fn code(input: &str, width: u32, language: &str) -> String {
@@ -1550,7 +1550,7 @@ mod tests {
             Document::from_bytes(input.as_bytes().to_vec(), Encoding::Utf8, Format::Code).unwrap();
         let count = document.line_count();
         reflow_document(&mut document, 0..count, width, Some(language));
-        document.text().to_owned()
+        document.owned_text()
     }
 
     #[test]
@@ -1570,7 +1570,7 @@ mod tests {
         })
         .unwrap();
         document.apply_edits(edits).unwrap();
-        assert_eq!(document.text(), "\talpha beta\n\tgamma");
+        assert_eq!(document.owned_text(), "\talpha beta\n\tgamma");
         let mut document =
             Document::from_bytes(b"\talpha beta gamma".to_vec(), Encoding::Utf8, Format::Code)
                 .unwrap();
@@ -1586,7 +1586,7 @@ mod tests {
         })
         .unwrap();
         document.apply_edits(edits).unwrap();
-        assert_eq!(document.text(), "\talpha\n\tbeta\n\tgamma");
+        assert_eq!(document.owned_text(), "\talpha\n\tbeta\n\tgamma");
     }
 
     #[test]
@@ -1710,7 +1710,7 @@ mod tests {
     fn partial_spans_format_only_their_lines() {
         let mut document = Document::new("aaa\nbbb\nccc\nddd\n");
         reflow_document(&mut document, 1..3, 80, None);
-        assert_eq!(document.text(), "aaa\nbbb ccc\nddd\n");
+        assert_eq!(document.owned_text(), "aaa\nbbb ccc\nddd\n");
     }
 
     #[test]
@@ -1767,7 +1767,7 @@ mod tests {
         })
         .unwrap();
         document.apply_edits(edits).unwrap();
-        assert_eq!(document.text(), "    // in dented\n// top\n");
+        assert_eq!(document.owned_text(), "    // in dented\n// top\n");
         assert_eq!(
             code("//\n// blank above\n//\n// and below\n", 80, "cpp"),
             "//\n// blank above\n//\n// and below\n"
@@ -1842,7 +1842,7 @@ mod tests {
         )
         .unwrap();
         reflow_document(&mut document, 1..3, 80, Some("c"));
-        assert_eq!(document.text(), "/*\n * one two\n */\nint x;\nint y;\n");
+        assert_eq!(document.owned_text(), "/*\n * one two\n */\nint x;\nint y;\n");
         let mut leading = Document::from_bytes(
             b"s = \"/*\"; // x\n * not comment\n * lines\n".to_vec(),
             Encoding::Utf8,
@@ -1851,7 +1851,7 @@ mod tests {
         .unwrap();
         reflow_document(&mut leading, 1..3, 80, Some("c"));
         assert_eq!(
-            leading.text(),
+            leading.owned_text(),
             "s = \"/*\"; // x\n * not comment\n * lines\n"
         );
     }
@@ -2041,7 +2041,7 @@ mod tests {
         .unwrap();
         document.apply_edits(edits).unwrap();
         assert_eq!(
-            document.text(),
+            document.owned_text(),
             "// native alpha\n// native beta\n# custom alpha custom beta\n"
         );
     }
@@ -2068,7 +2068,7 @@ mod tests {
         })
         .unwrap();
         document.apply_edits(edits).unwrap();
-        assert_eq!(document.text(), "#{\n # alpha beta gamma\n#}\n");
+        assert_eq!(document.owned_text(), "#{\n # alpha beta gamma\n#}\n");
     }
 
     #[test]

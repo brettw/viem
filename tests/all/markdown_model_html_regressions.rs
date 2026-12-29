@@ -12,8 +12,9 @@ fn reopen(document: &Document) {
         document.file_format(),
     )
     .unwrap();
-    assert_eq!(document.text(), fresh.text());
-    for (at, _) in document.text().char_indices() {
+    let text = document.owned_text();
+    assert_eq!(text, fresh.owned_text());
+    for (at, _) in text.char_indices() {
         assert_eq!(
             DocumentLayoutStyles::character_at(document.projection(), at, false).unwrap(),
             DocumentLayoutStyles::character_at(fresh.projection(), at, false).unwrap(),
@@ -40,7 +41,7 @@ fn reopen(document: &Document) {
 
 fn edit(document: &mut Document, range: Range<usize>, replacement: &str) {
     let original = document.source_bytes();
-    let before = document.text().to_owned();
+    let before = document.owned_text();
     let mut expected = before.clone();
     expected.replace_range(range.clone(), replacement);
     let prepared = document
@@ -62,16 +63,16 @@ fn edit(document: &mut Document, range: Range<usize>, replacement: &str) {
         patched.splice(patch.range(), patch.replacement().iter().copied());
     }
     document.commit_model_transaction(prepared).unwrap();
-    assert_eq!(document.text(), expected);
+    assert_eq!(document.owned_text(), expected);
     assert_eq!(document.source_bytes(), patched);
     reopen(document);
     let saved = document.source_bytes();
     assert!(document.undo());
     assert_eq!(document.source_bytes(), original);
-    assert_eq!(document.text(), before);
+    assert_eq!(document.owned_text(), before);
     assert!(document.redo());
     assert_eq!(document.source_bytes(), saved);
-    assert_eq!(document.text(), expected);
+    assert_eq!(document.owned_text(), expected);
     reopen(document);
 }
 
@@ -109,14 +110,14 @@ fn literal_comment_and_tag_edits_reopen_without_consuming_neighbors() {
                     file_format,
                 )
                 .unwrap();
-                let at = doc.text().find(needle).unwrap() + delta;
+                let at = doc.owned_text().find(needle).unwrap() + delta;
                 let footer = source
                     .find("- **foo**")
                     .map(|at| bytes(&source[at..].replace('\n', ending), encoding));
                 edit(&mut doc, at..at + 1, "");
                 if let Some(footer) = footer {
                     assert!(doc.source_bytes().ends_with(&footer));
-                    let at = doc.text().find("foo").unwrap();
+                    let at = doc.owned_text().find("foo").unwrap();
                     assert!(
                         DocumentLayoutStyles::character_at(doc.projection(), at, false)
                             .unwrap()
@@ -137,7 +138,7 @@ fn deleting_lone_backtick_retains_unselected_empty_paragraph() {
     )
     .unwrap();
     edit(&mut doc, 5..6, "");
-    assert_eq!(doc.text(), "`Foo\n\n<a title=\"a lot\nof dashes\"/>");
+    assert_eq!(doc.owned_text(), "`Foo\n\n<a title=\"a lot\nof dashes\"/>");
     assert!(doc
         .source_bytes()
         .ends_with(b"<a title=\"a lot\n---\nof dashes\"/>\n"));
@@ -198,18 +199,18 @@ fn preformatted_html_retains_literal_lines_and_local_edits() {
     ] {
         for format in [Format::Markdown] {
             let mut document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, format).unwrap();
-            assert_eq!(document.text(), text);
+            assert_eq!(document.owned_text(), text);
             assert_eq!(document.source_bytes(), source.as_bytes());
             let needle = if source.contains('b') { 'b' } else { 'a' };
-            let at = document.text().rfind(needle).unwrap();
+            let at = document.owned_text().rfind(needle).unwrap();
             document.replace(at..at + 1, "c").unwrap();
             let fresh = Document::from_bytes(document.source_bytes(), Encoding::Utf8, format).unwrap();
-            assert_eq!(document.text(), fresh.text());
+            assert_eq!(document.owned_text(), fresh.owned_text());
             assert_eq!(document.source_bytes(), source.replace(needle, "c").as_bytes());
             assert!(document.undo());
             assert_eq!(document.source_bytes(), source.as_bytes());
             assert!(document.redo());
-            assert_eq!(document.text(), fresh.text());
+            assert_eq!(document.owned_text(), fresh.owned_text());
         }
     }
 }
@@ -223,7 +224,7 @@ fn preformatted_html_ignores_exactly_one_initial_newline() {
         ("<pre>&#10;&#10;foo</pre>", "\nfoo"),
     ] {
         let mut document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
-        assert_eq!(document.text(), text, "{source:?}");
+        assert_eq!(document.owned_text(), text, "{source:?}");
         assert_eq!(document.source_bytes(), source.as_bytes());
         let at = text.find('f').unwrap();
         edit(&mut document, at..at + 1, "F");
@@ -237,7 +238,7 @@ fn inline_html_treatments_match_inside_passive_blocks() {
         let block = format!("<div>{inline}</div>");
         let inline_document = Document::from_bytes(inline.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
         let block_document = Document::from_bytes(block.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
-        assert_eq!(block_document.text(), "abc");
+        assert_eq!(block_document.owned_text(), "abc");
         for at in 0..3 {
             assert_eq!(
                 DocumentLayoutStyles::character_at(block_document.projection(), at, false).unwrap(),
@@ -261,7 +262,7 @@ fn passive_html_rules_create_editable_furniture_boundaries() {
         ("<hr>b", "\nb", 1),
     ] {
         let document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
-        assert_eq!(document.text(), text, "{source:?}");
+        assert_eq!(document.owned_text(), text, "{source:?}");
         assert_eq!(document.projection().blocks().iter().filter(|block| block.thematic_break).count(), rules, "{source:?}");
         assert_eq!(document.source_bytes(), source.as_bytes());
         let rule_at = document.projection().blocks().iter().find(|block| block.thematic_break).unwrap().range.start;
@@ -287,7 +288,7 @@ fn unsupported_inline_tag_name_cannot_activate_semantic_html() {
     )
     .unwrap();
     edit(&mut doc, 10..13, "");
-    assert_eq!(doc.text(), "before <br> after");
+    assert_eq!(doc.owned_text(), "before <br> after");
     assert!(doc.source_bytes().starts_with(b"before "));
     assert!(doc.source_bytes().ends_with(b" after"));
     assert_eq!(doc.source_bytes().len(), b"before <br> after".len() + 1);
@@ -295,9 +296,9 @@ fn unsupported_inline_tag_name_cannot_activate_semantic_html() {
     let source = "<div>before <bravo title='&amp;'> after</div>";
     let mut doc =
         Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
-    let at = doc.text().find("bravo").unwrap() + 2;
+    let at = doc.owned_text().find("bravo").unwrap() + 2;
     edit(&mut doc, at..at + 3, "");
-    assert_eq!(doc.text(), "before <br title='&amp;'> after");
+    assert_eq!(doc.owned_text(), "before <br title='&amp;'> after");
     assert_eq!(
         doc.source_bytes(),
         b"<div>before &lt;br title='&amp;amp;'> after</div>"
@@ -311,7 +312,7 @@ fn breaking_multiline_reference_definition_retains_visible_content() {
         Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
     edit(&mut doc, 9..9, "x");
     // The surviving use keeps its visible label as an inline link.
-    assert_eq!(doc.text(), "[Foo bar]x: <my url> 'title'\nFoo bar");
+    assert_eq!(doc.owned_text(), "[Foo bar]x: <my url> 'title'\nFoo bar");
     assert!(doc.source_bytes().ends_with(b"\n[Foo bar](<my url> \"title\")\n"));
 }
 
@@ -321,7 +322,7 @@ fn multiline_reference_rows_accept_boundary_punctuation_spaces_and_deletion() {
         let original =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
-        let text = original.text().to_owned();
+        let text = original.owned_text();
         for at in text
             .char_indices()
             .map(|(at, _)| at)
@@ -371,7 +372,7 @@ fn documented_html_list_and_comment_edits_reopen_and_undo_exactly() {
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
         doc.replace(range, replacement).unwrap();
-        assert_eq!(doc.text(), expected);
+        assert_eq!(doc.owned_text(), expected);
         reopen(&doc);
         let saved = doc.source_bytes();
         assert!(document_container_preserved(source, &saved));
@@ -397,7 +398,7 @@ fn literal_comment_repair_preserves_malformed_bytes_and_alternate_markup() {
     source.push(0xff);
     source.extend(b" -->\n- __keep__ &amp; spelling\n");
     let mut doc = Document::from_bytes(source.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-    let at = doc.text().find("-->").unwrap();
+    let at = doc.owned_text().find("-->").unwrap();
     edit(&mut doc, at..at + 1, "");
     assert!(doc.source_bytes().contains(&0xff));
     assert!(doc.source_bytes().ends_with(b"- __keep__ &amp; spelling\n"));
@@ -413,7 +414,7 @@ fn literal_grammar_repair_composes_atomically_with_an_unrelated_edit() {
         let mut doc =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
-        let original = doc.text().to_owned();
+        let original = doc.owned_text();
         let tail = original.find("Tail").unwrap();
         let first = if source.contains("<dl>") {
             let at = original.find("-->").unwrap();
@@ -430,13 +431,13 @@ fn literal_grammar_repair_composes_atomically_with_an_unrelated_edit() {
             edits: vec![first, TextEdit::new(tail..tail, "x")],
         })
         .unwrap();
-        assert_eq!(doc.text(), expected);
+        assert_eq!(doc.owned_text(), expected);
         reopen(&doc);
         let saved = doc.source_bytes();
         assert!(saved.ends_with(b"xTail"));
         assert!(doc.undo());
         assert_eq!(doc.source_bytes(), source.as_bytes());
-        assert_eq!(doc.text(), original);
+        assert_eq!(doc.owned_text(), original);
         assert!(doc.redo());
         assert_eq!(doc.source_bytes(), saved);
         reopen(&doc);

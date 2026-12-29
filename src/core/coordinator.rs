@@ -10804,7 +10804,7 @@ mod tests {
             .expect("a committed input publishes its exact position map");
         assert_eq!(position_map.source_revision(), Revision(0));
         assert_eq!(position_map.target_revision(), core.document().revision());
-        assert_eq!(core.document().text(), "héllo");
+        assert_eq!(core.document().owned_text(), "héllo");
         assert_eq!(core.command_state(view).unwrap().mode(), Mode::Normal);
         assert_eq!(
             core.layout(view)
@@ -10816,10 +10816,10 @@ mod tests {
         );
 
         core.handle(view, key('u')).unwrap();
-        assert_eq!(core.document().text(), "");
+        assert_eq!(core.document().owned_text(), "");
         core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Ctrl('r'))))
             .unwrap();
-        assert_eq!(core.document().text(), "héllo");
+        assert_eq!(core.document().owned_text(), "héllo");
     }
 
     #[test]
@@ -10840,7 +10840,7 @@ mod tests {
         core.handle(first, text("X")).unwrap();
         core.handle(first, CoreEvent::Input(InputEvent::Key(Key::Escape)))
             .unwrap();
-        assert_eq!(core.document().text(), "aXbc");
+        assert_eq!(core.document().owned_text(), "aXbc");
         assert_eq!(
             core.layout(second)
                 .unwrap()
@@ -10897,7 +10897,7 @@ mod tests {
             .expect("Visual Block yank publishes register zero");
         assert_eq!(register.kind, crate::command::RegisterKind::Blockwise);
         assert_eq!(register.text, "ab\nef");
-        assert_eq!(core.document().text(), "XXhead\nabcd\nefgh\nijkl");
+        assert_eq!(core.document().owned_text(), "XXhead\nabcd\nefgh\nijkl");
     }
 
     #[test]
@@ -10934,7 +10934,7 @@ mod tests {
         assert!(core.command_state(reader).unwrap().visual_block().is_some());
         let deleted = core.handle(reader, key('d')).unwrap();
         assert!(deleted.document_changed);
-        assert_eq!(core.document().text(), "bcd\ngh\nijkl");
+        assert_eq!(core.document().owned_text(), "bcd\ngh\nijkl");
         let register = core
             .command_state(reader)
             .unwrap()
@@ -10982,25 +10982,25 @@ mod tests {
             &core.document().hard_line_snapshot(),
         )
         .unwrap();
+        let mut expected_document = core.document().owned_text();
         let expected_register = resolved
             .rows
             .iter()
             .map(|row| {
                 row.ranges
                     .iter()
-                    .map(|range| &core.document().text()[range.clone()])
+                    .map(|range| &expected_document[range.clone()])
                     .collect::<String>()
             })
             .collect::<Vec<_>>()
             .join("\n");
-        let mut expected_document = core.document().text().to_owned();
         for segment in resolved.range_set.segments.iter().rev() {
             expected_document.replace_range(segment.range.clone(), "");
         }
 
         let deleted = core.handle(view, key('d')).unwrap();
         assert!(deleted.document_changed);
-        assert_eq!(core.document().text(), expected_document);
+        assert_eq!(core.document().owned_text(), expected_document);
         let register = core
             .command_state(view)
             .unwrap()
@@ -11027,7 +11027,7 @@ mod tests {
             "a"
         );
         core.handle(second, key('p')).unwrap();
-        assert_eq!(core.document().text(), "aabc");
+        assert_eq!(core.document().owned_text(), "aabc");
 
         let mut core = Core::new(Document::new("one two"));
         let first = core.add_view(MockTextMeasurementProvider::new(), 300.0, 100.0);
@@ -11039,7 +11039,7 @@ mod tests {
             .unwrap();
         core.handle(second, key('w')).unwrap();
         core.handle(second, key('.')).unwrap();
-        assert_eq!(core.document().text(), "X X");
+        assert_eq!(core.document().owned_text(), "X X");
     }
 
     #[test]
@@ -11107,7 +11107,7 @@ mod tests {
         core.handle(second, key('l')).unwrap();
         core.handle(second, key('@')).unwrap();
         core.handle(second, key('a')).unwrap();
-        assert_eq!(core.document().text(), "aXbc");
+        assert_eq!(core.document().owned_text(), "aXbc");
         core.handle(first, key('0')).unwrap();
         core.handle(first, key('`')).unwrap();
         core.handle(first, key('a')).unwrap();
@@ -11148,7 +11148,7 @@ mod tests {
         }
         core.handle(first, CoreEvent::Input(InputEvent::Key(Key::Enter)))
             .unwrap();
-        assert_eq!(core.document().text(), "A\na");
+        assert_eq!(core.document().owned_text(), "A\na");
 
         core.handle(second, key(':')).unwrap();
         core.handle(second, CoreEvent::Input(InputEvent::Key(Key::Up)))
@@ -11170,7 +11170,7 @@ mod tests {
         }
         core.handle(second, CoreEvent::Input(InputEvent::Key(Key::Enter)))
             .unwrap();
-        assert_eq!(core.document().text(), "A\nA");
+        assert_eq!(core.document().owned_text(), "A\nA");
 
         for character in ":set fileformats=mac".chars() {
             core.handle(first, key(character)).unwrap();
@@ -11228,16 +11228,16 @@ mod tests {
             core.handle(writer, CoreEvent::Composition(CompositionEvent::Commit))
                 .unwrap();
         }
-        assert_eq!(core.document().text(), "aXY\ndef");
+        assert_eq!(core.document().owned_text(), "aXY\ndef");
 
         core.handle(reader, key('j')).unwrap();
         core.handle(reader, key('2')).unwrap();
         core.handle(reader, key('u')).unwrap();
-        assert_eq!(core.document().text(), "abc\ndef");
+        assert_eq!(core.document().owned_text(), "abc\ndef");
         core.handle(writer, key('2')).unwrap();
         core.handle(writer, CoreEvent::Input(InputEvent::Key(Key::Ctrl('r'))))
             .unwrap();
-        assert_eq!(core.document().text(), "aXY\ndef");
+        assert_eq!(core.document().owned_text(), "aXY\ndef");
     }
 
     #[test]
@@ -11261,7 +11261,7 @@ mod tests {
                 }
             ))
         ));
-        assert_eq!(core.document().text(), "ab");
+        assert_eq!(core.document().owned_text(), "ab");
         assert_eq!(
             core.command_state(first)
                 .unwrap()
@@ -11289,10 +11289,10 @@ mod tests {
         for character in ['q', 'a', 'x', 'q'] {
             core.handle(first, key(character)).unwrap();
         }
-        assert_eq!(core.document().text(), "bcd");
+        assert_eq!(core.document().owned_text(), "bcd");
         core.handle(second, key('@')).unwrap();
         core.handle(second, key('a')).unwrap();
-        assert_eq!(core.document().text(), "cd");
+        assert_eq!(core.document().owned_text(), "cd");
 
         core.handle(first, key('v')).unwrap();
         core.handle(first, key('l')).unwrap();
@@ -11393,13 +11393,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(core.document().file_format(), FileFormat::Unix);
-        assert_eq!(core.document().text(), "xa\nb");
+        assert_eq!(core.document().owned_text(), "xa\nb");
         core.handle(
             owner,
             CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo),
         )
         .unwrap();
-        assert_eq!(core.document().text(), "a\nb");
+        assert_eq!(core.document().owned_text(), "a\nb");
         assert_eq!(core.command_state(owner).unwrap().cursor(), 0);
     }
 
@@ -11442,7 +11442,7 @@ mod tests {
             .unwrap();
         assert!(outcome.document_changed);
         assert!(outcome.layout_changed);
-        assert_eq!(core.document().text(), "alpha beta");
+        assert_eq!(core.document().owned_text(), "alpha beta");
         assert_eq!(core.document().source_bytes(), b"**alpha** beta");
         assert_eq!(
             core.document().history_status().node_count,
@@ -11570,7 +11570,7 @@ mod tests {
                 },
             )
             .unwrap();
-        assert_eq!(markdown.document().text(), "bold plain");
+        assert_eq!(markdown.document().owned_text(), "bold plain");
         assert_eq!(
             markdown
                 .selection_semantic_style_presentation(markdown_view, SemanticInlineStyle::Strong)
@@ -12359,10 +12359,10 @@ mod tests {
             .unwrap();
 
         core.handle(view, key('u')).unwrap();
-        assert!(core.document().text().starts_with("X0"));
-        assert!(!core.document().text().contains('Y'));
+        assert!(core.document().owned_text().starts_with("X0"));
+        assert!(!core.document().owned_text().contains('Y'));
         core.handle(view, key('u')).unwrap();
-        assert_eq!(core.document().text(), contents);
+        assert_eq!(core.document().owned_text(), contents);
     }
 
     #[test]
@@ -12420,7 +12420,7 @@ mod tests {
         assert_eq!(reader_state.visual_anchor(), Some(2));
         assert_eq!(reader_state.cursor(), 3);
         core.handle(reader, key('d')).unwrap();
-        assert_eq!(core.document().text(), "Xad");
+        assert_eq!(core.document().owned_text(), "Xad");
     }
 
     #[test]
@@ -12440,7 +12440,7 @@ mod tests {
             .unwrap();
 
         assert!(outcome.document_changed);
-        assert_eq!(core.document().text(), "A\nmiddle\nA");
+        assert_eq!(core.document().owned_text(), "A\nmiddle\nA");
         assert_eq!(
             core.command_state(reader).unwrap().cursor(),
             2,
@@ -12467,7 +12467,7 @@ mod tests {
         let outcome = core.handle(writer, key('d')).unwrap();
 
         assert!(outcome.document_changed);
-        assert_eq!(core.document().text(), "\niddle\n");
+        assert_eq!(core.document().owned_text(), "\niddle\n");
         assert_eq!(
             core.command_state(reader).unwrap().cursor(),
             3,
@@ -12496,13 +12496,13 @@ mod tests {
         core.handle(writer, key('u')).unwrap();
         core.handle(writer, key('g')).unwrap();
         core.handle(writer, key('g')).unwrap();
-        assert_eq!(core.document().text(), "a\nmiddle\na");
+        assert_eq!(core.document().owned_text(), "a\nmiddle\na");
 
         core.handle(writer, key('@')).unwrap();
         let replayed = core.handle(writer, key('a')).unwrap();
 
         assert!(replayed.document_changed);
-        assert_eq!(core.document().text(), "A\nmiddle\nA");
+        assert_eq!(core.document().owned_text(), "A\nmiddle\nA");
         assert_eq!(
             core.command_state(reader).unwrap().cursor(),
             5,
@@ -12574,7 +12574,7 @@ mod tests {
         core.handle(view, key('u')).unwrap();
         core.handle(view, key('g')).unwrap();
         core.handle(view, key('g')).unwrap();
-        assert_eq!(core.document().text(), contents);
+        assert_eq!(core.document().owned_text(), contents);
 
         core.handle(view, key('@')).unwrap();
         let replay = core.handle(view, key('a')).unwrap();
@@ -12595,9 +12595,9 @@ mod tests {
                 >= 201,
             "the replay installed the exact partial-layout extension before retrying"
         );
-        assert_ne!(core.document().text(), contents);
+        assert_ne!(core.document().owned_text(), contents);
         core.handle(view, key('u')).unwrap();
-        assert_eq!(core.document().text(), contents);
+        assert_eq!(core.document().owned_text(), contents);
     }
 
     #[test]
@@ -12608,7 +12608,7 @@ mod tests {
             core.handle(view, key(character)).unwrap();
         }
         core.handle(view, key('u')).unwrap();
-        assert_eq!(core.document().text(), "abc");
+        assert_eq!(core.document().owned_text(), "abc");
 
         core.handle(view, key('@')).unwrap();
         let replay = core.handle(view, key('a')).unwrap();
@@ -12616,9 +12616,9 @@ mod tests {
             replay.command.unwrap().status,
             CommandStatus::Unsupported(_)
         ));
-        assert_eq!(core.document().text(), "bc");
+        assert_eq!(core.document().owned_text(), "bc");
         core.handle(view, key('u')).unwrap();
-        assert_eq!(core.document().text(), "abc");
+        assert_eq!(core.document().owned_text(), "abc");
         let oldest = core.handle(view, key('u')).unwrap();
         assert!(matches!(
             oldest.command.unwrap().status,
@@ -12689,7 +12689,7 @@ mod tests {
             }
             core.handle(writer, CoreEvent::Input(InputEvent::Key(Key::Escape)))
                 .unwrap();
-            assert_eq!(core.document.text(), "Yabc");
+            assert_eq!(core.document.owned_text(), "Yabc");
             core.handle(writer, key('u')).unwrap();
             assert_eq!(core.document.source_bytes(), b"abc");
             assert_eq!(core.document.edit_group_depth(), 0);
@@ -12714,13 +12714,13 @@ mod tests {
             if message.contains("work limit") && message.contains("1 completed targets")),
             "{status:?}"
         );
-        assert_eq!(core.document.text(), "lpha\nalpha\nalpha");
+        assert_eq!(core.document.owned_text(), "lpha\nalpha\nalpha");
         assert_eq!(core.document.edit_group_depth(), 0);
         assert!(core.replay_undo_floor.is_none());
         core.handle(view, key('u')).unwrap();
         assert_eq!(core.document.source_bytes(), b"alpha\nalpha\nalpha");
         core.handle(view, key('x')).unwrap();
-        assert_eq!(core.document.text(), "lpha\nalpha\nalpha");
+        assert_eq!(core.document.owned_text(), "lpha\nalpha\nalpha");
     }
 
     #[test]
@@ -12730,7 +12730,7 @@ mod tests {
         for character in ['q', 'a', 'x', '~', 'q', 'u', 'u'] {
             core.handle(view, key(character)).unwrap();
         }
-        assert_eq!(core.document.text(), "abc");
+        assert_eq!(core.document.owned_text(), "abc");
         let observer = core.add_view(MockTextMeasurementProvider::new(), 300.0, 100.0);
         assert!(core
             .views
@@ -12751,7 +12751,7 @@ mod tests {
             if message.contains("successful prefix") && message.contains("InputPanic")),
             "{status:?}"
         );
-        assert_eq!(core.document.text(), "bc");
+        assert_eq!(core.document.owned_text(), "bc");
         assert_eq!(core.views[&observer].commands.cursor(), 1);
         assert_eq!(core.document.edit_group_depth(), 0);
         assert!(!core.document.has_command_checkpoint());
@@ -12764,7 +12764,7 @@ mod tests {
         core.handle(view, key('u')).unwrap();
         assert_eq!(core.document.source_bytes(), b"abc");
         core.handle(view, key('x')).unwrap();
-        assert_eq!(core.document.text(), "bc");
+        assert_eq!(core.document.owned_text(), "bc");
     }
 
     #[test]
@@ -12783,10 +12783,10 @@ mod tests {
         ] {
             core.handle(view, event).unwrap();
         }
-        assert_eq!(core.document().text(), "c");
+        assert_eq!(core.document().owned_text(), "c");
         core.handle(view, key('u')).unwrap();
         core.handle(view, key('u')).unwrap();
-        assert_eq!(core.document().text(), "abc");
+        assert_eq!(core.document().owned_text(), "abc");
         let observer = core.add_view(MockTextMeasurementProvider::new(), 300.0, 100.0);
         {
             let document = &core.document;
@@ -12810,25 +12810,25 @@ mod tests {
             .expect("replay publishes its composed map");
         assert_eq!(replay_map.source_revision(), replay_source_revision);
         assert_eq!(replay_map.target_revision(), core.document().revision());
-        assert_eq!(core.document().text(), "c");
+        assert_eq!(core.document().owned_text(), "c");
         assert_eq!(core.command_state(view).unwrap().cursor(), 0);
         assert_eq!(core.command_state(observer).unwrap().cursor(), 0);
 
         // The edit following replayed redo owns a fresh node, and the edit
         // before replayed undo remains its deterministic parent branch.
         core.handle(view, key('u')).unwrap();
-        assert_eq!(core.document().text(), "bc");
+        assert_eq!(core.document().owned_text(), "bc");
         assert_eq!(core.command_state(observer).unwrap().cursor(), 1);
         core.handle(view, key('u')).unwrap();
-        assert_eq!(core.document().text(), "abc");
+        assert_eq!(core.document().owned_text(), "abc");
         assert_eq!(core.command_state(observer).unwrap().cursor(), 2);
         core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Ctrl('r'))))
             .unwrap();
-        assert_eq!(core.document().text(), "bc");
+        assert_eq!(core.document().owned_text(), "bc");
         assert_eq!(core.command_state(observer).unwrap().cursor(), 1);
         core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Ctrl('r'))))
             .unwrap();
-        assert_eq!(core.document().text(), "c");
+        assert_eq!(core.document().owned_text(), "c");
         assert_eq!(core.command_state(observer).unwrap().cursor(), 0);
     }
 
@@ -12849,19 +12849,19 @@ mod tests {
             .unwrap();
         core.handle(view, key('x')).unwrap();
         core.handle(view, key('q')).unwrap();
-        assert_eq!(core.document().text(), "c");
+        assert_eq!(core.document().owned_text(), "c");
         core.handle(view, key('u')).unwrap();
         core.handle(view, key('u')).unwrap();
-        assert_eq!(core.document().text(), "abc");
+        assert_eq!(core.document().owned_text(), "abc");
 
         core.handle(view, key('@')).unwrap();
         let replay = core.handle(view, key('a')).unwrap();
         assert_eq!(replay.command.unwrap().status, CommandStatus::Complete);
-        assert_eq!(core.document().text(), "c");
+        assert_eq!(core.document().owned_text(), "c");
         core.handle(view, key('u')).unwrap();
-        assert_eq!(core.document().text(), "bc");
+        assert_eq!(core.document().owned_text(), "bc");
         core.handle(view, key('u')).unwrap();
-        assert_eq!(core.document().text(), "abc");
+        assert_eq!(core.document().owned_text(), "abc");
     }
 
     #[test]
@@ -12876,18 +12876,18 @@ mod tests {
             .handle(view, CoreEvent::Input(InputEvent::Key(Key::Enter)))
             .unwrap();
         assert_eq!(replay.command.unwrap().status, CommandStatus::Complete);
-        assert_eq!(core.document().text(), "abc\ndef");
+        assert_eq!(core.document().owned_text(), "abc\ndef");
         assert_eq!(core.command_state(view).unwrap().cursor(), 0);
 
         core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Ctrl('r'))))
             .unwrap();
         assert_eq!(
-            core.document().text(),
+            core.document().owned_text(),
             "abc\nef",
             "the preferred redo branch proves the rebased second target ran"
         );
         core.handle(view, key('u')).unwrap();
-        assert_eq!(core.document().text(), "abc\ndef");
+        assert_eq!(core.document().owned_text(), "abc\ndef");
     }
 
     #[test]
@@ -12914,7 +12914,7 @@ mod tests {
             core.handle(view, key('x')).unwrap();
             core.handle(view, key('q')).unwrap();
             core.handle(view, key('u')).unwrap();
-            assert_eq!(core.document().text(), "abc", "recording {name}");
+            assert_eq!(core.document().owned_text(), "abc", "recording {name}");
 
             core.handle(view, key('@')).unwrap();
             let replay = core.handle(view, key('a')).unwrap();
@@ -12949,9 +12949,9 @@ mod tests {
                 )
             });
             assert!(matches_expected, "replaying {name}");
-            assert_eq!(core.document().text(), "bc", "later edit after {name}");
+            assert_eq!(core.document().owned_text(), "bc", "later edit after {name}");
             core.handle(view, key('u')).unwrap();
-            assert_eq!(core.document().text(), "abc", "undo after {name}");
+            assert_eq!(core.document().owned_text(), "abc", "undo after {name}");
         }
     }
 
@@ -12967,7 +12967,7 @@ mod tests {
         core.handle(view, key('x')).unwrap();
         core.handle(view, key('q')).unwrap();
         core.handle(view, key('u')).unwrap();
-        assert_eq!(core.document().text(), "abc");
+        assert_eq!(core.document().owned_text(), "abc");
 
         core.handle(view, key('@')).unwrap();
         let replay = core.handle(view, key('a')).unwrap();
@@ -12982,7 +12982,7 @@ mod tests {
                 [ExFrontendRequest::File(ExFileRequest::Quit { .. })]
             )
         }));
-        assert_eq!(core.document().text(), "abc");
+        assert_eq!(core.document().owned_text(), "abc");
     }
 
     #[test]
@@ -12999,7 +12999,7 @@ mod tests {
             replay.command.unwrap().status,
             CommandStatus::Error(ref message) if message.contains("recursion limit")
         ));
-        assert_eq!(core.document().text(), "abc");
+        assert_eq!(core.document().owned_text(), "abc");
     }
 
     #[test]
@@ -13021,7 +13021,7 @@ mod tests {
                 ));
             }
         }
-        assert_eq!(core.document().text(), "abc");
+        assert_eq!(core.document().owned_text(), "abc");
     }
 
     #[test]
@@ -13042,7 +13042,7 @@ mod tests {
             replay.command.unwrap().status,
             CommandStatus::CountError(CountError::ReplayEventBudgetExceeded { limit: 4, .. })
         ));
-        assert_eq!(core.document().text(), "abc");
+        assert_eq!(core.document().owned_text(), "abc");
 
         // The budget failure unwinds every replay frame and its undo scope.
         assert_eq!(
@@ -13066,7 +13066,7 @@ mod tests {
             .handle(writer, CoreEvent::Input(InputEvent::Key(Key::Enter)))
             .unwrap();
 
-        assert_eq!(core.document().text(), "one!\ntwo!\nthree!");
+        assert_eq!(core.document().owned_text(), "one!\ntwo!\nthree!");
         assert!(outcome.document_changed);
         let map = outcome.position_map.as_ref().expect("one exact outer map");
         assert_eq!(map.source_revision(), Revision(0));
@@ -13083,7 +13083,7 @@ mod tests {
             .is_empty());
 
         core.handle(writer, key('u')).unwrap();
-        assert_eq!(core.document().text(), "one\ntwo\nthree");
+        assert_eq!(core.document().owned_text(), "one\ntwo\nthree");
     }
 
     #[test]
@@ -13132,7 +13132,7 @@ mod tests {
 
         core.handle(view, key('`')).unwrap();
         core.handle(view, key('a')).unwrap();
-        assert_eq!(core.document().text(), "Xabc");
+        assert_eq!(core.document().owned_text(), "Xabc");
         assert_eq!(
             core.command_state(view).unwrap().cursor(),
             2,
@@ -13157,14 +13157,14 @@ mod tests {
         core.handle(view, key('u')).unwrap();
         core.handle(view, key('`')).unwrap();
         core.handle(view, key('a')).unwrap();
-        assert_eq!(core.document().text(), "abc");
+        assert_eq!(core.document().owned_text(), "abc");
         assert_eq!(core.command_state(view).unwrap().cursor(), 1);
 
         core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Ctrl('r'))))
             .unwrap();
         core.handle(view, key('`')).unwrap();
         core.handle(view, key('a')).unwrap();
-        assert_eq!(core.document().text(), "Xabc");
+        assert_eq!(core.document().owned_text(), "Xabc");
         assert_eq!(core.command_state(view).unwrap().cursor(), 2);
     }
 
@@ -13313,7 +13313,7 @@ mod tests {
                 .formatted_text(),
             "héo"
         );
-        assert_eq!(core.document().text(), "hello");
+        assert_eq!(core.document().owned_text(), "hello");
         assert_eq!(core.document().source_bytes(), source);
         assert_eq!(core.document().revision(), revision);
 
@@ -13601,7 +13601,7 @@ mod tests {
             .unwrap();
         assert!(core.composition_overlay(first).unwrap().is_none());
         assert!(core.composition_overlay(second).unwrap().is_some());
-        assert_eq!(core.document().text(), "abc");
+        assert_eq!(core.document().owned_text(), "abc");
     }
 
     #[test]
@@ -13627,7 +13627,7 @@ mod tests {
             committed.composition_changes[0].outcome,
             ViewCompositionOutcome::Committed(_)
         ));
-        assert_eq!(core.document().text(), "aé");
+        assert_eq!(core.document().owned_text(), "aé");
         assert_eq!(core.command_state(view).unwrap().cursor(), 3);
         assert_eq!(core.command_state(view).unwrap().mode(), Mode::Insert);
         core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape)))
@@ -13635,12 +13635,12 @@ mod tests {
 
         core.handle(view, key('u')).unwrap();
         assert_eq!(
-            core.document().text(),
+            core.document().owned_text(),
             "a",
             "composition is its own undo unit"
         );
         core.handle(view, key('u')).unwrap();
-        assert_eq!(core.document().text(), "");
+        assert_eq!(core.document().owned_text(), "");
     }
 
     #[test]
@@ -13674,7 +13674,7 @@ mod tests {
         let joined_flag_end = format!("{regional_a}{regional_b}").len();
 
         assert!(committed.document_changed);
-        assert_eq!(core.document().text(), format!("{regional_a}{regional_b}x"));
+        assert_eq!(core.document().owned_text(), format!("{regional_a}{regional_b}x"));
         assert_eq!(
             core.command_state(writer).unwrap().cursor(),
             joined_flag_end
@@ -13718,7 +13718,7 @@ mod tests {
                 }
             ))
         ));
-        assert_eq!(core.document().text(), "aé");
+        assert_eq!(core.document().owned_text(), "aé");
         assert_eq!(core.document().source_bytes(), source);
         assert_eq!(core.document().revision(), revision);
         assert_eq!(
@@ -13735,10 +13735,10 @@ mod tests {
         core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape)))
             .unwrap();
         core.handle(view, key('u')).unwrap();
-        assert_eq!(core.document().text(), "aé");
+        assert_eq!(core.document().owned_text(), "aé");
         core.handle(view, key('u')).unwrap();
         assert_eq!(
-            core.document().text(),
+            core.document().owned_text(),
             "é",
             "failed commit did not leak or merge an Insert undo group"
         );
@@ -13761,7 +13761,7 @@ mod tests {
         core.handle(writer, key('i')).unwrap();
         let edit = core.handle(writer, text("X")).unwrap();
 
-        assert_eq!(core.document().text(), "Xabc");
+        assert_eq!(core.document().owned_text(), "Xabc");
         assert!(matches!(
             &edit.composition_changes[..],
             [ViewCompositionChange {
@@ -13787,7 +13787,7 @@ mod tests {
         let mut core = Core::new(Document::new("abc"));
         let view = core.add_view(MockTextMeasurementProvider::new(), 200.0, 100.0);
         core.handle(view, key('x')).unwrap();
-        assert_eq!(core.document().text(), "bc");
+        assert_eq!(core.document().owned_text(), "bc");
 
         let begin = begin_composition(&core, 0..0);
         core.handle(view, begin).unwrap();
@@ -13812,7 +13812,7 @@ mod tests {
                 },
             }] if *changed_view == view
         ));
-        assert_eq!(core.document().text(), "abc");
+        assert_eq!(core.document().owned_text(), "abc");
         let begin = begin_composition(&core, 0..0);
         core.handle(view, begin).unwrap();
         let cancel = core
@@ -13833,7 +13833,7 @@ mod tests {
                 },
             }] if *changed_view == view
         ));
-        assert_eq!(core.document().text(), "bc");
+        assert_eq!(core.document().owned_text(), "bc");
     }
 
     #[test]
@@ -13847,7 +13847,7 @@ mod tests {
         core.handle(view, key('m')).unwrap();
         core.handle(view, key('a')).unwrap();
         core.handle(view, key('x')).unwrap();
-        assert_eq!(core.document().text(), "aa\nb\ncc");
+        assert_eq!(core.document().owned_text(), "aa\nb\ncc");
 
         let changed = core.document().history_status().current;
         let details = core.document().history_node_details(changed.node).unwrap();
@@ -13866,7 +13866,7 @@ mod tests {
         let register_after_edit = core.command_state(view).unwrap().register('"').cloned();
 
         core.handle(view, key('u')).unwrap();
-        assert_eq!(core.document().text(), "aa\nbb\ncc");
+        assert_eq!(core.document().owned_text(), "aa\nbb\ncc");
         assert_eq!(core.command_state(view).unwrap().mode(), Mode::Normal);
         assert_eq!(core.command_state(view).unwrap().visual_anchor(), None);
         assert_eq!(core.command_state(view).unwrap().cursor(), 4);
@@ -13881,7 +13881,7 @@ mod tests {
 
         core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Ctrl('r'))))
             .unwrap();
-        assert_eq!(core.document().text(), "aa\nb\ncc");
+        assert_eq!(core.document().owned_text(), "aa\nb\ncc");
         assert_eq!(core.command_state(view).unwrap().cursor(), 3);
         core.handle(view, key('`')).unwrap();
         core.handle(view, key('a')).unwrap();
@@ -13900,7 +13900,7 @@ mod tests {
         core.handle(view, key('u')).unwrap();
         core.handle(view, key('.')).unwrap();
         assert_eq!(
-            core.document().text(),
+            core.document().owned_text(),
             "bc",
             "dot must retain the change recipe established before undo"
         );
@@ -13949,7 +13949,7 @@ mod tests {
 
         core.handle(view, key('u')).unwrap();
 
-        assert_eq!(core.document().text(), "abc");
+        assert_eq!(core.document().owned_text(), "abc");
         assert_eq!(core.command_state(view).unwrap().mode(), Mode::Normal);
         assert_eq!(core.document.edit_group_depth(), 0);
         assert_eq!(core.edit_group_owner, None);
@@ -13964,13 +13964,13 @@ mod tests {
         core.handle(view, key('l')).unwrap();
         core.handle(view, key('x')).unwrap();
         let first = core.document().history_status().current;
-        assert_eq!(core.document().text(), "acd");
+        assert_eq!(core.document().owned_text(), "acd");
         core.handle(view, key('u')).unwrap();
 
         core.handle(view, key('h')).unwrap();
         core.handle(view, key('x')).unwrap();
         let second = core.document().history_status().current;
-        assert_eq!(core.document().text(), "bcd");
+        assert_eq!(core.document().owned_text(), "bcd");
         core.handle(view, key('u')).unwrap();
         assert_eq!(core.document().redo_branches().len(), 2);
 
@@ -13978,7 +13978,7 @@ mod tests {
         core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Ctrl('r'))))
             .unwrap();
         assert_eq!(core.document().history_status().current, first);
-        assert_eq!(core.document().text(), "acd");
+        assert_eq!(core.document().owned_text(), "acd");
         assert_eq!(core.command_state(view).unwrap().cursor(), 1);
 
         core.handle(view, key('u')).unwrap();
@@ -13986,7 +13986,7 @@ mod tests {
         core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Ctrl('r'))))
             .unwrap();
         assert_eq!(core.document().history_status().current, second);
-        assert_eq!(core.document().text(), "bcd");
+        assert_eq!(core.document().owned_text(), "bcd");
         assert_eq!(core.command_state(view).unwrap().cursor(), 0);
     }
 
@@ -14001,7 +14001,7 @@ mod tests {
         core.handle(view, text("Y")).unwrap();
         core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape)))
             .unwrap();
-        assert_eq!(core.document().text(), "aXYbc");
+        assert_eq!(core.document().owned_text(), "aXYbc");
         assert_eq!(core.command_state(view).unwrap().cursor(), 2);
 
         let node = core.document().history_status().current;
@@ -14014,11 +14014,11 @@ mod tests {
         assert_eq!(restoration.after().cursor().revision(), Revision(2));
 
         core.handle(view, key('u')).unwrap();
-        assert_eq!(core.document().text(), "abc");
+        assert_eq!(core.document().owned_text(), "abc");
         assert_eq!(core.command_state(view).unwrap().cursor(), 1);
         core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Ctrl('r'))))
             .unwrap();
-        assert_eq!(core.document().text(), "aXYbc");
+        assert_eq!(core.document().owned_text(), "aXYbc");
         assert_eq!(core.command_state(view).unwrap().cursor(), 2);
     }
 
@@ -14041,14 +14041,14 @@ mod tests {
         );
 
         core.handle(writer, key('x')).unwrap();
-        assert_eq!(core.document().text(), "bcd");
+        assert_eq!(core.document().owned_text(), "bcd");
         assert_eq!(
             core.command_state(observer).unwrap().mode(),
             Mode::VisualCharacter
         );
         core.handle(writer, key('u')).unwrap();
 
-        assert_eq!(core.document().text(), "abcd");
+        assert_eq!(core.document().owned_text(), "abcd");
         assert_eq!(core.command_state(writer).unwrap().mode(), Mode::Normal);
         assert_eq!(
             core.command_state(observer).unwrap().mode(),
@@ -14081,13 +14081,13 @@ mod tests {
         fail_next.store(true, Ordering::Release);
         let changed = core.handle(view, key('x')).unwrap();
         assert!(changed.document_changed);
-        assert_eq!(core.document().text(), "bc\ndef\nghi");
+        assert_eq!(core.document().owned_text(), "bc\ndef\nghi");
         assert_eq!(shape_calls.load(Ordering::Acquire), initial_calls + 2);
 
         fail_next.store(true, Ordering::Release);
         let undone = core.handle(view, key('u')).unwrap();
         assert!(undone.document_changed);
-        assert_eq!(core.document().text(), "abc\ndef\nghi");
+        assert_eq!(core.document().owned_text(), "abc\ndef\nghi");
         assert_eq!(shape_calls.load(Ordering::Acquire), initial_calls + 4);
 
         // Pending operator grammar is entirely logical. It preserves
@@ -14107,7 +14107,7 @@ mod tests {
         core.handle(view, text("abc")).unwrap();
         core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape)))
             .unwrap();
-        assert_eq!(core.document().text(), "abc\ndef\nghi");
+        assert_eq!(core.document().owned_text(), "abc\ndef\nghi");
         assert_eq!(core.layout(view).unwrap().viewport_top(), viewport_top);
 
         // Bare vertical motion uses desired-x in layout units even without
@@ -14159,7 +14159,7 @@ mod tests {
         let outcome = core.handle(view, text("X")).unwrap();
         assert!(outcome.document_changed);
         assert_eq!(core.document().revision(), Revision(1));
-        assert!(core.document().text().starts_with("Xone line"));
+        assert!(core.document().owned_text().starts_with("Xone line"));
         let snapshot = core.layout(view).unwrap().snapshot().unwrap();
         assert_eq!(snapshot.document_revision, Revision(1));
         assert_eq!(
@@ -14175,7 +14175,7 @@ mod tests {
             .unwrap();
         core.handle(view, key('j')).unwrap();
         core.handle(view, key('u')).unwrap();
-        assert!(core.document().text().starts_with("one line"));
+        assert!(core.document().owned_text().starts_with("one line"));
     }
 
     #[test]
@@ -14192,7 +14192,7 @@ mod tests {
         let outcome = core.handle(writer, text("X")).unwrap();
 
         assert!(outcome.document_changed);
-        assert_eq!(core.document().text(), "Xabc");
+        assert_eq!(core.document().owned_text(), "Xabc");
         assert!(matches!(
             core.layout(writer).unwrap().last_error(),
             Some(LayoutError::Measurement(MeasurementError::Provider(message)))
@@ -14232,7 +14232,7 @@ mod tests {
             .handle(view, CoreEvent::Composition(CompositionEvent::Commit))
             .unwrap();
 
-        assert_eq!(core.document().text(), "aXbc");
+        assert_eq!(core.document().owned_text(), "aXbc");
         assert!(outcome.document_changed);
         assert!(matches!(
             &outcome.composition_changes[..],
@@ -14364,7 +14364,7 @@ mod tests {
         core.handle(writer, CoreEvent::Input(InputEvent::Key(Key::Escape)))
             .unwrap();
         core.handle(writer, key('u')).unwrap();
-        assert_eq!(core.document.text(), contents);
+        assert_eq!(core.document.owned_text(), contents);
     }
 
     #[test]
@@ -14969,12 +14969,12 @@ mod tests {
         let observer = core.add_view(MockTextMeasurementProvider::new(), 200.0, 48.0);
         core.handle(editing, key('i')).unwrap();
         core.handle(editing, text("ab")).unwrap();
-        assert_eq!(core.document().text(), "abbase");
+        assert_eq!(core.document().owned_text(), "abbase");
         let removed = core.remove_view(editing).unwrap();
         assert!(removed.edit_group_closed);
         assert!(!removed.composition_discarded);
         core.handle(observer, key('u')).unwrap();
-        assert_eq!(core.document().text(), "base");
+        assert_eq!(core.document().owned_text(), "base");
 
         let composing = core.add_view(MockTextMeasurementProvider::new(), 200.0, 48.0);
         let before = core.document().revision();
@@ -14992,7 +14992,7 @@ mod tests {
         assert!(removed.composition_discarded);
         assert!(!removed.edit_group_closed);
         assert_eq!(core.document().revision(), before);
-        assert_eq!(core.document().text(), "base");
+        assert_eq!(core.document().owned_text(), "base");
     }
 
     #[test]
@@ -15019,7 +15019,7 @@ mod tests {
                 ..
             })
         ));
-        assert_eq!(core.document().text(), "base");
+        assert_eq!(core.document().owned_text(), "base");
         assert_eq!(core.document().revision(), before_revision);
         assert_eq!(core.document().history_status().current, before_history);
         assert_eq!(core.command_state(view).unwrap().mode(), Mode::Insert);
@@ -15029,7 +15029,7 @@ mod tests {
         core.handle(view, text("x")).unwrap();
         core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape)))
             .unwrap();
-        assert_eq!(core.document().text(), "xbase");
+        assert_eq!(core.document().owned_text(), "xbase");
     }
 
     #[test]
@@ -15054,7 +15054,7 @@ mod tests {
         let view = core.add_view(MockTextMeasurementProvider::new(), 200.0, 48.0);
         core.handle(view, key('2')).unwrap();
         let outcome = core.handle(view, key('x')).unwrap();
-        assert_eq!(core.document().text(), "cd");
+        assert_eq!(core.document().owned_text(), "cd");
         assert_eq!(
             core.command_state(view).unwrap().register('"'),
             Some(&crate::command::RegisterValue::characterwise("ab"))
@@ -15063,9 +15063,9 @@ mod tests {
         assert!(outcome.position_map.is_some());
 
         core.handle(view, key('.')).unwrap();
-        assert_eq!(core.document().text(), "");
+        assert_eq!(core.document().owned_text(), "");
         core.handle(view, key('u')).unwrap();
-        assert_eq!(core.document().text(), "cd");
+        assert_eq!(core.document().owned_text(), "cd");
     }
 
     #[test]
@@ -15077,13 +15077,13 @@ mod tests {
             .unwrap();
 
         core.handle(view, key('x')).unwrap();
-        assert_eq!(core.document().text(), "bc");
+        assert_eq!(core.document().owned_text(), "bc");
         assert_eq!(core.command_state(view).unwrap().mode(), Mode::Insert);
 
         core.handle(view, text("z")).unwrap();
         core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape)))
             .unwrap();
-        assert_eq!(core.document().text(), "zbc");
+        assert_eq!(core.document().owned_text(), "zbc");
     }
 
     #[test]
@@ -15095,19 +15095,19 @@ mod tests {
             .unwrap();
         core.handle(view, key('d')).unwrap();
         core.handle(view, key('w')).unwrap();
-        assert_eq!(core.document().text(), "two");
+        assert_eq!(core.document().owned_text(), "two");
         assert_eq!(core.command_state(view).unwrap().mode(), Mode::Insert);
 
         core.handle(view, text("new ")).unwrap();
         core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape)))
             .unwrap();
-        assert_eq!(core.document().text(), "new two");
+        assert_eq!(core.document().owned_text(), "new two");
 
         core.handle(view, key('u')).unwrap();
-        assert_eq!(core.document().text(), "two");
+        assert_eq!(core.document().owned_text(), "two");
         assert_eq!(core.command_state(view).unwrap().cursor(), 0);
         core.handle(view, key('u')).unwrap();
-        assert_eq!(core.document().text(), "one two");
+        assert_eq!(core.document().owned_text(), "one two");
         assert_eq!(core.command_state(view).unwrap().cursor(), 0);
     }
 
@@ -15124,10 +15124,10 @@ mod tests {
         core.handle(view, text("X")).unwrap();
         core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape)))
             .unwrap();
-        assert_eq!(core.document().text(), "X two");
+        assert_eq!(core.document().owned_text(), "X two");
 
         core.handle(view, key('u')).unwrap();
-        assert_eq!(core.document().text(), "one two");
+        assert_eq!(core.document().owned_text(), "one two");
         assert_eq!(core.command_state(view).unwrap().cursor(), 0);
     }
 
@@ -15151,11 +15151,11 @@ mod tests {
         let view = replace.add_view(MockTextMeasurementProvider::new(), 200.0, 48.0);
         replace.handle(view, key('R')).unwrap();
         replace.handle(view, text("x")).unwrap();
-        assert_eq!(replace.document().text(), "xbc");
+        assert_eq!(replace.document().owned_text(), "xbc");
         replace
             .handle(view, CoreEvent::Input(InputEvent::Key(Key::Backspace)))
             .unwrap();
-        assert_eq!(replace.document().text(), "abc");
+        assert_eq!(replace.document().owned_text(), "abc");
         assert_eq!(replace.command_state(view).unwrap().cursor(), 0);
 
         let document = Document::from_bytes_with_file_format(
@@ -15172,7 +15172,7 @@ mod tests {
         hard_break
             .handle(view, CoreEvent::Input(InputEvent::Key(Key::Delete)))
             .unwrap();
-        assert_eq!(hard_break.document().text(), "\rx");
+        assert_eq!(hard_break.document().owned_text(), "\rx");
         assert_eq!(hard_break.document().source_bytes(), b"\rx");
     }
 
@@ -15184,10 +15184,10 @@ mod tests {
         core.handle(view, text("x")).unwrap();
         core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape)))
             .unwrap();
-        assert_eq!(core.document().text(), "xbase");
+        assert_eq!(core.document().owned_text(), "xbase");
 
         let undo = core.handle(view, key('u')).unwrap();
-        assert_eq!(core.document().text(), "base");
+        assert_eq!(core.document().owned_text(), "base");
         assert!(undo
             .command
             .as_ref()
@@ -15196,7 +15196,7 @@ mod tests {
         let redo = core
             .handle(view, CoreEvent::Input(InputEvent::Key(Key::Ctrl('r'))))
             .unwrap();
-        assert_eq!(core.document().text(), "xbase");
+        assert_eq!(core.document().owned_text(), "xbase");
         assert!(redo
             .command
             .as_ref()
@@ -15209,7 +15209,7 @@ mod tests {
         let view = core.add_view(MockTextMeasurementProvider::new(), 200.0, 48.0);
         core.handle(view, key('i')).unwrap();
         core.handle(view, text("xy")).unwrap();
-        assert_eq!(core.document().text(), "xybase");
+        assert_eq!(core.document().owned_text(), "xybase");
         assert_eq!(core.command_state(view).unwrap().mode(), Mode::Insert);
         assert!(core.document().edit_group_depth() > 0);
 
@@ -15219,7 +15219,7 @@ mod tests {
                 CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo),
             )
             .unwrap();
-        assert_eq!(core.document().text(), "base");
+        assert_eq!(core.document().owned_text(), "base");
         assert_eq!(core.document().edit_group_depth(), 0);
         assert_eq!(core.command_state(view).unwrap().mode(), Mode::Normal);
         assert_eq!(core.command_state(view).unwrap().cursor(), 0);
@@ -15236,7 +15236,7 @@ mod tests {
                 CoreEvent::NavigateHistory(HistoryNavigationRequest::Redo),
             )
             .unwrap();
-        assert_eq!(core.document().text(), "xybase");
+        assert_eq!(core.document().owned_text(), "xybase");
         assert_eq!(core.document().edit_group_depth(), 0);
         assert_eq!(core.command_state(view).unwrap().mode(), Mode::Normal);
         assert_eq!(
@@ -15258,7 +15258,7 @@ mod tests {
         core.handle(view, text("x")).unwrap();
         core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape)))
             .unwrap();
-        assert_eq!(core.document().text(), "xbase");
+        assert_eq!(core.document().owned_text(), "xbase");
 
         core.handle(view, key('v')).unwrap();
         core.handle(view, key('l')).unwrap();
@@ -15274,7 +15274,7 @@ mod tests {
                 CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo),
             )
             .unwrap();
-        assert_eq!(core.document().text(), "base");
+        assert_eq!(core.document().owned_text(), "base");
         let commands = core.command_state(view).unwrap();
         assert_eq!(commands.mode(), Mode::Normal);
         assert_eq!(commands.cursor(), 0);
@@ -15450,11 +15450,11 @@ mod tests {
         }
         core.handle(view, key('c')).unwrap();
         core.handle(view, text("X")).unwrap();
-        assert_eq!(core.document().text(), "abXe");
+        assert_eq!(core.document().owned_text(), "abXe");
         core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape)))
             .unwrap();
         core.handle(view, key('u')).unwrap();
-        assert_eq!(core.document().text(), source);
+        assert_eq!(core.document().owned_text(), source);
     }
 
     #[test]
@@ -15666,13 +15666,13 @@ mod tests {
             CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo),
         )
         .unwrap();
-        assert_eq!(core.document().text(), "alpha beta");
+        assert_eq!(core.document().owned_text(), "alpha beta");
         let second = core.add_view(MockTextMeasurementProvider::new(), 240.0, 120.0);
         core.handle(second, key('i')).unwrap();
         core.handle(second, text("new ")).unwrap();
         core.handle(second, CoreEvent::Input(InputEvent::Key(Key::Escape)))
             .unwrap();
-        assert_eq!(core.document().text(), "new alpha beta");
+        assert_eq!(core.document().owned_text(), "new alpha beta");
     }
 
     #[test]
@@ -15755,7 +15755,7 @@ mod tests {
         );
 
         core.handle(view, key('x')).unwrap();
-        assert_eq!(core.document().text(), "ab");
+        assert_eq!(core.document().owned_text(), "ab");
     }
 
     #[test]
@@ -15764,7 +15764,7 @@ mod tests {
         let view = core.add_view(MockTextMeasurementProvider::new(), 240.0, 80.0);
         core.handle(view, key('i')).unwrap();
         core.handle(view, text("x")).unwrap();
-        assert_eq!(core.document().text(), "xabc");
+        assert_eq!(core.document().owned_text(), "xabc");
 
         core.handle(
             view,
@@ -15779,12 +15779,12 @@ mod tests {
         core.handle(view, text("y")).unwrap();
         core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape)))
             .unwrap();
-        assert_eq!(core.document().text(), "xaybc");
+        assert_eq!(core.document().owned_text(), "xaybc");
 
         core.handle(view, key('u')).unwrap();
-        assert_eq!(core.document().text(), "xabc");
+        assert_eq!(core.document().owned_text(), "xabc");
         core.handle(view, key('u')).unwrap();
-        assert_eq!(core.document().text(), "abc");
+        assert_eq!(core.document().owned_text(), "abc");
     }
 
     #[test]
@@ -15805,7 +15805,7 @@ mod tests {
         .unwrap();
         core.handle(owner, key('i')).unwrap();
         core.handle(owner, text("xy")).unwrap();
-        assert_eq!(core.document().text(), "xybase");
+        assert_eq!(core.document().owned_text(), "xybase");
         assert_eq!(core.command_state(owner).unwrap().cursor(), 2);
         assert_ne!(core.command_state(invoking).unwrap().cursor(), 2);
         assert!(core.document().edit_group_depth() > 0);
@@ -15827,7 +15827,7 @@ mod tests {
             CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo),
         )
         .unwrap();
-        assert_eq!(core.document().text(), "base");
+        assert_eq!(core.document().owned_text(), "base");
         assert_eq!(core.command_state(invoking).unwrap().cursor(), 0);
 
         core.handle(
@@ -15835,7 +15835,7 @@ mod tests {
             CoreEvent::NavigateHistory(HistoryNavigationRequest::Redo),
         )
         .unwrap();
-        assert_eq!(core.document().text(), "xybase");
+        assert_eq!(core.document().owned_text(), "xybase");
         assert_eq!(
             core.command_state(invoking).unwrap().cursor(),
             2,

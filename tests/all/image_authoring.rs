@@ -20,13 +20,13 @@ fn html_image_location_edits_preserve_dimensions_and_other_attribute_bytes() {
              "<img\n  width='240'\n  src=\"new file.png?a=1&amp;b=2\"\n  height=80 />"),
         ] {
             let mut doc = document(source, format);
-            let image = doc.projection().inline_images_for_region(&(0..doc.text().len())).remove(0);
+            let image = doc.projection().inline_images_for_region(&(0..doc.text_len())).remove(0);
             let snapshot = doc.image_snapshot_at(doc.text_point(image.range.start).unwrap()).unwrap().unwrap();
             apply(&mut doc, ImageEditIntent::Edit { range: snapshot.range, text: snapshot.text, destination: "new file.png?a=1&b=2".into(), width: snapshot.width, height: snapshot.height });
             assert_eq!(doc.source_bytes(), expected.as_bytes(), "{format:?}: {source}");
             let reopened = document(expected, format);
-            assert_eq!(doc.text(), reopened.text());
-            assert_eq!(doc.projection().inline_images_for_region(&(0..doc.text().len())), reopened.projection().inline_images_for_region(&(0..reopened.text().len())));
+            assert_eq!(doc.owned_text(), reopened.owned_text());
+            assert_eq!(doc.projection().inline_images_for_region(&(0..doc.text_len())), reopened.projection().inline_images_for_region(&(0..reopened.text_len())));
             assert!(doc.undo());
             assert_eq!(doc.source_bytes(), source.as_bytes());
             assert!(doc.redo());
@@ -61,13 +61,13 @@ fn html_image_removal_and_normal_delete_restore_exact_source_on_undo() {
         let mut doc = document(source, Format::Markdown);
         let image = doc.image_snapshot_at(doc.text_point(2).unwrap()).unwrap().unwrap();
         apply(&mut doc, ImageEditIntent::Remove { range: image.range });
-        assert_eq!(doc.text(), "a  z");
+        assert_eq!(doc.owned_text(), "a  z");
         assert!(doc.undo());
         assert_eq!(doc.source_bytes(), source.as_bytes());
         let mut core = Core::new(doc);
         let view = core.add_view(MockTextMeasurementProvider::new(), 600., 200.);
         for ch in "llx".chars() { core.handle(view, CoreEvent::Input(InputEvent::key(ch))).unwrap(); }
-        assert_eq!(core.document().text(), "a  z");
+        assert_eq!(core.document().owned_text(), "a  z");
         core.handle(view, CoreEvent::Input(InputEvent::text("u"))).unwrap();
         assert_eq!(core.document().source_bytes(), source.as_bytes());
     }
@@ -145,7 +145,7 @@ fn html_image_location_edits_preserve_multiline_quote_owners_and_endings() {
             ] {
                 let original = source.replace('\n', ending);
                 let mut doc = Document::from_bytes_with_file_format(original.as_bytes().to_vec(), Encoding::Utf8, format, file_format).unwrap();
-                let image = doc.projection().inline_images_for_region(&(0..doc.text().len())).into_iter().next()
+                let image = doc.projection().inline_images_for_region(&(0..doc.text_len())).into_iter().next()
                     .unwrap_or_else(|| panic!("missing image {format:?} {file_format:?}: {source}"));
                 let (edit, _) = doc.prepare_image_edit(doc.id(), doc.revision(), ImageEditIntent::Edit { range: image.range, text: image.text, destination: "new.png".into(), width: image.width, height: image.height })
                     .unwrap_or_else(|error| panic!("{format:?} {file_format:?}: {source}: {error:?}"));
@@ -162,7 +162,7 @@ fn html_image_location_edits_preserve_multiline_quote_owners_and_endings() {
 fn images_are_atomic_and_source_remains_literal_without_loading_resources() {
     let source = "before ![a **bold** cat](https://never-fetch.invalid/cat.png \"title\") after";
     let rich = document(source, Format::Markdown);
-    assert_eq!(rich.text(), "before \u{fffc} after");
+    assert_eq!(rich.owned_text(), "before \u{fffc} after");
     let image = rich
         .image_snapshot_at(rich.text_point(7).unwrap())
         .unwrap()
@@ -258,7 +258,7 @@ fn generic_deletion_and_replacement_consume_the_entire_image() {
     for replacement in ["", "cat"] {
         let mut doc = document("a ![alt](file.png) z", Format::Markdown);
         doc.replace(2..5, replacement).unwrap();
-        assert_eq!(doc.text(), format!("a {replacement} z"));
+        assert_eq!(doc.owned_text(), format!("a {replacement} z"));
         assert_eq!(doc.source_bytes(), format!("a {replacement} z").as_bytes());
         assert!(doc.undo());
         assert_eq!(doc.source_bytes(), b"a ![alt](file.png) z");
@@ -275,7 +275,7 @@ fn escaped_code_and_unresolved_images_remain_literal() {
         let doc = document(source, Format::Markdown);
         assert!(
             doc.projection()
-                .inline_images_for_region(&(0..doc.text().len()))
+                .inline_images_for_region(&(0..doc.text_len()))
                 .is_empty(),
             "{source}"
         );
@@ -328,7 +328,7 @@ fn image_metadata_rebases_after_local_edits_and_matches_reopened_source() {
     doc.insert(0, "new ").unwrap();
     let image = doc
         .projection()
-        .inline_images_for_region(&(0..doc.text().len()))
+        .inline_images_for_region(&(0..doc.text_len()))
         .pop()
         .unwrap();
     assert_eq!(image.destination, "cat.png");
@@ -348,13 +348,13 @@ fn image_metadata_rebases_after_local_edits_and_matches_reopened_source() {
     );
     let reopened =
         Document::from_bytes(doc.source_bytes(), Encoding::Utf8, Format::Markdown).unwrap();
-    assert_eq!(doc.text(), reopened.text());
+    assert_eq!(doc.owned_text(), reopened.owned_text());
     assert_eq!(
         doc.projection()
-            .inline_images_for_region(&(0..doc.text().len())),
+            .inline_images_for_region(&(0..doc.text_len())),
         reopened
             .projection()
-            .inline_images_for_region(&(0..reopened.text().len()))
+            .inline_images_for_region(&(0..reopened.text_len()))
     );
 }
 #[test]
@@ -363,7 +363,7 @@ fn images_form_object_boundaries_next_to_combining_and_prepend_characters() {
         let mut doc = document(source, Format::Markdown);
         let image = doc
             .projection()
-            .inline_images_for_region(&(0..doc.text().len()))
+            .inline_images_for_region(&(0..doc.text_len()))
             .pop()
             .unwrap();
         let snapshot = doc.hard_line_snapshot();
@@ -378,7 +378,7 @@ fn images_form_object_boundaries_next_to_combining_and_prepend_characters() {
             Some(image.range.start)
         );
         doc.replace(image.range, "").unwrap();
-        assert!(!doc.text().contains('\u{fffc}'));
+        assert!(!doc.owned_text().contains('\u{fffc}'));
         assert!(doc.undo());
         assert_eq!(doc.source_bytes(), source.as_bytes());
     }
@@ -408,7 +408,7 @@ fn local_inline_image_edits_in_large_documents_retain_incremental_projection() {
     let before = doc.projection().blocks().first().unwrap().id;
     let range = doc
         .projection()
-        .inline_images_for_region(&(doc.text().len() - 16..doc.text().len()))
+        .inline_images_for_region(&(doc.text_len() - 16..doc.text_len()))
         .pop()
         .unwrap()
         .range;
@@ -626,7 +626,7 @@ fn image_navigation_selection_backspace_and_typing_are_separate_undo_units() {
                 let image = core
                     .document()
                     .projection()
-                    .inline_images_for_region(&(0..core.document().text().len()))
+                    .inline_images_for_region(&(0..core.document().text_len()))
                     .pop()
                     .unwrap();
                 let at = if movement == Key::Right {
@@ -742,8 +742,8 @@ fn prose_edits_near_html_images_keep_projection_work_bounded_as_documents_grow()
             doc.commit_model_transaction(prepared).unwrap();
             assert_eq!(doc.projection().hard_line_id(doc.line_count() - 1), tail);
             let fresh = Document::from_bytes(doc.source_bytes(), Encoding::Utf8, format).unwrap();
-            assert_eq!(doc.text(), fresh.text());
-            let range = 0..doc.text().len();
+            assert_eq!(doc.owned_text(), fresh.owned_text());
+            let range = 0..doc.text_len();
             assert_eq!(doc.projection().inline_images_for_region(&range), fresh.projection().inline_images_for_region(&range));
             assert!(doc.undo());
             assert_eq!(doc.source_bytes(), source.as_bytes());
@@ -769,7 +769,7 @@ fn unsized_images_in_raw_table_cells_use_html_and_preserve_surrounding_markup() 
         let image = r#"<img src="pic.png?a=1&amp;b=2" alt="a &quot;cat&quot;">"#;
         let expected = source.replace("cell", &format!("{left}{image}{right}"));
         assert_eq!(doc.source_bytes(), expected.as_bytes());
-        assert_eq!(doc.text(), format!("{left}\u{fffc}{right}"));
+        assert_eq!(doc.owned_text(), format!("{left}\u{fffc}{right}"));
         let reopened = document(&expected, Format::Markdown);
         let snapshot = |d: &Document| {
             d.image_snapshot_at(d.text_point(range.start).unwrap()).unwrap().unwrap()
@@ -791,7 +791,7 @@ fn unsized_images_in_markdown_regions_of_html_cells_use_markdown() {
     });
     let expected = source.replace("cell", "ce![alt](<pic.png>)ll");
     assert_eq!(doc.source_bytes(), expected.as_bytes());
-    assert_eq!(doc.text(), "ce\u{fffc}ll");
+    assert_eq!(doc.owned_text(), "ce\u{fffc}ll");
 }
 
 #[test]
@@ -801,7 +801,7 @@ fn explicit_image_size_insertion_is_verified_and_undoable() {
         apply(&mut doc, ImageEditIntent::Insert {
             range: 7..7, text: "cat & dog".into(), destination: "local cat.png".into(), width, height,
         });
-        assert_eq!(doc.text(), "before \u{fffc}after");
+        assert_eq!(doc.owned_text(), "before \u{fffc}after");
         let image = doc.image_snapshot_at(doc.text_point(7).unwrap()).unwrap().unwrap();
         assert_eq!((image.width, image.height), (width, height));
         let bytes = doc.source_bytes();
@@ -822,16 +822,16 @@ fn sizing_markdown_and_reference_images_preserves_titles_and_only_changes_the_oc
         ("| Image |\n| --- |\n| ![a\\|b](cat.png 'x\\|y') |", "| Image |\n| --- |\n| <img src=\"cat.png\" alt=\"a&#124;b\" title=\"x&#124;y\" width=\"320\" height=\"180\"> |"),
     ] {
         let mut doc = document(source, Format::Markdown);
-        let old_text = doc.text().to_owned();
-        let image = doc.projection().inline_images_for_region(&(0..doc.text().len())).remove(0);
+        let old_text = doc.owned_text();
+        let image = doc.projection().inline_images_for_region(&(0..doc.text_len())).remove(0);
         apply(&mut doc, ImageEditIntent::Edit {
             range: image.range, text: image.text, destination: image.destination,
             width: Some(320), height: Some(180),
         });
         assert_eq!(doc.source_bytes(), expected.as_bytes(), "{source}");
-        assert_eq!(doc.text(), old_text);
+        assert_eq!(doc.owned_text(), old_text);
         let reopened = document(expected, Format::Markdown);
-        assert_eq!(doc.projection().inline_images_for_region(&(0..doc.text().len())), reopened.projection().inline_images_for_region(&(0..reopened.text().len())));
+        assert_eq!(doc.projection().inline_images_for_region(&(0..doc.text_len())), reopened.projection().inline_images_for_region(&(0..reopened.text_len())));
         assert!(doc.undo());
         assert_eq!(doc.source_bytes(), source.as_bytes());
         assert!(doc.redo());
@@ -848,13 +848,13 @@ fn sizing_html_images_preserves_unrelated_attribute_bytes_and_clears_both_dimens
         ("> <img width=\n> '240' height='80' src=cat.png>", "> <img \n>   src=cat.png>", None, None),
     ] {
         let mut doc = document(source, Format::Markdown);
-        let image = doc.projection().inline_images_for_region(&(0..doc.text().len())).remove(0);
-        let old_text = doc.text().to_owned();
+        let image = doc.projection().inline_images_for_region(&(0..doc.text_len())).remove(0);
+        let old_text = doc.owned_text();
         apply(&mut doc, ImageEditIntent::Edit { range: image.range, text: image.text, destination: image.destination, width, height });
         assert_eq!(doc.source_bytes(), expected.as_bytes(), "{source}");
-        assert_eq!(doc.text(), old_text);
+        assert_eq!(doc.owned_text(), old_text);
         let reopened = document(expected, Format::Markdown);
-        let image = reopened.projection().inline_images_for_region(&(0..reopened.text().len())).remove(0);
+        let image = reopened.projection().inline_images_for_region(&(0..reopened.text_len())).remove(0);
         assert_eq!((image.width, image.height), (width, height));
         assert!(doc.undo());
         assert_eq!(doc.source_bytes(), source.as_bytes());
@@ -885,7 +885,7 @@ fn sizing_image_in_large_document_uses_only_local_projection() {
     source.push_str("![cat](cat.png 'kept')\n\nend");
     let mut doc = document(&source, Format::Markdown);
     let before = doc.projection().blocks().first().unwrap().id;
-    let image = doc.projection().inline_images_for_region(&(doc.text().len() - 16..doc.text().len())).remove(0);
+    let image = doc.projection().inline_images_for_region(&(doc.text_len() - 16..doc.text_len())).remove(0);
     let (prepared, _) = doc.prepare_image_edit(doc.id(), doc.revision(), ImageEditIntent::Edit {
         range: image.range, text: image.text, destination: image.destination, width: Some(320), height: Some(180),
     }).unwrap();
@@ -920,7 +920,7 @@ fn standalone_html_image_lines_accept_insertion_beside_the_image() {
     // Other HTML blocks keep their literal Markdown, so they still refuse.
     for source in ["<div><img src=\"a.png\"></div>", "<p>\n<img src=\"a.png\">\n</p>", "<img src=\"a.png\">\n</p>"] {
         let doc = document(source, Format::Markdown);
-        let image = doc.projection().inline_images_for_region(&(0..doc.text().len())).pop().unwrap();
+        let image = doc.projection().inline_images_for_region(&(0..doc.text_len())).pop().unwrap();
         assert!(!doc.can_insert_image(image.range.end..image.range.end), "{source}");
     }
 }

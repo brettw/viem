@@ -50,7 +50,7 @@ fn public_background_layout_api_round_trips_a_revision_bound_request() {
     assert!(view.snapshot().is_none());
     assert_eq!(view.regional_cache_statistics().hard_line_count(), 1);
     let regional = view.regional_hard_line_layout(0).unwrap();
-    assert_eq!(regional.hard_line_range(), 0..document.text().len());
+    assert_eq!(regional.hard_line_range(), 0..document.text_len());
     assert_eq!(regional.rows()[0].hard_line_index, 0);
     let content_height = view.content_height();
     assert!(content_height.is_exact());

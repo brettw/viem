@@ -73,7 +73,7 @@ fn enter_at_the_end_of_a_code_block_keeps_the_new_row_inside_its_box() {
         editor.key(Key::Char('a'));
         editor.key(Key::Char('X'));
         editor.key(Key::Escape);
-        let at = editor.document().text().find('X').unwrap();
+        let at = editor.document().owned_text().find('X').unwrap();
         let block = editor.document().projection().blocks().iter()
             .find(|block| block.range.start <= at && at < block.range.end).unwrap().clone();
         assert_eq!(block.style.0, "Code Block", "{source:?} {keys:?}");
@@ -217,7 +217,7 @@ fn joining_a_code_block_with_the_following_text_keeps_its_settings() {
     ] {
         let context = format!("{source:?} {keys:?}");
         let mut editor = Editor::open(source, Format::Markdown);
-        let at = editor.document().text().rfind('}').unwrap();
+        let at = editor.document().owned_text().rfind('}').unwrap();
         editor.place(at);
         for key in &keys {
             editor.key(*key);
@@ -236,7 +236,7 @@ fn joining_the_markdown_demo_rust_blocks_keeps_their_languages() {
     let original = languages(&Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap());
     for needle in ["println!(\"Hello, Viem!\");\n}", "println!(\"answer: {answer}\");\n}"] {
         let mut editor = Editor::open(&source, Format::Markdown);
-        let at = editor.document().text().find(needle).unwrap() + needle.len() - 1;
+        let at = editor.document().owned_text().find(needle).unwrap() + needle.len() - 1;
         editor.place(at);
         editor.key(Key::Char('J'));
         assert_eq!(languages(editor.document()), original, "J after {needle:?}");
@@ -245,12 +245,13 @@ fn joining_the_markdown_demo_rust_blocks_keeps_their_languages() {
 
 /// The text of every resolved reference link and definition.
 fn references(document: &Document) -> Vec<String> {
+    let text = document.owned_text();
     document
         .projection()
         .style_spans()
         .iter()
         .filter(|span| span.application == StyleApplication::Automatic("Markdown reference".into()))
-        .map(|span| document.text()[span.range.clone()].to_owned())
+        .map(|span| text[span.range.clone()].to_owned())
         .collect()
 }
 
@@ -297,7 +298,7 @@ fn a_copied_code_block_keeps_its_closing_delimiter_and_language_when_pasted() {
             let context = format!("{source:?}");
             let mut editor = Editor::open(&source, Format::Markdown);
             editor.key(Key::Char('i'));
-            let end = editor.document().text().find("End").unwrap() - 1;
+            let end = editor.document().owned_text().find("End").unwrap() - 1;
             for (offset, extend) in [(0, false), (end, true)] {
                 editor.core.handle(editor.view, CoreEvent::PlaceCursor {
                     document_revision: editor.document().revision(), text_offset: offset,

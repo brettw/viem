@@ -2039,7 +2039,7 @@ mod tests {
         view.set_wrap(false);
         let len = document.text_len();
         let space_after = |document: &Document, at: usize| {
-            at + document.text().as_bytes()[at..]
+            at + document.owned_text().as_bytes()[at..]
                 .iter()
                 .position(|byte| *byte == b' ')
                 .unwrap()
@@ -2054,7 +2054,7 @@ mod tests {
             |document, middle| {
                 let end = middle
                     + 40
-                    + document.text().as_bytes()[middle + 40..]
+                    + document.owned_text().as_bytes()[middle + 40..]
                         .iter()
                         .position(|byte| *byte == b' ')
                         .unwrap();

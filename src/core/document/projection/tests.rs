@@ -4,6 +4,21 @@ use crate::document::line_endings::{normalize, FileFormat};
 use crate::document::{Encoding, Splice};
 
 #[test]
+fn owned_text_materializes_one_copy_per_call() {
+    let document = crate::document::Document::new("café\n茶");
+    let lines = document.hard_line_snapshot();
+    let ((), work) = crate::document::measure_document_work(|| {
+        assert_eq!(document.owned_text(), "café\n茶");
+        assert_eq!(document.projection().owned_text(), "café\n茶");
+        assert_eq!(lines.owned_text(), "café\n茶");
+    });
+    assert_eq!(
+        work.formatted_compatibility_materialized_bytes,
+        3 * document.text_len()
+    );
+}
+
+#[test]
 fn projection_equality_keeps_text_tree_backed() {
     let prefix = "x".repeat(crate::document::FORMATTED_TEXT_BUFFER_BYTES);
     let left = crate::document::Document::new(format!("{prefix}a"));
@@ -165,7 +180,7 @@ fn literal_grapheme_ranges_stream_long_latin1_and_utf16_lines() {
         let projection = project_plain(&normalized, Revision(1), decoded.bom_len, bytes.len());
         let mut source = 0;
         let mut graphemes = 0;
-        for (_, item, range) in projection.source_grapheme_ranges(&projection.text()) {
+        for (_, item, range) in projection.source_grapheme_ranges(&projection.owned_text()) {
             let width = encoding.encoded_text_len(item);
             assert_eq!(
                 range,
@@ -210,7 +225,7 @@ fn compact_literal_mapping_matches_dense_oracle_at_every_source_boundary() {
             let dense = normalize(&decoded, format);
             let compact = project_plain(&compact, Revision(7), decoded.bom_len, bytes.len());
             let dense = project_plain(&dense, Revision(7), decoded.bom_len, bytes.len());
-            assert_eq!(compact.text(), dense.text());
+            assert_eq!(compact.owned_text(), dense.owned_text());
             for source in 0..=bytes.len() {
                 for affinity in [BoundaryAffinity::Upstream, BoundaryAffinity::Downstream] {
                     assert_eq!(
@@ -221,10 +236,10 @@ fn compact_literal_mapping_matches_dense_oracle_at_every_source_boundary() {
                 }
             }
             let boundaries = compact
-                .text()
+                .owned_text()
                 .char_indices()
                 .map(|(at, _)| at)
-                .chain(std::iter::once(compact.text().len()))
+                .chain(std::iter::once(compact.text_len()))
                 .collect::<Vec<_>>();
             for &start in &boundaries {
                 for &end in boundaries.iter().filter(|&&end| end >= start) {
@@ -297,10 +312,10 @@ fn compact_literal_edit_windows_match_dense_source_patches_across_chunks() {
                     source.len(),
                 );
                 let boundaries = oracle
-                    .text()
+                    .owned_text()
                     .char_indices()
                     .map(|(at, _)| at)
-                    .chain(std::iter::once(oracle.text().len()))
+                    .chain(std::iter::once(oracle.text_len()))
                     .filter(|&at| oracle.is_logical_grapheme_boundary(at).unwrap())
                     .collect::<Vec<_>>();
                 seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
@@ -323,7 +338,7 @@ fn compact_literal_edit_windows_match_dense_source_patches_across_chunks() {
                 );
                 let decoded = encoding.decode(&source).unwrap();
                 let normalized = normalize(&decoded, file_format);
-                assert_eq!(document.text(), normalized.text);
+                assert_eq!(document.owned_text(), normalized.text);
                 let source_at = source.len() / 2;
                 let reopened = project_plain(
                     &normalized,
@@ -364,7 +379,7 @@ fn markdown_front_matter_projects_literal_yaml_with_hidden_delimiters() {
         "---\nname: **literal**\ndescription: [unfinished\n\n----\n> literal\n---\n\n# Heading";
     let projected = markdown(source);
     let expected = "name: **literal**\ndescription: [unfinished\n\n----\n> literal\nHeading";
-    assert_eq!(projected.text(), expected);
+    assert_eq!(projected.owned_text(), expected);
     assert_eq!(projected.blocks().len(), 2);
     let metadata = &projected.blocks()[0];
     assert!(metadata.is_front_matter());
@@ -388,7 +403,7 @@ fn markdown_front_matter_projects_literal_yaml_with_hidden_delimiters() {
 fn markdown_front_matter_empty_body_has_an_owned_caret_boundary() {
     for source in ["---\n---", "---\n\n---"] {
         let projected = markdown(source);
-        assert_eq!(projected.text(), "");
+        assert_eq!(projected.owned_text(), "");
         assert_eq!(projected.blocks().len(), 1);
         assert!(projected.blocks()[0].is_front_matter());
         assert_eq!(projected.blocks()[0].range, 0..0);
@@ -438,7 +453,7 @@ fn markdown_front_matter_preserves_normalized_encoded_body_provenance() {
         let decoded = Encoding::Utf8.decode(source.as_bytes()).unwrap();
         let normalized = normalize(&decoded, file_format);
         let projected = project(&normalized, Format::Markdown, Revision(1), 0, source.len());
-        assert_eq!(projected.text(), "name: café\nsecond: true");
+        assert_eq!(projected.owned_text(), "name: café\nsecond: true");
         assert!(projected.blocks()[0].is_front_matter());
         assert_eq!(
             projected
@@ -609,14 +624,14 @@ fn batched_grapheme_provenance_matches_checked_point_queries() {
         )
         .unwrap();
         let projection = document.projection();
-        let expected = projection
-            .text()
+        let text = projection.owned_text();
+        let expected = text
             .grapheme_indices(true)
             .map(|(at, item)| (at, item, projection.source_range(at..at + item.len())))
             .collect::<Vec<_>>();
         assert_eq!(
             projection
-                .source_grapheme_ranges(&projection.text())
+                .source_grapheme_ranges(&text)
                 .collect::<Vec<_>>(),
             expected,
             "{format:?}"
@@ -647,14 +662,14 @@ fn batched_grapheme_provenance_matches_checked_point_queries() {
             0,
             2,
         );
-        let expected = projection
-            .text()
+        let text = projection.owned_text();
+        let expected = text
             .grapheme_indices(true)
             .map(|(at, item)| (at, item, projection.source_range(at..at + item.len())))
             .collect::<Vec<_>>();
         assert_eq!(
             projection
-                .source_grapheme_ranges(&projection.text())
+                .source_grapheme_ranges(&text)
                 .collect::<Vec<_>>(),
             expected
         );
@@ -938,9 +953,10 @@ fn markdown_plain_paragraphs_keep_encoded_ranges_across_inline_markup() {
         let bytes = encoding.encode_fragment(source).unwrap();
         let normalized = normalize(&encoding.decode(&bytes).unwrap(), FileFormat::Dos);
         let projected = project(&normalized, Format::Markdown, Revision(1), 0, bytes.len());
-        assert_eq!(projected.text(), "café 中文\nαβ\n尾😀");
+        let text = projected.owned_text();
+        assert_eq!(text, "café 中文\nαβ\n尾😀");
         for word in ["café 中文", "α", "β", "尾😀"] {
-            let at = projected.text().find(word).unwrap();
+            let at = text.find(word).unwrap();
             let start = encoding.encoded_text_len(&source[..source.find(word).unwrap()]);
             assert_eq!(
                 projected.source_range(at..at + word.len()),
@@ -963,16 +979,17 @@ fn markdown_recognizes_each_inline_construct_in_otherwise_plain_prose() {
         ("[label](dest)", "label"),
     ] {
         assert_eq!(
-            markdown(&format!("before {body} after")).text(),
+            markdown(&format!("before {body} after")).owned_text(),
             format!("before {visible} after")
         );
     }
     for url in ["http://a.b", "https://a.b", "www.a.b", "a@b.c"] {
         let projected = markdown(&format!("before {url} after"));
+        let text = projected.owned_text();
         assert!(
             projected.style_spans().iter().any(|span| span.application
                 == StyleApplication::Automatic("Link".into())
-                && &projected.text()[span.range.clone()] == url),
+                && &text[span.range.clone()] == url),
             "{url}"
         );
     }
@@ -981,8 +998,7 @@ fn markdown_recognizes_each_inline_construct_in_otherwise_plain_prose() {
 #[test]
 fn markdown_projects_headings_and_inline_styles() {
     let projected = markdown("# A **bold** and *soft* with `code`\nplain");
-    assert_eq!(projected.text(), "A bold and soft with code\nplain");
-    assert_eq!(projected.text_tree().flatten(), projected.text());
+    assert_eq!(projected.owned_text(), "A bold and soft with code\nplain");
     assert_eq!(projected.text_tree().hard_line_count(), 2);
     assert_eq!(projected.text_tree().hard_line_start(1).unwrap(), 26);
     assert_eq!(projected.blocks()[0].kind, BlockKind::Heading(1));
@@ -998,7 +1014,7 @@ fn markdown_projects_headings_and_inline_styles() {
 #[test]
 fn escaped_markdown_is_visible_but_escape_has_provenance() {
     let projected = markdown("\\*literal\\*");
-    assert_eq!(projected.text(), "*literal*");
+    assert_eq!(projected.owned_text(), "*literal*");
     assert_eq!(projected.provenance()[0].source, 0..2);
 }
 
@@ -1013,7 +1029,7 @@ fn formatted_range_maps_inside_delimiters() {
 #[test]
 fn markdown_visible_source_ranges_exclude_adjacent_style_delimiters() {
     let projected = markdown("**ab**_cd_ tail");
-    assert_eq!(projected.text(), "abcd tail");
+    assert_eq!(projected.owned_text(), "abcd tail");
     assert_eq!(projected.source_range(1..3), Some(3..8));
     assert_eq!(
         projected.line_local_visible_source_runs(1..3),
@@ -1271,13 +1287,13 @@ fn many_style_spans_are_queried_through_a_bounded_interval_frontier() {
 #[test]
 fn extremely_long_single_block_has_constant_size_regional_result() {
     let projection = plain("x".repeat(4 * 1024 * 1024), Revision(1));
-    let middle = projection.text().len() / 2;
+    let middle = projection.text_len() / 2;
     let (blocks, stats) = projection
         .blocks
         .query_touching_with_stats(&(middle..middle));
 
     assert_eq!(blocks.len(), 1);
-    assert_eq!(blocks[0].range, 0..projection.text().len());
+    assert_eq!(blocks[0].range, 0..projection.text_len());
     assert_eq!(stats.nodes_visited, 1);
     assert_eq!(stats.items_examined, 1);
     assert!(projection.blocks.invariant_holds());

@@ -124,7 +124,7 @@ fn images_keep_intrinsic_aspect_shrink_to_content_and_have_atomic_hit_geometry()
     let wide = image(snapshot, 0);
     assert_eq!((wide.advance, wide.typographic_bounds.height), (200., 100.));
     assert_eq!(wide.typographic_bounds, wide.ink_bounds);
-    let small = image(snapshot, document.text().rfind('\u{fffc}').unwrap());
+    let small = image(snapshot, document.owned_text().rfind('\u{fffc}').unwrap());
     assert_eq!((small.advance, small.typographic_bounds.height), (40., 20.));
     for fraction in [0.1, 0.5, 0.9] {
         let point = snapshot
@@ -239,7 +239,7 @@ fn url_only_edits_and_resource_generations_retire_cached_geometry() {
         )
         .unwrap();
     document.commit_model_transaction(edit).unwrap();
-    assert_eq!(document.text(), "\u{fffc}");
+    assert_eq!(document.owned_text(), "\u{fffc}");
     let second = region(&document, &mut view, &mut engine, 2, 0..1);
     let cluster = &second.regional_snapshot().lines()[0].rows()[0].clusters[0];
     assert_eq!(
@@ -329,7 +329,7 @@ fn resource_change_rejects_an_in_flight_image_layout() {
 #[test]
 fn table_images_resize_without_reusing_stale_intrinsic_widths() {
     let document = document("| Image |\n| --- |\n| ![wide](wide.png) |\n");
-    let image_at = document.text().find('\u{fffc}').unwrap();
+    let image_at = document.owned_text().find('\u{fffc}').unwrap();
     let mut engine = LayoutEngine::new(Images::new());
     let mut view = ViewLayout::new(700., 500.);
     engine.relayout(&document, &mut view).unwrap();
@@ -367,7 +367,7 @@ fn table_images_resize_without_reusing_stale_intrinsic_widths() {
 fn destination_only_change_retires_offscreen_table_width_contribution() {
     let mut document =
         document("| Image |\n| --- |\n| ![wide](wide.png) |\n| ![small](small.png) |\n");
-    let image_at = document.text().find('\u{fffc}').unwrap();
+    let image_at = document.owned_text().find('\u{fffc}').unwrap();
     let mut engine = LayoutEngine::new(Images::new());
     let mut view = ViewLayout::new(700., 500.);
     engine.relayout(&document, &mut view).unwrap();
@@ -417,7 +417,7 @@ fn images_fit_a_1024_dip_square_after_zoom_and_keep_small_intrinsic_sizes() {
     view.set_scale(3.).unwrap();
     engine.relayout(&document, &mut view).unwrap();
     let offsets = document
-        .text()
+        .owned_text()
         .match_indices('\u{fffc}')
         .map(|(offset, _)| offset)
         .collect::<Vec<_>>();
@@ -521,10 +521,10 @@ fn html_image_dimension_only_edits_invalidate_cached_shapes_and_rows() {
             first.regional_snapshot().lines()[0].rows()[0].clusters[0].advance,
             200.
         );
-        let text = document.text().to_string();
+        let text = document.owned_text();
         let at = source.find("200").unwrap();
         document.replace_physical_source(at..at + 3, "100").unwrap();
-        assert_eq!(document.text(), text);
+        assert_eq!(document.owned_text(), text);
         assert!(matches!(
             install_layout_job(
                 &mut view,
@@ -559,7 +559,7 @@ fn html_image_dimension_only_edits_invalidate_cached_shapes_and_rows() {
 fn html_image_dimension_only_change_retires_offscreen_table_width_contribution() {
     let source = "| Image |\n| --- |\n| <img src=small.png width=600 height=80> |\n| <img src=small.png> |\n";
     let mut document = document(source);
-    let image_at = document.text().find('\u{fffc}').unwrap();
+    let image_at = document.owned_text().find('\u{fffc}').unwrap();
     let mut engine = LayoutEngine::new(Images::new());
     let mut view = ViewLayout::new(700., 500.);
     engine.relayout(&document, &mut view).unwrap();

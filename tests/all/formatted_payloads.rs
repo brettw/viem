@@ -48,7 +48,7 @@ fn mac_capture_and_paste_preserve_literal_lf_in_all_text_encodings() {
             let payload = document.capture_formatted_payload(0..5).unwrap();
             assert_eq!(payload.text(), "a\nb\nc");
             assert_eq!(payload.break_offsets(), &[1]);
-            let at = document.text().len();
+            let at = document.text_len();
             let prepared = document
                 .prepare_formatted_payload_request(FormattedPayloadEditRequest::new(
                     document.id(),
@@ -62,11 +62,11 @@ fn mac_capture_and_paste_preserve_literal_lf_in_all_text_encodings() {
             assert_eq!(prepared.summary().source_patches().len(), 1);
             let committed = document.commit_model_transaction(prepared).unwrap();
 
-            assert_eq!(document.text(), "a\nb\nca\nb\nc");
+            assert_eq!(document.owned_text(), "a\nb\nca\nb\nc");
             assert_eq!(
                 document
                     .hard_line_snapshot()
-                    .capture(0..document.text().len())
+                    .capture(0..document.text_len())
                     .unwrap()
                     .break_offsets(),
                 &[1, 6]
@@ -105,7 +105,7 @@ fn payload_metadata_can_change_with_identical_flat_text_and_is_checked() {
     .unwrap();
     let marked = FormattedTextPayload::new(&mac.hard_line_snapshot(), "\n", vec![0]).unwrap();
     mac.replace_with_formatted_payload(1..2, marked).unwrap();
-    assert_eq!(mac.text(), "a\nb");
+    assert_eq!(mac.owned_text(), "a\nb");
     assert_eq!(mac.line_count(), 2);
     assert_eq!(mac.source_bytes(), b"a\rb");
 
@@ -115,7 +115,7 @@ fn payload_metadata_can_change_with_identical_flat_text_and_is_checked() {
         unix.insert_formatted_payload(1, literal),
         Err(DocumentError::FormattedPayloadCannotReproject)
     );
-    assert_eq!(unix.text(), "x");
+    assert_eq!(unix.owned_text(), "x");
     assert_eq!(unix.revision(), Revision(0));
 }
 
@@ -180,7 +180,7 @@ fn identical_text_payload_can_change_break_metadata_through_full_reprojection() 
             original.clone(), encoding, Format::Markdown, FileFormat::Mac,
         ).unwrap();
         let at = first.len();
-        assert_eq!(document.text(), before_text);
+        assert_eq!(document.owned_text(), before_text);
         assert_eq!(document.line_count(), 1);
         let payload = FormattedTextPayload::new(&document.hard_line_snapshot(), "\n", vec![0]).unwrap();
         let request = FormattedPayloadEditRequest::new(document.id(), document.revision(),
@@ -191,22 +191,22 @@ fn identical_text_payload_can_change_break_metadata_through_full_reprojection() 
         document.commit_model_transaction(prepared).unwrap();
         let expected = encoded(&format!("{first}\r\rafter"), encoding);
         assert_eq!(document.source_bytes(), expected);
-        assert_eq!(document.text(), before_text);
+        assert_eq!(document.owned_text(), before_text);
         assert_eq!(document.line_count(), 2);
         assert_eq!(document.capture_formatted_payload(0..before_text.len()).unwrap().break_offsets(), &[at]);
         let reopened = Document::from_bytes_with_file_format(
             expected.clone(), encoding, Format::Markdown, FileFormat::Mac,
         ).unwrap();
-        assert_eq!(document.text(), reopened.text());
+        assert_eq!(document.owned_text(), reopened.owned_text());
         assert_eq!(document.capture_formatted_payload(0..before_text.len()).unwrap().break_offsets(),
             reopened.capture_formatted_payload(0..before_text.len()).unwrap().break_offsets());
         document.try_undo().unwrap();
         assert_eq!(document.source_bytes(), original);
-        assert_eq!(document.text(), before_text);
+        assert_eq!(document.owned_text(), before_text);
         assert_eq!(document.line_count(), 1);
         document.try_redo().unwrap();
         assert_eq!(document.source_bytes(), expected);
-        assert_eq!(document.text(), before_text);
+        assert_eq!(document.owned_text(), before_text);
         assert_eq!(document.line_count(), 2);
     }
 }

@@ -44,15 +44,15 @@ fn native_selection_ignores_mappings_and_returns_to_insert_with_separate_undo() 
         CommandStatus::Complete
     );
     assert!(core.command_state(view).unwrap().is_native_selection());
-    assert_eq!(core.document().text(), "Aone two");
+    assert_eq!(core.document().owned_text(), "Aone two");
     send(&mut core, view, Key::Right);
     assert_eq!(core.command_state(view).unwrap().mode(), Mode::Insert);
     text(&mut core, view, "B");
     send(&mut core, view, Key::Escape);
     text(&mut core, view, "u");
-    assert_eq!(core.document().text(), "Aone two");
+    assert_eq!(core.document().owned_text(), "Aone two");
     text(&mut core, view, "u");
-    assert_eq!(core.document().text(), "one two");
+    assert_eq!(core.document().owned_text(), "one two");
 }
 #[test]
 fn menu_actions_respect_pending_input_and_find_uses_shared_prompt() {
@@ -96,7 +96,7 @@ fn menu_actions_respect_pending_input_and_find_uses_shared_prompt() {
             .text,
         "%s/"
     );
-    assert_eq!(core.document().text(), "one two one");
+    assert_eq!(core.document().owned_text(), "one two one");
 }
 #[test]
 fn each_selection_intention_from_insert_has_a_native_selection() {
@@ -171,7 +171,7 @@ fn shifted_prompt_navigation_keeps_direction_and_graphemes() {
                 .text,
             ""
         );
-        assert_eq!(core.document().text(), "untouched");
+        assert_eq!(core.document().owned_text(), "untouched");
     }
 }
 #[test]
@@ -245,7 +245,7 @@ fn keypad_mappings_are_distinct_and_unmapped_keys_fall_back() {
     ] {
         assert_eq!(send(&mut core, view, key), CommandStatus::Complete);
     }
-    assert_eq!(core.document().text(), "KEYPADRETURNONE1PLUS2");
+    assert_eq!(core.document().owned_text(), "KEYPADRETURNONE1PLUS2");
 }
 #[test]
 fn recorded_keypad_input_replays_its_original_key_identity() {
@@ -264,7 +264,7 @@ fn recorded_keypad_input_replays_its_original_key_identity() {
     text(&mut core, view, ":inoremap <k1> M");
     send(&mut core, view, Key::Enter);
     text(&mut core, view, "@q");
-    assert_eq!(core.document().text(), "M1");
+    assert_eq!(core.document().owned_text(), "M1");
 }
 #[test]
 fn application_config_preserves_unknowns_and_sparse_styles_with_shared_defaults() {
@@ -396,7 +396,7 @@ fn keypad_literal_return_and_digits_keep_vim_character_values() {
             modifiers: 0,
         },
     );
-    assert_eq!(core.document().text(), "\rA+<kHome>");
+    assert_eq!(core.document().owned_text(), "\rA+<kHome>");
 }
 
 #[test]
@@ -413,7 +413,7 @@ fn unsuccessful_native_search_preserves_insert_undo_group() {
     text(&mut core, view, "B");
     send(&mut core, view, Key::Escape);
     text(&mut core, view, "u");
-    assert_eq!(core.document().text(), "");
+    assert_eq!(core.document().owned_text(), "");
 }
 
 #[test]
@@ -459,7 +459,7 @@ fn modified_keypad_enter_preserves_paragraph_and_literal_semantics() {
             },
         );
         assert_eq!(
-            core.document().text(),
+            core.document().owned_text(),
             if modifiers == 1 { "<S-CR>" } else { "<A-CR>" }
         );
     }
@@ -473,7 +473,7 @@ fn repeating_menu_selection_from_visual_keeps_visual_mode() {
     send(&mut core, view, Key::Right);
     assert_eq!(core.command_state(view).unwrap().mode(), Mode::VisualLine);
     assert!(!core.command_state(view).unwrap().is_text_selection());
-    assert_eq!(core.document().text(), "one two\nlast");
+    assert_eq!(core.document().owned_text(), "one two\nlast");
 }
 
 #[test]

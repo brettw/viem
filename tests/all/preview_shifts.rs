@@ -58,7 +58,7 @@ fn wrapped_list_shifts_match_the_buttons_and_preserve_whole_items() {
                 for visual in [false, true] {
                     let (mut core, view) = open(source);
                     let (mut native, native_view) = open(source);
-                    let start = core.document().text().find("Target").unwrap();
+                    let start = core.document().owned_text().find("Target").unwrap();
                     let at = core
                         .layout(view)
                         .unwrap()
@@ -92,7 +92,7 @@ fn wrapped_list_shifts_match_the_buttons_and_preserve_whole_items() {
                         native.document().source_bytes(),
                         "{mode:?} {command}"
                     );
-                    assert_eq!(core.document().text(), native.document().text());
+                    assert_eq!(core.document().owned_text(), native.document().owned_text());
                     assert_eq!(core.command_state(view).unwrap().cursor(), at);
                     let edited = core.document().source_bytes();
                     let fresh =
@@ -158,7 +158,7 @@ fn counted_preview_shifts_repeat_button_presses_in_one_undo_unit() {
     for (command, presses) in [("V2>", 2), ("V999>", 2), ("2>>", 1)] {
         let (mut core, view) = open(source);
         let (mut native, native_view) = open(source);
-        let at = core.document().text().find("Target").unwrap();
+        let at = core.document().owned_text().find("Target").unwrap();
         place(&mut core, view, at);
         place(&mut native, native_view, at);
         for _ in 0..presses {
@@ -187,7 +187,7 @@ fn counted_preview_shifts_repeat_button_presses_in_one_undo_unit() {
         );
     }
     let (mut core, view) = open("- parent\n  - child\n    - Target\n- end");
-    let at = core.document().text().find("Target").unwrap();
+    let at = core.document().owned_text().find("Target").unwrap();
     place(&mut core, view, at);
     keys(&mut core, view, "<<.", true);
     assert_eq!(
@@ -207,8 +207,8 @@ fn preview_visual_character_shifts_match_the_buttons_for_selected_items() {
     for reverse in [false, true] {
         let (mut core, view) = open(source);
         let (mut native, native_view) = open(source);
-        let first = core.document().text().find("two").unwrap();
-        let last = core.document().text().find("three").unwrap() + 4;
+        let first = core.document().owned_text().find("two").unwrap();
+        let last = core.document().owned_text().find("three").unwrap() + 4;
         for (core, view) in [(&mut core, view), (&mut native, native_view)] {
             place(core, view, if reverse { last } else { first });
             let revision = core.document().revision();
@@ -244,8 +244,8 @@ fn preview_visual_character_shifts_match_the_buttons_for_selected_items() {
 }
 
 fn select(core: &mut Editor, view: ViewId, from: &str, to: &str) {
-    let start = core.document().text().find(from).unwrap();
-    let end = core.document().text().find(to).unwrap();
+    let start = core.document().owned_text().find(from).unwrap();
+    let end = core.document().owned_text().find(to).unwrap();
     place(core, view, start);
     if start != end {
         keys(core, view, "v", true);
@@ -298,7 +298,7 @@ fn preview_unindent_lifts_top_level_lists_and_quotes_like_the_button() {
     ] {
         let (mut core, view) = open(source);
         let (mut native, native_view) = open(source);
-        let at = core.document().text().find(target).unwrap();
+        let at = core.document().owned_text().find(target).unwrap();
         place(&mut core, view, at);
         place(&mut native, native_view, at);
         assert!(
@@ -326,7 +326,7 @@ fn preview_unindent_lifts_top_level_lists_and_quotes_like_the_button() {
             native.document().source_bytes(),
             "{source:?}"
         );
-        assert_eq!(core.document().text(), native.document().text());
+        assert_eq!(core.document().owned_text(), native.document().owned_text());
         assert_eq!(core.command_state(view).unwrap().cursor(), at);
         assert_one_undo_unit(&mut core, view, source);
     }
@@ -342,7 +342,7 @@ fn preview_unindent_keeps_the_visible_whitespace_after_a_wide_marker() {
     ] {
         let (mut core, view) = open(source);
         let (mut native, native_view) = open(source);
-        let text = core.document().text().to_string();
+        let text = core.document().owned_text();
         place(&mut core, view, 0);
         place(&mut native, native_view, 0);
         let selection = native.list_selection_identity(native_view).unwrap();
@@ -366,7 +366,7 @@ fn preview_unindent_keeps_the_visible_whitespace_after_a_wide_marker() {
             native.document().source_bytes(),
             "{source:?}"
         );
-        assert_eq!(core.document().text(), text, "{source:?}");
+        assert_eq!(core.document().owned_text(), text, "{source:?}");
         assert_one_undo_unit(&mut core, view, source);
     }
 }
@@ -426,7 +426,7 @@ fn preview_unindent_never_lifts_code_blocks_out_of_their_owners() {
             let (mut core, view) = open(source);
             let at = core
                 .document()
-                .text()
+                .owned_text()
                 .rfind(if source == "plain" { "plain" } else { "code" })
                 .unwrap();
             place(&mut core, view, at);
@@ -479,7 +479,7 @@ fn preview_code_block_shifts_move_literal_indentation_by_shiftwidth() {
         ),
     ] {
         let (mut core, view) = open(source);
-        let at = core.document().text().find(target).unwrap();
+        let at = core.document().owned_text().find(target).unwrap();
         place(&mut core, view, at);
         keys(&mut core, view, command, true);
         assert_eq!(
@@ -487,18 +487,18 @@ fn preview_code_block_shifts_move_literal_indentation_by_shiftwidth() {
             expected,
             "{command}: {source:?}"
         );
-        let line = core.document().text()[..at]
+        let line = core.document().owned_text()[..at]
             .rfind('\n')
             .map_or(0, |at| at + 1);
         let line = if command.starts_with('V') {
-            core.document().text()[..line.saturating_sub(1)]
+            core.document().owned_text()[..line.saturating_sub(1)]
                 .rfind('\n')
                 .map_or(0, |at| at + 1)
         } else {
             line
         };
         let first = line
-            + core.document().text()[line..]
+            + core.document().owned_text()[line..]
                 .find(|c: char| c != ' ')
                 .unwrap();
         assert_eq!(
@@ -520,7 +520,7 @@ fn preview_code_shifts_use_the_configured_shiftwidth_and_repeat() {
         CoreEvent::Input(InputEvent::Key(viem_core::command::Key::Enter)),
     )
     .unwrap();
-    let at = core.document().text().find("ab").unwrap();
+    let at = core.document().owned_text().find("ab").unwrap();
     place(&mut core, view, at);
     keys(&mut core, view, ">>j.", true);
     assert_eq!(core.document().source_bytes(), b"```\n    ab\n    cd\n```");
@@ -535,7 +535,7 @@ fn toolbar_indent_in_a_preview_code_block_matches_the_shift_command() {
     ] {
         let (mut core, view) = open(source);
         let (mut native, native_view) = open(source);
-        let at = core.document().text().find(target).unwrap();
+        let at = core.document().owned_text().find(target).unwrap();
         place(&mut core, view, at);
         place(&mut native, native_view, at);
         assert_eq!(native.document().list_indent_capabilities(at..at), expected);
@@ -578,7 +578,7 @@ fn counted_preview_unindent_lifts_one_level_per_count_until_unavailable() {
         ("- a\n  - b", "b", "v5<", "- a\n\nb"),
     ] {
         let (mut core, view) = open(source);
-        let at = core.document().text().find(target).unwrap();
+        let at = core.document().owned_text().find(target).unwrap();
         place(&mut core, view, at);
         keys(&mut core, view, command, true);
         assert_eq!(

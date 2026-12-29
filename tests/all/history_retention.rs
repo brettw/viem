@@ -29,14 +29,14 @@ fn public_node_budget_promotes_current_ancestry_and_keeps_typed_ids_stale() {
     document.set_history_retention_policy(policy);
     assert_eq!(document.history_retention_policy(), policy);
     assert_eq!(document.history_status().node_count, 3);
-    assert_eq!(document.text(), "abc");
+    assert_eq!(document.owned_text(), "abc");
     assert_eq!(
         document.select_history_node(root.node),
         Err(HistoryError::NodeNotFound(root.node))
     );
     document.try_undo().unwrap();
     document.try_undo().unwrap();
-    assert_eq!(document.text(), "a");
+    assert_eq!(document.owned_text(), "a");
 }
 
 #[test]
@@ -49,7 +49,7 @@ fn undo_can_install_an_open_units_parent_before_pruning_to_tiny_budget() {
     assert!(document.history_status().can_undo);
 
     document.try_undo().unwrap();
-    assert_eq!(document.text(), "base");
+    assert_eq!(document.owned_text(), "base");
     assert_eq!(document.history_status().node_count, 1);
     assert!(!document.history_status().can_redo);
 }
@@ -160,7 +160,7 @@ fn tiny_memory_budget_keeps_open_group_parent_and_result_until_finalized() {
     assert_eq!(document.history_status().node_count, 2);
     assert!(document.history_status().retained_memory_bytes > 1);
     document.try_undo().unwrap();
-    assert_eq!(document.text(), "base");
+    assert_eq!(document.owned_text(), "base");
     assert_eq!(document.history_status().node_count, 1);
 }
 

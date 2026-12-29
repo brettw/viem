@@ -14,7 +14,7 @@ fn large_switches_preserve_source_anchors_styles_and_refresh_after_edit() {
     .unwrap();
     let token = "Continuation 1499";
     for format in [Format::Markdown, Format::Code, Format::Markdown] {
-        let at = document.text().find(token).unwrap();
+        let at = document.owned_text().find(token).unwrap();
         let anchor = document
             .text_anchor(
                 document.text_point(at).unwrap(),
@@ -40,23 +40,23 @@ fn large_switches_preserve_source_anchors_styles_and_refresh_after_edit() {
             outcome => panic!("unchanged source word lost its identity: {outcome:?}"),
         };
         document.commit_model_transaction(prepared).unwrap();
-        assert_eq!(mapped.offset(), document.text().find(token).unwrap());
+        assert_eq!(mapped.offset(), document.owned_text().find(token).unwrap());
         assert_eq!(document.source_bytes(), source.as_bytes());
         let fresh = Document::from_bytes(document.source_bytes(), Encoding::Utf8, format).unwrap();
-        assert_eq!(document.text(), fresh.text());
+        assert_eq!(document.owned_text(), fresh.owned_text());
         assert_eq!(
             document.projection().style_spans(),
             fresh.projection().style_spans()
         );
     }
-    let at = document.text().find(token).unwrap();
+    let at = document.owned_text().find(token).unwrap();
     document.insert(at, "Authored ").unwrap();
     let edited_source = document.source_bytes();
     document.set_view_format(Format::Code).unwrap();
-    assert!(document.text().contains("Authored Continuation 1499"));
+    assert!(document.owned_text().contains("Authored Continuation 1499"));
     assert_eq!(document.source_bytes(), edited_source);
     document.set_view_format(Format::Markdown).unwrap();
-    assert!(document.text().contains("Authored Continuation 1499"));
+    assert!(document.owned_text().contains("Authored Continuation 1499"));
 }
 
 #[test]
@@ -76,9 +76,9 @@ fn preview_and_code_switches_keep_encoding_and_grapheme_boundaries() {
         };
         let mut document = Document::from_bytes(bytes.clone(), encoding, Format::Code).unwrap();
         document.set_view_format(Format::Markdown).unwrap();
-        assert_eq!(document.text(), "café\ntail and text");
+        assert_eq!(document.owned_text(), "café\ntail and text");
         document.set_view_format(Format::Code).unwrap();
-        assert_eq!(document.text(), "# café\n\n__tail__ and text\n");
+        assert_eq!(document.owned_text(), "# café\n\n__tail__ and text\n");
         assert_eq!(document.source_bytes(), bytes);
     }
 }

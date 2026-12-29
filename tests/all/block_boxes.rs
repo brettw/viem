@@ -27,7 +27,7 @@ fn empty_document_startup_accepts_canvas_insets_before_and_after_resize() {
                     let snapshot = core.layout(view).unwrap().snapshot().unwrap();
                     assert_eq!(snapshot.rows.len(), 1);
                     assert!(snapshot.total_height > 0.);
-                    assert_eq!(core.document().text(), "");
+                    assert_eq!(core.document().owned_text(), "");
                 }
             }
         }
@@ -111,5 +111,5 @@ fn relative_container_font_defaults_resolve_at_each_nesting_level() {
     let styles = DocumentLayoutStyles::resolve(projection).unwrap();
     near(styles.paragraphs[0].default_shaping_style.size,28.);
     near(styles.paragraphs[1].default_shaping_style.size,56.);
-    near(DocumentLayoutStyles::semantic_character_at(projection,projection.text().find('B').unwrap(),false).unwrap().size,56.);
+    near(DocumentLayoutStyles::semantic_character_at(projection,projection.owned_text().find('B').unwrap(),false).unwrap().size,56.);
 }

@@ -158,7 +158,7 @@ fn boundary_edits_reopen_as_displayed_and_undo_exactly() {
     let mut failures = Vec::new();
     let mut cases = 0;
     for source in SEEDS {
-        let text = Editor::open(source, Format::Markdown).document().text().to_owned();
+        let text = Editor::open(source, Format::Markdown).document().owned_text();
         let positions: Vec<usize> = text.grapheme_indices(true).map(|(at, _)| at).chain([text.len()]).collect();
         for &at in &positions {
             for &operation in OPERATIONS {

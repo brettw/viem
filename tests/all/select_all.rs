@@ -31,7 +31,7 @@ fn select(core: &mut TestCore, view: ViewId) {
     assert_eq!(commands.is_native_selection(), native);
     assert_eq!(
         core.list_selection_identity(view).unwrap().range(),
-        0..core.document().text().len()
+        0..core.document().text_len()
     );
     core.document().text_point(commands.cursor()).unwrap();
 }
@@ -75,7 +75,7 @@ fn select_all_reaches_final_wrapped_paragraph_in_every_format_and_line_policy() 
                 .unwrap();
             let output = out.command.unwrap();
             assert_eq!(output.status, CommandStatus::Complete);
-            let expected = core.document().text();
+            let expected = core.document().owned_text();
             assert_eq!(
                 output.clipboard_writes[0].content().plain_text(),
                 expected,
@@ -96,7 +96,7 @@ fn selecting_all_includes_trailing_hard_break_and_finishes_insert_undo_unit() {
         let inserted = core.document().source_bytes();
         select(&mut core, view);
         special(&mut core, view, Key::Delete);
-        assert_eq!(core.document().text(), "");
+        assert_eq!(core.document().owned_text(), "");
         assert_eq!(core.command_state(view).unwrap().mode(), Mode::Insert);
         special(&mut core, view, Key::Escape);
         key(&mut core, view, 'u');
@@ -119,7 +119,7 @@ fn whole_selection_delete_clears_quote_list_and_character_context_with_exact_his
             key(&mut core, view, 'i');
             select(&mut core, view);
             special(&mut core, view, Key::Delete);
-            assert_eq!(core.document().text(), "", "{format:?} {mode:?}");
+            assert_eq!(core.document().owned_text(), "", "{format:?} {mode:?}");
             assert_eq!(core.command_state(view).unwrap().mode(), Mode::Insert);
             special(&mut core, view, Key::Escape);
             let cleared = core.document().source_bytes();
@@ -127,7 +127,7 @@ fn whole_selection_delete_clears_quote_list_and_character_context_with_exact_his
             key(&mut core, view, 'i');
             core.handle(view, CoreEvent::Input(InputEvent::Text("plain".into()))).unwrap();
             core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape))).unwrap();
-            assert_eq!(core.document().text(), "plain");
+            assert_eq!(core.document().owned_text(), "plain");
             assert_eq!(core.selected_named_styles(view).unwrap().paragraph.as_ref().map(|x| x.0.as_str()), Some("Paragraph"));
             key(&mut core, view, 'u');
             assert_eq!(core.document().source_bytes(), cleared);
@@ -136,7 +136,7 @@ fn whole_selection_delete_clears_quote_list_and_character_context_with_exact_his
             core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Ctrl('r')))).unwrap();
             assert_eq!(core.document().source_bytes(), cleared);
             let reopened = Document::from_bytes(cleared, Encoding::Utf8, format).unwrap();
-            assert_eq!(reopened.text(), "");
+            assert_eq!(reopened.owned_text(), "");
         }
     }
 }
@@ -191,7 +191,7 @@ fn whole_content_clear_preserves_bom_and_authored_envelopes_without_regeneration
             document.clear_document_content().unwrap();
             assert_eq!(document.source_bytes(), expected, "{format:?} {encoding:?}");
             assert!(document.has_bom());
-            assert_eq!(document.text(), "");
+            assert_eq!(document.owned_text(), "");
             assert!(document.undo());
             assert_eq!(document.source_bytes(), original);
             assert!(document.redo());
@@ -209,7 +209,7 @@ fn ordinary_last_character_deletion_and_partial_selection_keep_quote_context() {
         key(&mut core, view, 'v');
         key(&mut core, view, 'l');
         key(&mut core, view, 'd');
-        assert_eq!(core.document().text(), "rd");
+        assert_eq!(core.document().owned_text(), "rd");
         assert_eq!(
             core.selected_named_styles(view)
                 .unwrap()
@@ -220,12 +220,12 @@ fn ordinary_last_character_deletion_and_partial_selection_keep_quote_context() {
         );
         let modified = String::from_utf8(core.document().source_bytes()).unwrap();
         assert_eq!(modified, source.replace("word", "rd"));
-        let len = core.document().text().len();
+        let len = core.document().text_len();
         // A model body-text deletion is deliberately distinct from ClearDocumentContent.
         let mut document =
             Document::from_bytes(modified.into_bytes(), Encoding::Utf8, format).unwrap();
         document.delete(0..len).unwrap();
-        assert_eq!(document.text(), "");
+        assert_eq!(document.owned_text(), "");
         assert_eq!(document.projection().blocks()[0].quote_depth, 1);
     }
 }
@@ -253,9 +253,9 @@ fn native_select_all_records_one_replayable_intention_and_honors_counted_insert(
     for value in "@a".chars() {
         key(&mut core, view, value);
     }
-    assert_eq!(core.document().text(), "");
+    assert_eq!(core.document().owned_text(), "");
     key(&mut core, view, 'u');
-    assert_eq!(core.document().text(), "different longer ending 👩‍💻");
+    assert_eq!(core.document().owned_text(), "different longer ending 👩‍💻");
 
     let (mut core, view) = opened("", Format::PlainText);
     for value in "3i".chars() {
@@ -264,11 +264,11 @@ fn native_select_all_records_one_replayable_intention_and_honors_counted_insert(
     core.handle(view, CoreEvent::Input(InputEvent::Text("é".into())))
         .unwrap();
     select(&mut core, view);
-    assert_eq!(core.document().text(), "ééé");
+    assert_eq!(core.document().owned_text(), "ééé");
     special(&mut core, view, Key::Delete);
     special(&mut core, view, Key::Escape);
     key(&mut core, view, 'u');
-    assert_eq!(core.document().text(), "ééé");
+    assert_eq!(core.document().owned_text(), "ééé");
     key(&mut core, view, 'u');
-    assert_eq!(core.document().text(), "");
+    assert_eq!(core.document().owned_text(), "");
 }

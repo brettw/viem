@@ -713,17 +713,17 @@ mod tests {
     fn undo_to_an_uncached_node_follows_its_source_exactly() {
         let source = "# Title\n\nfirst paragraph *text*\n\nsecond\n";
         let mut document = markdown(source);
-        let at = document.text().find("second").unwrap();
+        let at = document.owned_text().find("second").unwrap();
         document.insert(at, "edited ").unwrap();
         document.set_view_format(Format::Code).unwrap();
         assert!(document.undo());
         assert_eq!(document.source_bytes(), source.as_bytes());
         assert_eq!(document.projection_kind(), ProjectionKind::Literal);
         let fresh = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::PlainText).unwrap();
-        assert_eq!(document.text(), fresh.text());
+        assert_eq!(document.owned_text(), fresh.owned_text());
         assert!(document.projection().semantic_difference(fresh.projection()).is_none());
         assert!(document.redo());
-        assert!(document.text().contains("edited second"));
+        assert!(document.owned_text().contains("edited second"));
     }
 
     #[test]

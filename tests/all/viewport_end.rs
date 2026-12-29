@@ -18,7 +18,7 @@ fn assert_end_fills_viewport(core: &Core<MockTextMeasurementProvider>, view: Vie
     let snapshot = layout.snapshot().unwrap();
     assert_eq!(
         snapshot.rows.last().unwrap().text_range.end,
-        core.document().text().len()
+        core.document().text_len()
     );
     let end = snapshot.coverage.vertical_range().unwrap().end;
     assert!(

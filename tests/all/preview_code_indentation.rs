@@ -52,7 +52,7 @@ fn run_with(source_text: &str, format: Format, mode: LineMode, target: &str, key
     if format == Format::Markdown {
         core.handle(view, CoreEvent::SetLineMode(mode)).unwrap();
     }
-    let at = core.document().text().find(target).unwrap();
+    let at = core.document().owned_text().find(target).unwrap();
     core.handle(view, CoreEvent::PlaceCursor { document_revision: core.document().revision(),
         text_offset: at, affinity: BoundaryAffinity::Downstream, extend_selection: false }).unwrap();
     press(&mut core, view, keys);
@@ -169,7 +169,7 @@ fn preview_code_comments_continue_with_the_block_language() {
     ] {
         let (mut core, view) = open(markdown, Format::Markdown);
         ex(&mut core, view, "set fo+=ro");
-        let at = core.document().text().find(target).unwrap();
+        let at = core.document().owned_text().find(target).unwrap();
         core.handle(view, CoreEvent::PlaceCursor { document_revision: core.document().revision(),
             text_offset: at, affinity: BoundaryAffinity::Downstream, extend_selection: false }).unwrap();
         press(&mut core, view, keys);
@@ -214,8 +214,8 @@ fn indented_code_returns_from_its_supporting_fence_when_insert_ends() {
     ] {
         let (mut core, view) = run_with(markdown, Format::Markdown, LineMode::Visual, target, keys);
         assert_eq!(source(&core), expected, "{keys}: {markdown:?}");
-        assert_eq!(core.document().text(), Document::from_bytes(expected.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
-            .unwrap().text(), "reopens as displayed: {markdown:?}");
+        assert_eq!(core.document().owned_text(), Document::from_bytes(expected.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
+            .unwrap().owned_text(), "reopens as displayed: {markdown:?}");
         // Each change, including a repeat, is one undo unit with its restoration.
         let changes = 1 + usize::from(keys.ends_with('.'));
         for _ in 0..changes {

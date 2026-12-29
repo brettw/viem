@@ -5,7 +5,7 @@ fn document(source: &str, format: Format) -> Document {
 }
 
 fn destination(document: &Document, needle: &str) -> Option<String> {
-    let at = document.text().find(needle).unwrap();
+    let at = document.owned_text().find(needle).unwrap();
     document.link_at(document.text_point(at).unwrap()).unwrap()
 }
 
@@ -22,13 +22,13 @@ fn collapsed_reference_images_consume_the_complete_source_construct() {
             let doc = document(&source, format);
             if format == Format::Markdown {
                 assert_eq!(
-                    doc.text(),
+                    doc.owned_text(),
                     format!("First \u{fffc} Second\n[{definition}]: /url")
                 );
             }
             let images = doc
                 .projection()
-                .inline_images_for_region(&(0..doc.text().len()));
+                .inline_images_for_region(&(0..doc.text_len()));
             assert_eq!(images.len(), 1);
             assert_eq!(images[0].text, alt);
             assert_eq!(images[0].destination, "/url");
@@ -37,10 +37,10 @@ fn collapsed_reference_images_consume_the_complete_source_construct() {
                 let mut edited = doc;
                 edited.replace(images[0].range.clone(), "").unwrap();
                 let saved = edited.source_bytes();
-                assert_eq!(edited.text(), "First  Second\n[foo]: /url");
+                assert_eq!(edited.owned_text(), "First  Second\n[foo]: /url");
                 assert_eq!(
-                    edited.text(),
-                    document(std::str::from_utf8(&saved).unwrap(), format).text()
+                    edited.owned_text(),
+                    document(std::str::from_utf8(&saved).unwrap(), format).owned_text()
                 );
                 assert!(edited.undo());
                 assert_eq!(edited.source_bytes(), source.as_bytes());
@@ -70,7 +70,7 @@ fn inline_links_follow_raw_html_autolink_reference_and_line_ending_precedence() 
         // A link cannot contain a link: the inner reference wins and the
         // outer brackets stay literal.
         let doc = document("[a[ref]](url)\n\n[ref]: inner", format);
-        assert_eq!(doc.text(), "[aref](url)\n[ref]: inner");
+        assert_eq!(doc.owned_text(), "[aref](url)\n[ref]: inner");
         assert_eq!(destination(&doc, "ref"), Some("inner".into()));
         assert!(doc.projection().style_spans().iter()
             .filter(|span| span.application == StyleApplication::Automatic("Link".into()))
@@ -86,7 +86,7 @@ fn inline_links_follow_raw_html_autolink_reference_and_line_ending_precedence() 
         let doc = document("[a <b x=\"]\">c</b>](u)", format);
         assert_eq!(destination(&doc, "a "), Some("u".into()));
         if format == Format::Markdown {
-            assert_eq!(doc.text(), "a c");
+            assert_eq!(doc.owned_text(), "a c");
         }
     }
 }
@@ -94,7 +94,7 @@ fn inline_links_follow_raw_html_autolink_reference_and_line_ending_precedence() 
 #[test]
 fn markdown_reference_decoding_is_strict_in_prose_and_link_destinations() {
     for source in ["&#87654321;", "&#00000000;", "&#x0000000;"] {
-        assert_eq!(document(source, Format::Markdown).text(), source);
+        assert_eq!(document(source, Format::Markdown).owned_text(), source);
     }
     for (raw, expected) in [
         ("foo&copy", "foo&copy"),
@@ -121,13 +121,13 @@ fn parenthesized_link_titles_reject_unescaped_nested_openers() {
     for source in ["[a](url (tit(le))", "[a](url (tit(le)))"] {
         for format in [Format::Markdown] {
             let doc = document(source, format);
-            assert_eq!(doc.text(), source);
+            assert_eq!(doc.owned_text(), source);
             assert_eq!(destination(&doc, "a"), None);
         }
     }
     for source in ["[a](url (title))", r"[a](url (tit\(le))"] {
         let doc = document(source, Format::Markdown);
-        assert_eq!(doc.text(), "a");
+        assert_eq!(doc.owned_text(), "a");
         assert_eq!(destination(&doc, "a"), Some("url".into()));
     }
 }
@@ -136,7 +136,7 @@ fn parenthesized_link_titles_reject_unescaped_nested_openers() {
 fn code_span_edge_space_exception_counts_only_ascii_spaces() {
     for (source, expected) in [("` \t `", "\t"), ("` \u{a0} `", "\u{a0}"), ("`   `", "   ")] {
         let doc = document(source, Format::Markdown);
-        assert_eq!(doc.text(), expected);
+        assert_eq!(doc.owned_text(), expected);
         assert_eq!(doc.source_bytes(), source.as_bytes());
     }
 }
@@ -149,14 +149,14 @@ fn paragraph_splits_after_styled_folded_spaces_preserve_the_retained_body() {
     ] {
         let mut doc = document(source, Format::Markdown);
         doc.replace(8..8, "\n").unwrap();
-        assert_eq!(doc.text(), "one two \nthree label x");
+        assert_eq!(doc.owned_text(), "one two \nthree label x");
         assert_eq!(
-            doc.text(),
+            doc.owned_text(),
             document(
                 std::str::from_utf8(&doc.source_bytes()).unwrap(),
                 Format::Markdown
             )
-            .text()
+            .owned_text()
         );
         assert!(doc.undo());
         assert_eq!(doc.source_bytes(), source.as_bytes());
@@ -168,17 +168,17 @@ fn comment_replacement_breaks_preserve_adjacent_visible_spaces() {
     for range in [2..13, 12..13] {
         let source = "a <!--keep--> b";
         let mut doc = document(source, Format::Markdown);
-        let mut expected = doc.text().to_owned();
+        let mut expected = doc.owned_text();
         expected.replace_range(range.clone(), "\n");
         doc.replace(range, "\n").unwrap();
-        assert_eq!(doc.text(), expected);
+        assert_eq!(doc.owned_text(), expected);
         assert_eq!(
-            doc.text(),
+            doc.owned_text(),
             document(
                 std::str::from_utf8(&doc.source_bytes()).unwrap(),
                 Format::Markdown
             )
-            .text()
+            .owned_text()
         );
         assert!(doc.undo());
         assert_eq!(doc.source_bytes(), source.as_bytes());

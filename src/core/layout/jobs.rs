@@ -2620,7 +2620,7 @@ mod tests {
                         .relayout_styled_text(
                             document.id(),
                             document.revision(),
-                            document.text(),
+                            &document.owned_text(),
                             styles,
                             &mut view,
                         )

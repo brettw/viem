@@ -13,13 +13,13 @@ fn format_switch_with_identical_visible_text_including_empty_round_trips() {
         document
             .set_view_format(Format::Code)
             .unwrap();
-        assert_eq!(document.text(), text);
+        assert_eq!(document.owned_text(), text);
         assert_eq!(document.source_bytes(), text.as_bytes());
         assert_eq!(document.format(), Format::Code);
         document.set_view_format(Format::Markdown).unwrap();
         assert_eq!(document.format(), Format::Markdown);
         if !text.contains('_') {
-            assert_eq!(document.text(), text);
+            assert_eq!(document.owned_text(), text);
         }
     }
 }
@@ -34,7 +34,7 @@ fn format_switch_preserves_source_and_anchors_between_distant_markers() {
         FileFormat::Dos,
     )
     .unwrap();
-    let offset = document.text().find("middle").unwrap();
+    let offset = document.owned_text().find("middle").unwrap();
     let anchor = document
         .text_anchor(
             document.text_point(offset).unwrap(),
@@ -62,12 +62,12 @@ fn format_switch_preserves_source_and_anchors_between_distant_markers() {
     };
     document.commit_model_transaction(prepared).unwrap();
     assert_eq!(document.source_bytes(), original);
-    assert_eq!(document.text(), "Heading\nbold middle tail");
-    assert_eq!(mapped.offset(), document.text().find("middle").unwrap());
+    assert_eq!(document.owned_text(), "Heading\nbold middle tail");
+    assert_eq!(mapped.offset(), document.owned_text().find("middle").unwrap());
     document
         .set_view_format(Format::Code)
         .unwrap();
-    assert_eq!(document.text(), "# Heading\n__bold__ middle *tail*\n");
+    assert_eq!(document.owned_text(), "# Heading\n__bold__ middle *tail*\n");
     assert_eq!(document.source_bytes(), original);
 }
 
@@ -81,7 +81,7 @@ fn encoding_switch_preserves_unicode_syntax_line_endings_and_undo() {
         FileFormat::Dos,
     )
     .unwrap();
-    let initial = document.text().to_owned();
+    let initial = document.owned_text();
     let block_ids = document
         .projection()
         .blocks()
@@ -91,7 +91,7 @@ fn encoding_switch_preserves_unicode_syntax_line_endings_and_undo() {
     for encoding in [Encoding::Utf16Le, Encoding::Utf16Be, Encoding::Latin1] {
         document.set_encoding(encoding).unwrap();
         assert_eq!(document.encoding(), encoding);
-        assert_eq!(document.text(), initial);
+        assert_eq!(document.owned_text(), initial);
         assert_eq!(document.file_format(), FileFormat::Dos);
         assert_eq!(
             document
@@ -109,7 +109,7 @@ fn encoding_switch_preserves_unicode_syntax_line_endings_and_undo() {
             FileFormat::Dos,
         )
         .unwrap();
-        assert_eq!(reopened.text(), initial);
+        assert_eq!(reopened.owned_text(), initial);
         assert!(document.undo());
         assert_eq!(document.encoding(), Encoding::Utf8);
         assert_eq!(document.source_bytes(), original);
@@ -161,7 +161,7 @@ fn native_options_relayout_all_views_and_keep_undo_units_separate() {
         },
     )
     .unwrap();
-    assert_eq!(core.view_document(view).text(), "X__alpha__ beta");
+    assert_eq!(core.view_document(view).owned_text(), "X__alpha__ beta");
     for attached in [view, observer] {
         let revision = core.view_document(attached).revision();
         assert_eq!(
@@ -201,13 +201,13 @@ fn native_list_action_uses_exact_current_paragraph_or_visual_range() {
         },
     )
     .unwrap();
-    assert_eq!(core.document().text(), "one\n- two\nthree");
+    assert_eq!(core.document().owned_text(), "one\n- two\nthree");
     core.handle(
         view,
         CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo),
     )
     .unwrap();
-    assert_eq!(core.document().text(), "one\ntwo\nthree");
+    assert_eq!(core.document().owned_text(), "one\ntwo\nthree");
     for key in ['g', 'g', 'V', 'j'] {
         core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Char(key))))
             .unwrap();
@@ -221,13 +221,13 @@ fn native_list_action_uses_exact_current_paragraph_or_visual_range() {
         },
     )
     .unwrap();
-    assert_eq!(core.document().text(), "1. one\n2. two\nthree");
+    assert_eq!(core.document().owned_text(), "1. one\n2. two\nthree");
     core.handle(
         view,
         CoreEvent::NavigateHistory(HistoryNavigationRequest::Undo),
     )
     .unwrap();
-    assert_eq!(core.document().text(), "one\ntwo\nthree");
+    assert_eq!(core.document().owned_text(), "one\ntwo\nthree");
 }
 
 #[test]

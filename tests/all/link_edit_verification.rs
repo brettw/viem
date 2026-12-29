@@ -19,7 +19,7 @@ fn link_queries_survive_deleted_appearance_and_text_reprojection() {
                 )),
             ))
             .unwrap();
-        let at = document.text().find("link").unwrap();
+        let at = document.owned_text().find("link").unwrap();
         assert_eq!(
             document
                 .link_at(document.text_point(at).unwrap())

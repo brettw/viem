@@ -64,7 +64,7 @@ fn numeric_substitution_does_not_match_hidden_markup_or_cross_its_source_range()
         ex(&mut core, view, ":1,2s/aa bb/X/"),
         CommandStatus::Complete
     );
-    assert_eq!(core.document().text(), "X\ncc");
+    assert_eq!(core.document().owned_text(), "X\ncc");
     keys(&mut core, view, "u");
     assert_eq!(core.document().source_bytes(), original.as_bytes());
 
@@ -88,7 +88,7 @@ fn quoted_cr_substitution_removes_literal_crs_from_markdown_source() {
     assert_eq!(ex(&mut core, view, "//"), CommandStatus::Complete);
     let expected = source.replace('\r', "");
     assert_eq!(core.document().source_bytes(), expected.as_bytes());
-    assert_eq!(core.document().text(), editor(&expected, Format::Markdown, 400.).0.document().text());
+    assert_eq!(core.document().owned_text(), editor(&expected, Format::Markdown, 400.).0.document().owned_text());
     keys(&mut core, view, "u");
     assert_eq!(core.document().source_bytes(), source.as_bytes());
 }
@@ -123,7 +123,7 @@ fn relative_substitute_replaces_only_the_current_wrapped_row() {
         &original[row.end..]
     );
     assert_eq!(ex(&mut core, view, ":.s/aa/XX/g"), CommandStatus::Complete);
-    assert_eq!(core.document().text(), expected);
+    assert_eq!(core.document().owned_text(), expected);
     keys(&mut core, view, "u");
     assert_eq!(core.document().source_bytes(), original.as_bytes());
 }
@@ -143,7 +143,7 @@ fn current_visual_line_count_and_last_address_use_displayed_rows() {
         ex(&mut core, view, ":.s/aa/XX/g 2"),
         CommandStatus::Complete
     );
-    assert_eq!(core.document().text(), expected);
+    assert_eq!(core.document().owned_text(), expected);
     keys(&mut core, view, "u");
     let last = core
         .layout(view)
@@ -162,5 +162,5 @@ fn current_visual_line_count_and_last_address_use_displayed_rows() {
         &original[last.end..]
     );
     assert_eq!(ex(&mut core, view, ":$s/aa/XX/g"), CommandStatus::Complete);
-    assert_eq!(core.document().text(), expected);
+    assert_eq!(core.document().owned_text(), expected);
 }

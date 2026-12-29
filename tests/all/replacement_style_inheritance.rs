@@ -27,7 +27,7 @@ fn replacing_all_inline_styled_text_retains_its_style() {
         key(&mut core, view, Key::SelectAll);
         text(&mut core, view, "X");
         text(&mut core, view, "Y");
-        assert_eq!(core.document().text(), "XY");
+        assert_eq!(core.document().owned_text(), "XY");
         assert!(
             DocumentLayoutStyles::semantic_character_at(core.document().projection(), 0, false)
                 .unwrap()
@@ -52,7 +52,7 @@ fn vim_change_and_dot_resolve_the_style_at_each_new_replacement() {
     key(&mut core, view, Key::Escape);
     key(&mut core, view, Key::Char('w'));
     key(&mut core, view, Key::Char('.'));
-    assert_eq!(core.document().text(), "X X");
+    assert_eq!(core.document().owned_text(), "X X");
     assert!(
         DocumentLayoutStyles::semantic_character_at(core.document().projection(), 0, false)
             .unwrap()
@@ -123,7 +123,7 @@ fn utf16_markdown_link_replacement_keeps_formatted_caret_and_destination() {
         native_select(&mut core, view, 5..12, false);
         text(&mut core, view, "猫");
         text(&mut core, view, "é");
-        assert_eq!(core.document().text(), "pré 猫éil");
+        assert_eq!(core.document().owned_text(), "pré 猫éil");
         assert_eq!(core.command_state(view).unwrap().cursor(), 10);
         for at in [5, 8] {
             assert_eq!(
@@ -185,7 +185,7 @@ fn every_small_styled_selection_replaces_and_undoes_without_losing_caret_boundar
         "A**B** C",
     ] {
         let (core, _) = fixture(source);
-        let original = core.document().text().to_owned();
+        let original = core.document().owned_text();
         let boundaries = original
             .char_indices()
             .map(|(at, _)| at)
@@ -199,7 +199,7 @@ fn every_small_styled_selection_replaces_and_undoes_without_losing_caret_boundar
                 text(&mut core, view, "X");
                 text(&mut core, view, "Y");
                 assert_eq!(
-                    core.document().text().replace('\u{a0}', " "),
+                    core.document().owned_text().replace('\u{a0}', " "),
                     format!("{}XY{}", &original[..start], &original[end..]),
                     "{source} {start}..{end}"
                 );
@@ -410,12 +410,12 @@ fn native_replacement_inherits_first_character_in_both_selection_directions() {
     ] {
         for reverse in [false, true] {
             let (mut core, view) = fixture(source);
-            let original = core.document().text().to_owned();
+            let original = core.document().owned_text();
             native_select(&mut core, view, range.clone(), reverse);
             text(&mut core, view, "X");
             text(&mut core, view, "Y");
             assert_eq!(
-                core.document().text(),
+                core.document().owned_text(),
                 format!("{}XY{}", &original[..range.start], &original[range.end..])
             );
             for at in range.start..range.start + 2 {

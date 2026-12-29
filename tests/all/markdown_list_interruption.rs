@@ -64,7 +64,7 @@ fn numbered_child_above_one_requires_a_paragraph_separator() {
         ),
     ] {
         let document = open(source.as_bytes(), Format::Markdown);
-        assert_eq!(document.text(), expected, "{source:?}");
+        assert_eq!(document.owned_text(), expected, "{source:?}");
         let actual = document
             .projection()
             .blocks()
@@ -87,18 +87,18 @@ fn literal_numbered_continuation_edits_reopen_and_restore_exact_bytes() {
         "> - parent\n>   4. child\n> - tail",
     ] {
         let original = open(source.as_bytes(), Format::Markdown);
-        for at in 0..original.text().len() {
+        for at in 0..original.text_len() {
             for delete in [false, true] {
                 let mut document = open(source.as_bytes(), Format::Markdown);
                 let end = at + usize::from(delete);
-                let mut expected = original.text().to_owned();
+                let mut expected = original.owned_text();
                 expected.replace_range(at..end, if delete { "" } else { "X" });
                 document
                     .replace(at..end, if delete { "" } else { "X" })
                     .unwrap_or_else(|error| panic!("{source:?}, {at}..{end}: {error:?}"));
-                assert_eq!(document.text(), expected);
+                assert_eq!(document.owned_text(), expected);
                 let edited = document.source_bytes();
-                assert_eq!(open(&edited, Format::Markdown).text(), expected);
+                assert_eq!(open(&edited, Format::Markdown).owned_text(), expected);
                 assert!(document.undo());
                 assert_eq!(document.source_bytes(), source.as_bytes());
                 assert!(document.redo());
@@ -123,7 +123,7 @@ fn literal_numbered_continuation_native_and_vim_commands_preserve_semantics() {
         ] {
             let mut core = Core::new(open(source.as_bytes(), Format::Markdown));
             let view = core.add_view(MockTextMeasurementProvider::new(), 700., 500.);
-            let at = core.document().text().find("4. child").unwrap();
+            let at = core.document().owned_text().find("4. child").unwrap();
             core.handle(
                 view,
                 CoreEvent::PlaceCursor {
@@ -139,8 +139,8 @@ fn literal_numbered_continuation_native_and_vim_commands_preserve_semantics() {
             }
             let edited = core.document().source_bytes();
             assert_eq!(
-                open(&edited, Format::Markdown).text(),
-                core.document().text(),
+                open(&edited, Format::Markdown).owned_text(),
+                core.document().owned_text(),
                 "{action:?}"
             );
             if edited != source.as_bytes() {
@@ -183,7 +183,7 @@ fn unindent_repairs_retained_numbered_children_with_original_encoding_and_quotes
             file_format,
         )
         .unwrap();
-        let at = document.text().find("first").unwrap();
+        let at = document.owned_text().find("first").unwrap();
         let transaction = document.prepare_list_indent(at..at, true).unwrap();
         document.commit_model_transaction(transaction).unwrap();
         let edited = document.source_bytes();
@@ -194,7 +194,7 @@ fn unindent_repairs_retained_numbered_children_with_original_encoding_and_quotes
             file_format,
         )
         .unwrap();
-        assert_eq!(reopened.text(), document.text());
+        assert_eq!(reopened.owned_text(), document.owned_text());
         let levels = reopened
             .projection()
             .blocks()
@@ -235,7 +235,7 @@ fn grammar_owned_list_markers_preserve_literal_continuations_and_nested_items() 
         ("- a\n  > - b\n  >   c\n", "a\nb c", vec![0, 1]),
     ] {
         let document = open(source.as_bytes(), Format::Markdown);
-        if document.text() != expected { failures.push(format!("{source:?}: text {:?}, expected {expected:?}", document.text())); }
+        if document.owned_text() != expected { failures.push(format!("{source:?}: text {:?}, expected {expected:?}", document.owned_text())); }
         let actual = document.projection().blocks().iter().filter_map(|block| {
             if let BlockKind::ListItem { level, .. } = block.kind { Some(level) } else { None }
         }).collect::<Vec<_>>();
@@ -254,14 +254,14 @@ fn grammar_owned_quote_context_keeps_lazy_prose_and_retires_at_real_blocks() {
         ("- ```\n  code\n  ```\n\n> quote\n", "code\nquote", vec![0, 1]),
     ] {
         let document = open(source.as_bytes(), Format::Markdown);
-        assert_eq!(document.text(), expected, "{source:?}");
+        assert_eq!(document.owned_text(), expected, "{source:?}");
         assert_eq!(document.projection().blocks().iter().map(|block| block.quote_depth).collect::<Vec<_>>(), depths, "{source:?}");
-        let at = document.text().len() - 1;
+        let at = document.text_len() - 1;
         let mut edited = open(source.as_bytes(), Format::Markdown);
         edited.replace(at..at, "X").unwrap();
         let saved = edited.source_bytes();
         let fresh = open(&saved, Format::Markdown);
-        assert_eq!(edited.text(), fresh.text(), "{source:?}");
+        assert_eq!(edited.owned_text(), fresh.owned_text(), "{source:?}");
         assert_eq!(edited.projection().blocks().iter().map(|block| (&block.kind, block.quote_depth)).collect::<Vec<_>>(), fresh.projection().blocks().iter().map(|block| (&block.kind, block.quote_depth)).collect::<Vec<_>>());
         assert!(edited.undo());
         assert_eq!(edited.source_bytes(), source.as_bytes());

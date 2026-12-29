@@ -65,7 +65,7 @@ fn history_navigation_restores_exact_source_and_interpretation_metadata() {
     let converted_evidence = document.line_ending_evidence();
     assert_ne!(converted, original);
     assert_eq!(document.file_format(), FileFormat::Mac);
-    assert_eq!(document.text(), "one\ntwo");
+    assert_eq!(document.owned_text(), "one\ntwo");
 
     document.try_undo().unwrap();
     assert_eq!(document.source_bytes(), original);
@@ -79,7 +79,7 @@ fn history_navigation_restores_exact_source_and_interpretation_metadata() {
     assert_eq!(document.source_bytes(), converted);
     assert_eq!(document.file_format(), FileFormat::Mac);
     assert_eq!(document.line_ending_evidence(), converted_evidence);
-    assert_eq!(document.text(), "one\ntwo");
+    assert_eq!(document.owned_text(), "one\ntwo");
 }
 
 #[test]

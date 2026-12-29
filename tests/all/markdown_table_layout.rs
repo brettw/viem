@@ -55,7 +55,7 @@ fn audit_caret(core: &viem_core::Core<MockTextMeasurementProvider>, view: viem_c
             panic!(
                 "caret {}: {error:?}; text {:?}; rows {:?}",
                 commands.cursor(),
-                core.document().text(),
+                core.document().owned_text(),
                 snapshot
                     .rows
                     .iter()
@@ -171,7 +171,7 @@ fn audit_empty_table_word_motion_always_has_geometry() {
         let mut core = viem_core::Core::new(document(source, Format::Markdown));
         let view = core.add_view(MockTextMeasurementProvider::new(), 700., 400.);
         for (at, key) in [(1, Key::WordRight), (5, Key::WordLeft)] {
-            if at > core.document().text().len() {
+            if at > core.document().text_len() {
                 continue;
             }
             audit_place(&mut core, view, at);
@@ -191,7 +191,7 @@ fn audit_markdown_demo_table_navigation_keeps_current_caret_geometry() {
             let view = core.add_view(MockTextMeasurementProvider::new(), width, 300.);
             core.handle(view, viem_core::CoreEvent::SetLineMode(line_mode))
                 .unwrap();
-            let text = core.document().text();
+            let text = core.document().owned_text();
             let mut offsets = Vec::new();
             for table in core.document().projection().tables() {
                 for row in &table.rows {
@@ -355,7 +355,7 @@ fn audit_narrow_nested_table_insert_and_row_delete_recover_on_resize() {
         },
     )
     .unwrap();
-    assert_eq!(core.document().text(), "1\n2");
+    assert_eq!(core.document().owned_text(), "1\n2");
     let grid = &core.document().projection().tables()[0];
     assert!(grid.html.is_some());
     assert_eq!(
@@ -406,7 +406,7 @@ fn typing_in_an_auto_sized_cell_never_wraps_while_the_grid_fits() {
                 audit_key(&mut core, view, Key::Char(ch));
                 let snapshot = core.layout(view).unwrap().snapshot().unwrap();
                 let target = &core.document().projection().tables()[0].rows[row].cells[1];
-                assert_eq!(&core.document().text()[target.range.clone()], &phrase[..=i]);
+                assert_eq!(&core.document().owned_text()[target.range.clone()], &phrase[..=i]);
                 let lines: Vec<_> = snapshot
                     .rows
                     .iter()
@@ -868,7 +868,7 @@ fn late_styled_and_punctuation_edits_parse_only_the_affected_table_row() {
         );
         document.commit_model_transaction(prepared).unwrap();
         let fresh = Document::from_bytes(document.source_bytes(), Encoding::Utf8, format).unwrap();
-        assert_eq!(document.text(), fresh.text());
+        assert_eq!(document.owned_text(), fresh.owned_text());
         for index in [0, 8999, 9000, 9001, 10000] {
             let actual = &document.projection().tables()[0].rows[index];
             let expected = &fresh.projection().tables()[0].rows[index];

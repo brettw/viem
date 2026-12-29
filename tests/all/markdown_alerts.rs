@@ -60,7 +60,7 @@ fn top_level_markers_are_hidden_case_insensitively_and_nested_markers_stay_liter
         ("- > [!NOTE]\n  > body", "[!NOTE] body", vec![None]),
     ] {
         let document = document(source);
-        assert_eq!(document.text(), text, "{source:?}");
+        assert_eq!(document.owned_text(), text, "{source:?}");
         assert_eq!(alerts(&document), expected, "{source:?}");
         assert_eq!(document.source_bytes(), source.as_bytes());
     }
@@ -94,11 +94,11 @@ fn choosing_a_kind_quotes_prose_and_rewrites_or_removes_markers_with_exact_undo(
         ("plain", 0, None, "> plain"),
     ] {
         let (mut core, view) = open(source);
-        let text = core.document().text().to_owned();
+        let text = core.document().owned_text();
         place(&mut core, view, at);
         set_alert(&mut core, view, kind);
         assert_eq!(core.document().source_bytes(), after.as_bytes(), "{source:?} {kind:?}");
-        assert_eq!(core.document().text(), text, "{source:?}");
+        assert_eq!(core.document().owned_text(), text, "{source:?}");
         let quote = core.document().projection().blocks()[0].containers[0].container.clone();
         assert_eq!((quote.kind, quote.alert), (ContainerKind::Quote, kind), "{source:?}");
         undo_all(&mut core, view, source);
@@ -143,7 +143,7 @@ fn choosing_a_kind_in_a_top_level_list_quotes_the_list_with_exact_undo() {
         ("> - a\n>   - b", 2..2, "> [!NOTE]\n> - a\n>   - b", vec![note; 2]),
     ] {
         let (mut core, view) = open(source);
-        let text = core.document().text().to_owned();
+        let text = core.document().owned_text();
         place(&mut core, view, range.start);
         if !range.is_empty() {
             core.handle_with_layout(view, CoreEvent::PlaceCursor {
@@ -154,7 +154,7 @@ fn choosing_a_kind_in_a_top_level_list_quotes_the_list_with_exact_undo() {
         assert!(core.can_set_alert(view).unwrap(), "{source:?}");
         set_alert(&mut core, view, Some(AlertKind::Note));
         assert_eq!(String::from_utf8_lossy(&core.document().source_bytes()), after, "{source:?}");
-        assert_eq!(core.document().text(), text, "{source:?}");
+        assert_eq!(core.document().owned_text(), text, "{source:?}");
         assert_eq!(alerts(core.document()), expected, "{source:?}");
         undo_all(&mut core, view, source);
     }
@@ -166,12 +166,12 @@ fn a_first_line_that_cannot_interrupt_the_marker_paragraph_is_separated_from_it(
     // definition would otherwise continue the marker line as paragraph text.
     for source in ["> 2. two", "> -", ">     code", "> [x]: /url\n> [x]"] {
         let (mut core, view) = open(source);
-        let text = core.document().text().to_owned();
+        let text = core.document().owned_text();
         place(&mut core, view, 0);
         set_alert(&mut core, view, Some(AlertKind::Note));
         let after = format!("> [!NOTE]\n>\n{source}");
         assert_eq!(String::from_utf8_lossy(&core.document().source_bytes()), after, "{source:?}");
-        assert_eq!(core.document().text(), text, "{source:?}");
+        assert_eq!(core.document().owned_text(), text, "{source:?}");
         assert!(alerts(core.document()).iter().all(|alert| *alert == Some(Some(AlertKind::Note))), "{source:?}");
         set_alert(&mut core, view, None);
         assert_eq!(core.document().source_bytes(), source.as_bytes(), "clearing removes the separator");
@@ -186,7 +186,7 @@ fn an_alert_on_a_later_ordered_item_splits_it_from_the_list() {
     place(&mut core, view, 4);
     assert!(core.can_set_alert(view).unwrap());
     set_alert(&mut core, view, Some(AlertKind::Note));
-    assert_eq!(core.document().text(), "one\ntwo");
+    assert_eq!(core.document().owned_text(), "one\ntwo");
     assert_eq!(alerts(core.document()), vec![None, Some(Some(AlertKind::Note))]);
     undo_all(&mut core, view, source);
 }
@@ -198,7 +198,7 @@ fn removing_quote_treatment_from_the_first_paragraph_removes_the_marker() {
         place(&mut core, view, at);
         let expected = core.list_selection_identity(view).unwrap();
         core.handle_with_layout(view, CoreEvent::SetBlockQuote { expected, enabled: false }).unwrap();
-        assert_eq!(core.document().text(), "one\ntwo");
+        assert_eq!(core.document().owned_text(), "one\ntwo");
         let after = String::from_utf8(core.document().source_bytes().to_vec()).unwrap();
         undo_all(&mut core, view, source);
         after
@@ -294,7 +294,7 @@ fn clipboard_fragments_keep_the_alert_marker_and_leave_the_donor_intact() {
     // alert here is copied as complete blocks after one.
     let source = "before\n\n> [!TIP]\n> one\n>\n> two\n\nafter";
     let donor = document(source);
-    let fragment = donor.clipboard_fragment(0..donor.text().find("\nafter").unwrap()).unwrap();
+    let fragment = donor.clipboard_fragment(0..donor.owned_text().find("\nafter").unwrap()).unwrap();
     let value: serde_json::Value = serde_json::from_str(fragment.json()).unwrap();
     let fragment = ClipboardFragment::from_json(fragment.json(), value["plain_text"].as_str().unwrap()).unwrap();
     let context = ClipboardCommandContext::new().with_read(ClipboardSnapshot::new(
@@ -307,7 +307,7 @@ fn clipboard_fragments_keep_the_alert_marker_and_leave_the_donor_intact() {
     let result = commands.handle_with_clipboard_context(&mut target,
         InputEvent::Key(Key::PasteClipboard), &context).unwrap();
     assert_eq!(result.status, CommandStatus::Complete);
-    assert_eq!(target.text(), "before\none\ntwo");
+    assert_eq!(target.owned_text(), "before\none\ntwo");
     let tip = Some(Some(AlertKind::Tip));
     assert_eq!(alerts(&target), vec![None, tip, tip], "{:?}", String::from_utf8_lossy(&target.source_bytes()));
     let reopened = Document::from_bytes(target.source_bytes(), Encoding::Utf8, Format::Markdown).unwrap();
@@ -336,7 +336,7 @@ fn preview_edits_inside_alerts_match_plain_quotes_without_stranding_the_marker()
             core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(*key))).unwrap();
         }
         let after = (String::from_utf8(core.document().source_bytes().to_vec()).unwrap(),
-            core.document().text().to_owned(), alerts(core.document()));
+            core.document().owned_text(), alerts(core.document()));
         undo_all(&mut core, view, source);
         after
     };
@@ -383,7 +383,7 @@ fn preview_switching_keeps_alert_source_and_shows_the_marker_only_in_code() {
             document: document.id(), revision: document.revision(), target }).unwrap();
         assert!(prepared.summary().source_patches().is_empty());
         document.commit_model_transaction(prepared).unwrap();
-        assert_eq!(document.text(), text);
+        assert_eq!(document.owned_text(), text);
         assert_eq!(alerts(&document), expected);
         assert_eq!(document.source_bytes(), source.as_bytes());
     }
@@ -395,7 +395,7 @@ fn alert_edits_beside_a_large_suffix_reproject_locally() {
     for count in [64, 640] {
         let source = format!("> [!NOTE]\n> one\n>\n> two\n\nGuard\n\n{}", "Unrelated paragraph.\n\n".repeat(count));
         let (mut core, view) = open(&source);
-        let at = core.document().text().find("two").unwrap();
+        let at = core.document().owned_text().find("two").unwrap();
         place(&mut core, view, at);
         let (_, typing) = measure_document_work(|| {
             for key in [Key::Char('i'), Key::Char('X'), Key::Escape] {
@@ -424,7 +424,7 @@ fn empty_alert_bodies_project_once_whatever_follows_the_marker() {
         ("> [!NOTE]\n\n> [!TIP]\n> x", "\nx", vec![note, Some(Some(AlertKind::Tip))]),
     ] {
         let document = document(source);
-        assert_eq!(document.text(), text, "{source:?}");
+        assert_eq!(document.owned_text(), text, "{source:?}");
         assert_eq!(alerts(&document), expected, "{source:?}");
     }
 }
@@ -438,16 +438,17 @@ fn choosing_a_kind_on_a_blank_paragraph_creates_an_editable_empty_alert() {
         ("\n\nafter", 0, "> [!NOTE]\n> \n\nafter"),
     ] {
         let (mut core, view) = open(source);
-        let text = core.document().text().to_owned();
+        let text = core.document().owned_text();
         place(&mut core, view, at);
         set_alert(&mut core, view, Some(AlertKind::Note));
         assert_eq!(String::from_utf8_lossy(&core.document().source_bytes()), after, "{source:?}");
-        assert_eq!(core.document().text(), text, "{source:?}");
+        assert_eq!(core.document().owned_text(), text, "{source:?}");
         for key in [Key::Char('i'), Key::Char('X'), Key::Escape] {
             core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(key))).unwrap();
         }
+        let typed_text = core.document().owned_text();
         let typed = core.document().projection().blocks().iter()
-            .find(|block| core.document().text()[block.range.clone()] == *"X").unwrap();
+            .find(|block| typed_text[block.range.clone()] == *"X").unwrap();
         assert_eq!(typed.containers[0].container.alert, Some(AlertKind::Note), "{source:?}");
         undo_all(&mut core, view, source);
     }

@@ -283,12 +283,12 @@ mod tests {
         assert_eq!(ex(&mut core, id, ":set fo+=r"), CommandStatus::Complete);
         keys(&mut core, id, "A");
         event(&mut core, id, InputEvent::Key(Key::Enter));
-        assert_eq!(core.document.text(), "/*\n * \n");
+        assert_eq!(core.document.owned_text(), "/*\n * \n");
         event(&mut core, id, InputEvent::text("/"));
-        assert_eq!(core.document.text(), "/*\n */\n");
+        assert_eq!(core.document.owned_text(), "/*\n */\n");
         event(&mut core, id, InputEvent::Key(Key::Escape));
         keys(&mut core, id, "u");
-        assert_eq!(core.document.text(), "/*");
+        assert_eq!(core.document.owned_text(), "/*");
     }
 
     #[test]
@@ -298,14 +298,14 @@ mod tests {
         keys(&mut core, id, "2o");
         event(&mut core, id, InputEvent::text("new"));
         event(&mut core, id, InputEvent::Key(Key::Escape));
-        assert_eq!(core.document.text(), "  first\n  new\n  new\n    last");
+        assert_eq!(core.document.owned_text(), "  first\n  new\n  new\n    last");
         keys(&mut core, id, "G.");
         assert_eq!(
-            core.document.text(),
+            core.document.owned_text(),
             "  first\n  new\n  new\n    last\n    new\n    new\n"
         );
         keys(&mut core, id, "u");
-        assert_eq!(core.document.text(), "  first\n  new\n  new\n    last");
+        assert_eq!(core.document.owned_text(), "  first\n  new\n  new\n    last");
     }
 
     #[test]
@@ -314,17 +314,17 @@ mod tests {
         let id = core.add_view(MockTextMeasurementProvider::new(), 400.0, 150.0);
         keys(&mut core, id, "I");
         event(&mut core, id, InputEvent::Key(Key::Tab));
-        assert_eq!(core.document.text(), "    word");
+        assert_eq!(core.document.owned_text(), "    word");
         event(&mut core, id, InputEvent::Key(Key::Backspace));
-        assert_eq!(core.document.text(), "  word");
+        assert_eq!(core.document.owned_text(), "  word");
         event(&mut core, id, InputEvent::Key(Key::Escape));
         keys(&mut core, id, "A");
         event(&mut core, id, InputEvent::Key(Key::Enter));
-        assert_eq!(core.document.text(), "  word\n  \n");
+        assert_eq!(core.document.owned_text(), "  word\n  \n");
         event(&mut core, id, InputEvent::Key(Key::Escape));
-        assert_eq!(core.document.text(), "  word\n\n");
+        assert_eq!(core.document.owned_text(), "  word\n\n");
         keys(&mut core, id, "u");
-        assert_eq!(core.document.text(), "  word");
+        assert_eq!(core.document.owned_text(), "  word");
     }
     #[test]
     fn wrapped_open_above_does_not_insert_indentation_into_preceding_text() {
@@ -337,12 +337,12 @@ mod tests {
         let split = snapshot.rows[1].text_range.start;
         keys(&mut core, id, "jO");
         assert_eq!(
-            core.document.text(),
+            core.document.owned_text(),
             format!("{}\n{}", &original[..split], &original[split..])
         );
         event(&mut core, id, InputEvent::Key(Key::Escape));
         keys(&mut core, id, "u");
-        assert_eq!(core.document.text(), original);
+        assert_eq!(core.document.owned_text(), original);
     }
 
     fn begin_completion(core: &mut Core<MockTextMeasurementProvider>, id: ViewId) {

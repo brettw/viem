@@ -48,15 +48,15 @@ fn a_final_backslash_never_escapes_the_following_cell_pipe() {
         let document = document(&source);
         let table = &document.projection().tables()[0];
         assert!(table.rows[1].cells.iter().all(|cell| !cell.missing));
-        assert!(document.text().contains("abc\\"));
+        assert!(document.owned_text().contains("abc\\"));
     }
     // Typing a backslash at the end of a compact cell is accepted too.
     let (mut core, view) = editor("|a|b|\n|-|-|\n|x|y|\n");
     key(&mut core, view, Key::Char('i'));
-    let at = core.document().text().find('x').unwrap() + 1;
+    let at = core.document().owned_text().find('x').unwrap() + 1;
     place(&mut core, view, at);
     key(&mut core, view, Key::Char('\\'));
-    assert_eq!(core.document().text(), "a\nb\nx\\\ny");
+    assert_eq!(core.document().owned_text(), "a\nb\nx\\\ny");
     assert_eq!(core.document().projection().tables()[0].rows[1].cells.len(), 2);
 }
 
@@ -65,7 +65,7 @@ fn backspace_at_a_cell_start_never_reaches_the_previous_cell() {
     let source = "| A | B |\n| - | - |\n| x | y |\n";
     let (mut core, view) = editor(source);
     key(&mut core, view, Key::Char('i'));
-    let at = core.document().text().find('y').unwrap();
+    let at = core.document().owned_text().find('y').unwrap();
     place(&mut core, view, at);
     for _ in 0..3 {
         key(&mut core, view, Key::Backspace);
@@ -77,7 +77,7 @@ fn backspace_at_a_cell_start_never_reaches_the_previous_cell() {
 #[test]
 fn visual_put_over_cells_ends_in_normal_and_keeps_the_replaced_cells() {
     let (mut core, view) = editor("| A | B |\n| - | - |\n| x | y |\n");
-    let at = core.document().text().find('x').unwrap();
+    let at = core.document().owned_text().find('x').unwrap();
     place(&mut core, view, at);
     key(&mut core, view, Key::Char('y'));
     key(&mut core, view, Key::Char('l'));
@@ -86,7 +86,7 @@ fn visual_put_over_cells_ends_in_normal_and_keeps_the_replaced_cells() {
         Some(TableSelectionExtent { table, anchor_row: 1, anchor_column: 1, active_row: 1, active_column: 1 }))
         .unwrap();
     key(&mut core, view, Key::Char('p'));
-    assert_eq!(core.document().text(), "A\nB\nx\nx");
+    assert_eq!(core.document().owned_text(), "A\nB\nx\nx");
     assert_eq!(core.command_state(view).unwrap().mode(), Mode::Normal);
     assert_eq!(core.command_state(view).unwrap().register('"').unwrap().text, "y");
 }
@@ -94,7 +94,7 @@ fn visual_put_over_cells_ends_in_normal_and_keeps_the_replaced_cells() {
 #[test]
 fn spreadsheet_text_fills_cells_and_grows_the_table() {
     let (mut core, view) = editor("| A | B |\n| - | - |\n| x | y |\n");
-    let at = core.document().text().find('x').unwrap();
+    let at = core.document().owned_text().find('x').unwrap();
     place(&mut core, view, at);
     let context = ClipboardCommandContext::new().with_read(ClipboardSnapshot::new(
         ClipboardTarget::Clipboard,
@@ -170,7 +170,7 @@ fn appended_cells_follow_the_trailing_pipe() {
 #[test]
 fn inserting_a_row_from_normal_mode_stays_in_normal() {
     let (mut core, view) = editor("| A | B |\n| - | - |\n| x | y |\n");
-    let at = core.document().text().find('x').unwrap();
+    let at = core.document().owned_text().find('x').unwrap();
     place(&mut core, view, at);
     let table = core.document().projection().tables()[0].id;
     core.handle(view, CoreEvent::TableEdit {

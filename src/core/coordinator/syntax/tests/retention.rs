@@ -255,7 +255,7 @@ fn cpp_typing_inherits_preceding_style_in_first_frame_and_exact_empty_result_cor
     }
     assert_eq!(automatic_style_at(&core, 3).as_deref(), Some("syntax:Keyword"));
     core.handle(view, CoreEvent::Input(InputEvent::text("界"))).unwrap();
-    assert_eq!(core.document.text(), "inté界 value = 1;\n");
+    assert_eq!(core.document.owned_text(), "inté界 value = 1;\n");
     assert_eq!(automatic_style_at(&core, 5).as_deref(), Some("syntax:Keyword"),
         "typing after an optimistic run inherits its appearance too");
     assert_eq!(layout_paint_at(&core, view, 5), original_paint);

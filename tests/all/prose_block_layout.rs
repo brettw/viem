@@ -67,7 +67,7 @@ fn rich_defaults_separate_paragraphs_and_code_without_changing_source() {
                 .sum::<f32>(),
             code_indent
         );
-        assert_eq!(document.text(), "Before.\n  one\n\n  two\nAfter.");
+        assert_eq!(document.owned_text(), "Before.\n  one\n\n  two\nAfter.");
         let mut core = Core::new(document);
         let view = core.add_view(MockTextMeasurementProvider::new(), 800., 800.);
         let rows = &core.layout(view).unwrap().snapshot().unwrap().rows;
@@ -142,14 +142,14 @@ fn list_body_indents_are_signed_and_derived_list_styles_do_not_double_the_inset(
         );
         let mut styles = DocumentLayoutStyles::resolve(document.projection()).unwrap();
         styles.paragraphs[0].first_line_indent = indent;
-        let body = document.text().find("First").unwrap();
+        let body = document.owned_text().find("First").unwrap();
         let mut engine = viem_core::layout::LayoutEngine::new(MockTextMeasurementProvider::new());
         let mut view = viem_core::layout::ViewLayout::new(175., 800.);
         engine
             .relayout_styled_text(
                 document.id(),
                 document.revision(),
-                document.text(),
+                &document.owned_text(),
                 styles,
                 &mut view,
             )
@@ -182,7 +182,7 @@ fn list_body_indents_are_signed_and_derived_list_styles_do_not_double_the_inset(
     let mut blocks = projection.blocks().to_vec();
     blocks[0].style = "CustomList".into();
     let styles = DocumentLayoutStyles::resolve_input(DocumentStyleInput {
-        text: projection.text(),
+        text: &projection.owned_text(),
         blocks: &blocks,
         style_spans: projection.style_spans(),
         style_sheet: &sheet,
@@ -209,7 +209,7 @@ fn wrapped_list_labels_hang_and_end_of_row_is_stable_through_edit_and_undo() {
     ] {
         let mut core = Core::new(open(source, format));
         let view = core.add_view(MockTextMeasurementProvider::new(), 175., 800.);
-        let before = core.document().text().to_owned();
+        let before = core.document().owned_text();
         let body_start = before.find("First").unwrap();
         let snapshot = core.layout(view).unwrap().snapshot().unwrap();
         let first = &snapshot.rows[0];
@@ -226,7 +226,7 @@ fn wrapped_list_labels_hang_and_end_of_row_is_stable_through_edit_and_undo() {
         core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape))).unwrap();
         let mut expected = before.clone();
         expected.insert_str(row_end, "XYZ");
-        assert_eq!(core.document().text(), expected, "{format:?}");
+        assert_eq!(core.document().owned_text(), expected, "{format:?}");
         keys(&mut core, view, "u");
         assert_eq!(core.document().source_bytes(), source.as_bytes());
         core.handle(view, CoreEvent::Resize {width: 130., height: 800.}).unwrap();

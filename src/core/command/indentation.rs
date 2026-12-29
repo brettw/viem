@@ -772,17 +772,17 @@ mod tests {
         let mut c = CommandInterpreter::new();
         keys(&mut c, &mut d, "A");
         key(&mut c, &mut d, Key::Enter);
-        assert_eq!(d.text(), "  text\n  \n");
+        assert_eq!(d.owned_text(), "  text\n  \n");
         key(&mut c, &mut d, Key::Escape);
-        assert_eq!(d.text(), "  text\n\n");
+        assert_eq!(d.owned_text(), "  text\n\n");
         keys(&mut c, &mut d, "u");
-        assert_eq!(d.text(), "  text");
+        assert_eq!(d.owned_text(), "  text");
         keys(&mut c, &mut d, "o");
         key(&mut c, &mut d, Key::Enter);
-        assert_eq!(d.text(), "  text\n\n  \n");
+        assert_eq!(d.owned_text(), "  text\n\n  \n");
         key(&mut c, &mut d, Key::Tab);
         key(&mut c, &mut d, Key::Escape);
-        assert_eq!(d.text(), "  text\n\n    \n");
+        assert_eq!(d.owned_text(), "  text\n\n    \n");
     }
     #[test]
     fn tabs_backspace_and_inherited_options() {
@@ -794,9 +794,9 @@ mod tests {
         for _ in 0..3 {
             key(&mut c, &mut d, Key::Tab);
         }
-        assert_eq!(d.text(), "\t ");
+        assert_eq!(d.owned_text(), "\t ");
         key(&mut c, &mut d, Key::Backspace);
-        assert_eq!(d.text(), "      ");
+        assert_eq!(d.owned_text(), "      ");
         key(&mut c, &mut d, Key::Escape);
         ex(&mut c, &mut d, "set sw< sts< et<");
         c.set_indentation_defaults(IndentationOptions {
@@ -818,10 +818,10 @@ mod tests {
         .unwrap();
         keys(&mut c, &mut d, "A");
         key(&mut c, &mut d, Key::Backspace);
-        assert_eq!(d.text(), "      ");
+        assert_eq!(d.owned_text(), "      ");
         key(&mut c, &mut d, Key::Escape);
         keys(&mut c, &mut d, "u");
-        assert_eq!(d.text(), "\t");
+        assert_eq!(d.owned_text(), "\t");
     }
     #[test]
     fn comments_share_profiles_and_preserve_leader_and_star_convention() {
@@ -841,7 +841,7 @@ mod tests {
             c.set_reflow_language(Some("cpp".into()));
             keys(&mut c, &mut d, "A");
             key(&mut c, &mut d, Key::Enter);
-            assert_eq!(d.text(), format!("{expected}\n"));
+            assert_eq!(d.owned_text(), format!("{expected}\n"));
         }
         let mut d = Document::from_bytes(b"/*".to_vec(), Encoding::Utf8, Format::Code).unwrap();
         let mut c = CommandInterpreter::new();
@@ -850,10 +850,10 @@ mod tests {
         keys(&mut c, &mut d, "A");
         key(&mut c, &mut d, Key::Enter);
         keys(&mut c, &mut d, "/");
-        assert_eq!(d.text(), "/*\n */\n");
+        assert_eq!(d.owned_text(), "/*\n */\n");
         key(&mut c, &mut d, Key::Escape);
         keys(&mut c, &mut d, "u");
-        assert_eq!(d.text(), "/*");
+        assert_eq!(d.owned_text(), "/*");
     }
     #[test]
     fn counted_open_and_dot_recompute_context_and_group_undo() {
@@ -861,13 +861,13 @@ mod tests {
         let mut c = CommandInterpreter::new();
         keys(&mut c, &mut d, "2ox");
         key(&mut c, &mut d, Key::Escape);
-        assert_eq!(d.text(), "  a\n  x\n  x\n    b");
+        assert_eq!(d.owned_text(), "  a\n  x\n  x\n    b");
         keys(&mut c, &mut d, "G.");
-        assert_eq!(d.text(), "  a\n  x\n  x\n    b\n    x\n    x\n");
+        assert_eq!(d.owned_text(), "  a\n  x\n  x\n    b\n    x\n    x\n");
         keys(&mut c, &mut d, "u");
-        assert_eq!(d.text(), "  a\n  x\n  x\n    b");
+        assert_eq!(d.owned_text(), "  a\n  x\n  x\n    b");
         keys(&mut c, &mut d, "u");
-        assert_eq!(d.text(), "  a\n    b");
+        assert_eq!(d.owned_text(), "  a\n    b");
     }
 
     #[test]
@@ -884,7 +884,7 @@ mod tests {
         c.install_buffer_state(&changed);
         c.install_buffer_state(&initial);
         keys(&mut c, &mut d, "/");
-        assert_eq!(d.text(), "/*\n * /\n");
+        assert_eq!(d.owned_text(), "/*\n * /\n");
     }
     #[test]
     fn shifts_tabs_registers_and_visual_counts() {
@@ -892,14 +892,14 @@ mod tests {
         let mut c = CommandInterpreter::new();
         ex(&mut c, &mut d, "set ts=8 sw=2 noet");
         keys(&mut c, &mut d, "<<");
-        assert_eq!(d.text(), "      a\n b");
+        assert_eq!(d.owned_text(), "      a\n b");
         keys(&mut c, &mut d, "u");
-        assert_eq!(d.text(), "\ta\n b");
+        assert_eq!(d.owned_text(), "\ta\n b");
         keys(&mut c, &mut d, "ggVj2>");
-        assert_eq!(d.text(), "\t    a\n     b");
+        assert_eq!(d.owned_text(), "\t    a\n     b");
         assert!(c.register('"').is_none_or(|value| value.text.is_empty()));
         keys(&mut c, &mut d, "u");
-        assert_eq!(d.text(), "\ta\n b");
+        assert_eq!(d.owned_text(), "\ta\n b");
     }
     #[test]
     fn insert_control_shifts_zero_and_caret_forms_repeat_and_undo() {
@@ -907,22 +907,22 @@ mod tests {
         let mut c = CommandInterpreter::new();
         keys(&mut c, &mut d, "I");
         key(&mut c, &mut d, Key::Ctrl('t'));
-        assert_eq!(d.text(), "    text");
+        assert_eq!(d.owned_text(), "    text");
         key(&mut c, &mut d, Key::Ctrl('d'));
-        assert_eq!(d.text(), "  text");
+        assert_eq!(d.owned_text(), "  text");
         keys(&mut c, &mut d, "^");
         key(&mut c, &mut d, Key::Ctrl('d'));
-        assert_eq!(d.text(), "text");
+        assert_eq!(d.owned_text(), "text");
         key(&mut c, &mut d, Key::Enter);
-        assert_eq!(d.text(), "\n  text");
+        assert_eq!(d.owned_text(), "\n  text");
         key(&mut c, &mut d, Key::Escape);
         keys(&mut c, &mut d, "u");
-        assert_eq!(d.text(), "   text");
+        assert_eq!(d.owned_text(), "   text");
         keys(&mut c, &mut d, "I0");
         key(&mut c, &mut d, Key::Ctrl('d'));
-        assert_eq!(d.text(), "text");
+        assert_eq!(d.owned_text(), "text");
         key(&mut c, &mut d, Key::Enter);
-        assert_eq!(d.text(), "\ntext");
+        assert_eq!(d.owned_text(), "\ntext");
     }
     #[test]
     fn paste_preserves_literal_whitespace_and_never_continues_comments() {
@@ -933,10 +933,10 @@ mod tests {
         keys(&mut c, &mut d, "A");
         c.handle(&mut d, InputEvent::text("\n\tnew\n  tail"))
             .unwrap();
-        assert_eq!(d.text(), "// old\n\tnew\n  tail");
+        assert_eq!(d.owned_text(), "// old\n\tnew\n  tail");
         key(&mut c, &mut d, Key::Escape);
         keys(&mut c, &mut d, "u");
-        assert_eq!(d.text(), "// old");
+        assert_eq!(d.owned_text(), "// old");
     }
     #[test]
     fn replace_tab_and_enter_backspace_restore_the_whole_semantic_key() {
@@ -945,13 +945,13 @@ mod tests {
         c.set_cursor(&d, 2);
         keys(&mut c, &mut d, "R");
         key(&mut c, &mut d, Key::Tab);
-        assert_eq!(d.text(), "    c");
+        assert_eq!(d.owned_text(), "    c");
         key(&mut c, &mut d, Key::Backspace);
-        assert_eq!(d.text(), "  abc");
+        assert_eq!(d.owned_text(), "  abc");
         key(&mut c, &mut d, Key::Enter);
-        assert_eq!(d.text(), "  \n  abc");
+        assert_eq!(d.owned_text(), "  \n  abc");
         key(&mut c, &mut d, Key::Backspace);
-        assert_eq!(d.text(), "  abc");
+        assert_eq!(d.owned_text(), "  abc");
         assert_eq!(c.cursor(), 2);
         key(&mut c, &mut d, Key::Escape);
         let mut d = Document::new("  one  two");
@@ -959,15 +959,15 @@ mod tests {
         c.set_cursor(&d, 5);
         keys(&mut c, &mut d, "R");
         key(&mut c, &mut d, Key::Enter);
-        assert_eq!(d.text(), "  one\n  two");
+        assert_eq!(d.owned_text(), "  one\n  two");
         key(&mut c, &mut d, Key::Backspace);
-        assert_eq!(d.text(), "  one  two");
+        assert_eq!(d.owned_text(), "  one  two");
         assert_eq!(c.cursor(), 5);
         let mut d = Document::new("\tabc"); let mut c = CommandInterpreter::new();
         c.set_indentation_defaults(IndentationOptions { tabstop: 8, expandtab: false, ..Default::default() }).unwrap();
         c.set_cursor(&d, 1); keys(&mut c, &mut d, "R");
         key(&mut c, &mut d, Key::Enter); key(&mut c, &mut d, Key::Backspace);
-        assert_eq!(d.text(), "\tabc");
+        assert_eq!(d.owned_text(), "\tabc");
         assert_eq!(c.cursor(), 1);
     }
 
@@ -987,7 +987,7 @@ mod tests {
             keys(&mut c, &mut d, "A");
             key(&mut c, &mut d, Key::Enter);
             let expected = format!("{source}\n{prefix}\n");
-            assert_eq!(d.text(), expected);
+            assert_eq!(d.owned_text(), expected);
         }
         let mut d = Document::from_bytes(
             b"const char *s = \"/*\";\n * ordinary".to_vec(),
@@ -1000,7 +1000,7 @@ mod tests {
         c.set_reflow_language(Some("cpp".into()));
         keys(&mut c, &mut d, "GA");
         key(&mut c, &mut d, Key::Enter);
-        assert_eq!(d.text(), "const char *s = \"/*\";\n * ordinary\n \n");
+        assert_eq!(d.owned_text(), "const char *s = \"/*\";\n * ordinary\n \n");
     }
 
     #[test]
@@ -1017,9 +1017,9 @@ mod tests {
             keys(&mut c, &mut d, "i");
             key(&mut c, &mut d, Key::Enter);
             key(&mut c, &mut d, Key::Escape);
-            assert_eq!(d.text(), expected);
+            assert_eq!(d.owned_text(), expected);
             keys(&mut c, &mut d, "u");
-            assert_eq!(d.text(), "  one  two");
+            assert_eq!(d.owned_text(), "  one  two");
         }
     }
 
@@ -1036,7 +1036,7 @@ mod tests {
         other.install_buffer_state(&c.export_buffer_state());
         assert_eq!(other.indentation_options().tabstop, 8);
         assert!(!other.indentation_options().autoindent);
-        assert_eq!(d.text(), "unchanged");
+        assert_eq!(d.owned_text(), "unchanged");
     }
 
     #[test]

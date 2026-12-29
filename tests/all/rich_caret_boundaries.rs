@@ -18,7 +18,7 @@ fn every_visible_rich_caret_boundary_accepts_typing_with_either_affinity() {
     let mut failures = Vec::new();
     for (format, source) in fixtures {
         let original = document(format, source);
-        for at in (0..=original.text().len()).filter(|at| original.text_point(*at).is_ok()) {
+        for at in (0..=original.text_len()).filter(|at| original.text_point(*at).is_ok()) {
             for affinity in [BoundaryAffinity::Upstream, BoundaryAffinity::Downstream] {
                 for input in ["X", " ", "é"] {
                     let mut core = Core::new(document(format, source));
@@ -52,9 +52,9 @@ fn every_visible_rich_caret_boundary_accepts_typing_with_either_affinity() {
                         ));
                         continue;
                     }
-                    let mut expected = original.text().to_owned();
+                    let mut expected = original.owned_text();
                     expected.insert_str(at, input);
-                    let actual = core.document().text();
+                    let actual = core.document().owned_text();
                     // HTML's authored edge spaces intentionally use NBSP.
                     assert_eq!(
                         actual.replace('\u{a0}', " "),
@@ -63,7 +63,7 @@ fn every_visible_rich_caret_boundary_accepts_typing_with_either_affinity() {
                     );
                     assert_eq!(
                         core.command_state(view).unwrap().cursor(),
-                        at + actual.len() - original.text().len()
+                        at + actual.len() - original.text_len()
                     );
                     core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape)))
                         .unwrap();
@@ -86,7 +86,7 @@ fn upstream_markdown_list_code_start_inserts_inside_the_fence() {
     let source = "- ```\n  A\n  ```";
     for (input, encoded) in [("X", "X"), (" ", " "), ("é", "é")] {
         let mut doc = document(Format::Markdown, source);
-        let before = doc.text().to_owned();
+        let before = doc.owned_text();
         let payload = FormattedTextPayload::new(&doc.hard_line_snapshot(), input, vec![]).unwrap();
         let prepared = doc
             .prepare_formatted_payload_request(FormattedPayloadEditRequest::new(
@@ -101,7 +101,7 @@ fn upstream_markdown_list_code_start_inserts_inside_the_fence() {
         assert_eq!(patches[0].range(), 8..8);
         assert_eq!(patches[0].replacement(), encoded.as_bytes());
         doc.commit_model_transaction(prepared).unwrap();
-        assert_eq!(doc.text(), format!("{input}{before}"));
+        assert_eq!(doc.owned_text(), format!("{input}{before}"));
         assert_eq!(
             doc.source_bytes(),
             format!("- ```\n  {encoded}A\n  ```").as_bytes()
@@ -109,7 +109,7 @@ fn upstream_markdown_list_code_start_inserts_inside_the_fence() {
         assert!(doc.undo());
         assert_eq!(doc.source_bytes(), source.as_bytes());
         assert!(doc.redo());
-        assert_eq!(doc.text(), format!("{input}{before}"));
+        assert_eq!(doc.owned_text(), format!("{input}{before}"));
     }
 }
 
@@ -129,7 +129,7 @@ fn markdown_code_body_edge_payloads_preserve_their_hidden_container_syntax() {
             for input in ["X", " ", "é"] {
                 for after in [false, true] {
                     let mut doc = document(Format::Markdown, source);
-                    let before = doc.text().to_owned();
+                    let before = doc.owned_text();
                     let at = before.find('A').unwrap() + usize::from(after);
                     let source_at = source.find('A').unwrap() + usize::from(after);
                     let mut expected_source = source.to_owned();
@@ -158,13 +158,13 @@ fn markdown_code_body_edge_payloads_preserve_their_hidden_container_syntax() {
                         "{source:?} at {at} {affinity:?} {input:?}"
                     );
                     doc.commit_model_transaction(prepared).unwrap();
-                    assert_eq!(doc.text(), expected_text);
+                    assert_eq!(doc.owned_text(), expected_text);
                     assert_eq!(doc.source_bytes(), expected_source.as_bytes());
                     assert!(doc.undo());
-                    assert_eq!(doc.text(), before);
+                    assert_eq!(doc.owned_text(), before);
                     assert_eq!(doc.source_bytes(), source.as_bytes());
                     assert!(doc.redo());
-                    assert_eq!(doc.text(), expected_text);
+                    assert_eq!(doc.owned_text(), expected_text);
                     assert_eq!(doc.source_bytes(), expected_source.as_bytes());
                 }
             }
@@ -184,13 +184,13 @@ fn empty_code_bodies_preserve_existing_line_endings_and_literal_delimiters() {
     ] {
         let mut doc = document(Format::Markdown, source);
         doc.replace(0..0, "X").unwrap();
-        assert_eq!(doc.text(), "X");
+        assert_eq!(doc.owned_text(), "X");
         assert_eq!(doc.source_bytes(), expected.as_bytes());
     }
     for source in ["```\n\n```", "> ```\n> \n> ```"] {
         let mut doc = document(Format::Markdown, source);
         doc.replace(0..0, "```").unwrap();
-        assert_eq!(doc.text(), "```");
+        assert_eq!(doc.owned_text(), "```");
         assert!(String::from_utf8(doc.source_bytes()).unwrap().starts_with(
             if source.starts_with('>') {
                 "> ````"
@@ -209,7 +209,7 @@ fn empty_insertions_leave_unfinished_source_constructs_byte_exact() {
         (Format::Markdown, "```\n```"),
     ] {
         let mut doc = document(format, source);
-        let end = doc.text().len();
+        let end = doc.text_len();
         doc.replace(end..end, "").unwrap();
         assert_eq!(doc.source_bytes(), source.as_bytes());
     }

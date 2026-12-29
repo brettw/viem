@@ -15,7 +15,7 @@ fn source(tables: usize) -> String {
 }
 
 fn same_table_positions(document: &Document, reopened: &Document) {
-    assert_eq!(document.text(), reopened.text());
+    assert_eq!(document.owned_text(), reopened.owned_text());
     assert_eq!(document.projection().tables().len(), reopened.projection().tables().len());
     for (actual, expected) in document.projection().tables().iter().zip(reopened.projection().tables()) {
         assert_eq!(actual.range, expected.range);
@@ -213,7 +213,7 @@ fn cold_whitespace_paste(
     let reopened = Document::from_bytes_with_file_format(saved.clone(), encoding, Format::Markdown, FileFormat::Dos).unwrap();
     assert_eq!(reopened.source_bytes(), saved);
     for candidate in [&document, &reopened] {
-        assert_eq!(candidate.text(), expected_text);
+        assert_eq!(candidate.owned_text(), expected_text);
         let style = DocumentLayoutStyles::semantic_character_at(candidate.projection(), at + copied.find("double").unwrap(), false).unwrap();
         assert!(style.bold);
     }
@@ -365,7 +365,7 @@ fn empty_paragraph_put_and_enter_keep_whitespace_boundary_work_regional() {
                 assert!(work.clipboard_style_text_bytes < 4096, "{encoding:?} put={put}: {work:?}");
                 assert_eq!(document.source_bytes(), expected);
                 let reopened = Document::from_bytes_with_file_format(expected.clone(), encoding, Format::Markdown, FileFormat::Dos).unwrap();
-                assert_eq!(document.text(), before_text.slice(0..before_text.byte_len()).unwrap());
+                assert_eq!(document.owned_text(), before_text.slice(0..before_text.byte_len()).unwrap());
                 assert_eq!(document.projection().style_spans(), reopened.projection().style_spans());
                 same_table_positions(&document, &reopened);
                 assert_eq!(table_identities(&document), identities_in_tables(&before_tables));

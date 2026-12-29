@@ -34,7 +34,7 @@ fn progressive_cells_match_complete_shaping_across_fragment_boundaries() {
                 Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, format).unwrap();
             let table = &document.projection().tables()[0];
             let range = table.rows[1].cells[0].range.clone();
-            let spelling = document.text()[range.clone()].to_owned();
+            let spelling = document.owned_text()[range.clone()].to_owned();
             // The ordinary unwrapped text path produces a complete reference;
             // it does not use table measurement or table fragment placement.
             let literal = Document::from_bytes(

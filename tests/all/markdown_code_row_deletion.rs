@@ -80,7 +80,7 @@ fn code_tail_deletion_preserves_encodings_source_and_join_policy() {
                     "{fixture:?} {command}"
                 );
                 let reopened = fixture.open(expected);
-                assert_eq!(core.document().text(), reopened.text());
+                assert_eq!(core.document().owned_text(), reopened.owned_text());
                 // Encoding and line endings must not change caret containment:
                 // deleting only code rows stays at the surviving code tail.
                 let code_end = core.document().projection().blocks()[0].range.end;
@@ -108,7 +108,7 @@ fn code_tail_deletion_preserves_encodings_source_and_join_policy() {
         core.document().projection().blocks()[0].style.0,
         "Code Block"
     );
-    assert!(core.document().text().ends_with("Following"));
+    assert!(core.document().owned_text().ends_with("Following"));
 }
 
 #[test]
@@ -132,7 +132,7 @@ fn deleting_bottom_code_rows_keeps_following_paragraph_outside() {
             let Some(code) = core.document().projection().blocks().iter().find(|block| block.style.0 == "Code Block") else { continue; };
             let code_end = code.range.end;
             let original_owner = code.clone();
-            let before_text = core.document().text().to_owned();
+            let before_text = core.document().owned_text();
             let snapshot = core.layout(view).unwrap().snapshot().unwrap();
             let index = snapshot.rows.iter().position(|row| row.text_range.end == code_end).unwrap();
             let up = matches!(command, "dk" | "d-up" | "Vkd" | "native-up-delete");
@@ -165,13 +165,13 @@ fn deleting_bottom_code_rows_keeps_following_paragraph_outside() {
             }
             let after = core.document().source_bytes();
             let following = core.document().projection().blocks().last().unwrap();
-            if following.style.0 != "Paragraph" || &core.document().text()[following.range.clone()] != "Following paragraph" {
+            if following.style.0 != "Paragraph" || &core.document().owned_text()[following.range.clone()] != "Following paragraph" {
                 failures.push(format!("form={form} body={body:?} width={width} {command}: {:?}; owner={original_owner:?}", String::from_utf8_lossy(&after)));
             }
             if let Some(expected) = retained {
                 let actual = core.document().projection().blocks().iter().find(|block| block.range.start == original_owner.range.start);
                 if !actual.is_some_and(|block| block.style == original_owner.style && block.code_language == original_owner.code_language
-                    && core.document().text()[block.range.clone()] == expected) {
+                    && core.document().owned_text()[block.range.clone()] == expected) {
                     failures.push(format!("retained code changed: {form} {body:?} width={width} {command}: expected {expected:?}, got {actual:?}; source={:?}", String::from_utf8_lossy(&after)));
                 }
                 // Include wrapped rows and empty retained code owners. Source

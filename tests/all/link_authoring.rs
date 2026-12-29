@@ -45,7 +45,7 @@ fn insert_selected_label_edit_destination_and_unlink_are_exactly_undoable() {
             .unwrap();
         assert_eq!(link.text, "renamed");
         apply(&mut doc, LinkEditIntent::Remove { range: link.range });
-        assert_eq!(doc.text(), "before renamed after");
+        assert_eq!(doc.owned_text(), "before renamed after");
         assert!(doc.undo());
         assert_eq!(doc.source_bytes(), changed);
         assert!(doc.undo());
@@ -68,7 +68,7 @@ fn inserting_links_across_emphasis_preserves_selected_and_unselected_styles() {
         ("one ***two*** three", 2..6),
     ] {
         let mut doc = document(source, Format::Markdown);
-        let before = doc.text().to_owned();
+        let before = doc.owned_text();
         let styles: Vec<_> = before
             .char_indices()
             .map(|(at, _)| {
@@ -83,7 +83,7 @@ fn inserting_links_across_emphasis_preserves_selected_and_unselected_styles() {
                 destination: "target.md".into(),
             },
         );
-        assert_eq!(doc.text(), before, "{source:?} {range:?}");
+        assert_eq!(doc.owned_text(), before, "{source:?} {range:?}");
         for ((at, _), original) in before.char_indices().zip(styles) {
             let now =
                 DocumentLayoutStyles::semantic_character_at(doc.projection(), at, false).unwrap();
@@ -99,7 +99,7 @@ fn inserting_links_across_emphasis_preserves_selected_and_unselected_styles() {
         }
         let bytes = doc.source_bytes();
         let fresh = document(std::str::from_utf8(&bytes).unwrap(), Format::Markdown);
-        assert_eq!(doc.text(), fresh.text());
+        assert_eq!(doc.owned_text(), fresh.owned_text());
         assert!(doc.undo());
         assert_eq!(doc.source_bytes(), source.as_bytes());
         assert!(doc.redo());
@@ -134,7 +134,7 @@ fn typing_and_deleting_autolink_syntax_keeps_the_requested_visible_label() {
     ] {
         let mut core = Core::new(document(source, Format::Markdown));
         let expected = if source.contains("mailto:") {
-            let mut expected = core.document().text().to_owned();
+            let mut expected = core.document().owned_text();
             expected.insert_str(at, "- ");
             expected
         } else {
@@ -157,10 +157,10 @@ fn typing_and_deleting_autolink_syntax_keeps_the_requested_visible_label() {
             core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(key)))
                 .unwrap();
         }
-        assert_eq!(core.document().text(), expected, "{source:?}");
+        assert_eq!(core.document().owned_text(), expected, "{source:?}");
         let bytes = core.document().source_bytes();
         assert_eq!(
-            document(std::str::from_utf8(&bytes).unwrap(), Format::Markdown).text(),
+            document(std::str::from_utf8(&bytes).unwrap(), Format::Markdown).owned_text(),
             expected
         );
         core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(Key::Escape)))
@@ -349,7 +349,7 @@ fn line_fragments_use_physical_source_lines_across_encodings_and_projections() {
             ] {
                 let at = doc.find_link_fragment(fragment).unwrap().unwrap();
                 assert!(
-                    doc.text()[at..].starts_with(text),
+                    doc.owned_text()[at..].starts_with(text),
                     "{format:?} {encoding:?} {fragment}"
                 );
             }
@@ -419,7 +419,7 @@ fn line_fragment_navigation_centers_and_clamps_without_editing_or_moving_other_v
                 .unwrap();
             assert!(!outcome.document_changed);
             let offset = core.command_state(view).unwrap().cursor();
-            assert_eq!(offset, core.document().text().find(text).unwrap());
+            assert_eq!(offset, core.document().owned_text().find(text).unwrap());
             let layout = core.layout(view).unwrap();
             let snapshot = layout.snapshot().unwrap();
             let geometry = snapshot
@@ -509,7 +509,7 @@ fn literal_markdown_heading_fragments_navigate_from_source() {
         );
         assert_eq!(
             core.command_state(view).unwrap().cursor(),
-            core.document().text().find(line).unwrap(),
+            core.document().owned_text().find(line).unwrap(),
             "{fragment}"
         );
     }
@@ -567,7 +567,7 @@ fn front_matter_does_not_change_heading_fragments_between_preview_and_literal_ma
                     .collect();
                 assert_eq!(names, ["#same", "#same-1"]);
                 let locations: Vec<_> = literal
-                    .text()
+                    .owned_text()
                     .match_indices("# Same")
                     .map(|(at, _)| at)
                     .collect();
@@ -724,7 +724,7 @@ fn passive_link_refresh_never_decodes_unrelated_large_document_source() {
         "unrelated paragraph\n\n".repeat(2000)
     );
     let doc = document(&source, Format::Markdown);
-    let at = doc.text().find("label").unwrap();
+    let at = doc.owned_text().find("label").unwrap();
     let (result, work) =
         measure_document_work(|| doc.link_snapshot_at(doc.text_point(at).unwrap()).unwrap());
     assert!(result.is_some());
@@ -783,7 +783,7 @@ fn inserting_over_selected_rich_label_keeps_selected_and_neighbor_formatting() {
         b"before [a **bold** word](<local.md>) after"
     );
     let reopened = Document::from_bytes(doc.source_bytes(), doc.encoding(), doc.format()).unwrap();
-    assert_eq!(reopened.text(), "before a bold word after");
+    assert_eq!(reopened.owned_text(), "before a bold word after");
 }
 
 #[test]
@@ -815,7 +815,7 @@ fn automatic_links_can_be_edited_and_removed_without_reactivation() {
                 .unwrap()
                 .unwrap();
             apply(&mut doc, LinkEditIntent::Remove { range: link.range });
-            for (at, _) in doc.text().char_indices() {
+            for (at, _) in doc.owned_text().char_indices() {
                 assert_eq!(
                     doc.link_at(doc.text_point(at).unwrap()).unwrap(),
                     None,
@@ -887,7 +887,7 @@ fn label_whitespace_and_literal_punctuation_are_preserved_in_both_views() {
         assert_eq!(link.text, label);
         let reopened =
             Document::from_bytes(doc.source_bytes(), doc.encoding(), Format::Markdown).unwrap();
-        assert_eq!(reopened.text(), "before  *quoted* [label] after");
+        assert_eq!(reopened.owned_text(), "before  *quoted* [label] after");
     }
 }
 
@@ -898,7 +898,7 @@ fn local_link_edit_keeps_large_document_projection_work_regional() {
         "unrelated paragraph\n\n".repeat(2000)
     );
     let mut doc = document(&source, Format::Markdown);
-    let at = doc.text().find("label").unwrap();
+    let at = doc.owned_text().find("label").unwrap();
     let link = doc
         .link_snapshot_at(doc.text_point(at).unwrap())
         .unwrap()
@@ -927,7 +927,7 @@ fn removing_explicit_link_does_not_reactivate_an_automatic_url_in_the_label() {
             .unwrap()
             .unwrap();
         apply(&mut doc, LinkEditIntent::Remove { range: link.range });
-        for (at, _) in doc.text().char_indices() {
+        for (at, _) in doc.owned_text().char_indices() {
             assert_eq!(doc.link_at(doc.text_point(at).unwrap()).unwrap(), None);
         }
     }
@@ -940,7 +940,7 @@ fn fragment_navigation_exact_source_fixture_points_at_the_requested_heading() {
         Format::Markdown,
     );
     let offset = doc.find_link_fragment("second-heading").unwrap().unwrap();
-    assert!(doc.text()[offset..].starts_with("Second heading"));
+    assert!(doc.owned_text()[offset..].starts_with("Second heading"));
 }
 
 #[test]
@@ -1083,7 +1083,7 @@ fn changed_label_inherits_only_the_first_selected_character_formatting() {
             );
             let reopened =
                 Document::from_bytes(doc.source_bytes(), doc.encoding(), Format::Markdown).unwrap();
-            assert_eq!(reopened.text(), "renamed");
+            assert_eq!(reopened.owned_text(), "renamed");
             let style =
                 DocumentLayoutStyles::semantic_character_at(reopened.projection(), 0, false)
                     .unwrap();
@@ -1122,8 +1122,8 @@ fn unlink_preserves_url_code_spans_without_escaping_their_literal_body() {
                 .contains('\\'));
             let reopened =
                 Document::from_bytes(doc.source_bytes(), doc.encoding(), Format::Markdown).unwrap();
-            assert!(reopened.text().contains("https://example.com"));
-            for (at, _) in reopened.text().char_indices() {
+            assert!(reopened.owned_text().contains("https://example.com"));
+            for (at, _) in reopened.owned_text().char_indices() {
                 assert_eq!(
                     reopened.link_at(reopened.text_point(at).unwrap()).unwrap(),
                     None
@@ -1148,7 +1148,7 @@ fn pending_unlink_splits_source_retains_inline_styles_and_restores_exact_history
     ] {
         let mut core = Core::new(document(source, format));
         let view = core.add_view(MockTextMeasurementProvider::new(), 600., 200.);
-        let at = core.document().text().find(needle).unwrap();
+        let at = core.document().owned_text().find(needle).unwrap();
         core.handle(
             view,
             CoreEvent::PlaceCursor {
@@ -1167,7 +1167,7 @@ fn pending_unlink_splits_source_retains_inline_styles_and_restores_exact_history
             .unwrap_or_else(|error| panic!("{format:?} {source}: {error:?}"));
         let changed = core.document().source_bytes();
         let reopened = document(std::str::from_utf8(&changed).unwrap(), Format::Markdown);
-        let x = reopened.text().find('X').unwrap();
+        let x = reopened.owned_text().find('X').unwrap();
         assert!(
             reopened
                 .link_at(reopened.text_point(x).unwrap())
@@ -1189,7 +1189,7 @@ fn pending_unlink_splits_source_retains_inline_styles_and_restores_exact_history
                 Some("Code".into())
             );
         }
-        assert_eq!(reopened.text(), "before abcXdef after");
+        assert_eq!(reopened.owned_text(), "before abcXdef after");
         core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape)))
             .unwrap();
         core.handle(view, CoreEvent::Input(InputEvent::text("u")))
@@ -1205,13 +1205,13 @@ fn pending_unlink_splits_source_retains_inline_styles_and_restores_exact_history
 fn selected_unlink_keeps_unselected_links_and_extended_graphemes() {
     let source = "before [a **👩🏽‍💻é** z](<target.md> 'title') after";
     let mut doc = document(source, Format::Markdown);
-    let start = doc.text().find('👩').unwrap();
-    let end = doc.text().find(" z").unwrap();
+    let start = doc.owned_text().find('👩').unwrap();
+    let end = doc.owned_text().find(" z").unwrap();
     apply(
         &mut doc,
         LinkEditIntent::RemoveSelection { range: start..end },
     );
-    assert_eq!(doc.text(), "before a 👩🏽‍💻é z after");
+    assert_eq!(doc.owned_text(), "before a 👩🏽‍💻é z after");
     assert!(doc
         .link_at(doc.text_point(start).unwrap())
         .unwrap()
@@ -1261,8 +1261,8 @@ fn native_link_insert_from_normal_starts_typing_inside_the_new_link() {
             std::str::from_utf8(&core.document().source_bytes()).unwrap(),
             Format::Markdown,
         );
-        assert_eq!(reopened.text(), "labelXtail");
-        let x = reopened.text().find('X').unwrap();
+        assert_eq!(reopened.owned_text(), "labelXtail");
+        let x = reopened.owned_text().find('X').unwrap();
         assert_eq!(
             reopened
                 .link_at(reopened.text_point(x).unwrap())
@@ -1284,7 +1284,7 @@ fn pending_unlink_ime_commit_and_subsequent_typing_keep_the_override() {
         let source = "before [abcdef](target.md) after";
         let mut core = Core::new(document(source, format));
         let view = core.add_view(MockTextMeasurementProvider::new(), 600., 200.);
-        let at = core.document().text().find("cd").unwrap();
+        let at = core.document().owned_text().find("cd").unwrap();
         core.handle(
             view,
             CoreEvent::PlaceCursor {
@@ -1318,8 +1318,8 @@ fn pending_unlink_ime_commit_and_subsequent_typing_keep_the_override() {
             std::str::from_utf8(&core.document().source_bytes()).unwrap(),
             Format::Markdown,
         );
-        assert_eq!(reopened.text(), "before ab猫Xcdef after");
-        let cat = reopened.text().find('猫').unwrap();
+        assert_eq!(reopened.owned_text(), "before ab猫Xcdef after");
+        let cat = reopened.owned_text().find('猫').unwrap();
         assert!(reopened
             .link_at(reopened.text_point(cat).unwrap())
             .unwrap()
@@ -1351,7 +1351,7 @@ fn pending_unlink_replace_restores_original_source_and_repeat_keeps_unlinked_tex
         let view = core.add_view(MockTextMeasurementProvider::new(), 600., 200.);
         core.handle(view, CoreEvent::Input(InputEvent::key('R')))
             .unwrap();
-        let at = core.document().text().find("cd").unwrap();
+        let at = core.document().owned_text().find("cd").unwrap();
         core.handle(
             view,
             CoreEvent::PlaceCursor {
@@ -1370,7 +1370,7 @@ fn pending_unlink_replace_restores_original_source_and_repeat_keeps_unlinked_tex
             std::str::from_utf8(&core.document().source_bytes()).unwrap(),
             Format::Markdown,
         );
-        assert_eq!(reopened.text(), "abXYef", "{format:?}");
+        assert_eq!(reopened.owned_text(), "abXYef", "{format:?}");
         assert!(reopened
             .link_at(reopened.text_point(2).unwrap())
             .unwrap()
@@ -1388,7 +1388,7 @@ fn pending_unlink_replace_restores_original_source_and_repeat_keeps_unlinked_tex
             .unwrap();
         core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape)))
             .unwrap();
-        let d = core.document().text().find("de").unwrap();
+        let d = core.document().owned_text().find("de").unwrap();
         core.handle(
             view,
             CoreEvent::PlaceCursor {
@@ -1405,7 +1405,7 @@ fn pending_unlink_replace_restores_original_source_and_repeat_keeps_unlinked_tex
             std::str::from_utf8(&core.document().source_bytes()).unwrap(),
             Format::Markdown,
         );
-        assert_eq!(reopened.text(), "abXXef", "{format:?}");
+        assert_eq!(reopened.owned_text(), "abXXef", "{format:?}");
         assert!(reopened
             .link_at(reopened.text_point(3).unwrap())
             .unwrap()
@@ -1422,7 +1422,7 @@ fn pending_unlink_preserves_multiline_payload_and_quote_owner() {
     for format in [Format::Markdown] {
         let mut core = Core::new(document("> [abcdef](target.md)", format));
         let view = core.add_view(MockTextMeasurementProvider::new(), 600., 200.);
-        let at = core.document().text().find("cd").unwrap();
+        let at = core.document().owned_text().find("cd").unwrap();
         core.handle(
             view,
             CoreEvent::PlaceCursor {
@@ -1442,7 +1442,7 @@ fn pending_unlink_preserves_multiline_payload_and_quote_owner() {
             Format::Markdown,
         );
         assert_eq!(
-            reopened.text(),
+            reopened.owned_text(),
             if format == Format::Markdown {
                 "abX\nYcdef"
             } else {
@@ -1450,8 +1450,8 @@ fn pending_unlink_preserves_multiline_payload_and_quote_owner() {
             },
             "{format:?}"
         );
-        let x = reopened.text().find('X').unwrap();
-        let y = reopened.text().find('Y').unwrap();
+        let x = reopened.owned_text().find('X').unwrap();
+        let y = reopened.owned_text().find('Y').unwrap();
         assert!(reopened
             .link_at(reopened.text_point(x).unwrap())
             .unwrap()
@@ -1534,7 +1534,7 @@ fn pending_unlink_stale_and_encoding_failures_leave_source_and_requested_typing_
         Format::Markdown,
     )
     .unwrap();
-    let x = reopened.text().find('X').unwrap();
+    let x = reopened.owned_text().find('X').unwrap();
     assert!(reopened
         .link_at(reopened.text_point(x).unwrap())
         .unwrap()
@@ -1556,7 +1556,7 @@ fn pending_unlink_can_insert_a_new_link_without_changing_the_remaining_destinati
             format,
         ));
         let view = core.add_view(MockTextMeasurementProvider::new(), 600., 200.);
-        let at = core.document().text().find('d').unwrap();
+        let at = core.document().owned_text().find('d').unwrap();
         core.handle(
             view,
             CoreEvent::PlaceCursor {
@@ -1586,8 +1586,8 @@ fn pending_unlink_can_insert_a_new_link_without_changing_the_remaining_destinati
             std::str::from_utf8(&core.document().source_bytes()).unwrap(),
             Format::Markdown,
         );
-        assert_eq!(reopened.text(), "before abcNEWXdef after");
-        let start = reopened.text().find("NEW").unwrap();
+        assert_eq!(reopened.owned_text(), "before abcNEWXdef after");
+        let start = reopened.owned_text().find("NEW").unwrap();
         assert_eq!(
             reopened
                 .link_at(reopened.text_point(start).unwrap())
@@ -1663,11 +1663,11 @@ fn pending_unlink_handles_editable_automatic_links_and_protects_plain_url_payloa
             let view = core.add_view(MockTextMeasurementProvider::new(), 600., 200.);
             let at = core
                 .document()
-                .text()
+                .owned_text()
                 .find("example")
-                .or_else(|| core.document().text().find('d'))
+                .or_else(|| core.document().owned_text().find('d'))
                 .unwrap();
-            let prior = document(source, Format::Markdown).text().to_owned();
+            let prior = document(source, Format::Markdown).owned_text();
             let old_source = core.document().source_bytes();
             core.handle(
                 view,
@@ -1689,7 +1689,7 @@ fn pending_unlink_handles_editable_automatic_links_and_protects_plain_url_payloa
             let after = core.document().source_bytes();
             let reopened =
                 Document::from_bytes(after.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-            let start = reopened.text().find("https://new.test/path").unwrap();
+            let start = reopened.owned_text().find("https://new.test/path").unwrap();
             assert!(
                 reopened
                     .link_at(reopened.text_point(start).unwrap())
@@ -1697,7 +1697,7 @@ fn pending_unlink_handles_editable_automatic_links_and_protects_plain_url_payloa
                     .is_none(),
                 "{format:?}: {source}"
             );
-            assert!(reopened.text().len() > prior.len());
+            assert!(reopened.text_len() > prior.len());
             core.handle(
                 view,
                 CoreEvent::Input(InputEvent::text("https://next.test/path ")),
@@ -1709,7 +1709,7 @@ fn pending_unlink_handles_editable_automatic_links_and_protects_plain_url_payloa
                 Format::Markdown,
             )
             .unwrap();
-            let next = reopened.text().find("https://next.test/path").unwrap();
+            let next = reopened.owned_text().find("https://next.test/path").unwrap();
             assert!(reopened
                 .link_at(reopened.text_point(next).unwrap())
                 .unwrap()
@@ -1746,7 +1746,7 @@ fn pending_unlink_preserves_utf16_bom_non_ascii_title_and_untouched_encoded_tail
         let mut core =
             Core::new(Document::from_bytes(original.clone(), Encoding::Utf16Le, format).unwrap());
         let view = core.add_view(MockTextMeasurementProvider::new(), 600., 200.);
-        let at = core.document().text().find('犬').unwrap();
+        let at = core.document().owned_text().find('犬').unwrap();
         core.handle(
             view,
             CoreEvent::PlaceCursor {
@@ -1766,13 +1766,13 @@ fn pending_unlink_preserves_utf16_bom_non_ascii_title_and_untouched_encoded_tail
         assert!(after.ends_with(&tail));
         let reopened =
             Document::from_bytes(after.clone(), Encoding::Utf16Le, Format::Markdown).unwrap();
-        assert_eq!(reopened.text(), "α before é猫鳥犬z after Ω");
-        let at = reopened.text().find('鳥').unwrap();
+        assert_eq!(reopened.owned_text(), "α before é猫鳥犬z after Ω");
+        let at = reopened.owned_text().find('鳥').unwrap();
         assert!(reopened
             .link_at(reopened.text_point(at).unwrap())
             .unwrap()
             .is_none());
-        let left = reopened.text().find('猫').unwrap();
+        let left = reopened.owned_text().find('猫').unwrap();
         assert_eq!(
             reopened
                 .link_at(reopened.text_point(left).unwrap())
@@ -1810,8 +1810,8 @@ fn selected_automatic_link_removal_preserves_linked_label_halves_and_exact_undo(
             "before <writer@example.test> after",
         ] {
             let mut doc = document(source, format);
-            let start = doc.text().find("example").unwrap();
-            let expected = document(source, Format::Markdown).text().to_owned();
+            let start = doc.owned_text().find("example").unwrap();
+            let expected = document(source, Format::Markdown).owned_text();
             apply(
                 &mut doc,
                 LinkEditIntent::RemoveSelection {
@@ -1821,8 +1821,8 @@ fn selected_automatic_link_removal_preserves_linked_label_halves_and_exact_undo(
             let after = doc.source_bytes();
             let reopened =
                 Document::from_bytes(after.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-            assert_eq!(reopened.text(), expected);
-            let start = reopened.text().find("example").unwrap();
+            assert_eq!(reopened.owned_text(), expected);
+            let start = reopened.owned_text().find("example").unwrap();
             assert!(reopened
                 .link_at(reopened.text_point(start).unwrap())
                 .unwrap()
@@ -1866,7 +1866,7 @@ fn an_empty_label_link_is_reachable_at_its_boundary_and_editable() {
     // holding the hidden link, so it can be labelled or removed.
     let source = "a[](https://example.test/x)b";
     let mut doc = document(source, Format::Markdown);
-    assert_eq!(doc.text(), "ab");
+    assert_eq!(doc.owned_text(), "ab");
     let link = doc.empty_link_at(1).unwrap().unwrap();
     assert_eq!(
         (
@@ -1892,7 +1892,7 @@ fn an_empty_label_link_is_reachable_at_its_boundary_and_editable() {
             destination: "https://example.test/y".into(),
         },
     );
-    assert_eq!(doc.text(), "alabelb");
+    assert_eq!(doc.owned_text(), "alabelb");
     let labelled = doc
         .link_snapshot_at(doc.text_point(2).unwrap())
         .unwrap()

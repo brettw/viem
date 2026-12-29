@@ -445,8 +445,9 @@ impl H {
         })
     }
 
-    fn text(&self) -> &str {
-        self.core.document().text()
+    fn owned_text(&self) -> String {
+        // The comparison harness also builds against revisions before Document::owned_text.
+        self.core.document().projection().text_tree().flatten()
     }
     fn cursor(&self) -> usize {
         self.core.command_state(self.view).unwrap().cursor()
@@ -842,7 +843,7 @@ impl H {
                 let text = if range.is_empty() {
                     text.clone()
                 } else {
-                    self.text()[range.clone()].to_string()
+                    self.owned_text()[range.clone()].to_string()
                 };
                 let (core, view) = (&mut self.core, self.view);
                 let intent = viem_core::document::LinkEditIntent::Insert {
@@ -884,7 +885,7 @@ impl H {
             }
             Act::ComposeReplacePrev { text } => {
                 let cursor = self.cursor();
-                let prev = self.text()[..cursor]
+                let prev = self.owned_text()[..cursor]
                     .graphemes(true)
                     .next_back()
                     .map_or(0, |g| g.len());
@@ -1378,13 +1379,15 @@ fn reprojection_problem(document: &Document) -> Option<(String, String)> {
         Ok(f) => f,
         Err(e) => return Some(("reopen_error".into(), format!("{e:?}"))),
     };
-    if fresh.text() != document.text() {
+    let text = document.projection().text_tree().flatten();
+    let fresh_text = fresh.projection().text_tree().flatten();
+    if fresh_text != text {
         return Some((
             "reproject_text".into(),
             format!(
                 "incremental={:?} fresh={:?} source={:?}",
-                document.text(),
-                fresh.text(),
+                text,
+                fresh_text,
                 String::from_utf8_lossy(&document.source_bytes())
             ),
         ));
@@ -1412,7 +1415,7 @@ fn reprojection_problem(document: &Document) -> Option<(String, String)> {
                 "reproject_styles".into(),
                 format!(
                     "text={:?} source={:?}",
-                    document.text(),
+                    text,
                     String::from_utf8_lossy(&document.source_bytes())
                 ),
             ));
@@ -2166,7 +2169,7 @@ fn vim_cases(sources: &[Seed], out: &str, max_positions: usize) {
         let Ok(base) = H::open(seed, probe_width(), H_) else {
             return;
         };
-        let text = base.text().to_string();
+        let text = base.owned_text();
         let mut positions: Vec<usize> = text.grapheme_indices(true).map(|(i, _)| i).collect();
         if positions.is_empty() {
             positions.push(0);
@@ -2283,7 +2286,7 @@ fn plausibility(
     cursor: usize,
     h: &H,
 ) -> Option<(String, String)> {
-    let after_text = h.text();
+    let after_text = h.owned_text();
     let after_bytes = h.bytes();
     let changed = after_bytes != before_bytes;
     match op {
@@ -2390,7 +2393,7 @@ fn probe_insert(seed: &Seed, sink: &Sink, max_positions: usize) {
     let Ok(base) = H::open(seed, probe_width(), H_) else {
         return;
     };
-    let text = base.text().to_string();
+    let text = base.owned_text();
     let positions = sample(&boundaries(&text), max_positions);
     let mut ops = insert_ops(seed.fmt);
     filter_ops(&mut ops);
@@ -2451,7 +2454,7 @@ fn probe_insert(seed: &Seed, sink: &Sink, max_positions: usize) {
                         String::new(),
                     ));
                 }
-                let before_text = h.text().to_string();
+                let before_text = h.owned_text();
                 let before_bytes = h.bytes();
                 let ctx = format!("insert pos {pos} ds {downstream} op {}", op_label(op));
                 let results = h.acts(op);
@@ -2584,7 +2587,7 @@ fn probe_normal(seed: &Seed, sink: &Sink, max_positions: usize) {
     let Ok(base) = H::open(seed, probe_width(), H_) else {
         return;
     };
-    let text = base.text().to_string();
+    let text = base.owned_text();
     let mut positions: Vec<usize> = text.grapheme_indices(true).map(|(i, _)| i).collect();
     if positions.is_empty() {
         positions.push(0);
@@ -2795,7 +2798,7 @@ fn expected_selection_text(
             .find_map(|child| find_grid(child, id))
     }
 
-    let mut expected = h.text().to_owned();
+    let mut expected = h.owned_text();
     if let Some(selection) = h.core.table_selection(h.view).unwrap() {
         let table = h
             .core
@@ -2835,7 +2838,7 @@ fn probe_selection(seed: &Seed, sink: &Sink, max_pairs: usize) {
     let Ok(base) = H::open(seed, probe_width(), H_) else {
         return;
     };
-    let text = base.text().to_string();
+    let text = base.owned_text();
     let b = boundaries(&text);
     let mut pairs = Vec::new();
     for (i, &start) in b.iter().enumerate() {
@@ -2963,7 +2966,7 @@ fn probe_selection(seed: &Seed, sink: &Sink, max_pairs: usize) {
                     continue;
                 }
                 let before_bytes = h.bytes();
-                let before_text = h.text().to_string();
+                let before_text = h.owned_text();
                 // Oracle: the core's own logical selection.
                 let selected = match h.core.list_selection_identity(h.view) {
                     Ok(identity) => identity.range(),
@@ -3026,19 +3029,22 @@ fn probe_selection(seed: &Seed, sink: &Sink, max_pairs: usize) {
                 if failed {
                     continue;
                 }
-                if let Some(expected) = expected.filter(|text| h.text() != text) {
-                    let kind = match replacement {
-                        Some("") if h.text() == before_text => "selection_delete_noop",
-                        Some("") => "selection_delete_mismatch",
-                        _ => "selection_replace_mismatch",
-                    };
-                    sink.add(finding(
-                        &h,
-                        kind,
-                        &op_label(op),
-                        ctx.clone(),
-                        format!("expected {expected:?} got {:?}", h.text()),
-                    ));
+                if let Some(expected) = expected {
+                    let actual = h.owned_text();
+                    if actual != expected {
+                        let kind = match replacement {
+                            Some("") if actual == before_text => "selection_delete_noop",
+                            Some("") => "selection_delete_mismatch",
+                            _ => "selection_replace_mismatch",
+                        };
+                        sink.add(finding(
+                            &h,
+                            kind,
+                            &op_label(op),
+                            ctx.clone(),
+                            format!("expected {expected:?} got {actual:?}"),
+                        ));
+                    }
                 }
                 let _ = h.act(&Act::Key { key: "Esc".into() });
                 // Dismissing a cell selection can resume Insert. Leave it
@@ -3201,7 +3207,7 @@ fn probe_navigation(seed: &Seed, sink: &Sink) {
                     key: start_key.into(),
                 });
                 let mut visited = vec![h.cursor()];
-                let limit = h.text().len() + 64;
+                let limit = h.core.document().text_len() + 64;
                 let ctx_base = format!("insert {insert} wrap {wrap} key {key}");
                 for _ in 0..limit {
                     let before = h.cursor();
@@ -3274,10 +3280,11 @@ fn probe_navigation(seed: &Seed, sink: &Sink) {
                         // Normal-mode horizontal motions stop on the last
                         // character; only report when another motion goes further.
                         if stuck {
+                            let text = h.owned_text();
                             let tail = if forward {
-                                &h.text()[after..]
+                                &text[after..]
                             } else {
-                                &h.text()[..after]
+                                &text[..after]
                             };
                             sink.add(finding(
                                 &h,
@@ -3297,7 +3304,7 @@ fn probe_navigation(seed: &Seed, sink: &Sink) {
                     } else {
                         after > before
                     };
-                    if backwards && !has_rtl(h.text()) && !vertical {
+                    if backwards && !vertical && !has_rtl(&h.owned_text()) {
                         sink.add(finding(
                             &h,
                             "nav_reversed",
@@ -3320,8 +3327,11 @@ fn probe_navigation(seed: &Seed, sink: &Sink) {
                     visited.push(after);
                 }
                 // Native Left/Right in Insert should reach every caret stop.
-                if insert && (key == "Right" || key == "Left") && !has_rtl(h.text()) {
-                    let text = h.text().to_string();
+                if insert && (key == "Right" || key == "Left") {
+                    let text = h.owned_text();
+                    if has_rtl(&text) {
+                        continue;
+                    }
                     let mut missing = Vec::new();
                     for b in boundaries(&text) {
                         if !visited.contains(&b) && h.core.document().text_point(b).is_ok() {
@@ -3353,7 +3363,7 @@ fn probe_navigation_positions(seed: &Seed, sink: &Sink, max_positions: usize) {
         let Ok(base) = H::open(seed, width, 4000.) else {
             return;
         };
-        let text = base.text().to_string();
+        let text = base.owned_text();
         if has_rtl(&text) {
             continue;
         }
@@ -3504,7 +3514,7 @@ fn probe_copy_paste(seed: &Seed, sink: &Sink, max: usize) {
     let Ok(base) = H::open(seed, probe_width(), H_) else {
         return;
     };
-    let text = base.text().to_string();
+    let text = base.owned_text();
     let b = boundaries(&text);
     let mut pairs = Vec::new();
     for (i, &start) in b.iter().enumerate() {
@@ -3624,8 +3634,8 @@ impl Rng {
 }
 
 fn random_act(rng: &mut Rng, h: &H) -> Vec<Act> {
-    let text = h.text();
-    let b = boundaries(text);
+    let text = h.owned_text();
+    let b = boundaries(&text);
     let markdown = h.seed.fmt == Fmt::Wysiwyg;
     let pick_offset = |rng: &mut Rng| b[rng.below(b.len())];
     match rng.below(118) {
@@ -4181,7 +4191,7 @@ fn run_trace(seed: &Seed, trace: &[Act], verbose: bool) -> Vec<String> {
             h.cursor(),
             caret_xy(&h, h.cursor()),
             viewport,
-            h.text().chars().take(200).collect::<String>(),
+            h.owned_text().chars().take(200).collect::<String>(),
             problems
         );
         if verbose {
@@ -4233,7 +4243,7 @@ fn run_json_case(case: &serde_json::Value) -> serde_json::Value {
             "mode": format!("{:?}", h.mode()),
             "cursor": h.cursor(),
             "xy": caret_xy(&h, h.cursor()),
-            "text": h.text(),
+            "text": h.owned_text(),
             "source": String::from_utf8_lossy(&h.bytes()),
             "problems": problems.iter().chain(other.iter()).map(|(k, d)| format!("{k}: {d}")).collect::<Vec<_>>(),
             "secs": elapsed,
@@ -4463,7 +4473,7 @@ fn main() {
                 H_,
             )
             .unwrap();
-            println!("{}", serde_json::to_string(h.text()).unwrap());
+            println!("{}", serde_json::to_string(&h.owned_text()).unwrap());
         }
         "seed" => {
             for i in args[2].split(',') {

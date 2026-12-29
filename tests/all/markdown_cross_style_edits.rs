@@ -36,7 +36,7 @@ fn adjacent_style_replacement_is_local_and_lossless_in_every_encoding() {
         let original = encoded(SOURCE, encoding);
         let mut document =
             Document::from_bytes(original.clone(), encoding, Format::Markdown).unwrap();
-        let start = document.text().find("bc").unwrap();
+        let start = document.owned_text().find("bc").unwrap();
         let prepared = document
             .prepare_model_request(ModelRequest::ApplyTextEdits {
                 document: document.id(),
@@ -61,7 +61,7 @@ fn adjacent_style_replacement_is_local_and_lossless_in_every_encoding() {
         assert_eq!(patches[1].replacement(), encoded_fragment("Y", encoding));
 
         document.commit_model_transaction(prepared).unwrap();
-        assert_eq!(document.text(), "prefix aXYd suffix");
+        assert_eq!(document.owned_text(), "prefix aXYd suffix");
         assert_eq!(document.source_bytes(), encoded(EXPECTED, encoding));
         assert!(document.undo());
         assert_eq!(document.source_bytes(), original);
@@ -82,7 +82,7 @@ fn expansion_contraction_and_deletion_preserve_adjacent_delimiters() {
         )
         .unwrap();
         document.replace(1..3, replacement).unwrap();
-        assert_eq!(document.text(), expected_text);
+        assert_eq!(document.owned_text(), expected_text);
         assert_eq!(document.source_bytes(), expected_source.as_bytes());
         assert!(document.undo());
         assert_eq!(document.source_bytes(), b"**ab**_cd_ tail");
@@ -97,10 +97,10 @@ fn replacement_distribution_never_splits_extended_graphemes() {
         Format::Markdown,
     )
     .unwrap();
-    let start = document.text().find('é').unwrap();
+    let start = document.owned_text().find('é').unwrap();
     let end = start + "é😀".len();
     document.replace(start..end, "X👩‍💻Z").unwrap();
-    assert_eq!(document.text(), "aX👩‍💻Zd tail");
+    assert_eq!(document.owned_text(), "aX👩‍💻Zd tail");
     assert_eq!(document.source_bytes(), "**aX**_👩‍💻Zd_ tail".as_bytes());
 }
 
@@ -109,7 +109,7 @@ fn insertion_at_an_adjacent_style_boundary_uses_the_downstream_style() {
     let mut document =
         Document::from_bytes(b"**ab**_cd_".to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
     document.insert(2, "Z").unwrap();
-    assert_eq!(document.text(), "abZcd");
+    assert_eq!(document.owned_text(), "abZcd");
     assert_eq!(document.source_bytes(), b"**ab**_Zcd_");
 }
 
@@ -132,7 +132,7 @@ fn structured_payload_replacement_uses_the_same_relational_reverse_rule() {
         .unwrap();
     assert_eq!(prepared.summary().source_patches().len(), 2);
     document.commit_model_transaction(prepared).unwrap();
-    assert_eq!(document.text(), "aXYZd tail");
+    assert_eq!(document.owned_text(), "aXYZd tail");
     assert_eq!(document.source_bytes(), b"**aX**_YZd_ tail");
 }
 

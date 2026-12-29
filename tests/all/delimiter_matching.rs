@@ -23,7 +23,7 @@ fn run(text: &str, start: (usize, usize), cpoptions: &str, command: &str) -> ((u
     }
     input(&format!("{}G{}|{command}", start.0, start.1));
     let cursor = core.command_state(view).unwrap().cursor();
-    let text = core.document().text().to_owned();
+    let text = core.document().owned_text();
     let line_start = text[..cursor].rfind('\n').map_or(0, |at| at + 1);
     ((text[..cursor].matches('\n').count() + 1, cursor - line_start + 1), text)
 }

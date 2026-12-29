@@ -4037,7 +4037,7 @@ mod tests {
             ":1+1,2+1delete 2",
         )
         .unwrap();
-        assert_eq!(deleted.text(), "one\ntwo\nfive\nsix");
+        assert_eq!(deleted.owned_text(), "one\ntwo\nfive\nsix");
 
         let mut yanked = Document::new("one\ntwo\nthree\nfour\nfive\nsix");
         let yank = execute(
@@ -4047,7 +4047,7 @@ mod tests {
             ":2;.+1yank a 2",
         )
         .unwrap();
-        assert_eq!(yanked.text(), "one\ntwo\nthree\nfour\nfive\nsix");
+        assert_eq!(yanked.owned_text(), "one\ntwo\nthree\nfour\nfive\nsix");
         assert_eq!(yank.register_effects[0].requested, Some('a'));
         assert_eq!(yank.register_effects[0].value.text, "three\nfour\n");
 
@@ -4059,7 +4059,7 @@ mod tests {
             ":1+1,2+1substitute/x/y/g 2",
         )
         .unwrap();
-        assert_eq!(substituted.text(), "x\nx\ny\ny\nx\nx");
+        assert_eq!(substituted.owned_text(), "x\nx\ny\ny\nx\nx");
 
         let mut joined = Document::new("one\ntwo\nthree\nfour");
         execute(
@@ -4069,7 +4069,7 @@ mod tests {
             ":1;.+1join 2",
         )
         .unwrap();
-        assert_eq!(joined.text(), "one\ntwo three\nfour");
+        assert_eq!(joined.owned_text(), "one\ntwo three\nfour");
     }
 
     #[test]
@@ -4082,7 +4082,7 @@ mod tests {
             ":4delete 3",
         )
         .unwrap();
-        assert_eq!(deleted.text(), "one\ntwo\nthree");
+        assert_eq!(deleted.owned_text(), "one\ntwo\nthree");
 
         let mut yanked = Document::new("one\ntwo\nthree\nfour\nfive");
         let yank = execute(
@@ -4115,7 +4115,7 @@ mod tests {
 
         let mut joined = Document::new("one\ntwo\nthree\nfour\nfive");
         execute(&mut joined, &mut ExExecutionState::default(), 0, ":4join 3").unwrap();
-        assert_eq!(joined.text(), "one\ntwo\nthree\nfour five");
+        assert_eq!(joined.owned_text(), "one\ntwo\nthree\nfour five");
     }
 
     #[test]
@@ -4128,7 +4128,7 @@ mod tests {
             ":2,3delete 18446744073709551615",
         );
         assert!(matches!(result, Err(ExExecuteError::AddressOverflow)));
-        assert_eq!(document.text(), "one\ntwo\nthree\nfour");
+        assert_eq!(document.owned_text(), "one\ntwo\nthree\nfour");
     }
 
     #[test]
@@ -4141,7 +4141,7 @@ mod tests {
             ":delete",
         )
         .unwrap();
-        assert_eq!(document.text(), "one");
+        assert_eq!(document.owned_text(), "one");
     }
 
     #[test]
@@ -4154,13 +4154,13 @@ mod tests {
         let mut document = Document::new("first\nlast");
         let command = parse_ex(":1put").unwrap();
         execute_ex(&mut document, &mut state, &context(0), &command, &registers).unwrap();
-        assert_eq!(document.text(), "first\nmiddle\nlast");
+        assert_eq!(document.owned_text(), "first\nmiddle\nlast");
         assert!(document.undo());
-        assert_eq!(document.text(), "first\nlast");
+        assert_eq!(document.owned_text(), "first\nlast");
 
         let command = parse_ex(":1put!").unwrap();
         execute_ex(&mut document, &mut state, &context(0), &command, &registers).unwrap();
-        assert_eq!(document.text(), "middle\nfirst\nlast");
+        assert_eq!(document.owned_text(), "middle\nfirst\nlast");
     }
 
     #[test]
@@ -4185,12 +4185,12 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(document.text(), "start\n  alpha\n   beta\nend");
+        assert_eq!(document.owned_text(), "start\n  alpha\n   beta\nend");
         assert_eq!(document.source_bytes(), b"start\r  alpha\r   beta\rend");
         assert_eq!(
             outcome.navigation,
             Some(ExNavigation::PhysicalSourceOffset(
-                document.text().find("beta").unwrap()
+                document.owned_text().find("beta").unwrap()
             ))
         );
     }
@@ -4213,7 +4213,7 @@ mod tests {
             )
             .unwrap();
             assert_eq!(
-                document.text(),
+                document.owned_text(),
                 "one\ntwo\ninserted\nthree\nfour",
                 "{command}"
             );
@@ -4228,7 +4228,7 @@ mod tests {
             &registers,
         )
         .unwrap();
-        assert_eq!(at_start.text(), "inserted\none\ntwo");
+        assert_eq!(at_start.owned_text(), "inserted\none\ntwo");
 
         let mut ordinary_range = Document::new("one\ntwo");
         let error = execute(
@@ -4245,18 +4245,18 @@ mod tests {
                 ..
             }
         ));
-        assert_eq!(ordinary_range.text(), "one\ntwo");
+        assert_eq!(ordinary_range.owned_text(), "one\ntwo");
     }
 
     #[test]
     fn join_and_join_bang_have_distinct_whitespace_rules() {
         let mut normal = Document::new("one\n   two\nthree");
         execute(&mut normal, &mut ExExecutionState::default(), 0, ":1,2join").unwrap();
-        assert_eq!(normal.text(), "one two\nthree");
+        assert_eq!(normal.owned_text(), "one two\nthree");
 
         let mut bang = Document::new("one\n   two");
         execute(&mut bang, &mut ExExecutionState::default(), 0, ":1,2join!").unwrap();
-        assert_eq!(bang.text(), "one   two");
+        assert_eq!(bang.owned_text(), "one   two");
     }
 
     #[test]
@@ -4264,11 +4264,11 @@ mod tests {
         let mut document = Document::new("one\ntwo\n  three\n   four\nfive");
         let outcome =
             execute(&mut document, &mut ExExecutionState::default(), 0, ":3join").unwrap();
-        assert_eq!(document.text(), "one\ntwo\n  three four\nfive");
+        assert_eq!(document.owned_text(), "one\ntwo\n  three four\nfive");
         assert_eq!(
             outcome.navigation,
             Some(ExNavigation::PhysicalSourceOffset(
-                document.text().find("three").unwrap()
+                document.owned_text().find("three").unwrap()
             ))
         );
 
@@ -4280,7 +4280,7 @@ mod tests {
             ":3,3join",
         )
         .unwrap();
-        assert_eq!(explicit_single_line.text(), "one\ntwo\nthree\nfour");
+        assert_eq!(explicit_single_line.owned_text(), "one\ntwo\nthree\nfour");
         assert!(!outcome.document_changed);
     }
 
@@ -4289,20 +4289,20 @@ mod tests {
         let mut middle = Document::new("  one\n  two\n   three");
         let outcome =
             execute(&mut middle, &mut ExExecutionState::default(), 0, ":2delete").unwrap();
-        assert_eq!(middle.text(), "  one\n   three");
+        assert_eq!(middle.owned_text(), "  one\n   three");
         assert_eq!(
             outcome.navigation,
             Some(ExNavigation::PhysicalSourceOffset(
-                middle.text().find("three").unwrap()
+                middle.owned_text().find("three").unwrap()
             ))
         );
 
         let mut last = Document::new("  one\n  two\n   three");
         let outcome = execute(&mut last, &mut ExExecutionState::default(), 0, ":$delete").unwrap();
-        assert_eq!(last.text(), "  one\n  two");
+        assert_eq!(last.owned_text(), "  one\n  two");
         assert_eq!(
             outcome.navigation,
-            Some(ExNavigation::TextOffset(last.text().find("two").unwrap()))
+            Some(ExNavigation::TextOffset(last.owned_text().find("two").unwrap()))
         );
     }
 
@@ -4346,15 +4346,15 @@ mod tests {
         let mut state = ExExecutionState::default();
         let mut copied = Document::new("a\nb\nc");
         execute(&mut copied, &mut state, 0, ":2copy 3").unwrap();
-        assert_eq!(copied.text(), "a\nb\nc\nb");
+        assert_eq!(copied.owned_text(), "a\nb\nc\nb");
         assert!(copied.undo());
-        assert_eq!(copied.text(), "a\nb\nc");
+        assert_eq!(copied.owned_text(), "a\nb\nc");
 
         let mut moved = Document::new("a\nb\nc\nd");
         execute(&mut moved, &mut state, 0, ":2,3move 0").unwrap();
-        assert_eq!(moved.text(), "b\nc\na\nd");
+        assert_eq!(moved.owned_text(), "b\nc\na\nd");
         assert!(moved.undo());
-        assert_eq!(moved.text(), "a\nb\nc\nd");
+        assert_eq!(moved.owned_text(), "a\nb\nc\nd");
     }
 
     #[test]
@@ -4366,7 +4366,7 @@ mod tests {
             FileFormat::Mac,
         )
         .unwrap();
-        assert_eq!(document.text(), "a\nb\nc");
+        assert_eq!(document.owned_text(), "a\nb\nc");
         assert_eq!(document.line_count(), 2);
         assert_eq!(
             hard_line_text_range(&document, HardLineRange { start: 1, end: 1 }).unwrap(),
@@ -4388,7 +4388,7 @@ mod tests {
             ":substitute/c/C/",
         )
         .unwrap();
-        assert_eq!(document.text(), "a\nb\nC");
+        assert_eq!(document.owned_text(), "a\nb\nC");
         assert_eq!(document.line_count(), 2);
         assert_eq!(document.source_bytes(), b"a\rb\nC");
 
@@ -4399,7 +4399,7 @@ mod tests {
             ":1,2join!",
         )
         .unwrap();
-        assert_eq!(document.text(), "ab\nC");
+        assert_eq!(document.owned_text(), "ab\nC");
         assert_eq!(document.line_count(), 1);
         assert_eq!(document.source_bytes(), b"ab\nC");
     }
@@ -4418,7 +4418,7 @@ mod tests {
 
         let mut copied = new_document();
         execute(&mut copied, &mut ExExecutionState::default(), 1, ":2copy 1").unwrap();
-        assert_eq!(copied.text(), "a\nb\nc\nb\nc");
+        assert_eq!(copied.owned_text(), "a\nb\nc\nb\nc");
         assert_eq!(copied.line_count(), 3);
         assert_eq!(copied.source_bytes(), b"a\rb\nc\rb\nc");
         assert!(copied.undo());
@@ -4426,7 +4426,7 @@ mod tests {
 
         let mut moved = new_document();
         execute(&mut moved, &mut ExExecutionState::default(), 1, ":2move 0").unwrap();
-        assert_eq!(moved.text(), "b\nc\na");
+        assert_eq!(moved.owned_text(), "b\nc\na");
         assert_eq!(moved.line_count(), 2);
         assert_eq!(moved.source_bytes(), b"b\nc\ra");
         assert!(moved.undo());
@@ -4454,7 +4454,7 @@ mod tests {
             &registers,
         )
         .unwrap();
-        assert_eq!(document.text(), "first\nmiddle\nlast");
+        assert_eq!(document.owned_text(), "first\nmiddle\nlast");
         assert_eq!(document.line_count(), 3);
         assert_eq!(document.source_bytes(), b"first\rmiddle\rlast");
     }
@@ -4486,7 +4486,7 @@ mod tests {
             &registers,
         )
         .unwrap();
-        assert_eq!(document.text(), "first\nleft\nliteral\nright\nlast");
+        assert_eq!(document.owned_text(), "first\nleft\nliteral\nright\nlast");
         assert_eq!(document.line_count(), 4);
         assert_eq!(
             document.source_bytes(),
@@ -4516,7 +4516,7 @@ mod tests {
             copied.source_bytes(),
             b"# H\n##   **one**\n### _two_\n# tail\n# H\n##   **one**"
         );
-        assert_eq!(copied.text(), "H\none\ntwo\ntail\nH\none");
+        assert_eq!(copied.owned_text(), "H\none\ntwo\ntail\nH\none");
         assert_eq!(
             copied_outcome.navigation,
             Some(ExNavigation::PhysicalSourceOffset(
@@ -4552,7 +4552,7 @@ mod tests {
             moved.source_bytes(),
             b"### _two_\n# tail\n# H\n##   **one**"
         );
-        assert_eq!(moved.text(), "two\ntail\nH\none");
+        assert_eq!(moved.owned_text(), "two\ntail\nH\none");
         assert_eq!(
             moved_outcome.navigation,
             Some(ExNavigation::PhysicalSourceOffset(
@@ -4580,7 +4580,7 @@ mod tests {
             let history = document.history_status();
             let outcome =
                 execute(&mut document, &mut ExExecutionState::default(), 0, command).unwrap();
-            assert_eq!(document.text(), "a\n  b\nc", "{command}");
+            assert_eq!(document.owned_text(), "a\n  b\nc", "{command}");
             assert_eq!(document.revision(), revision, "{command}");
             assert_eq!(document.history_status(), history, "{command}");
             assert_eq!(
@@ -4598,9 +4598,9 @@ mod tests {
         let mut state = ExExecutionState::default();
         let outcome = execute(&mut document, &mut state, 0, ":%s/café ([0-9]+)/&-\\1/gi").unwrap();
         assert_eq!(outcome.substitutions, 3);
-        assert_eq!(document.text(), "Café 12-12\nCAFÉ 34-34\ncafé 56-56");
+        assert_eq!(document.owned_text(), "Café 12-12\nCAFÉ 34-34\ncafé 56-56");
         assert!(document.undo());
-        assert_eq!(document.text(), "Café 12\nCAFÉ 34\ncafé 56");
+        assert_eq!(document.owned_text(), "Café 12\nCAFÉ 34\ncafé 56");
     }
 
     #[test]
@@ -4619,7 +4619,7 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(document.text(), "alpha\nmiddle\nalpha");
+        assert_eq!(document.owned_text(), "alpha\nmiddle\nalpha");
         let transaction = outcome
             .model_transaction()
             .expect("a source-changing substitute publishes a model transaction");
@@ -4651,10 +4651,10 @@ mod tests {
         execute(&mut document, &mut state, 0, ":s/cat/dog/").unwrap();
         assert!(state.has_previous_substitute());
         execute(&mut document, &mut state, 1, ":&").unwrap();
-        assert_eq!(document.text(), "dog\ndog");
+        assert_eq!(document.owned_text(), "dog\ndog");
         execute(&mut document, &mut state, 0, ":s/missing/x/e").unwrap();
         assert!(document.undo());
-        assert_eq!(document.text(), "dog\ncat");
+        assert_eq!(document.owned_text(), "dog\ncat");
         assert_eq!(state.previous_substitute_pattern(), Some("missing"));
     }
 
@@ -4677,7 +4677,7 @@ mod tests {
             }
             other => panic!("unexpected error: {other:?}"),
         }
-        assert_eq!(document.text(), "one one");
+        assert_eq!(document.owned_text(), "one one");
     }
 
     #[test]
@@ -4725,7 +4725,7 @@ mod tests {
             error,
             ExExecuteError::Document(DocumentError::UnrepresentableCharacter { .. })
         ));
-        assert_eq!(document.text(), "café");
+        assert_eq!(document.owned_text(), "café");
         assert_eq!(document.revision(), revision);
         assert!(!state.has_previous_substitute());
     }
@@ -4743,12 +4743,12 @@ mod tests {
         )
         .unwrap();
         document.insert(0, "x").unwrap();
-        let before = document.text().to_owned();
+        let before = document.owned_text();
         assert!(matches!(
             commit_ex(&mut document, &mut ExExecutionState::default(), plan),
             Err(ExExecuteError::StalePlan { .. })
         ));
-        assert_eq!(document.text(), before);
+        assert_eq!(document.owned_text(), before);
     }
 
     #[test]
@@ -4781,9 +4781,9 @@ mod tests {
         document.insert(1, "x").unwrap();
         let mut state = ExExecutionState::default();
         execute(&mut document, &mut state, 0, ":undo").unwrap();
-        assert_eq!(document.text(), "a\nb");
+        assert_eq!(document.owned_text(), "a\nb");
         execute(&mut document, &mut state, 0, ":redo").unwrap();
-        assert_eq!(document.text(), "ax\nb");
+        assert_eq!(document.owned_text(), "ax\nb");
         let outcome = execute(&mut document, &mut state, 0, ":2").unwrap();
         assert_eq!(
             outcome.navigation,
@@ -4806,7 +4806,7 @@ mod tests {
             &format!(":undo {}", first.as_u64()),
         )
         .unwrap();
-        assert_eq!(document.text(), "ab");
+        assert_eq!(document.owned_text(), "ab");
         assert_eq!(document.history_status().current.change, first);
         assert_eq!(outcome.navigation, Some(ExNavigation::HistoryRestoration));
 
@@ -4935,7 +4935,7 @@ mod tests {
             );
             assert!(!outcome.document_changed);
             assert_eq!(document.revision(), revision);
-            assert_eq!(document.text(), "unsaved text");
+            assert_eq!(document.owned_text(), "unsaved text");
         }
     }
 

@@ -94,7 +94,7 @@ fn normal_applies_a_mapping_whose_second_key_is_q() {
     let (mut core, view) = editor("one");
     ex(&mut core, view, "nnoremap zq ix<Esc>");
     ex(&mut core, view, "normal zq");
-    assert_eq!(core.document().text(), "xone");
+    assert_eq!(core.document().owned_text(), "xone");
 }
 #[test]
 fn wordcount_reports_cursor_progress_and_byte2line_rejects_past_eof() {
@@ -119,13 +119,13 @@ fn number_formats_control_normal_and_visual_number_changes() {
         let (mut core, view) = editor(source);
         if let Some(formats) = formats { ex(&mut core, view, &format!("set nrformats={formats}")); }
         core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(Key::Ctrl('a')))).unwrap();
-        assert_eq!(core.document().text(), expected, "{source} {formats:?}");
+        assert_eq!(core.document().owned_text(), expected, "{source} {formats:?}");
         ex(&mut core, view, "undo");
         assert_eq!(core.document().source_bytes(), source.as_bytes());
     }
     let (mut core, view) = editor("007\n077");
     ex(&mut core, view, "execute \"normal! Vj\\<C-A>\"");
-    assert_eq!(core.document().text(), "010\n0100");
+    assert_eq!(core.document().owned_text(), "010\n0100");
 }
 
 #[test]
@@ -235,7 +235,7 @@ fn failed_edits_preserve_a_pending_undo_join() {
     ex(&mut core, view, "undojoin");
     ex(&mut core, view, "set nomodifiable");
     ex(&mut core, view, "call setline(1,'rejected')");
-    assert_eq!(core.document().text(), "first");
+    assert_eq!(core.document().owned_text(), "first");
     ex(&mut core, view, "set modifiable");
     ex(&mut core, view, "call setline(1,'second')");
     ex(&mut core, view, "undo");

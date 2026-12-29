@@ -110,7 +110,7 @@ pub(super) fn generate(
     let view = rng.usize(2);
     let (row, column) = origins[rng.usize(origins.len())];
     let range = &table.rows[row].cells[column].range;
-    let text = &doc.text()[range.clone()];
+    let text = &doc.owned_text()[range.clone()];
     let mut stops = text
         .grapheme_indices(true)
         .map(|(i, _)| range.start + i)
@@ -141,7 +141,7 @@ pub(super) fn generate(
             let (other_row, other_col) = origins[rng.usize(origins.len())];
             let edge = match rng.usize(5) {
                 0 => 0,
-                1 => doc.text().len(),
+                1 => doc.text_len(),
                 2 => grids[(grid + 1) % grids.len()].range.start,
                 3 => table.rows[other_row].cells[other_col].range.end,
                 _ => stops[rng.usize(stops.len())],

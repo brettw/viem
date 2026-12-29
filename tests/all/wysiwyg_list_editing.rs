@@ -36,7 +36,7 @@ fn start_end_and_counted_edits_address_list_body_only() {
     for (format, source) in fixtures() {
         let doc = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, format).unwrap();
         assert_eq!(
-            doc.text(),
+            doc.owned_text(),
             "First words continue onto several wrapped rows with more prose.\nSecond item."
         );
         let mut core = Core::new(doc);
@@ -45,11 +45,11 @@ fn start_end_and_counted_edits_address_list_body_only() {
         assert_eq!(core.command_state(view).unwrap().cursor(), 0);
         keys(&mut core, view, "2x");
         assert!(
-            core.document().text().starts_with("rst words"),
+            core.document().owned_text().starts_with("rst words"),
             "{format:?}"
         );
         keys(&mut core, view, "u$");
-        let expected = core.document().text().find('\n').unwrap();
+        let expected = core.document().owned_text().find('\n').unwrap();
         assert_eq!(
             core.command_state(view)
                 .unwrap()
@@ -62,7 +62,7 @@ fn start_end_and_counted_edits_address_list_body_only() {
         keys(&mut core, view, "x");
         assert!(core
             .document()
-            .text()
+            .owned_text()
             .starts_with("First words continue onto several wrapped rows with more prose\n"));
         keys(&mut core, view, "u");
         assert_eq!(core.document().source_bytes(), source.as_bytes());
@@ -75,7 +75,7 @@ fn wrapped_list_end_targets_final_letter_and_append_stays_before_wrap_space() {
         let doc = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, format).unwrap();
         let mut core = Core::new(doc);
         let view = core.add_view(MockTextMeasurementProvider::new(), 165., 800.);
-        let before = core.document().text().to_owned();
+        let before = core.document().owned_text();
         let row = &core.layout(view).unwrap().snapshot().unwrap().rows[0];
         assert!(row.wraps_to_next);
         let content_end = row.text_range.start
@@ -102,7 +102,7 @@ fn wrapped_list_end_targets_final_letter_and_append_stays_before_wrap_space() {
             .unwrap();
         let mut expected = before.clone();
         expected.insert_str(content_end, "XYZ");
-        assert_eq!(core.document().text(), expected, "{format:?}");
+        assert_eq!(core.document().owned_text(), expected, "{format:?}");
         keys(&mut core, view, "u");
         assert_eq!(core.document().source_bytes(), source.as_bytes());
     }
@@ -114,7 +114,7 @@ fn wrapped_list_operators_and_registers_contain_body_text_only() {
         let doc = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, format).unwrap();
         let mut core = Core::new(doc);
         let view = core.add_view(MockTextMeasurementProvider::new(), 165., 800.);
-        let before = core.document().text().to_owned();
+        let before = core.document().owned_text();
         let row = &core.layout(view).unwrap().snapshot().unwrap().rows[0];
         let end = row.text_range.start
             + before[row.text_range.clone()]
@@ -133,7 +133,7 @@ fn wrapped_list_operators_and_registers_contain_body_text_only() {
         keys(&mut core, view, "0d$");
         let remaining = &before[end..];
         let expected = { remaining.to_owned() };
-        assert_eq!(core.document().text(), expected, "{format:?}");
+        assert_eq!(core.document().owned_text(), expected, "{format:?}");
         assert!(!core
             .document()
             .projection()
@@ -167,7 +167,7 @@ fn unicode_list_body_end_deletes_one_whole_grapheme() {
         let mut core = Core::new(doc);
         let view = core.add_view(MockTextMeasurementProvider::new(), 900., 600.);
         keys(&mut core, view, "$x");
-        assert_eq!(core.document().text(), { "café " });
+        assert_eq!(core.document().owned_text(), { "café " });
 
         assert_eq!(
             core.command_state(view)
@@ -178,7 +178,7 @@ fn unicode_list_body_end_deletes_one_whole_grapheme() {
             "👩🏽‍💻"
         );
         keys(&mut core, view, "u0x");
-        assert_eq!(core.document().text(), "afé 👩🏽‍💻");
+        assert_eq!(core.document().owned_text(), "afé 👩🏽‍💻");
         keys(&mut core, view, "u");
         assert_eq!(core.document().source_bytes(), source.as_bytes());
     }
@@ -224,7 +224,7 @@ fn assert_list_reopens(document: &Document) {
         document.file_format(),
     )
     .unwrap();
-    assert_eq!(document.text(), reopened.text());
+    assert_eq!(document.owned_text(), reopened.owned_text());
     assert_eq!(shape(document), shape(&reopened));
 }
 
@@ -289,7 +289,7 @@ fn insert_tab_crosses_owned_empty_paragraphs_and_keeps_undo() {
                 .unwrap(),
         );
         let view = core.add_view(MockTextMeasurementProvider::new(), 600., 400.);
-        let at = core.document().text().find('b').unwrap();
+        let at = core.document().owned_text().find('b').unwrap();
         keys(&mut core, view, "i");
         core.handle(
             view,
@@ -305,12 +305,12 @@ fn insert_tab_crosses_owned_empty_paragraphs_and_keeps_undo() {
             core.document().list_indent_capabilities(at..at).0,
             "{source:?}"
         );
-        let before = core.document().text().to_owned();
+        let before = core.document().owned_text();
         core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Tab)))
             .unwrap_or_else(|error| panic!("{source:?}: {error:?}"));
         let nested = core.document().source_bytes();
         assert_ne!(nested, source.as_bytes(), "{source:?}");
-        assert_eq!(core.document().text(), before);
+        assert_eq!(core.document().owned_text(), before);
         assert!(core
             .document()
             .projection()
@@ -347,7 +347,7 @@ fn insert_tab_crosses_owned_empty_paragraphs_and_keeps_undo() {
             .unwrap_or_else(|error| panic!("{source:?}: {error:?}"));
         core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape)))
             .unwrap();
-        assert_eq!(core.document().text(), before);
+        assert_eq!(core.document().owned_text(), before);
         assert_eq!(
             core.document().source_bytes(),
             source.as_bytes(),
@@ -396,7 +396,7 @@ fn deleting_a_list_row_preserves_an_unselected_empty_edge_paragraph() {
             .unwrap()
             .id;
         keys(&mut core, view, "\"add");
-        assert_eq!(core.document().text(), "\nb\nc");
+        assert_eq!(core.document().owned_text(), "\nb\nc");
         assert_eq!(core.document().source_bytes(), expected.as_bytes());
         let first = &core.document().projection().blocks()[0];
         assert!(first.range.is_empty());
@@ -424,7 +424,7 @@ fn deleting_a_list_row_preserves_an_unselected_empty_edge_paragraph() {
         .unwrap();
         assert_eq!(core.document().source_bytes(), expected.as_bytes());
         keys(&mut core, view, "ggdd");
-        assert_eq!(core.document().text(), "b\nc");
+        assert_eq!(core.document().owned_text(), "b\nc");
         assert_list_reopens(core.document());
     }
 }
@@ -470,8 +470,8 @@ fn deleting_a_list_row_after_an_implicit_boundary_retains_the_following_empty() 
                 .unwrap(),
             );
             let view = core.add_view(MockTextMeasurementProvider::new(), 600., 400.);
-            let at = core.document().text().find("\na\n").unwrap() + 1;
-            let before = core.document().text().to_owned();
+            let at = core.document().owned_text().find("\na\n").unwrap() + 1;
+            let before = core.document().owned_text();
             let text = format!("{}{}", &before[..at], &before[at + 2..]);
             core.handle(
                 view,
@@ -484,7 +484,7 @@ fn deleting_a_list_row_after_an_implicit_boundary_retains_the_following_empty() 
             )
             .unwrap();
             keys(&mut core, view, "\"add");
-            assert_eq!(core.document().text(), text, "{encoding:?} {file_format:?}");
+            assert_eq!(core.document().owned_text(), text, "{encoding:?} {file_format:?}");
             assert_eq!(
                 core.document().source_bytes(),
                 expected,
@@ -651,7 +651,7 @@ fn emptying_list_body_after_prose_preserves_the_implicit_paragraph_boundary() {
                 .unwrap();
                 keys(&mut core, view, command);
                 assert_eq!(
-                    core.document().text(),
+                    core.document().owned_text(),
                     "text\n",
                     "{source:?} {command} {encoding:?} {file_format:?}"
                 );
@@ -706,7 +706,7 @@ fn selected_list_body_deletion_after_prose_reopens_in_both_directions() {
                         .unwrap(),
                     );
                     let view = core.add_view(MockTextMeasurementProvider::new(), 600., 2000.);
-                    let end = core.document().text().len();
+                    let end = core.document().text_len();
                     let (anchor, caret) = if reverse { (end, 5) } else { (5, end) };
                     core.handle(
                         view,
@@ -730,7 +730,7 @@ fn selected_list_body_deletion_after_prose_reopens_in_both_directions() {
                     core.handle(view, CoreEvent::Input(InputEvent::Key(key)))
                         .unwrap();
                     assert_eq!(
-                        core.document().text(),
+                        core.document().owned_text(),
                         "text\n",
                         "{source:?} {key:?} reverse={reverse} {encoding:?} {file_format:?}"
                     );

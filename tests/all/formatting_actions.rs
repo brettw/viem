@@ -33,7 +33,7 @@ fn place(core: &mut Core<MockTextMeasurementProvider>, view: ViewId, at: usize, 
 }
 
 fn select_all(core: &mut Core<MockTextMeasurementProvider>, view: ViewId) {
-    let end = core.document().text().len();
+    let end = core.document().text_len();
     place(core, view, 0, false);
     place(core, view, end, true);
 }
@@ -136,7 +136,7 @@ fn states_distinguish_uniform_and_mixed_membership() {
 #[test]
 fn bold_needs_a_settable_target_and_clearing_needs_a_clearable_one() {
     let (mut core, view) = open("**one** two");
-    let text = core.document().text().to_owned();
+    let text = core.document().owned_text();
     // Clearing on a fully bold selection and setting on plain text.
     for (word, state) in [("one", SemanticStyleState::On), ("two", SemanticStyleState::Off)] {
         let start = text.find(word).unwrap();

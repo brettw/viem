@@ -21,7 +21,7 @@ fn public_history_model_retains_branches_and_tracks_preferred_redo() {
 
     document.prefer_redo_branch(0).unwrap();
     assert_eq!(document.try_redo().unwrap().to, old);
-    assert_eq!(document.text(), "base-old");
+    assert_eq!(document.owned_text(), "base-old");
 
     // Undo always records the child just left as this fork's preferred redo.
     assert_eq!(document.try_undo().unwrap().to, root);
@@ -41,11 +41,11 @@ fn exact_history_selection_is_typed_and_non_destructive_on_failure() {
     let by_node = document.select_history_node(root.node).unwrap();
     assert_eq!(by_node.from, abc);
     assert_eq!(by_node.to, root);
-    assert_eq!(document.text(), "a");
+    assert_eq!(document.owned_text(), "a");
 
     let by_change = document.select_history_change(ab.change).unwrap();
     assert_eq!(by_change.to, ab);
-    assert_eq!(document.text(), "ab");
+    assert_eq!(document.owned_text(), "ab");
 
     let other_document = Document::new("unrelated");
     let foreign_node = other_document.history_status().current.node;
@@ -63,7 +63,7 @@ fn exact_history_selection_is_typed_and_non_destructive_on_failure() {
     );
     assert_eq!(document.history_status(), before_status);
     assert_eq!(document.revision(), before_revision);
-    assert_eq!(document.text(), "ab");
+    assert_eq!(document.owned_text(), "ab");
 }
 
 #[test]
@@ -139,7 +139,7 @@ fn structured_history_boundaries_do_not_change_the_document() {
         Err(HistoryError::Boundary(HistoryBoundary::NoPreferredRedo))
     );
     assert_eq!(document.history_status(), status);
-    assert_eq!(document.text(), "a");
+    assert_eq!(document.owned_text(), "a");
 }
 
 #[test]
@@ -160,17 +160,17 @@ fn counted_history_navigation_validates_the_complete_path_atomically() {
     assert_eq!(document.revision(), before_revision);
 
     document.try_undo_count(2).unwrap();
-    assert_eq!(document.text(), "a");
+    assert_eq!(document.owned_text(), "a");
     let before = document.history_status();
     assert_eq!(
         document.try_redo_count(3),
         Err(HistoryError::Boundary(HistoryBoundary::NoPreferredRedo))
     );
     assert_eq!(document.history_status(), before);
-    assert_eq!(document.text(), "a");
+    assert_eq!(document.owned_text(), "a");
 
     document.try_redo_count(2).unwrap();
-    assert_eq!(document.text(), "abc");
+    assert_eq!(document.owned_text(), "abc");
 }
 
 #[test]
@@ -193,9 +193,9 @@ fn failed_counted_redo_preserves_branch_preference_and_an_open_group() {
     );
     assert_eq!(document.history_status(), before);
     assert_eq!(document.redo_branches(), branches);
-    assert_eq!(document.text(), "root");
+    assert_eq!(document.owned_text(), "root");
     assert_eq!(document.try_redo_count(2).unwrap().to, old_leaf);
-    assert_eq!(document.text(), "root-old-leaf");
+    assert_eq!(document.owned_text(), "root-old-leaf");
 
     let mut grouped = Document::new("");
     grouped.begin_edit_group();
@@ -209,7 +209,7 @@ fn failed_counted_redo_preserves_branch_preference_and_an_open_group() {
     grouped.end_edit_group();
     assert_eq!(grouped.history_status().node_count, 2);
     grouped.try_undo().unwrap();
-    assert_eq!(grouped.text(), "");
+    assert_eq!(grouped.owned_text(), "");
 }
 
 #[test]
@@ -225,8 +225,8 @@ fn failed_exact_selection_does_not_break_an_open_undo_unit() {
     document.insert(1, "b").unwrap();
     document.end_edit_group();
 
-    assert_eq!(document.text(), "ab");
+    assert_eq!(document.owned_text(), "ab");
     assert_eq!(document.history_status().node_count, 2);
     document.try_undo().unwrap();
-    assert_eq!(document.text(), "");
+    assert_eq!(document.owned_text(), "");
 }

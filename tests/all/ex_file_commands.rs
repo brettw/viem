@@ -40,7 +40,7 @@ fn uppercase_edit_has_explicit_new_window_effect_and_keeps_source() {
             force: true
         })]
     );
-    assert_eq!(doc.text(), "saved");
+    assert_eq!(doc.owned_text(), "saved");
     assert!(!doc.is_dirty());
     assert!(parse_ex(":2E foo").is_err());
 }

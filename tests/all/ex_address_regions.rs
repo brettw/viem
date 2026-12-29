@@ -369,7 +369,7 @@ fn visual_copy_keeps_exact_wrapped_extent_and_character_styles() {
     let document =
         Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
     let (mut core, view) = editor(document, 45., LineMode::Visual);
-    let original_text = core.document().text().to_owned();
+    let original_text = core.document().owned_text();
     let row = core.layout(view).unwrap().snapshot().unwrap().rows[0]
         .text_range
         .clone();
@@ -377,7 +377,7 @@ fn visual_copy_keeps_exact_wrapped_extent_and_character_styles() {
     let copied = original_text[row.clone()].to_owned();
     run(&mut core, view, ":.copy $");
     assert_eq!(
-        core.document().text(),
+        core.document().owned_text(),
         format!("{original_text}\n{copied}\n")
     );
     let style = DocumentLayoutStyles::character_at(
@@ -393,7 +393,7 @@ fn visual_copy_keeps_exact_wrapped_extent_and_character_styles() {
         Format::Markdown,
     )
     .unwrap();
-    assert_eq!(reopened.text(), core.document().text());
+    assert_eq!(reopened.owned_text(), core.document().owned_text());
     assert!(
         DocumentLayoutStyles::character_at(reopened.projection(), original_text.len() + 1, false)
             .unwrap()
@@ -421,7 +421,7 @@ fn mixed_physical_start_preserves_retained_bold_and_code_scope() {
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
         let (mut core, view) = editor(document, 55., LineMode::Visual);
-        let before_text = core.document().text().to_owned();
+        let before_text = core.document().owned_text();
         let row = core.layout(view).unwrap().snapshot().unwrap().rows[0].clone();
         assert!(row.wraps_to_next);
         let first_retained = row.text_range.end;
@@ -430,7 +430,7 @@ fn mixed_physical_start_preserves_retained_bold_and_code_scope() {
                 .unwrap();
         run(&mut core, view, ":1,.d");
         assert_eq!(
-            core.document().text(),
+            core.document().owned_text(),
             &before_text[first_retained..],
             "{source}"
         );
@@ -444,7 +444,7 @@ fn mixed_physical_start_preserves_retained_bold_and_code_scope() {
             Format::Markdown,
         )
         .unwrap();
-        assert_eq!(reopened.text(), core.document().text());
+        assert_eq!(reopened.owned_text(), core.document().owned_text());
         assert_eq!(
             DocumentLayoutStyles::character_at(reopened.projection(), 0, false)
                 .unwrap()
@@ -478,19 +478,19 @@ fn mixed_table_edge_uses_structural_deletion_and_reopens_exactly() {
         })
         .unwrap();
     run(&mut core, view, ":1,.d");
-    assert_eq!(core.document().text(), expected.text());
+    assert_eq!(core.document().owned_text(), expected.owned_text());
     let reopened = Document::from_bytes(
         core.document().source_bytes(),
         Encoding::Utf8,
         Format::Markdown,
     )
     .unwrap();
-    assert_eq!(reopened.text(), expected.text());
+    assert_eq!(reopened.owned_text(), expected.owned_text());
     assert_eq!(
         reopened.projection().tables().len(),
         expected.projection().tables().len()
     );
-    assert!(core.document().text().contains("retained"));
+    assert!(core.document().owned_text().contains("retained"));
     restored(&mut core, view, source.as_bytes());
 }
 
@@ -505,7 +505,7 @@ fn linewise_put_at_a_soft_row_keeps_both_real_boundaries() {
     run(&mut core, view, ":.y a");
     run(&mut core, view, ":.put a");
     assert_eq!(
-        core.document().text(),
+        core.document().owned_text(),
         format!(
             "{}\n{}\n{}",
             &source[..row.end],
@@ -678,7 +678,7 @@ fn physical_move_relocates_marks_and_inactive_view_cursors() {
         Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
     let (mut core, view) = editor(document, 80., LineMode::Visual);
     let other = core.add_view(MockTextMeasurementProvider::new(), 120., 120.);
-    let before_offset = core.document().text().find("two").unwrap();
+    let before_offset = core.document().owned_text().find("two").unwrap();
     core.handle(
         other,
         CoreEvent::PlaceCursor {
@@ -714,8 +714,8 @@ fn physical_sort_relocates_marks_and_inactive_cursors_with_original_bytes() {
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, format).unwrap();
         let (mut core, view) = editor(document, 80., LineMode::Visual);
         let other = core.add_view(MockTextMeasurementProvider::new(), 120., 120.);
-        let zebra = core.document().text().find("zebra").unwrap();
-        let apple = core.document().text().find("apple").unwrap();
+        let zebra = core.document().owned_text().find("zebra").unwrap();
+        let apple = core.document().owned_text().find("apple").unwrap();
         for (target, offset) in [(view, zebra), (other, apple)] {
             core.handle(
                 target,
@@ -737,13 +737,13 @@ fn physical_sort_relocates_marks_and_inactive_cursors_with_original_bytes() {
         );
         assert_eq!(
             core.command_state(other).unwrap().cursor(),
-            core.document().text().find("apple").unwrap(),
+            core.document().owned_text().find("apple").unwrap(),
             "{format:?}"
         );
         input(&mut core, view, "G`a");
         assert_eq!(
             core.command_state(view).unwrap().cursor(),
-            core.document().text().find("zebra").unwrap(),
+            core.document().owned_text().find("zebra").unwrap(),
             "{format:?}"
         );
         input(&mut core, view, "u");
@@ -757,13 +757,13 @@ fn physical_sort_relocates_marks_and_inactive_cursors_with_original_bytes() {
             .unwrap();
         assert_eq!(
             core.command_state(other).unwrap().cursor(),
-            core.document().text().find("apple").unwrap(),
+            core.document().owned_text().find("apple").unwrap(),
             "{format:?}"
         );
         input(&mut core, view, "G`a");
         assert_eq!(
             core.command_state(view).unwrap().cursor(),
-            core.document().text().find("zebra").unwrap(),
+            core.document().owned_text().find("zebra").unwrap(),
             "{format:?}"
         );
     }
@@ -794,7 +794,7 @@ fn mixed_transfers_and_sort_reject_partial_formatting_owners_atomically() {
                 Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                     .unwrap();
             let (mut core, view) = editor(document, 55., LineMode::Visual);
-            let at = core.document().text().find(target).unwrap();
+            let at = core.document().owned_text().find(target).unwrap();
             core.handle(
                 view,
                 CoreEvent::PlaceCursor {
@@ -811,7 +811,7 @@ fn mixed_transfers_and_sort_reject_partial_formatting_owners_atomically() {
             let register = core.command_state(view).unwrap().register('a').cloned();
             let revision = core.document().revision();
             let history = core.document().history_status();
-            let text = core.document().text().to_owned();
+            let text = core.document().owned_text();
             input(&mut core, view, command);
             let output = core
                 .handle(view, CoreEvent::Input(InputEvent::Key(Key::Enter)))
@@ -825,7 +825,7 @@ fn mixed_transfers_and_sort_reject_partial_formatting_owners_atomically() {
                 source.as_bytes(),
                 "{command}"
             );
-            assert_eq!(core.document().text(), text);
+            assert_eq!(core.document().owned_text(), text);
             assert_eq!(core.document().revision(), revision);
             assert_eq!(core.document().history_status(), history);
             assert_eq!(core.command_state(view).unwrap().cursor(), cursor);
@@ -885,7 +885,7 @@ fn visual_row_copy_and_move_to_numeric_destination_keep_styles_and_breaks() {
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
         let (mut core, view) = editor(document, 45., LineMode::Visual);
-        let text = core.document().text().to_owned();
+        let text = core.document().owned_text();
         let row = core.layout(view).unwrap().snapshot().unwrap().rows[0]
             .text_range
             .clone();
@@ -897,7 +897,7 @@ fn visual_row_copy_and_move_to_numeric_destination_keep_styles_and_breaks() {
             if moving { ":.move 3" } else { ":.copy 3" },
         );
         let retained = if moving { &text[row.end..] } else { &text };
-        assert_eq!(core.document().text(), format!("{retained}\n{copied}\n"));
+        assert_eq!(core.document().owned_text(), format!("{retained}\n{copied}\n"));
         let inserted = retained.len() + 1;
         assert!(
             DocumentLayoutStyles::character_at(core.document().projection(), inserted, false)
@@ -910,7 +910,7 @@ fn visual_row_copy_and_move_to_numeric_destination_keep_styles_and_breaks() {
             Format::Markdown,
         )
         .unwrap();
-        assert_eq!(reopened.text(), core.document().text());
+        assert_eq!(reopened.owned_text(), core.document().owned_text());
         assert!(
             DocumentLayoutStyles::character_at(reopened.projection(), inserted, false)
                 .unwrap()

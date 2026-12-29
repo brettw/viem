@@ -15,7 +15,7 @@ fn malformed_utf8_with_bom_is_visible_diagnosed_and_byte_exact() {
     )
     .unwrap();
 
-    assert_eq!(document.text(), format!("a{REPLACEMENT}b{REPLACEMENT}\n"));
+    assert_eq!(document.owned_text(), format!("a{REPLACEMENT}b{REPLACEMENT}\n"));
     assert_eq!(document.source_bytes(), bytes);
     assert!(document.has_bom());
     assert_eq!(document.decoding_diagnostics().len(), 2);
@@ -78,7 +78,7 @@ fn malformed_utf16_in_both_byte_orders_is_visible_and_byte_exact() {
         )
         .unwrap();
         assert_eq!(
-            document.text(),
+            document.owned_text(),
             format!("A{REPLACEMENT}B{REPLACEMENT}{REPLACEMENT}")
         );
         assert_eq!(document.source_bytes(), bytes);
@@ -110,13 +110,13 @@ fn plain_text_edits_copy_opaque_bytes_until_the_item_is_explicitly_replaced() {
 
     document.insert(0, "<").unwrap();
     document.replace(5..6, "C").unwrap();
-    assert_eq!(document.text(), format!("<A{REPLACEMENT}C"));
+    assert_eq!(document.owned_text(), format!("<A{REPLACEMENT}C"));
     assert_eq!(document.source_bytes(), vec![b'<', b'A', 0xff, b'C']);
     assert_eq!(document.decoding_diagnostics()[0].source_range, 2..3);
     assert_eq!(document.decoding_diagnostics()[0].formatted_range, 2..5);
 
     document.replace(2..5, "x").unwrap();
-    assert_eq!(document.text(), "<AxC");
+    assert_eq!(document.owned_text(), "<AxC");
     assert_eq!(document.source_bytes(), b"<AxC");
     assert!(document.decoding_diagnostics().is_empty());
 
@@ -140,7 +140,7 @@ fn replacing_opaque_item_with_literal_replacement_character_is_not_a_no_op() {
 
     document.replace(1..4, REPLACEMENT).unwrap();
 
-    assert_eq!(document.text(), format!("a{REPLACEMENT}b"));
+    assert_eq!(document.owned_text(), format!("a{REPLACEMENT}b"));
     assert_eq!(document.source_bytes(), "a\u{fffd}b".as_bytes());
     assert!(document.decoding_diagnostics().is_empty());
     assert_ne!(document.revision(), before);
@@ -171,7 +171,7 @@ fn utf16_edits_around_and_over_opaque_items_are_local() {
     assert_eq!(document.decoding_diagnostics()[0].source_range, 6..8);
 
     document.replace(2..5, "Y").unwrap();
-    assert_eq!(document.text(), "XAYC");
+    assert_eq!(document.owned_text(), "XAYC");
     assert_eq!(
         document.source_bytes(),
         [0xff, 0xfe, 0x58, 0x00, 0x41, 0x00, 0x59, 0x00, 0x43, 0x00]
@@ -192,7 +192,7 @@ fn markdown_preserves_opaque_bytes_and_maps_diagnostic_to_visible_content() {
     )
     .unwrap();
 
-    assert_eq!(document.text(), format!("A {REPLACEMENT} B"));
+    assert_eq!(document.owned_text(), format!("A {REPLACEMENT} B"));
     assert_eq!(document.source_bytes(), source);
     assert_eq!(document.decoding_diagnostics()[0].source_range, 6..7);
     assert_eq!(document.decoding_diagnostics()[0].formatted_range, 2..5);
@@ -205,7 +205,7 @@ fn markdown_preserves_opaque_bytes_and_maps_diagnostic_to_visible_content() {
     assert_eq!(document.decoding_diagnostics()[0].source_range, 6..7);
 
     document.replace(2..5, "x").unwrap();
-    assert_eq!(document.text(), "A x C");
+    assert_eq!(document.owned_text(), "A x C");
     assert_eq!(document.source_bytes(), b"# A **x C**\n");
     assert!(document.decoding_diagnostics().is_empty());
 }
@@ -256,23 +256,23 @@ fn markdown_with_malformed_utf16_keeps_syntax_bom_and_history_losslessly() {
         )
         .unwrap();
 
-        assert_eq!(document.text(), REPLACEMENT.to_string());
+        assert_eq!(document.owned_text(), REPLACEMENT.to_string());
         assert_eq!(document.source_bytes(), source);
         assert_eq!(document.decoding_diagnostics()[0].source_range, 10..12);
         assert_eq!(document.decoding_diagnostics()[0].formatted_range, 0..3);
 
         document.replace(0..3, "x").unwrap();
-        assert_eq!(document.text(), "x");
+        assert_eq!(document.owned_text(), "x");
         assert_eq!(document.source_bytes(), edited);
         assert!(document.decoding_diagnostics().is_empty());
 
         assert!(document.undo());
-        assert_eq!(document.text(), REPLACEMENT.to_string());
+        assert_eq!(document.owned_text(), REPLACEMENT.to_string());
         assert_eq!(document.source_bytes(), source);
         assert_eq!(document.decoding_diagnostics()[0].source_range, 10..12);
 
         assert!(document.redo());
-        assert_eq!(document.text(), "x");
+        assert_eq!(document.owned_text(), "x");
         assert_eq!(document.source_bytes(), edited);
         assert!(document.decoding_diagnostics().is_empty());
     }
@@ -353,11 +353,11 @@ fn an_edit_exposing_leading_feff_content_adds_a_bom_in_the_same_undoable_edit() 
                 }
                 let context = format!("{format:?} {encoding:?} {text:?} {keys:?}");
                 let document = editor.core.document();
-                assert_eq!(document.text(), expected, "{context}");
+                assert_eq!(document.owned_text(), expected, "{context}");
                 assert!(document.has_bom(), "{context}");
                 let reopened =
                     Document::from_bytes(document.source_bytes(), encoding, format).unwrap();
-                assert_eq!(reopened.text(), expected, "{context}");
+                assert_eq!(reopened.owned_text(), expected, "{context}");
                 editor
                     .core
                     .handle(
@@ -436,7 +436,7 @@ fn physical_source_edits_inside_the_byte_order_mark_are_rejected_without_changes
                 })
                 .unwrap();
             assert!(document.has_bom(), "{format:?} {encoding:?}");
-            assert!(document.text().starts_with("xa"), "{format:?} {encoding:?}");
+            assert!(document.owned_text().starts_with("xa"), "{format:?} {encoding:?}");
         }
     }
 }

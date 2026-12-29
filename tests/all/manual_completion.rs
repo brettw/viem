@@ -66,7 +66,7 @@ fn selected(core: &Editor, view: ViewId) -> Option<&str> {
 
 fn preview(core: &Editor, view: ViewId) -> String {
     core.composition_overlay(view).unwrap().map_or_else(
-        || core.document().text().to_owned(),
+        || core.document().owned_text(),
         |overlay| overlay.text_in_range(0..overlay.utf8_len()).unwrap(),
     )
 }
@@ -163,7 +163,7 @@ fn ordinary_keys_accept_then_keep_their_editing_effect() {
         core.handle(view, CoreEvent::Input(accept.clone())).unwrap();
         // Existing text after the caret is retained; only the missing prefix
         // suffix is inserted before the triggering key is interpreted.
-        assert_eq!(core.document().text(), expected, "{accept:?}");
+        assert_eq!(core.document().owned_text(), expected, "{accept:?}");
         assert_eq!(core.command_state(view).unwrap().mode(), mode);
         assert!(core.completion_presentation(view).unwrap().is_none());
     }
@@ -224,7 +224,7 @@ fn literal_next_retains_control_n_ownership_and_replace_mode_does_not_start_comp
     key(&mut core, view, Key::Ctrl('v'));
     key(&mut core, view, Key::Ctrl('n'));
     assert!(core.completion_presentation(view).unwrap().is_none());
-    assert_eq!(core.document().text(), "alpha al\u{e}");
+    assert_eq!(core.document().owned_text(), "alpha al\u{e}");
     key(&mut core, view, Key::Escape);
     key(&mut core, view, Key::Char('R'));
     key(&mut core, view, Key::Ctrl('p'));
@@ -279,14 +279,14 @@ fn layout_dependent_accepting_keys_keep_the_completion_map_and_normal_motion() {
             outcome.command.unwrap().status,
             CommandStatus::Complete
         ));
-        assert_eq!(core.document().text(), format!("alphabet{}", &source[2..]));
+        assert_eq!(core.document().owned_text(), format!("alphabet{}", &source[2..]));
         let cursor = core.command_state(view).unwrap().cursor();
         assert!(
             cursor > "alphabet".len(),
             "{trigger:?} should perform its motion after accepting"
         );
         if trigger == Key::DocumentEnd {
-            assert_eq!(cursor, core.document().text().len());
+            assert_eq!(cursor, core.document().text_len());
         }
         assert_eq!(core.command_state(view).unwrap().mode(), Mode::Insert);
         assert!(core.completion_presentation(view).unwrap().is_none());
@@ -302,7 +302,7 @@ fn control_y_and_e_accept_then_copy_from_the_adjacent_line() {
         finish_search(&mut core, view);
         assert_eq!(selected(&core, view), Some("alphabet"));
         key(&mut core, view, Key::Ctrl(control));
-        assert_eq!(core.document().text().lines().nth(1), Some(expected));
+        assert_eq!(core.document().owned_text().lines().nth(1), Some(expected));
         assert!(core.completion_presentation(view).unwrap().is_none());
     }
 }
@@ -318,7 +318,7 @@ fn accepted_completion_joins_insert_undo_and_last_insert_register() {
     finish_search(&mut core, view);
     text(&mut core, view, "!");
     key(&mut core, view, Key::Escape);
-    assert_eq!(core.document().text(), "alphabet\nalphabet!");
+    assert_eq!(core.document().owned_text(), "alphabet\nalphabet!");
     assert_eq!(
         core.command_state(view)
             .unwrap()
@@ -334,7 +334,7 @@ fn accepted_completion_joins_insert_undo_and_last_insert_register() {
     key(&mut core, view, Key::Char('u'));
     assert_eq!(core.document().source_bytes(), original.as_bytes());
     key(&mut core, view, Key::Ctrl('r'));
-    assert_eq!(core.document().text(), "alphabet\nalphabet!");
+    assert_eq!(core.document().owned_text(), "alphabet\nalphabet!");
 }
 
 #[test]
@@ -349,7 +349,7 @@ fn change_operator_completion_undoes_as_one_change_and_preserves_delete_register
     key(&mut core, view, Key::Ctrl('p'));
     finish_search(&mut core, view);
     key(&mut core, view, Key::Escape);
-    assert_eq!(core.document().text(), "alphabet\nalphabet");
+    assert_eq!(core.document().owned_text(), "alphabet\nalphabet");
     assert_eq!(
         core.command_state(view)
             .unwrap()
@@ -373,9 +373,9 @@ fn counts_dot_and_macro_replay_use_the_accepted_payload() {
     key(&mut core, view, Key::Ctrl('p'));
     finish_search(&mut core, view);
     key(&mut core, view, Key::Escape);
-    assert_eq!(core.document().text(), "alphabet\nalphabetalphabetalphabet\n");
+    assert_eq!(core.document().owned_text(), "alphabet\nalphabetalphabetalphabet\n");
     key(&mut core, view, Key::Char('u'));
-    assert_eq!(core.document().text(), "alphabet\n\n");
+    assert_eq!(core.document().owned_text(), "alphabet\n\n");
 
     for macro_replay in [false, true] {
         let (mut core, view) = fixture(Document::new("alphabet\n\n\n"));
@@ -398,7 +398,7 @@ fn counts_dot_and_macro_replay_use_the_accepted_payload() {
             key(&mut core, view, Key::Char(ch));
         }
         assert_eq!(
-            core.document().text(),
+            core.document().owned_text(),
             "alphabet\nalphabet\nalphabet\n",
             "macro={macro_replay}"
         );
@@ -414,8 +414,8 @@ fn rich_previews_preserve_source_and_acceptance_inherits_destination_style() {
     ] {
         let document =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, format).unwrap();
-        let at = document.text().len();
-        let original_text = document.text().to_owned();
+        let at = document.text_len();
+        let original_text = document.owned_text();
         let (mut core, view) = fixture(document);
         insert_at(&mut core, view, at);
         key(&mut core, view, Key::Ctrl('p'));
@@ -425,7 +425,7 @@ fn rich_previews_preserve_source_and_acceptance_inherits_destination_style() {
         assert_eq!(preview(&core, view), format!("{original_text}phabet"));
         text(&mut core, view, "!");
         key(&mut core, view, Key::Escape);
-        assert_eq!(core.document().text(), format!("{original_text}phabet!"));
+        assert_eq!(core.document().owned_text(), format!("{original_text}phabet!"));
         for offset in at - 2..at + "phabet!".len() {
             assert_ne!(
                 DocumentLayoutStyles::character_at(core.document().projection(), offset, false)
@@ -502,7 +502,7 @@ fn another_views_edit_retires_results_and_a_new_session_has_a_new_identity() {
         session
     );
     key(&mut core, view, Key::Escape);
-    assert_eq!(core.document().text(), "!alphabet alphabet");
+    assert_eq!(core.document().owned_text(), "!alphabet alphabet");
 }
 
 #[test]

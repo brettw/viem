@@ -25,7 +25,7 @@ fn named_numbered_unnamed_and_small_delete_registers_insert_into_each_prompt() {
             assert!(!commands.command_line_register_pending());
         }
         assert_eq!(commands.command_line(), Some("α🙂α🙂α🙂α🙂α🙂"));
-        assert_eq!(document.text(), "source");
+        assert_eq!(document.owned_text(), "source");
         assert_eq!(document.revision(), Revision(0));
         assert_eq!(commands.mode(), Mode::CommandLine);
     }
@@ -43,7 +43,7 @@ fn literal_variants_preserve_controls_and_typed_variant_edits_only_the_prompt() 
         key(&mut commands, &mut document, Key::Char('a'));
         assert_eq!(commands.command_line(), Some(if prefix.is_some() { "xy\u{8}z\r\u{1b}\u{3}\t" } else { "xz\r\u{1b}\u{3}\t" }));
         assert_eq!(commands.mode(), Mode::CommandLine);
-        assert_eq!(document.text(), "source");
+        assert_eq!(document.owned_text(), "source");
         assert_eq!(document.revision(), Revision(0));
     }
 }
@@ -208,7 +208,7 @@ fn recorded_register_insertion_replays_once_and_preserves_the_source() {
     }
     for input in [Key::Char('@'), Key::Char('a')] { key(&mut commands, &mut document, input); }
     assert_eq!(commands.mode(), Mode::Normal);
-    assert_eq!(document.text(), "source");
+    assert_eq!(document.owned_text(), "source");
     assert_eq!(document.revision(), Revision(0));
     assert_eq!(commands.registers.macro_events('a').unwrap(), [InputEvent::key(':'), InputEvent::Key(Key::Ctrl('r')), InputEvent::key('b'), InputEvent::Key(Key::Escape)]);
 }

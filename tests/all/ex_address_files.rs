@@ -105,7 +105,7 @@ fn relative_read_retains_the_exact_wrapped_row_boundary_across_reflow() {
     .unwrap();
     complete(&mut core, view, after, "imported\n");
     assert_eq!(
-        core.document().text(),
+        core.document().owned_text(),
         format!("{}\nimported\n{}", &original[..end], &original[end..])
     );
     core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Char('u'))))

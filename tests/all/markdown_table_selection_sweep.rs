@@ -96,10 +96,10 @@ fn exercise(source: &str, anchor: usize, active: usize, input: InputEvent) {
     assert_eq!(core.table_selection(view).unwrap(), None, "{label}");
     let edited = core.document().source_bytes();
     let fresh = Document::from_bytes(edited.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-    assert_eq!(core.document().text(), fresh.text(), "{label}");
+    assert_eq!(core.document().owned_text(), fresh.owned_text(), "{label}");
     if !paste && selection.rows().len() * selection.columns().len() == 6 {
         assert!(fresh.projection().tables().is_empty(), "{label}");
-        assert_eq!(fresh.text(), text, "{label}");
+        assert_eq!(fresh.owned_text(), text, "{label}");
     } else {
         let mut expected = source.to_owned();
         // Expansion changes the selected slots, never the replacement cell.

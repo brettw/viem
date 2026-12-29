@@ -27,7 +27,7 @@ fn all_view_formats_preserve_bytes_dirty_state_shared_cursors_and_history() {
         ] {
             let (mut core, first) = editor(bytes, from, "");
             let second = core.add_view(MockTextMeasurementProvider::new(), 180., 90.);
-            let at = core.document().text().find("café").unwrap();
+            let at = core.document().owned_text().find("café").unwrap();
             for view in [first, second] {
                 core.handle(view, CoreEvent::PlaceCursor { document_revision: core.document().revision(), text_offset: at,
                     affinity: BoundaryAffinity::Downstream, extend_selection: false }).unwrap();
@@ -39,7 +39,7 @@ fn all_view_formats_preserve_bytes_dirty_state_shared_cursors_and_history() {
             assert_eq!(core.document().source_bytes(), bytes);
             assert!(!core.document().is_dirty());
             for view in [first, second] {
-                let expected = core.view_document(view).text().find("café").unwrap();
+                let expected = core.view_document(view).owned_text().find("café").unwrap();
                 assert_eq!(core.command_state(view).unwrap().cursor(), expected, "{from:?} -> {target:?}");
             }
         }
@@ -111,11 +111,11 @@ fn code_auto_on_markdown_remains_code_and_top_level_markdown_uses_preference() {
     let (mut core, view) = editor(b"# heading", Format::Markdown, "notes.md");
     select(&mut core, view, DocumentMode::Automatic);
     assert_eq!(core.document().format(), Format::Code);
-    assert_eq!(core.document().text(), "# heading");
+    assert_eq!(core.document().owned_text(), "# heading");
     assert_eq!(core.document_mode_state().detected_name, "Markdown");
     select(&mut core, view, DocumentMode::Markdown);
     assert_eq!(core.document().format(), Format::Markdown);
-    assert_eq!(core.document().text(), "heading");
+    assert_eq!(core.document().owned_text(), "heading");
 }
 
 #[test]
@@ -261,7 +261,7 @@ fn preview_toggles_with_cells_missing_from_a_short_table_row() {
     // The missing cells have no source of their own: a caret in either one
     // keeps the row's end in Code and returns to the first missing cell.
     let (mut core, view) = editor(source, Format::Markdown, "");
-    let text = core.view_document(view).text().to_owned();
+    let text = core.view_document(view).owned_text();
     let first_missing = text.rfind('y').unwrap() + 2;
     for at in [first_missing, first_missing + 1] {
         core.handle(view, CoreEvent::PlaceCursor { document_revision: core.view_document(view).revision(),

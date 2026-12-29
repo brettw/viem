@@ -46,9 +46,10 @@ fn split_preserves_untouched_bytes_and_character_styles_in_each_encoding() {
                 file_format,
             )
             .unwrap();
-            let at = document.text().find("abc").unwrap() + 1;
-            let before_styles = (0..document.text().len())
-                .filter(|&offset| document.text().is_char_boundary(offset))
+            let text = document.owned_text();
+            let at = text.find("abc").unwrap() + 1;
+            let before_styles = (0..text.len())
+                .filter(|&offset| text.is_char_boundary(offset))
                 .map(|offset| {
                     (
                         offset,
@@ -83,7 +84,7 @@ fn split_preserves_untouched_bytes_and_character_styles_in_each_encoding() {
                 file_format,
             )
             .unwrap();
-            assert_eq!(document.text(), reopened.text());
+            assert_eq!(document.owned_text(), reopened.owned_text());
             for (offset, style) in before_styles {
                 let mapped = offset + usize::from(offset >= at);
                 assert_eq!(
@@ -108,16 +109,16 @@ fn split_preserves_untouched_bytes_and_character_styles_in_each_encoding() {
 fn joining_markdown_list_items_consumes_the_following_label() {
     for original in ["1. A\n2. B", "1. A\n   continued\n2. B"] {
         let mut document = markdown(original);
-        let boundary = document.text().find('\n').unwrap();
-        let mut expected = document.text().to_owned();
+        let mut expected = document.owned_text();
+        let boundary = expected.find('\n').unwrap();
         expected.replace_range(boundary..boundary + 1, " ");
         document
             .replace(boundary..boundary + 1, " ")
             .unwrap_or_else(|error| panic!("{original:?}: {error:?}"));
-        assert_eq!(document.text(), expected);
+        assert_eq!(document.owned_text(), expected);
         let changed = document.source_bytes();
         let reopened = markdown(&String::from_utf8(changed.clone()).unwrap());
-        assert_eq!(reopened.text(), expected);
+        assert_eq!(reopened.owned_text(), expected);
         assert!(document.undo());
         assert_eq!(document.source_bytes(), original.as_bytes());
         assert!(document.redo());
@@ -129,21 +130,21 @@ fn joining_markdown_list_items_consumes_the_following_label() {
 fn joining_prose_to_an_indented_following_line_preserves_the_rest_of_its_block() {
     for original in ["A\n\n\tB\nC", "A\n\n    B\nC", "A\n\n\tB", "A\n\n\tB\n"] {
         let mut document = markdown(original);
-        let boundary = document.text().find('\n').unwrap();
-        let indent = document.text()[boundary + 1..]
+        let mut expected = document.owned_text();
+        let boundary = expected.find('\n').unwrap();
+        let indent = expected[boundary + 1..]
             .chars()
             .take_while(|ch| matches!(ch, ' ' | '\t'))
             .map(char::len_utf8)
             .sum::<usize>();
-        let mut expected = document.text().to_owned();
         expected.replace_range(boundary..boundary + 1 + indent, " ");
         document
             .replace(boundary..boundary + 1 + indent, " ")
-            .unwrap_or_else(|error| panic!("{original:?}, text={:?}: {error:?}", document.text()));
-        assert_eq!(document.text(), expected);
+            .unwrap_or_else(|error| panic!("{original:?}, text={:?}: {error:?}", document.owned_text()));
+        assert_eq!(document.owned_text(), expected);
         let changed = document.source_bytes();
         assert_eq!(
-            markdown(&String::from_utf8(changed.clone()).unwrap()).text(),
+            markdown(&String::from_utf8(changed.clone()).unwrap()).owned_text(),
             expected
         );
         assert!(document.undo());
@@ -162,14 +163,14 @@ fn multiline_markdown_case_replacement_retains_existing_break_syntax() {
         "- **a**\n- b",
     ] {
         let mut document = markdown(original);
-        let expected = document.text().to_uppercase();
+        let expected = document.owned_text().to_uppercase();
         document
-            .replace(0..document.text().len(), &expected)
+            .replace(0..document.text_len(), &expected)
             .unwrap_or_else(|error| panic!("{original:?}: {error:?}"));
-        assert_eq!(document.text(), expected);
+        assert_eq!(document.owned_text(), expected);
         let changed = document.source_bytes();
         assert_eq!(
-            markdown(&String::from_utf8(changed.clone()).unwrap()).text(),
+            markdown(&String::from_utf8(changed.clone()).unwrap()).owned_text(),
             expected
         );
         assert!(document.undo());
@@ -189,7 +190,7 @@ fn splitting_markdown_emphasis_keeps_delimiters_structural() {
         "**_abc_**",
         "Malformed *one **two_",
     ] {
-        let original_text = markdown(original).text().to_owned();
+        let original_text = markdown(original).owned_text();
         for at in 0..=original_text.len() {
             if !original_text.is_char_boundary(at) {
                 continue;
@@ -203,10 +204,10 @@ fn splitting_markdown_emphasis_keeps_delimiters_structural() {
                     .unwrap_or_else(|error| {
                         panic!("{original:?} at {at} with {replacement:?}: {error:?}")
                     });
-                assert_eq!(document.text(), expected);
+                assert_eq!(document.owned_text(), expected);
                 let changed = document.source_bytes();
                 assert_eq!(
-                    markdown(&String::from_utf8(changed.clone()).unwrap()).text(),
+                    markdown(&String::from_utf8(changed.clone()).unwrap()).owned_text(),
                     expected
                 );
                 assert!(document.undo());
@@ -225,7 +226,7 @@ fn local_nested_list_edit_keeps_enclosing_list_context() {
         "1. parent\n   continuation\n   - nested\n\nTail",
     ] {
         let mut document = markdown(original);
-        let at = document.text().find("nested").unwrap() + 3;
+        let at = document.owned_text().find("nested").unwrap() + 3;
         document.replace(at..at + 1, "**").unwrap();
         let reopened = markdown(&String::from_utf8(document.source_bytes()).unwrap());
         let kinds = |doc: &Document| {
@@ -236,14 +237,14 @@ fn local_nested_list_edit_keeps_enclosing_list_context() {
                 .collect::<Vec<_>>()
         };
         assert_eq!(kinds(&document), kinds(&reopened));
-        assert_eq!(document.text(), reopened.text());
+        assert_eq!(document.owned_text(), reopened.owned_text());
     }
 }
 
 #[test]
 fn multiline_replacement_across_inline_scope_edges_preserves_visible_text() {
     for source in ["**ab**_cd_", "**a_b_c**", "***abc***"] {
-        let original_text = markdown(source).text().to_owned();
+        let original_text = markdown(source).owned_text();
         for start in 0..original_text.len() {
             for end in start + 1..=original_text.len() {
                 for replacement in ["\n", "x\ny", "\n\n"] {
@@ -255,9 +256,9 @@ fn multiline_replacement_across_inline_scope_edges_preserves_visible_text() {
                         .unwrap_or_else(|error| {
                             panic!("{source:?} {start}..{end} {replacement:?}: {error:?}")
                         });
-                    assert_eq!(document.text(), expected);
+                    assert_eq!(document.owned_text(), expected);
                     assert_eq!(
-                        markdown(&String::from_utf8(document.source_bytes()).unwrap()).text(),
+                        markdown(&String::from_utf8(document.source_bytes()).unwrap()).owned_text(),
                         expected
                     );
                 }
@@ -280,16 +281,16 @@ fn joining_after_a_fenced_code_block_moves_its_closing_fence() {
     ] {
         for replacement in ["", " ", "e\u{301}"] {
             let mut document = markdown(original);
-            let mut expected = document.text().to_owned();
+            let mut expected = document.owned_text();
             let at = document.projection().blocks()[0].range.end;
             expected.replace_range(at..at + 1, replacement);
             document
                 .replace(at..at + 1, replacement)
                 .unwrap_or_else(|error| panic!("{original:?} with {replacement:?}: {error:?}"));
-            assert_eq!(document.text(), expected);
+            assert_eq!(document.owned_text(), expected);
             let changed = document.source_bytes();
             assert_eq!(
-                markdown(&String::from_utf8(changed.clone()).unwrap()).text(),
+                markdown(&String::from_utf8(changed.clone()).unwrap()).owned_text(),
                 expected
             );
             assert!(document.undo());

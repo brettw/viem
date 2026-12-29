@@ -424,7 +424,7 @@ mod tests {
                         }
                     );
                     assert_eq!(
-                        document.text(),
+                        document.owned_text(),
                         format!("{expected}{}", if mode == 'i' { "abc" } else { "bc" })
                     );
                     assert!(!commands.literal_input_pending());
@@ -458,7 +458,7 @@ mod tests {
             key(&mut commands, &mut document, Key::Char('i'));
             key(&mut commands, &mut document, Key::Ctrl('v'));
             text(&mut commands, &mut document, input);
-            assert_eq!(document.text(), expected, "numeric input {input}");
+            assert_eq!(document.owned_text(), expected, "numeric input {input}");
             assert!(!commands.literal_input_pending());
         }
         for digits in ["65", "x"] {
@@ -468,7 +468,7 @@ mod tests {
             key(&mut commands, &mut document, Key::Ctrl('v'));
             text(&mut commands, &mut document, digits);
             key(&mut commands, &mut document, Key::Tab);
-            assert_eq!(document.text(), if digits == "65" { "A " } else { "\t" });
+            assert_eq!(document.owned_text(), if digits == "65" { "A " } else { "\t" });
         }
     }
 
@@ -487,7 +487,7 @@ mod tests {
             assert_eq!(document.revision(), revision);
             assert!(!commands.literal_input_pending());
             text(&mut commands, &mut document, "x");
-            assert_eq!(document.text(), "x");
+            assert_eq!(document.owned_text(), "x");
         }
     }
 
@@ -497,15 +497,15 @@ mod tests {
         let mut commands = CommandInterpreter::new();
         key(&mut commands, &mut document, Key::Char('R'));
         quote(&mut commands, &mut document, Key::Up);
-        assert_eq!(document.text(), "<Up>BCDEF");
+        assert_eq!(document.owned_text(), "<Up>BCDEF");
         for _ in 0..4 {
             key(&mut commands, &mut document, Key::Backspace);
         }
-        assert_eq!(document.text(), "<Upe\u{301}BCDEF");
+        assert_eq!(document.owned_text(), "<Upe\u{301}BCDEF");
         assert_eq!(commands.cursor(), 0);
         key(&mut commands, &mut document, Key::Escape);
         key(&mut commands, &mut document, Key::Char('u'));
-        assert_eq!(document.text(), "e\u{301}BCDEF");
+        assert_eq!(document.owned_text(), "e\u{301}BCDEF");
     }
 
     #[test]
@@ -517,13 +517,13 @@ mod tests {
         }
         quote(&mut commands, &mut document, Key::Tab);
         key(&mut commands, &mut document, Key::Escape);
-        assert_eq!(document.text(), "\t\t\t");
+        assert_eq!(document.owned_text(), "\t\t\t");
         key(&mut commands, &mut document, Key::Char('.'));
-        assert_eq!(document.text(), "\t".repeat(6));
+        assert_eq!(document.owned_text(), "\t".repeat(6));
         key(&mut commands, &mut document, Key::Char('u'));
-        assert_eq!(document.text(), "\t\t\t");
+        assert_eq!(document.owned_text(), "\t\t\t");
         key(&mut commands, &mut document, Key::Char('u'));
-        assert_eq!(document.text(), "");
+        assert_eq!(document.owned_text(), "");
         for input in [Key::Char('q'), Key::Char('a'), Key::Char('i')] {
             key(&mut commands, &mut document, input);
         }
@@ -531,7 +531,7 @@ mod tests {
         for input in [Key::Escape, Key::Char('q'), Key::Char('@'), Key::Char('a')] {
             key(&mut commands, &mut document, input);
         }
-        assert_eq!(document.text(), "\t\t");
+        assert_eq!(document.owned_text(), "\t\t");
     }
 
     #[test]
@@ -544,10 +544,10 @@ mod tests {
             quote(&mut commands, &mut document, Key::Char('"'));
             quote(&mut commands, &mut document, Key::Char('<'));
             key(&mut commands, &mut document, Key::Escape);
-            assert_eq!(document.text(), "\"<");
+            assert_eq!(document.owned_text(), "\"<");
             key(&mut commands, &mut document, Key::Char('.'));
-            assert_eq!(document.text().chars().filter(|ch| *ch == '"').count(), 2);
-            assert!(!document.text().contains('>'));
+            assert_eq!(document.owned_text().chars().filter(|ch| *ch == '"').count(), 2);
+            assert!(!document.owned_text().contains('>'));
         }
     }
 
@@ -561,7 +561,7 @@ mod tests {
         }
         assert_eq!(commands.mode(), Mode::CommandLine);
         assert_eq!(commands.command_line(), Some("\t\r\u{1b}<Left>\0"));
-        assert_eq!(document.text(), "");
+        assert_eq!(document.owned_text(), "");
         key(&mut commands, &mut document, Key::Escape);
         assert_eq!(commands.mode(), Mode::Normal);
     }
@@ -606,7 +606,7 @@ mod tests {
                 &output.command.unwrap().status
             ));
         }
-        assert_eq!(core.document().text(), "\tx\n\tx");
+        assert_eq!(core.document().owned_text(), "\tx\n\tx");
     }
 
     #[test]
@@ -662,7 +662,7 @@ mod tests {
             view,
             CoreEvent::PlaceCursor {
                 document_revision: core.document().revision(),
-                text_offset: core.document().text().find('c').unwrap(),
+                text_offset: core.document().owned_text().find('c').unwrap(),
                 affinity: BoundaryAffinity::Downstream,
                 extend_selection: false,
             },
@@ -725,16 +725,16 @@ mod tests {
         send(&mut core, Key::Escape);
         let prefix = "“\"x’”\"x’";
         let after_first = format!("{prefix}a\n{prefix}b\nc\nd");
-        assert_eq!(core.document().text(), after_first);
+        assert_eq!(core.document().owned_text(), after_first);
         for input in [Key::Char('2'), Key::Char('j'), Key::Char('.')] {
             send(&mut core, input);
         }
         assert_eq!(
-            core.document().text(),
+            core.document().owned_text(),
             format!("{prefix}a\n{prefix}b\n{prefix}c\n{prefix}d")
         );
         send(&mut core, Key::Char('u'));
-        assert_eq!(core.document().text(), after_first);
+        assert_eq!(core.document().owned_text(), after_first);
     }
 
     #[test]
@@ -768,7 +768,7 @@ mod tests {
                 &output.command.unwrap().status
             ));
         }
-        assert_eq!(core.document().text(), "“x\n“x");
+        assert_eq!(core.document().owned_text(), "“x\n“x");
     }
 
     #[test]
@@ -781,7 +781,7 @@ mod tests {
             text(&mut commands, &mut document, numeric);
             key(&mut commands, &mut document, Key::Escape);
             assert_eq!(
-                document.text(),
+                document.owned_text(),
                 if numeric == "x4" { "\u{4}" } else { "\u{1b}" }
             );
             assert_eq!(

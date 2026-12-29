@@ -15,7 +15,7 @@ fn trailing_break_spelling_is_only_consumed_inside_prose() {
         ("para\n\n    code\\\n", "para\ncode\\"),
     ] {
         let doc = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
-        assert_eq!(doc.text(), expected, "{source:?}");
+        assert_eq!(doc.owned_text(), expected, "{source:?}");
         assert_eq!(doc.source_bytes(), source.as_bytes());
     }
 }
@@ -30,13 +30,13 @@ fn inline_scopes_cross_physical_hard_breaks() {
         ("``\nfoo\nbar  \nbaz\n``", "foo bar   baz", SemanticInlineStyle::Code),
     ] {
         let doc = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
-        assert_eq!(doc.text(), expected, "{source:?}");
+        assert_eq!(doc.owned_text(), expected, "{source:?}");
         assert!(doc.projection().style_spans().iter().any(|span|
             span.application == StyleApplication::Semantic(style) && span.range == (0..expected.len())), "{source:?}");
         assert_eq!(doc.source_bytes(), source.as_bytes());
     }
     let doc = Document::from_bytes(b"[link  \ntext](u)".to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
-    assert_eq!(doc.text(), "link\ntext");
+    assert_eq!(doc.owned_text(), "link\ntext");
     assert_eq!(doc.link_at(doc.text_point(6).unwrap()).unwrap().as_deref(), Some("u"));
 }
 
@@ -48,7 +48,7 @@ fn typing_across_a_hard_break_reopens_and_restores_exact_bytes() {
     use viem_core::{Core, CoreEvent};
     for source in ["**ab  \ncd**", "    ab\\\n"] {
         let document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
-        let mut expected = document.text().to_owned();
+        let mut expected = document.owned_text();
         expected.insert(1, 'X');
         let mut core = Core::new(document);
         let view = core.add_view(MockTextMeasurementProvider::new(), 700., 500.);
@@ -62,10 +62,10 @@ fn typing_across_a_hard_break_reopens_and_restores_exact_bytes() {
                 assert!(matches!(command.status, CommandStatus::Complete | CommandStatus::Pending), "{source:?}: {:?}", command.status);
             }
         }
-        assert_eq!(core.document().text(), expected);
+        assert_eq!(core.document().owned_text(), expected);
         let saved = core.document().source_bytes();
         let reopened = Document::from_bytes(saved.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-        assert_eq!(reopened.text(), expected);
+        assert_eq!(reopened.owned_text(), expected);
         for at in expected.char_indices().map(|(at, _)| at) {
             assert_eq!(DocumentLayoutStyles::semantic_character_at(core.document().projection(), at, false),
                 DocumentLayoutStyles::semantic_character_at(reopened.projection(), at, false));
@@ -89,7 +89,7 @@ fn native_inline_breaks_preserve_paragraph_ownership_and_literal_contexts() {
         let document =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
-        assert_eq!(document.text(), text, "{source}");
+        assert_eq!(document.owned_text(), text, "{source}");
         assert_eq!(document.projection().blocks().len(), 1);
         assert_eq!(document.projection().blocks()[0].style.0, style);
         assert_eq!(document.line_count(), 2);
@@ -98,7 +98,7 @@ fn native_inline_breaks_preserve_paragraph_ownership_and_literal_contexts() {
     let source = "\\<br> `<br>` <bracket> <br data-x='keep'>";
     let document =
         Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
-    assert_eq!(document.text(), "<br> <br> <bracket> \n");
+    assert_eq!(document.owned_text(), "<br> <br> <bracket> \n");
     assert_eq!(document.line_count(), 2);
     assert_eq!(document.source_bytes(), source.as_bytes());
 }
@@ -120,7 +120,7 @@ fn heading_break_is_a_local_encoded_insertion_and_deleting_it_restores_exact_sou
             _ => unreachable!(),
         });
         let mut document = Document::from_bytes(bytes.clone(), encoding, Format::Markdown).unwrap();
-        let before = document.text().to_owned();
+        let before = document.owned_text();
         let at = "α".len();
         let prepared = document
             .prepare_model_request(ModelRequest::InsertHardBreak {
@@ -135,13 +135,13 @@ fn heading_break_is_a_local_encoded_insertion_and_deleting_it_restores_exact_sou
         assert!(patch.range().is_empty());
         document.commit_model_transaction(prepared).unwrap();
         assert_eq!(
-            document.text(),
+            document.owned_text(),
             format!("{}\n{}", &before[..at], &before[at..])
         );
         assert_eq!(document.projection().blocks()[0].style.0, "Heading1");
         let reopened =
             Document::from_bytes(document.source_bytes(), encoding, Format::Markdown).unwrap();
-        assert_eq!(reopened.text(), document.text());
+        assert_eq!(reopened.owned_text(), document.owned_text());
         document.delete(at..at + 1).unwrap();
         assert_eq!(document.source_bytes(), bytes);
     }

@@ -91,7 +91,7 @@ fn replacement_preserves_the_first_paragraph_and_skips_leading_separators_for_ch
             for reverse in [false, true] {
                 for composition in [false, true] {
                     let (mut core, view) = fixture(source, format);
-                    let original = core.document().text().to_owned();
+                    let original = core.document().owned_text();
                     let expected = character(core.document(), sample, upstream);
                     let expected_owner = owner(core.document(), range.start);
                     select(&mut core, view, range.clone(), reverse);
@@ -102,7 +102,7 @@ fn replacement_preserves_the_first_paragraph_and_skips_leading_separators_for_ch
                     }
                     text(&mut core, view, "Y");
                     assert_eq!(
-                        core.document().text(),
+                        core.document().owned_text(),
                         format!("{}XY{}", &original[..range.start], &original[range.end..])
                     );
                     let reopened = Document::from_bytes(
@@ -230,7 +230,7 @@ fn vim_whole_final_paragraph_change_preserves_its_style() {
             text(&mut core, view, "X");
             text(&mut core, view, "Y");
             assert_eq!(
-                core.document().text(),
+                core.document().owned_text(),
                 "A\nXY",
                 "{format:?} native={native}"
             );
@@ -264,7 +264,7 @@ fn whole_document_replacement_keeps_structural_paragraph_styles() {
         key(&mut core, view, Key::SelectAll);
         text(&mut core, view, "X");
         text(&mut core, view, "Y");
-        assert_eq!(core.document().text(), "XY", "{source}");
+        assert_eq!(core.document().owned_text(), "XY", "{source}");
         assert_eq!(owner(core.document(), 0).style, expected.style, "{source}");
         assert_eq!(owner(core.document(), 0).kind, expected.kind, "{source}");
         let reopened =
@@ -283,7 +283,7 @@ fn replacing_a_code_block_keeps_new_markdown_syntax_literal() {
     key(&mut core, view, Key::SelectAll);
     text(&mut core, view, "`*<");
     text(&mut core, view, "Y");
-    assert_eq!(core.document().text(), "`*<Y");
+    assert_eq!(core.document().owned_text(), "`*<Y");
     assert_eq!(owner(core.document(), 0).style.0, "Code Block");
     let reopened = Document::from_bytes(
         core.document().source_bytes(),
@@ -291,7 +291,7 @@ fn replacing_a_code_block_keeps_new_markdown_syntax_literal() {
         Format::Markdown,
     )
     .unwrap();
-    assert_eq!(reopened.text(), core.document().text());
+    assert_eq!(reopened.owned_text(), core.document().owned_text());
     key(&mut core, view, Key::Escape);
     key(&mut core, view, Key::Char('u'));
     assert_eq!(core.document().source_bytes(), source.as_bytes());

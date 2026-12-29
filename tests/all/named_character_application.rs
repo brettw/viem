@@ -38,9 +38,9 @@ fn named(document: &Document, at: usize) -> StyleId {
 fn markdown_code_assignment_splits_blocks_and_clears_nested_emphasis() {
     let source = b"# Heading\n\na **bold** c\n\n- item\n- tail\n\n```\ncode body\n```";
     let mut document = open(source, Format::Markdown);
-    let text = document.text().to_owned();
+    let text = document.owned_text();
     assign(&mut document, 0..text.len(), "Code").unwrap();
-    assert_eq!(document.text(), text);
+    assert_eq!(document.owned_text(), text);
     let after = document.source_bytes();
     let syntax = String::from_utf8(after.clone()).unwrap();
     assert!(!syntax.contains("**"), "{syntax}");
@@ -50,7 +50,7 @@ fn markdown_code_assignment_splits_blocks_and_clears_nested_emphasis() {
         .style_spans()
         .iter()
         .any(|span| span.application == StyleApplication::Semantic(SemanticInlineStyle::Strong)));
-    assert_eq!(open(&after, Format::Markdown).text(), text);
+    assert_eq!(open(&after, Format::Markdown).owned_text(), text);
     assert!(document.undo());
     assert_eq!(document.source_bytes(), source);
     assert!(document.redo());
@@ -61,15 +61,15 @@ fn markdown_code_assignment_splits_blocks_and_clears_nested_emphasis() {
 fn markdown_base_character_removes_partial_code_with_literal_markers_losslessly() {
     let mut document = open(b"prefix ``a *b* ` c`` suffix", Format::Markdown);
     let before = document.source_bytes();
-    let text = document.text().to_owned();
+    let text = document.owned_text();
     let start = text.find("*b*").unwrap();
     assign(&mut document, start..start + 3, "").unwrap();
-    assert_eq!(document.text(), text);
+    assert_eq!(document.owned_text(), text);
     assert_eq!(named(&document, start).0, "");
     assert_eq!(named(&document, start - 1).0, "Code");
     assert_eq!(named(&document, start + 3).0, "Code");
     let after = document.source_bytes();
-    assert_eq!(open(&after, Format::Markdown).text(), text);
+    assert_eq!(open(&after, Format::Markdown).owned_text(), text);
     assert!(document.undo());
     assert_eq!(document.source_bytes(), before);
     assert!(document.redo());
@@ -82,7 +82,7 @@ fn continuing_named_typing_uses_one_local_literal_patch_in_a_large_document() {
     source.push_str("`last`");
     let mut document = open(source.as_bytes(), Format::Markdown);
     for input in ["b", "é", "👩‍💻"] {
-        let at = document.text().len();
+        let at = document.text_len();
         let payload =
             FormattedTextPayload::new(&document.hard_line_snapshot(), input, vec![]).unwrap();
         let (prepared, caret) = document
@@ -124,9 +124,9 @@ fn named_typing_preserves_space_only_markdown_and_rejects_internal_styles() {
         assert_eq!(at, start + text.len());
         assert_eq!(named(&document, start).0, style);
     }
-    assert_eq!(document.text(), "   x tail");
+    assert_eq!(document.owned_text(), "   x tail");
     let after = document.source_bytes();
-    assert_eq!(open(&after, Format::Markdown).text(), document.text());
+    assert_eq!(open(&after, Format::Markdown).owned_text(), document.owned_text());
     for _ in 0..3 {
         assert!(document.undo());
     }
@@ -144,9 +144,9 @@ fn named_typing_preserves_space_only_markdown_and_rejects_internal_styles() {
 #[test]
 fn default_paragraph_clears_inline_code_without_changing_code_paragraphs() {
     let mut document = open(b"`inline`\n\n```\nblock\n```", Format::Markdown);
-    let end = document.text().len();
+    let end = document.text_len();
     assign(&mut document, 0..end, "").unwrap();
-    assert_eq!(document.text(), "inline\nblock");
+    assert_eq!(document.owned_text(), "inline\nblock");
     assert_eq!(document.source_bytes(), b"inline\n\n```\nblock\n```");
     assert!(!document
         .projection()
@@ -163,7 +163,7 @@ fn markdown_partial_style_choice_clears_emphasis_only_in_selection() {
     for chosen in ["Code", ""] {
         let source = b"# Heading\n\nleft ***word*** right";
         let mut document = open(source, Format::Markdown);
-        let start = document.text().find("word").unwrap() + 1;
+        let start = document.owned_text().find("word").unwrap() + 1;
         assign(&mut document, start..start + 2, chosen).unwrap();
         for at in [start, start + 1] {
             let value =
@@ -180,7 +180,7 @@ fn markdown_partial_style_choice_clears_emphasis_only_in_selection() {
             assert!(value.bold);
             assert_eq!(value.slant, FontSlant::Italic);
         }
-        assert_eq!(document.text(), "Heading\nleft word right");
+        assert_eq!(document.owned_text(), "Heading\nleft word right");
         assert!(document.undo());
         assert_eq!(document.source_bytes(), source);
     }

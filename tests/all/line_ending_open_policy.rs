@@ -29,7 +29,7 @@ fn default_policy_is_shared_by_plain_text_and_markdown_in_every_encoding() {
             assert_eq!(document.file_format(), FileFormat::Dos);
             assert_eq!(document.file_format_origin(), FileFormatOrigin::Detected);
             assert_eq!(
-                document.text(),
+                document.owned_text(),
                 if format == Format::Markdown {
                     "alpha beta"
                 } else {
@@ -46,7 +46,7 @@ fn mixed_ending_preview_keeps_a_literal_carriage_return_on_its_own_line() {
     let source = b"# Title\r\n\r\nA paragraph\r\ncontinues.\n";
     let doc = Document::from_bytes(source.to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
     assert_eq!(doc.file_format(), FileFormat::Unix);
-    assert_eq!(doc.text(), "Title\r\n\r\nA paragraph\r continues.");
+    assert_eq!(doc.owned_text(), "Title\r\n\r\nA paragraph\r continues.");
     assert_eq!(doc.source_bytes(), source);
 }
 
@@ -55,9 +55,9 @@ fn deleting_text_beside_a_literal_cr_preserves_the_folded_space() {
     let source = b"a\r\nb\nc\rd";
     let mut doc = Document::from_bytes(source.to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
     doc.delete(0..1).unwrap();
-    assert_eq!(doc.text(), "\r b c\rd");
+    assert_eq!(doc.owned_text(), "\r b c\rd");
     let reopened = Document::from_bytes(doc.source_bytes(), Encoding::Utf8, Format::Markdown).unwrap();
-    assert_eq!(reopened.text(), doc.text());
+    assert_eq!(reopened.owned_text(), doc.owned_text());
     assert!(doc.undo());
     assert_eq!(doc.source_bytes(), source);
 }
@@ -67,11 +67,11 @@ fn editing_the_carriage_return_row_preserves_neighboring_paragraphs() {
     for source in ["# Title\r\n\r\nBody\n", "Title\r\n\r\nBody\n"] {
         for (removed, replacement) in [(0, "x"), (1, ""), (1, "x")] {
             let mut doc = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
-            let mut expected = doc.text().to_owned();
+            let mut expected = doc.owned_text();
             let at = expected.find("\n\r\n").unwrap() + 1;
             expected.replace_range(at..at + removed, replacement);
             doc.replace(at..at + removed, replacement).unwrap();
-            assert_eq!(doc.text(), expected);
+            assert_eq!(doc.owned_text(), expected);
             assert!(doc.undo());
             assert_eq!(doc.source_bytes(), source.as_bytes());
         }
@@ -91,7 +91,7 @@ fn empty_single_and_forced_policies_bypass_detection_without_rewriting() {
     .unwrap();
     assert_eq!(document.file_format(), FileFormat::Mac);
     assert_eq!(document.file_format_origin(), FileFormatOrigin::Defaulted);
-    assert_eq!(document.text(), "one\ntwo\n");
+    assert_eq!(document.owned_text(), "one\ntwo\n");
     assert_eq!(document.source_bytes(), source);
 
     let single = LineEndingOpenPolicy::new(vec![FileFormat::Dos], FileFormat::Unix).unwrap();
@@ -118,7 +118,7 @@ fn empty_single_and_forced_policies_bypass_detection_without_rewriting() {
     .unwrap();
     assert_eq!(document.file_format(), FileFormat::Unix);
     assert_eq!(document.file_format_origin(), FileFormatOrigin::Forced);
-    assert_eq!(document.text(), "one\r\ntwo");
+    assert_eq!(document.owned_text(), "one\r\ntwo");
     assert_eq!(document.source_bytes(), source);
 }
 

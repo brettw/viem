@@ -58,13 +58,13 @@ fn ex_shifts_obey_repetition_line_counts_and_one_undo_unit() {
     let mut doc = Document::new("a\n  b\n\nc\n  d");
     let source = doc.source_bytes();
     let outcome = run(&mut doc, &ExExecutionContext::default(), ":1,2>> 3");
-    assert_eq!(doc.text(), "a\n      b\n\n    c\n  d");
+    assert_eq!(doc.owned_text(), "a\n      b\n\n    c\n  d");
     assert!(outcome.register_effects.is_empty());
     assert!(doc.undo());
     assert_eq!(doc.source_bytes(), source);
     assert!(!doc.undo());
     run(&mut doc, &ExExecutionContext::default(), ":%<");
-    assert_eq!(doc.text(), "a\nb\n\nc\nd");
+    assert_eq!(doc.owned_text(), "a\nb\n\nc\nd");
 }
 #[test]
 fn retab_preserves_columns_with_old_tabstops_and_changes_only_requested_runs() {
@@ -73,7 +73,7 @@ fn retab_preserves_columns_with_old_tabstops_and_changes_only_requested_runs() {
     context.indentation.local.tabstop = Some(4);
     context.indentation.local.expandtab = Some(false);
     let outcome = run(&mut doc, &context, ":1,2retab 8");
-    assert_eq!(doc.text(), "    word    X\n  word  X\n\tother");
+    assert_eq!(doc.owned_text(), "    word    X\n  word  X\n\tother");
     assert_eq!(outcome.option_effects.len(), 1);
     assert!(doc.undo());
     assert!(!doc.undo());
@@ -86,7 +86,7 @@ fn retab_preserves_columns_with_old_tabstops_and_changes_only_requested_runs() {
         ex(&mut cmd, &mut doc, "retab -indentonly 8").status,
         CommandStatus::Complete
     );
-    assert_eq!(doc.text(), "    word\tX\n  word  X\n    other");
+    assert_eq!(doc.owned_text(), "    word\tX\n  word  X\n    other");
     assert_eq!(cmd.indentation_options().tabstop, 8);
 }
 #[test]
@@ -96,10 +96,10 @@ fn retab_bang_compresses_spaces_and_invalid_width_is_atomic() {
     context.indentation.local.tabstop = Some(4);
     context.indentation.local.expandtab = Some(false);
     run(&mut doc, &context, ":retab");
-    assert_eq!(doc.text(), "a   b\n    c");
+    assert_eq!(doc.owned_text(), "a   b\n    c");
     assert!(!doc.undo());
     run(&mut doc, &context, ":retab!");
-    assert_eq!(doc.text(), "a\tb\n\tc");
+    assert_eq!(doc.owned_text(), "a\tb\n\tc");
     let before = doc.source_bytes();
     assert!(execute_ex(
         &mut doc,
@@ -127,9 +127,9 @@ fn alignment_uses_logical_columns_and_preserves_terminators_and_undo() {
     assert_eq!(doc.source_bytes(), original);
     assert!(!doc.undo());
     run(&mut doc, &ExExecutionContext::default(), ":%right 9");
-    assert_eq!(doc.text(), "      one\n       界\n");
+    assert_eq!(doc.owned_text(), "      one\n       界\n");
     run(&mut doc, &ExExecutionContext::default(), ":%left 1");
-    assert_eq!(doc.text(), " one\n 界\n");
+    assert_eq!(doc.owned_text(), " one\n 界\n");
 }
 
 #[test]
@@ -242,7 +242,7 @@ fn print_and_shift_tail_flags_accept_count_then_flags_and_reject_bad_tails() {
         assert!(matches!(outcome.frontend_requests.as_slice(),
             [ExFrontendRequest::Info(ExInfoRequest::PrintLines { range, number: true, list: true })]
                 if range.start.index == 1 && range.end.index == 1));
-    assert_eq!(doc.text(), "      one\n      two\n  three");
+    assert_eq!(doc.owned_text(), "      one\n      two\n  three");
     assert!(doc.undo());
     assert!(!doc.undo());
 }
@@ -252,16 +252,16 @@ fn alignment_preserves_current_line_uses_default_for_zero_and_clears_blank_left_
     let mut context = ExExecutionContext::default();
     context.indentation.local.tabstop = Some(8);
     let outcome = run(&mut doc, &context, ":2right 12");
-    assert_eq!(doc.text(), "  one\n      x\ty\n   ");
+    assert_eq!(doc.owned_text(), "  one\n      x\ty\n   ");
     assert_eq!(
         outcome.navigation,
         Some(viem_core::command::ex_execute::ExNavigation::PhysicalSourceOffset(2))
     );
     run(&mut doc, &ExExecutionContext::default(), ":%left 0");
-    assert_eq!(doc.text(), "one\nx\ty\n");
+    assert_eq!(doc.owned_text(), "one\nx\ty\n");
     run(&mut doc, &ExExecutionContext::default(), ":1center 0");
     assert_eq!(
-        doc.text().split('\n').next(),
+        doc.owned_text().split('\n').next(),
         Some(format!("{}one", " ".repeat(38)).as_str())
     );
 }

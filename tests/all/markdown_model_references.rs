@@ -23,8 +23,9 @@ fn reopened(document: &Document) {
         document.file_format(),
     )
     .unwrap();
-    assert_eq!(document.text(), fresh.text());
-    for (at, _) in document.text().char_indices() {
+    let text = document.owned_text();
+    assert_eq!(text, fresh.owned_text());
+    for (at, _) in text.char_indices() {
         assert_eq!(
             DocumentLayoutStyles::character_at(document.projection(), at, false).unwrap(),
             DocumentLayoutStyles::character_at(fresh.projection(), at, false).unwrap(),
@@ -78,8 +79,8 @@ fn reference_boundary_and_definition_edits_preserve_visible_content_and_reopen()
                     format,
                 )
                 .unwrap();
-                let at = doc.text().find(needle).unwrap() + delta;
-                let mut expected = doc.text().to_owned();
+                let at = doc.owned_text().find(needle).unwrap() + delta;
+                let mut expected = doc.owned_text();
                 expected.insert(at, 'x');
                 doc.apply_model_request(ModelRequest::ApplyTextEdits {
                     document: doc.id(),
@@ -87,12 +88,12 @@ fn reference_boundary_and_definition_edits_preserve_visible_content_and_reopen()
                     edits: vec![TextEdit::new(at..at, "x")],
                 })
                 .unwrap_or_else(|e| panic!("{source:?} {encoding:?} {format:?}: {e:?}"));
-                assert_eq!(doc.text(), expected);
+                assert_eq!(doc.owned_text(), expected);
                 reopened(&doc);
                 if source.starts_with("![") {
                     let images = doc
                         .projection()
-                        .inline_images_for_region(&(0..doc.text().len()));
+                        .inline_images_for_region(&(0..doc.text_len()));
                     assert_eq!(images.len(), 1);
                     assert_eq!(images[0].destination, "/uri");
                     assert_eq!(images[0].text, "foo");
@@ -114,11 +115,11 @@ fn every_multiline_definition_insertion_keeps_its_visible_rows() {
         let original =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
-        for at in 0..=original.text().len() {
+        for at in 0..=original.text_len() {
             let mut doc =
                 Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                     .unwrap();
-            let mut expected = doc.text().to_owned();
+            let mut expected = doc.owned_text();
             expected.insert(at, 'x');
             doc.apply_model_request(ModelRequest::ApplyTextEdits {
                 document: doc.id(),
@@ -126,7 +127,7 @@ fn every_multiline_definition_insertion_keeps_its_visible_rows() {
                 edits: vec![TextEdit::new(at..at, "x")],
             })
             .unwrap_or_else(|e| panic!("{source:?} at {at}: {e:?}"));
-            assert_eq!(doc.text(), expected);
+            assert_eq!(doc.owned_text(), expected);
             reopened(&doc);
             let saved = doc.source_bytes();
             assert!(doc.undo());
@@ -146,8 +147,8 @@ fn invalidating_a_definition_preserves_unselected_reference_label_bytes() {
     ] {
         let mut doc =
             Document::from_bytes(source.to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
-        let at = doc.text().find("[ref]:").unwrap();
-        let mut expected = doc.text().to_owned();
+        let at = doc.owned_text().find("[ref]:").unwrap();
+        let mut expected = doc.owned_text();
         expected.insert(at, 'x');
         let committed = doc
             .apply_model_request(ModelRequest::ApplyTextEdits {
@@ -161,7 +162,7 @@ fn invalidating_a_definition_preserves_unselected_reference_label_bytes() {
         for patch in committed.summary().source_patches() {
             assert!(patch.range().is_empty() || matches!(&source[patch.range()], b"[ref]" | b"][ref]"));
         }
-        assert_eq!(doc.text(), expected);
+        assert_eq!(doc.owned_text(), expected);
         reopened(&doc);
         assert_eq!(
             doc.source_bytes()
@@ -190,7 +191,7 @@ fn multiline_reference_definitions_keep_their_grammar_paragraph_boundaries() {
         ("[foo]: /url\n===\n[foo]\n", "[foo]: /url\n=== foo", 2),
     ] {
         let document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
-        assert_eq!(document.text(), expected, "{source:?}");
+        assert_eq!(document.owned_text(), expected, "{source:?}");
         assert_eq!(document.projection().blocks().len(), paragraphs, "{source:?}");
         assert_eq!(document.source_bytes(), source.as_bytes());
     }

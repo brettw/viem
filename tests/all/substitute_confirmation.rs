@@ -25,7 +25,7 @@ fn choices_are_staged_and_commit_one_undo_unit_without_changing_registers() {
     let mut c = CommandInterpreter::new();
     let register_before = c.register('"').cloned();
     begin(&mut c, &mut d, ":%s/cat/dog/gc");
-    assert_eq!(d.text(), "cat cat\ncat cat");
+    assert_eq!(d.owned_text(), "cat cat\ncat cat");
     assert!(!d.undo());
     assert_eq!(
         c.search_presentation(&d)
@@ -37,20 +37,20 @@ fn choices_are_staged_and_commit_one_undo_unit_without_changing_registers() {
     key(&mut c, &mut d, Key::Char('n'));
     assert_eq!(c.cursor(), 4);
     key(&mut c, &mut d, Key::Char('y'));
-    assert_eq!(d.text(), "cat cat\ncat cat");
+    assert_eq!(d.owned_text(), "cat cat\ncat cat");
     assert!(c
         .substitute_confirmation_prompt()
         .unwrap()
         .contains("1 approved"));
     assert_eq!(key(&mut c, &mut d, Key::Char('a')), CommandStatus::Complete);
-    assert_eq!(d.text(), "cat dog\ndog dog");
+    assert_eq!(d.owned_text(), "cat dog\ndog dog");
     assert!(c.substitute_confirmation_prompt().is_none());
     assert_eq!(c.register('"'), register_before.as_ref());
     assert!(d.undo());
-    assert_eq!(d.text(), "cat cat\ncat cat");
+    assert_eq!(d.owned_text(), "cat cat\ncat cat");
     assert!(!d.undo());
     assert!(d.redo());
-    assert_eq!(d.text(), "cat dog\ndog dog");
+    assert_eq!(d.owned_text(), "cat dog\ndog dog");
 }
 #[test]
 fn quit_escape_and_ctrl_c_retain_only_previous_approvals() {
@@ -60,7 +60,7 @@ fn quit_escape_and_ctrl_c_retain_only_previous_approvals() {
         begin(&mut c, &mut d, ":s/x/long/gc");
         key(&mut c, &mut d, Key::Char('y'));
         key(&mut c, &mut d, quit);
-        assert_eq!(d.text(), "long x x");
+        assert_eq!(d.owned_text(), "long x x");
         assert!(d.undo());
         assert!(!d.undo());
     }
@@ -68,7 +68,7 @@ fn quit_escape_and_ctrl_c_retain_only_previous_approvals() {
     let mut c = CommandInterpreter::new();
     begin(&mut c, &mut d, ":s/x/z/gc");
     key(&mut c, &mut d, Key::Escape);
-    assert_eq!(d.text(), "x x");
+    assert_eq!(d.owned_text(), "x x");
     assert!(!d.undo());
 }
 #[test]
@@ -81,7 +81,7 @@ fn last_accepts_one_match_and_unrecognized_or_mapped_keys_cannot_edit() {
     assert!(c.substitute_confirmation_prompt().is_some());
     key(&mut c, &mut d, Key::Char('y'));
     key(&mut c, &mut d, Key::Char('l'));
-    assert_eq!(d.text(), "z z x");
+    assert_eq!(d.owned_text(), "z z x");
     assert!(d.undo());
     assert!(!d.undo());
 }
@@ -95,7 +95,7 @@ fn stale_approval_never_retargets_a_changed_snapshot() {
     assert!(c.search_presentation(&d).incremental_match.is_none());
     let status = key(&mut c, &mut d, Key::Char('a'));
     assert!(format!("{status:?}").contains("document changed"));
-    assert_eq!(d.text(), "other x x");
+    assert_eq!(d.owned_text(), "other x x");
     assert!(c.substitute_confirmation_prompt().is_none());
     assert!(d.undo());
     assert!(!d.undo());
@@ -106,15 +106,15 @@ fn ranges_counts_repeat_flags_and_zero_width_matches_keep_substitute_semantics()
     let mut c = CommandInterpreter::new();
     begin(&mut c, &mut d, ":2s/x/z/c 2");
     key(&mut c, &mut d, Key::Char('a'));
-    assert_eq!(d.text(), "x x\nz x\nz x");
+    assert_eq!(d.owned_text(), "x x\nz x\nz x");
     begin(&mut c, &mut d, ":1s/x/z/c");
     key(&mut c, &mut d, Key::Char('q'));
     begin(&mut c, &mut d, ":1&&");
     key(&mut c, &mut d, Key::Char('a'));
-    assert_eq!(d.text(), "z x\nz x\nz x");
+    assert_eq!(d.owned_text(), "z x\nz x\nz x");
     begin(&mut c, &mut d, ":%s/^/>/gc");
     key(&mut c, &mut d, Key::Char('a'));
-    assert_eq!(d.text(), ">z x\n>z x\n>z x");
+    assert_eq!(d.owned_text(), ">z x\n>z x\n>z x");
 }
 #[test]
 fn confirmed_captures_preserve_rich_styles_and_breaks() {
@@ -124,7 +124,7 @@ fn confirmed_captures_preserve_rich_styles_and_breaks() {
     let mut c = CommandInterpreter::new();
     begin(&mut c, &mut d, r":s/(one) (two)/\2 \1/c");
     key(&mut c, &mut d, Key::Char('a'));
-    assert_eq!(d.text(), "two one");
+    assert_eq!(d.owned_text(), "two one");
     assert_eq!(
         DocumentLayoutStyles::character_at(d.projection(), 0, false)
             .unwrap()
@@ -142,7 +142,7 @@ fn confirmed_captures_preserve_rich_styles_and_breaks() {
     let mut c = CommandInterpreter::new();
     begin(&mut c, &mut d, r":%s/a\nb/a\rb/c");
     key(&mut c, &mut d, Key::Char('a'));
-    assert_eq!(d.text(), "a\nb");
+    assert_eq!(d.owned_text(), "a\nb");
 }
 #[test]
 fn recorded_confirmation_quit_is_replayed_as_a_choice() {
@@ -157,7 +157,7 @@ fn recorded_confirmation_quit_is_replayed_as_a_choice() {
     key(&mut c, &mut d, Key::Char('u'));
     key(&mut c, &mut d, Key::Char('@'));
     key(&mut c, &mut d, Key::Char('a'));
-    assert_eq!(d.text(), "z x");
+    assert_eq!(d.owned_text(), "z x");
     assert!(c.substitute_confirmation_prompt().is_none());
 }
 #[test]
@@ -176,10 +176,10 @@ fn coordinator_undo_restores_invocation_cursor_instead_of_final_preview() {
         core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Char(ch))))
             .unwrap();
     }
-    assert_eq!(core.document().text(), "prefix x\nz\nz");
+    assert_eq!(core.document().owned_text(), "prefix x\nz\nz");
     core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Char('u'))))
         .unwrap();
-    assert_eq!(core.document().text(), "prefix x\nx\nx");
+    assert_eq!(core.document().owned_text(), "prefix x\nx\nx");
     assert_eq!(core.command_state(view).unwrap().cursor(), 0);
     core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Ctrl('r'))))
         .unwrap();
@@ -207,11 +207,11 @@ fn confirmation_scrolls_without_changing_the_match_or_approvals() {
     assert_eq!(core.command_state(view).unwrap().substitute_confirmation_prompt(), prompt);
     core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Ctrl('y')))).unwrap();
     assert_eq!(core.layout(view).unwrap().viewport_top(), before);
-    assert_eq!(core.document().text(), original);
+    assert_eq!(core.document().owned_text(), original);
     core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Char('l')))).unwrap();
-    assert!(core.document().text().starts_with("z\nx\n"));
+    assert!(core.document().owned_text().starts_with("z\nx\n"));
     core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Char('u')))).unwrap();
-    assert_eq!(core.document().text(), original);
+    assert_eq!(core.document().owned_text(), original);
 }
 
 #[test]
@@ -229,16 +229,16 @@ fn global_invocations_publish_before_the_next_target_in_one_undo_unit() {
         begin(&mut c, &mut d, ":g/x/s/x/long/gc");
         for (index, choice) in choices.chars().enumerate() {
             let staged = if index < first_answers { original } else { after_first };
-            assert_eq!(d.text(), staged, "{choices} before choice {index}");
+            assert_eq!(d.owned_text(), staged, "{choices} before choice {index}");
             key(&mut c, &mut d, Key::Char(choice));
         }
         assert!(c.substitute_confirmation_prompt().is_none(), "{choices}");
-        assert_eq!(d.text(), expected, "{choices}");
+        assert_eq!(d.owned_text(), expected, "{choices}");
         assert!(d.undo());
-        assert_eq!(d.text(), original);
+        assert_eq!(d.owned_text(), original);
         assert!(!d.undo());
         assert!(d.redo());
-        assert_eq!(d.text(), expected);
+        assert_eq!(d.owned_text(), expected);
     }
 }
 
@@ -266,12 +266,12 @@ fn global_invocations_see_earlier_replacements_like_vim() {
         }
         assert_eq!(status, CommandStatus::Complete, "{responses:?}");
         assert!(c.substitute_confirmation_prompt().is_none(), "{responses:?}");
-        assert_eq!(d.text(), expected, "{responses:?}");
+        assert_eq!(d.owned_text(), expected, "{responses:?}");
         assert!(d.undo());
-        assert_eq!(d.text(), "x\nx");
+        assert_eq!(d.owned_text(), "x\nx");
         assert!(!d.undo());
         assert!(d.redo());
-        assert_eq!(d.text(), expected);
+        assert_eq!(d.owned_text(), expected);
     }
 }
 
@@ -284,15 +284,15 @@ fn global_confirmation_skips_targets_deleted_by_earlier_invocations() {
     let mut c = CommandInterpreter::new();
     begin(&mut c, &mut d, ":g/x/.,+1s/\\n/ /c");
     key(&mut c, &mut d, Key::Char('y'));
-    assert_eq!(d.text(), "x1 x2\nx3\nend");
+    assert_eq!(d.owned_text(), "x1 x2\nx3\nend");
     // The next question is the break after `x3`, not the joined line's break.
     assert!(c.substitute_confirmation_prompt().is_some());
     assert_eq!(c.cursor(), 7);
     assert_eq!(key(&mut c, &mut d, Key::Char('n')), CommandStatus::Complete);
     assert!(c.substitute_confirmation_prompt().is_none());
-    assert_eq!(d.text(), "x1 x2\nx3\nend");
+    assert_eq!(d.owned_text(), "x1 x2\nx3\nend");
     assert!(d.undo());
-    assert_eq!(d.text(), original);
+    assert_eq!(d.owned_text(), original);
     assert!(!d.undo());
 }
 
@@ -315,9 +315,9 @@ fn global_confirmation_bounds_geometric_growth_across_invocations() {
     assert!(c.substitute_confirmation_prompt().is_none());
     // Completed invocations stay published and undo together.
     let expected = format!("{}\n", "x".repeat(1 << answers)).repeat(200);
-    assert_eq!(d.text(), expected);
+    assert_eq!(d.owned_text(), expected);
     assert!(d.undo());
-    assert_eq!(d.text(), original);
+    assert_eq!(d.owned_text(), original);
     assert!(!d.undo());
 }
 
@@ -328,10 +328,10 @@ fn global_confirmation_handles_nested_inverse_errors_and_interrupts() {
         let mut c = CommandInterpreter::new();
         begin(&mut c, &mut d, command);
         key(&mut c, &mut d, Key::Char('a'));
-        assert_eq!(d.text(), "xkeep\nz z\nx x");
+        assert_eq!(d.owned_text(), "xkeep\nz z\nx x");
         key(&mut c, &mut d, Key::Ctrl('c'));
         assert!(c.substitute_confirmation_prompt().is_none());
-        assert_eq!(d.text(), "xkeep\nz z\nx x");
+        assert_eq!(d.owned_text(), "xkeep\nz z\nx x");
         assert!(d.undo());
         assert!(!d.undo());
     }
@@ -340,7 +340,7 @@ fn global_confirmation_handles_nested_inverse_errors_and_interrupts() {
     begin(&mut c, &mut d, ":g/x/s/delete/gone/c");
     let status = key(&mut c, &mut d, Key::Char('y'));
     assert!(format!("{status:?}").contains("PatternNotFound"));
-    assert_eq!(d.text(), "xkeep\nxgone\nxagain");
+    assert_eq!(d.owned_text(), "xkeep\nxgone\nxagain");
     assert!(d.undo());
     assert!(!d.undo());
 }
@@ -357,12 +357,12 @@ fn global_confirmation_preserves_encoded_source_captures_and_line_endings() {
         let mut c = CommandInterpreter::new();
         begin(&mut c, &mut d, command);
         key(&mut c, &mut d, Key::Char('a'));
-        assert_eq!(d.text(), first);
+        assert_eq!(d.owned_text(), first);
         assert_eq!(key(&mut c, &mut d, Key::Char('a')), CommandStatus::Complete);
-        assert_eq!(d.text(), expected);
+        assert_eq!(d.owned_text(), expected);
         let saved = d.source_bytes();
         let reopened = Document::from_bytes(saved.clone(), encoding, format).unwrap();
-        assert_eq!(reopened.text(), expected);
+        assert_eq!(reopened.owned_text(), expected);
         assert!(d.undo());
         assert_eq!(d.source_bytes(), source);
         assert!(!d.undo());
@@ -390,21 +390,21 @@ fn global_confirmation_external_edit_cancels_remaining_targets_but_keeps_complet
     let other = core.add_view(MockTextMeasurementProvider::default(), 400., 100.);
     core_begin(&mut core, view, ":g/x/s/x/z/c");
     core_key(&mut core, view, Key::Char('y'));
-    assert_eq!(core.document().text(), "z\nx\nx");
+    assert_eq!(core.document().owned_text(), "z\nx\nx");
     // Another writer closes the confirming view's undo group first, so its
     // edit never joins the :global unit.
     core_key(&mut core, other, Key::Char('A'));
     core.handle(other, CoreEvent::Input(InputEvent::Text(" other".into()))).unwrap();
     core_key(&mut core, other, Key::Escape);
-    assert_eq!(core.document().text(), "z other\nx\nx");
+    assert_eq!(core.document().owned_text(), "z other\nx\nx");
     let status = core_key(&mut core, view, Key::Char('a'));
     assert!(format!("{status:?}").contains("document changed"), "{status:?}");
     assert!(core.command_state(view).unwrap().substitute_confirmation_prompt().is_none());
-    assert_eq!(core.document().text(), "z other\nx\nx");
+    assert_eq!(core.document().owned_text(), "z other\nx\nx");
     core_key(&mut core, view, Key::Char('u'));
-    assert_eq!(core.document().text(), "z\nx\nx");
+    assert_eq!(core.document().owned_text(), "z\nx\nx");
     core_key(&mut core, view, Key::Char('u'));
-    assert_eq!(core.document().text(), "x\nx\nx");
+    assert_eq!(core.document().owned_text(), "x\nx\nx");
 }
 
 #[test]
@@ -424,13 +424,13 @@ fn global_confirmation_save_splits_the_undo_unit_without_changing_the_saved_stat
     assert!(core.command_state(view).unwrap().substitute_confirmation_prompt().is_some());
     core_key(&mut core, view, Key::Char('y'));
     assert_eq!(core_key(&mut core, view, Key::Char('y')), CommandStatus::Complete);
-    assert_eq!(core.document().text(), "z\nz\nz");
+    assert_eq!(core.document().owned_text(), "z\nz\nz");
     assert!(core.document().is_dirty());
     core_key(&mut core, view, Key::Char('u'));
-    assert_eq!(core.document().text(), "z\nx\nx");
+    assert_eq!(core.document().owned_text(), "z\nx\nx");
     assert!(!core.document().is_dirty());
     core_key(&mut core, view, Key::Char('u'));
-    assert_eq!(core.document().text(), "x\nx\nx");
+    assert_eq!(core.document().owned_text(), "x\nx\nx");
 }
 
 #[test]
@@ -456,7 +456,7 @@ fn global_confirmation_honors_counted_ranges_including_overlaps() {
     begin(&mut c, &mut d, ":g/start/s/x/z/gc 2");
     key(&mut c, &mut d, Key::Char('a'));
     assert_eq!(key(&mut c, &mut d, Key::Char('a')), CommandStatus::Complete);
-    assert_eq!(d.text(), "z start\nz\nkeep\nz start\nz");
+    assert_eq!(d.owned_text(), "z start\nz\nkeep\nz start\nz");
     assert!(d.undo());
     // The second target's range covers lines the first invocation changed.
     let mut d = Document::new("x\nx\nx");
@@ -465,9 +465,9 @@ fn global_confirmation_honors_counted_ranges_including_overlaps() {
         key(&mut c, &mut d, Key::Char('a'));
     }
     assert!(c.substitute_confirmation_prompt().is_none());
-    assert_eq!(d.text(), "xx\nxxxx\nxxxx");
+    assert_eq!(d.owned_text(), "xx\nxxxx\nxxxx");
     assert!(d.undo());
-    assert_eq!(d.text(), "x\nx\nx");
+    assert_eq!(d.owned_text(), "x\nx\nx");
     assert!(!d.undo());
 }
 
@@ -481,7 +481,7 @@ fn global_confirmation_retains_valid_targets_when_another_cannot_encode_the_repl
     key(&mut c, &mut d, Key::Char('a'));
     let status = key(&mut c, &mut d, Key::Char('a'));
     assert_ne!(status, CommandStatus::Complete);
-    assert_eq!(d.text(), "好\nx");
+    assert_eq!(d.owned_text(), "好\nx");
     assert!(d.undo());
     assert_eq!(d.source_bytes(), source);
     assert!(!d.undo());
@@ -501,16 +501,16 @@ fn global_confirmation_coordinator_restores_views_cursor_and_jump_origin() {
     core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Enter))).unwrap();
     core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Char('a')))).unwrap();
     // Every view shows a finished invocation while the next question is open.
-    assert_eq!(core.document().text(), "origin\nlong\nx\ntail");
+    assert_eq!(core.document().owned_text(), "origin\nlong\nx\ntail");
     assert_eq!(core.command_state(other).unwrap().cursor(), 14);
     core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Char('a')))).unwrap();
-    assert_eq!(core.document().text(), "origin\nlong\nlong\ntail");
+    assert_eq!(core.document().owned_text(), "origin\nlong\nlong\ntail");
     assert_eq!(core.command_state(other).unwrap().cursor(), 17);
     assert_eq!(core.command_state(view).unwrap().cursor(), 12);
     core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Ctrl('o')))).unwrap();
     assert_eq!(core.command_state(view).unwrap().cursor(), 0);
     core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Char('u')))).unwrap();
-    assert_eq!(core.document().text(), "origin\nx\nx\ntail");
+    assert_eq!(core.document().owned_text(), "origin\nx\nx\ntail");
     assert_eq!(core.command_state(view).unwrap().cursor(), 0);
     assert_eq!(core.command_state(other).unwrap().cursor(), 11);
 }
@@ -536,12 +536,12 @@ fn global_confirmation_prepares_later_invocations_on_their_displayed_rows() {
         let prompt = core.command_state(view).unwrap().substitute_confirmation_prompt().unwrap();
         assert!(prompt.ends_with("[1/1; 0 approved]"), "{prompt}");
         let status = core_key(&mut core, view, Key::Char('a'));
-        assert_eq!(core.document().text(), *expected);
+        assert_eq!(core.document().owned_text(), *expected);
         if index + 1 < states.len() { assert_eq!(status, CommandStatus::Pending); }
         else { assert_eq!(status, CommandStatus::Complete); }
     }
     core_key(&mut core, view, Key::Char('u'));
-    assert_eq!(core.document().text(), states[0]);
+    assert_eq!(core.document().owned_text(), states[0]);
 }
 
 #[test]
@@ -551,7 +551,7 @@ fn global_confirmation_skips_markdown_targets_merged_by_earlier_invocations() {
     let mut c = CommandInterpreter::new();
     begin(&mut c, &mut d, ":g/x/%s/\\n/ /gc");
     key(&mut c, &mut d, Key::Char('l'));
-    assert_eq!(d.text(), "x1 x2\nx3\nend");
+    assert_eq!(d.owned_text(), "x1 x2\nx3\nend");
     // The `x2` paragraph no longer exists, so only the `x3` target remains.
     assert!(c.substitute_confirmation_prompt().is_some());
     assert_eq!(key(&mut c, &mut d, Key::Char('q')), CommandStatus::Complete);
@@ -572,9 +572,9 @@ fn global_confirmation_undo_unit_survives_movement_in_another_view() {
     assert_eq!(core.command_state(other).unwrap().cursor(), 2);
     core_key(&mut core, view, Key::Char('y'));
     assert_eq!(core_key(&mut core, view, Key::Char('y')), CommandStatus::Complete);
-    assert_eq!(core.document().text(), "z\nz\nz");
+    assert_eq!(core.document().owned_text(), "z\nz\nz");
     core_key(&mut core, view, Key::Char('u'));
-    assert_eq!(core.document().text(), "x\nx\nx");
+    assert_eq!(core.document().owned_text(), "x\nx\nx");
 }
 
 #[test]
@@ -618,11 +618,11 @@ fn global_confirmation_skips_targets_joined_by_any_replacement() {
         let mut c = CommandInterpreter::new();
         begin(&mut c, &mut d, &format!(r":g/x/%s/(x1\n|x3)/{replacement}/gc"));
         key(&mut c, &mut d, Key::Char('l'));
-        assert_eq!(d.text(), joined, "{replacement}");
+        assert_eq!(d.owned_text(), joined, "{replacement}");
         assert_eq!(key(&mut c, &mut d, Key::Char('q')), CommandStatus::Complete, "{replacement}");
         assert!(c.substitute_confirmation_prompt().is_none());
         assert!(d.undo());
-        assert_eq!(d.text(), "x1\nx2\nx3\nend");
+        assert_eq!(d.owned_text(), "x1\nx2\nx3\nend");
         assert!(!d.undo());
     }
 }

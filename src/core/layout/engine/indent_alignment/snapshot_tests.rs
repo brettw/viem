@@ -278,7 +278,7 @@ fn same_text_with_different_semantic_line_partition_discards_index() {
     let second = open(b"root\n  two\r    three");
     // Literal CR/LF interpretation belongs to the projection, not the UTF-8
     // rope's lexical LF summary. Equal line counts cannot prove equivalence.
-    assert_eq!(first.text(), second.text());
+    assert_eq!(first.owned_text(), second.owned_text());
     assert_eq!(
         first.projection().presentation_line_count(),
         second.projection().presentation_line_count()

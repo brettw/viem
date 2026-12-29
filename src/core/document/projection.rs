@@ -526,6 +526,11 @@ impl FormattedDocument {
         self.text.byte_len()
     }
 
+    /// Copy the complete formatted text without caching it in the snapshot.
+    pub fn owned_text(&self) -> String {
+        self.text.flatten()
+    }
+
     pub fn text(&self) -> &str {
         self.flat_text
             .get_or_init(|| Arc::from(self.text.flatten()))

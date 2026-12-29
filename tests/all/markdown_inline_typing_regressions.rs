@@ -40,7 +40,7 @@ fn type_encoded_at(
     };
     let document =
         Document::from_bytes(original_bytes.clone(), encoding, Format::Markdown).unwrap();
-    let before_text = document.text().to_owned();
+    let before_text = document.owned_text();
     let before_styles = (0..before_text.len())
         .filter(|&at| before_text.is_char_boundary(at))
         .map(|at| {
@@ -81,10 +81,10 @@ fn type_encoded_at(
     event(&mut core, InputEvent::Key(Key::Escape))?;
     let mut expected = before_text.clone();
     expected.insert_str(at, text);
-    assert_eq!(core.document().text(), expected, "{source:?} at {at}");
+    assert_eq!(core.document().owned_text(), expected, "{source:?} at {at}");
     let fresh =
         Document::from_bytes(core.document().source_bytes(), encoding, Format::Markdown).unwrap();
-    assert_eq!(fresh.text(), expected, "reopen: {source:?} at {at}");
+    assert_eq!(fresh.owned_text(), expected, "reopen: {source:?} at {at}");
     for (offset, _) in expected.char_indices() {
         let applications = |document: &Document| {
             document
@@ -118,10 +118,10 @@ fn type_encoded_at(
     let committed = core.document().source_bytes();
     event(&mut core, InputEvent::key('u'))?;
     assert_eq!(core.document().source_bytes(), original_bytes);
-    assert_eq!(core.document().text(), before_text);
+    assert_eq!(core.document().owned_text(), before_text);
     event(&mut core, InputEvent::Key(Key::Ctrl('r')))?;
     assert_eq!(core.document().source_bytes(), committed);
-    assert_eq!(core.document().text(), expected);
+    assert_eq!(core.document().owned_text(), expected);
     Ok(())
 }
 
@@ -132,7 +132,7 @@ fn typing_at_combined_emphasis_strike_and_strong_boundaries() {
         let document =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
-        for at in 0..=document.text().len() {
+        for at in 0..=document.text_len() {
             for affinity in [BoundaryAffinity::Upstream, BoundaryAffinity::Downstream] {
                 if let Err(error) = type_at(source, at, affinity, "x") {
                     failures.push(format!("{source:?} at {at} {affinity:?}: {error}"));
@@ -150,7 +150,7 @@ fn typing_next_to_unmatched_delimiters_preserves_literal_punctuation() {
         let document =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
-        for at in 0..=document.text().len() {
+        for at in 0..=document.text_len() {
             for affinity in [BoundaryAffinity::Upstream, BoundaryAffinity::Downstream] {
                 if let Err(error) = type_at(source, at, affinity, "x") {
                     failures.push(format!("{source:?} at {at} {affinity:?}: {error}"));
@@ -167,11 +167,11 @@ fn model_insertions_use_the_same_verified_inline_repairs() {
         let original =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
-        for at in 0..=original.text().len() {
+        for at in 0..=original.text_len() {
             let mut document =
                 Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                     .unwrap();
-            let mut expected = original.text().to_owned();
+            let mut expected = original.owned_text();
             expected.insert(at, 'x');
             document
                 .insert(at, "x")
@@ -179,8 +179,8 @@ fn model_insertions_use_the_same_verified_inline_repairs() {
             let committed = document.source_bytes();
             let reopened =
                 Document::from_bytes(committed.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-            assert_eq!(document.text(), expected);
-            assert_eq!(reopened.text(), expected);
+            assert_eq!(document.owned_text(), expected);
+            assert_eq!(reopened.owned_text(), expected);
             assert_eq!(
                 document.projection().style_spans(),
                 reopened.projection().style_spans()

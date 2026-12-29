@@ -53,7 +53,7 @@ fn insert_at(editor: &mut Editor, at: usize) {
 
 fn assert_exited(editor: &mut Editor, original: &Block, retained: &str, context: &str) {
     let previous = code(editor);
-    assert_eq!(&editor.document().text()[previous.range.clone()], retained, "{context}");
+    assert_eq!(&editor.document().owned_text()[previous.range.clone()], retained, "{context}");
     assert_eq!(previous.code_language, original.code_language, "{context}");
     assert_eq!(previous.code_kind, original.code_kind, "{context}");
     let paragraph = caret_owner(editor);
@@ -163,7 +163,7 @@ fn unclosed_fence_with_existing_final_endings_gains_its_matching_closer() {
     for source in ["```rust\ncode\n", "~~~~rust\ncode\n\n"] {
         let mut editor = Editor::open(source, Format::Markdown);
         let original = code(&editor);
-        let body = &editor.document().text()[original.range.clone()];
+        let body = &editor.document().owned_text()[original.range.clone()];
         let trailing = body.bytes().rev().take_while(|byte| *byte == b'\n').count();
         assert!(trailing <= 2, "fixture starts at most two rows after content");
         insert_at(&mut editor, original.range.end);
@@ -212,7 +212,7 @@ fn exiting_nested_code_keeps_its_surrounding_quote_and_list_item() {
         for body in ["code\n", "code\n\n"] {
             press(&mut editor, Key::Enter);
             let owner = code(&editor);
-            assert_eq!(&editor.document().text()[owner.range], body, "{source:?}: {:?}", editor.source());
+            assert_eq!(&editor.document().owned_text()[owner.range], body, "{source:?}: {:?}", editor.source());
             assert_reopens_as_displayed(editor.document(), source);
         }
         press(&mut editor, Key::Enter);
@@ -245,7 +245,7 @@ fn exiting_code_before_following_prose_retains_that_prose_and_its_source() {
 fn blank_rows_inside_code_do_not_exit_the_owner() {
     let source = "```rust\ncode\n\n\nmore\n```";
     let mut editor = Editor::open(source, Format::Markdown);
-    let at = editor.document().text().find("more").unwrap() - 1;
+    let at = editor.document().owned_text().find("more").unwrap() - 1;
     insert_at(&mut editor, at);
     press(&mut editor, Key::Enter);
     assert_eq!(editor.source(), "```rust\ncode\n\n\n\nmore\n```");
@@ -270,7 +270,7 @@ fn explicit_hard_break_and_open_line_keep_trailing_blank_code_rows() {
         press(&mut editor, key);
         assert!(is_code(&caret_owner(&editor)), "{key:?}");
         assert_eq!(editor.document().projection().blocks().len(), 1, "{key:?}");
-        assert!(editor.document().text().ends_with("\n\n\n"), "{key:?}: {:?}", editor.document().text());
+        assert!(editor.document().owned_text().ends_with("\n\n\n"), "{key:?}: {:?}", editor.document().owned_text());
         assert_reopens_as_displayed(editor.document(), source);
         let saved = editor.source();
         assert_exact_undo_redo(&mut editor, source, &saved, source);
@@ -322,7 +322,7 @@ fn two_enters_exit_front_matter_before_any_text_is_typed() {
         insert_at(&mut editor, original.range.end);
         press(&mut editor, Key::Enter);
         assert!(caret_owner(&editor).is_front_matter(), "first Enter: {source:?}");
-        assert_eq!(&editor.document().text()[code(&editor).range], "name: example\n");
+        assert_eq!(&editor.document().owned_text()[code(&editor).range], "name: example\n");
         assert_reopens_as_displayed(editor.document(), source);
         press(&mut editor, Key::Enter);
         assert_exited(&mut editor, &original, "name: example", source);
@@ -367,7 +367,7 @@ fn whitespace_only_front_matter_row_exits_on_enter() {
     press(&mut editor, Key::Enter);
     // Enter autoindents as in Code; typed spaces make the row authored.
     editor.type_keys("  ");
-    assert_eq!(&editor.document().text()[code(&editor).range], "  name: example\n    ");
+    assert_eq!(&editor.document().owned_text()[code(&editor).range], "  name: example\n    ");
     press(&mut editor, Key::Enter);
     assert_exited(&mut editor, &original, "  name: example", source);
     let saved = editor.source();
@@ -386,7 +386,7 @@ fn front_matter_internal_blank_rows_and_explicit_line_commands_stay_literal() {
         else { insert_at(&mut editor, at); }
         press(&mut editor, key);
         assert!(caret_owner(&editor).is_front_matter(), "{source:?}, {key:?}");
-        assert_eq!(editor.document().text(), expected, "{source:?}, {key:?}");
+        assert_eq!(editor.document().owned_text(), expected, "{source:?}, {key:?}");
         assert_reopens_as_displayed(editor.document(), source);
         let saved = editor.source();
         assert_exact_undo_redo(&mut editor, source, &saved, source);
@@ -730,7 +730,7 @@ fn code_block_button_puts_selected_paragraphs_in_one_block() {
         ("before\n\na\n\nb\n\nafter", "before\n\n```\na\nb\n```\n\nafter"),
     ] {
         let mut editor = Editor::open(source, Format::Markdown);
-        let text = editor.document().text().to_owned();
+        let text = editor.document().owned_text();
         if source.starts_with("before") {
             editor.place_at("a");
             editor.type_keys("vj");
@@ -739,7 +739,7 @@ fn code_block_button_puts_selected_paragraphs_in_one_block() {
         }
         set_paragraph_style(&mut editor, "Code Block");
         assert_eq!(editor.source(), expected, "{source:?}");
-        assert_eq!(editor.document().text(), text, "{source:?}: Preview text is unchanged");
+        assert_eq!(editor.document().owned_text(), text, "{source:?}: Preview text is unchanged");
         assert_eq!(editor.document().projection().blocks().iter().filter(|block| is_code(block)).count(), 1, "{source:?}");
         assert_reopens_as_displayed(editor.document(), source);
         assert_exact_undo_redo(&mut editor, source, expected, source);
@@ -755,7 +755,7 @@ fn code_block_button_puts_selected_paragraphs_in_one_block() {
         ("# Title\n\nPara **bold**.\n\n- a\n- b\n\n> q", 6..20, "# Title\n\n```\nPara bold.\na\nb\n```\n\n> q"),
     ] {
         let mut editor = Editor::open(source, Format::Markdown);
-        let text = editor.document().text().to_owned();
+        let text = editor.document().owned_text();
         editor.key(Key::Char('i'));
         editor.place(range.start);
         let revision = editor.document().revision();
@@ -763,7 +763,7 @@ fn code_block_button_puts_selected_paragraphs_in_one_block() {
             affinity: BoundaryAffinity::Downstream, extend_selection: true }).unwrap();
         set_paragraph_style(&mut editor, "Code Block");
         assert_eq!(editor.source(), expected, "{source:?}");
-        assert_eq!(editor.document().text(), text, "{source:?}");
+        assert_eq!(editor.document().owned_text(), text, "{source:?}");
         assert_reopens_as_displayed(editor.document(), source);
         assert_exact_undo_redo(&mut editor, source, expected, source);
     }

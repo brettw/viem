@@ -87,23 +87,23 @@ fn run_notation(
 fn repeat_macro_and_undo_grouping_conformance() {
     let (mut core, view) = new_core("one two three four", 500.0);
     run_notation(&mut core, view, "dw.").expect("delete and dot repeat are supported");
-    assert_eq!(core.document().text(), "three four");
+    assert_eq!(core.document().owned_text(), "three four");
     run_notation(&mut core, view, "u").expect("dot repeat is independently undoable");
     assert_eq!(
-        core.document().text(),
+        core.document().owned_text(),
         "two three four",
         "one dot repeat must be one undo unit"
     );
     run_notation(&mut core, view, "<C-R>").expect("redo is supported");
-    assert_eq!(core.document().text(), "three four");
+    assert_eq!(core.document().owned_text(), "three four");
 
     let (mut core, view) = new_core("one two three", 500.0);
     run_notation(&mut core, view, "cw<Text:\u{00e9}><Esc>")
         .expect("change plus Unicode Insert payload is supported");
-    assert_ne!(core.document().text(), "one two three");
+    assert_ne!(core.document().owned_text(), "one two three");
     run_notation(&mut core, view, "u").expect("change undo is supported");
     assert_eq!(
-        core.document().text(),
+        core.document().owned_text(),
         "one two three",
         "operator deletion and following Insert session must share one undo unit"
     );
@@ -112,18 +112,18 @@ fn repeat_macro_and_undo_grouping_conformance() {
     // the count.
     let (mut core, view) = new_core("one\ntwo", 500.0);
     run_notation(&mut core, view, "3oX<Esc>").expect("counted open line is supported");
-    assert_eq!(core.document().text(), "one\nX\nX\nX\ntwo");
+    assert_eq!(core.document().owned_text(), "one\nX\nX\nX\ntwo");
     run_notation(&mut core, view, ".").expect("dot repeats a counted open line");
-    assert_eq!(core.document().text(), "one\nX\nX\nX\nX\nX\nX\ntwo");
+    assert_eq!(core.document().owned_text(), "one\nX\nX\nX\nX\nX\nX\ntwo");
     run_notation(&mut core, view, "uu").expect("open line undo is supported");
-    assert_eq!(core.document().text(), "one\ntwo", "each open line and its typing is one undo unit");
+    assert_eq!(core.document().owned_text(), "one\ntwo", "each open line and its typing is one undo unit");
 
     let (mut core, view) = new_core("one two three four", 500.0);
     run_notation(&mut core, view, "qadwq@a").expect("macro record and replay are supported");
-    assert_eq!(core.document().text(), "three four");
+    assert_eq!(core.document().owned_text(), "three four");
     run_notation(&mut core, view, "u").expect("macro replay is independently undoable");
     assert_eq!(
-        core.document().text(),
+        core.document().owned_text(),
         "two three four",
         "one macro replay must be one undo unit"
     );
@@ -160,11 +160,11 @@ fn visual_block_join_is_line_mode_independent_and_dot_replays_its_block_extent()
             let (mut core, view) = new_core(original, 24.0);
             core.handle(view, CoreEvent::SetLineMode(mode)).unwrap();
             run_notation(&mut core, view, &format!("<C-V>G{join}")).unwrap();
-            assert_eq!(core.document().text(), expected, "{mode:?} {join}");
+            assert_eq!(core.document().owned_text(), expected, "{mode:?} {join}");
             run_notation(&mut core, view, "ugg0.").unwrap();
-            assert_eq!(core.document().text(), expected, "dot: {mode:?} {join}");
+            assert_eq!(core.document().owned_text(), expected, "dot: {mode:?} {join}");
             run_notation(&mut core, view, "u").unwrap();
-            assert_eq!(core.document().text(), original);
+            assert_eq!(core.document().owned_text(), original);
         }
     }
 }

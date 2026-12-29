@@ -30,13 +30,13 @@ fn markdown_tree_sitter_highlighting_requires_code_mode_and_preserves_native_vie
                 let document = Document::from_bytes_with_file_format(
                     bytes.clone(), encoding, format, FileFormat::Dos,
                 ).unwrap();
-                let native_text = document.text().to_owned();
+                let native_text = document.owned_text();
                 let native_spans = document.projection().style_spans().to_vec();
                 let mut core = Core::new(document);
                 core.initialize_code_detection("notes.md", true).unwrap();
                 let view = core.add_view(MockTextMeasurementProvider::new(), 900., 600.);
                 assert_eq!(core.document().format(), format);
-                assert_eq!(core.document().text(), native_text);
+                assert_eq!(core.document().owned_text(), native_text);
                 core.poll_syntax();
                 assert_eq!(core.syntax_statistics().requests, 0);
                 assert!(core.syntax_style_names().is_empty());
@@ -46,7 +46,7 @@ fn markdown_tree_sitter_highlighting_requires_code_mode_and_preserves_native_vie
                     mode,
                 }).unwrap();
                 assert_eq!(core.document().format(), Format::Code);
-                assert_eq!(core.document().text(), text.replace("\r\n", "\n"));
+                assert_eq!(core.document().owned_text(), text.replace("\r\n", "\n"));
                 assert_eq!(core.code_language_detection().unwrap().language.as_deref(), Some("markdown"));
                 let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
                 let expected = ["Markup.heading.1", "Markup.strong", "Markup.italic", "Markup.link.url"];
@@ -67,7 +67,7 @@ fn markdown_tree_sitter_highlighting_requires_code_mode_and_preserves_native_vie
                     mode: DocumentMode::Markdown,
                 }).unwrap();
                 assert_eq!(core.document().format(), format);
-                assert_eq!(core.document().text(), native_text);
+                assert_eq!(core.document().owned_text(), native_text);
                 assert_eq!(core.document().projection().style_spans(), native_spans);
                 let requests = core.syntax_statistics().requests;
                 core.poll_syntax();
@@ -150,11 +150,11 @@ fn detected_git_commit_syntax_uses_custom_comments_after_crlf_decoding() {
     core.initialize_code_detection(filename, true).unwrap();
     let language = core.code_language_detection().unwrap().language.as_deref().unwrap();
     assert_eq!(language, "gitcommit");
-    let text = core.document().text();
+    let text = core.document().owned_text();
     assert_eq!(text, source.replace("\r\n", "\n"));
     let input = SyntaxInputSnapshot::new(
         SyntaxInputIdentity { document: 1, revision: 1, generation: 1 },
-        FormattedTextTree::try_from_text(text).unwrap(),
+        FormattedTextTree::try_from_text(text.as_str()).unwrap(),
     );
     let mut context = VimSetupContext::from_input(&input);
     context.filename = Some(filename.into());
@@ -205,10 +205,10 @@ fn detected_languages_preserve_bytes_and_actual_bundled_highlighting() {
             core.initialize_code_detection(filename, true).unwrap();
             assert_eq!(core.document().format(), Format::Code, "{filename}");
             assert_eq!(core.code_language_detection().unwrap().language.as_deref(), Some(language));
-            let text = core.document().text();
+            let text = core.document().owned_text();
             let input = SyntaxInputSnapshot::new(
                 SyntaxInputIdentity { document: 1, revision: 1, generation: 1 },
-                FormattedTextTree::try_from_text(text).unwrap(),
+                FormattedTextTree::try_from_text(text.as_str()).unwrap(),
             );
             let mut context = VimSetupContext::from_input(&input);
             context.filename = Some(filename.into());
@@ -248,7 +248,7 @@ fn html_opens_as_literal_code_preserving_encoding_endings_and_explicit_text() {
             core.initialize_code_detection(filename, true).unwrap();
             assert_eq!(core.document().format(), Format::Code, "{filename}");
             assert_eq!(core.code_language_detection().unwrap().language.as_deref(), Some("html"));
-            assert_eq!(core.document().text(), text.replace("\r\n", "\n"));
+            assert_eq!(core.document().owned_text(), text.replace("\r\n", "\n"));
             assert_eq!(core.document().source_bytes(), source);
             assert_eq!(core.document().revision(), revision);
             assert_eq!(core.document().file_format(), FileFormat::Dos);
@@ -276,7 +276,7 @@ fn html_code_typing_inserts_only_the_authored_text() {
             for character in "<div>".chars() {
                 authored.push(character);
                 key(&mut core, view, Key::Char(character));
-                assert_eq!(core.document().text(), authored);
+                assert_eq!(core.document().owned_text(), authored);
             }
         }
         assert_eq!(core.document().source_bytes(), b"<div>");
@@ -316,7 +316,7 @@ fn code_is_literal_and_preserves_source_bytes() {
             FileFormat::Dos,
         )
         .unwrap();
-        assert_eq!(document.text(), text.replace("\r\n", "\n"));
+        assert_eq!(document.owned_text(), text.replace("\r\n", "\n"));
         assert_eq!(document.source_bytes(), bytes);
         assert_eq!(document.projection().hard_line_count(), 5);
         assert_eq!(document.projection().blocks().len(), 5);
@@ -353,7 +353,7 @@ fn code_keeps_quotes_and_syntax_literal_in_insert_replace_and_counted_replace() 
         }
         core.handle(view, CoreEvent::Input(InputEvent::text(input)))
             .unwrap();
-        assert_eq!(core.document().text(), expected, "{command}");
+        assert_eq!(core.document().owned_text(), expected, "{command}");
         key(&mut core, view, Key::Escape);
         key(&mut core, view, Key::Char('u'));
         assert_eq!(core.document().source_bytes(), b"xxxxxx", "{command}");
@@ -450,7 +450,7 @@ fn code_pastes_rich_clipboard_as_literal_plain_text_without_syntax_assignments()
             );
         }
         assert_eq!(
-            target.text(),
+            target.owned_text(),
             if enter == 'i' {
                 "\"word\"X"
             } else {
@@ -458,7 +458,7 @@ fn code_pastes_rich_clipboard_as_literal_plain_text_without_syntax_assignments()
             }
         );
         assert!(target.projection().style_spans().is_empty());
-        assert_eq!(target.source_bytes(), target.text().as_bytes());
+        assert_eq!(target.source_bytes(), target.owned_text().as_bytes());
         assert!(target.undo());
         assert_eq!(target.source_bytes(), b"X");
     }
@@ -591,7 +591,7 @@ fn code_newline_edges_unicode_and_existing_highlights_match_a_fresh_projection()
                 );
                 document.commit_model_transaction(prepared).unwrap();
                 assert_eq!(
-                    document.text(),
+                    document.owned_text(),
                     expected,
                     "{encoding:?} {logical:?} {edit:?}"
                 );
@@ -601,7 +601,7 @@ fn code_newline_edges_unicode_and_existing_highlights_match_a_fresh_projection()
                 );
                 let fresh =
                     Document::from_bytes(document.source_bytes(), encoding, Format::Code).unwrap();
-                assert_eq!(document.text(), fresh.text());
+                assert_eq!(document.owned_text(), fresh.owned_text());
                 // Regional edits can split compact mapping runs differently
                 // from cold construction; compare their exact relation.
                 for source in 0..=document.source_byte_len() {
@@ -669,7 +669,7 @@ fn disjoint_code_batches_keep_work_local_and_adjacent_grapheme_edits_atomic() {
         assert!(work.persistent_records_copied() < 4096, "{work:?}");
         document.commit_model_transaction(prepared).unwrap();
         assert_eq!(
-            document.text(),
+            document.owned_text(),
             format!("😀\u{301}\n\n{}last\n", "middle\n".repeat(100_000))
         );
         assert!(document
@@ -806,10 +806,10 @@ fn detected_batch_language_highlights_bundled_commands_without_changing_source()
     assert_eq!(language, "dosbatch");
     assert_eq!(core.document().format(), Format::Code);
 
-    let text = core.document().text();
+    let text = core.document().owned_text();
     let input = SyntaxInputSnapshot::new(
         SyntaxInputIdentity { document: 1, revision: 1, generation: 1 },
-        FormattedTextTree::try_from_text(text).unwrap(),
+        FormattedTextTree::try_from_text(text.as_str()).unwrap(),
     );
     let mut context = VimSetupContext::from_input(&input);
     context.filename = Some("build.bat".into());

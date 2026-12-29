@@ -38,12 +38,12 @@ fn script_continuation_ffi_validates_arguments_without_consuming_pending_work() 
             &mut outcome, &mut effects), ViemStatus::NullPointer);
         assert_eq!(viem_core_view_take_startup_effects(handle, view.0, &mut outcome, aliased),
             ViemStatus::InvalidArgument);
-        assert_eq!(checkout_core(handle).unwrap().core().document().text(), "before");
+        assert_eq!(checkout_core(handle).unwrap().core().document().owned_text(), "before");
         assert_eq!(viem_core_view_resume_script(handle, view.0, token, 1, &context,
             &mut outcome, &mut effects), ViemStatus::Ok);
         assert_eq!(outcome.command_status, VIEM_COMMAND_STATUS_COMPLETE);
         if effects != 0 { assert_eq!(viem_effect_batch_release(effects), ViemStatus::Ok); }
-        assert_eq!(checkout_core(handle).unwrap().core().document().text(), "after");
+        assert_eq!(checkout_core(handle).unwrap().core().document().owned_text(), "after");
         assert_eq!(viem_core_view_resume_script(handle, view.0, token, 1, &context,
             &mut outcome, &mut effects), ViemStatus::StaleRevision);
     }
@@ -107,6 +107,6 @@ fn native_autocmd_receives_the_command_turn_clipboard_snapshot() {
         assert_eq!(outcome.command_status, VIEM_COMMAND_STATUS_COMPLETE);
         if effects != 0 { assert_eq!(viem_effect_batch_release(effects), ViemStatus::Ok); }
     }
-    assert_eq!(checkout_core(handle).unwrap().core().document().text(), "clipseed");
+    assert_eq!(checkout_core(handle).unwrap().core().document().owned_text(), "clipseed");
     assert_eq!(viem_core_destroy(handle), ViemStatus::Ok);
 }

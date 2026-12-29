@@ -6,7 +6,7 @@ fn open(source: &str, format: Format) -> Document {
 }
 fn styles(document: &Document) -> Vec<Vec<StyleApplication>> {
     document
-        .text()
+        .owned_text()
         .char_indices()
         .map(|(at, ch)| {
             let mut styles = document
@@ -25,8 +25,8 @@ fn styles(document: &Document) -> Vec<Vec<StyleApplication>> {
 fn assert_reopened(document: &Document, format: Format) {
     let reopened = Document::from_bytes(document.source_bytes(), Encoding::Utf8, format).unwrap();
     assert_eq!(
-        document.text(),
-        reopened.text(),
+        document.owned_text(),
+        reopened.owned_text(),
         "{:?}",
         String::from_utf8_lossy(&document.source_bytes())
     );
@@ -99,7 +99,7 @@ fn edit_and_history(
     for direct in [false, true] {
         let mut document = open(source, format);
         let before_styles = styles(&document);
-        let mut expected = document.text().to_owned();
+        let mut expected = document.owned_text();
         expected.replace_range(range.clone(), replacement);
         if direct {
             if range.is_empty() {
@@ -122,7 +122,7 @@ fn edit_and_history(
                 );
             }
         }
-        assert_eq!(document.text(), expected);
+        assert_eq!(document.owned_text(), expected);
         assert_eq!(document.source_bytes(), expected_source.as_bytes());
         assert_reopened(&document, format);
         assert!(document.undo());
@@ -130,7 +130,7 @@ fn edit_and_history(
         assert_eq!(styles(&document), before_styles);
         assert!(document.redo());
         assert_eq!(document.source_bytes(), expected_source.as_bytes());
-        assert_eq!(document.text(), expected);
+        assert_eq!(document.owned_text(), expected);
         assert_reopened(&document, format);
     }
 }
@@ -149,7 +149,7 @@ fn code_body_start_typing_keeps_the_reopened_character_context() {
         ),
         ("<pre><code>ab\ncd</code></pre>\n", "cd", "x"),
     ] {
-        let at = open(source, Format::Markdown).text().find(needle).unwrap();
+        let at = open(source, Format::Markdown).owned_text().find(needle).unwrap();
         let source_at = source.find(needle).unwrap();
         let mut expected_source = source.to_owned();
         expected_source.insert_str(source_at, text);
@@ -167,7 +167,7 @@ fn code_body_start_typing_keeps_the_reopened_character_context() {
 #[test]
 fn multiline_code_span_start_typing_preserves_source_and_styles() {
     for source in ["``\nfoo\n``\n", "a ``\nfoo\n`` b\n", "``\r\nfoo\r\n``\r\n"] {
-        let at = open(source, Format::Markdown).text().find("foo").unwrap();
+        let at = open(source, Format::Markdown).owned_text().find("foo").unwrap();
         let source_at = source.find("foo").unwrap();
         let mut expected_source = source.to_owned();
         expected_source.insert(source_at, 'x');
@@ -187,7 +187,7 @@ fn enter_after_indented_code_preserves_the_unselected_boundary() {
     for ending in ["\n", "\r\n"] {
         let source = format!("    foo{ending}bar{ending}");
         let expected = format!("    foo{}bar{ending}", ending.repeat(4));
-        let at = open(&source, Format::Markdown).text().find("bar").unwrap();
+        let at = open(&source, Format::Markdown).owned_text().find("bar").unwrap();
         let source_at = source.find("bar").unwrap();
         edit_and_history(
             &source,
@@ -288,7 +288,7 @@ fn continuation_and_table_cell_repairs_do_not_decode_growing_neighbors() {
     for length in [20, 30_000] {
         let source = format!("  - {}\n\n    bar\n\nTail", "a".repeat(length));
         let mut document = open(&source, Format::Markdown);
-        let at = document.text().find("bar").unwrap();
+        let at = document.owned_text().find("bar").unwrap();
         let source_at = source.find("bar").unwrap();
         let committed = document
             .apply_model_request(ModelRequest::ApplyTextEdits {
@@ -351,7 +351,7 @@ fn table_pipe_escapes_after_multiple_backslashes_keep_code_editable() {
             };
             let document = open(&source, Format::Markdown);
             let cell = &document.projection().tables()[0].rows[usize::from(!header)].cells[0];
-            let text = &document.text()[cell.range.clone()];
+            let text = &document.owned_text()[cell.range.clone()];
             assert_eq!(text, format!("{}|", "\\".repeat(count - 1)));
             let at = cell.range.start + 1;
             let source_at = source.find(&body).unwrap() + 2;
@@ -377,7 +377,7 @@ fn table_pipe_escape_is_applied_before_ordinary_inline_escape_pairs() {
         let document = open(&source, Format::Markdown);
         let cell = &document.projection().tables()[0].rows[1].cells[0];
         assert_eq!(
-            &document.text()[cell.range.clone()],
+            &document.owned_text()[cell.range.clone()],
             format!("{}|", "\\".repeat((count - 1) / 2))
         );
         assert_reopened(&document, Format::Markdown);

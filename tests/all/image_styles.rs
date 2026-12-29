@@ -32,7 +32,7 @@ fn image_only_paragraphs_use_image_style_in_both_views_without_rewriting_source(
         assert_eq!(definition.role,BlockRole::Paragraph);
         assert_eq!(definition.next_paragraph_style,Some("Paragraph".into()));
         let original=doc.source_bytes();
-        doc.insert(doc.text().len()," prose").unwrap();
+        doc.insert(doc.text_len()," prose").unwrap();
         assert_eq!(doc.projection().blocks().last().unwrap().style.0,"Paragraph");
         assert!(doc.undo());
         assert_eq!(doc.projection().blocks().last().unwrap().style.0,"Image");
@@ -63,7 +63,7 @@ fn image_font_and_paint_cover_only_objects_and_complete_source_syntax() {
         doc.initialize_style_defaults(&defaults()).unwrap();
         let projection=doc.projection();
         let resolved=DocumentLayoutStyles::resolve(projection).unwrap();
-        let images=projection.inline_images_for_region(&(0..doc.text().len()));
+        let images=projection.inline_images_for_region(&(0..doc.text_len()));
         assert_eq!(images.len(),2);
         for image in images {
             for at in [image.range.start,image.range.end-1] {
@@ -93,7 +93,7 @@ fn image_style_configuration_tracks_inline_dependencies_and_undo_without_source_
     for format in [Format::Markdown] {
         let source="Before ![inline](a.png) after\n\n![alone](b.png)\n\nUnaffected";
         let mut doc=document(source,format);
-        let images=doc.projection().inline_images_for_region(&(0..doc.text().len()));
+        let images=doc.projection().inline_images_for_region(&(0..doc.text_len()));
         let mut definition=doc.projection().style_sheet().block_style(&"Image".into()).unwrap().clone();
         definition.character.size=Some(29.0.into());
         let committed=doc.apply_style_request(StyleModelRequest::new(doc.id(),doc.revision(),
@@ -156,11 +156,11 @@ fn large_image_document_local_edit_and_style_resolution_remain_regional() {
     source.push_str("Text ![image](local.png) after");
     let mut doc=document(&source,Format::Markdown);
     doc.initialize_style_defaults(&defaults()).unwrap();
-    let at=doc.text().rfind("Text").unwrap();
+    let at=doc.owned_text().rfind("Text").unwrap();
     let (_,work)=measure_document_work(||doc.insert(at,"new ").unwrap());
     assert_eq!(work.full_projection_candidates,0,"{work:?}");
     assert!(work.projected_formatted_bytes<256,"{work:?}");
-    let (_,work)=measure_document_work(||DocumentLayoutStyles::resolve_region(doc.projection(),at..doc.text().len()).unwrap());
+    let (_,work)=measure_document_work(||DocumentLayoutStyles::resolve_region(doc.projection(),at..doc.text_len()).unwrap());
     assert_eq!(work.formatted_full_materialized_bytes,0,"{work:?}");
     assert!(doc.source_bytes().ends_with(b"new Text ![image](local.png) after"));
 }

@@ -98,7 +98,7 @@ fn rich_paste_does_not_materialize_destination_text() {
     let saved = document.source_bytes();
     assert!(saved.ends_with(source.as_bytes()));
     let reopened = Document::from_bytes(saved.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-    assert_eq!(document.text(), reopened.text());
+    assert_eq!(document.owned_text(), reopened.owned_text());
     command.handle(&mut document, InputEvent::key('u')).unwrap();
     assert_eq!(document.source_bytes(), source.as_bytes());
     command
@@ -119,7 +119,7 @@ fn word_motions_preserve_unicode_clusters_empty_lines_and_atomic_images() {
     ] {
         let mut document =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, format).unwrap();
-        let text = document.text().to_owned();
+        let text = document.owned_text();
         let words = [
             text.find("a\u{301}b").unwrap(),
             text.find("café").unwrap(),
@@ -242,8 +242,8 @@ fn word_cursors_keep_semantic_image_and_hard_break_edges() {
         let mut document =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
-        let at = document.text().find(target).unwrap();
-        let expected = document.text().find(expected).unwrap();
+        let at = document.owned_text().find(target).unwrap();
+        let expected = document.owned_text().find(expected).unwrap();
         let mut command = CommandInterpreter::new();
         assert!(command.set_cursor(&document, at));
         command.handle(&mut document, InputEvent::key('e')).unwrap();

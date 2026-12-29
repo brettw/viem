@@ -938,7 +938,7 @@ mod tests {
         assert_eq!(overlay.marked_range(), 1..3);
         assert_eq!(overlay.selected_range_in_marked_text(), 2..2);
         assert_eq!(overlay.selected_range_in_overlay(), 3..3);
-        assert_eq!(document.text(), "hello");
+        assert_eq!(document.owned_text(), "hello");
         assert_eq!(document.source_bytes(), original_source);
         assert_eq!(document.revision(), original_revision);
     }
@@ -1026,7 +1026,7 @@ mod tests {
         assert_eq!(restoration.formatted_text(), "before");
         assert_eq!(restoration.original_range_text, "before");
         assert_eq!(restoration.replacement_range, 0..6);
-        assert_eq!(document.text(), "before");
+        assert_eq!(document.owned_text(), "before");
         assert_eq!(document.source_bytes(), source);
         assert_eq!(document.revision(), revision);
     }
@@ -1049,13 +1049,13 @@ mod tests {
         assert_eq!(document.history_status(), before_history);
         let commit = request.apply(&mut document).unwrap();
 
-        assert_eq!(document.text(), "team");
+        assert_eq!(document.owned_text(), "team");
         assert_eq!(commit.before_revision, before);
         assert_eq!(commit.after_revision, document.revision());
         assert_eq!(commit.caret_offset, 4);
         assert_ne!(commit.before_revision, commit.after_revision);
         assert!(document.undo());
-        assert_eq!(document.text(), "tea");
+        assert_eq!(document.owned_text(), "tea");
         assert!(!document.undo());
     }
 
@@ -1081,7 +1081,7 @@ mod tests {
     fn latin1_unrepresentable_commit_rolls_back_at_document_boundary() {
         let mut document =
             Document::from_bytes(vec![b'a', 0xe9], Encoding::Latin1, Format::PlainText).unwrap();
-        let before_text = document.text().to_owned();
+        let before_text = document.owned_text();
         let before_source = document.source_bytes();
         let before_revision = document.revision();
         let mut session = CompositionSession::begin_at_offsets(&document, 1..3).unwrap();
@@ -1097,7 +1097,7 @@ mod tests {
                 character: '😀',
             })
         ));
-        assert_eq!(document.text(), before_text);
+        assert_eq!(document.owned_text(), before_text);
         assert_eq!(document.source_bytes(), before_source);
         assert_eq!(document.revision(), before_revision);
         assert!(!document.undo());
@@ -1113,7 +1113,7 @@ mod tests {
         let left_request = left_session.prepare_commit(&left).unwrap();
         assert_eq!(left_request.caret_offset(), "a\u{301}".len());
         left_request.apply(&mut left).unwrap();
-        assert_eq!(left.text(), "a\u{301}b");
+        assert_eq!(left.owned_text(), "a\u{301}b");
 
         let regional_a = "\u{1f1e6}";
         let regional_b = "\u{1f1e7}";
@@ -1131,7 +1131,7 @@ mod tests {
             format!("{regional_a}{regional_b}").len()
         );
         right_request.apply(&mut right).unwrap();
-        assert_eq!(right.text(), format!("{regional_a}{regional_b}x"));
+        assert_eq!(right.owned_text(), format!("{regional_a}{regional_b}x"));
     }
 
     #[test]
@@ -1143,14 +1143,14 @@ mod tests {
             .unwrap();
         let request = session.prepare_commit(&document).unwrap();
         document.insert(3, "!").unwrap();
-        let text_before_attempt = document.text().to_owned();
+        let text_before_attempt = document.owned_text();
         let revision_before_attempt = document.revision();
 
         assert!(matches!(
             request.apply(&mut document),
             Err(CompositionError::StaleRevision { .. })
         ));
-        assert_eq!(document.text(), text_before_attempt);
+        assert_eq!(document.owned_text(), text_before_attempt);
         assert_eq!(document.revision(), revision_before_attempt);
     }
 }

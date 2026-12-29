@@ -104,7 +104,7 @@ impl Saved {
     fn capture(document: &Document) -> Self {
         Self {
             bytes: document.source_bytes(),
-            text: document.text().to_owned(),
+            text: document.owned_text(),
             encoding: document.encoding(),
             format: document.format(),
             endings: document.file_format(),
@@ -302,7 +302,7 @@ impl Oracle {
                     if let Some(expected) = expected_text {
                         same(
                             "requested formatted replacement",
-                            &document.text().to_owned(),
+                            &document.owned_text(),
                             &expected,
                         )?;
                     }
@@ -403,7 +403,9 @@ fn compare_fresh(document: &Document) -> Result<(), String> {
     )
     .map_err(|error| format!("fresh reopen failed: {error:?}"))?;
     same("fresh byte identity", &fresh.source_bytes(), &bytes)?;
-    same("incremental/fresh text", &document.text(), &fresh.text())?;
+    let text = document.owned_text();
+    let fresh_text = fresh.owned_text();
+    same("incremental/fresh text", &text, &fresh_text)?;
     let left = document.projection();
     let right = fresh.projection();
     let blocks = |document: &Document| {
@@ -514,8 +516,8 @@ fn compare_fresh(document: &Document) -> Result<(), String> {
         merged
     };
     let (left_spans, right_spans) = (
-        canonical(left.provenance(), document.text()),
-        canonical(right.provenance(), fresh.text()),
+        canonical(left.provenance(), &text),
+        canonical(right.provenance(), &fresh_text),
     );
     if left_spans != right_spans {
         let first = left_spans
@@ -605,11 +607,11 @@ fn generate(oracle: &Oracle, rng: &mut Rng, index: usize) -> Action {
         3 => Action::Check,
         kind => {
             let mut boundaries = document
-                .text()
+                .owned_text()
                 .grapheme_indices(true)
                 .map(|(offset, _)| offset)
                 .collect::<Vec<_>>();
-            boundaries.push(document.text().len());
+            boundaries.push(document.text_len());
             if kind == 4 {
                 let bytes = document.source_bytes();
                 boundaries = match document.encoding() {

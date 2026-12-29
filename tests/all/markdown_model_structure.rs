@@ -41,7 +41,7 @@ fn assert_model_edit(source: &str, edit: TextEdit, expected_source: &str) {
                 file_format,
             )
             .unwrap();
-            let before = document.text().to_owned();
+            let before = document.owned_text();
             let styles = document.projection().style_spans().to_vec();
             let mut expected = before.clone();
             expected.replace_range(edit.range.clone(), &edit.replacement);
@@ -57,7 +57,7 @@ fn assert_model_edit(source: &str, edit: TextEdit, expected_source: &str) {
             }
             assert_eq!(document.source_bytes(), bytes);
             document.commit_model_transaction(prepared).unwrap();
-            assert_eq!(document.text(), expected, "{source:?} {edit:?}");
+            assert_eq!(document.owned_text(), expected, "{source:?} {edit:?}");
             let saved = document.source_bytes();
             assert_eq!(
                 saved,
@@ -70,7 +70,7 @@ fn assert_model_edit(source: &str, edit: TextEdit, expected_source: &str) {
                 file_format,
             )
             .unwrap();
-            assert_eq!(document.text(), fresh.text());
+            assert_eq!(document.owned_text(), fresh.owned_text());
             assert_eq!(
                 document.projection().style_spans(),
                 fresh.projection().style_spans()
@@ -118,10 +118,10 @@ fn assert_model_edit(source: &str, edit: TextEdit, expected_source: &str) {
             }
             assert!(document.undo());
             assert_eq!(document.source_bytes(), bytes);
-            assert_eq!(document.text(), before);
+            assert_eq!(document.owned_text(), before);
             assert!(document.redo());
             assert_eq!(document.source_bytes(), saved);
-            assert_eq!(document.text(), expected);
+            assert_eq!(document.owned_text(), expected);
         }
     }
 }

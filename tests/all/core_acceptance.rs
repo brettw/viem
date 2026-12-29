@@ -86,9 +86,9 @@ fn text_pipelines_preserve_no_op_bytes_and_patch_locally_in_every_encoding() {
                 original,
                 "no-op serialization changed {format:?}/{encoding:?}"
             );
-            assert_eq!(document.text(), formatted_text);
+            assert_eq!(document.owned_text(), formatted_text);
 
-            let start = document.text().find('é').expect("fixture contains é");
+            let start = document.owned_text().find('é').expect("fixture contains é");
             let end = start + 'é'.len_utf8();
             document.replace(start..end, "è").unwrap_or_else(|error| {
                 panic!("failed local edit for {format:?}/{encoding:?}: {error}")
@@ -123,7 +123,7 @@ fn controller_composes_operator_insert_register_and_undo_redo_sequences() {
     assert_eq!(pending.command.unwrap().status, CommandStatus::Pending);
     let deletion = core.handle(view, key('w')).unwrap();
     assert!(deletion.document_changed);
-    assert_eq!(core.document().text(), "two three");
+    assert_eq!(core.document().owned_text(), "two three");
     let deleted = core
         .command_state(view)
         .unwrap()
@@ -136,13 +136,13 @@ fn controller_composes_operator_insert_register_and_undo_redo_sequences() {
     assert_eq!(core.command_state(view).unwrap().mode(), Mode::Insert);
     core.handle(view, text("ONE ")).unwrap();
     core.handle(view, special(Key::Escape)).unwrap();
-    assert_eq!(core.document().text(), "ONE two three");
+    assert_eq!(core.document().owned_text(), "ONE two three");
     assert_eq!(core.command_state(view).unwrap().mode(), Mode::Normal);
 
     core.handle(view, key('u')).unwrap();
-    assert_eq!(core.document().text(), "two three");
+    assert_eq!(core.document().owned_text(), "two three");
     core.handle(view, special(Key::Ctrl('r'))).unwrap();
-    assert_eq!(core.document().text(), "ONE two three");
+    assert_eq!(core.document().owned_text(), "ONE two three");
 }
 
 #[test]
@@ -158,12 +158,12 @@ fn grapheme_clusters_are_atomic_for_document_and_controller_edits() {
     let first_boundary = document.next_grapheme_boundary(0).unwrap();
     assert_eq!(first_boundary, combining.len());
     document.delete(0..first_boundary).unwrap();
-    assert_eq!(document.text(), format!("{family}z"));
+    assert_eq!(document.owned_text(), format!("{family}z"));
 
     let mut core = Core::new(Document::new(format!("{family}z")));
     let view = core.add_view(MockTextMeasurementProvider::new(), 500.0, 100.0);
     core.handle(view, key('x')).unwrap();
-    assert_eq!(core.document().text(), "z");
+    assert_eq!(core.document().owned_text(), "z");
 }
 
 #[test]

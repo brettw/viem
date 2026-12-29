@@ -1102,7 +1102,7 @@ mod tests {
             assert!(layout.is_rebased_to(core.document().revision()));
             // Only the edited neighbourhood is dropped from the cache.
             assert!(layout.regional_cache_statistics().hard_line_count() + 8 >= lines_before);
-            let mut fresh = Core::new(Document::new(core.document().text().to_owned()));
+            let mut fresh = Core::new(Document::new(core.document().owned_text()));
             let fresh_view = fresh.add_view(MockTextMeasurementProvider::new(), 400.0, 600.0);
             let top = core.layout(view).unwrap().viewport_top();
             fresh

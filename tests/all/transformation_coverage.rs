@@ -85,12 +85,12 @@ fn inserted_breaks_use_every_forced_fileformat_in_both_adapters_and_all_encoding
                 )
                 .unwrap();
                 assert_eq!(document.source_bytes(), original);
-                assert_eq!(document.text(), "one\ntwo");
+                assert_eq!(document.owned_text(), "one\ntwo");
 
                 document.insert(3, "\nnew").unwrap_or_else(|error| {
                     panic!("insert failed for {encoding:?}/{format:?}/{file_format:?}: {error}")
                 });
-                assert_eq!(document.text(), "one\nnew\ntwo");
+                assert_eq!(document.owned_text(), "one\nnew\ntwo");
                 assert_eq!(
                     document.source_bytes(),
                     expected,
@@ -130,13 +130,13 @@ fn fileformat_conversion_preserves_adapter_syntax_bom_and_history_in_all_encodin
                     FileFormat::Dos,
                 )
                 .unwrap();
-                let formatted = document.text().to_owned();
+                let formatted = document.owned_text();
 
                 document.set_file_format(target).unwrap_or_else(|error| {
                     panic!("conversion failed for {encoding:?}/{format:?}/{target:?}: {error}")
                 });
                 assert_eq!(document.file_format(), target);
-                assert_eq!(document.text(), formatted);
+                assert_eq!(document.owned_text(), formatted);
                 assert_eq!(document.source_bytes(), converted);
                 assert_eq!(document.has_bom(), has_bom(encoding));
                 assert!(document.undo());
@@ -172,7 +172,7 @@ fn bomless_utf16_stays_bomless_through_local_edits_and_history() {
             assert!(!document.has_bom());
             assert_eq!(document.source_bytes(), original);
 
-            let start = document.text().find('é').unwrap();
+            let start = document.owned_text().find('é').unwrap();
             document
                 .replace(start..start + 'é'.len_utf8(), "è")
                 .unwrap();

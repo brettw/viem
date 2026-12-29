@@ -212,7 +212,7 @@ mod tests {
             assert!(!commands.stored_register_names().contains(&'~'));
         }
         keys(&mut second, right, "\"0p");
-        assert_eq!(second.document().text(), "gamma\nalpha\n");
+        assert_eq!(second.document().owned_text(), "gamma\nalpha\n");
         assert!(first.command_state(source).unwrap().stored_register_names().contains(&'~'));
     }
 

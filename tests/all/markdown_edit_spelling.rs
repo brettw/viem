@@ -7,7 +7,7 @@ fn markdown(source: &str) -> Document {
 fn assert_source(document: &Document, source: &str) {
     assert_eq!(document.source_bytes(), source.as_bytes());
     let reopened = markdown(source);
-    assert_eq!(document.text(), reopened.text());
+    assert_eq!(document.owned_text(), reopened.owned_text());
     assert_eq!(
         document.projection().style_spans(),
         reopened.projection().style_spans()
@@ -15,12 +15,12 @@ fn assert_source(document: &Document, source: &str) {
     assert_eq!(
         document
             .hard_line_snapshot()
-            .capture(0..document.text().len())
+            .capture(0..document.text_len())
             .unwrap()
             .break_offsets(),
         reopened
             .hard_line_snapshot()
-            .capture(0..reopened.text().len())
+            .capture(0..reopened.text_len())
             .unwrap()
             .break_offsets()
     );
@@ -208,7 +208,7 @@ fn cleanup_preserves_encoding_endings_and_exact_patch_locality() {
                 format,
             )
             .unwrap();
-            let at = document.text().find("old").unwrap();
+            let at = document.owned_text().find("old").unwrap();
             let prepared = document
                 .prepare_model_request(ModelRequest::ApplyTextEdits {
                     document: document.id(),
@@ -237,7 +237,7 @@ fn cleanup_preserves_encoding_endings_and_exact_patch_locality() {
                 format,
             )
             .unwrap();
-            assert_eq!(document.text(), reopened.text());
+            assert_eq!(document.owned_text(), reopened.owned_text());
             assert!(document.undo());
             assert_eq!(document.source_bytes(), original);
         }
@@ -249,8 +249,8 @@ fn a_batch_cleans_each_edit_frontier_without_cleaning_between_them() {
     use viem_core::document::TextEdit;
     let source = "one&#32;x\n\nmiddle&#32;untouched\n\ntwo&#32;y";
     let mut document = markdown(source);
-    let first = document.text().find('x').unwrap();
-    let last = document.text().find('y').unwrap();
+    let first = document.owned_text().find('x').unwrap();
+    let last = document.owned_text().find('y').unwrap();
     document
         .apply_edits(vec![
             TextEdit::new(first..first + 1, "X"),
@@ -276,7 +276,7 @@ fn cleanup_is_regional_and_preserves_unaffected_layout_caches_in_large_documents
         })
         .collect::<String>();
     let mut document = markdown(&source);
-    let at = document.text().find("edited old").unwrap() + "edited ".len();
+    let at = document.owned_text().find("edited old").unwrap() + "edited ".len();
     let later_id = document.projection().blocks()[9000].id;
     let mut engine = LayoutEngine::new(MockTextMeasurementProvider::new());
     let mut view = ViewLayout::new(600., 300.);
@@ -333,13 +333,13 @@ fn necessary_escaping_and_untouched_literal_modes_are_preserved() {
         ("`&#32;`", 5, "x"),
     ] {
         let mut document = markdown(source);
-        let mut expected = document.text().to_owned();
+        let mut expected = document.owned_text();
         expected.insert_str(at, input);
         document.insert(at, input).unwrap();
-        assert_eq!(document.text(), expected);
+        assert_eq!(document.owned_text(), expected);
         let saved = document.source_bytes();
         assert_eq!(
-            markdown(std::str::from_utf8(&saved).unwrap()).text(),
+            markdown(std::str::from_utf8(&saved).unwrap()).owned_text(),
             expected
         );
         assert!(document.undo());

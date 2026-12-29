@@ -101,60 +101,60 @@ fn visual_capital_y_yanks_lines_and_visual_block_y_yanks_the_block() {
     run(&mut core, view, "lvjY");
     assert_eq!(register(&core, view, '"'), ("one\ntwo\n".to_owned(), RegisterKind::Linewise));
     assert_eq!(mode(&core, view), Mode::Normal);
-    assert_eq!(core.document().text(), "one\ntwo\nthree", "Y never edits");
+    assert_eq!(core.document().owned_text(), "one\ntwo\nthree", "Y never edits");
     run(&mut core, view, "ggjV\"aY");
     assert_eq!(register(&core, view, 'a'), ("two\n".to_owned(), RegisterKind::Linewise));
     run(&mut core, view, "gg<C-v>jlY");
     assert_eq!(register(&core, view, '"'), ("on\ntw".to_owned(), RegisterKind::Blockwise));
     assert_eq!(mode(&core, view), Mode::Normal);
-    assert_eq!(core.document().text(), "one\ntwo\nthree");
+    assert_eq!(core.document().owned_text(), "one\ntwo\nthree");
 }
 
 #[test]
 fn visual_ctrl_a_and_ctrl_x_change_each_selected_line() {
     let (mut core, view) = text_editor("1\n1\n1");
     run(&mut core, view, "Vj<C-a>");
-    assert_eq!(core.document().text(), "2\n2\n1");
+    assert_eq!(core.document().owned_text(), "2\n2\n1");
     assert_eq!((mode(&core, view), cursor(&core, view)), (Mode::Normal, 0));
     run(&mut core, view, "u");
-    assert_eq!(core.document().text(), "1\n1\n1", "one Visual change is one undo unit");
+    assert_eq!(core.document().owned_text(), "1\n1\n1", "one Visual change is one undo unit");
     run(&mut core, view, "ggVjg<C-a>");
-    assert_eq!(core.document().text(), "2\n3\n1", "g CTRL-A is progressive");
+    assert_eq!(core.document().owned_text(), "2\n3\n1", "g CTRL-A is progressive");
     run(&mut core, view, "u");
     run(&mut core, view, "ggVG3g<C-x>");
-    assert_eq!(core.document().text(), "-2\n-5\n-8");
+    assert_eq!(core.document().owned_text(), "-2\n-5\n-8");
 
     let (mut core, view) = text_editor("1\n1\n1\n1");
     run(&mut core, view, "Vj<C-a>jj.");
-    assert_eq!(core.document().text(), "2\n2\n2\n2", "dot repeats over the same number of lines");
+    assert_eq!(core.document().owned_text(), "2\n2\n2\n2", "dot repeats over the same number of lines");
 
     let (mut core, view) = text_editor("a1 b2\nc3 d4");
     run(&mut core, view, "fbvj<C-a>");
-    assert_eq!(core.document().text(), "a1 b3\nc4 d4", "characterwise regions start at the selection");
+    assert_eq!(core.document().owned_text(), "a1 b3\nc4 d4", "characterwise regions start at the selection");
     let (mut core, view) = text_editor("x-5 123");
     run(&mut core, view, "f5v<C-a>");
-    assert_eq!(core.document().text(), "x-6 123", "an unselected minus sign is not part of the number");
+    assert_eq!(core.document().owned_text(), "x-6 123", "an unselected minus sign is not part of the number");
     run(&mut core, view, "f1v<C-a>");
-    assert_eq!(core.document().text(), "x-6 223", "digits after the selection are not read");
+    assert_eq!(core.document().owned_text(), "x-6 223", "digits after the selection are not read");
     let (mut core, view) = text_editor("none\n7");
     run(&mut core, view, "Vj<C-x>");
-    assert_eq!(core.document().text(), "none\n6", "lines without a number are skipped");
+    assert_eq!(core.document().owned_text(), "none\n6", "lines without a number are skipped");
 }
 
 #[test]
 fn visual_block_number_changes_use_the_block_columns() {
     let (mut core, view) = text_editor("1 1\n1 1\n1 1");
     run(&mut core, view, "l<C-v>jjl<C-a>");
-    assert_eq!(core.document().text(), "1 2\n1 2\n1 2");
+    assert_eq!(core.document().owned_text(), "1 2\n1 2\n1 2");
     assert_eq!(mode(&core, view), Mode::Normal);
     run(&mut core, view, "u");
     run(&mut core, view, "gg0l<C-v>jjlg<C-a>");
-    assert_eq!(core.document().text(), "1 2\n1 3\n1 4");
+    assert_eq!(core.document().owned_text(), "1 2\n1 3\n1 4");
     run(&mut core, view, "u");
     run(&mut core, view, "gg0l<C-v>jl2<C-x>");
-    assert_eq!(core.document().text(), "1 -1\n1 -1\n1 1");
+    assert_eq!(core.document().owned_text(), "1 -1\n1 -1\n1 1");
     run(&mut core, view, "j.");
-    assert_eq!(core.document().text(), "1 -1\n1 -1\n1 -1",
+    assert_eq!(core.document().owned_text(), "1 -1\n1 -1\n1 -1",
         "dot repeats the two-column block, which no longer reaches the second row's digit");
 }
 
@@ -169,11 +169,11 @@ fn tag_block_text_objects_select_inner_and_whole_blocks() {
     run(&mut core, view, "y2it");
     assert_eq!(register(&core, view, '"').0, "Hello <b>bold</b> text");
     run(&mut core, view, "/Hello<CR>dit");
-    assert_eq!(core.document().text(), "<div>\n  <p></p>\n</div>");
+    assert_eq!(core.document().owned_text(), "<div>\n  <p></p>\n</div>");
     run(&mut core, view, "u/Hello<CR>dat");
-    assert_eq!(core.document().text(), "<div>\n  \n</div>");
+    assert_eq!(core.document().owned_text(), "<div>\n  \n</div>");
     run(&mut core, view, "u/Hello<CR>d2at");
-    assert_eq!(core.document().text(), "");
+    assert_eq!(core.document().owned_text(), "");
     run(&mut core, view, "u");
 
     run(&mut core, view, "gg/<p<CR>lyit");
@@ -342,7 +342,7 @@ fn visual_line_yank_then_put_above_lands_before_the_selection() {
 /// (line, column), both 1-based, as Vim's `getpos(".")` reports them.
 fn line_column(core: &TestCore, view: ViewId) -> (usize, usize) {
     let at = cursor(core, view);
-    let text = core.document().text();
+    let text = core.document().owned_text();
     let start = text[..at].rfind('\n').map_or(0, |newline| newline + 1);
     (text[..at].matches('\n').count() + 1, at - start + 1)
 }
@@ -375,7 +375,7 @@ fn visual_line_keeps_columns_and_o_swaps_the_whole_selection_in_both_line_meanin
                 core.handle(view, CoreEvent::SetLineMode(mode)).unwrap();
                 run(&mut core, view, &format!("<Esc>{keys}"));
                 assert_eq!(line_column(&core, view), position, "{context}");
-                assert_eq!(core.document().text().lines().count(), lines, "{context}");
+                assert_eq!(core.document().owned_text().lines().count(), lines, "{context}");
             }
         }
     }

@@ -36,7 +36,7 @@ fn recognizes_only_gfm_task_markers_and_preserves_source() {
         ("```\n- [ ] literal\n```", "- [ ] literal", vec![None]),
     ] {
         let document = open(source);
-        assert_eq!(document.text(), text, "{source:?}");
+        assert_eq!(document.owned_text(), text, "{source:?}");
         assert_eq!(states(&document), expected, "{source:?}");
         assert_eq!(document.source_bytes(), source.as_bytes());
     }
@@ -48,11 +48,11 @@ fn imported_task_whitespace_markers_keep_source_ownership_during_edits() {
         let source = format!("- [ ] first\n- [{blank}] second");
         let mut document = open(&source);
         document.insert(6, " ").unwrap();
-        assert_eq!(document.text(), "first\n second");
+        assert_eq!(document.owned_text(), "first\n second");
         assert!(document.undo());
         assert_eq!(document.source_bytes(), source.as_bytes());
         document.delete(5..6).unwrap();
-        assert_eq!(document.text(), "firstsecond");
+        assert_eq!(document.owned_text(), "firstsecond");
         assert_eq!(states(&document), [Some(false)]);
         assert_eq!(document.source_bytes(), b"- [ ] firstsecond");
     }
@@ -72,11 +72,11 @@ fn inserts_into_paragraphs_and_existing_items_without_changing_text() {
         ("- first\n\n  second", 8, "- [ ] first\n\n  second"),
     ] {
         let mut document = open(source);
-        let text = document.text().to_owned();
+        let text = document.owned_text();
         assert!(document.can_set_task_list(at..at), "{source:?}");
         insert(&mut document, at);
         assert_eq!(document.source_bytes(), expected.as_bytes(), "{source:?}");
-        assert_eq!(document.text(), text, "{source:?}");
+        assert_eq!(document.owned_text(), text, "{source:?}");
         assert_eq!(document.checkbox_at(at, BoundaryAffinity::Downstream).map(|(_, checked)| checked), Some(false));
         assert!(document.can_set_task_list(at..at));
     }
@@ -119,7 +119,7 @@ fn checkbox_capability_does_not_scan_source_or_large_lists() {
     for count in [32, 12_000] {
         let source = format!("- Parent\n{}  - Target\n- Following", "  - Child\n".repeat(count));
         let document = open(&source);
-        let at = document.text().find("Target").unwrap();
+        let at = document.owned_text().find("Target").unwrap();
         let (available, work) = measure_document_work(|| document.can_set_task_list(at..at));
         assert!(available);
         assert_eq!(work.source_decoded_bytes, 0, "{work:?}");
@@ -151,7 +151,7 @@ fn editing_task_text_matches_fresh_projection() {
     let mut document = open("- [x] One\n- [ ] Two\n\nUnrelated");
     document.insert(1, "!").unwrap();
     let fresh = Document::from_bytes(document.source_bytes(), Encoding::Utf8, Format::Markdown).unwrap();
-    assert_eq!(document.text(), fresh.text());
+    assert_eq!(document.owned_text(), fresh.owned_text());
     assert_eq!(states(&document), states(&fresh));
 }
 
@@ -165,14 +165,14 @@ fn ordinary_task_body_edits_preserve_hidden_markers_and_round_trip() {
         (1..11, ""), (4..17, "x"), (6..16, ""), (8..19, "x"), (14..19, ""),
     ] {
         let mut document = open(source);
-        let mut expected = document.text().to_owned();
+        let mut expected = document.owned_text();
         expected.replace_range(range.clone(), replacement);
         document.replace(range.clone(), replacement)
             .unwrap_or_else(|error| panic!("{range:?} {replacement:?}: {error:?}"));
-        assert_eq!(document.text(), expected, "{range:?} {replacement:?}");
+        assert_eq!(document.owned_text(), expected, "{range:?} {replacement:?}");
         let after = document.source_bytes();
         let fresh = Document::from_bytes(after.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-        assert_eq!(fresh.text(), expected, "{range:?} {replacement:?}");
+        assert_eq!(fresh.owned_text(), expected, "{range:?} {replacement:?}");
         assert_eq!(states(&document), states(&fresh));
         assert!(document.undo());
         assert_eq!(document.source_bytes(), source.as_bytes());
@@ -197,12 +197,12 @@ fn task_list_matching_style_paste_uses_the_visible_paragraph_owner() {
         editor.core.handle(editor.view, CoreEvent::PlaceCursor {
             document_revision: editor.document().revision(), text_offset: end,
             affinity, extend_selection: end != start }).unwrap();
-        let mut expected = editor.document().text().to_owned();
+        let mut expected = editor.document().owned_text();
         expected.replace_range(start..end, pasted);
         editor.paste_matching_style(pasted);
-        assert_eq!(editor.document().text(), expected);
+        assert_eq!(editor.document().owned_text(), expected);
         let after = editor.source();
-        assert_eq!(open(&after).text(), expected);
+        assert_eq!(open(&after).owned_text(), expected);
         editor.undo();
         assert_eq!(editor.source(), source);
         editor.redo();
@@ -220,7 +220,7 @@ fn character_put_across_task_items_keeps_the_first_body_inline() {
         editor.type_keys("veey$p");
         let after = editor.source();
         let fresh = open(&after);
-        assert_eq!(editor.document().text(), fresh.text());
+        assert_eq!(editor.document().owned_text(), fresh.owned_text());
         assert_eq!(states(editor.document()), states(&fresh));
         editor.undo();
         assert_eq!(editor.source(), source);
@@ -233,7 +233,7 @@ fn character_put_across_task_items_keeps_the_first_body_inline() {
 fn task_markers_do_not_change_cross_item_link_or_image_eligibility() {
     let task = open("- [ ] task\n  - [x] nested done\n- [X] upper");
     let plain = open("- task\n  - nested done\n- upper");
-    assert_eq!(task.text(), plain.text());
+    assert_eq!(task.owned_text(), plain.owned_text());
     for range in [1..11, 1..12, 3..17, 4..18, 8..19, 8..20, 14..19, 14..20] {
         assert_eq!(task.can_insert_link(range.clone()), plain.can_insert_link(range.clone()));
         assert_eq!(task.can_insert_image(range.clone()), plain.can_insert_image(range.clone()));
@@ -250,7 +250,7 @@ fn typing_into_terminal_empty_task_stays_before_the_final_ending() {
             let mut document = fixture.open("- [ ] \n");
             let before = document.source_bytes();
             document.insert(0, "X").unwrap();
-            assert_eq!(document.text(), "X");
+            assert_eq!(document.owned_text(), "X");
             fixture.assert_history(&mut document, &before, &fixture.bytes("- [ ] X\n"));
             assert_eq!(states(&document), [Some(false)]);
         }
@@ -260,11 +260,11 @@ fn typing_into_terminal_empty_task_stays_before_the_final_ending() {
 #[test]
 fn enter_on_empty_task_exits_without_exposing_the_marker() {
     let mut document = open("- [ ] ");
-    assert_eq!(document.text(), "");
+    assert_eq!(document.owned_text(), "");
     assert_eq!(states(&document), [Some(false)]);
     document.apply_model_request(ModelRequest::ContinueList { document: document.id(),
         revision: document.revision(), at: 0 }).unwrap();
-    assert_eq!(document.text(), "");
+    assert_eq!(document.owned_text(), "");
     assert_eq!(states(&document), [None]);
     assert!(!String::from_utf8(document.source_bytes()).unwrap().contains("[ ]"));
     assert!(document.undo());
@@ -307,7 +307,7 @@ fn typed_task_markers_share_insertion_history_and_literal_next_is_preserved() {
         for ch in format!("{marker} Task").chars() {
             commands.handle(&mut document, InputEvent::key(ch)).unwrap();
         }
-        assert_eq!(document.text(), "Task", "{marker}: {:?}", document.source_bytes());
+        assert_eq!(document.owned_text(), "Task", "{marker}: {:?}", document.source_bytes());
         assert_eq!(states(&document), [Some(marker != "[ ]")]);
         commands.handle(&mut document, InputEvent::Key(Key::Escape)).unwrap();
         let after = document.source_bytes();
@@ -323,10 +323,10 @@ fn typed_task_markers_share_insertion_history_and_literal_next_is_preserved() {
     commands.handle(&mut document, InputEvent::Key(Key::Ctrl('v'))).unwrap();
     commands.handle(&mut document, InputEvent::key(' ')).unwrap();
     for ch in "literal".chars() { commands.handle(&mut document, InputEvent::key(ch)).unwrap(); }
-    assert_eq!(document.text(), "[ ] literal");
+    assert_eq!(document.owned_text(), "[ ] literal");
     assert_eq!(states(&document), [None]);
     let fresh = Document::from_bytes(document.source_bytes(), Encoding::Utf8, Format::Markdown).unwrap();
-    assert_eq!(fresh.text(), "[ ] literal");
+    assert_eq!(fresh.owned_text(), "[ ] literal");
     assert_eq!(states(&fresh), [None]);
 }
 
@@ -353,15 +353,15 @@ fn paste_task_fragment(document: &mut Document, fragment: ClipboardFragment) {
 fn clipboard_keeps_selected_task_items_and_leaves_donor_source_intact() {
     let source = "+ [X] **First**\n+ [ ] Second\n\nTail";
     let donor = open(source);
-    for range in [0..5, 0..12, 0..donor.text().len()] {
-        let copied = donor.text()[range.clone()].to_owned();
+    for range in [0..5, 0..12, 0..donor.text_len()] {
+        let copied = donor.owned_text()[range.clone()].to_owned();
         let expected = if range.end == 5 { vec![Some(true)] }
             else if range.end == 12 { vec![Some(true), Some(false)] }
             else { vec![Some(true), Some(false), None] };
         let fragment = donor.clipboard_fragment(range).unwrap();
         let mut target = open("");
         paste_task_fragment(&mut target, fragment);
-        assert_eq!(target.text(), copied);
+        assert_eq!(target.owned_text(), copied);
         assert_eq!(states(&target), expected);
         let saved = target.source_bytes();
         assert!(String::from_utf8_lossy(&saved).contains("[X] **First**"));
@@ -387,7 +387,7 @@ fn copying_and_moving_task_items_preserves_checked_state_and_exact_history() {
         let mut document = open(source);
         document.apply_model_request(ModelRequest::TransferHardLines { document: document.id(),
             revision: document.revision(), operation, source_lines: 0..1, destination: 2 }).unwrap();
-        assert_eq!(document.text(), expected_text);
+        assert_eq!(document.owned_text(), expected_text);
         assert_eq!(states(&document), expected_states);
         let saved = document.source_bytes();
         let reopened = Document::from_bytes(saved.clone(), Encoding::Utf8, Format::Markdown).unwrap();
@@ -405,7 +405,7 @@ fn preview_switching_preserves_task_source_and_body_anchor() {
     let mut document = Document::from_bytes_with_file_format(source.as_bytes().to_vec(),
         Encoding::Utf8, Format::Markdown, FileFormat::Dos).unwrap();
     for target in [Format::Code, Format::Markdown] {
-        let at = document.text().find("First").unwrap();
+        let at = document.owned_text().find("First").unwrap();
         let anchor = document.text_anchor(document.text_point(at).unwrap(), Association::AfterInsertion,
             BoundaryAffinity::Downstream, DeletionRecovery::PreferFollowingThenPreceding).unwrap();
         let prepared = document.prepare_model_request(ModelRequest::SetViewFormat {
@@ -416,7 +416,7 @@ fn preview_switching_preserves_task_source_and_body_anchor() {
             other => panic!("task body anchor lost: {other:?}"),
         };
         document.commit_model_transaction(prepared).unwrap();
-        assert_eq!(mapped.offset(), document.text().find("First").unwrap());
+        assert_eq!(mapped.offset(), document.owned_text().find("First").unwrap());
         assert_eq!(document.source_bytes(), source.as_bytes());
         if target == Format::Markdown { assert_eq!(states(&document), [Some(true), Some(false)]); }
         else { assert!(states(&document).iter().all(Option::is_none)); }
@@ -434,7 +434,7 @@ fn checkbox_edits_keep_unrelated_paragraphs_and_list_items_out_of_reprojection()
             format!("{}- Target\n- Following", "- Sibling\n".repeat(count)),
         ] {
             let mut document = open(&source);
-            let at = document.text().find("Target").unwrap();
+            let at = document.owned_text().find("Target").unwrap();
             let (_, insert_work) = measure_document_work(|| insert(&mut document, at));
             let (_, toggle_work) = measure_document_work(|| toggle(&mut document, at));
             for work in [insert_work, toggle_work] {

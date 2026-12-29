@@ -43,7 +43,7 @@ fn transferring_quote_hard_lines_preserves_their_independent_container_depths() 
             .prepare_model_request(request(&document, operation, rows, destination))
             .unwrap();
         document.commit_model_transaction(prepared).unwrap();
-        assert_eq!(document.text(), expected_text);
+        assert_eq!(document.owned_text(), expected_text);
         for (line, depth) in depths.into_iter().enumerate() {
             let range = document
                 .hard_line_snapshot()
@@ -61,7 +61,7 @@ fn transferring_quote_hard_lines_preserves_their_independent_container_depths() 
         let edited = document.source_bytes();
         let reopened =
             Document::from_bytes(edited.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-        assert_eq!(reopened.text(), expected_text);
+        assert_eq!(reopened.owned_text(), expected_text);
         assert!(document.undo());
         assert_eq!(document.source_bytes(), source.as_bytes());
         assert!(document.redo());
@@ -196,7 +196,7 @@ fn mac_copy_preserves_markdown_source_literal_lf_and_all_encodings() {
             assert_eq!(document.line_count(), 4);
             let all = document
                 .hard_line_snapshot()
-                .capture(0..document.text().len())
+                .capture(0..document.text_len())
                 .unwrap();
             let expected_text = match format {
                 Format::PlainText => "**one**\nraw\n# Hé\n**one**\nraw\n_last_",
@@ -241,7 +241,7 @@ fn copy_final_unterminated_line_synthesizes_only_the_required_boundary() {
     assert_eq!(patch.replacement(), b"**two**\r\r");
     document.commit_model_transaction(prepared).unwrap();
     assert_eq!(document.source_bytes(), b"**two**\r\r# one\r\r**two**");
-    assert_eq!(document.text(), "two\none\ntwo");
+    assert_eq!(document.owned_text(), "two\none\ntwo");
 }
 
 #[test]
@@ -276,7 +276,7 @@ fn copy_to_eof_rotates_an_existing_separator_and_handles_trailing_empty_lines() 
         .unwrap();
     assert_eq!(trailing.source_bytes(), b"a\r\r");
     assert_eq!(trailing.line_count(), 3);
-    assert_eq!(trailing.text(), "a\n\n");
+    assert_eq!(trailing.owned_text(), "a\n\n");
 }
 
 #[test]
@@ -305,7 +305,7 @@ fn move_final_unterminated_line_earlier_uses_two_local_patches() {
 
     document.commit_model_transaction(prepared).unwrap();
     assert_eq!(document.source_bytes(), b"**b**\nraw\r\r# a");
-    assert_eq!(document.text(), "b\nraw\na");
+    assert_eq!(document.owned_text(), "b\nraw\na");
     assert_eq!(document.line_count(), 2);
     assert_eq!(document.projection().hard_line_id(0), Some(moved_id));
     assert!(document.undo());
@@ -360,7 +360,7 @@ fn move_to_eof_preserves_syntax_and_global_final_line_state() {
         .transfer_hard_lines(HardLineTransfer::Move, 0..1, 3)
         .unwrap();
     assert_eq!(trailing.source_bytes(), b"b\r\ra");
-    assert_eq!(trailing.text(), "b\n\na");
+    assert_eq!(trailing.owned_text(), "b\n\na");
 }
 
 #[test]
@@ -652,7 +652,7 @@ fn markdown_transfers_complete_wrapped_paragraphs_and_explicit_hard_lines() {
             source.len()..source.len()
         );
         document.commit_model_transaction(prepared).unwrap();
-        assert_eq!(document.text(), expected);
+        assert_eq!(document.owned_text(), expected);
         for (index, id) in ids.iter().enumerate() {
             assert_eq!(document.projection().hard_line_id(index), Some(*id));
         }
@@ -660,7 +660,7 @@ fn markdown_transfers_complete_wrapped_paragraphs_and_explicit_hard_lines() {
         let reopened =
             Document::from_bytes(document.source_bytes(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
-        assert_eq!(reopened.text(), document.text());
+        assert_eq!(reopened.owned_text(), document.owned_text());
         assert_eq!(
             reopened.projection().style_spans(),
             document.projection().style_spans()
@@ -714,7 +714,7 @@ fn unrelated_fences_do_not_block_prose_transfers_and_complete_code_owners_travel
         assert_eq!(document.source_bytes(), expected.as_bytes());
         let fresh = Document::from_bytes(document.source_bytes(), Encoding::Utf8, Format::Markdown)
             .unwrap();
-        assert_eq!(document.text(), fresh.text());
+        assert_eq!(document.owned_text(), fresh.owned_text());
         assert!(document.undo());
         assert_eq!(document.source_bytes(), source.as_bytes());
         assert!(document.redo());
@@ -742,7 +742,7 @@ fn contextual_ex_copy_and_move_work_beside_fenced_code() {
             view,
             CoreEvent::PlaceCursor {
                 document_revision: core.document().revision(),
-                text_offset: core.document().text().find("para").unwrap(),
+                text_offset: core.document().owned_text().find("para").unwrap(),
                 affinity: BoundaryAffinity::Downstream,
                 extend_selection: false,
             },
@@ -783,7 +783,7 @@ fn markdown_alternate_structures_copy_complete_visible_lines() {
         let mut document =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
-        let before = document.text().to_owned();
+        let before = document.owned_text();
         let mut lines: Vec<_> = before.split('\n').collect();
         lines.insert(1, lines[0]);
         let expected = lines.join("\n");
@@ -800,10 +800,10 @@ fn markdown_alternate_structures_copy_complete_visible_lines() {
             }
         };
         document.commit_model_transaction(prepared).unwrap();
-        assert_eq!(document.text(), expected, "{source:?}");
+        assert_eq!(document.owned_text(), expected, "{source:?}");
         let fresh = Document::from_bytes(document.source_bytes(), Encoding::Utf8, Format::Markdown)
             .unwrap();
-        assert_eq!(fresh.text(), expected);
+        assert_eq!(fresh.owned_text(), expected);
         document.try_undo().unwrap();
         assert_eq!(document.source_bytes(), source.as_bytes());
     }
@@ -816,7 +816,7 @@ fn markdown_alternate_structures_move_complete_visible_lines() {
         let mut document =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
-        let before = document.text().to_owned();
+        let before = document.owned_text();
         let mut lines: Vec<_> = before.split('\n').collect();
         let first = lines.remove(0);
         lines.push(first);
@@ -830,10 +830,10 @@ fn markdown_alternate_structures_move_complete_visible_lines() {
             ))
             .unwrap_or_else(|error| panic!("{source:?}: {error:?}"));
         document.commit_model_transaction(prepared).unwrap();
-        assert_eq!(document.text(), expected, "{source:?}");
+        assert_eq!(document.owned_text(), expected, "{source:?}");
         let fresh = Document::from_bytes(document.source_bytes(), Encoding::Utf8, Format::Markdown)
             .unwrap();
-        assert_eq!(fresh.text(), expected);
+        assert_eq!(fresh.owned_text(), expected);
         document.try_undo().unwrap();
         assert_eq!(document.source_bytes(), source.as_bytes());
     }
@@ -853,10 +853,10 @@ fn audit_list_transfers_keep_leaf_treatment_when_owner_context_changes() {
             let mut document = Document::from_bytes(original.clone(), encoding, Format::Markdown).unwrap();
             document.transfer_hard_lines(operation, rows, destination)
                 .unwrap_or_else(|error| panic!("{source:?} {encoding:?}: {error:?}"));
-            assert_eq!(document.text(), expected);
+            assert_eq!(document.owned_text(), expected);
             let edited = document.source_bytes();
             let reopened = Document::from_bytes(edited.clone(), encoding, Format::Markdown).unwrap();
-            assert_eq!(reopened.text(), expected);
+            assert_eq!(reopened.owned_text(), expected);
             assert_eq!(reopened.projection().style_spans(), document.projection().style_spans());
             assert!(matches!(reopened.projection().blocks()[0].kind,
                 BlockKind::ListItem { level: 0, item_start: true, .. }));
@@ -890,7 +890,7 @@ fn audit_ex_list_moves_preserve_editability_and_exact_undo() {
             let status = result.command.unwrap().status;
             assert!(matches!(status, CommandStatus::Complete | CommandStatus::Pending), "{ex}: {status:?}");
         }
-        assert_eq!(core.document().text(), expected);
+        assert_eq!(core.document().owned_text(), expected);
         core.handle_with_layout(view, CoreEvent::Input(InputEvent::key('u'))).unwrap();
         assert_eq!(core.document().source_bytes(), source.as_bytes());
     }

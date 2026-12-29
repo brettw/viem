@@ -55,7 +55,7 @@ fn doubled_forms_and_counts_format_hard_lines() {
             "{command}"
         );
         assert_eq!(
-            d.text(),
+            d.owned_text(),
             "aaa bbb\nccc\nddd eee\nfff\n\nggg hhh iii jjj\nkkk\n",
             "{command}"
         );
@@ -64,25 +64,25 @@ fn doubled_forms_and_counts_format_hard_lines() {
     c.set_text_width_default(80);
     keys(&mut c, &mut d, "2gqq");
     assert_eq!(
-        d.text(),
+        d.owned_text(),
         "aaa bbb ccc ddd eee\nfff\n\nggg hhh iii jjj\nkkk\n"
     );
     let (mut c, mut d) = text(PROSE);
     keys(&mut c, &mut d, "3gqgq");
     assert_eq!(
-        d.text(),
+        d.owned_text(),
         "aaa bbb ccc ddd eee fff\n\nggg hhh iii jjj\nkkk\n"
     );
     let (mut c, mut d) = text(PROSE);
     keys(&mut c, &mut d, "gq2q");
     assert_eq!(
-        d.text(),
+        d.owned_text(),
         "aaa bbb ccc ddd eee\nfff\n\nggg hhh iii jjj\nkkk\n"
     );
     let (mut c, mut d) = text(PROSE);
     keys(&mut c, &mut d, "2gq2gq");
     assert_eq!(
-        d.text(),
+        d.owned_text(),
         "aaa bbb ccc ddd eee fff\n\nggg hhh iii jjj\nkkk\n"
     );
 }
@@ -92,54 +92,54 @@ fn motions_text_objects_and_paragraph_forward_compose_with_the_operator() {
     let (mut c, mut d) = text(PROSE);
     keys(&mut c, &mut d, "gqj");
     assert_eq!(
-        d.text(),
+        d.owned_text(),
         "aaa bbb ccc ddd eee\nfff\n\nggg hhh iii jjj\nkkk\n"
     );
     let (mut c, mut d) = text(PROSE);
     keys(&mut c, &mut d, "gq2j");
     assert_eq!(
-        d.text(),
+        d.owned_text(),
         "aaa bbb ccc ddd eee fff\n\nggg hhh iii jjj\nkkk\n"
     );
     let (mut c, mut d) = text(PROSE);
     keys(&mut c, &mut d, "wgq}");
     assert_eq!(
-        d.text(),
+        d.owned_text(),
         "aaa bbb ccc ddd eee fff\n\nggg hhh iii jjj\nkkk\n"
     );
     let (mut c, mut d) = text(PROSE);
     keys(&mut c, &mut d, "jgqip");
     assert_eq!(
-        d.text(),
+        d.owned_text(),
         "aaa bbb ccc ddd eee fff\n\nggg hhh iii jjj\nkkk\n"
     );
     let (mut c, mut d) = text(PROSE);
     keys(&mut c, &mut d, "gqap");
     assert_eq!(
-        d.text(),
+        d.owned_text(),
         "aaa bbb ccc ddd eee fff\n\nggg hhh iii jjj\nkkk\n"
     );
     let (mut c, mut d) = text(PROSE);
     keys(&mut c, &mut d, "GgqG");
-    assert_eq!(d.text(), PROSE);
+    assert_eq!(d.owned_text(), PROSE);
     let (mut c, mut d) = text(PROSE);
     keys(&mut c, &mut d, "4Ggqgg");
     assert_eq!(
-        d.text(),
+        d.owned_text(),
         "aaa bbb ccc ddd eee fff\n\nggg hhh iii jjj\nkkk\n"
     );
     // A characterwise motion ending at a line start excludes that line.
     let (mut c, mut d) = text("aaa\nbbb\nccc\n");
     keys(&mut c, &mut d, "gqw");
-    assert_eq!(d.text(), "aaa\nbbb\nccc\n");
+    assert_eq!(d.owned_text(), "aaa\nbbb\nccc\n");
     let (mut c, mut d) = text("aaa\nbbb\nccc\n");
     keys(&mut c, &mut d, "gq2e");
-    assert_eq!(d.text(), "aaa bbb\nccc\n");
+    assert_eq!(d.owned_text(), "aaa bbb\nccc\n");
     let (mut c, mut d) = text("aaa\nbbb\nccc\n");
     keys(&mut c, &mut d, "gq/bbb");
     c.handle(&mut d, InputEvent::Key(Key::Enter)).unwrap();
     assert_eq!(
-        d.text(),
+        d.owned_text(),
         "aaa\nbbb\nccc\n",
         "an exclusive end at a line start excludes it"
     );
@@ -151,41 +151,41 @@ fn motions_text_objects_and_paragraph_forward_compose_with_the_operator() {
         .unwrap()
         .status;
     assert!(!matches!(status, CommandStatus::Complete), "{status:?}");
-    assert_eq!(d.text(), PROSE);
+    assert_eq!(d.owned_text(), PROSE);
 }
 
 #[test]
 fn gq_moves_to_the_last_formatted_line_and_gw_restores_its_location() {
     let (mut c, mut d) = text("  aaa bbb\n  ccc\n  ddd\n");
     keys(&mut c, &mut d, "wgqj");
-    assert_eq!(d.text(), "  aaa bbb ccc\n  ddd\n");
+    assert_eq!(d.owned_text(), "  aaa bbb ccc\n  ddd\n");
     assert_eq!(c.cursor(), 2, "first nonblank of the last formatted line");
     let (mut c, mut d) = text("aaa bbb\nccc\nddd\n");
     keys(&mut c, &mut d, "gqj");
     assert_eq!(c.cursor(), 0);
     let (mut c, mut d) = text("aaa\nbbb\nccc\n");
     keys(&mut c, &mut d, "2jgqgg");
-    assert_eq!(d.text(), "aaa bbb ccc\n");
+    assert_eq!(d.owned_text(), "aaa bbb ccc\n");
     assert_eq!(c.cursor(), 0);
     // Unchanged text still moves gq to the last covered line.
     let (mut c, mut d) = text("aaa bbb\n\nccc\n");
     keys(&mut c, &mut d, "gq2j");
-    assert_eq!(d.text(), "aaa bbb\n\nccc\n");
+    assert_eq!(d.owned_text(), "aaa bbb\n\nccc\n");
     assert_eq!(c.cursor(), 9);
     // gw keeps the caret on its word through the change map.
     let (mut c, mut d) = text("aaa bbb\nccc ddd\neee\n");
     keys(&mut c, &mut d, "jwgwip");
-    assert_eq!(d.text(), "aaa bbb ccc ddd eee\n");
+    assert_eq!(d.owned_text(), "aaa bbb ccc ddd eee\n");
     assert_eq!(c.cursor(), 12, "`ddd` moved with the join");
     let (mut c, mut d) = text("aaa bbb ccc ddd\n");
     c.set_text_width_default(7);
     keys(&mut c, &mut d, "3wgww");
-    assert_eq!(d.text(), "aaa bbb\nccc ddd\n");
+    assert_eq!(d.owned_text(), "aaa bbb\nccc ddd\n");
     assert_eq!(c.cursor(), 12);
     // Deleted whitespace under gw's caret recovers to the following word.
     let (mut c, mut d) = text("aaa   \nbbb\n");
     keys(&mut c, &mut d, "4lgwj");
-    assert_eq!(d.text(), "aaa bbb\n");
+    assert_eq!(d.owned_text(), "aaa bbb\n");
     assert_eq!(c.cursor(), 4);
 }
 
@@ -194,20 +194,20 @@ fn visual_forms_cover_hard_lines_and_leave_visual_mode() {
     let (mut c, mut d) = text(PROSE);
     keys(&mut c, &mut d, "Vjgq");
     assert_eq!(
-        d.text(),
+        d.owned_text(),
         "aaa bbb ccc ddd eee\nfff\n\nggg hhh iii jjj\nkkk\n"
     );
     assert_eq!(c.mode(), viem_core::command::Mode::Normal);
     let (mut c, mut d) = text(PROSE);
     keys(&mut c, &mut d, "wvjgq");
     assert_eq!(
-        d.text(),
+        d.owned_text(),
         "aaa bbb ccc ddd eee\nfff\n\nggg hhh iii jjj\nkkk\n"
     );
     let (mut c, mut d) = text(PROSE);
     keys(&mut c, &mut d, "wvjgw");
     assert_eq!(
-        d.text(),
+        d.owned_text(),
         "aaa bbb ccc ddd eee\nfff\n\nggg hhh iii jjj\nkkk\n"
     );
     assert_eq!(c.cursor(), 16, "the active Visual end (`eee`) is restored");
@@ -218,7 +218,7 @@ fn visual_forms_cover_hard_lines_and_leave_visual_mode() {
         .unwrap();
     keys(&mut c, &mut d, "Vjgq");
     assert_eq!(
-        d.text(),
+        d.owned_text(),
         "aaa bbb ccc ddd eee\nfff\n\nggg hhh iii jjj\nkkk\n"
     );
     let (mut c, mut d) = text(PROSE);
@@ -226,7 +226,7 @@ fn visual_forms_cover_hard_lines_and_leave_visual_mode() {
         .unwrap();
     keys(&mut c, &mut d, "gqj");
     assert_eq!(
-        d.text(),
+        d.owned_text(),
         "aaa bbb ccc ddd eee\nfff\n\nggg hhh iii jjj\nkkk\n"
     );
 }
@@ -268,7 +268,7 @@ fn visual_block_formats_each_intersected_hard_line_once() {
         run(&mut core, view, &events),
         CommandStatus::Complete
     ));
-    assert_eq!(core.document().text(), "aaa bbb ccc\nddd eee\nfff\n");
+    assert_eq!(core.document().owned_text(), "aaa bbb ccc\nddd eee\nfff\n");
     assert_eq!(
         core.command_state(view).unwrap().mode(),
         viem_core::command::Mode::Normal
@@ -278,12 +278,12 @@ fn visual_block_formats_each_intersected_hard_line_once() {
         run(&mut core, view, &chars("j.")),
         CommandStatus::Complete
     ));
-    assert_eq!(core.document().text(), "aaa bbb ccc\nddd eee fff\n");
+    assert_eq!(core.document().owned_text(), "aaa bbb ccc\nddd eee fff\n");
     let (mut core, view) = new_core("aaa bbb\nccc\nddd\n", 500.0);
     let mut events = vec![InputEvent::Key(Key::Ctrl('v'))];
     events.extend(chars("jlgw"));
     run(&mut core, view, &events);
-    assert_eq!(core.document().text(), "aaa bbb ccc\nddd\n");
+    assert_eq!(core.document().owned_text(), "aaa bbb ccc\nddd\n");
     assert_eq!(
         core.command_state(view).unwrap().cursor(),
         9,
@@ -295,7 +295,7 @@ fn visual_block_formats_each_intersected_hard_line_once() {
 fn escape_cancels_each_pending_stage_without_changes() {
     let (mut c, mut d) = text(PROSE);
     keys(&mut c, &mut d, "gqq");
-    let recipe_text = d.text().to_owned();
+    let recipe_text = d.owned_text();
     for stage in ["g", "gq", "gqi", "gqf", "gq2", "gqg", "gw", "gwi"] {
         let (mut c2, mut d2) = text(PROSE);
         keys(&mut c2, &mut d2, stage);
@@ -306,16 +306,16 @@ fn escape_cancels_each_pending_stage_without_changes() {
             ),
             "{stage}"
         );
-        assert_eq!(d2.text(), PROSE, "{stage}");
+        assert_eq!(d2.owned_text(), PROSE, "{stage}");
         assert!(!d2.undo(), "{stage}");
     }
     // A cancelled command does not replace the prior dot recipe.
     keys(&mut c, &mut d, "u");
-    assert_eq!(d.text(), PROSE);
+    assert_eq!(d.owned_text(), PROSE);
     keys(&mut c, &mut d, "gqi");
     escape(&mut c, &mut d);
     keys(&mut c, &mut d, ".");
-    assert_eq!(d.text(), recipe_text);
+    assert_eq!(d.owned_text(), recipe_text);
 }
 
 #[test]
@@ -326,7 +326,7 @@ fn registers_are_untouched_and_named_registers_are_ignored() {
     let named = c.register('a').cloned();
     keys(&mut c, &mut d, "\"bgqip");
     assert_eq!(
-        d.text(),
+        d.owned_text(),
         "aaa bbb ccc ddd eee fff\n\nggg hhh iii jjj\nkkk\n"
     );
     assert_eq!(c.register('"').cloned(), unnamed);
@@ -340,35 +340,35 @@ fn dot_repeat_and_macros_replay_the_recorded_extent_and_effective_width() {
     let (mut c, mut d) = text("a b c d\ne f\n\ng h i j\nk l\n\nm n\no p\n");
     c.set_text_width_default(5);
     keys(&mut c, &mut d, "gqip");
-    assert_eq!(d.text(), "a b c\nd e f\n\ng h i j\nk l\n\nm n\no p\n");
+    assert_eq!(d.owned_text(), "a b c\nd e f\n\ng h i j\nk l\n\nm n\no p\n");
     keys(&mut c, &mut d, "}j.");
-    assert_eq!(d.text(), "a b c\nd e f\n\ng h i\nj k l\n\nm n\no p\n");
+    assert_eq!(d.owned_text(), "a b c\nd e f\n\ng h i\nj k l\n\nm n\no p\n");
     c.set_text_width_default(80);
     keys(&mut c, &mut d, "}j.");
-    assert_eq!(d.text(), "a b c\nd e f\n\ng h i\nj k l\n\nm n o p\n");
+    assert_eq!(d.owned_text(), "a b c\nd e f\n\ng h i\nj k l\n\nm n o p\n");
     // Counted line forms repeat their count, and a dot count overrides it.
     let (mut c, mut d) = text("a\nb\nc\nd\ne\nf\n");
     keys(&mut c, &mut d, "2gqq");
-    assert_eq!(d.text(), "a b\nc\nd\ne\nf\n");
+    assert_eq!(d.owned_text(), "a b\nc\nd\ne\nf\n");
     keys(&mut c, &mut d, "j.");
-    assert_eq!(d.text(), "a b\nc d\ne\nf\n");
+    assert_eq!(d.owned_text(), "a b\nc d\ne\nf\n");
     keys(&mut c, &mut d, "j1.");
-    assert_eq!(d.text(), "a b\nc d\ne\nf\n");
+    assert_eq!(d.owned_text(), "a b\nc d\ne\nf\n");
     keys(&mut c, &mut d, "2.");
-    assert_eq!(d.text(), "a b\nc d\ne f\n");
+    assert_eq!(d.owned_text(), "a b\nc d\ne f\n");
     // Macro replay uses the same command path, including gw's cursor policy.
     let (mut c, mut d) = text("a\nb\nc\nd\ne\n");
     keys(&mut c, &mut d, "qagwjjq");
-    assert_eq!(d.text(), "a b\nc\nd\ne\n");
+    assert_eq!(d.owned_text(), "a b\nc\nd\ne\n");
     assert_eq!(c.cursor(), 4);
     keys(&mut c, &mut d, "@a");
-    assert_eq!(d.text(), "a b\nc d\ne\n");
+    assert_eq!(d.owned_text(), "a b\nc d\ne\n");
     assert_eq!(c.cursor(), 8);
     let (mut c, mut d) = text("a\nb\nc\nd\ne\nf\n");
     keys(&mut c, &mut d, "qagqjjq@a");
-    assert_eq!(d.text(), "a b\nc d\ne\nf\n");
+    assert_eq!(d.owned_text(), "a b\nc d\ne\nf\n");
     keys(&mut c, &mut d, "@@");
-    assert_eq!(d.text(), "a b\nc d\ne f\n");
+    assert_eq!(d.owned_text(), "a b\nc d\ne f\n");
 }
 
 #[test]
@@ -377,7 +377,7 @@ fn reflow_is_one_undo_unit_and_identical_results_leave_no_history() {
     let original = d.source_bytes();
     let revision = d.revision();
     keys(&mut c, &mut d, "gqG");
-    assert_eq!(d.text(), "a b c\n\nx y\n");
+    assert_eq!(d.owned_text(), "a b c\n\nx y\n");
     let formatted = d.source_bytes();
     assert!(d.undo());
     assert_eq!(d.source_bytes(), original);
@@ -431,7 +431,7 @@ second
     .unwrap();
     c.handle(&mut d, InputEvent::Key(Key::Escape)).unwrap();
     assert_eq!(
-        d.text(),
+        d.owned_text(),
         "an existing line that is far longer than the width typed words past the width
 second
 "
@@ -447,7 +447,7 @@ fn markdown_preview_formats_source_without_inserting_visible_breaks() {
     let view = core.add_view(MockTextMeasurementProvider::new(), 500., 2000.);
     assert!(matches!(run(&mut core, view, &chars("gqip")), CommandStatus::Complete));
     assert_eq!(core.document().source_bytes(), b"aaa bbb\nccc");
-    assert_eq!(core.document().text(), "aaa bbb ccc");
+    assert_eq!(core.document().owned_text(), "aaa bbb ccc");
 }
 
 #[test]
@@ -459,16 +459,16 @@ fn code_uses_the_language_comment_profile_and_keeps_code_boundaries() {
     c.set_text_width_default(40);
     keys(&mut c, &mut d, "jgqip");
     assert_eq!(
-        d.text(),
+        d.owned_text(),
         "int x;\n// One paragraph split across several\n// short lines.\nint y; // trailing\n"
     );
     let (mut c, mut d) = code("/* a\n * b\n */\n", "c");
     keys(&mut c, &mut d, "gqG");
-    assert_eq!(d.text(), "/* a b\n */\n");
+    assert_eq!(d.owned_text(), "/* a b\n */\n");
     // Python now inherits its native hash-comment profile.
     let (mut c, mut d) = code("# a\n# b\n", "python");
     keys(&mut c, &mut d, "gqG");
-    assert_eq!(d.text(), "# a b\n");
+    assert_eq!(d.owned_text(), "# a b\n");
 }
 
 #[test]
@@ -519,7 +519,7 @@ fn ex_textwidth_aliases_queries_overrides_and_inheritance() {
     ex(&mut c, &mut d, ":set tw&");
     assert_eq!(c.text_width().effective(), 100);
     // Option changes never touch source, dirty state, or history.
-    assert_eq!(d.text(), "a\n");
+    assert_eq!(d.owned_text(), "a\n");
     assert!(!d.undo());
     // `:set` lists only an explicit override; `:set all` shows the effective value.
     ex(&mut c, &mut d, ":set tw=33");
@@ -592,7 +592,7 @@ fn text_width_is_buffer_owned_and_shared_by_every_view() {
         5
     );
     run(&mut core, second, &chars("gqip"));
-    assert_eq!(core.document().text(), "a b c\nd e f\n");
+    assert_eq!(core.document().owned_text(), "a b c\nd e f\n");
     // A new default reaches inheriting buffers only.
     core.set_text_width_default(3);
     assert_eq!(
@@ -607,7 +607,7 @@ fn text_width_is_buffer_owned_and_shared_by_every_view() {
         3
     );
     run(&mut core, first, &chars("gqip"));
-    assert_eq!(core.document().text(), "a b\nc d\ne f\n");
+    assert_eq!(core.document().owned_text(), "a b\nc d\ne f\n");
     let third = core.add_view(MockTextMeasurementProvider::new(), 500.0, 2_000.0);
     assert_eq!(
         core.command_state(third).unwrap().text_width().effective(),
@@ -663,7 +663,7 @@ fn detected_c_family_files_reflow_their_comments_and_not_the_code_below() {
         core.set_text_width_default(40);
         run(&mut core, view, &chars("gqip"));
         assert_eq!(
-            core.document().text(),
+            core.document().owned_text(),
             format!("// One paragraph split across several\n// short lines.\n{code_line}\n"),
             "{filename}"
         );
@@ -688,7 +688,7 @@ fn core_publishes_the_detected_language_to_every_view() {
     core.set_text_width_default(40);
     run(&mut core, view, &chars("gqip"));
     assert_eq!(
-        core.document().text(),
+        core.document().owned_text(),
         "// One paragraph split across several\n// short lines.\n"
     );
     core.set_code_language(LanguageSelection::Language("python".into()));
@@ -698,7 +698,7 @@ fn core_publishes_the_detected_language_to_every_view() {
     );
     run(&mut core, view, &chars("gqip"));
     assert_eq!(
-        core.document().text(),
+        core.document().owned_text(),
         "// One paragraph split across several //\nshort lines.\n"
     );
 }
@@ -753,7 +753,7 @@ fn source_bytes_outside_the_span_are_untouched_and_encodings_survive() {
     let mut d = Document::from_bytes(utf16, Encoding::Utf16Le, Format::PlainText).unwrap();
     let mut c = CommandInterpreter::new();
     keys(&mut c, &mut d, "gqG");
-    assert_eq!(d.text(), "éé ää öö\n");
+    assert_eq!(d.owned_text(), "éé ää öö\n");
     assert_eq!(d.encoding(), Encoding::Utf16Le);
     assert_eq!(
         d.source_bytes(),
@@ -777,7 +777,7 @@ fn layout_caches_follow_reflow_and_undo_with_wrapping_on_and_off() {
             run(&mut core, view, &chars("gqip")),
             CommandStatus::Complete
         ));
-        assert_eq!(core.document().text(), "aaa bbb ccc ddd eee fff\n");
+        assert_eq!(core.document().owned_text(), "aaa bbb ccc ddd eee fff\n");
         // A layout-dependent command materializes the current revision.
         assert!(matches!(
             run(&mut core, view, &chars("zz")),
@@ -803,7 +803,7 @@ fn layout_caches_follow_reflow_and_undo_with_wrapping_on_and_off() {
             run(&mut core, view, &chars("u")),
             CommandStatus::Complete
         ));
-        assert_eq!(core.document().text(), "aaa bbb ccc\nddd\neee fff\n");
+        assert_eq!(core.document().owned_text(), "aaa bbb ccc\nddd\neee fff\n");
         assert!(matches!(
             run(&mut core, view, &chars("zz")),
             CommandStatus::Complete
@@ -828,13 +828,13 @@ fn generated_text_never_passes_through_typing_assistance() {
     core.handle(view, CoreEvent::SetSmartQuotes(true)).unwrap();
     run(&mut core, view, &chars("gqip"));
     assert_eq!(
-        core.document().text(),
+        core.document().owned_text(),
         "say \"aaa bbb\" \"ccc\" ddd 'eee'\n"
     );
     core.set_text_width_default(14);
     run(&mut core, view, &chars("gqip"));
     assert_eq!(
-        core.document().text(),
+        core.document().owned_text(),
         "say \"aaa bbb\"\n\"ccc\" ddd\n'eee'\n"
     );
 }
@@ -861,7 +861,7 @@ fn a_stale_snapshot_or_out_of_range_span_applies_nothing() {
         }),
         Err(ReflowError::InvalidLineRange { .. })
     ));
-    assert_eq!(d.text(), "zzz bbb ccc\nddd\n");
+    assert_eq!(d.owned_text(), "zzz bbb ccc\nddd\n");
     assert!(d.undo());
     assert!(!d.undo(), "no reflow transaction was committed");
 }
@@ -927,7 +927,7 @@ fn a_small_reflow_preserves_top_visible_text_and_never_lays_out_the_whole_docume
             run(&mut core, view, &chars(command)),
             CommandStatus::Complete
         ));
-        assert!(core.document().text()[caret..caret + 40].starts_with("// comment line"));
+        assert!(core.document().owned_text()[caret..caret + 40].starts_with("// comment line"));
         // H placed the caret on the top visible row: retain that text's
         // screen position, not an arbitrary editing baseline. Refining prefix
         // estimates can change the numeric origin and introduce f32 rounding.
@@ -973,20 +973,20 @@ fn deliberate_differences_from_vim_are_fixtured() {
     //    two-space sentence policy.
     let (mut c, mut d) = text("End of sentence.\nNext one.\n");
     keys(&mut c, &mut d, "gqip");
-    assert_eq!(d.text(), "End of sentence. Next one.\n");
+    assert_eq!(d.owned_text(), "End of sentence. Next one.\n");
 
     // 4. List items are recognized without a `formatoptions` flag or a
     //    configurable `formatlistpat`, using the fixed initial marker set.
     let (mut c, mut d) = text("- alpha beta\n  gamma\n");
     c.set_text_width_default(9);
     keys(&mut c, &mut d, "gqip");
-    assert_eq!(d.text(), "- alpha\n  beta\n  gamma\n");
+    assert_eq!(d.owned_text(), "- alpha\n  beta\n  gamma\n");
 
     // 5. Per-language comment profiles now cover Haskell as well as C-style
     //    languages; explicit `comments` assignments still replace the profile.
     let (mut c, mut d) = code("-- alpha\n-- beta\n", "haskell");
     keys(&mut c, &mut d, "gqip");
-    assert_eq!(d.text(), "-- alpha beta\n");
+    assert_eq!(d.owned_text(), "-- alpha beta\n");
 
     // 6. `gq`/`gw` count hard lines even where this view's other line commands
     //    count visual rows.
@@ -994,7 +994,7 @@ fn deliberate_differences_from_vim_are_fixtured() {
     c.set_line_mode(&d, viem_core::command::LineMode::PhysicalSource)
         .unwrap();
     keys(&mut c, &mut d, "2gqq");
-    assert_eq!(d.text(), "aaa bbb\nccc\n");
+    assert_eq!(d.owned_text(), "aaa bbb\nccc\n");
 
     // 7. Formatting is internal portable policy: no `formatexpr`, `formatprg`,
     //    or other Vimscript hook is consulted. Vim's option names are
@@ -1013,7 +1013,7 @@ fn deliberate_differences_from_vim_are_fixtured() {
     let output = ex(&mut c, &mut d, ":set fo=tcq");
     assert!(matches!(output.status, CommandStatus::ExError(_)));
     keys(&mut c, &mut d, "gqq");
-    assert_eq!(d.text(), "a\n");
+    assert_eq!(d.owned_text(), "a\n");
 }
 
 
@@ -1069,17 +1069,17 @@ fn formatoptions_q_controls_comment_reflow_and_empty_comments_disable_all_assist
         set_ok(&mut c, &mut d, &format!(":set fo={fo} tw=14"));
         if let Some(comments) = comments { set_ok(&mut c, &mut d, &format!(":set comments={comments}")); }
         keys(&mut c, &mut d, "gqG");
-        assert_eq!(d.text(), expected, "{fo} {comments:?}");
+        assert_eq!(d.owned_text(), expected, "{fo} {comments:?}");
         keys(&mut c, &mut d, "u");
-        assert_eq!(d.text(), original);
+        assert_eq!(d.owned_text(), original);
     }
     let (mut c, mut d) = code("// a\n// b", "cpp");
     set_ok(&mut c, &mut d, ":set fo=qjro com=");
     keys(&mut c, &mut d, "J");
-    assert_eq!(d.text(), "// a // b");
+    assert_eq!(d.owned_text(), "// a // b");
     keys(&mut c, &mut d, "A");
     c.handle(&mut d, InputEvent::Key(Key::Enter)).unwrap();
-    assert_eq!(d.text(), "// a // b\n\n");
+    assert_eq!(d.owned_text(), "// a // b\n\n");
 }
 
 #[test]
@@ -1093,21 +1093,21 @@ fn formatoptions_j_handles_leaders_counts_dot_and_literal_gj() {
         let (mut c, mut d) = code(original, "cpp");
         set_ok(&mut c, &mut d, &format!(":set fo={fo}"));
         keys(&mut c, &mut d, command);
-        assert_eq!(d.text(), expected, "{command}");
+        assert_eq!(d.owned_text(), expected, "{command}");
         keys(&mut c, &mut d, "u");
-        assert_eq!(d.text(), original);
+        assert_eq!(d.owned_text(), original);
         c.handle(&mut d, InputEvent::Key(Key::Ctrl('r'))).unwrap();
-        assert_eq!(d.text(), expected);
+        assert_eq!(d.owned_text(), expected);
     }
     for (command, expected) in [(":1,3join", "// one two three"), (":1,3join!", "// one// two// three")] {
         let (mut c, mut d) = code("// one\n// two\n// three", "cpp");
         set_ok(&mut c, &mut d, command);
-        assert_eq!(d.text(), expected);
+        assert_eq!(d.owned_text(), expected);
     }
     let (mut c, mut d) = code("# one\n# two\n# three\n# four", "python");
     set_ok(&mut c, &mut d, ":set comments=b:#");
     keys(&mut c, &mut d, "Jj.");
-    assert_eq!(d.text(), "# one two\n# three four");
+    assert_eq!(d.owned_text(), "# one two\n# three four");
 }
 
 #[test]
@@ -1123,19 +1123,19 @@ fn formatoptions_r_o_and_slash_are_independent_and_code_only() {
         let (mut c, mut d) = code("// a", "cpp");
         set_ok(&mut c, &mut d, &format!(":set fo={fo}"));
         for ch in action.chars() { c.handle(&mut d, InputEvent::Key(if ch == '\n' { Key::Enter } else { Key::Char(ch) })).unwrap(); }
-        assert_eq!(d.text(), expected, "{fo} {action:?}");
+        assert_eq!(d.owned_text(), expected, "{fo} {action:?}");
     }
     for (fo, expected) in [("qjo", "x // a\n  // \n"), ("qjo/", "x // a\n\n")] {
         let (mut c, mut d) = code("x // a", "cpp");
         set_ok(&mut c, &mut d, &format!(":set fo={fo}"));
         keys(&mut c, &mut d, "o");
-        assert_eq!(d.text(), expected);
+        assert_eq!(d.owned_text(), expected);
     }
     let (mut c, mut d) = text("// a\n// b");
     c.set_reflow_language(Some("cpp".into()));
     set_ok(&mut c, &mut d, ":set fo=qjro");
     keys(&mut c, &mut d, "J");
-    assert_eq!(d.text(), "// a // b");
+    assert_eq!(d.owned_text(), "// a // b");
 }
 
 #[test]
@@ -1151,14 +1151,14 @@ fn formatoptions_n_custom_vim_list_pattern_and_second_indent() {
         let (mut c, mut d) = code(source, "cpp");
         set_ok(&mut c, &mut d, &format!(":set fo={fo} tw={width}"));
         keys(&mut c, &mut d, "gqG");
-        assert_eq!(d.text(), expected, "{fo}");
+        assert_eq!(d.owned_text(), expected, "{fo}");
         keys(&mut c, &mut d, "u");
-        assert_eq!(d.text(), source);
+        assert_eq!(d.owned_text(), source);
     }
     let (mut c, mut d) = code("- aaa bbb ccc ddd\n- eee fff", "cpp");
     set_ok(&mut c, &mut d, r":set fo=qjn tw=10 flp=^\s*[-+]\s\+");
     keys(&mut c, &mut d, "gqG");
-    assert_eq!(d.text(), "- aaa bbb\n  ccc ddd\n- eee fff");
+    assert_eq!(d.owned_text(), "- aaa bbb\n  ccc ddd\n- eee fff");
 }
 
 #[test]
@@ -1173,14 +1173,14 @@ fn comments_flags_blank_nested_first_only_and_multiple_blocks() {
         let (mut c, mut d) = code(source, "cpp");
         set_ok(&mut c, &mut d, &format!(":set comments={comments} tw=8"));
         keys(&mut c, &mut d, "gqG");
-        assert_eq!(d.text(), expected, "{comments}");
+        assert_eq!(d.owned_text(), expected, "{comments}");
     }
     let (mut c, mut d) = code("#{", "cpp");
     set_ok(&mut c, &mut d, ":set comments=s1:#{,mb:#,ex:#} fo+=r");
     keys(&mut c, &mut d, "A");
     c.handle(&mut d, InputEvent::Key(Key::Enter)).unwrap();
     keys(&mut c, &mut d, "}");
-    assert_eq!(d.text(), "#{\n #}\n");
+    assert_eq!(d.owned_text(), "#{\n #}\n");
 }
 
 #[test]
@@ -1193,12 +1193,12 @@ fn formatting_options_are_shared_across_views_without_entering_undo() {
     events.push(InputEvent::Key(Key::Enter));
     run(&mut core, first, &events);
     run(&mut core, second, &chars("J"));
-    assert_eq!(core.document().text(), "# one two");
+    assert_eq!(core.document().owned_text(), "# one two");
     run(&mut core, first, &chars("u"));
-    assert_eq!(core.document().text(), "# one\n# two");
+    assert_eq!(core.document().owned_text(), "# one\n# two");
     let third = core.add_view(MockTextMeasurementProvider::new(), 500.0, 500.0);
     run(&mut core, third, &chars("o"));
-    assert_eq!(core.document().text(), "# one\n# \n# two");
+    assert_eq!(core.document().owned_text(), "# one\n# \n# two");
 }
 
 #[test]
@@ -1211,12 +1211,12 @@ fn configured_comment_reflow_is_local_in_a_large_encoded_file() {
     set_ok(&mut c, &mut d, ":set comments=b:# fo=qj tw=8");
     c.set_cursor(&d, prefix.replace("\r\n", "\n").len());
     keys(&mut c, &mut d, "2gqq");
-    assert!(d.text().ends_with("# aa bb\n# cc dd\n# ee ff\nTAIL"));
+    assert!(d.owned_text().ends_with("# aa bb\n# cc dd\n# ee ff\nTAIL"));
     let after = d.source_bytes();
     let prefix_bytes = prefix.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>();
     assert!(after.starts_with(&prefix_bytes));
     let reopened = Document::from_bytes_with_file_format(after.clone(), Encoding::Utf16Le, Format::Code, FileFormat::Dos).unwrap();
-    assert_eq!(reopened.text(), d.text());
+    assert_eq!(reopened.owned_text(), d.owned_text());
     keys(&mut c, &mut d, "u");
     assert_eq!(d.source_bytes(), bytes);
     c.handle(&mut d, InputEvent::Key(Key::Ctrl('r'))).unwrap();
@@ -1229,11 +1229,11 @@ fn formatlistpat_uses_vim_match_end_and_rejects_cluster_splits_atomically() {
     let (mut c, mut d) = code("[a] aaa bbb ccc ddd", "cpp");
     set_ok(&mut c, &mut d, r":set fo=qjn tw=11 flp=^\[a\]\s\+\ze\w");
     keys(&mut c, &mut d, "gqq");
-    assert_eq!(d.text(), "[a] aaa bbb\n    ccc ddd");
+    assert_eq!(d.owned_text(), "[a] aaa bbb\n    ccc ddd");
     let (mut c, mut d) = code("  - aaa bbb ccc ddd", "cpp");
     set_ok(&mut c, &mut d, r":set fo=qjn tw=11 flp=^\s\{2}[-+]\s\+");
     keys(&mut c, &mut d, "gqq");
-    assert_eq!(d.text(), "  - aaa bbb\n    ccc ddd");
+    assert_eq!(d.owned_text(), "  - aaa bbb\n    ccc ddd");
     let (mut c, mut d) = code("a\u{301} aaa bbb ccc", "cpp");
     set_ok(&mut c, &mut d, ":set fo=qjn tw=8 flp=^a");
     let source = d.source_bytes();
@@ -1252,12 +1252,12 @@ fn comment_join_and_open_require_comment_context_not_quoted_delimiters() {
     ] {
         let (mut c, mut d) = code(source, "cpp");
         keys(&mut c, &mut d, keys_text);
-        assert_eq!(d.text(), expected);
+        assert_eq!(d.owned_text(), expected);
     }
     let (mut c, mut d) = code("let x = \"//\";", "cpp");
     set_ok(&mut c, &mut d, ":set fo+=o");
     keys(&mut c, &mut d, "o");
-    assert_eq!(d.text(), "let x = \"//\";\n\n");
+    assert_eq!(d.owned_text(), "let x = \"//\";\n\n");
 }
 
 
@@ -1267,13 +1267,13 @@ fn three_piece_comment_alignment_and_automatic_end_follow_the_configured_parts()
     set_ok(&mut c, &mut d, ":set comments=sr:/***,m:**,ex-2:******/ fo+=ro");
     keys(&mut c, &mut d, "A");
     c.handle(&mut d, InputEvent::Key(Key::Enter)).unwrap();
-    assert_eq!(d.text(), "  /***\n    ** \n");
+    assert_eq!(d.owned_text(), "  /***\n    ** \n");
     keys(&mut c, &mut d, "/");
-    assert_eq!(d.text(), "  /***\n    ******/\n");
+    assert_eq!(d.owned_text(), "  /***\n    ******/\n");
     let (mut c, mut d) = code("  /***\n    ******/", "cpp");
     set_ok(&mut c, &mut d, ":set comments=sr:/***,m:**,ex2:******/ fo+=o");
     keys(&mut c, &mut d, "GO");
-    assert_eq!(d.text(), "  /***\n      **   \n    ******/");
+    assert_eq!(d.owned_text(), "  /***\n      **   \n    ******/");
 }
 
 #[test]
@@ -1302,17 +1302,17 @@ fn reflow_and_enter_use_custom_block_alignment_and_blank_requirements() {
         let (mut c, mut d) = code("/* aaa bbb ccc ddd */", "cpp");
         set_ok(&mut c, &mut d, &format!(":set comments={start}:/*,mb:*,ex:*/ fo=qjr tw=14"));
         keys(&mut c, &mut d, "gqG");
-        assert_eq!(d.text(), format!("/* aaa bbb ccc\n{continuation}ddd */"), "{start}");
+        assert_eq!(d.owned_text(), format!("/* aaa bbb ccc\n{continuation}ddd */"), "{start}");
         let (mut c, mut d) = code("/* aaa", "cpp");
         set_ok(&mut c, &mut d, &format!(":set comments={start}:/*,mb:*,ex:*/ fo=qjr"));
         keys(&mut c, &mut d, "A");
         c.handle(&mut d, InputEvent::Key(Key::Enter)).unwrap();
-        assert_eq!(d.text(), format!("/* aaa\n{continuation}\n"), "{start}");
+        assert_eq!(d.owned_text(), format!("/* aaa\n{continuation}\n"), "{start}");
     }
     let (mut c, mut d) = code("/*not\n * b", "cpp");
     set_ok(&mut c, &mut d, ":set comments=sb:/*,mb:*,ex:*/ fo=qj");
     keys(&mut c, &mut d, "J");
-    assert_eq!(d.text(), "/*not * b");
+    assert_eq!(d.owned_text(), "/*not * b");
 }
 
 #[test]
@@ -1327,10 +1327,10 @@ fn physical_counted_join_uses_each_original_comment_line() {
         let (mut c, mut d) = code(source, "cpp");
         c.set_line_mode(&d, LineMode::PhysicalSource).unwrap();
         assert!(matches!(keys(&mut c, &mut d, "3J"), CommandStatus::Complete));
-        assert_eq!(d.text(), expected, "{source}");
+        assert_eq!(d.owned_text(), expected, "{source}");
         keys(&mut c, &mut d, "u");
         assert_eq!(d.source_bytes(), source.as_bytes());
         c.handle(&mut d, InputEvent::Key(Key::Ctrl('r'))).unwrap();
-        assert_eq!(d.text(), expected);
+        assert_eq!(d.owned_text(), expected);
     }
 }

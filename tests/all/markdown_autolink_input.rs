@@ -33,7 +33,7 @@ fn enter(editor: &mut Editor, input: Input, text: &str) {
 }
 
 fn links(document: &Document) -> Vec<String> {
-    let text = document.text();
+    let text = document.owned_text();
     document
         .projection()
         .style_spans()
@@ -46,7 +46,7 @@ fn links(document: &Document) -> Vec<String> {
 /// Open `source` in Insert at the boundary between its two adjacent spaces.
 fn between_spaces(source: &str) -> Editor {
     let mut editor = Editor::open(source, Format::Markdown);
-    let at = editor.document().text().find("  ").expect("two spaces") + 1;
+    let at = editor.document().owned_text().find("  ").expect("two spaces") + 1;
     editor.place(at);
     editor.type_keys("i");
     editor
@@ -219,7 +219,7 @@ fn an_address_before_protected_leading_whitespace_respells_that_reference() {
     let source = "before\n\n&#32;world";
     for input in [Input::Typed, Input::Paste, Input::PasteMatchingStyle] {
         let mut editor = Editor::open(source, Format::Markdown);
-        let at = editor.document().text().find(" world").unwrap();
+        let at = editor.document().owned_text().find(" world").unwrap();
         editor.place(at);
         editor.type_keys("i");
         enter(&mut editor, input, "https://example.com/a_b");
@@ -282,7 +282,7 @@ fn code_with_addresses_becomes_prose_without_visible_escapes() {
         let mut document =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
-        let text = document.text().to_owned();
+        let text = document.owned_text();
         let at = text.find("http").unwrap();
         document
             .set_paragraph_style(at..at, "Paragraph".into())
@@ -292,7 +292,7 @@ fn code_with_addresses_becomes_prose_without_visible_escapes() {
             expected,
             "{source:?}"
         );
-        assert_eq!(document.text(), text, "{source:?}");
+        assert_eq!(document.owned_text(), text, "{source:?}");
         assert_eq!(links(&document), linked, "{source:?}");
         assert!(document.undo());
         assert_eq!(document.source_bytes(), source.as_bytes());
@@ -310,7 +310,7 @@ fn typing_an_address_in_a_large_document_stays_regional() {
             let mut editor = Editor::open(&filler, Format::Markdown);
             let at = editor
                 .document()
-                .text()
+                .owned_text()
                 .find(&format!("{target} text"))
                 .unwrap()
                 + target.len();
@@ -327,7 +327,7 @@ fn typing_an_address_in_a_large_document_stays_regional() {
         assert!(
             editor
                 .document()
-                .text()
+                .owned_text()
                 .contains(&format!("{target} {url} text")),
             "{target:?}"
         );
@@ -375,7 +375,7 @@ fn addresses_stay_unescaped_in_every_encoding_and_line_ending() {
                     2000.,
                 );
                 let mut editor = Editor { core, view };
-                let at = editor.document().text().find("  ").unwrap() + 1;
+                let at = editor.document().owned_text().find("  ").unwrap() + 1;
                 editor.place(at);
                 editor.type_keys("i");
                 enter(&mut editor, input, url);
@@ -418,7 +418,7 @@ fn delimiters_inside_a_url_never_pair_with_outer_emphasis() {
         let document =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
-        assert_eq!(document.text(), text, "{source:?}");
+        assert_eq!(document.owned_text(), text, "{source:?}");
         let url = text
             .split(' ')
             .find(|word| word.contains("example.com"))
@@ -433,7 +433,7 @@ fn delimiters_inside_a_url_never_pair_with_outer_emphasis() {
                     == StyleApplication::Semantic(
                         viem_core::document::SemanticInlineStyle::Emphasis
                     )
-                    && document.text()[span.range.clone()] == *emphasized),
+                    && document.owned_text()[span.range.clone()] == *emphasized),
             "{source:?}"
         );
     }
@@ -444,7 +444,7 @@ fn delimiters_inside_a_url_never_pair_with_outer_emphasis() {
         Format::Markdown,
     )
     .unwrap();
-    assert_eq!(document.text(), "see https://example.com/cd*");
+    assert_eq!(document.owned_text(), "see https://example.com/cd*");
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -515,7 +515,7 @@ fn character_treatments_keep_bare_links() {
                 let mut editor = Editor::open(&source, Format::Markdown);
                 treat(&mut editor, anchor, keys, treatment, true);
                 let document = editor.document();
-                assert_eq!(document.text(), source, "{context}");
+                assert_eq!(document.owned_text(), source, "{context}");
                 let at = document.text_point(4).unwrap();
                 assert_eq!(
                     document.link_at(at).unwrap().as_deref(),
@@ -525,7 +525,7 @@ fn character_treatments_keep_bare_links() {
                 assert_reopens_as_displayed(document, &context);
                 let treated = editor.source();
                 treat(&mut editor, anchor, keys, treatment, false);
-                assert_eq!(editor.document().text(), source, "{context}: removed");
+                assert_eq!(editor.document().owned_text(), source, "{context}: removed");
                 assert_eq!(links(editor.document()), [url], "{context}: removed");
                 editor.undo();
                 assert_eq!(editor.source(), treated, "{context}: undo removal");
@@ -711,11 +711,11 @@ fn code_moves_into_link_text_and_out_of_urls() {
         (r"see foo\_bar here", "foo", "vE", "see `foo_bar` here"),
     ] {
         let mut editor = Editor::open(source, Format::Markdown);
-        let text = editor.document().text().to_owned();
+        let text = editor.document().owned_text();
         let shown = links(editor.document());
         treat(&mut editor, anchor, keys, Treatment::Semantic(Code), true);
         assert_eq!(editor.source(), expected, "{source:?}");
-        assert_eq!(editor.document().text(), text, "{source:?}");
+        assert_eq!(editor.document().owned_text(), text, "{source:?}");
         assert_eq!(links(editor.document()), shown, "{source:?}");
         assert_reopens_as_displayed(editor.document(), source);
         assert_exact_undo_redo(&mut editor, source, expected, source);
@@ -856,7 +856,7 @@ fn typed_underscore_after_an_intraword_opener_stays_unescaped() {
     let mut editor = between_spaces("see  here");
     typed(&mut editor, "a_b_");
     assert_eq!(editor.source(), "see a_b_ here");
-    assert_eq!(editor.document().text(), "see a_b_ here");
+    assert_eq!(editor.document().owned_text(), "see a_b_ here");
 }
 
 #[test]
@@ -881,7 +881,7 @@ fn table_cell_whitespace_typed_before_text_is_plain() {
         }
     }
     let mut editor = Editor::open("| a | b |\n| - | - |\n| &#32;x | y |", Format::Markdown);
-    let at = editor.document().text().find(" x").unwrap();
+    let at = editor.document().owned_text().find(" x").unwrap();
     editor.place(at);
     editor.type_keys("i");
     typed(&mut editor, "w");

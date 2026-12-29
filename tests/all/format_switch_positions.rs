@@ -70,7 +70,7 @@ fn conversion_preserves_insert_carets_in_repeated_unicode_content_and_history() 
                     .unwrap();
                 let before = core
                     .document()
-                    .text()
+                    .owned_text()
                     .match_indices("العربية")
                     .nth(1)
                     .unwrap()
@@ -80,7 +80,7 @@ fn conversion_preserves_insert_carets_in_repeated_unicode_content_and_history() 
                 switch(&mut core, view, to);
                 let after = core
                     .document()
-                    .text()
+                    .owned_text()
                     .match_indices("العربية")
                     .nth(1)
                     .unwrap()
@@ -119,7 +119,7 @@ fn mode_switch_keeps_each_views_visible_text_and_insertion_point_in_large_docume
             .unwrap();
         let offset = core
             .document()
-            .text()
+            .owned_text()
             .find(&format!("Paragraph {paragraph:04}"))
             .unwrap();
         place(&mut core, view, offset);
@@ -150,7 +150,7 @@ fn mode_switch_keeps_each_views_visible_text_and_insertion_point_in_large_docume
         for (view, paragraph) in views.into_iter().zip([150, 450]) {
             let expected = core
                 .document()
-                .text()
+                .owned_text()
                 .find(&format!("Paragraph {paragraph:04}"))
                 .unwrap();
             assert_eq!(
@@ -187,7 +187,7 @@ fn compact_switch_maps_match_splice_policies_ranges_and_composition() {
     for from in [Format::Markdown] {
         let mut document = Document::from_bytes(bytes.clone(), Encoding::Utf8, from).unwrap();
         let before = document.projection().clone();
-        let before_points = (0..=document.text().len()).map(|offset| document.text_point(offset).unwrap())
+        let before_points = (0..=document.text_len()).map(|offset| document.text_point(offset).unwrap())
             .collect::<Vec<_>>();
         let old_revision = document.revision();
         let prepared = document.prepare_model_request(ModelRequest::SetViewFormat {
@@ -198,46 +198,46 @@ fn compact_switch_maps_match_splice_policies_ranges_and_composition() {
         document.commit_model_transaction(prepared).unwrap();
         assert_eq!(document.source_bytes(), bytes);
         let oracle = PositionMap::for_text(document.id(), old_revision, document.revision(),
-            before.text(), document.text(), splices).unwrap();
+            &before.owned_text(), &document.owned_text(), splices).unwrap();
         for policy in [DeletionRecovery::PreferFollowingThenPreceding,
             DeletionRecovery::PreferPrecedingThenFollowing, DeletionRecovery::Unresolvable] {
             for association in [Association::BeforeInsertion, Association::AfterInsertion] {
-                for offset in 0..=before.text().len() {
+                for offset in 0..=before.text_len() {
                     let point = before_points[offset];
                     assert_eq!(compact.map_text_point(point, association, BoundaryAffinity::Downstream, policy),
                         oracle.map_text_point(point, association, BoundaryAffinity::Downstream, policy));
                 }
                 let compact_reverse = compact.inverted().unwrap();
                 let oracle_reverse = oracle.inverted().unwrap();
-                for offset in 0..=document.text().len() {
+                for offset in 0..=document.text_len() {
                     let point = document.text_point(offset).unwrap();
                     assert_eq!(compact_reverse.map_text_point(point, association, BoundaryAffinity::Downstream, policy),
                         oracle_reverse.map_text_point(point, association, BoundaryAffinity::Downstream, policy));
                 }
             }
         }
-        for start in 0..before.text().len() {
-            for end in start..=before.text().len() {
+        for start in 0..before.text_len() {
+            for end in start..=before.text_len() {
                 let start = before_points[start];
                 let end = before_points[end];
                 let range = viem_core::document::TextRange::new(start, end).unwrap();
                 assert_eq!(compact.map_text_range(range), oracle.map_text_range(range));
             }
         }
-        let text = document.text().to_owned();
+        let text = document.owned_text();
         let next_revision = viem_core::document::Revision(document.revision().0 + 1);
         let edit = PositionMap::for_text(document.id(), document.revision(), next_revision,
             &text, &format!("x{text}"), vec![Splice::new(0..0, 1).unwrap()]).unwrap();
         let composed = compact.then(&edit).unwrap();
         let expected = oracle.then(&edit).unwrap();
-        for offset in 0..=before.text().len() {
+        for offset in 0..=before.text_len() {
             let point = before_points[offset];
             assert_eq!(composed.map_text_point(point, Association::AfterInsertion, BoundaryAffinity::Downstream,
                 DeletionRecovery::PreferFollowingThenPreceding), expected.map_text_point(point,
                 Association::AfterInsertion, BoundaryAffinity::Downstream, DeletionRecovery::PreferFollowingThenPreceding));
         }
         assert_eq!(document.source_bytes(), bytes);
-        assert_eq!(document.text(), text);
+        assert_eq!(document.owned_text(), text);
     }
 }
 
@@ -248,7 +248,7 @@ fn source_boundary_queries_match_reopened_projection_after_lazy_suffix_shifts() 
         let source = "Paragraph **bold** with café and tail.\n\n".repeat(700);
         let mut document = Document::from_bytes(source.into_bytes(), Encoding::Utf8, format).unwrap();
         for step in 0..6 {
-            let text = document.text().to_owned();
+            let text = document.owned_text();
             let at = text.match_indices("with café").nth([2, 351, 698][step % 3]).unwrap().0;
             let (result, work) = measure_document_work(|| document.replace(at..at, "x"));
             result.unwrap();
@@ -257,7 +257,7 @@ fn source_boundary_queries_match_reopened_projection_after_lazy_suffix_shifts() 
             assert!(work.source_decoded_bytes < 4096, "{format:?}: {work:?}");
             let saved = document.source_bytes();
             let reopened = Document::from_bytes(saved.clone(), Encoding::Utf8, format).unwrap();
-            assert_eq!(document.text(), reopened.text());
+            assert_eq!(document.owned_text(), reopened.owned_text());
             for index in 0..2048 {
                 let source_at = index * 104729 % (saved.len() + 1);
                 for affinity in [BoundaryAffinity::Upstream, BoundaryAffinity::Downstream] {

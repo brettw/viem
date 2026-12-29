@@ -61,7 +61,7 @@ fn switch_and_check(core: &mut Editor, view: ViewId, target: Format, retained_pr
         },
     )
     .unwrap();
-    let expected = core.document().text().find(retained_prefix).unwrap() + retained_prefix.len();
+    let expected = core.document().owned_text().find(retained_prefix).unwrap() + retained_prefix.len();
     let state = core.command_state(view).unwrap();
     assert_eq!(state.mode(), Mode::Insert);
     core.document().text_point(state.cursor()).unwrap();
@@ -69,7 +69,7 @@ fn switch_and_check(core: &mut Editor, view: ViewId, target: Format, retained_pr
         state.cursor(),
         expected,
         "target {target:?}, text {:?}",
-        core.document().text()
+        core.document().owned_text()
     );
     assert_eq!(state.boundary_affinity(), BoundaryAffinity::Upstream);
     assert_eq!(core.document().source_bytes(), original);
@@ -80,7 +80,7 @@ fn insert_upstream_soft_wrap_caret_keeps_its_semantic_boundary_across_format_swi
     for from in [Format::Markdown] {
         for target in [Format::Code] {
             let (mut core, view) = editor(from);
-            let paragraph_start = core.document().text().find(PARAGRAPH).unwrap();
+            let paragraph_start = core.document().owned_text().find(PARAGRAPH).unwrap();
             let boundary = core
                 .layout(view)
                 .unwrap()
@@ -92,7 +92,7 @@ fn insert_upstream_soft_wrap_caret_keeps_its_semantic_boundary_across_format_swi
                 .unwrap()
                 .text_range
                 .end;
-            let prefix = core.document().text()[paragraph_start..boundary].to_owned();
+            let prefix = core.document().owned_text()[paragraph_start..boundary].to_owned();
             place(&mut core, view, boundary);
             switch_and_check(&mut core, view, target, &prefix);
         }
@@ -104,7 +104,7 @@ fn insert_upstream_paragraph_end_caret_stays_before_source_delimiters() {
     for from in [Format::Markdown] {
         for target in [Format::Code] {
             let (mut core, view) = editor(from);
-            let boundary = core.document().text().find(PARAGRAPH).unwrap() + PARAGRAPH.len();
+            let boundary = core.document().owned_text().find(PARAGRAPH).unwrap() + PARAGRAPH.len();
             place(&mut core, view, boundary);
             switch_and_check(&mut core, view, target, PARAGRAPH);
         }

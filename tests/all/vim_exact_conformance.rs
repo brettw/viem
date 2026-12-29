@@ -81,7 +81,7 @@ fn assert_register_absent(core: &TestCore, view: ViewId, name: char) {
 }
 
 fn assert_normal_state(core: &TestCore, view: ViewId, text: &str, cursor: usize) {
-    assert_eq!(core.document().text(), text);
+    assert_eq!(core.document().owned_text(), text);
     let commands = core.command_state(view).expect("view command state");
     assert_eq!(commands.mode(), Mode::Normal);
     assert_eq!(commands.cursor(), cursor);
@@ -95,7 +95,7 @@ fn assert_undo_redo(
     after_cursor: usize,
 ) {
     assert_eq!(keys(core, view, "u"), CommandStatus::Complete);
-    assert_eq!(core.document().text(), before, "undo image");
+    assert_eq!(core.document().owned_text(), before, "undo image");
     assert_eq!(
         press(core, view, Key::Ctrl('r')),
         CommandStatus::Complete,
@@ -320,10 +320,10 @@ fn case_indent_and_join_commands_pin_text_and_cursor_images() {
 
     let (mut core, view) = new_core("a\nb\nc");
     keys(&mut core, view, "2>>");
-    assert_eq!(core.document().text(), "  a\n  b\nc");
+    assert_eq!(core.document().owned_text(), "  a\n  b\nc");
     assert_eq!(core.command_state(view).unwrap().mode(), Mode::Normal);
     keys(&mut core, view, "u");
-    assert_eq!(core.document().text(), "a\nb\nc");
+    assert_eq!(core.document().owned_text(), "a\nb\nc");
 
     let (mut core, view) = new_core("  a\n    b");
     keys(&mut core, view, "==");
@@ -500,9 +500,9 @@ fn insert_controls_and_change_insert_grouping_are_exact() {
     keys(&mut core, view, "A");
     type_text(&mut core, view, " one ábc");
     press(&mut core, view, Key::Ctrl('w'));
-    assert_eq!(core.document().text(), "base one ");
+    assert_eq!(core.document().owned_text(), "base one ");
     press(&mut core, view, Key::Ctrl('u'));
-    assert_eq!(core.document().text(), "base");
+    assert_eq!(core.document().owned_text(), "base");
     type_text(&mut core, view, "done");
     escape(&mut core, view);
     assert_normal_state(&core, view, "basedone", 7);
@@ -547,13 +547,13 @@ fn replace_backspace_restores_overwritten_graphemes_in_lifo_order() {
     let (mut core, view) = new_core(original);
     keys(&mut core, view, "R");
     type_text(&mut core, view, "é日");
-    assert_eq!(core.document().text(), "é日z");
+    assert_eq!(core.document().owned_text(), "é日z");
 
     press(&mut core, view, Key::Backspace);
-    assert_eq!(core.document().text(), "é👩‍💻z");
+    assert_eq!(core.document().owned_text(), "é👩‍💻z");
     assert_eq!(core.command_state(view).unwrap().cursor(), "é".len());
     press(&mut core, view, Key::Backspace);
-    assert_eq!(core.document().text(), original);
+    assert_eq!(core.document().owned_text(), original);
     assert_eq!(core.command_state(view).unwrap().cursor(), 0);
     escape(&mut core, view);
     assert_eq!(core.command_state(view).unwrap().mode(), Mode::Normal);
@@ -656,7 +656,7 @@ fn normal_motion_counts_land_on_exact_grapheme_and_line_boundaries() {
             expected_cursor,
             "{name}"
         );
-        assert_eq!(core.document().text(), initial, "{name} must not edit");
+        assert_eq!(core.document().owned_text(), initial, "{name} must not edit");
     }
 
     let (mut core, view) = new_core("abcd\nxy\nmnop");
@@ -750,23 +750,23 @@ fn unsupported_normal_u_preserves_history_registers_counts_and_dot() {
     assert_normal_state(&core, view, "cde!", 0);
     assert_register_absent(&core, view, 'b');
     keys(&mut core, view, "3u");
-    assert_eq!(core.document().text(), "abcde");
+    assert_eq!(core.document().owned_text(), "abcde");
     keys(&mut core, view, "3");
     press(&mut core, view, Key::Ctrl('r'));
-    assert_eq!(core.document().text(), "cde!");
+    assert_eq!(core.document().owned_text(), "cde!");
 }
 
 #[test]
 fn visual_u_and_g_uppercase_remain_undoable() {
     let (mut core, view) = new_core("one two");
     keys(&mut core, view, "vllU");
-    assert_eq!(core.document().text(), "ONE two");
+    assert_eq!(core.document().owned_text(), "ONE two");
     keys(&mut core, view, "u");
-    assert_eq!(core.document().text(), "one two");
+    assert_eq!(core.document().owned_text(), "one two");
     keys(&mut core, view, "0gU2w");
-    assert_eq!(core.document().text(), "ONE TWO");
+    assert_eq!(core.document().owned_text(), "ONE TWO");
     keys(&mut core, view, "u");
-    assert_eq!(core.document().text(), "one two");
+    assert_eq!(core.document().owned_text(), "one two");
     press(&mut core, view, Key::Ctrl('r'));
-    assert_eq!(core.document().text(), "ONE TWO");
+    assert_eq!(core.document().owned_text(), "ONE TWO");
 }

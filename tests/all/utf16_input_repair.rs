@@ -30,7 +30,7 @@ fn append_preserves_visible_diagnostic_and_repairs_only_its_source_byte() {
     for encoding in [Encoding::Utf16Le, Encoding::Utf16Be] {
         for format in [Format::PlainText, Format::Code, Format::Markdown,] {
             let (mut document, original) = fixture("a", encoding, format);
-            let before = document.text().to_owned();
+            let before = document.owned_text();
             assert_eq!(before, "a\u{fffd}");
             let at = before.len();
             let prepared = document.prepare_model_request(ModelRequest::ApplyTextEdits {
@@ -41,25 +41,25 @@ fn append_preserves_visible_diagnostic_and_repairs_only_its_source_byte() {
             assert_eq!(prepared.summary().formatted_splices().len(), 1);
             assert!(prepared.summary().source_patches().iter().all(|patch| patch.range().start >= original.len() - 1));
             document.commit_model_transaction(prepared).unwrap();
-            assert_eq!(document.text(), "a\u{fffd}😀x");
+            assert_eq!(document.owned_text(), "a\u{fffd}😀x");
             assert!(document.decoding_diagnostics().is_empty());
             let saved = document.source_bytes();
             assert_eq!(&saved[..original.len() - 1], &original[..original.len() - 1]);
             let reopened = Document::from_bytes_with_file_format(saved.clone(), encoding, format, FileFormat::Unix).unwrap();
-            assert_eq!(reopened.text(), document.text());
+            assert_eq!(reopened.owned_text(), document.owned_text());
             assert!(reopened.decoding_diagnostics().is_empty());
             assert!(document.undo());
             assert_eq!(document.source_bytes(), original);
             assert!(document.redo());
             assert_eq!(document.source_bytes(), saved);
-            let at = document.text().len();
+            let at = document.text_len();
             let continued = document.prepare_model_request(ModelRequest::ApplyTextEdits {
                 document: document.id(), revision: document.revision(),
                 edits: vec![TextEdit::new(at..at, "Y")],
             }).unwrap();
             assert!(continued.summary().conversion_warnings().is_empty());
             document.commit_model_transaction(continued).unwrap();
-            assert_eq!(document.text(), "a\u{fffd}😀xY");
+            assert_eq!(document.owned_text(), "a\u{fffd}😀xY");
         }
     }
 }
@@ -75,9 +75,9 @@ fn structured_paste_repairs_and_reopens_with_requested_breaks() {
             )).unwrap_or_else(|error| panic!("{encoding:?}/{format:?}: {error:?}"));
             assert_eq!(prepared.summary().conversion_warnings(), &[ConversionWarning::RepairedTruncatedUtf16]);
             document.commit_model_transaction(prepared).unwrap();
-            assert_eq!(document.text(), "a\u{fffd}x\ny");
+            assert_eq!(document.owned_text(), "a\u{fffd}x\ny");
             let reopened = Document::from_bytes_with_file_format(document.source_bytes(), encoding, format, FileFormat::Unix).unwrap();
-            assert_eq!(reopened.text(), document.text());
+            assert_eq!(reopened.owned_text(), document.owned_text());
             assert_eq!(reopened.line_count(), 2);
             assert!(document.undo());
             assert_eq!(document.source_bytes(), original);
@@ -108,7 +108,7 @@ fn unrelated_edits_and_failed_batches_never_repair_malformed_bytes() {
         }).unwrap();
         assert!(prepared.summary().conversion_warnings().is_empty());
         document.commit_model_transaction(prepared).unwrap();
-        assert_eq!(document.text(), "abX");
+        assert_eq!(document.owned_text(), "abX");
         assert_eq!(document.source_bytes(), encoded("abX", encoding));
         assert!(document.undo());
         assert_eq!(document.source_bytes(), original);
@@ -142,7 +142,7 @@ fn native_typing_and_composition_repair_once_and_undo_exact_bytes() {
             } else {
                 core.handle(view, CoreEvent::Input(InputEvent::text("猫"))).unwrap();
             }
-            assert_eq!(core.document().text(), "a\u{fffd}猫");
+            assert_eq!(core.document().owned_text(), "a\u{fffd}猫");
             assert_eq!(core.command_state(view).unwrap().cursor(), 7);
             core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape))).unwrap();
             core.handle(view, CoreEvent::Input(InputEvent::key('u'))).unwrap();

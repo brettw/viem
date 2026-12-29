@@ -34,7 +34,7 @@ fn place(core: &mut Editor, view: ViewId, at: usize) {
 
 fn reopen(document: &Document) {
     let fresh = Document::from_bytes(document.source_bytes(), document.encoding(), document.format()).unwrap();
-    assert_eq!(fresh.text(), document.text());
+    assert_eq!(fresh.owned_text(), document.owned_text());
     assert_eq!(fresh.projection().style_spans(), document.projection().style_spans());
     let shape = |document: &Document| {
         let mut owners = HashMap::new();
@@ -81,7 +81,7 @@ fn typing_after_open_above_an_indented_list_continuation_keeps_prose_styles() {
             });
             assert_eq!(outcome.unwrap().command.unwrap().status, CommandStatus::Complete);
             key(&mut core, view, Key::Escape);
-            assert_eq!(core.document().text(), "foo\nx\nbar");
+            assert_eq!(core.document().owned_text(), "foo\nx\nbar");
             assert_eq!(core.document().source_bytes(),
                 format!("{marker}foo\n\n{indentation}x\n\n{indentation}bar").as_bytes());
             assert!(core.document().projection().style_spans().is_empty(),
@@ -108,7 +108,7 @@ fn typing_in_an_opened_empty_list_continuation_excludes_unrelated_styled_prose()
             "unrelated *styled* prose\n\n".repeat(paragraphs));
         let mut document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
         let mut commands = CommandInterpreter::new();
-        let at = document.text().find("bar").unwrap();
+        let at = document.owned_text().find("bar").unwrap();
         commands.set_cursor(&document, at);
         commands.handle(&mut document, InputEvent::key('O')).unwrap();
         reopen(&document);
@@ -146,13 +146,13 @@ fn new_and_raw_empty_continuations_move_together_with_tab_and_backtab() {
         "- parent\n  - before\n  - first\n\n\n\n  - tail",
     ] {
         let (mut core, view) = editor(source);
-        let first = core.document().text().find("first").unwrap();
+        let first = core.document().owned_text().find("first").unwrap();
         key(&mut core, view, Key::Char('i'));
         place(&mut core, view, first + 5);
         key(&mut core, view, Key::AltEnter);
         key(&mut core, view, Key::Escape);
         let authored = core.document().source_bytes();
-        let text = core.document().text().to_owned();
+        let text = core.document().owned_text();
         let blocks = core.document().projection().blocks();
         assert!(blocks.iter().any(|block| block.range.is_empty() && block.kind == BlockKind::Paragraph));
         let continuation = blocks.iter().find(|block| block.range.start == first + 6).unwrap();
@@ -167,7 +167,7 @@ fn new_and_raw_empty_continuations_move_together_with_tab_and_backtab() {
             let before = core.document().source_bytes();
             key(&mut core, view, action);
             key(&mut core, view, Key::Escape);
-            assert_eq!(core.document().text(), text, "{source:?} {action:?}");
+            assert_eq!(core.document().owned_text(), text, "{source:?} {action:?}");
             assert!(core.document().projection().list_structure().lists.iter().flat_map(|list| &list.items)
                 .any(|item| item.paragraph_ids == owned), "{source:?} {action:?}");
             reopen(core.document());
@@ -191,7 +191,7 @@ fn dd_retains_both_unselected_empty_continuations_after_same_item_split() {
         assert_eq!(empty_ids.len(), 2);
         place(&mut core, view, 0);
         keys(&mut core, view, "\"add");
-        assert_eq!(core.document().text(), "\n\ntail", "{source:?}");
+        assert_eq!(core.document().owned_text(), "\n\ntail", "{source:?}");
         assert_eq!(core.command_state(view).unwrap().register('a').unwrap().text, "first\n");
         assert_eq!(core.document().projection().blocks().iter().filter(|block| block.range.is_empty())
             .map(|block| block.id).collect::<Vec<_>>(), empty_ids);
@@ -239,14 +239,14 @@ fn rich_whitespace_paste_into_new_empty_continuation_keeps_later_bold_text() {
         key(&mut core, view, Key::Char('i'));
         place(&mut core, view, 5);
         key(&mut core, view, Key::AltEnter);
-        let before_text = core.document().text().to_owned();
+        let before_text = core.document().owned_text();
         let authored = core.document().source_bytes();
         core.handle(view, CoreEvent::InputWithClipboard {
             input: InputEvent::Key(Key::PasteClipboard), clipboard: clipboard.clone(),
         }).unwrap();
         key(&mut core, view, Key::Escape);
         let expected = format!("{}{}{}", &before_text[..6], copied, &before_text[6..]);
-        assert_eq!(core.document().text(), expected);
+        assert_eq!(core.document().owned_text(), expected);
         let bold = 6 + copied.find("double").unwrap();
         assert!(DocumentLayoutStyles::semantic_character_at(core.document().projection(), bold, false).unwrap().bold);
         reopen(core.document());
@@ -269,14 +269,14 @@ fn same_item_split_accepts_a_raw_owned_empty_paragraph() {
         let (mut core, view) = editor(source);
         let at = core.document().projection().blocks().iter()
             .find(|block| block.range.is_empty() && block.kind == BlockKind::Paragraph).unwrap().range.start;
-        let original = core.document().text().to_owned();
+        let original = core.document().owned_text();
         let items = core.document().projection().list_structure().lists.iter().map(|list| list.items.len()).sum::<usize>();
         key(&mut core, view, Key::Char('i'));
         place(&mut core, view, at);
         assert!(core.can_insert_list_paragraph(view).unwrap(), "{source:?}");
         key(&mut core, view, Key::AltEnter);
         key(&mut core, view, Key::Escape);
-        assert_eq!(core.document().text(), format!("{}\n{}", &original[..at], &original[at..]));
+        assert_eq!(core.document().owned_text(), format!("{}\n{}", &original[..at], &original[at..]));
         assert_eq!(core.document().projection().list_structure().lists.iter().map(|list| list.items.len()).sum::<usize>(), items);
         let blocks = core.document().projection().blocks();
         for offset in [at, at + 1] {
@@ -296,12 +296,12 @@ fn enter_on_empty_first_paragraph_retains_body_after_raw_owned_empty() {
         "- <span></span>\n\n\n\n  - child\n- next",
     ] {
         let (mut core, view) = editor(source);
-        let original = core.document().text().to_owned();
+        let original = core.document().owned_text();
         let items = core.document().projection().list_structure().lists.iter().map(|list| list.items.len()).sum::<usize>();
         key(&mut core, view, Key::Char('i'));
         key(&mut core, view, Key::Enter);
         key(&mut core, view, Key::Escape);
-        assert_eq!(core.document().text(), format!("\n{original}"));
+        assert_eq!(core.document().owned_text(), format!("\n{original}"));
         assert_eq!(core.document().projection().list_structure().lists.iter().map(|list| list.items.len()).sum::<usize>(), items + 1);
         assert!(matches!(core.document().projection().blocks()[0].kind, BlockKind::ListItem { item_start: true, .. }));
         reopen(core.document());
@@ -319,14 +319,14 @@ fn enter_from_raw_owned_empty_continuation_starts_the_next_item() {
         let (mut core, view) = editor(source);
         let at = core.document().projection().blocks().iter()
             .find(|block| block.range.is_empty() && block.kind == BlockKind::Paragraph).unwrap().range.start;
-        let original = core.document().text().to_owned();
+        let original = core.document().owned_text();
         let items = core.document().projection().list_structure().lists.iter().map(|list| list.items.len()).sum::<usize>();
         key(&mut core, view, Key::Char('i'));
         place(&mut core, view, at);
         key(&mut core, view, Key::Enter);
         keys(&mut core, view, "added");
         key(&mut core, view, Key::Escape);
-        assert_eq!(core.document().text(), format!("{}\nadded{}", &original[..at], &original[at..]));
+        assert_eq!(core.document().owned_text(), format!("{}\nadded{}", &original[..at], &original[at..]));
         assert_eq!(core.document().projection().list_structure().lists.iter().map(|list| list.items.len()).sum::<usize>(), items + 1);
         let added = core.document().projection().blocks().iter().find(|block| block.range.start == at + 1).unwrap();
         assert!(matches!(added.kind, BlockKind::ListItem { item_start: true, .. }));

@@ -50,9 +50,9 @@ fn mac_literal_cr_is_a_precise_atomic_policy_in_literal_source_adapters() {
                 assert_eq!(document.source_bytes(), source);
                 assert_eq!(document.revision(), revision);
                 assert_eq!(document.history_status(), history);
-                assert_eq!(document.text(), "AB");
+                assert_eq!(document.owned_text(), "AB");
                 document.insert(1, "x").unwrap();
-                assert_eq!(document.text(), "AxB");
+                assert_eq!(document.owned_text(), "AxB");
             }
         }
     }
@@ -73,7 +73,7 @@ fn mac_literal_cr_rejects_an_entire_batch_or_structured_payload_before_commit() 
             document.apply_edits(vec![TextEdit::new(0..1, "x"), TextEdit::new(3..4, "\r")]),
             Err(expected.clone())
         );
-        assert_eq!(document.text(), "ABCD");
+        assert_eq!(document.owned_text(), "ABCD");
         let payload =
             FormattedTextPayload::new(&document.hard_line_snapshot(), "\r", Vec::new()).unwrap();
         let request = FormattedPayloadEditRequest::new(
@@ -103,7 +103,7 @@ fn unix_and_dos_keep_representable_literal_cr_in_literal_source_adapters() {
                 let mut document = open("AB", encoding, format, endings);
                 document.insert(1, "\r").unwrap();
                 assert_eq!(
-                    document.text(),
+                    document.owned_text(),
                     "A\rB",
                     "{format:?}/{encoding:?}/{endings:?}"
                 );
@@ -115,7 +115,7 @@ fn unix_and_dos_keep_representable_literal_cr_in_literal_source_adapters() {
                     endings,
                 )
                 .unwrap();
-                assert_eq!(reopened.text(), "A\rB");
+                assert_eq!(reopened.owned_text(), "A\rB");
             }
         }
     }
@@ -125,7 +125,7 @@ fn unix_and_dos_keep_representable_literal_cr_in_literal_source_adapters() {
 fn mac_markdown_code_contexts_do_not_offer_a_literal_cr_escape() {
     for source in ["`AB`", "```\rAB\r```", "    AB"] {
         let mut document = open(source, Encoding::Utf8, Format::Markdown, FileFormat::Mac);
-        let at = document.text().find('B').unwrap();
+        let at = document.owned_text().find('B').unwrap();
         assert_eq!(
             document.insert(at, "\r"),
             Err(DocumentError::UnrepresentableFormattedCharacter {

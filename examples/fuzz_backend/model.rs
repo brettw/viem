@@ -149,10 +149,11 @@ impl Oracle {
 
     fn check_content(&self, doc: &Document, source: &str) -> Result<(), String> {
         let expected = normalize(source, self.initial.endings).0;
-        if doc.text() != expected {
+        let actual = doc.owned_text();
+        if actual != expected {
             return Err(format!(
                 "formatted text differs: {}",
-                difference(expected.as_bytes(), doc.text().as_bytes())
+                difference(expected.as_bytes(), actual.as_bytes())
             ));
         }
         let bytes = self.bytes(source)?;

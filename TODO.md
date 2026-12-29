@@ -10,10 +10,6 @@ As you complete items, remove them from this file (don’t keep them marked “d
   a second copy of each flattened snapshot. Keep each step independently
   testable and mergeable. Remove completed steps as you go.
 
-  6. **Tests and diagnostics.** Migrate the 4,361 test calls, examples and
-     diagnostic tools to an explicit owned-text accessor in a separate
-     mechanical change. Integration tests use the ordinary library, so the
-     accessor must be available outside `#[cfg(test)]`.
   7. **Remove the cache.** Delete the borrowed whole-text accessors, shared
      `flat_text` storage in `FormattedDocument` and `HardLineSnapshot`, and
      associated initialization and memory accounting. Replace cache-specific

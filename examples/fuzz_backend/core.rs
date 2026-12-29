@@ -263,7 +263,7 @@ fn generate(
             }
         }
         12 => {
-            let text = core.view_document(views[view]).text().to_owned();
+            let text = core.view_document(views[view]).owned_text();
             let mut boundaries = text
                 .grapheme_indices(true)
                 .map(|(i, _)| i)
@@ -345,11 +345,12 @@ fn dispatch(
 ) -> Result<(), String> {
     let before = core.document().source_bytes();
     let revision = core.view_document(view).revision();
-    let before_context = json!({"source":String::from_utf8_lossy(&before),"text":core.view_document(view).text(),
+    let mut before_context = json!({"source":String::from_utf8_lossy(&before),
         "format":format!("{:?}",core.view_document(view).format()),
         "cursor":core.command_state(view).map(|s|s.cursor()),
         "mode":core.command_state(view).map(|s|format!("{:?}",s.mode())),
         "register":core.command_state(view).and_then(|s|s.register('"')).map(|r|json!({"kind":format!("{:?}",r.kind),"text":r.text}))});
+    before_context["text"] = Value::String(core.view_document(view).owned_text());
     // Frontends dispatch through `handle_with_layout`, which satisfies exact
     // layout demands before retrying; plain `handle` leaves them to an
     // asynchronous scheduler this harness does not have.
@@ -440,7 +441,7 @@ fn validate(core: &Core<MockTextMeasurementProvider>, views: &[ViewId]) -> Resul
                         || !cluster.advance.is_finite()
                         || cluster.advance < 0.
                         || cluster.text_range.start > cluster.text_range.end
-                        || cluster.text_range.end > doc.text().len()
+                        || cluster.text_range.end > doc.text_len()
                     {
                         return Err(format!("invalid layout cluster {cluster:?}"));
                     }
@@ -573,7 +574,7 @@ pub fn run(
                     };
                     // The offset was chosen when the action was queued; edits
                     // queued before it may have moved the boundaries since.
-                    let text = core.view_document(id).text();
+                    let text = core.view_document(id).owned_text();
                     if *offset == text.len() || text.grapheme_indices(true).any(|(at, _)| at == *offset) {
                         (*view, Some(event), true)
                     } else {
@@ -620,7 +621,7 @@ pub fn run(
                 Action::UndoRedo { view } => {
                     let id = *views.get(*view).ok_or("invalid view slot")?;
                     if core.document().history_status().can_undo {
-                        let original = core.view_document(id).text().to_string();
+                        let original = core.view_document(id).owned_text();
                         // A rejected edit can leave the other view with a
                         // selection. Visual u would lowercase it, not undo.
                         let actions = if table_suite && core.command_state(id).unwrap().mode()
@@ -636,7 +637,7 @@ pub fn run(
                             dispatch(core, id, action, &mut stats, recorder)?;
                         }
                         if core.document().source_bytes() != before
-                            || core.view_document(id).text() != original
+                            || core.view_document(id).owned_text() != original
                         {
                             return Err("undo/redo did not restore exact source and text".into());
                         }
@@ -652,11 +653,12 @@ pub fn run(
                         doc.file_format(),
                     )
                     .map_err(|e| format!("reopen: {e:?}"))?;
-                    if reopened.source_bytes() != before || reopened.text() != doc.text() {
+                    let current = doc.owned_text();
+                    let fresh = reopened.owned_text();
+                    if reopened.source_bytes() != before || fresh != current {
                         return Err(format!(
                             "fresh projection differs: current={:?} fresh={:?}",
-                            doc.text(),
-                            reopened.text()
+                            current, fresh
                         ));
                     }
                     if table_suite && !tables::same_grids(doc, &reopened) {

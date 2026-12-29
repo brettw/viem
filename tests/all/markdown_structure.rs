@@ -41,12 +41,12 @@ fn assert_structural_key_edit(
     );
     core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(Key::Escape)))
         .unwrap();
-    assert_eq!(core.document().text(), expected, "{source:?}");
+    assert_eq!(core.document().owned_text(), expected, "{source:?}");
     let saved = core.document().source_bytes();
     let fresh = open(std::str::from_utf8(&saved).unwrap());
     assert_eq!(
-        core.document().text(),
-        fresh.text(),
+        core.document().owned_text(),
+        fresh.owned_text(),
         "saved {:?}",
         String::from_utf8_lossy(&saved)
     );
@@ -86,7 +86,7 @@ fn assert_structural_key_edit(
     core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(Key::Ctrl('r'))))
         .unwrap();
     assert_eq!(core.document().source_bytes(), saved);
-    assert_eq!(core.document().text(), expected);
+    assert_eq!(core.document().owned_text(), expected);
 }
 
 #[test]
@@ -100,7 +100,7 @@ fn typing_in_bare_empty_list_item_retains_its_marker() {
     ] {
         let doc = open(source);
         if source.starts_with('*') {
-            assert_eq!(doc.text(), "\n<div>\n");
+            assert_eq!(doc.owned_text(), "\n<div>\n");
             assert_eq!(doc.projection().blocks()[1].style.0, "Code Block");
         }
         let at = doc
@@ -111,7 +111,7 @@ fn typing_in_bare_empty_list_item_retains_its_marker() {
             .unwrap()
             .range
             .start;
-        let mut expected = doc.text().to_owned();
+        let mut expected = doc.owned_text();
         expected.insert(at, 'x');
         assert_structural_key_edit(source, at, viem_core::command::Key::Char('x'), &expected);
     }
@@ -138,7 +138,7 @@ fn typing_in_empty_eof_heading_stays_inside_heading() {
             .unwrap()
             .range
             .start;
-        let mut expected = doc.text().to_owned();
+        let mut expected = doc.owned_text();
         expected.insert(at, 'x');
         assert_structural_key_edit(source, at, viem_core::command::Key::Char('x'), &expected);
     }
@@ -167,9 +167,9 @@ fn clearing_empty_heading_closing_hashes_keeps_source_patches_disjoint() {
                 doc.commit_model_transaction(prepared).unwrap();
                 let changed = doc.source_bytes();
                 assert_eq!(changed, encode(&format!("Before{ending}{ending}{ending}{ending}After")), "{heading:?} {encoding:?} {file_format:?}");
-                assert_eq!(doc.text(), "Before\n\nAfter");
+                assert_eq!(doc.owned_text(), "Before\n\nAfter");
                 let reopened = Document::from_bytes_with_file_format(changed.clone(), encoding, Format::Markdown, file_format).unwrap();
-                assert_eq!(reopened.text(), doc.text());
+                assert_eq!(reopened.owned_text(), doc.owned_text());
                 assert!(reopened.projection().blocks().iter().all(|block| block.style.0 == "Paragraph"));
                 assert!(doc.undo()); assert_eq!(doc.source_bytes(), original);
                 assert!(doc.redo()); assert_eq!(doc.source_bytes(), changed);
@@ -186,15 +186,15 @@ fn bare_list_marker_typing_through_document_edits_matches_reopened_source() {
     ] {
         let mut doc = open(source);
         doc.replace(at..at, "X").unwrap();
-        assert_eq!(doc.text(), expected);
+        assert_eq!(doc.owned_text(), expected);
         let saved = doc.source_bytes();
         let fresh = open(std::str::from_utf8(&saved).unwrap());
-        assert_eq!(fresh.text(), expected);
+        assert_eq!(fresh.owned_text(), expected);
         assert!(doc.undo());
         assert_eq!(doc.source_bytes(), source.as_bytes());
         assert!(doc.redo());
         assert_eq!(doc.source_bytes(), saved);
-        assert_eq!(doc.text(), expected);
+        assert_eq!(doc.owned_text(), expected);
     }
 }
 
@@ -211,7 +211,7 @@ fn list_prose_remains_visible_before_indented_block_starts() {
         ),
     ] {
         let doc = open(source);
-        assert_eq!(doc.text(), expected, "{source:?}");
+        assert_eq!(doc.owned_text(), expected, "{source:?}");
         assert_eq!(doc.source_bytes(), source.as_bytes());
     }
 }
@@ -235,7 +235,7 @@ fn parser_setext_headings_keep_ownership_of_list_like_underlines() {
     ] {
         let doc =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
-        assert_eq!(doc.text(), rendered, "{source:?}");
+        assert_eq!(doc.owned_text(), rendered, "{source:?}");
         let heading = doc.projection().blocks().last().unwrap();
         assert_eq!(heading.kind, BlockKind::Heading(2), "{source:?}");
         assert_eq!(heading.style.0, "Heading2");
@@ -275,12 +275,12 @@ fn empty_nested_dash_items_keep_list_ownership_after_keys_and_replacements() {
                     bytes.clone(), encoding, Format::Markdown, file_format,
                 ).unwrap();
                 document.replace(range, replacement).unwrap();
-                assert_eq!(document.text(), expected);
+                assert_eq!(document.owned_text(), expected);
                 let saved = document.source_bytes();
                 let fresh = Document::from_bytes_with_file_format(
                     saved.clone(), encoding, Format::Markdown, file_format,
                 ).unwrap();
-                assert_eq!(fresh.text(), expected);
+                assert_eq!(fresh.owned_text(), expected);
                 assert_eq!(
                     document.projection().blocks().iter().map(|block| (&block.range, &block.attributes)).collect::<Vec<_>>(),
                     fresh.projection().blocks().iter().map(|block| (&block.range, &block.attributes)).collect::<Vec<_>>(),
@@ -295,9 +295,9 @@ fn empty_nested_dash_items_keep_list_ownership_after_keys_and_replacements() {
     let source = "- a\n\n  - b\n- c";
     let mut document = open(source);
     document.replace(2..3, "").unwrap();
-    assert_eq!(document.text(), "a\n\nc");
+    assert_eq!(document.owned_text(), "a\n\nc");
     assert_eq!(document.source_bytes(), b"- a\n\n  - \n- c");
-    assert_eq!(open("- a\n\n  - \n- c").text(), document.text());
+    assert_eq!(open("- a\n\n  - \n- c").owned_text(), document.owned_text());
     assert!(document.undo());
     assert_eq!(document.source_bytes(), source.as_bytes());
     assert!(document.redo());
@@ -307,7 +307,7 @@ fn empty_nested_dash_items_keep_list_ownership_after_keys_and_replacements() {
 #[test]
 fn enter_at_heading_start_keeps_closing_sequence_and_setext_body() {
     for source in ["## foo ##\n", "Foo *bar*\n=========\n"] {
-        let expected = format!("\n{}", open(source).text());
+        let expected = format!("\n{}", open(source).owned_text());
         assert_structural_key_edit(source, 0, viem_core::command::Key::Enter, &expected);
     }
 }
@@ -320,12 +320,12 @@ fn fenced_code_is_one_paragraph_with_literal_internal_breaks() {
         "```\n  first\n\nsecond",
     ] {
         let mut document = open(source);
-        assert_eq!(document.text(), "  first\n\nsecond");
+        assert_eq!(document.owned_text(), "  first\n\nsecond");
         assert_eq!(document.projection().blocks().len(), 1);
         assert_eq!(document.projection().blocks()[0].style.0, "Code Block");
         assert_eq!(document.projection().hard_line_count(), 3);
         let id = document.projection().blocks()[0].id;
-        let at = document.text().find("second").unwrap();
+        let at = document.owned_text().find("second").unwrap();
         document.replace(at..at + 1, "S").unwrap();
         assert_eq!(document.projection().blocks()[0].id, id);
         assert_eq!(document.projection().blocks().len(), 1);
@@ -352,7 +352,7 @@ fn list_continuations_flow_and_ordered_markers_use_list_start() {
         ("- first  \n  explicit\n- second", "first\nexplicit\nsecond"),
     ] {
         let document = open(source);
-        assert_eq!(document.text(), expected, "{source}");
+        assert_eq!(document.owned_text(), expected, "{source}");
         assert_eq!(document.projection().blocks().len(), 2, "{source}");
         assert_eq!(document.projection().list_structure().lists.len(), 1);
         assert_eq!(document.source_bytes(), source.as_bytes());
@@ -364,7 +364,7 @@ fn nested_lists_and_second_paragraphs_keep_item_membership() {
     let source = "- first\n  continuation\n\n  second paragraph\n\n  - child\n    more child\n\n  back to first\n- next";
     let document = open(source);
     assert_eq!(
-        document.text(),
+        document.owned_text(),
         "first continuation\nsecond paragraph\nchild more child\nback to first\nnext"
     );
     let blocks = document.projection().blocks();
@@ -403,8 +403,8 @@ fn bullet_spellings_project_canonically_and_edits_keep_original_markers() {
     for marker in ["-", "+", "*"] {
         let source = format!("{marker} first\n{marker} second");
         let mut document = open(&source);
-        assert_eq!(document.text(), "first\nsecond");
-        let at = document.text().find("second").unwrap();
+        assert_eq!(document.owned_text(), "first\nsecond");
+        let at = document.owned_text().find("second").unwrap();
         document.replace(at..at + 1, "S").unwrap();
         assert_eq!(
             document.source_bytes(),
@@ -419,7 +419,7 @@ fn bullet_spellings_project_canonically_and_edits_keep_original_markers() {
 fn fenced_code_inside_a_list_keeps_item_membership_and_literal_indentation() {
     let source = "- item\n\n  ```rust\n    code\n  second\n  ```\n\n  after\n- next";
     let document = open(source);
-    assert_eq!(document.text(), "item\n  code\nsecond\nafter\nnext");
+    assert_eq!(document.owned_text(), "item\n  code\nsecond\nafter\nnext");
     let blocks = document.projection().blocks();
     assert_eq!(blocks.len(), 4);
     assert_eq!(blocks[1].style.0, "Code Block");
@@ -451,7 +451,7 @@ fn large_code_paragraph_edits_keep_regional_work_and_identity() {
     );
     let mut document = open(&source);
     let paragraph = document.projection().blocks()[0].id;
-    let at = document.text().find("code 18000").unwrap();
+    let at = document.owned_text().find("code 18000").unwrap();
     let prepared = document
         .prepare_model_request(ModelRequest::ApplyTextEdits {
             document: document.id(),
@@ -484,7 +484,7 @@ fn list_body_edits_preserve_normalized_ordinals_and_continuation_identity() {
             .map(|block| block.kind.clone())
             .collect::<Vec<_>>();
         let at = document
-            .text()
+            .owned_text()
             .find(if source.starts_with('3') {
                 "second"
             } else {
@@ -525,7 +525,7 @@ fn ordered_list_enter_renumbers_siblings_and_undo_restores_literal_markers() {
     for source in ["3. first\n1. second", "- parent\n\n  3) first\n  1) second"] {
         let mut core = Core::new(open(source));
         let view = core.add_view(MockTextMeasurementProvider::new(), 240.0, 180.0);
-        let at = core.document().text().find("first").unwrap() + 5;
+        let at = core.document().owned_text().find("first").unwrap() + 5;
         core.handle(
             view,
             CoreEvent::PlaceCursor {
@@ -544,7 +544,7 @@ fn ordered_list_enter_renumbers_siblings_and_undo_restores_literal_markers() {
             .unwrap();
         core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape)))
             .unwrap();
-        assert!(core.document().text().contains("first\nadded\nsecond"));
+        assert!(core.document().owned_text().contains("first\nadded\nsecond"));
         let ordinals = core
             .document()
             .projection()
@@ -582,7 +582,7 @@ fn code_enter_at_body_end_preserves_one_paragraph_and_exact_undo() {
     ] {
         let mut core = Core::new(open(source));
         let view = core.add_view(MockTextMeasurementProvider::new(), 120.0, 180.0);
-        let at = core.document().text().find("code").unwrap() + 4;
+        let at = core.document().owned_text().find("code").unwrap() + 4;
         core.handle(
             view,
             CoreEvent::PlaceCursor {
@@ -608,9 +608,9 @@ fn code_enter_at_body_end_preserves_one_paragraph_and_exact_undo() {
         core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape)))
             .unwrap();
         assert!(
-            core.document().text().contains("code\nnext"),
+            core.document().owned_text().contains("code\nnext"),
             "{}",
-            core.document().text()
+            core.document().owned_text()
         );
         if source.starts_with('-') {
             assert!(String::from_utf8_lossy(&core.document().source_bytes())
@@ -625,7 +625,7 @@ fn code_enter_at_body_end_preserves_one_paragraph_and_exact_undo() {
             1
         );
         assert!(blocks.iter().any(|block| block.style.0 == "Code Block"
-            && core.document().text()[block.range.clone()] == *"code\nnext"));
+            && core.document().owned_text()[block.range.clone()] == *"code\nnext"));
         core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Char('u'))))
             .unwrap();
         assert_eq!(core.document().source_bytes(), source.as_bytes());
@@ -636,11 +636,11 @@ fn code_enter_at_body_end_preserves_one_paragraph_and_exact_undo() {
 fn assigning_paragraph_style_retains_list_container_without_source_regeneration() {
     let source = "+ First\n+ second\n\nTail";
     let mut document = open(source);
-    let end = document.text().find("\nTail").unwrap();
+    let end = document.owned_text().find("\nTail").unwrap();
     document
         .set_paragraph_style(0..end, viem_core::document::StyleId::from("Heading2"))
         .unwrap();
-    assert_eq!(document.text(), "First\nsecond\nTail");
+    assert_eq!(document.owned_text(), "First\nsecond\nTail");
     assert_eq!(document.source_bytes(), b"+ ## First\n+ ## second\n\nTail");
     assert!(document.undo());
     assert_eq!(document.source_bytes(), source.as_bytes());
@@ -665,8 +665,8 @@ fn decorated_labels_are_absent_from_text_and_empty_item_boundaries_keep_source()
             let bytes = encode(encoding, source);
             let mut document =
                 Document::from_bytes(bytes.clone(), encoding, Format::Markdown).unwrap();
-            assert!(!document.text().contains(['+', ')']));
-            let end = document.text().len();
+            assert!(!document.owned_text().contains(['+', ')']));
+            let end = document.text_len();
             assert!(document.projection().blocks().iter().any(|block| matches!(
                 block.kind,
                 BlockKind::ListItem {
@@ -679,7 +679,7 @@ fn decorated_labels_are_absent_from_text_and_empty_item_boundaries_keep_source()
                 document.source_bytes(),
                 encode(encoding, &format!("{source}Added"))
             );
-            assert!(document.text().ends_with("Added"));
+            assert!(document.owned_text().ends_with("Added"));
             assert!(document.undo());
             assert_eq!(document.source_bytes(), bytes);
         }
@@ -691,15 +691,15 @@ fn list_type_changes_are_source_only_and_do_not_remove_literal_body_prefixes() {
     use viem_core::document::ListStyle;
     let source = "+ \\- literal\n+ Second";
     let mut document = open(source);
-    let before = document.text().to_owned();
+    let before = document.owned_text();
     assert_eq!(before, "- literal\nSecond");
     document
         .set_list_style(0..before.len(), Some(ListStyle::Numbered))
         .unwrap();
-    assert_eq!(document.text(), before);
+    assert_eq!(document.owned_text(), before);
     assert_eq!(document.source_bytes(), b"1. \\- literal\n2. Second");
     document.set_list_style(0..before.len(), None).unwrap();
-    assert_eq!(document.text(), before);
+    assert_eq!(document.owned_text(), before);
     assert_eq!(document.source_bytes(), b"\\- literal\n\nSecond");
     assert!(document.undo());
     assert!(document.undo());
@@ -713,7 +713,7 @@ fn late_decorated_item_edit_is_regional_and_retains_label_metadata() {
         .collect::<Vec<_>>()
         .join("\n");
     let mut document = open(&source);
-    let at = document.text().find("Body 9000").unwrap();
+    let at = document.owned_text().find("Body 9000").unwrap();
     let prepared = document
         .prepare_model_request(ModelRequest::ApplyTextEdits {
             document: document.id(),
@@ -760,7 +760,7 @@ fn decorated_markdown_list_delete_and_put_keep_body_registers_and_source_ownersh
             core.handle(view, CoreEvent::Input(InputEvent::key(ch)))
                 .unwrap_or_else(|error| panic!("{keys}: {error:?}"));
         }
-        assert_eq!(core.document().text(), expected, "{keys}");
+        assert_eq!(core.document().owned_text(), expected, "{keys}");
         let register = core.command_state(view).unwrap().register('"').unwrap();
         assert!(!register.text.contains(')'), "{keys}: {}", register.text);
         assert_eq!(
@@ -842,9 +842,9 @@ fn linewise_delete_owns_hidden_label_but_character_delete_preserves_empty_item()
 fn empty_labels_without_source_spacing_accept_text_and_undo_exactly() {
     for source in ["-", "+", "*", "01)"] {
         let mut document = open(source);
-        assert_eq!(document.text(), "");
+        assert_eq!(document.owned_text(), "");
         document.insert(0, "Body").unwrap();
-        assert_eq!(document.text(), "Body");
+        assert_eq!(document.owned_text(), "Body");
         assert_eq!(document.source_bytes(), format!("{source} Body").as_bytes());
         assert!(document.undo());
         assert_eq!(document.source_bytes(), source.as_bytes());

@@ -41,7 +41,7 @@ fn every_legal_deletion_range_preserves_markdown_projection() {
         let doc =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
-        let text = doc.text().to_owned();
+        let text = doc.owned_text();
         for start in 0..text.len() {
             for end in start + 1..=text.len() {
                 if doc.text_point(start).is_err() || doc.text_point(end).is_err() {
@@ -96,7 +96,7 @@ fn visual_x_across_wrapped_physical_lines_keeps_register_and_exact_undo() {
         Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
     let mut core = Core::new(document);
     let view = core.add_view(MockTextMeasurementProvider::new(), 120., 500.);
-    let text = core.document().text().to_owned();
+    let text = core.document().owned_text();
     for character in "v3j".chars() {
         key(&mut core, view, Key::Char(character));
     }
@@ -107,7 +107,7 @@ fn visual_x_across_wrapped_physical_lines_keeps_register_and_exact_undo() {
     for character in "\"ax".chars() {
         key(&mut core, view, Key::Char(character));
     }
-    assert_eq!(core.document().text(), expected);
+    assert_eq!(core.document().owned_text(), expected);
     assert_eq!(
         core.command_state(view)
             .unwrap()
@@ -120,7 +120,7 @@ fn visual_x_across_wrapped_physical_lines_keeps_register_and_exact_undo() {
     assert_eq!(
         Document::from_bytes(saved.clone(), Encoding::Utf8, Format::Markdown)
             .unwrap()
-            .text(),
+            .owned_text(),
         expected
     );
     key(&mut core, view, Key::Char('u'));
@@ -155,7 +155,7 @@ fn normal_x_removes_final_code_grapheme_and_insert_backspace_uses_same_policy() 
             } else {
                 key(&mut core, view, Key::Char('x'));
             }
-            assert_eq!(core.document().text(), "left  right");
+            assert_eq!(core.document().owned_text(), "left  right");
             assert_eq!(core.document().source_bytes(), b"left  right");
             key(&mut core, view, Key::Char('u'));
             assert_eq!(core.document().source_bytes(), source.as_bytes());
@@ -178,8 +178,8 @@ fn text_and_backtick_replacements_across_code_boundaries_are_representable() {
         let doc =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
-        for start in 0..=doc.text().len() {
-            for end in start..=doc.text().len() {
+        for start in 0..=doc.text_len() {
+            for end in start..=doc.text_len() {
                 for replacement in ["x", " ", "`"] {
                     let result = doc.prepare_model_request(ModelRequest::ApplyTextEdits {
                         document: doc.id(),
@@ -260,13 +260,13 @@ fn code_repairs_preserve_source_bytes_encodings_line_endings_and_history() {
                     format,
                 )
                 .unwrap();
-                let start = document.text().find(selected).unwrap();
+                let start = document.owned_text().find(selected).unwrap();
                 let range = start..start + selected.len();
                 let expected = format!(
                     "{}{}{}",
-                    &document.text()[..range.start],
+                    &document.owned_text()[..range.start],
                     replacement,
-                    &document.text()[range.end..]
+                    &document.owned_text()[range.end..]
                 );
                 let prepared = document
                     .prepare_model_request(ModelRequest::ApplyTextEdits {
@@ -291,7 +291,7 @@ fn code_repairs_preserve_source_bytes_encodings_line_endings_and_history() {
                     new_at += untouched + patch.replacement().len();
                 }
                 assert_eq!(&original[old_at..], &after[new_at..]);
-                assert_eq!(document.text(), expected);
+                assert_eq!(document.owned_text(), expected);
                 assert_eq!(
                     Document::from_bytes_with_file_format(
                         after.clone(),
@@ -300,7 +300,7 @@ fn code_repairs_preserve_source_bytes_encodings_line_endings_and_history() {
                         format
                     )
                     .unwrap()
-                    .text(),
+                    .owned_text(),
                     expected
                 );
                 assert!(document.undo());
@@ -317,7 +317,7 @@ fn disjoint_deletions_that_empty_one_code_span_commit_atomically() {
     let original = b"before **`abcd`** after";
     let mut document =
         Document::from_bytes(original.to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
-    let at = document.text().find("abcd").unwrap();
+    let at = document.owned_text().find("abcd").unwrap();
     document
         .apply_model_request(ModelRequest::ApplyTextEdits {
             document: document.id(),
@@ -328,7 +328,7 @@ fn disjoint_deletions_that_empty_one_code_span_commit_atomically() {
             ],
         })
         .unwrap();
-    assert_eq!(document.text(), "before  after");
+    assert_eq!(document.owned_text(), "before  after");
     assert!(document.undo());
     assert_eq!(document.source_bytes(), original);
     assert!(!document.undo());

@@ -21,7 +21,7 @@ fn main(){
   println!("PARSE {:?}",Parser::new_ext(source,Options::ENABLE_TABLES).collect::<Vec<_>>());
   for format in [Format::Markdown] {
    let d=std::panic::catch_unwind(|| Document::from_bytes(source.as_bytes().to_vec(),Encoding::Utf8,format));
-   match d { Ok(Ok(d))=>println!("VIEM {:?} {:?} {:?}",format,d.text(),d.projection().blocks().iter().map(|b|(&b.range,&b.kind,&b.style,b.quote_depth)).collect::<Vec<_>>()),Ok(Err(e))=>println!("FAIL {e:?}"),Err(_)=>println!("PANIC") }
+   match d { Ok(Ok(d))=>println!("VIEM {:?} {:?} {:?}",format,d.owned_text(),d.projection().blocks().iter().map(|b|(&b.range,&b.kind,&b.style,b.quote_depth)).collect::<Vec<_>>()),Ok(Err(e))=>println!("FAIL {e:?}"),Err(_)=>println!("PANIC") }
   }
  }
 }

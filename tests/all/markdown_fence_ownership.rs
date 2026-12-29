@@ -37,11 +37,11 @@ fn key_edit(source: &str, at: usize, keys: &[Key], expected: &str) {
             );
         }
     }
-    assert_eq!(core.document().text(), expected, "{source:?}");
+    assert_eq!(core.document().owned_text(), expected, "{source:?}");
     let saved = core.document().source_bytes();
     let reopened = Document::from_bytes(saved.clone(), Encoding::Utf8, Format::Markdown).unwrap();
     assert_eq!(
-        reopened.text(),
+        reopened.owned_text(),
         expected,
         "saved {:?}",
         String::from_utf8_lossy(&saved)
@@ -76,7 +76,7 @@ fn key_edit(source: &str, at: usize, keys: &[Key], expected: &str) {
     )
     .unwrap();
     assert_eq!(core.document().source_bytes(), saved);
-    assert_eq!(core.document().text(), expected);
+    assert_eq!(core.document().owned_text(), expected);
 }
 
 #[test]
@@ -144,7 +144,7 @@ fn assert_split_fences(document: &Document) {
         ("### Other GitHub features", true),
         ("Following prose.", true),
     ] {
-        let at = document.text().find(text).unwrap();
+        let at = document.owned_text().find(text).unwrap();
         let block = projection
             .blocks()
             .iter()
@@ -195,7 +195,7 @@ fn an_indented_block_after_an_unclosed_quoted_fence_has_its_own_owner() {
         let source = ">```\n    code\n```\n# literal heading";
         let document =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, format).unwrap();
-        let at = document.text().find("code").unwrap();
+        let at = document.owned_text().find("code").unwrap();
         let block = document
             .projection()
             .blocks()
@@ -236,11 +236,11 @@ fn quoting_a_fence_preserves_trailing_blank_code_lines() {
                 let b = Document::from_bytes(quoted.as_bytes().to_vec(), Encoding::Utf8, format)
                     .unwrap();
                 if format == Format::Markdown {
-                    assert_eq!(a.text(), b.text());
+                    assert_eq!(a.owned_text(), b.owned_text());
                 }
                 let mut core = Core::new(a);
                 let view = core.add_view(MockTextMeasurementProvider::new(), 700., 500.);
-                let at = core.document().text().find("code").unwrap();
+                let at = core.document().owned_text().find("code").unwrap();
                 core.handle(
                     view,
                     CoreEvent::PlaceCursor {
@@ -302,11 +302,11 @@ fn opening_a_paragraph_inside_quoted_code_keeps_its_closer_in_the_quote() {
         let view = core.add_view(MockTextMeasurementProvider::new(), 700., 500.);
         core.handle_with_layout(view, CoreEvent::Input(InputEvent::key('o')))
             .unwrap();
-        assert_eq!(core.document().text(), "code\n\nnext", "{source}");
+        assert_eq!(core.document().owned_text(), "code\n\nnext", "{source}");
         let saved = core.document().source_bytes();
         let reopened =
             Document::from_bytes(saved.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-        assert_eq!(reopened.text(), core.document().text());
+        assert_eq!(reopened.owned_text(), core.document().owned_text());
         assert_eq!(reopened.projection().blocks()[0].quote_depth, 1);
         assert_eq!(reopened.projection().blocks()[0].style.0, "Code Block");
         core.handle(
@@ -348,7 +348,7 @@ fn empty_list_owned_fence_materializes_body_before_its_preserved_closer() {
                 replacement.replace('\n', &format!("\n{continuation}"))
             );
             assert_eq!(document.source_bytes(), expected.as_bytes());
-            assert_eq!(document.text(), format!("Before\n{replacement}\nAfter"));
+            assert_eq!(document.owned_text(), format!("Before\n{replacement}\nAfter"));
             let code = document
                 .projection()
                 .blocks()
@@ -360,7 +360,7 @@ fn empty_list_owned_fence_materializes_body_before_its_preserved_closer() {
             let saved = document.source_bytes();
             let reopened =
                 Document::from_bytes(saved.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-            assert_eq!(reopened.text(), document.text());
+            assert_eq!(reopened.owned_text(), document.owned_text());
             assert_eq!(
                 reopened
                     .projection()

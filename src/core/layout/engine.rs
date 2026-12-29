@@ -9543,7 +9543,7 @@ mod tests {
             .layout_hard_line_region_cancellable(
                 document.id(),
                 document.revision(),
-                &document.text()[line_range.clone()],
+                &document.owned_text()[line_range.clone()],
                 line_range.start,
                 std::slice::from_ref(&line_range),
                 hard_line,
@@ -9851,7 +9851,7 @@ mod tests {
             .relayout_styled_text(
                 document.id(),
                 document.revision(),
-                document.text(),
+                &document.owned_text(),
                 styles.clone(),
                 &mut view,
             )
@@ -9868,7 +9868,7 @@ mod tests {
             .relayout_styled_text(
                 document.id(),
                 document.revision(),
-                document.text(),
+                &document.owned_text(),
                 styles.clone(),
                 &mut view,
             )
@@ -9880,7 +9880,7 @@ mod tests {
             .relayout_styled_text(
                 document.id(),
                 document.revision(),
-                document.text(),
+                &document.owned_text(),
                 styles.clone(),
                 &mut view,
             )
@@ -9893,7 +9893,7 @@ mod tests {
             .relayout_styled_text(
                 document.id(),
                 document.revision(),
-                document.text(),
+                &document.owned_text(),
                 styles.clone(),
                 &mut view,
             )
@@ -9908,7 +9908,7 @@ mod tests {
             .relayout_styled_text(
                 document.id(),
                 document.revision(),
-                document.text(),
+                &document.owned_text(),
                 styles.clone(),
                 &mut view,
             )
@@ -9922,7 +9922,7 @@ mod tests {
             .relayout_styled_text(
                 document.id(),
                 document.revision(),
-                document.text(),
+                &document.owned_text(),
                 styles.clone(),
                 &mut view,
             )
@@ -9943,7 +9943,7 @@ mod tests {
             .relayout_styled_text(
                 document.id(),
                 document.revision(),
-                document.text(),
+                &document.owned_text(),
                 styles.clone(),
                 &mut view,
             )
@@ -9960,7 +9960,7 @@ mod tests {
             .relayout_styled_text(
                 document.id(),
                 document.revision(),
-                document.text(),
+                &document.owned_text(),
                 styles,
                 &mut view,
             )
@@ -9995,7 +9995,7 @@ mod tests {
                     .relayout_styled_text(
                         document.id(),
                         document.revision(),
-                        document.text(),
+                        &document.owned_text(),
                         styles.clone(),
                         &mut view,
                     )
@@ -10040,7 +10040,7 @@ mod tests {
             .layout_hard_line_region_cancellable(
                 document.id(),
                 document.revision(),
-                document.text(),
+                &document.owned_text(),
                 0,
                 std::slice::from_ref(&line),
                 0,
@@ -10065,7 +10065,7 @@ mod tests {
             .layout_hard_line_region_cancellable(
                 document.id(),
                 document.revision(),
-                document.text(),
+                &document.owned_text(),
                 0,
                 std::slice::from_ref(&line),
                 0,
@@ -10114,7 +10114,7 @@ mod tests {
             FileFormat::Mac,
         )
         .unwrap();
-        assert_eq!(document.text(), "alpha\nliteral\nomega\ninside");
+        assert_eq!(document.owned_text(), "alpha\nliteral\nomega\ninside");
         assert_eq!(document.line_count(), 2);
 
         let mut engine = LayoutEngine::new(crate::layout::MockTextMeasurementProvider::new());
@@ -10144,7 +10144,7 @@ mod tests {
             .relayout_styled_text(
                 document.id(),
                 document.revision(),
-                document.text(),
+                &document.owned_text(),
                 styles,
                 &mut raw_view,
             )
@@ -10206,14 +10206,14 @@ mod tests {
             paragraph_style,
             None,
         )];
-        let styles = resolve_fixture_styles(document.text(), &blocks, &sheet);
+        let styles = resolve_fixture_styles(&document.owned_text(), &blocks, &sheet);
         let mut engine = LayoutEngine::new(crate::layout::MockTextMeasurementProvider::new());
         let mut view = ViewLayout::new(120.0, 300.0);
         engine
             .relayout_styled_text(
                 document.id(),
                 document.revision(),
-                document.text(),
+                &document.owned_text(),
                 styles.clone(),
                 &mut view,
             )
@@ -10261,7 +10261,7 @@ mod tests {
             .relayout_styled_text(
                 document.id(),
                 document.revision(),
-                document.text(),
+                &document.owned_text(),
                 end_aligned.clone(),
                 &mut view,
             )
@@ -10274,7 +10274,7 @@ mod tests {
             .relayout_styled_text(
                 document.id(),
                 document.revision(),
-                document.text(),
+                &document.owned_text(),
                 end_aligned,
                 &mut view,
             )
@@ -10724,7 +10724,7 @@ mod tests {
         document.delete(3..19).unwrap();
         engine.relayout(&document, &mut view).unwrap();
         let expected_count = document
-            .text()
+            .owned_text()
             .bytes()
             .filter(|byte| *byte == b'\n')
             .count()
@@ -11144,7 +11144,7 @@ mod tests {
             .layout_hard_line_region_cancellable(
                 document.id(),
                 document.revision(),
-                document.text(),
+                &document.owned_text(),
                 0,
                 std::slice::from_ref(&hard_line_range),
                 0,
@@ -11166,7 +11166,7 @@ mod tests {
             .layout_hard_line_region_cancellable(
                 document.id(),
                 document.revision(),
-                document.text(),
+                &document.owned_text(),
                 0,
                 std::slice::from_ref(&hard_line_range),
                 0,
@@ -11188,7 +11188,7 @@ mod tests {
             regional_engine.layout_hard_line_region_cancellable(
                 document.id(),
                 document.revision(),
-                document.text(),
+                &document.owned_text(),
                 0,
                 std::slice::from_ref(&hard_line_range),
                 0,

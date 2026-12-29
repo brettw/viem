@@ -84,9 +84,9 @@ fn host_commands_run_inside_scripts_with_one_undo_unit() {
     let outcome = ex(&mut core, view, "s/alpha/ALPHA/ | 2s/beta/BETA/ | echo getline(1) getline(2)");
     assert_eq!(status(&outcome), CommandStatus::Complete);
     assert_eq!(messages(&outcome), vec!["ALPHA BETA".to_string()]);
-    assert_eq!(core.document().text(), "ALPHA\nBETA\n");
+    assert_eq!(core.document().owned_text(), "ALPHA\nBETA\n");
     press(&mut core, view, InputEvent::Key(Key::Char('u')));
-    assert_eq!(core.document().text(), "alpha\nbeta\n");
+    assert_eq!(core.document().owned_text(), "alpha\nbeta\n");
 }
 
 #[test]
@@ -94,11 +94,11 @@ fn editor_builtins_change_lines_and_cursor() {
     let (mut core, view) = editor("one\ntwo\nthree\n");
     let outcome = ex(&mut core, view, "call setline(2, 'TWO') | call append(3, ['four', 'five']) | call cursor(4, 2)");
     assert_eq!(status(&outcome), CommandStatus::Complete, "{outcome:?}");
-    assert_eq!(core.document().text(), "one\nTWO\nthree\nfour\nfive\n");
+    assert_eq!(core.document().owned_text(), "one\nTWO\nthree\nfour\nfive\n");
     let outcome = ex(&mut core, view, "echo line('.') col('.')");
     assert_eq!(messages(&outcome), vec!["4 2".to_string()]);
     press(&mut core, view, InputEvent::Key(Key::Char('u')));
-    assert_eq!(core.document().text(), "one\ntwo\nthree\n");
+    assert_eq!(core.document().owned_text(), "one\ntwo\nthree\n");
 }
 
 #[test]
@@ -106,7 +106,7 @@ fn execute_normal_runs_as_a_nested_replay_and_the_script_resumes() {
     let (mut core, view) = editor("abc\n");
     let outcome = ex(&mut core, view, "exe 'normal! x' | let g:after = getline(1) | echo g:after");
     assert_eq!(status(&outcome), CommandStatus::Complete, "{outcome:?}");
-    assert_eq!(core.document().text(), "bc\n");
+    assert_eq!(core.document().owned_text(), "bc\n");
     assert_eq!(messages(&outcome), vec!["bc".to_string()]);
 }
 
@@ -136,7 +136,7 @@ fn source_runs_files_through_the_engine() {
     let (mut core, view) = editor("line\n");
     let outcome = ex(&mut core, view, &format!("source {}", path.display()));
     assert_eq!(status(&outcome), CommandStatus::Complete, "{outcome:?}");
-    assert_eq!(core.document().text(), "result 5\n");
+    assert_eq!(core.document().owned_text(), "result 5\n");
     // Functions defined by the file remain available to later lines.
     let outcome = ex(&mut core, view, "echo Bump(1)");
     assert_eq!(messages(&outcome), vec!["6".to_string()]);
@@ -156,7 +156,7 @@ fn mapping_commands_accept_abbreviated_names_attributes_and_leader() {
     let outcome = ex(&mut core, view, "nno <silent> <Leader>d dw");
     assert_eq!(status(&outcome), CommandStatus::Complete, "{outcome:?}");
     keys(&mut core, view, ",d");
-    assert_eq!(core.document().text(), "two\n");
+    assert_eq!(core.document().owned_text(), "two\n");
     let outcome = ex(&mut core, view, "nmap ,");
     assert_eq!(messages(&outcome), vec!["n  ,d          * dw".to_string()]);
     let outcome = ex(&mut core, view, "echo maparg(',d', 'n') maparg(',d', 'n', 0, 1).silent hasmapto('dw', 'n')");
@@ -172,10 +172,10 @@ fn expr_mappings_evaluate_when_typed_and_keep_the_count() {
     let (mut core, view) = editor("abcdef\n");
     ex(&mut core, view, "nnoremap <expr> X v:count ? 'x' : \"A!\\<Esc>\"");
     keys(&mut core, view, "X");
-    assert_eq!(core.document().text(), "abcdef!\n");
+    assert_eq!(core.document().owned_text(), "abcdef!\n");
     keys(&mut core, view, "0");
     keys(&mut core, view, "2X");
-    assert_eq!(core.document().text(), "cdef!\n");
+    assert_eq!(core.document().owned_text(), "cdef!\n");
 }
 
 #[test]
@@ -186,7 +186,7 @@ fn cmd_mappings_run_without_leaving_insert_mode() {
     press(&mut core, view, InputEvent::Key(Key::Function { number: 2, modifiers: 0 }));
     keys(&mut core, view, "x");
     press(&mut core, view, InputEvent::Key(Key::Escape));
-    assert_eq!(core.document().text(), "xtext\n");
+    assert_eq!(core.document().owned_text(), "xtext\n");
     let outcome = ex(&mut core, view, "echo g:seen");
     assert_eq!(messages(&outcome), vec!["i".to_string()]);
 }
@@ -197,7 +197,7 @@ fn nowait_mappings_do_not_wait_for_longer_left_sides() {
     ex(&mut core, view, "nnoremap <nowait> Q x");
     ex(&mut core, view, "nnoremap Qa dd");
     keys(&mut core, view, "Q");
-    assert_eq!(core.document().text(), "bc\n");
+    assert_eq!(core.document().owned_text(), "bc\n");
 }
 
 #[test]
@@ -209,10 +209,10 @@ fn insert_abbreviations_expand_after_typed_words_only() {
     assert_eq!(status(&outcome), CommandStatus::Complete, "{outcome:?}");
     keys(&mut core, view, "isay teh steh ddate.");
     press(&mut core, view, InputEvent::Key(Key::Escape));
-    assert_eq!(core.document().text(), "say the steh today.\n");
+    assert_eq!(core.document().owned_text(), "say the steh today.\n");
     // One undo removes the whole insertion, expansions included.
     keys(&mut core, view, "u");
-    assert_eq!(core.document().text(), "\n");
+    assert_eq!(core.document().owned_text(), "\n");
     let outcome = ex(&mut core, view, "iab");
     assert_eq!(messages(&outcome), vec!["i  teh           the\ni  ddate       * 'today'".to_string()]);
 }
@@ -223,7 +223,7 @@ fn command_line_abbreviations_expand_before_execution() {
     ex(&mut core, view, "cnoreabbrev W s/one/two/");
     let outcome = ex(&mut core, view, "W");
     assert_eq!(status(&outcome), CommandStatus::Complete, "{outcome:?}");
-    assert_eq!(core.document().text(), "two\n");
+    assert_eq!(core.document().owned_text(), "two\n");
 }
 
 #[test]
@@ -291,12 +291,12 @@ fn vim9_source_and_legacy_calls_use_the_same_editor_transactions() {
     let (mut core, view) = editor("before\n");
     let outcome = ex(&mut core, view, &format!("source {}", path.display()));
     assert_eq!(status(&outcome), CommandStatus::Complete, "{outcome:?}");
-    assert_eq!(core.document().text(), "first 1\n");
+    assert_eq!(core.document().owned_text(), "first 1\n");
     let outcome = ex(&mut core, view, "echo Vim9Update('second ')");
     assert_eq!(status(&outcome), CommandStatus::Complete, "{outcome:?}");
-    assert_eq!(core.document().text(), "second 2\n");
+    assert_eq!(core.document().owned_text(), "second 2\n");
     press(&mut core, view, InputEvent::Key(Key::Char('u')));
-    assert_eq!(core.document().text(), "first 1\n");
+    assert_eq!(core.document().owned_text(), "first 1\n");
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -307,7 +307,7 @@ fn getline_keeps_carriage_returns_that_the_file_format_reads_as_content() {
     assert_eq!(messages(&outcome), vec!["2 13 last".to_string()]);
     // Round-tripping the value leaves the authored CR in place.
     ex(&mut core, view, "call setline(1, getline(1))");
-    assert_eq!(core.document().text(), "x\r\nlast");
+    assert_eq!(core.document().owned_text(), "x\r\nlast");
 
     let document =
         Document::from_bytes_with_file_format(b"x\r\ny\n".to_vec(), Encoding::Utf8, Format::PlainText, FileFormat::Dos).unwrap();
@@ -322,12 +322,12 @@ fn line_values_spell_nul_as_lf_without_splitting_lines() {
     let (mut core, view) = editor("one\ntwo\nthree\n");
     let outcome = ex(&mut core, view, "call setline(1, \"a\\nb\") | echo line('$') strlen(getline(1)) char2nr(getline(1)[1])");
     assert_eq!(messages(&outcome), vec!["3 3 10".to_string()]);
-    assert_eq!(core.document().text(), "a\0b\ntwo\nthree\n");
+    assert_eq!(core.document().owned_text(), "a\0b\ntwo\nthree\n");
     let outcome = ex(&mut core, view, "call append(1, [\"c\\nd\"]) | echo line('$') string(getline(2))");
     assert_eq!(messages(&outcome), vec!["4 'c\nd'".to_string()]);
-    assert_eq!(core.document().text(), "a\0b\nc\0d\ntwo\nthree\n");
+    assert_eq!(core.document().owned_text(), "a\0b\nc\0d\ntwo\nthree\n");
     keys(&mut core, view, "u");
-    assert_eq!(core.document().text(), "a\0b\ntwo\nthree\n");
+    assert_eq!(core.document().owned_text(), "a\0b\ntwo\nthree\n");
 }
 
 #[test]
@@ -424,7 +424,7 @@ fn vim9_functions_compile_ex_commands_by_their_own_grammar() {
     let (mut core, view) = editor("before\n");
     let outcome = ex(&mut core, view, &format!("source {}", path.display()));
     assert_eq!(status(&outcome), CommandStatus::Complete, "{outcome:?}");
-    assert_eq!(core.document().text(), "[new](z)\n");
+    assert_eq!(core.document().owned_text(), "[new](z)\n");
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -486,7 +486,7 @@ fn setreg_writes_are_visible_to_later_commands_in_the_same_script() {
         "let @a = 'L1' | call setreg('a', 'word') | put a\ncall setreg('b', 'B1')\ncall setreg('b', 'B2')\nnormal! gg\"bp\n",
     );
     assert_eq!(status(&outcome), CommandStatus::Complete, "{outcome:?}");
-    assert_eq!(core.document().text(), "oB2ne\nword\n");
+    assert_eq!(core.document().owned_text(), "oB2ne\nword\n");
 }
 
 #[test]
@@ -498,10 +498,10 @@ fn normal_without_a_range_runs_at_the_cursor() {
     );
     assert_eq!(status(&outcome), CommandStatus::Complete, "{outcome:?}");
     assert_eq!(messages(&ex(&mut core, view, "echo g:first g:second")), ["9 15"]);
-    assert_eq!(core.document().text(), "one Xtwo three four\nnext line\n");
+    assert_eq!(core.document().owned_text(), "one Xtwo three four\nnext line\n");
     // A range still starts each line at its beginning.
     ex(&mut core, view, "call cursor(2, 4) | 2normal! iY");
-    assert_eq!(core.document().text(), "one Xtwo three four\nYnext line\n");
+    assert_eq!(core.document().owned_text(), "one Xtwo three four\nYnext line\n");
 }
 
 #[test]
@@ -513,7 +513,7 @@ fn failures_inside_normal_reach_try_and_let_the_script_continue() {
     );
     // The uncaught failure is reported, and the rest of the script runs.
     assert!(matches!(status(&outcome), CommandStatus::Error(text) if text.contains("macro recording")), "{outcome:?}");
-    assert_eq!(core.document().text(), "after 1\n");
+    assert_eq!(core.document().owned_text(), "after 1\n");
 }
 
 #[test]

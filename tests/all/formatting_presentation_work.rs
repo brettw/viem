@@ -29,14 +29,14 @@ fn markdown_inline_toggles_reparse_only_the_selected_paragraph() {
     for format in [Format::Markdown] {
         let source = format!("- First\n- Target words\n\n{}", "Unrelated **bold** paragraph.\n\n".repeat(4_000));
         let mut document = Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, format).unwrap();
-        let at = document.text().find("Target").unwrap();
+        let at = document.owned_text().find("Target").unwrap();
         let (_, work) = measure_document_work(|| document.set_semantic_style(at..at + 6, SemanticInlineStyle::Strong, true).unwrap());
         assert_eq!(work.full_projection_candidates, 0, "{format:?}: {work:?}");
         assert_eq!(work.source_full_materializations, 0, "{format:?}: {work:?}");
         assert!(work.source_decoded_bytes < 2048, "{format:?}: {work:?}");
         let styled = document.source_bytes();
         let reopened = Document::from_bytes(styled.clone(), Encoding::Utf8, format).unwrap();
-        assert_eq!(document.text(), reopened.text());
+        assert_eq!(document.owned_text(), reopened.owned_text());
         assert_eq!(document.projection().style_spans(), reopened.projection().style_spans());
         assert!(document.undo());
         assert_eq!(document.source_bytes(), source.as_bytes());

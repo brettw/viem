@@ -93,7 +93,7 @@ fn all_contiguous_line_selections_delete_like_plain_text_and_round_trip() {
     for &(format, source) in FIXTURES {
         let document =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, format).unwrap();
-        let text = document.text().to_owned();
+        let text = document.owned_text();
         let starts = std::iter::once(0)
             .chain(text.match_indices('\n').map(|(at, _)| at + 1))
             .collect::<Vec<_>>();
@@ -141,8 +141,8 @@ fn all_contiguous_line_selections_delete_like_plain_text_and_round_trip() {
                             continue;
                         }
                         let after = core.document().source_bytes();
-                        let visible = core.document().text().replace('\u{a0}', " ");
-                        let expected = plain.document().text().replace('\u{a0}', " ");
+                        let visible = core.document().owned_text().replace('\u{a0}', " ");
+                        let expected = plain.document().owned_text().replace('\u{a0}', " ");
                         if visible != expected {
                             failures.push(format!(
                                 "{case}: expected {expected:?}, got {visible:?}; source={:?}",
@@ -168,7 +168,7 @@ fn all_contiguous_line_selections_delete_like_plain_text_and_round_trip() {
                         );
                         let reopened =
                             Document::from_bytes(after.clone(), Encoding::Utf8, format).unwrap();
-                        assert_eq!(reopened.text(), core.document().text(), "{case}");
+                        assert_eq!(reopened.owned_text(), core.document().owned_text(), "{case}");
                         if after != source.as_bytes() {
                             key(&mut core, view, Key::Escape).unwrap();
                             key(&mut core, view, Key::Char('u')).unwrap();
@@ -213,7 +213,7 @@ const ROW_FIXTURES: &[&str] = &[
 /// Selected lines disappear, except that cells in partially selected rows
 /// are cleared in place.
 fn expected_line_deletion(document: &Document, anchor: usize, cursor: usize) -> String {
-    let text = document.text();
+    let text = document.owned_text();
     let mut lines = Vec::new();
     let mut start = 0;
     for (at, _) in text.match_indices('\n') {
@@ -251,7 +251,7 @@ fn line_selections_crossing_tables_delete_exactly_the_selected_rows() {
     let mut checked = 0;
     for &source in ROW_FIXTURES {
         let (probe, _) = editor(source.as_bytes(), Format::Markdown);
-        let text = probe.document().text().to_owned();
+        let text = probe.document().owned_text();
         let starts = std::iter::once(0)
             .chain(text.match_indices('\n').map(|(at, _)| at + 1))
             .collect::<Vec<_>>();
@@ -275,15 +275,15 @@ fn line_selections_crossing_tables_delete_exactly_the_selected_rows() {
                             continue;
                         }
                         let after = core.document().source_bytes();
-                        let visible = core.document().text().replace('\u{a0}', " ");
+                        let visible = core.document().owned_text().replace('\u{a0}', " ");
                         let expected = expected.unwrap().replace('\u{a0}', " ");
                         if visible != expected {
                             failures.push(format!("{case}: expected {expected:?}, got {visible:?}; source={:?}", String::from_utf8_lossy(&after)));
                             continue;
                         }
                         let reopened = Document::from_bytes(after.clone(), Encoding::Utf8, Format::Markdown).unwrap();
-                        if reopened.text() != core.document().text() {
-                            failures.push(format!("{case}: reopened {:?} != {:?}", reopened.text(), core.document().text()));
+                        if reopened.owned_text() != core.document().owned_text() {
+                            failures.push(format!("{case}: reopened {:?} != {:?}", reopened.owned_text(), core.document().owned_text()));
                             continue;
                         }
                         if after != source.as_bytes() {
@@ -305,7 +305,7 @@ fn line_selections_crossing_tables_delete_exactly_the_selected_rows() {
 
 fn delete_rows_and_check_undo(source: &str, from: &str, extra_lines: usize) -> String {
     let (mut core, view) = editor(source.as_bytes(), Format::Markdown);
-    let start = core.document().text().find(from).unwrap();
+    let start = core.document().owned_text().find(from).unwrap();
     delete_lines(&mut core, view, start, extra_lines, false, None, Key::Char('d')).unwrap();
     let after = String::from_utf8(core.document().source_bytes()).unwrap();
     key(&mut core, view, Key::Char('u')).unwrap();

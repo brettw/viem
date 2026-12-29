@@ -1404,6 +1404,11 @@ impl Document {
         self.state().has_bom
     }
 
+    /// Copy the complete formatted text without caching it in the snapshot.
+    pub fn owned_text(&self) -> String {
+        self.state().projection.owned_text()
+    }
+
     pub fn text(&self) -> &str {
         self.state().projection.text()
     }
@@ -3183,7 +3188,7 @@ mod tests {
             .attach_history_restoration(node, HistoryRestoration::new(first, second))
             .unwrap();
         assert!(document.undo() && document.undo());
-        assert_eq!(document.text(), "one");
+        assert_eq!(document.owned_text(), "one");
     }
 
     #[test]
@@ -3260,7 +3265,7 @@ mod tests {
         )
         .unwrap();
         document.replace(1..4, "i").unwrap();
-        assert_eq!(document.text(), "hio");
+        assert_eq!(document.owned_text(), "hio");
         assert_eq!(document.source_bytes(), b"\xef\xbb\xbfhio");
     }
 
@@ -3293,7 +3298,7 @@ mod tests {
         )
         .unwrap();
         le.replace(1..2, "😀").unwrap();
-        assert_eq!(le.text(), "a😀");
+        assert_eq!(le.owned_text(), "a😀");
         assert_eq!(
             le.source_bytes(),
             [0xff, 0xfe, b'a', 0, 0x3d, 0xd8, 0x00, 0xde]
@@ -3315,10 +3320,10 @@ mod tests {
         let mut document =
             Document::from_bytes(original.clone(), Encoding::Utf8, Format::PlainText).unwrap();
         assert_eq!(document.file_format(), FileFormat::Dos);
-        assert_eq!(document.text(), "one\ntwo\n");
+        assert_eq!(document.owned_text(), "one\ntwo\n");
         assert_eq!(document.source_bytes(), original);
         document.insert(3, "\nnew").unwrap();
-        assert_eq!(document.text(), "one\nnew\ntwo\n");
+        assert_eq!(document.owned_text(), "one\nnew\ntwo\n");
         assert_eq!(document.source_bytes(), b"one\r\nnew\r\ntwo\r\n");
     }
 
@@ -3347,7 +3352,7 @@ mod tests {
                     Document::from_bytes_with_file_format(bytes, encoding, format, FileFormat::Mac)
                         .unwrap();
 
-                assert_eq!(document.text(), "a\nb\nc");
+                assert_eq!(document.owned_text(), "a\nb\nc");
                 assert_eq!(document.line_count(), 2);
                 assert_eq!(document.line_start(0), Some(0));
                 assert_eq!(document.line_end(0), Some(1));
@@ -3375,7 +3380,7 @@ mod tests {
                     .map(|line| document.projection().hard_line_id(line).unwrap())
                     .collect::<Vec<_>>();
                 document.replace(2..3, "B").unwrap();
-                assert_eq!(document.text(), "a\nB\nc");
+                assert_eq!(document.owned_text(), "a\nB\nc");
                 assert_eq!(document.line_count(), 2);
                 assert_eq!(
                     (0..document.line_count())
@@ -3384,7 +3389,7 @@ mod tests {
                     line_ids
                 );
                 assert!(document.undo());
-                assert_eq!(document.text(), "a\nb\nc");
+                assert_eq!(document.owned_text(), "a\nb\nc");
                 assert_eq!(
                     (0..document.line_count())
                         .map(|line| document.projection().hard_line_id(line).unwrap())
@@ -3409,7 +3414,7 @@ mod tests {
         let before_ids = (0..ambiguous.line_count())
             .map(|line| ambiguous.projection().hard_line_id(line).unwrap())
             .collect::<Vec<_>>();
-        assert_eq!(ambiguous.text(), "a\nb\nc");
+        assert_eq!(ambiguous.owned_text(), "a\nb\nc");
         assert!(matches!(
             ambiguous.set_file_format(FileFormat::Unix),
             Err(DocumentError::LineEndingConversionWouldReinterpretContent)
@@ -3435,7 +3440,7 @@ mod tests {
             .map(|line| safe.projection().hard_line_id(line).unwrap())
             .collect::<Vec<_>>();
         safe.set_file_format(FileFormat::Unix).unwrap();
-        assert_eq!(safe.text(), "a\nb\n");
+        assert_eq!(safe.owned_text(), "a\nb\n");
         assert_eq!(safe.line_count(), 3);
         assert_eq!(
             (0..safe.line_count())
@@ -3515,7 +3520,7 @@ mod tests {
         );
 
         document.insert(0, "z").unwrap();
-        assert_eq!(snapshot.text(), "a\nb\n");
+        assert_eq!(snapshot.owned_text(), "a\nb\n");
         assert_eq!(snapshot.line(0).unwrap().content_range(), 0..1);
         assert_eq!(
             document.validate_hard_line_snapshot(&snapshot),
@@ -3651,7 +3656,7 @@ mod tests {
                 );
                 let committed = document.commit_model_transaction(prepared).unwrap();
 
-                assert_eq!(document.text(), "a\nb\nca\nb\nc");
+                assert_eq!(document.owned_text(), "a\nb\nca\nb\nc");
                 assert_eq!(document.projection().hard_break_offsets(), vec![1, 6]);
                 assert_eq!(committed.text_position_map().source_revision(), Revision(0));
                 assert_eq!(committed.text_position_map().target_revision(), Revision(1));
@@ -3692,7 +3697,7 @@ mod tests {
         markdown
             .insert_formatted_payload(markdown.text_len(), payload)
             .unwrap();
-        assert_eq!(markdown.text(), "before*literal*\n# title");
+        assert_eq!(markdown.owned_text(), "before*literal*\n# title");
         assert_eq!(markdown.source_bytes(), b"before\\*literal*\n\n\\# title");
 
         let mut unix = Document::from_bytes_with_file_format(
@@ -3723,7 +3728,7 @@ mod tests {
             FileFormat::Mac,
         )
         .unwrap();
-        assert_eq!(document.text(), "a\nb");
+        assert_eq!(document.owned_text(), "a\nb");
         assert_eq!(document.line_count(), 1);
 
         let marked =
@@ -3731,7 +3736,7 @@ mod tests {
         document
             .replace_with_formatted_payload(1..2, marked)
             .unwrap();
-        assert_eq!(document.text(), "a\nb");
+        assert_eq!(document.owned_text(), "a\nb");
         assert_eq!(document.line_count(), 2);
         assert_eq!(document.source_bytes(), b"a\rb");
 
@@ -3740,7 +3745,7 @@ mod tests {
         document
             .replace_with_formatted_payload(1..2, literal)
             .unwrap();
-        assert_eq!(document.text(), "a\nb");
+        assert_eq!(document.owned_text(), "a\nb");
         assert_eq!(document.line_count(), 1);
         assert_eq!(document.source_bytes(), b"a\nb");
         assert!(document.undo());
@@ -3785,7 +3790,7 @@ mod tests {
         let mut document =
             Document::from_bytes(source.clone(), Encoding::Utf8, Format::Markdown).unwrap();
         assert_eq!(document.source_bytes(), source);
-        assert_eq!(document.text(), "Hello world!");
+        assert_eq!(document.owned_text(), "Hello world!");
         assert_eq!(
             document.projection().blocks()[0].kind,
             BlockKind::Heading(1)
@@ -3793,7 +3798,7 @@ mod tests {
         assert_eq!(document.projection().style_spans().len(), 1);
 
         document.replace(6..11, "earth").unwrap();
-        assert_eq!(document.text(), "Hello earth!");
+        assert_eq!(document.owned_text(), "Hello earth!");
         assert_eq!(document.source_bytes(), b"# Hello **earth**!\n");
     }
 
@@ -3810,7 +3815,7 @@ mod tests {
                 .set_list_style(0..10, Some(ListStyle::Bullet))
                 .unwrap();
             assert_eq!(
-                document.text(),
+                document.owned_text(),
                 if format == Format::Markdown {
                     "alpha\nbeta\nthird"
                 } else {
@@ -3849,7 +3854,7 @@ mod tests {
                 )
                 .unwrap();
             assert_eq!(
-                document.text(),
+                document.owned_text(),
                 if format == Format::Markdown {
                     "alpha\nbeta\nthird"
                 } else {
@@ -3859,7 +3864,7 @@ mod tests {
             document
                 .set_list_style(0..if format == Format::Markdown { 10 } else { 16 }, None)
                 .unwrap();
-            assert_eq!(document.text(), "alpha\nbeta\nthird");
+            assert_eq!(document.owned_text(), "alpha\nbeta\nthird");
             assert!(document.undo());
             assert!(document.undo());
             assert!(document.undo());
@@ -3882,7 +3887,8 @@ mod tests {
             document.source_bytes(),
             b"- **bold**\n\n  - child\n\n- # Heading"
         );
-        assert_eq!(document.text(), "bold\nchild\nHeading");
+        let text = document.owned_text();
+        assert_eq!(text, "bold\nchild\nHeading");
         assert_eq!(
             document.projection().blocks()[1].kind,
             BlockKind::ListItem {
@@ -3894,11 +3900,9 @@ mod tests {
                 marker_is_decoration: true
             }
         );
+        let child = text.find("child").unwrap();
         document
-            .set_list_style(
-                document.text().find("child").unwrap()..document.text().find("child").unwrap(),
-                Some(ListStyle::Numbered),
-            )
+            .set_list_style(child..child, Some(ListStyle::Numbered))
             .unwrap();
         assert_eq!(
             document.source_bytes(),
@@ -3911,7 +3915,7 @@ mod tests {
         let mut document =
             Document::from_bytes(b"plain".to_vec(), Encoding::Utf8, Format::Markdown).unwrap();
         document.insert(5, " *literal*").unwrap();
-        assert_eq!(document.text(), "plain *literal*");
+        assert_eq!(document.owned_text(), "plain *literal*");
         assert_eq!(document.source_bytes(), b"plain \\*literal*");
     }
 
@@ -3932,10 +3936,10 @@ mod tests {
             }
             let original = bytes.clone();
             let mut document = Document::from_bytes(bytes, encoding, Format::Markdown).unwrap();
-            assert_eq!(document.text(), "Hé x");
+            assert_eq!(document.owned_text(), "Hé x");
             assert_eq!(document.source_bytes(), original);
             document.replace(4..5, "y").unwrap();
-            assert_eq!(document.text(), "Hé y");
+            assert_eq!(document.owned_text(), "Hé y");
             assert_eq!(document.projection().style_spans().len(), 1);
         }
     }
@@ -3947,7 +3951,7 @@ mod tests {
         document
             .set_semantic_style(5..9, SemanticInlineStyle::Strong, true)
             .unwrap();
-        assert_eq!(document.text(), "make bold");
+        assert_eq!(document.owned_text(), "make bold");
         assert_eq!(document.source_bytes(), b"make **bold**");
         assert_eq!(document.projection().style_spans()[0].range, 5..9);
         assert!(document.undo());
@@ -3971,9 +3975,9 @@ mod tests {
         document
             .apply_edits(vec![TextEdit::new(0..3, "1"), TextEdit::new(8..13, "3")])
             .unwrap();
-        assert_eq!(document.text(), "1 two 3");
+        assert_eq!(document.owned_text(), "1 two 3");
         assert!(document.undo());
-        assert_eq!(document.text(), "one two three");
+        assert_eq!(document.owned_text(), "one two three");
     }
 
     #[test]
@@ -4003,7 +4007,7 @@ mod tests {
             MappingOutcome::Exact(anchor) if anchor.offset() == 5
         ));
         assert!(document.undo(), "the two commits still form one undo unit");
-        assert_eq!(document.text(), "a\nmiddle\na");
+        assert_eq!(document.owned_text(), "a\nmiddle\na");
     }
 
     #[test]
@@ -4044,7 +4048,7 @@ mod tests {
         });
         let inner = result.unwrap();
 
-        assert_eq!(document.text(), "XYb!");
+        assert_eq!(document.owned_text(), "XYb!");
         assert_eq!(inner.source_revision(), Revision(0));
         assert_eq!(inner.target_revision(), Revision(1));
         assert_eq!(
@@ -4068,7 +4072,7 @@ mod tests {
             4
         );
         assert!(document.undo());
-        assert_eq!(document.text(), "ab");
+        assert_eq!(document.owned_text(), "ab");
         assert!(!document.undo());
     }
 
@@ -4079,7 +4083,7 @@ mod tests {
             .apply_edits(vec![TextEdit::new(1..4, "x"), TextEdit::new(3..5, "y")])
             .unwrap_err();
         assert_eq!(error, DocumentError::OverlappingEdits);
-        assert_eq!(document.text(), "abcdef");
+        assert_eq!(document.owned_text(), "abcdef");
         assert_eq!(document.revision(), Revision(0));
     }
 
@@ -4093,12 +4097,12 @@ mod tests {
         assert_eq!(document.revision(), ab_revision);
         assert!(document.undo());
         document.insert(1, "x").unwrap();
-        assert_eq!(document.text(), "ax");
+        assert_eq!(document.owned_text(), "ax");
         assert!(document.undo());
         assert_eq!(document.redo_branch_count(), 2);
         assert!(document.select_redo_branch(0));
         assert!(document.redo());
-        assert_eq!(document.text(), "ab");
+        assert_eq!(document.owned_text(), "ab");
     }
 
     #[test]
@@ -4109,9 +4113,9 @@ mod tests {
         document.insert(1, "b").unwrap();
         document.insert(2, "c").unwrap();
         document.end_edit_group();
-        assert_eq!(document.text(), "abc");
+        assert_eq!(document.owned_text(), "abc");
         assert!(document.undo());
-        assert_eq!(document.text(), "");
+        assert_eq!(document.owned_text(), "");
         assert!(!document.undo());
     }
 
@@ -4124,7 +4128,7 @@ mod tests {
             FileFormat::Unix,
         )
         .unwrap();
-        assert_eq!(document.text(), "\r\nrest");
+        assert_eq!(document.owned_text(), "\r\nrest");
 
         let lines = document.hard_line_snapshot();
         assert!(lines.is_grapheme_boundary(1));
@@ -4147,10 +4151,10 @@ mod tests {
         assert_eq!(separator.break_offsets(), &[0]);
 
         document.insert(1, "x").unwrap();
-        assert_eq!(document.text(), "\rx\nrest");
+        assert_eq!(document.owned_text(), "\rx\nrest");
         assert_eq!(document.source_bytes(), b"\rx\nrest");
         document.delete(0..1).unwrap();
-        assert_eq!(document.text(), "x\nrest");
+        assert_eq!(document.owned_text(), "x\nrest");
     }
 
     #[test]
@@ -4184,7 +4188,7 @@ mod tests {
         let mut document =
             Document::from_bytes(b"a\nb\n".to_vec(), Encoding::Utf8, Format::PlainText).unwrap();
         document.set_file_format(FileFormat::Dos).unwrap();
-        assert_eq!(document.text(), "a\nb\n");
+        assert_eq!(document.owned_text(), "a\nb\n");
         assert_eq!(document.source_bytes(), b"a\r\nb\r\n");
         assert!(document.undo());
         assert_eq!(document.source_bytes(), b"a\nb\n");
@@ -4360,7 +4364,7 @@ mod tests {
             Format::Markdown,
         )
         .unwrap();
-        assert_eq!(document.text(), "bold\n*");
+        assert_eq!(document.owned_text(), "bold\n*");
         let map = |offset, affinity| {
             document.map_source_point(document.source_point(offset).unwrap(), affinity)
         };
@@ -4720,8 +4724,7 @@ mod tests {
                 TextEdit::new(1..1, "\u{301}"),
             ])
             .unwrap();
-        assert_eq!(joined.text(), "a\u{301}b");
-        assert_eq!(joined.projection().text_tree().flatten(), joined.text());
+        assert_eq!(joined.owned_text(), "a\u{301}b");
 
         let mut invalid = Document::new("a\u{301}tail");
         let before_invalid = invalid.projection().clone();
@@ -4826,7 +4829,7 @@ mod tests {
         let reopened =
             Document::from_bytes(document.source_bytes(), Encoding::Utf8, Format::PlainText)
                 .unwrap();
-        assert_eq!(document.text(), reopened.text());
+        assert_eq!(document.owned_text(), reopened.owned_text());
         assert_same_provenance_mapping(&document, &reopened);
         assert_eq!(
             document.state().source_hard_lines,
@@ -4851,7 +4854,7 @@ mod tests {
                 let bytes = encoding.encode_fragment(source_text).unwrap();
                 let mut document =
                     Document::from_bytes(bytes, encoding, format).expect("test source decodes");
-                let start = document.text().find("second").unwrap();
+                let start = document.owned_text().find("second").unwrap();
                 let request = ModelRequest::ApplyTextEdits {
                     document: document.id(),
                     revision: document.revision(),
@@ -4871,7 +4874,7 @@ mod tests {
 
                 let reopened = Document::from_bytes(document.source_bytes(), encoding, format)
                     .expect("regional candidate remains reopenable");
-                assert_eq!(document.text(), reopened.text(), "{format:?} {encoding:?}");
+                assert_eq!(document.owned_text(), reopened.owned_text(), "{format:?} {encoding:?}");
                 assert_same_provenance_mapping(&document, &reopened);
                 assert_eq!(
                     document.projection().style_spans(),
@@ -4894,7 +4897,7 @@ mod tests {
                 .encode_fragment("first\n\u{feff}second\nthird")
                 .unwrap();
             let mut document = Document::from_bytes(bytes, encoding, Format::PlainText).unwrap();
-            let start = document.text().find("second").unwrap();
+            let start = document.owned_text().find("second").unwrap();
             let request = ModelRequest::ApplyTextEdits {
                 document: document.id(),
                 revision: document.revision(),
@@ -4907,7 +4910,7 @@ mod tests {
             );
             document.commit_model_transaction(prepared).unwrap();
             assert_eq!(
-                document.text(),
+                document.owned_text(),
                 "first\n\u{feff}changed\nthird",
                 "{encoding:?}"
             );
@@ -5076,7 +5079,7 @@ mod tests {
         document
             .transfer_hard_lines(HardLineTransfer::Move, 1..2, 0)
             .unwrap();
-        assert_eq!(document.text(), "two\none\nthree");
+        assert_eq!(document.owned_text(), "two\none\nthree");
         assert!(matches!(
             document.resolve_text_anchor(anchor).unwrap(),
             MappingOutcome::Moved(point) if point.offset() == 1

@@ -30,7 +30,7 @@ fn structural_batches_keep_empty_insertions_before_same_start_replacements() {
             document
                 .apply_edits(edits)
                 .unwrap_or_else(|error| panic!("{source}: {error:?}"));
-            assert_eq!(document.text(), expected);
+            assert_eq!(document.owned_text(), expected);
             assert!(document.undo());
             assert_eq!(document.source_bytes(), source.as_bytes());
         }

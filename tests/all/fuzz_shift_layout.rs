@@ -104,7 +104,7 @@ fn counted_outdent_changes_only_the_requested_source_lines() {
     assert_eq!(core.command_state(view).unwrap().cursor(), 0);
     assert_cursor_is_materialized(&core, view);
     let reopened = document(&expected, Format::Code);
-    assert_eq!(reopened.text(), core.document().text());
+    assert_eq!(reopened.owned_text(), core.document().owned_text());
     key(&mut core, view, Key::Char('u'));
     assert_eq!(core.document().source_bytes(), source.as_bytes());
     key(&mut core, view, Key::Ctrl('r'));

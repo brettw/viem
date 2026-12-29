@@ -10,13 +10,14 @@ use viem_core::document::{BlockKind, Format, SemanticInlineStyle, StyleApplicati
 
 fn list_levels(editor: &Editor) -> Vec<(String, u8, bool)> {
     let document = editor.document();
+    let text = document.owned_text();
     document
         .projection()
         .blocks()
         .iter()
         .filter_map(|block| match block.kind {
             BlockKind::ListItem { level, ordered, .. } => {
-                Some((document.text()[block.range.clone()].to_owned(), level, ordered))
+                Some((text[block.range.clone()].to_owned(), level, ordered))
             }
             _ => None,
         })
@@ -92,7 +93,7 @@ fn a_hyphen_typed_before_item_text_stays_in_the_same_item() {
     let mut editor = Editor::open("- a\n- b", Format::Markdown);
     editor.place_at("b");
     editor.type_keys("i- ");
-    assert_eq!(editor.document().text(), "a\n- b");
+    assert_eq!(editor.document().owned_text(), "a\n- b");
     assert_eq!(list_levels(&editor), vec![("a".into(), 0, false), ("- b".into(), 0, false)]);
     assert_reopens_as_displayed(editor.document(), "marker before body text");
 }
@@ -116,9 +117,9 @@ fn block_punctuation_after_line_content_is_not_escaped() {
     }
     // A heading's closing sequence is syntax: a typed trailing `#` stays text.
     let mut editor = Editor::open("# Title", Format::Markdown);
-    editor.place(editor.document().text().len());
+    editor.place(editor.document().text_len());
     editor.type_keys("a #");
-    assert_eq!(editor.document().text(), "Title #");
+    assert_eq!(editor.document().owned_text(), "Title #");
     assert_reopens_as_displayed(editor.document(), "heading closing sequence");
 }
 
@@ -170,7 +171,7 @@ const REPORT: &str = "## Work\n\n- **Tests:** pass.\n- **Memory:** two limits fa
 /// Outside quotes, pasted blocks leave the destination's lists.
 fn assert_report_structure(editor: &Editor, context: &str) {
     let document = editor.document();
-    let text = document.text();
+    let text = document.owned_text();
     let blocks = document.projection().blocks();
     let block = |needle: &str| blocks.iter()
         .find(|block| text[block.range.clone()] == *needle)
@@ -204,7 +205,7 @@ fn pasted_markdown_blocks_keep_their_own_top_level_structure() {
     ] {
         let mut editor = Editor::open(source, Format::Markdown);
         editor.type_keys("i");
-        let at = editor.document().text().find(needle).unwrap() + offset;
+        let at = editor.document().owned_text().find(needle).unwrap() + offset;
         editor.place(at);
         editor.paste_plain(REPORT);
         let context = format!("{source:?} at {needle:?}+{offset}");
@@ -222,7 +223,7 @@ fn a_partial_pasted_paragraph_joins_the_destination_inline() {
     editor.type_keys("i");
     editor.place_at("world");
     editor.paste_plain("**bold** text ");
-    assert_eq!(editor.document().text(), "Hello bold text world");
+    assert_eq!(editor.document().owned_text(), "Hello bold text world");
     assert_eq!(editor.document().projection().blocks().len(), 1);
     assert!(editor.document().projection().style_spans().iter().any(|span| span.range == (6..10)
         && span.application == StyleApplication::Semantic(SemanticInlineStyle::Strong)));
@@ -237,7 +238,7 @@ fn a_partial_pasted_paragraph_joins_the_destination_inline() {
     editor.place_at("world");
     editor.paste_plain("first\n\n## Middle\n\nlast ");
     assert_eq!(editor.source(), "Hello first\n\n## Middle\n\nlast world");
-    assert_eq!(editor.document().text(), "Hello first\nMiddle\nlast world");
+    assert_eq!(editor.document().owned_text(), "Hello first\nMiddle\nlast world");
     assert_reopens_as_displayed(editor.document(), "joined edges");
 }
 
@@ -251,7 +252,7 @@ fn code_destinations_keep_pasted_markdown_literal() {
         editor.type_keys("i");
         editor.place_at(needle);
         editor.paste_plain("**b**\n\n## H");
-        assert_eq!(editor.document().text(), expected_text, "{source:?}");
+        assert_eq!(editor.document().owned_text(), expected_text, "{source:?}");
         assert!(!editor.document().projection().blocks().iter().any(|block| matches!(block.kind, BlockKind::Heading(_))),
             "{source:?}: {:?}", shape(editor.document()));
         assert_reopens_as_displayed(editor.document(), source);
@@ -260,14 +261,14 @@ fn code_destinations_keep_pasted_markdown_literal() {
     let table = "| a | b |\n| - | - |\n| c | d |";
     let mut editor = Editor::open(table, Format::Markdown);
     editor.type_keys("i");
-    editor.place(editor.document().text().find('c').unwrap() + 1);
+    editor.place(editor.document().owned_text().find('c').unwrap() + 1);
     editor.paste_plain("**x** y");
-    assert_eq!(editor.document().text(), "a\nb\ncx y\nd");
+    assert_eq!(editor.document().owned_text(), "a\nb\ncx y\nd");
     let mut editor = Editor::open(table, Format::Markdown);
     editor.type_keys("i");
-    editor.place(editor.document().text().find('c').unwrap() + 1);
+    editor.place(editor.document().owned_text().find('c').unwrap() + 1);
     editor.paste_plain("## H\n\npara");
-    assert_eq!(editor.document().text(), "a\nb\nc## H\n\npara\nd");
+    assert_eq!(editor.document().owned_text(), "a\nb\nc## H\n\npara\nd");
     assert_reopens_as_displayed(editor.document(), "table cell");
 }
 
@@ -276,7 +277,7 @@ fn paste_and_match_style_keeps_every_line_literal() {
     let mut editor = Editor::open("", Format::Markdown);
     editor.type_keys("i");
     editor.paste_matching_style(REPORT);
-    assert_eq!(editor.document().text(), REPORT);
+    assert_eq!(editor.document().owned_text(), REPORT);
     assert!(editor.document().projection().blocks().iter()
         .all(|block| matches!(block.kind, BlockKind::Paragraph) && block.containers.is_empty()));
     assert_reopens_as_displayed(editor.document(), "matching style");
@@ -290,10 +291,10 @@ fn paste_and_match_style_keeps_every_line_literal() {
         editor.place(1);
         editor.type_keys("v");
         editor.paste_matching_style(text);
-        assert_eq!(editor.document().text(), format!("i{text}"), "{text:?}");
+        assert_eq!(editor.document().owned_text(), format!("i{text}"), "{text:?}");
         assert!(editor.document().projection().style_spans().iter()
             .any(|span| span.application == StyleApplication::Semantic(SemanticInlineStyle::Emphasis)
-                && span.range.end == editor.document().text().len()), "{text:?}");
+                && span.range.end == editor.document().text_len()), "{text:?}");
         assert_reopens_as_displayed(editor.document(), text);
     }
 }
@@ -306,7 +307,7 @@ fn normal_and_selected_markdown_paste_follow_native_paste_placement() {
     editor.paste_plain("## Pasted\n");
     assert_eq!(editor.source(), "first\n\n## Pasted\n\nsecond line");
     let state = editor.core.command_state(editor.view).unwrap();
-    assert_eq!((state.mode(), state.cursor()), (Mode::Normal, editor.document().text().find("second").unwrap()));
+    assert_eq!((state.mode(), state.cursor()), (Mode::Normal, editor.document().owned_text().find("second").unwrap()));
 
     // A selection is replaced, ending in Normal with the deletion in `-`.
     let mut editor = Editor::open("keep this and that", Format::Markdown);
@@ -338,7 +339,7 @@ fn a_pasted_flat_list_stays_flat_and_keeps_structural_keys() {
     const LIST: &str = "- Give candidate attempts explicit outcomes.\n- Make a validated regional-proof object.\n- Make whole-store materialization explicit.\n";
     let level = |editor: &Editor, needle: &str| {
         let document = editor.document();
-        let text = document.text();
+        let text = document.owned_text();
         document.projection().blocks().iter()
             .find(|block| text[block.range.clone()].starts_with(needle))
             .and_then(|block| match block.kind { BlockKind::ListItem { level, .. } => Some(level), _ => None })
@@ -347,7 +348,7 @@ fn a_pasted_flat_list_stays_flat_and_keeps_structural_keys() {
     for (source, needle) in [("", ""), ("Intro", "Intro"), ("- one", "one")] {
         let mut editor = Editor::open(source, Format::Markdown);
         editor.type_keys("i");
-        editor.place(editor.document().text().find(needle).unwrap() + needle.len());
+        editor.place(editor.document().owned_text().find(needle).unwrap() + needle.len());
         editor.paste_plain(LIST);
         let context = format!("{source:?}: {:?}", editor.source());
         assert_reopens_as_displayed(editor.document(), &context);
@@ -365,7 +366,7 @@ fn a_pasted_flat_list_stays_flat_and_keeps_structural_keys() {
         assert_eq!(level(&editor, "Make a"), 0, "Backspace unindents {context}");
         editor.key(Key::Backspace);
         let document = editor.document();
-        let text = document.text();
+        let text = document.owned_text();
         assert!(document.projection().blocks().iter()
             .any(|block| text[block.range.clone()].starts_with("Make a") && !matches!(block.kind, BlockKind::ListItem { .. })),
             "Backspace removes top-level list treatment {context}: {:?}", shape(document));
@@ -382,11 +383,11 @@ fn literal_continuation_lines_stay_literal_inside_lists_and_quotes() {
         let mut editor = Editor::open(source, Format::Markdown);
         editor.type_keys("i");
         editor.place_at(needle);
-        let before = editor.document().text().to_owned();
+        let before = editor.document().owned_text();
         let at = before.find(needle).unwrap();
         editor.paste_matching_style(TEXT);
         let context = format!("{source:?}: {:?}", editor.source());
-        assert_eq!(editor.document().text(), format!("{}{TEXT}{}", &before[..at], &before[at..]), "{context}");
+        assert_eq!(editor.document().owned_text(), format!("{}{TEXT}{}", &before[..at], &before[at..]), "{context}");
         assert!(editor.document().projection().style_spans().is_empty(), "{context}");
         assert_reopens_as_displayed(editor.document(), &context);
         let after = editor.source();
@@ -400,9 +401,10 @@ const BLOCKS: &str = "## H\n\npara\n\n- a\n- b\n";
 /// an alert.
 fn pasted_blocks(editor: &Editor) -> Vec<(String, usize, bool)> {
     let document = editor.document();
+    let text = document.owned_text();
     document.projection().blocks().iter()
-        .filter(|block| ["H", "para", "a", "b"].contains(&&document.text()[block.range.clone()]))
-        .map(|block| (document.text()[block.range.clone()].to_owned(), block.quote_depth,
+        .filter(|block| ["H", "para", "a", "b"].contains(&&text[block.range.clone()]))
+        .map(|block| (text[block.range.clone()].to_owned(), block.quote_depth,
             block.containers.first().is_some_and(|member| member.container.alert.is_some())))
         .collect()
 }
@@ -424,7 +426,7 @@ fn pasted_markdown_blocks_go_inside_the_destination_quote() {
     ] {
         let mut editor = Editor::open(source, Format::Markdown);
         editor.type_keys("i");
-        let at = editor.document().text().find(needle).unwrap() + offset;
+        let at = editor.document().owned_text().find(needle).unwrap() + offset;
         editor.place(at);
         editor.paste_plain(BLOCKS);
         let context = format!("{source:?} at {needle:?}+{offset}");
@@ -450,7 +452,7 @@ fn clipboard_register_puts_interpret_markdown_like_native_paste() {
                 put.put_clipboard(&format!("\"{register}P"), text);
                 let context = format!("{source:?} {text:?} {register}");
                 assert_eq!(put.source(), native.source(), "{context}");
-                assert_eq!(put.document().text(), native.document().text(), "{context}");
+                assert_eq!(put.document().owned_text(), native.document().owned_text(), "{context}");
                 assert_reopens_as_displayed(put.document(), &context);
                 let after = put.source();
                 assert_exact_undo_redo(&mut put, source, &after, &context);
@@ -496,12 +498,12 @@ fn pasting_into_code_shows_the_pasted_text_literally() {
     ] {
         for native in [true, false] {
             let mut editor = Editor::open(source, Format::Markdown);
-            let before = editor.document().text().to_owned();
+            let before = editor.document().owned_text();
             let at = before.find("here").unwrap();
             editor.place(at);
             if native { editor.paste_plain(text) } else { editor.put_clipboard("\"*P", text) }
             let context = format!("{source:?} {text:?} native={native}");
-            assert_eq!(editor.document().text(), format!("{}{text}{}", &before[..at], &before[at..]), "{context}");
+            assert_eq!(editor.document().owned_text(), format!("{}{text}{}", &before[..at], &before[at..]), "{context}");
             assert_reopens_as_displayed(editor.document(), &context);
             let after = editor.source();
             assert_exact_undo_redo(&mut editor, source, &after, &context);
@@ -528,7 +530,7 @@ fn spaces_at_the_edges_of_a_pasted_partial_paragraph_stay_visible() {
             }
             let context = format!("{text:?} native={native}");
             assert_eq!(editor.source(), expected, "{context}");
-            assert_eq!(editor.document().text(), shown, "{context}");
+            assert_eq!(editor.document().owned_text(), shown, "{context}");
             assert_reopens_as_displayed(editor.document(), &context);
             assert_exact_undo_redo(&mut editor, "Hello world", expected, &context);
         }

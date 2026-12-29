@@ -630,7 +630,7 @@ mod tests {
             super::super::Format::Markdown,
         )
         .unwrap();
-        assert_eq!(doc.text(), "A\nB\nx\nwide\nline\nshort\n");
+        assert_eq!(doc.owned_text(), "A\nB\nx\nwide\nline\nshort\n");
         let table = &doc.projection().tables()[0];
         assert_eq!(
             table.columns,

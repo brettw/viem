@@ -242,7 +242,7 @@ mod tests {
                 }
                 key(&mut ca, &mut a, Key::Ctrl(alias));
                 key(&mut cb, &mut b, ordinary);
-                assert_eq!(a.text(), b.text(), "{mode} Ctrl-{alias}");
+                assert_eq!(a.owned_text(), b.owned_text(), "{mode} Ctrl-{alias}");
                 assert_eq!(ca.cursor(), cb.cursor());
             }
         }
@@ -257,10 +257,10 @@ mod tests {
             ('[', "\u{1b}"),
             ('c', "\u{3}"),
         ] {
-            let before = document.text().to_owned();
+            let before = document.owned_text();
             key(&mut commands, &mut document, Key::Ctrl('v'));
             key(&mut commands, &mut document, Key::Ctrl(input));
-            assert_eq!(document.text(), before + expected);
+            assert_eq!(document.owned_text(), before + expected);
             assert_eq!(commands.mode(), Mode::Insert);
         }
     }
@@ -297,7 +297,7 @@ mod tests {
                     }
                     let state = core.command_state(view).unwrap();
                     (
-                        core.document().text().to_owned(),
+                        core.document().owned_text(),
                         state.cursor(),
                         state.mode(),
                         state.visual_anchor(),
@@ -349,12 +349,12 @@ mod tests {
                 key(&mut commands, &mut document, input);
             }
             assert_eq!(
-                document.text(),
+                document.owned_text(),
                 if mode == 'i' { "xabcdef" } else { "xbcdef" }
             );
             assert_eq!(commands.mode(), Mode::Normal);
             key(&mut commands, &mut document, Key::Char('u'));
-            assert_eq!(document.text(), "abcdef");
+            assert_eq!(document.owned_text(), "abcdef");
         }
         let mut core = Core::new(Document::new("a\nb"));
         let view = core.add_view(MockTextMeasurementProvider::new(), 200., 100.);
@@ -369,7 +369,7 @@ mod tests {
             core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(input)))
                 .unwrap();
         }
-        assert_eq!(core.document().text(), "xa\nb");
+        assert_eq!(core.document().owned_text(), "xa\nb");
         assert_eq!(core.command_state(view).unwrap().mode(), Mode::Normal);
     }
 
@@ -385,7 +385,7 @@ mod tests {
             assert_eq!(commands.mode(), Mode::Normal, "{prefix}");
             assert_eq!(commands.pending, Pending::None);
             assert_eq!(commands.count, None);
-            assert_eq!(document.text(), "abc");
+            assert_eq!(document.owned_text(), "abc");
         }
         let mut document = Document::new("abc");
         let mut commands = CommandInterpreter::new();
@@ -412,7 +412,7 @@ mod tests {
         assert_eq!(commands.cursor(), 4);
         key(&mut commands, &mut document, Key::Ctrl('v'));
         key(&mut commands, &mut document, Key::WordLeft);
-        assert_eq!(document.text(), "one <C-Left>e\u{301}clair");
+        assert_eq!(document.owned_text(), "one <C-Left>e\u{301}clair");
     }
 
     #[test]
@@ -429,15 +429,15 @@ mod tests {
             core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(input)))
                 .unwrap();
         }
-        assert_eq!(core.document().text(), "xb\nd\nef\ngh");
+        assert_eq!(core.document().owned_text(), "xb\nd\nef\ngh");
         for input in [Key::Char('2'), Key::Char('j'), Key::Char('.')] {
             core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(input)))
                 .unwrap();
         }
-        assert_eq!(core.document().text(), "xb\nd\nxf\nh");
+        assert_eq!(core.document().owned_text(), "xb\nd\nxf\nh");
         core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(Key::Char('u'))))
             .unwrap();
-        assert_eq!(core.document().text(), "xb\nd\nef\ngh");
+        assert_eq!(core.document().owned_text(), "xb\nd\nef\ngh");
     }
 
     #[test]
@@ -468,7 +468,7 @@ mod tests {
         assert_eq!(commands.mode(), Mode::Insert);
         key(&mut commands, &mut document, Key::Char('x'));
         key(&mut commands, &mut document, Key::Escape);
-        assert_eq!(document.text(), "xxabc");
+        assert_eq!(document.owned_text(), "xxabc");
         for prefix in ["\"", "v\""] {
             commands
                 .handle(&mut document, InputEvent::Text(prefix.into()))
@@ -516,7 +516,7 @@ mod tests {
                 assert!(commands.insert_normal_once.is_none());
                 assert_eq!(commands.register('.').unwrap().text, typed);
                 assert_eq!(
-                    core.document().text(),
+                    core.document().owned_text(),
                     expected,
                     "the entry count is not expanded"
                 );
@@ -524,15 +524,15 @@ mod tests {
                 core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(Key::Char('.'))))
                     .unwrap();
                 assert_eq!(
-                    core.document().text(),
+                    core.document().owned_text(),
                     if mode == 'i' { "ababcc" } else { "XYXYef" }
                 );
                 core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(Key::Char('u'))))
                     .unwrap();
-                assert_eq!(core.document().text(), expected);
+                assert_eq!(core.document().owned_text(), expected);
                 core.handle_with_layout(view, CoreEvent::Input(InputEvent::Key(Key::Char('u'))))
                     .unwrap();
-                assert_eq!(core.document().text(), source);
+                assert_eq!(core.document().owned_text(), source);
             }
         }
     }
@@ -549,7 +549,7 @@ mod tests {
         ] {
             key(&mut commands, &mut document, input);
         }
-        assert_eq!(document.text(), "cdef");
+        assert_eq!(document.owned_text(), "cdef");
         assert_eq!(commands.mode(), Mode::Insert);
         assert!(commands.insert_session.is_some());
         assert_eq!(document.edit_group_depth(), 1);

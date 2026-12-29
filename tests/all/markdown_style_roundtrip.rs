@@ -59,8 +59,8 @@ fn clearing_markdown_styles_uses_exact_source_delimiters_in_every_encoding() {
             let expected = encode_source(encoding, cleared_text);
             let mut document =
                 Document::from_bytes(original.clone(), encoding, Format::Markdown).unwrap();
-            let formatted_before = document.text().to_owned();
-            let range_start = document.text().find("Hé").unwrap();
+            let formatted_before = document.owned_text();
+            let range_start = document.owned_text().find("Hé").unwrap();
             let range = range_start..range_start + "Hé".len();
             assert!(document.projection().style_spans().iter().any(|span| {
                 span.range == range && span.application == StyleApplication::Semantic(style)
@@ -86,7 +86,7 @@ fn clearing_markdown_styles_uses_exact_source_delimiters_in_every_encoding() {
             }
 
             document.commit_model_transaction(prepared).unwrap();
-            assert_eq!(document.text(), formatted_before);
+            assert_eq!(document.owned_text(), formatted_before);
             assert_eq!(document.source_bytes(), expected);
             assert!(!document.projection().style_spans().iter().any(|span| {
                 span.range == range && span.application == StyleApplication::Semantic(style)
@@ -94,7 +94,7 @@ fn clearing_markdown_styles_uses_exact_source_delimiters_in_every_encoding() {
 
             assert!(document.undo());
             assert_eq!(document.source_bytes(), original);
-            assert_eq!(document.text(), formatted_before);
+            assert_eq!(document.owned_text(), formatted_before);
             assert!(document.redo());
             assert_eq!(document.source_bytes(), expected);
         }
@@ -112,10 +112,10 @@ fn malformed_styles_reject_and_combined_styles_clear_one_role_atomically() {
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
         let before_source = document.source_bytes();
-        let before_text = document.text().to_owned();
+        let before_text = document.owned_text();
         let before_revision = document.revision();
         let before_history = document.history_status();
-        let start = document.text().find("Hé").unwrap();
+        let start = document.owned_text().find("Hé").unwrap();
         let error = document
             .set_semantic_style(
                 start..start + "Hé".len(),
@@ -125,7 +125,7 @@ fn malformed_styles_reject_and_combined_styles_clear_one_role_atomically() {
             .unwrap_err();
         assert_eq!(error, DocumentError::UnsupportedFormatting);
         assert_eq!(document.source_bytes(), before_source);
-        assert_eq!(document.text(), before_text);
+        assert_eq!(document.owned_text(), before_text);
         assert_eq!(document.revision(), before_revision);
         assert_eq!(document.history_status(), before_history);
     }
@@ -145,7 +145,7 @@ fn malformed_styles_reject_and_combined_styles_clear_one_role_atomically() {
         .range
         .clone();
     let before_source = document.source_bytes();
-    let before_text = document.text().to_owned();
+    let before_text = document.owned_text();
     let before_revision = document.revision();
     let before_history = document.history_status();
     let prepared = document
@@ -158,12 +158,12 @@ fn malformed_styles_reject_and_combined_styles_clear_one_role_atomically() {
         })
         .unwrap();
     assert_eq!(document.source_bytes(), before_source);
-    assert_eq!(document.text(), before_text);
+    assert_eq!(document.owned_text(), before_text);
     assert_eq!(document.revision(), before_revision);
     assert_eq!(document.history_status(), before_history);
     document.commit_model_transaction(prepared).unwrap();
     assert_eq!(document.source_bytes(), "_Hé_".as_bytes());
-    assert_eq!(document.text(), "Hé");
+    assert_eq!(document.owned_text(), "Hé");
     assert!(document
         .projection()
         .style_spans()
@@ -171,7 +171,7 @@ fn malformed_styles_reject_and_combined_styles_clear_one_role_atomically() {
         .any(|span| span.application == StyleApplication::Semantic(SemanticInlineStyle::Emphasis)));
     assert!(document.undo());
     assert_eq!(document.source_bytes(), before_source);
-    assert_eq!(document.text(), before_text);
+    assert_eq!(document.owned_text(), before_text);
 }
 
 #[test]
@@ -210,7 +210,7 @@ fn styling_a_selection_with_punctuation_at_an_edge_keeps_the_text_exact() {
             let context = format!("{encoding:?} {source:?} {range:?} {style:?}");
             let original = encode_source(encoding, source);
             let mut document = Document::from_bytes(original.clone(), encoding, Format::Markdown).unwrap();
-            let text = document.text().to_owned();
+            let text = document.owned_text();
             document
                 .apply_model_request(ModelRequest::SetSemanticStyle {
                     document: document.id(),
@@ -221,7 +221,7 @@ fn styling_a_selection_with_punctuation_at_an_edge_keeps_the_text_exact() {
                 })
                 .unwrap_or_else(|error| panic!("{context}: {error:?}"));
             assert_eq!(document.source_bytes(), encode_source(encoding, expected), "{context}");
-            assert_eq!(document.text(), text, "{context}");
+            assert_eq!(document.owned_text(), text, "{context}");
             assert!(document.projection().style_spans().iter().any(|span|
                 span.range == range && span.application == StyleApplication::Semantic(style)), "{context}");
             let reopened = Document::from_bytes(document.source_bytes(), encoding, Format::Markdown).unwrap();

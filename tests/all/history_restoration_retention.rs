@@ -32,7 +32,7 @@ fn finishing_insert_succeeds_when_retention_promotes_the_edit_to_history_root() 
         let edited_node = core.document().history_status().current.node;
         assert!(core.document().history_status().can_undo);
         input(&mut core, view, InputEvent::Key(Key::Escape));
-        assert_eq!(core.document().text(), "xabc");
+        assert_eq!(core.document().owned_text(), "xabc");
         assert_eq!(core.document().source_bytes(), b"xabc");
         assert_eq!(core.document().revision(), edited_revision);
         assert_eq!(core.document().history_status().current.node, edited_node);

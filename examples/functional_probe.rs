@@ -18,12 +18,12 @@ fn main() {
     if let Some(at) = value["cursor"].as_u64() {
         core.handle(view, CoreEvent::PlaceCursor { document_revision: core.document().revision(), text_offset:at as usize, affinity:viem_core::document::BoundaryAffinity::Downstream, extend_selection:false }).unwrap();
     }
-    println!("{}",json!({"phase":"before","text":core.document().text(),"blocks":format!("{:?}",core.document().projection().blocks()),"provenance":format!("{:?}",core.document().projection().provenance())}));
+    println!("{}",json!({"phase":"before","text":core.document().owned_text(),"blocks":format!("{:?}",core.document().projection().blocks()),"provenance":format!("{:?}",core.document().projection().provenance())}));
     for action in value["actions"].as_array().unwrap_or(&Vec::new()) {
         let input = if let Some(text)=action["text"].as_str() { InputEvent::text(text) } else {
             InputEvent::Key(match action["key"].as_str().unwrap() { "Escape"=>Key::Escape,"Enter"=>Key::Enter,"Backspace"=>Key::Backspace,key=>Key::Char(key.chars().next().unwrap()) })
         };
         let result=core.handle(view,CoreEvent::Input(input));
-        println!("{}",json!({"action":action,"result":format!("{result:?}"),"text":core.document().text(),"source":String::from_utf8_lossy(&core.document().source_bytes()),"cursor":core.command_state(view).unwrap().cursor()}));
+        println!("{}",json!({"action":action,"result":format!("{result:?}"),"text":core.document().owned_text(),"source":String::from_utf8_lossy(&core.document().source_bytes()),"cursor":core.command_state(view).unwrap().cursor()}));
     }
 }

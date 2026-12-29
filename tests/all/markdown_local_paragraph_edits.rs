@@ -40,7 +40,7 @@ fn shape(document: &Document) -> (String, Vec<String>) {
             )
         })
         .collect();
-    (document.text().to_owned(), blocks)
+    (document.owned_text(), blocks)
 }
 
 #[test]
@@ -58,7 +58,7 @@ fn creating_list_items_refreshes_adjacent_list_owners_and_spacing() {
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
         let mut commands = CommandInterpreter::new();
-        let at = document.text().find(target).unwrap();
+        let at = document.owned_text().find(target).unwrap();
         commands.set_cursor(&document, at);
         commands
             .handle(&mut document, InputEvent::key('i'))
@@ -142,7 +142,7 @@ fn ordinary_typing_inside_large_list_keeps_bounded_projection_work() {
     let mut document =
         Document::from_bytes(source.into_bytes(), Encoding::Utf8, Format::Markdown).unwrap();
     let mut commands = CommandInterpreter::new();
-    commands.set_cursor(&document, document.text().find("item 1000").unwrap() + 4);
+    commands.set_cursor(&document, document.owned_text().find("item 1000").unwrap() + 4);
     commands
         .handle(&mut document, InputEvent::key('i'))
         .unwrap();
@@ -172,7 +172,7 @@ fn reparsing_or_emptying_items_refreshes_their_entire_list_context() {
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
         let mut commands = CommandInterpreter::new();
-        commands.set_cursor(&document, document.text().find(target).unwrap());
+        commands.set_cursor(&document, document.owned_text().find(target).unwrap());
         for key in input.chars() {
             commands
                 .handle(&mut document, InputEvent::key(key))
@@ -392,7 +392,7 @@ fn autoformat_refreshes_cached_neighbor_spacing_and_list_decorations() {
         let document =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
-        let at = document.text().find(target).unwrap();
+        let at = document.owned_text().find(target).unwrap();
         let mut cached = Core::new(document);
         let view = cached.add_view(MockTextMeasurementProvider::new(), 240., 1000.);
         // Populate geometry and marker caches before the neighboring paragraph
@@ -454,7 +454,7 @@ fn expanded_list_context_retains_external_reference_definitions() {
                 .unwrap()
                 .range
                 .start;
-            let mut expected = document.text().to_owned();
+            let mut expected = document.owned_text();
             expected.insert(at, 'x');
             if command_entry {
                 let mut commands = CommandInterpreter::new();
@@ -470,7 +470,7 @@ fn expanded_list_context_retains_external_reference_definitions() {
             } else {
                 document.insert(at, "x").unwrap();
             }
-            assert_eq!(document.text(), expected);
+            assert_eq!(document.owned_text(), expected);
             let saved = document.source_bytes();
             assert_eq!(
                 saved,
@@ -485,7 +485,7 @@ fn expanded_list_context_retains_external_reference_definitions() {
                 shape(&fresh),
                 "{reference:?}, command={command_entry}"
             );
-            let all = 0..document.text().len();
+            let all = 0..document.text_len();
             assert_eq!(
                 document.projection().inline_images_for_region(&all),
                 fresh.projection().inline_images_for_region(&all)
@@ -534,7 +534,7 @@ fn splitting_and_joining_independent_paragraphs_stays_regional() {
         Format::Markdown,
     )
     .unwrap();
-    let at = original.text().find("and its second").unwrap();
+    let at = original.owned_text().find("and its second").unwrap();
     let mut core = Core::new(original);
     let view = core.add_view(MockTextMeasurementProvider::new(), 600., 400.);
     core.handle(view, CoreEvent::Input(InputEvent::key('i')))
@@ -594,7 +594,7 @@ fn paragraphs_beside_lists_and_quotes_split_and_join_consistently() {
             Format::Markdown,
         )
         .unwrap();
-        let at = original.text().find("there is").unwrap();
+        let at = original.owned_text().find("there is").unwrap();
         let mut core = Core::new(original);
         let view = core.add_view(MockTextMeasurementProvider::new(), 600., 400.);
         core.handle(view, CoreEvent::Input(InputEvent::key('i')))
@@ -638,7 +638,7 @@ fn enter_after_an_atx_heading_stays_regional_and_setext_stays_consistent() {
             Format::Markdown,
         )
         .unwrap();
-        let at = original.text().find("Section heading").unwrap() + "Section heading".len();
+        let at = original.owned_text().find("Section heading").unwrap() + "Section heading".len();
         let mut core = Core::new(original);
         let view = core.add_view(MockTextMeasurementProvider::new(), 600., 400.);
         core.handle(view, CoreEvent::Input(InputEvent::key('i')))
@@ -691,7 +691,7 @@ fn opening_beside_headings_without_blank_lines_keeps_new_paragraphs_separate() {
         let original =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
-        let at = original.text().find(target).unwrap();
+        let at = original.owned_text().find(target).unwrap();
         let mut core = Core::new(original);
         let view = core.add_view(MockTextMeasurementProvider::new(), 600., 2000.);
         core.handle(
@@ -827,7 +827,7 @@ fn guarded_structural_edits_stay_regional_and_restore_exact_source() {
                 "{label}: suffix changed"
             );
             let fresh = Document::from_bytes(saved.clone(), Encoding::Utf8, format).unwrap();
-            assert_eq!(core.document().text(), fresh.text(), "{label}");
+            assert_eq!(core.document().owned_text(), fresh.owned_text(), "{label}");
             let actual = core.document().projection().blocks();
             let expected = fresh.projection().blocks();
             assert_eq!(actual.len(), expected.len(), "{label}");
@@ -916,7 +916,7 @@ fn structural_reprojection_keeps_separator_pairing_and_empty_owner_carets() {
                     // A valid retained empty caret at an existing text boundary
                     // need not appear in a fresh nonempty projection. When the
                     // owner is empty, its caret contributors must agree exactly.
-                    .filter(|span| document.text().is_empty() || !span.formatted.is_empty())
+                    .filter(|span| document.text_len() == 0 || !span.formatted.is_empty())
                     .collect::<Vec<_>>()
             };
             assert_eq!(
@@ -953,7 +953,7 @@ fn list_editing_reads_only_the_surrounding_lists() {
         Format::Markdown,
     )
     .unwrap();
-    let at = original.text().find("Second item").unwrap() + "Second item".len();
+    let at = original.owned_text().find("Second item").unwrap() + "Second item".len();
     let mut core = Core::new(original);
     let view = core.add_view(MockTextMeasurementProvider::new(), 600., 400.);
     core.handle(view, CoreEvent::Input(InputEvent::key('i')))
@@ -1067,7 +1067,7 @@ fn typing_a_bracket_beside_inert_brackets_stays_literal_despite_the_definition()
     let source = format!("{}[x]: /url\n", document(20, middle));
     let original =
         Document::from_bytes(source.into_bytes(), Encoding::Utf8, Format::Markdown).unwrap();
-    let at = original.text().find(" and after").unwrap();
+    let at = original.owned_text().find(" and after").unwrap();
     let mut core = Core::new(original);
     let view = core.add_view(MockTextMeasurementProvider::new(), 600., 400.);
     core.handle(
@@ -1086,7 +1086,7 @@ fn typing_a_bracket_beside_inert_brackets_stays_literal_despite_the_definition()
     }
     core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Escape)))
         .unwrap();
-    assert!(core.document().text().contains("Before [y] [x] and after."));
+    assert!(core.document().owned_text().contains("Before [y] [x] and after."));
     assert!(String::from_utf8_lossy(&core.document().source_bytes())
         .contains("Before `[y]` \\[x\\] and after."));
     reopens_as_displayed(&core, "typed bracket");

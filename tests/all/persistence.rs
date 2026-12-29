@@ -95,7 +95,7 @@ fn async_save_completion_marks_the_captured_node_not_the_newer_edit() {
         .unwrap();
     let captured_revision = prepared.revision();
 
-    document.insert(document.text().len(), " two").unwrap();
+    document.insert(document.text_len(), " two").unwrap();
     let newest = document.history_status().current;
     assert_ne!(captured, newest);
 
@@ -153,7 +153,7 @@ fn async_completion_does_not_split_a_newer_open_edit_group() {
     assert_eq!(document.history_status().node_count, node_count);
     assert_eq!(document.history_status().save_point, saved_node.node);
     document.try_undo().unwrap();
-    assert_eq!(document.text(), "a");
+    assert_eq!(document.owned_text(), "a");
     assert!(!document.is_dirty());
 }
 
@@ -382,7 +382,7 @@ fn preparation_closes_open_groups_and_core_exposes_separate_prepare_complete_pha
     document.insert(1, "b").unwrap();
     assert_ne!(document.history_status().current, first_edit);
     document.try_undo().unwrap();
-    assert_eq!(document.text(), "a");
+    assert_eq!(document.owned_text(), "a");
     document.complete_artifact_write(prepared.failed()).unwrap();
 
     let mut core = Core::<MockTextMeasurementProvider>::new(Document::new(""));
@@ -410,7 +410,7 @@ fn preparation_closes_open_groups_and_core_exposes_separate_prepare_complete_pha
     ));
     core.handle(view, CoreEvent::Input(InputEvent::Key(Key::Char('u'))))
         .unwrap();
-    assert_eq!(core.document().text(), "a");
+    assert_eq!(core.document().owned_text(), "a");
     assert!(!core.document().is_dirty());
 }
 

@@ -24,7 +24,7 @@ fn assigning_code_joins_adjacent_spans_without_rewriting_their_bodies() {
             let before = encode(source);
             let mut document =
                 Document::from_bytes(before.clone(), encoding, Format::Markdown).unwrap();
-            let text = document.text().to_owned();
+            let text = document.owned_text();
             let strong = document
                 .projection()
                 .style_spans()
@@ -48,7 +48,7 @@ fn assigning_code_joins_adjacent_spans_without_rewriting_their_bodies() {
                 });
             let after = document.source_bytes();
             assert_eq!(after, encode(expected), "{source:?} {encoding:?}");
-            assert_eq!(document.text(), text);
+            assert_eq!(document.owned_text(), text);
             assert_eq!(
                 document
                     .projection()
@@ -70,7 +70,7 @@ fn assigning_code_joins_adjacent_spans_without_rewriting_their_bodies() {
             }
             assert_eq!(&before[old..], &after[new..]);
             let reopened = Document::from_bytes(after.clone(), encoding, Format::Markdown).unwrap();
-            assert_eq!(reopened.text(), text);
+            assert_eq!(reopened.owned_text(), text);
             assert_eq!(reopened.line_count(), document.line_count());
             assert!(document.undo());
             assert_eq!(document.source_bytes(), before);

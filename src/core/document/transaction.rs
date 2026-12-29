@@ -358,7 +358,7 @@ mod prepared_group_reuse_tests {
             document.commit_model_transaction(prepared),
             Err(ModelTransactionError::StaleDocumentState)
         ));
-        assert_eq!(document.text(), "X__word__");
+        assert_eq!(document.owned_text(), "X__word__");
 
         document.begin_edit_group();
         let prepared = document.prepare_model_request(request(&document)).unwrap();
@@ -368,7 +368,7 @@ mod prepared_group_reuse_tests {
             .unwrap();
         document.commit_model_transaction(prepared).unwrap();
         // Intraword underscores are literal in GFM.
-        assert_eq!(document.text(), "X__word__");
+        assert_eq!(document.owned_text(), "X__word__");
 
         let prepared = document.prepare_model_request(request(&document)).unwrap();
         document.insert(0, "new").unwrap();
