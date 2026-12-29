@@ -469,7 +469,15 @@ fn main() {
         sample("serialized_and_marked_saved", started, Some(&document));
         document.replace(1..len - 1, "").unwrap();
         document.set_history_retention_policy(HistoryRetentionPolicy::new(1, usize::MAX));
+        let pruned = document.history_status();
+        assert_eq!(pruned.node_count, 1);
+        assert!(!pruned.can_undo);
+        assert!(!pruned.save_point_retained);
+        // Diff mode still needs the saved source after its undo node is gone.
         sample("large_delete_history_pruned", started, Some(&document));
+        document.mark_saved();
+        assert!(!document.is_dirty());
+        sample("large_delete_resaved", started, Some(&document));
     }
     if operation == "switch" {
         let mut core = Core::new(document);

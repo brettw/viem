@@ -1,5 +1,5 @@
 {
-  "description": "Pinned arm64 release requested-heap regression ceilings for the standard, supplemental, and rich-paste fixtures. Rich-paste operations also bound additional heap and regional work independently of opening. Giant-word view phases require <=48 MiB live and <=64 MiB cumulative peak. Post-pruning live heap must be <=1 MiB. OS RSS is reported but not asserted; these are not total-process memory limits.",
+  "description": "Pinned arm64 release requested-heap regression ceilings for the standard, supplemental, and rich-paste fixtures. Rich-paste operations also bound additional heap and regional work independently of opening. Giant-word view phases require <=48 MiB live and <=64 MiB cumulative peak. After pruning, live heap may include the input size for diff mode's last-saved source plus 1 MiB. Saving the smaller document must bring live heap back to <=1 MiB. OS RSS is reported separately.",
   "cases": [
     {
       "arguments": [
@@ -290,6 +290,10 @@
           "can_undo": true
         },
         "large_delete_history_pruned": {
+          "live_requested_heap_bytes": 105906176,
+          "peak_requested_heap_bytes": 861929472
+        },
+        "large_delete_resaved": {
           "live_requested_heap_bytes": 1048576,
           "peak_requested_heap_bytes": 861929472
         },
@@ -520,6 +524,10 @@
           "can_undo": true
         },
         "large_delete_history_pruned": {
+          "live_requested_heap_bytes": 3048576,
+          "peak_requested_heap_bytes": 242221056
+        },
+        "large_delete_resaved": {
           "live_requested_heap_bytes": 1048576,
           "peak_requested_heap_bytes": 242221056
         },
