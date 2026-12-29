@@ -320,10 +320,7 @@ mod tests {
         assert!(snapshot.rows.iter().all(|row| row.clusters.len() < 6_000));
         assert_eq!(core.current_physical_source_line(id).unwrap(), 2);
         let calls = core.views[&id].engine.provider().request_calls();
-        let text_was_materialized = core
-            .document
-            .projection()
-            .compatibility_text_is_materialized();
+        let work = crate::document::WorkMeasurement::start();
         let bands = core.line_number_regions(id).unwrap();
         assert_eq!(bands.len(), 1);
         assert_eq!(bands[0].source_line, 1);
@@ -332,11 +329,7 @@ mod tests {
         assert!(bands[0].current);
         assert!(!bands[0].estimated);
         assert_eq!(core.views[&id].engine.provider().request_calls(), calls);
-        assert_eq!(
-            core.document.projection().compatibility_text_is_materialized(),
-            text_was_materialized,
-            "a gutter query preserves the materialization state of the preceding cursor path"
-        );
+        work.assert_no_text_flattening();
         assert_eq!(core.document.source_bytes(), source.as_bytes());
     }
 
@@ -384,10 +377,7 @@ mod tests {
         let snapshot = core.layout(id).unwrap().snapshot().unwrap();
         assert!(snapshot.rows.first().unwrap().text_range.start >= first_end);
         let calls = core.views[&id].engine.provider().request_calls();
-        let text_was_materialized = core
-            .document
-            .projection()
-            .compatibility_text_is_materialized();
+        let work = crate::document::WorkMeasurement::start();
         let later = core.line_number_regions(id).unwrap()[0];
         let advance = snapshot.rows[0].height();
         assert_eq!(later.source_line, 1);
@@ -398,12 +388,7 @@ mod tests {
         );
         assert!(later.estimated);
         assert_eq!(core.views[&id].engine.provider().request_calls(), calls);
-        assert_eq!(
-            core.document
-                .projection()
-                .compatibility_text_is_materialized(),
-            text_was_materialized
-        );
+        work.assert_no_text_flattening();
         assert_eq!(core.document.source_bytes(), source.as_bytes());
     }
 
@@ -495,6 +480,7 @@ mod tests {
 
     #[test]
     fn large_document_gutter_queries_reuse_local_layout_without_decoding_or_shaping() {
+        let work = crate::document::WorkMeasurement::start();
         let mut core = Core::new(Document::new("small row\n".repeat(100_000)));
         let view = core.add_view(MockTextMeasurementProvider::new(), 180., 100.);
         core.set_number(view, true).unwrap();
@@ -512,10 +498,7 @@ mod tests {
             core.views[&view].layout.snapshot().unwrap().revision,
             revision
         );
-        assert!(!core
-            .document
-            .projection()
-            .compatibility_text_is_materialized());
+        work.assert_no_text_flattening();
         core.views
             .get_mut(&view)
             .unwrap()

@@ -3681,6 +3681,7 @@ mod tests {
     fn mixed_short_and_giant_viewport_lines_share_text_but_explicit_complete_geometry_does_not() {
         for giant in ["a".repeat(80_000), "word ".repeat(20_000)] {
             let document = Document::new(format!("short\n{giant}\ntail"));
+            let work = crate::document::WorkMeasurement::start();
             let engine = LayoutEngine::new(MockTextMeasurementProvider::new());
             let requirements = inspect_layout_provider(&engine);
             let mut view = ViewLayout::new(120.0, 80.0);
@@ -3699,6 +3700,9 @@ mod tests {
                 request.input,
                 CapturedLayoutInput::UnwrappedViewport { .. }
             ));
+            work.assert_no_text_flattening();
+
+            let work = crate::document::WorkMeasurement::start();
             let complete = LayoutJobRegion::Viewport(
                 ViewportLayoutRegion::new(0..3, 0.0, 80.0)
                     .unwrap()
@@ -3718,7 +3722,9 @@ mod tests {
                 request.captured_text_len(),
                 document.projection().text_tree().byte_len()
             );
-            assert!(!document.projection().compatibility_text_is_materialized());
+            let work = work.finish();
+            assert_eq!(work.formatted_compatibility_materialized_bytes, 0);
+            assert_eq!(work.formatted_full_range_copied_bytes, request.captured_text_len());
         }
     }
 
@@ -3726,6 +3732,7 @@ mod tests {
     fn giant_word_inside_paragraph_captures_tree_for_overflow_continuation() {
         let word_bytes = 2 * 1024 * 1024;
         let document = Document::new(format!("prefix {} tail\nfollowing", "a".repeat(word_bytes)));
+        let work = crate::document::WorkMeasurement::start();
         let mut engine = LayoutEngine::new(MockTextMeasurementProvider::new());
         let requirements = inspect_layout_provider(&engine);
         let mut view = ViewLayout::new(120.0, 80.0);
@@ -3776,7 +3783,7 @@ mod tests {
             }
             _ => panic!("giant word continuation must share the text tree"),
         }
-        assert!(!document.projection().compatibility_text_is_materialized());
+        work.assert_no_text_flattening();
         view.resize(90.0, 80.0);
         assert!(matches!(
             prepare_layout_job(

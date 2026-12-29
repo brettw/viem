@@ -224,6 +224,7 @@ mod tests {
                 Format::Code,
             )
             .unwrap();
+            let work = crate::document::WorkMeasurement::start();
             document.replace(0..0, "X").unwrap();
             let start = prefix.len() + 1;
             let lines = document.hard_line_snapshot();
@@ -233,7 +234,7 @@ mod tests {
             assert_eq!(scan.matching_pair(start + 7, MatchRules::default()), Some(start + 21));
             assert_eq!(scan.matching_pair(start + 21, MatchRules::default()), Some(start + 7));
             assert!(scan.inspected < 100, "{} items", scan.inspected);
-            assert!(!document.projection().compatibility_text_is_materialized());
+            work.assert_no_text_flattening();
         }
     }
     #[test]

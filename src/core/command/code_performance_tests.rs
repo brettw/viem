@@ -2,21 +2,14 @@ use super::*;
 use crate::document::{Encoding, Format};
 
 fn event(commands: &mut CommandInterpreter, document: &mut Document, event: InputEvent) {
-    let previous = document.projection().clone();
+    let work = crate::document::WorkMeasurement::start();
     let output = commands.handle(document, event.clone()).unwrap();
     assert!(
         !matches!(output.status, CommandStatus::Error(_)),
         "{event:?}: {:?}",
         output.status
     );
-    assert!(
-        !previous.compatibility_text_is_materialized(),
-        "{event:?} flattened its input snapshot"
-    );
-    assert!(
-        !document.projection().compatibility_text_is_materialized(),
-        "{event:?} flattened its result snapshot"
-    );
+    work.assert_no_text_flattening();
 }
 
 #[test]
@@ -25,8 +18,7 @@ fn ordinary_code_edits_do_not_flatten_at_start_middle_or_end() {
     for at in [0, bytes.len() / 2, bytes.len() - 3] {
         let mut document =
             Document::from_bytes(bytes.clone(), Encoding::Utf8, Format::Code).unwrap();
-        // A fresh revision has no compatibility flat string, even if opening
-        // reused a contiguous decode buffer as an optimization.
+        // Exercise a spliced revision as well as the initial decode path.
         document.replace(0..0, " ").unwrap();
         let mut commands = CommandInterpreter::new();
         assert!(commands.set_cursor(&document, at));
@@ -87,6 +79,7 @@ fn normal_cursor_floors_stale_byte_ordinals_without_flattening() {
     let mut text = "ae\u{301}🙂x\n".repeat(1024);
     let mut document =
         Document::from_bytes(text.as_bytes().to_vec(), Encoding::Utf8, Format::Code).unwrap();
+    let work = crate::document::WorkMeasurement::start();
     document.replace(0..0, "q").unwrap();
     text.insert(0, 'q');
     let lines = document.hard_line_snapshot();
@@ -102,7 +95,7 @@ fn normal_cursor_floors_stale_byte_ordinals_without_flattening() {
             "cursor byte {offset}",
         );
     }
-    assert!(!document.projection().compatibility_text_is_materialized());
+    work.assert_no_text_flattening();
 }
 
 #[test]
@@ -115,6 +108,7 @@ fn normal_cursor_floor_matches_flat_grapheme_segmentation_without_flattening() {
     let lines = document.hard_line_snapshot();
     let logical = lines.text_length();
     let flat = document.projection().text_tree().slice(0..logical).unwrap();
+    let work = crate::document::WorkMeasurement::start();
     for offset in (0..200).chain(logical - 200..=logical + 1) {
         // EOF is its own boundary, but flat grapheme starts never include it.
         let floor = if offset >= logical {
@@ -133,7 +127,7 @@ fn normal_cursor_floor_matches_flat_grapheme_segmentation_without_flattening() {
             "byte {offset}",
         );
     }
-    assert!(!document.projection().compatibility_text_is_materialized());
+    work.assert_no_text_flattening();
 }
 
 #[test]
@@ -172,6 +166,7 @@ fn line_helpers_match_flat_line_segmentation_across_leaf_edges() {
     let text = lines_text.join("\n");
     let document =
         Document::from_bytes(text.as_bytes().to_vec(), Encoding::Utf8, Format::PlainText).unwrap();
+    let work = crate::document::WorkMeasurement::start();
     let lines = document.hard_line_snapshot();
     let mut start = 0;
     for line in &lines_text {
@@ -259,7 +254,7 @@ fn line_helpers_match_flat_line_segmentation_across_leaf_edges() {
             assert_eq!(advance_graphemes(&lines, *at, 7), far, "{at} + 7");
         }
     }
-    assert!(!document.projection().compatibility_text_is_materialized());
+    work.assert_no_text_flattening();
 }
 
 #[test]
@@ -289,7 +284,7 @@ fn line_scans_segment_a_cluster_spanning_many_leaves_once() {
         let (length, end) = (line.len(), lines.text_length());
         let measure = |operation: &dyn Fn()| {
             let ((), work) = crate::document::measure_document_work(operation);
-            assert_eq!(work.formatted_compatibility_materialized_bytes, 0);
+            assert_eq!(work.whole_text_copied_bytes(), 0);
             (
                 work.command_grapheme_scan_bytes,
                 work.grapheme_context_bytes,
@@ -367,7 +362,7 @@ fn ex_join_and_delete_keep_code_snapshots_unflattened() {
     .unwrap();
     document.replace(0..0, "x").unwrap();
     for command in [":1join", ":2delete"] {
-        let previous = document.projection().clone();
+        let work = crate::document::WorkMeasurement::start();
         ex_execute::execute_ex(
             &mut document,
             &mut ex_execute::ExExecutionState::default(),
@@ -376,14 +371,7 @@ fn ex_join_and_delete_keep_code_snapshots_unflattened() {
             &(),
         )
         .unwrap();
-        assert!(
-            !previous.compatibility_text_is_materialized(),
-            "{command} flattened input"
-        );
-        assert!(
-            !document.projection().compatibility_text_is_materialized(),
-            "{command} flattened result"
-        );
+        work.assert_no_text_flattening();
     }
 }
 
@@ -508,7 +496,7 @@ fn long_unsuccessful_line_scans_stay_linear_over_regional_indicators() {
             assert_eq!(position_at_column(&lines, 0, indicators), last);
             assert_eq!(first_non_blank(&lines, last), 0);
         });
-        assert_eq!(work.formatted_compatibility_materialized_bytes, 0);
+        assert_eq!(work.whole_text_copied_bytes(), 0);
         (end, work.grapheme_context_bytes)
     };
     for indicators in [4096, 16384] {

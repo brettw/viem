@@ -440,6 +440,7 @@ fn giant_indented_code_word_streams_through_its_first_punctuation_break() {
     let word = "x".repeat(MAX_LONG_LINE_LAYOUT_SLICE_BYTES + 64);
     let text = format!("        {word}.Method(\"value\");next");
     let first_end = 8 + word.len() + 1;
+    let work = crate::document::WorkMeasurement::start();
     let (document, mut engine, mut view) = fixture(&text, Format::Code, 120.0);
     let requirements = inspect_layout_provider(&engine);
     let mut checkpoint = None;
@@ -473,7 +474,7 @@ fn giant_indented_code_word_streams_through_its_first_punctuation_break() {
         checkpoint = line.next_checkpoint().cloned();
     }
     assert!(checkpoint.is_none());
-    assert!(!document.projection().compatibility_text_is_materialized());
+    work.assert_no_text_flattening();
     engine.relayout(&document, &mut view).unwrap();
     assert_eq!(
         ranges,

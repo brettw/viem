@@ -443,6 +443,7 @@ mod tests {
 
     #[test]
     fn completion_whitespace_stays_local_in_large_documents() {
+        let work = crate::document::WorkMeasurement::start();
         let source = format!(
             "    al  \n        }}\n    }}\nalphabet albatross alps\n  tail  \n{}",
             "    ordinary text\n".repeat(20_000),
@@ -461,7 +462,7 @@ mod tests {
             core.poll_completion(id).unwrap();
         }
         assert_eq!(core.views[&id].engine.provider().request_calls(), calls);
-        assert!(!core.document.projection().compatibility_text_is_materialized());
+        work.assert_no_text_flattening();
         assert_eq!(core.document.source_bytes(), source.as_bytes());
         assert!(!core.document.is_dirty());
     }

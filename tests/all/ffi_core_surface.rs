@@ -3146,7 +3146,7 @@ fn native_find_selection_is_exact_literal_and_reveal_requires_visual_state() {
         viem_core_view_use_selection_for_find(core.handle, view, &selection.identity, &mut outcome)
     });
     assert_eq!(status, ViemStatus::Ok);
-    assert_eq!(work.formatted_compatibility_materialized_bytes, 0);
+    assert_eq!(work.whole_text_copied_bytes(), 0);
     assert_eq!(outcome.cursor_utf8_offset, 2);
     assert_eq!(outcome.document_revision, 0);
 

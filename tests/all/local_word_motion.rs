@@ -32,7 +32,7 @@ fn local_word_motions_do_not_materialize_unrelated_text() {
             });
             assert_eq!(command.cursor(), expected, "{format:?} {keys}");
             assert_eq!(
-                work.formatted_compatibility_materialized_bytes, 0,
+                work.whole_text_copied_bytes(), 0,
                 "{format:?} {keys}: {work:?}"
             );
             assert_eq!(document.source_bytes(), source.as_bytes());
@@ -92,7 +92,7 @@ fn rich_paste_does_not_materialize_destination_text() {
     });
     result.unwrap();
     assert_eq!(
-        work.formatted_compatibility_materialized_bytes, 0,
+        work.whole_text_copied_bytes(), 0,
         "{work:?}"
     );
     let saved = document.source_bytes();
@@ -225,7 +225,7 @@ fn word_cursors_resolve_clusters_across_leaf_edges() {
                 word.len()
             );
             assert_eq!(
-                work.formatted_compatibility_materialized_bytes, 0,
+                work.whole_text_copied_bytes(), 0,
                 "{work:?}"
             );
         }

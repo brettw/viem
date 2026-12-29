@@ -330,10 +330,7 @@ impl FormattedTextTree {
     }
 
     pub fn try_from_text(text: impl Into<Arc<str>>) -> Result<Self, FormattedTextError> {
-        Self::try_from_shared(text.into())
-    }
-
-    pub(crate) fn try_from_shared(text: Arc<str>) -> Result<Self, FormattedTextError> {
+        let text = text.into();
         if text.is_empty() {
             return Ok(Self::new());
         }
@@ -422,12 +419,23 @@ impl FormattedTextTree {
             stats.formatted_compatibility_materialized_bytes += self.byte_len();
         });
         let mut output = String::new();
-        self.append_all_to(&mut output);
+        self.append_tree(&mut output);
         output
     }
 
     /// Append a complete fragment directly to its parent's output.
     pub(super) fn append_all_to(&self, output: &mut String) {
+        self.record_full_range_copy();
+        self.append_tree(output);
+    }
+
+    fn record_full_range_copy(&self) {
+        super::work_statistics::record(|stats| {
+            stats.formatted_full_range_copied_bytes += self.byte_len();
+        });
+    }
+
+    fn append_tree(&self, output: &mut String) {
         output.reserve(self.byte_len());
         if let Some(root) = &self.root {
             append_text(root, output);
@@ -482,6 +490,9 @@ impl FormattedTextTree {
     }
 
     fn append_validated_range(&self, range: &Range<usize>, output: &mut String) {
+        if range.start == 0 && range.end == self.byte_len() {
+            self.record_full_range_copy();
+        }
         if let Some(root) = &self.root {
             visit_range(root, 0, range, &mut |chunk| {
                 output.push_str(chunk);
@@ -796,8 +807,12 @@ impl FormattedTextTree {
         if range.is_empty() || self.shares_root_with(fragment) {
             return Ok(true);
         }
-        if let Some(bytes) = fragment.contiguous_bytes() {
-            return Ok(matches_bytes(self.root.as_ref().unwrap(), range.start, bytes));
+        if let Some(text) = fragment.contiguous_str() {
+            return Ok(matches_bytes(
+                self.root.as_ref().unwrap(),
+                range.start,
+                text.as_bytes(),
+            ));
         }
         if range.len() == self.byte_len() {
             return Ok(self.content_eq(fragment));
@@ -820,7 +835,7 @@ impl FormattedTextTree {
 
     /// A freshly parsed region can span several leaves of one allocation.
     /// Check every intervening leaf because a splice can preserve both ends.
-    fn contiguous_bytes(&self) -> Option<&[u8]> {
+    pub(super) fn contiguous_str(&self) -> Option<&str> {
         fn run(node: &Node) -> Option<(&Arc<str>, Range<usize>)> {
             match node.view() {
                 View::Leaf(leaf) => Some((&leaf.buffer, leaf.range.clone())),
@@ -835,8 +850,11 @@ impl FormattedTextTree {
         if self.byte_len() > FORMATTED_TEXT_BUFFER_BYTES {
             return None;
         }
-        let (buffer, range) = run(self.root.as_ref()?)?;
-        Some(&buffer.as_bytes()[range])
+        let Some(root) = &self.root else {
+            return Some("");
+        };
+        let (buffer, range) = run(root)?;
+        Some(&buffer[range])
     }
 
     /// Byte equality without flattening either text. Unlike
@@ -2064,12 +2082,12 @@ mod tests {
     fn regional_equality_checks_contiguity_through_the_middle_of_a_buffer() {
         let text = "a".repeat(FORMATTED_TEXT_LEAF_BYTES + 1);
         let original = FormattedTextTree::try_from_text(text.as_str()).unwrap();
-        assert_eq!(original.contiguous_bytes(), Some(text.as_bytes()));
+        assert_eq!(original.contiguous_str(), Some(text.as_str()));
         let replaced = original.splice(1..2, "b").unwrap();
-        assert_eq!(replaced.contiguous_bytes(), None);
+        assert_eq!(replaced.contiguous_str(), None);
         assert!(!original.range_eq(&(0..text.len()), &replaced).unwrap());
         let gap = original.splice(1..2, "").unwrap();
-        assert_eq!(gap.contiguous_bytes(), None);
+        assert_eq!(gap.contiguous_str(), None);
         assert!(original.range_eq(&(1..text.len()), &gap).unwrap());
     }
 

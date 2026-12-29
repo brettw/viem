@@ -136,6 +136,7 @@ mod tests {
         for text in ["one e\u{301} 🇺🇸👩🏽‍💻 !!  ".repeat(300),
             format!("{}{}{}", "a".repeat(9000), " ".repeat(5000), "β_ζ".repeat(3000))] {
             let document = Document::new(&text);
+            let work = crate::document::WorkMeasurement::start();
             let snapshot = document.hard_line_snapshot();
             for caret in text.grapheme_indices(true).map(|(at, _)| at)
                 .step_by(97).chain(std::iter::once(text.len())) {
@@ -143,7 +144,7 @@ mod tests {
                     ctrl_w_delete_range_with_keywords(&text, 0..text.len(), caret, &KeywordSet::default()));
                 assert_eq!(ctrl_u_delete_range_since_snapshot(&snapshot, 0..text.len(), caret, 0), Ok(0..caret));
             }
-            assert!(!document.projection().compatibility_text_is_materialized());
+            work.assert_no_text_flattening();
         }
     }
 

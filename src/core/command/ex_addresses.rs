@@ -959,13 +959,13 @@ mod domain_tests {
     #[test]
     fn late_numeric_ranges_do_not_enumerate_or_flatten_large_documents() {
         let mut document = Document::new("line text\n".repeat(100_000));
+        let work = crate::document::WorkMeasurement::start();
         document.insert(0, "X").unwrap();
         let interpreter = CommandInterpreter::new();
-        assert!(!document.projection().compatibility_text_is_materialized());
         let range = resolve(&interpreter, &document, ":90000,90001y").unwrap().range.unwrap();
         assert_eq!((range.start.index, range.end.index), (89_999, 90_000));
         assert!(range.lines.is_empty());
-        assert!(!document.projection().compatibility_text_is_materialized());
+        work.assert_no_text_flattening();
     }
 
     #[test]

@@ -28,7 +28,9 @@ pub use external_change::{
 };
 mod edit_boundary;
 mod formatted_text;
-pub(crate) use formatted_text::{FormattedTextSnapshotIdentity, FORMATTED_TEXT_BUFFER_BYTES};
+pub(crate) use formatted_text::FormattedTextSnapshotIdentity;
+#[cfg(test)]
+pub(crate) use formatted_text::FORMATTED_TEXT_BUFFER_BYTES;
 mod history;
 mod history_memory;
 mod history_source;
@@ -86,6 +88,8 @@ mod range_index;
 mod selected_styles;
 mod source;
 pub(crate) mod work_statistics;
+#[cfg(test)]
+pub(crate) use work_statistics::WorkMeasurement;
 pub use work_statistics::{measure_document_work, DocumentWorkStatistics};
 mod source_edit;
 mod source_line_index;
@@ -1407,10 +1411,6 @@ impl Document {
     /// Copy the complete formatted text without caching it in the snapshot.
     pub fn owned_text(&self) -> String {
         self.state().projection.owned_text()
-    }
-
-    pub fn text(&self) -> &str {
-        self.state().projection.text()
     }
 
     fn formatted_slice(&self, range: Range<usize>) -> Result<String, DocumentError> {
@@ -4013,8 +4013,8 @@ mod tests {
     #[test]
     fn controller_capture_identity_does_not_materialize_the_formatted_text() {
         let mut document = Document::new("line\n".repeat(20_000));
+        let work = crate::document::WorkMeasurement::start();
         document.insert(2, "X").unwrap();
-        assert!(!document.projection().compatibility_text_is_materialized());
 
         let (result, map) = document.capture_position_maps(|_| Ok::<_, DocumentError>(()));
 
@@ -4024,7 +4024,7 @@ mod tests {
             map.source_len(),
             document.projection().text_tree().byte_len()
         );
-        assert!(!document.projection().compatibility_text_is_materialized());
+        work.assert_no_text_flattening();
     }
 
     #[test]
@@ -4203,7 +4203,7 @@ mod tests {
             document.set_bom_policy(BomPolicy::Always).unwrap();
             document.set_encoding(Encoding::Utf16Le).unwrap();
         });
-        assert_eq!(work.formatted_compatibility_materialized_bytes, 0);
+        assert_eq!(work.whole_text_copied_bytes(), 0);
         assert!(original.shares_root_with(document.projection().text_tree()));
         let mut expected = vec![0xff, 0xfe];
         expected.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
@@ -4737,7 +4737,6 @@ mod tests {
         assert!(before_invalid
             .text_tree()
             .shares_root_with(invalid.projection().text_tree()));
-        assert!(before_invalid.shares_flat_text_with(invalid.projection()));
 
         let mut latin1 =
             Document::from_bytes(b"latin one".to_vec(), Encoding::Latin1, Format::PlainText)
@@ -4752,7 +4751,6 @@ mod tests {
         assert!(before_latin1
             .text_tree()
             .shares_root_with(latin1.projection().text_tree()));
-        assert!(before_latin1.shares_flat_text_with(latin1.projection()));
     }
 
     #[test]
@@ -4783,6 +4781,7 @@ mod tests {
             revision: document.revision(),
             edits: vec![TextEdit::new(target..target + "payload".len(), "word")],
         };
+        let measurement = crate::document::WorkMeasurement::start();
         let prepared = document.prepare_model_request(request).unwrap();
         let work = prepared.summary().projection_work();
         assert_eq!(work.scope(), ProjectionWorkScope::RegionalHardLines);
@@ -4799,10 +4798,7 @@ mod tests {
         assert_eq!(prepared.summary().source_patches().len(), 1);
 
         document.commit_model_transaction(prepared).unwrap();
-        assert!(
-            !document.projection().compatibility_text_is_materialized(),
-            "regional publication must not eagerly flatten the target tree"
-        );
+        measurement.assert_no_text_flattening();
         assert_eq!(
             [
                 document.projection().hard_line_id(0).unwrap(),

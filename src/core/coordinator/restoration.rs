@@ -151,6 +151,7 @@ mod tests {
     #[test]
     fn distant_replacement_recovery_keeps_large_documents_unflattened() {
         let source = "line\n".repeat(100_000);
+        let work = crate::document::WorkMeasurement::start();
         let document = Document::from_bytes(source.into_bytes(), Encoding::Utf8, Format::PlainText).unwrap();
         let mut core = Core::new(document);
         let view = core.add_view(MockTextMeasurementProvider::new(), 200.0, 100.0);
@@ -162,7 +163,7 @@ mod tests {
         let captured = core.capture_view_restoration(view).unwrap();
         assert_eq!(captured.cursor, state.cursor);
         assert_eq!(captured.viewport, state.viewport);
-        assert!(!core.document.projection().compatibility_text_is_materialized());
+        work.assert_no_text_flattening();
         assert!(core.layout(view).unwrap().snapshot().unwrap().rows.len() < 100);
     }
 

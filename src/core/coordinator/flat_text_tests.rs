@@ -1,6 +1,4 @@
-//! Opening and ordinary editing of a large document keep every snapshot,
-//! including the ones history retains, backed only by the persistent text
-//! tree: no command copies the formatted text into a flat string.
+//! Measure temporary whole-text copies as well as checking command effects.
 use super::*;
 use crate::command::{InputEvent, Key};
 use crate::layout::MockTextMeasurementProvider;
@@ -22,6 +20,7 @@ fn opening_and_line_edits_keep_large_snapshots_tree_backed() {
         ("jjk", false),
     ];
     for format in [Format::Markdown, Format::Code] {
+        let work = crate::document::WorkMeasurement::start();
         let document =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, format).unwrap();
         let mut core = Core::new(document);
@@ -29,15 +28,9 @@ fn opening_and_line_edits_keep_large_snapshots_tree_backed() {
         assert!(
             core.document.projection().text_len() > crate::document::FORMATTED_TEXT_BUFFER_BYTES
         );
-        assert!(
-            !core
-                .document
-                .projection()
-                .compatibility_text_is_materialized(),
-            "{format:?}: opening"
-        );
+        work.assert_no_text_flattening();
         for (command, edits) in commands {
-            let previous = core.document.projection().clone();
+            let work = crate::document::WorkMeasurement::start();
             let before = core.document.source_bytes();
             for character in command.chars() {
                 let key = match character {
@@ -53,23 +46,13 @@ fn opening_and_line_edits_keep_large_snapshots_tree_backed() {
                 edits,
                 "{format:?} {command:?}"
             );
-            assert!(
-                !previous.compatibility_text_is_materialized(),
-                "{format:?} {command:?} flattened its input snapshot"
-            );
-            assert!(
-                !core
-                    .document
-                    .projection()
-                    .compatibility_text_is_materialized(),
-                "{format:?} {command:?} flattened its result snapshot"
-            );
+            work.assert_no_text_flattening();
         }
     }
 }
 
 #[test]
-fn common_motions_text_objects_and_visual_commands_keep_snapshots_tree_backed() {
+fn common_motions_text_objects_and_visual_commands_bound_whole_text_copies() {
     use Effect::*;
     #[derive(Clone, Copy, Debug, PartialEq)]
     enum Effect {
@@ -166,15 +149,17 @@ fn common_motions_text_objects_and_visual_commands_keep_snapshots_tree_backed() 
             };
             press(&mut core, "50jw");
             press(&mut core, setup);
-            let opened = core.document.projection().clone();
+            let input_len = core.document.text_len();
             let before = core.document.source_bytes();
             let cursor = core.views[&view].commands.cursor();
             let register = core.views[&view]
                 .commands
                 .register('"')
                 .map(|value| value.text.clone());
+            let work = crate::document::WorkMeasurement::start();
             press(&mut core, command);
             core.layout(view).unwrap();
+            let work = work.finish();
             let effect = if core.document.source_bytes() != before {
                 Edit
             } else if core.views[&view]
@@ -194,13 +179,30 @@ fn common_motions_text_objects_and_visual_commands_keep_snapshots_tree_backed() 
                     "{format:?} {command:?}: {effect:?}, not {expected:?}"
                 ));
             }
-            if opened.compatibility_text_is_materialized()
-                || core
-                    .document
-                    .projection()
-                    .compatibility_text_is_materialized()
-            {
-                failures.push(format!("{format:?} {command:?} flattened a snapshot"));
+            let output_len = core.document.text_len();
+            let limit = match (format, command) {
+                // Flat text-object resolution scans the input once. Preview
+                // resolves paragraphs from its block index instead.
+                (_, "viwd" | "diw" | "daw" | "ciwx\x1b" | "yiw" | "di(" | "da(" | "dis")
+                | (Format::Code, "vipd" | "dip" | "yip") => input_len,
+                // Complete reprojection compares the old and new text.
+                (Format::Markdown, ":5,10j\n" | ":sort\n") => input_len + output_len,
+                // Typing x after changing the line currently scans both the
+                // empty-line and filled-line revisions twice.
+                (Format::Code, "ccx\x1b" | "Sx\x1b") => 2 * (output_len - 1 + output_len),
+                _ => 0,
+            };
+            // Code sort builds its verification buffer from one full-range slice.
+            let range_limit = match (format, command) {
+                (Format::Code, ":sort\n") => input_len,
+                _ => 0,
+            };
+            let flat = work.formatted_compatibility_materialized_bytes;
+            let ranges = work.formatted_full_range_copied_bytes;
+            if flat > limit || ranges > range_limit {
+                failures.push(format!(
+                    "{format:?} {command:?} copied {flat}/{limit} flat bytes and {ranges}/{range_limit} full-range bytes"
+                ));
             }
         }
     }

@@ -439,7 +439,7 @@ fn local_source_reflow_does_not_scale_with_an_unrelated_suffix_or_flatten_snapsh
         assert_eq!(work.full_projection_candidates, 0, "{paragraphs}: {work:?}");
         assert_eq!(work.source_full_materialized_bytes, 0, "{paragraphs}: {work:?}");
         assert_eq!(work.formatted_full_materialized_bytes, 0, "{paragraphs}: {work:?}");
-        assert_eq!(work.formatted_compatibility_materialized_bytes, 0, "{paragraphs}: {work:?}");
+        assert_eq!(work.whole_text_copied_bytes(), 0, "{paragraphs}: {work:?}");
         assert_eq!(work.compatibility_record_materializations, 0, "{paragraphs}: {work:?}");
         assert!(work.source_decoded_bytes < 8192, "{paragraphs}: {work:?}");
         assert!(work.projected_formatted_bytes < 8192, "{paragraphs}: {work:?}");

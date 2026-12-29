@@ -891,6 +891,7 @@ mod tests {
     #[test]
     fn large_document_preview_work_is_bounded_without_flattening_and_cached_key_is_read_only() {
         let (mut document, mut commands) = setup(&"ordinary text\n".repeat(100_000), "set is hls");
+        let work = crate::document::WorkMeasurement::start();
         keys(&mut commands, &mut document, "/notpresent");
         let key = commands.search_presentation_key(&document);
         let state = commands.search_presentation(&document);
@@ -899,7 +900,7 @@ mod tests {
             .diagnostic
             .as_deref()
             .is_some_and(|text| text.contains("RegexResourceLimit")));
-        assert!(!document.projection().compatibility_text_is_materialized());
+        work.assert_no_text_flattening();
         assert_eq!(commands.search_presentation_key(&document), key);
         keys(&mut commands, &mut document, "<Esc>");
         assert_ne!(commands.search_presentation_key(&document), key);

@@ -1225,18 +1225,16 @@ mod tests {
         .unwrap();
         document.replace(0..0, "x").unwrap();
         let baseline = document.state().source.clone();
-        let baseline_text = document.projection().clone();
         for at in [1, 19 * 5000 + 1, document.source_byte_len() - 1] {
             document.replace(at..at, "λ\n").unwrap();
             let edited = document.state().source.clone();
-            let edited_text = document.projection().clone();
             for (navigation, target) in [
                 (HistoryNavigationRequest::Undo, &baseline),
                 (HistoryNavigationRequest::Redo, &edited),
                 (HistoryNavigationRequest::Undo, &baseline),
             ] {
                 let before = document.state().source.clone();
-                let before_text = document.projection().clone();
+                let work = crate::document::WorkMeasurement::start();
                 let prepared = document
                     .prepare_model_request(ModelRequest::NavigateHistory {
                         document: document.id(),
@@ -1260,13 +1258,10 @@ mod tests {
                 assert_eq!(changes.len(), 1);
                 assert!(changes[0].old_range().len() <= 3);
                 assert!(changes[0].inserted_len() <= 3);
-                assert!(!before_text.compatibility_text_is_materialized());
                 document.commit_model_transaction(prepared).unwrap();
-                assert!(!document.projection().compatibility_text_is_materialized());
+                work.assert_no_text_flattening();
                 assert_eq!(document.state().source.identity(), target.identity());
             }
-            assert!(!baseline_text.compatibility_text_is_materialized());
-            assert!(!edited_text.compatibility_text_is_materialized());
         }
     }
 }

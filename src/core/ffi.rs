@@ -11500,7 +11500,7 @@ mod tests {
                 }
             }
         });
-        assert_eq!(work.formatted_compatibility_materialized_bytes, 0);
+        assert_eq!(work.whole_text_copied_bytes(), 0);
         assert_eq!(viem_core_destroy(handle), ViemStatus::Ok);
     }
 
@@ -11741,10 +11741,10 @@ mod tests {
     }
 
     #[test]
-    fn bounded_projection_ffi_does_not_materialize_compatibility_text() {
+    fn bounded_projection_ffi_does_not_flatten_the_document() {
         let mut document = Document::new("x\n".repeat(50_000));
+        let work = crate::document::WorkMeasurement::start();
         document.insert(50_000, "Z").unwrap();
-        assert!(!document.projection().compatibility_text_is_materialized());
         let handle = register_core(Core::new(document)).unwrap();
 
         let mut info = ViemFormattedSnapshotInfo::default();
@@ -11794,14 +11794,7 @@ mod tests {
             unsafe { viem_core_formatted_point_info(handle, &info.identity, 50_000, &mut point) },
             ViemStatus::Ok
         );
-        {
-            let lease = checkout_core(handle).unwrap();
-            assert!(!lease
-                .core()
-                .document()
-                .projection()
-                .compatibility_text_is_materialized());
-        }
+        work.assert_no_text_flattening();
         assert_eq!(viem_core_destroy(handle), ViemStatus::Ok);
     }
 

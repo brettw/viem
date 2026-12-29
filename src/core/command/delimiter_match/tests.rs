@@ -67,6 +67,7 @@ fn matching_reads_no_flat_text_and_reports_missing_partners() {
     let prefix = "unrelated \"quoted\" line\n".repeat(10_000);
     let text = format!("{prefix}call(\")\", (x))\n{prefix}");
     let document = Document::new(&text);
+    let work = crate::document::WorkMeasurement::start();
     let lines = document.hard_line_snapshot();
     let (open, quoted, close) = (prefix.len() + 4, prefix.len() + 6, prefix.len() + 13);
     assert_eq!(matching_delimiter(&lines, open, MatchRules::default()), Some(close));
@@ -75,5 +76,5 @@ fn matching_reads_no_flat_text_and_reports_missing_partners() {
         "one quote separates the quoted `)` from every `(` before it");
     assert_eq!(matching_delimiter(&lines, open, MatchRules { vi_compatible: true, ..Default::default() }),
         Some(quoted), "without quote rules the quoted `)` closes the call");
-    assert!(!document.projection().compatibility_text_is_materialized());
+    work.assert_no_text_flattening();
 }

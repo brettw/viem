@@ -936,8 +936,9 @@ mod tests {
 
     fn edited_document(text: &str) -> Document {
         let mut document = Document::new(format!("{text}!"));
+        let work = crate::document::WorkMeasurement::start();
         document.delete(text.len()..text.len() + 1).unwrap();
-        assert!(!document.projection().compatibility_text_is_materialized());
+        work.assert_no_text_flattening();
         document
     }
 
@@ -972,6 +973,7 @@ mod tests {
                 "a".repeat(4101)
             );
             let document = edited_document(&text);
+            let work = crate::document::WorkMeasurement::start();
             let snapshot = document.hard_line_snapshot();
             let input = RegexInput::new(&snapshot);
             for pattern in patterns {
@@ -998,7 +1000,7 @@ mod tests {
                     );
                 }
             }
-            assert!(!document.projection().compatibility_text_is_materialized());
+            work.assert_no_text_flattening();
         }
     }
 
@@ -1048,6 +1050,7 @@ mod tests {
         )
         .unwrap();
         let end = document.projection().text_tree().byte_len();
+        let work = crate::document::WorkMeasurement::start();
         document.delete(end - 1..end).unwrap();
         let snapshot = document.hard_line_snapshot();
         let input = RegexInput::new(&snapshot);
@@ -1075,12 +1078,13 @@ mod tests {
             input.hard_break_offsets(14..20).collect::<Vec<_>>(),
             Vec::<usize>::new()
         );
-        assert!(!document.projection().compatibility_text_is_materialized());
+        work.assert_no_text_flattening();
     }
 
     #[test]
     fn restricted_ranges_preserve_word_context_outside_the_range() {
         let document = edited_document("prefix target suffix");
+        let work = crate::document::WorkMeasurement::start();
         let snapshot = document.hard_line_snapshot();
         let input = RegexInput::new(&snapshot);
         let limits = RegexLimits::default();
@@ -1099,7 +1103,7 @@ mod tests {
                 .unwrap();
             assert_eq!(found.map(|matched| matched.range()), expected, "{pattern}");
         }
-        assert!(!document.projection().compatibility_text_is_materialized());
+        work.assert_no_text_flattening();
     }
 
     #[test]
@@ -1107,6 +1111,7 @@ mod tests {
         let mut text = "line\n".repeat(200_000);
         text.push_str("needle終");
         let document = edited_document(&text);
+        let work = crate::document::WorkMeasurement::start();
         let snapshot = document.hard_line_snapshot();
         let mut cursor = InputCursor::new(&snapshot);
         for at in 0..snapshot.text_length() {
@@ -1129,6 +1134,6 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(matched.range(), 1_000_000..1_000_009);
-        assert!(!document.projection().compatibility_text_is_materialized());
+        work.assert_no_text_flattening();
     }
 }

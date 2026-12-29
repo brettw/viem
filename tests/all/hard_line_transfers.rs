@@ -112,7 +112,7 @@ fn apply_patches(
 }
 
 #[test]
-fn transfer_and_reorder_preserve_literal_lf_without_caching_flat_text() {
+fn transfer_and_reorder_preserve_literal_lf_and_bound_whole_text_copies() {
     use viem_core::document::measure_document_work;
     let source = "head\rβ\na\rc\rβ\na\rtail";
     for (operation, expected) in [
@@ -146,6 +146,16 @@ fn transfer_and_reorder_preserve_literal_lf_without_caching_flat_text() {
         });
         assert_eq!(
             work.formatted_compatibility_materialized_bytes, 0,
+            "{operation:?}"
+        );
+        // Reordering starts with the original text. Copying to EOF emits
+        // the original as one contiguous run before appending the new rows.
+        let expected_copy = match operation {
+            Some(HardLineTransfer::Move) => 0,
+            Some(HardLineTransfer::Copy) | None => source.len(),
+        };
+        assert_eq!(
+            work.formatted_full_range_copied_bytes, expected_copy,
             "{operation:?}"
         );
         assert_eq!(document.source_bytes(), expected.as_bytes());

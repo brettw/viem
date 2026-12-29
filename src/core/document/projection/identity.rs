@@ -188,8 +188,7 @@ impl FormattedDocument {
         true
     }
 
-    /// Reuse both canonical rope and compatibility flat storage when a full
-    /// projection verified that the formatted text is byte-identical.
+    /// Share unchanged text and preserve comment context when the hard lines also match.
     pub(crate) fn install_unchanged_text_storage(
         &mut self,
         previous: &Self,
@@ -197,7 +196,6 @@ impl FormattedDocument {
         if !self.try_reuse_text_tree(previous) {
             return Err(FormattedTextError::ResultTextMismatch);
         }
-        self.flat_text = previous.flat_text.clone();
         if self.hard_lines == previous.hard_lines {
             self.comment_context_cache = super::super::comment_context::prefix_cache(
                 &previous.comment_context_cache,
@@ -374,11 +372,6 @@ impl FormattedDocument {
         self.blocks = OrderedRangeStore::new(blocks);
         let next_id = self.install_table_ids(next_id, None, &[])?;
         let next_id = self.assign_initial_hard_line_ids(next_id)?;
-        // Literal snapshots publish only bounded text buffers, even when a
-        // small construction string could have been shared.
-        if self.literal_encoding.is_some() {
-            self.flat_text = Arc::new(OnceLock::new());
-        }
         Ok(next_id)
     }
 

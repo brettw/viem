@@ -121,13 +121,17 @@ fn reports_visual_replace_and_put_do_not_flatten_the_document() {
     use viem_core::command::CommandInterpreter;
     use viem_core::document::measure_document_work;
 
-    for (source, keys, expected, cursor) in [
-        ("👩‍💻π", "ga", "👩‍💻π", 0),
-        ("e\u{301}z", "g8", "e\u{301}z", 0),
-        ("é\nx\ny", "vjrZ", "Z\nZ\ny", 0),
-        ("xe\u{301}z", "yllp", "xe\u{301}xz", 4),
+    // A put can read its entire result twice when the edit reaches the
+    // final line. Adding one unrelated line must keep both reads local.
+    for (source, keys, expected, cursor, result_copies) in [
+        ("👩‍💻π", "ga", "👩‍💻π", 0, 0),
+        ("e\u{301}z", "g8", "e\u{301}z", 0, 0),
+        ("é\nx\ny", "vjrZ", "Z\nZ\ny", 0, 0),
+        ("xe\u{301}z", "yllp", "xe\u{301}xz", 4, 2),
+        ("xe\u{301}z\ntail", "yllp", "xe\u{301}xz\ntail", 4, 0),
         // In Unix mode CR is content. Put still steps over the CRLF cluster.
-        ("x\r\ny", "yllp", "x\r\nxy", 3),
+        ("x\r\ny", "yllp", "x\r\nxy", 3, 2),
+        ("x\r\ny\ntail", "yllp", "x\r\nxy\ntail", 3, 0),
     ] {
         let mut document = Document::from_bytes_with_file_format(
             source.as_bytes().to_vec(),
@@ -143,6 +147,10 @@ fn reports_visual_replace_and_put_do_not_flatten_the_document() {
             }
         });
         assert_eq!(work.formatted_compatibility_materialized_bytes, 0, "{keys}");
+        assert!(
+            work.formatted_full_range_copied_bytes <= result_copies * expected.len(),
+            "{keys} on {source:?}: {work:?}"
+        );
         assert_eq!(command.cursor(), cursor, "{keys}");
         assert_eq!(document.source_bytes(), expected.as_bytes(), "{keys}");
         if expected != source {

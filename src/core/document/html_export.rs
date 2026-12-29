@@ -951,8 +951,7 @@ mod tests {
         assert!(output.contains(&format!("{body}é")));
         assert!(output.contains("<table"));
         assert!(output.contains("a &amp; b"));
-        assert!(work.formatted_compatibility_materialized_bytes <= doc.text_len());
-        assert!(!doc.projection().compatibility_text_is_materialized());
+        assert!(work.whole_text_copied_bytes() <= doc.text_len());
     }
 
     #[test]

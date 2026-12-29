@@ -185,7 +185,7 @@ mod tests {
                 .unwrap()
                 .unwrap()
         });
-        assert_eq!(work.formatted_compatibility_materialized_bytes, 0);
+        assert_eq!(work.whole_text_copied_bytes(), 0);
         assert_eq!(cursor, "first\n  ".len());
     }
 
@@ -199,10 +199,15 @@ mod tests {
             ("", 1, 2),
         ] {
             let document = Document::new(text);
+            let work = crate::document::WorkMeasurement::start();
             let (_, cursor) = read_file_edit(&document, read_point(&document, after), b"  one\n  two\n")
                 .unwrap()
                 .unwrap();
-            assert!(!document.projection().compatibility_text_is_materialized());
+            let work = work.finish();
+            // In an empty buffer the verified insertion spans the entire candidate.
+            let limit = if text.is_empty() { "  one\n  two".len() } else { 0 };
+            assert_eq!(work.formatted_compatibility_materialized_bytes, 0);
+            assert!(work.formatted_full_range_copied_bytes <= limit, "{text:?} after {after}: {work:?}");
             assert_eq!(cursor, expected, "{text:?} after {after}");
         }
         let document = Document::new("first\nlast");

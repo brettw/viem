@@ -4338,7 +4338,7 @@ mod tests {
             let (_, at) = plan_put(&document, 1, &register).unwrap();
             assert_eq!(at, "α\none\n  ".len());
         });
-        assert_eq!(work.formatted_compatibility_materialized_bytes, 0);
+        assert_eq!(work.whole_text_copied_bytes(), 0);
     }
 
     #[test]

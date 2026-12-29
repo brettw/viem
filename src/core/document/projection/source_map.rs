@@ -1412,7 +1412,7 @@ impl FormattedDocument {
 
     /// Relocation counterpart of `source_range`, restricted to a whole logical
     /// grapheme band. It reads canonical rope slices and indexed provenance,
-    /// leaving compatibility text and unrelated provenance unmaterialized.
+    /// without flattening the text or materializing unrelated provenance.
     pub(crate) fn source_grapheme_ranges_in(
         &self,
         range: &Range<usize>,

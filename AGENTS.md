@@ -183,11 +183,11 @@ automation within the host profile in [docs/vimscript.md](docs/vimscript.md).
   the work but must state why. Layout-only changes never invalidate source or
   semantic projections; paint-only changes never reshape or rewrap. Relaying
   out the whole document on each edit is unacceptable.
-- Flat whole-store copies (`Document::text()`, compatibility slices,
-  whole-projection accessors) are explicit and retained by their snapshot,
-  including in history. Editing paths use bounded queries, and locality tests
-  assert the materialization counters. Ordinary text must not create per-scalar
-  heap mappings, even transiently.
+- Whole formatted text copies are explicit and owned by the caller. Snapshots
+  and history never cache them. Compatibility slices of projection records
+  are retained by their snapshot, including in history. Editing paths use
+  bounded queries, and locality tests assert the materialization counters.
+  Ordinary text must not create per-scalar heap mappings, even transiently.
 - Opening may scan for detection and indexing, but the first interaction must
   not wait for unrelated whole-document projection, shaping or wrapping.
 

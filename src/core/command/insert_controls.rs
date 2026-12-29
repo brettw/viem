@@ -160,6 +160,7 @@ mod tests {
         let mut d = Document::new(&source);
         let mut c = CommandInterpreter::new();
         let at = source.len() - 7;
+        let work = crate::document::WorkMeasurement::start();
         c.set_cursor(&d, at);
         keys(&mut c, &mut d, "i");
         key(&mut c, &mut d, Key::Ctrl('e'));
@@ -167,7 +168,7 @@ mod tests {
             d.projection().text_tree().slice(at..at + 4).unwrap(),
             "xabc"
         );
-        assert!(!d.projection().compatibility_text_is_materialized());
+        work.assert_no_text_flattening();
         let revision = d.revision();
         key(&mut c, &mut d, Key::Ctrl('v'));
         key(&mut c, &mut d, Key::Ctrl('y'));

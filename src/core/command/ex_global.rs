@@ -786,6 +786,7 @@ mod tests {
     #[test]
     fn global_and_pattern_addresses_keep_large_projection_unmaterialized_and_bound_targets() {
         let mut document = Document::new(format!("needle\n{}needle", "row\n".repeat(20_000)));
+        let work = crate::document::WorkMeasurement::start();
         let mut commands = CommandInterpreter::new();
         let global = parse_ex(":g/needle/y a").unwrap();
         let addresses = commands
@@ -797,7 +798,6 @@ mod tests {
                 .status,
             CommandStatus::Complete
         );
-        assert!(!document.projection().compatibility_text_is_materialized());
         assert_eq!(commands.register('a').unwrap().text, "needle\n");
         assert_eq!(
             commands
@@ -806,8 +806,9 @@ mod tests {
             CommandStatus::Complete
         );
         assert_eq!(commands.cursor(), 0);
-        assert!(!document.projection().compatibility_text_is_materialized());
+        work.assert_no_text_flattening();
         let mut excessive = Document::new("x\n".repeat(GLOBAL_TARGET_LIMIT + 1));
+        let work = crate::document::WorkMeasurement::start();
         let mut commands = CommandInterpreter::new();
         let global = parse_ex(":g/^/d").unwrap();
         let addresses = commands
@@ -821,7 +822,7 @@ mod tests {
         )
         .contains("global target lines"));
         assert!(!excessive.undo());
-        assert!(!excessive.projection().compatibility_text_is_materialized());
+        work.assert_no_text_flattening();
     }
 
     #[test]

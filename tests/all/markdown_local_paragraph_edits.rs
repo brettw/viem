@@ -817,6 +817,12 @@ fn guarded_structural_edits_stay_regional_and_restore_exact_source() {
                 work.formatted_compatibility_materialized_bytes, 0,
                 "{label} {blocks}: {work:?}"
             );
+            // HTML fragments are appended directly to the local projection.
+            let local_bytes = if label == "HTML split" { 2 * middle.len() } else { 0 };
+            assert!(
+                work.formatted_full_range_copied_bytes <= local_bytes,
+                "{label} {blocks}: {work:?}"
+            );
             let saved = core.document().source_bytes();
             assert!(
                 saved.starts_with(original_prefix.as_bytes()),
@@ -1155,7 +1161,7 @@ fn change_word_in_markdown_keeps_formatted_text_unmaterialized() {
     });
     result.unwrap();
     assert_eq!(
-        work.formatted_compatibility_materialized_bytes, 0,
+        work.whole_text_copied_bytes(), 0,
         "{work:?}"
     );
     let saved = String::from_utf8(core.document().source_bytes()).unwrap();

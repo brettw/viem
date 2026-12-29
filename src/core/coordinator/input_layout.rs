@@ -474,6 +474,7 @@ mod tests {
     #[test]
     fn ex_last_endpoint_refills_directly_and_preserves_the_pending_prompt() {
         let source = format!("{}tail", "line\n".repeat(99_999));
+        let work = crate::document::WorkMeasurement::start();
         let mut core = Core::new(Document::new(source));
         let view = core.add_view(MockTextMeasurementProvider::new(), 300.0, 120.0);
         let revision = core.document.revision();
@@ -510,14 +511,12 @@ mod tests {
             core.command_state(view).unwrap().cursor(),
             core.document.line_start(99_997).unwrap()
         );
-        assert!(!core
-            .document
-            .projection()
-            .compatibility_text_is_materialized());
+        work.assert_no_text_flattening();
     }
 
     #[test]
     fn numeric_ex_jump_to_a_late_line_stays_physical_and_bounded() {
+        let work = crate::document::WorkMeasurement::start();
         let mut core = Core::new(Document::new(format!("{}tail", "line\n".repeat(99_999))));
         let view = core.add_view(MockTextMeasurementProvider::new(), 300.0, 120.0);
         let calls = core.views[&view].engine.provider().request_calls();
@@ -531,10 +530,7 @@ mod tests {
             core.document.line_start(89_999).unwrap()
         );
         assert!(core.views[&view].engine.provider().request_calls() - calls < 128);
-        assert!(!core
-            .document
-            .projection()
-            .compatibility_text_is_materialized());
+        work.assert_no_text_flattening();
     }
 
     #[test]

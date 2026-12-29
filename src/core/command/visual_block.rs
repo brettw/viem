@@ -1013,6 +1013,7 @@ mod tests {
                 Format::Code,
             )
             .unwrap();
+            let work = crate::document::WorkMeasurement::start();
             document.replace(0..0, "X").unwrap();
             let mut core = Core::new(document);
             let view = core.add_view(MockTextMeasurementProvider::new(), 300.0, 100.0);
@@ -1031,10 +1032,7 @@ mod tests {
             )
             .unwrap();
             assert_eq!(resolved.rows.len(), 2);
-            assert!(!core
-                .document()
-                .projection()
-                .compatibility_text_is_materialized());
+            work.assert_no_text_flattening();
         }
         let (mut document, snapshot) = layout("abcd", 300.0);
         let selection = BlockSelection::new(

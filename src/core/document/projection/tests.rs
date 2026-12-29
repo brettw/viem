@@ -16,6 +16,54 @@ fn owned_text_materializes_one_copy_per_call() {
         work.formatted_compatibility_materialized_bytes,
         3 * document.text_len()
     );
+    assert_eq!(work.formatted_full_range_copied_bytes, 0);
+}
+
+#[test]
+fn whole_range_copies_include_snapshot_slices_and_appends_only_once() {
+    use crate::document::{measure_document_work, Document, FORMATTED_TEXT_LEAF_BYTES};
+
+    let text = format!("{}茶", "a".repeat(FORMATTED_TEXT_LEAF_BYTES));
+    let document = Document::new(&text);
+    let tree = document.projection().text_tree();
+    let lines = document.hard_line_snapshot();
+    let len = text.len();
+    let ((), work) = measure_document_work(|| {
+        assert_eq!(lines.slice_utf8(0..len).unwrap(), text);
+        let ((), inner) = measure_document_work(|| {
+            assert_eq!(tree.slice(0..len).unwrap(), text);
+            let mut output = String::new();
+            tree.append_to(0..len, &mut output).unwrap();
+            tree.append_all_to(&mut output);
+            assert_eq!(output, text.repeat(2));
+        });
+        assert_eq!(inner.formatted_full_range_copied_bytes, 3 * len);
+        assert_eq!(tree.slice(0..len - 3).unwrap(), &text[..len - 3]);
+        assert_eq!(lines.slice_utf8(1..len).unwrap(), &text[1..]);
+        assert!(tree.slice(0..len + 1).is_err());
+        assert!(tree.slice(0..len - 1).is_err());
+    });
+    assert_eq!(work.formatted_full_range_copied_bytes, 4 * len);
+    assert_eq!(work.formatted_compatibility_materialized_bytes, 0);
+    assert_eq!(work.whole_text_copied_bytes(), 4 * len);
+}
+
+#[test]
+fn scan_text_borrows_contiguous_leaves_and_copies_fragmented_text_per_scan() {
+    use std::borrow::Cow;
+
+    let mut text = "é".repeat(crate::document::FORMATTED_TEXT_LEAF_BYTES / 2 + 1);
+    let mut projection = plain(text.clone(), Revision(0));
+    assert!(matches!(projection.scan_text(), Cow::Borrowed(s) if s == text));
+
+    projection.text = projection.text.splice(2..4, "ø").unwrap();
+    text.replace_range(2..4, "ø");
+    let ((), work) = crate::document::measure_document_work(|| {
+        for _ in 0..2 {
+            assert_eq!(projection.scan_text(), text);
+        }
+    });
+    assert_eq!(work.whole_text_copied_bytes(), 2 * text.len());
 }
 
 #[test]
@@ -29,7 +77,7 @@ fn projection_equality_keeps_text_tree_backed() {
         assert_eq!(left.projection(), equal.projection());
         assert_ne!(left.projection(), different.projection());
     });
-    assert_eq!(work.formatted_compatibility_materialized_bytes, 0);
+    assert_eq!(work.whole_text_copied_bytes(), 0);
 }
 
 #[test]
@@ -45,7 +93,9 @@ fn large_html_fragments_append_to_the_parent_without_flattening() {
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap()
         });
+        // The parent receives the whole fragment directly, with no intermediate string.
         assert_eq!(work.formatted_compatibility_materialized_bytes, 0);
+        assert_eq!(work.formatted_full_range_copied_bytes, body.len());
         assert!(document.projection().text_tree().content_eq_str(&body));
         assert_eq!(document.source_bytes(), source.as_bytes());
     }
@@ -1387,11 +1437,6 @@ fn million_line_snapshot_batch_visits_only_the_requested_frontier() {
     let snapshot = HardLineSnapshot {
         document: DocumentId(1),
         revision: Revision(2),
-        flat_text: {
-            let value = Arc::new(OnceLock::new());
-            value.set(Arc::from(text.clone())).unwrap();
-            value
-        },
         comment_context_cache: crate::document::comment_context::fresh_cache(),
         text_tree: FormattedTextTree::try_from_text(text).unwrap(),
         hard_lines: OrderedRangeStore::new(hard_lines),

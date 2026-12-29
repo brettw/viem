@@ -355,7 +355,6 @@ pub(crate) fn splice_line_local_projection(
     let mut candidate = FormattedDocument {
         revision,
         text: target_text,
-        flat_text: Arc::new(OnceLock::new()),
         comment_context_cache: super::super::comment_context::prefix_cache(
             &previous.comment_context_cache,
             comment_prefix_end,
@@ -1846,6 +1845,6 @@ mod tests {
             assert_eq!(verify(&region), Ok(2 + prefix.len() + 1));
             assert!(matches!(verify(&changed), Err(SpliceError::Declined(_))));
         });
-        assert_eq!(work.formatted_compatibility_materialized_bytes, 0);
+        assert_eq!(work.whole_text_copied_bytes(), 0);
     }
 }

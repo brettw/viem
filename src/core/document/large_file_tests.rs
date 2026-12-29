@@ -80,9 +80,11 @@ fn late_wysiwyg_continuation_moves_and_sorts_are_local_and_preserve_owners() {
                 relocations: vec![(at..at + 9, at + 6), (at + 10..at + 15, at)],
             }
         };
-        let (prepared, work) =
-            measure_document_work(|| document.prepare_model_request(request).unwrap());
-        assert_local(prepared.summary().projection_work(), 4096);
+        let (committed, work) = measure_document_work(|| {
+            let prepared = document.prepare_model_request(request).unwrap();
+            assert_local(prepared.summary().projection_work(), 4096);
+            document.commit_model_transaction(prepared).unwrap()
+        });
         assert_eq!(
             work.source_full_materializations, 0,
             "move={moving}: {work:?}"
@@ -107,8 +109,7 @@ fn late_wysiwyg_continuation_moves_and_sorts_are_local_and_preserve_owners() {
             (1..64).contains(&work.source_relocation_graphemes_visited),
             "move={moving}: {work:?}"
         );
-        let committed = document.commit_model_transaction(prepared).unwrap();
-        assert!(!document.projection().compatibility_text_is_materialized());
+        assert_eq!(work.whole_text_copied_bytes(), 0, "{work:?}");
         assert_eq!(document.source_bytes(), expected.as_bytes());
         let new_offset = document.visible_point_for_source(at + 9, true).unwrap();
         let new_inner_offset = document.visible_point_for_source(at + 2, true).unwrap();
@@ -235,6 +236,7 @@ fn late_wysiwyg_continuation_moves_and_sorts_are_local_and_preserve_owners() {
 fn literal_newlines_and_joins_are_local_and_undoable_with_default_budget() {
     for format in [Format::PlainText, Format::Code] {
         let source = "alpha beta gamma\n".repeat(65_536).into_bytes();
+        let work = crate::document::WorkMeasurement::start();
         let mut document = Document::from_bytes(source.clone(), Encoding::Utf8, format).unwrap();
         let old_tail = document.projection().hard_line_id(65_535).unwrap();
         let prepared = prepare(&document, vec![TextEdit::new(5..5, "\nnew")]);
@@ -242,7 +244,7 @@ fn literal_newlines_and_joins_are_local_and_undoable_with_default_budget() {
         document.commit_model_transaction(prepared).unwrap();
         assert_eq!(document.projection().hard_line_count(), 65_538);
         assert_eq!(document.projection().hard_line_id(65_536), Some(old_tail));
-        assert!(!document.projection().compatibility_text_is_materialized());
+        work.assert_no_text_flattening();
         assert!(document.history_status().can_undo);
         document.try_undo().unwrap();
         assert_eq!(document.source_bytes(), source);
@@ -262,12 +264,13 @@ fn literal_edits_inside_multimegabyte_lines_decode_only_mapping_chunks() {
     for format in [Format::PlainText, Format::Code] {
         let original = vec![b'a'; 2 * 1024 * 1024];
         for offset in [0, 1024 * 1024 + 13, original.len()] {
+            let work = crate::document::WorkMeasurement::start();
             let mut document =
                 Document::from_bytes(original.clone(), Encoding::Utf8, format).unwrap();
             let prepared = prepare(&document, vec![TextEdit::new(offset..offset, "x\ny")]);
             assert_local(prepared.summary().projection_work(), 16 * 1024);
             document.commit_model_transaction(prepared).unwrap();
-            assert!(!document.projection().compatibility_text_is_materialized());
+            work.assert_no_text_flattening();
             assert_eq!(document.projection().hard_line_count(), 2);
             let mut expected = original.clone();
             expected.splice(offset..offset, b"x\ny".iter().copied());
@@ -324,6 +327,7 @@ fn distant_group_undo_copies_only_changed_source_bytes() {
         HistoryNavigationRequest::Undo,
         HistoryNavigationRequest::Redo,
     ] {
+        let work = crate::document::WorkMeasurement::start();
         let prepared = document
             .prepare_model_request(ModelRequest::NavigateHistory {
                 document: document.id(),
@@ -341,7 +345,7 @@ fn distant_group_undo_copies_only_changed_source_bytes() {
                 <= 5
         );
         document.commit_model_transaction(prepared).unwrap();
-        assert!(!document.projection().compatibility_text_is_materialized());
+        work.assert_no_text_flattening();
     }
 }
 
@@ -349,6 +353,7 @@ fn distant_group_undo_copies_only_changed_source_bytes() {
 fn additional_history_budget_excludes_current_only_bookkeeping_at_large_sizes() {
     for megabytes in [1, 16] {
         let row = format!("{}\n", "a".repeat(127));
+        let work = crate::document::WorkMeasurement::start();
         let mut document = Document::new(row.repeat(megabytes * 1024 * 1024 / row.len()));
         let cold = document.history_status();
         assert!(
@@ -380,7 +385,7 @@ fn additional_history_budget_excludes_current_only_bookkeeping_at_large_sizes() 
         document.history.assert_memory_matches_full_recount();
         assert!(document.history_status().can_undo);
         assert!(document.history_status().additional_history_memory_bytes <= allowance);
-        assert!(!document.projection().compatibility_text_is_materialized());
+        work.assert_no_text_flattening();
     }
 }
 
@@ -448,11 +453,13 @@ fn mac_literal_payload_typing_and_newlines_keep_bounded_projection_work() {
             let body = format!("{}\n{}", "a".repeat(65_536), "b".repeat(65_536));
             let mut source = encoding.bom_bytes().to_vec();
             source.extend(encoding.encode_fragment(&body).unwrap());
+            let work = crate::document::WorkMeasurement::start();
             let mut document =
                 Document::from_bytes_with_file_format(source, encoding, format, FileFormat::Mac)
                     .unwrap();
-            assert!(!document.projection().compatibility_text_is_materialized());
+            work.assert_no_text_flattening();
             for (text, breaks) in [("X", vec![]), ("\nZ", vec![0])] {
+                let work = crate::document::WorkMeasurement::start();
                 let payload =
                     FormattedTextPayload::new(&document.hard_line_snapshot(), text, breaks)
                         .unwrap();
@@ -465,7 +472,7 @@ fn mac_literal_payload_typing_and_newlines_keep_bounded_projection_work() {
                     .unwrap();
                 assert_local(prepared.summary().projection_work(), 32 * 1024);
                 document.commit_model_transaction(prepared).unwrap();
-                assert!(!document.projection().compatibility_text_is_materialized());
+                work.assert_no_text_flattening();
             }
             assert_eq!(document.projection().hard_line_count(), 2);
             assert_eq!(document.projection().hard_line_range(0), Some(0..70_000));

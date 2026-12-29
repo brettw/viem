@@ -192,6 +192,7 @@ fn rich_paste(mut document: Document, original: Vec<u8>, list: bool, started: In
                 "source_decoded_bytes": work.source_decoded_bytes,
                 "formatted_full_materialized_bytes": work.formatted_full_materialized_bytes,
                 "formatted_compatibility_materialized_bytes": work.formatted_compatibility_materialized_bytes,
+                "formatted_full_range_copied_bytes": work.formatted_full_range_copied_bytes,
                 "markdown_block_parse_calls": work.markdown_block_parse_calls,
                 "markdown_block_parsed_bytes": work.markdown_block_parsed_bytes,
                 "full_projection_candidates": work.full_projection_candidates,

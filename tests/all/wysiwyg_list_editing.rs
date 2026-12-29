@@ -792,7 +792,7 @@ fn empty_list_boundary_repair_keeps_unrelated_suffix_work_bounded() {
             "{paragraphs}: {work:?}"
         );
         assert_eq!(
-            work.formatted_compatibility_materialized_bytes, 0,
+            work.whole_text_copied_bytes(), 0,
             "{paragraphs}: {work:?}"
         );
         assert!(work.source_decoded_bytes < 4096, "{paragraphs}: {work:?}");

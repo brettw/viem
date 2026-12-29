@@ -44,8 +44,11 @@ pub struct DocumentWorkStatistics {
     pub projection_persistent_nodes_visited: usize,
     pub projection_persistent_nodes_copied: usize,
     pub formatted_full_materialized_bytes: usize,
-    /// Bytes copied into compatibility flat text caches, including read-only commands.
+    /// Bytes copied by flattening formatted text trees, including temporary scans.
     pub formatted_compatibility_materialized_bytes: usize,
+    /// Bytes copied by full-range slices and appends, including scratch trees.
+    /// Explicit `flatten` calls are counted separately above.
+    pub formatted_full_range_copied_bytes: usize,
     /// Whole range stores (blocks, styles, provenance and other records)
     /// copied into retained compatibility slices, and their record counts.
     pub compatibility_record_materializations: usize,
@@ -76,6 +79,12 @@ pub struct DocumentWorkStatistics {
 }
 
 impl DocumentWorkStatistics {
+    /// Complete tree copies through either a flat read or a range read.
+    pub fn whole_text_copied_bytes(&self) -> usize {
+        self.formatted_compatibility_materialized_bytes
+            .saturating_add(self.formatted_full_range_copied_bytes)
+    }
+
     fn accumulate(&mut self, other: Self) {
         macro_rules! sum { ($($field:ident),+ $(,)?) => { $(self.$field = self.$field.saturating_add(other.$field);)+ }; }
         sum!(
@@ -109,6 +118,7 @@ impl DocumentWorkStatistics {
             projection_persistent_nodes_copied,
             formatted_full_materialized_bytes,
             formatted_compatibility_materialized_bytes,
+            formatted_full_range_copied_bytes,
             compatibility_record_materializations,
             compatibility_records_materialized,
             clipboard_style_blocks_visited,
@@ -134,24 +144,48 @@ thread_local! {
 /// threads are independent. Unwinding restores any enclosing measurement.
 /// Disabled instrumentation allocates no records or per-query diagnostic logs.
 pub fn measure_document_work<T>(operation: impl FnOnce() -> T) -> (T, DocumentWorkStatistics) {
-    struct Scope(Option<DocumentWorkStatistics>);
-    impl Drop for Scope {
-        fn drop(&mut self) {
-            ACTIVE.with(|active| {
-                let measured = active.replace(None).unwrap_or_default();
-                if let Some(mut parent) = self.0 {
-                    parent.accumulate(measured);
-                    active.set(Some(parent));
-                }
-            });
+    let measurement = WorkMeasurement::start();
+    let result = operation();
+    (result, measurement.finish())
+}
+
+/// Synchronous measurements nest in stack order and stay on their starting thread.
+#[must_use]
+pub(crate) struct WorkMeasurement {
+    parent: Option<DocumentWorkStatistics>,
+    thread_bound: std::marker::PhantomData<std::rc::Rc<()>>,
+}
+
+impl WorkMeasurement {
+    pub(crate) fn start() -> Self {
+        Self {
+            parent: ACTIVE.with(|active| active.replace(Some(DocumentWorkStatistics::default()))),
+            thread_bound: std::marker::PhantomData,
         }
     }
-    let scope =
-        Scope(ACTIVE.with(|active| active.replace(Some(DocumentWorkStatistics::default()))));
-    let result = operation();
-    let measured = ACTIVE.with(|active| active.get().unwrap_or_default());
-    drop(scope);
-    (result, measured)
+
+    pub(crate) fn finish(self) -> DocumentWorkStatistics {
+        ACTIVE.with(|active| active.get().unwrap_or_default())
+    }
+
+    #[cfg(test)]
+    #[track_caller]
+    pub(crate) fn assert_no_text_flattening(self) {
+        let work = self.finish();
+        assert_eq!(work.whole_text_copied_bytes(), 0, "{work:?}");
+    }
+}
+
+impl Drop for WorkMeasurement {
+    fn drop(&mut self) {
+        ACTIVE.with(|active| {
+            let measured = active.replace(None).unwrap_or_default();
+            if let Some(mut parent) = self.parent {
+                parent.accumulate(measured);
+                active.set(Some(parent));
+            }
+        });
+    }
 }
 
 /// Run `operation` without recording its work in any enclosing measurement,

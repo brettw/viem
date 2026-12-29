@@ -1018,7 +1018,7 @@ fn enter_in_an_unclosed_empty_code_block_replaces_its_eof_caret_locally() {
         assert_eq!(work.source_full_materializations, 0, "{work:?}");
         assert_eq!(work.formatted_full_materialized_bytes, 0, "{work:?}");
         assert_eq!(
-            work.formatted_compatibility_materialized_bytes, 0,
+            work.whole_text_copied_bytes(), 0,
             "{work:?}"
         );
         assert!(work.source_decoded_bytes < 8192, "{work:?}");

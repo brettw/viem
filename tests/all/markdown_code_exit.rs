@@ -564,7 +564,7 @@ fn interpreter_exit_work_does_not_grow_with_unrelated_paragraphs() {
             assert_eq!(work.full_projection_candidates, 0, "{work:?}");
             assert_eq!(work.source_full_materializations, 0, "{work:?}");
             assert_eq!(work.formatted_full_materialized_bytes, 0, "{work:?}");
-            assert_eq!(work.formatted_compatibility_materialized_bytes, 0, "{work:?}");
+            assert_eq!(work.whole_text_copied_bytes(), 0, "{work:?}");
             assert!(work.source_decoded_bytes < 8192, "{work:?}");
             assert!(work.projected_formatted_bytes < 4096, "{work:?}");
             let current = (work.source_decoded_bytes, work.projected_formatted_bytes, work.model_requests);
@@ -698,7 +698,7 @@ fn code_exit_and_empty_deletion_do_not_scan_unrelated_following_prose() {
             assert_eq!(work.full_projection_candidates, 0, "{envelope:?}, {key:?}: {work:?}");
             assert_eq!(work.source_full_materializations, 0, "{envelope:?}, {key:?}: {work:?}");
             assert_eq!(work.formatted_full_materialized_bytes, 0, "{envelope:?}, {key:?}: {work:?}");
-            assert_eq!(work.formatted_compatibility_materialized_bytes, 0, "{envelope:?}, {key:?}: {work:?}");
+            assert_eq!(work.whole_text_copied_bytes(), 0, "{envelope:?}, {key:?}: {work:?}");
             assert!(work.source_decoded_bytes < 8192, "{envelope:?}, {key:?}: {work:?}");
             assert!(work.projected_formatted_bytes < 4096, "{envelope:?}, {key:?}: {work:?}");
             let current = (work.source_decoded_bytes, work.projected_formatted_bytes, work.model_requests);

@@ -505,6 +505,7 @@ mod status_tests {
         let prefix = "Ae\u{301}👩‍💻";
         let mut document = Document::new(format!("e\u{301}👩‍💻Z\n{}", "later line\n".repeat(20_000)));
         document.insert(0, "A").unwrap();
+        let work = crate::document::WorkMeasurement::start();
         let mut core = Core::new(document);
         let view = core.add_view(MockTextMeasurementProvider::new(), 500.0, 200.0);
         core.handle(
@@ -517,16 +518,9 @@ mod status_tests {
             },
         )
         .unwrap();
-        assert!(!core
-            .document()
-            .projection()
-            .compatibility_text_is_materialized());
         let location = core.line_location(view).unwrap();
         assert_eq!(location.column, 4);
-        assert!(!core
-            .document()
-            .projection()
-            .compatibility_text_is_materialized());
+        work.assert_no_text_flattening();
     }
 }
 

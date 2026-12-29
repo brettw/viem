@@ -1013,15 +1013,14 @@ mod tests {
         let mut document =
             Document::from_bytes(source.as_bytes().to_vec(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
-        let before = document.projection().clone();
-        let at = before.blocks()[1].range.start;
+        let work = crate::document::WorkMeasurement::start();
+        let at = document.projection().blocks()[1].range.start;
         let transaction = document.prepare_list_indent(at..at, false).unwrap();
         document.commit_model_transaction(transaction).unwrap();
 
         let indented = format!("- a\n  - b\n\n{tail}");
         assert_eq!(document.source_bytes(), indented.as_bytes());
-        assert!(!before.compatibility_text_is_materialized());
-        assert!(!document.projection().compatibility_text_is_materialized());
+        work.assert_no_text_flattening();
         assert!(document.undo());
         assert_eq!(document.source_bytes(), source.as_bytes());
         assert!(document.redo());

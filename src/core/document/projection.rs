@@ -19,7 +19,7 @@ use super::{
 };
 use std::fmt;
 use std::ops::Range;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use unicode_segmentation::UnicodeSegmentation;
 
 mod hard_lines;
@@ -59,9 +59,6 @@ pub struct FormattedDocument {
     table_lines: Option<OrderedRangeStore<HardLine>>,
     /// Canonical persistent formatted-text representation.
     text: FormattedTextTree,
-    /// Lazily materialized compatibility view. Every snapshot stays wholly
-    /// tree-backed until a legacy caller explicitly requests `text()`.
-    flat_text: Arc<OnceLock<Arc<str>>>,
     comment_context_cache: super::comment_context::SharedCommentContextCache,
     block_fingerprints: BlockFingerprintCache,
     blocks: OrderedRangeStore<Block>,
@@ -265,14 +262,6 @@ impl FormattedDocument {
             eprintln!("  text {}", visitor.retained_bytes() - before);
             before = visitor.retained_bytes();
         }
-        visitor.arc(&self.flat_text, |_| {});
-        if let Some(text) = self.flat_text.get() {
-            visitor.arc(text, |_| {});
-        }
-        if trace {
-            eprintln!("  flat {}", visitor.retained_bytes() - before);
-            before = visitor.retained_bytes();
-        }
         self.blocks.visit_retained_memory(visitor);
         if trace {
             eprintln!("  blocks {}", visitor.retained_bytes() - before);
@@ -364,9 +353,6 @@ impl FormattedDocument {
         source_content_end: usize,
         divisible: bool,
     ) -> Self {
-        let flat_text: Arc<str> = flat_text.into();
-        let text = FormattedTextTree::try_from_shared(flat_text.clone())
-            .expect("a materialized Rust string has representable text-tree aggregates");
         // A caret seed contributes no character or source bytes. Its point
         // can lie inside the following break's contributor (an empty list
         // item's padding, for example) without reordering visible content.
@@ -383,7 +369,6 @@ impl FormattedDocument {
         Self::from_indexed_parts(
             revision,
             flat_text,
-            text,
             blocks,
             styles,
             provenance,
@@ -410,13 +395,9 @@ impl FormattedDocument {
         source_content_end: usize,
     ) -> Self {
         let (runs, source_ordered) = provenance.finish(&flat_text);
-        let flat_text: Arc<str> = flat_text.into();
-        let text = FormattedTextTree::try_from_shared(flat_text.clone())
-            .expect("a materialized Rust string has representable text-tree aggregates");
         Self::from_indexed_parts(
             revision,
             flat_text,
-            text,
             blocks,
             styles,
             ProvenanceIndex::from_runs(runs),
@@ -431,8 +412,7 @@ impl FormattedDocument {
     #[allow(clippy::too_many_arguments)]
     fn from_indexed_parts(
         revision: Revision,
-        flat_text: Arc<str>,
-        text: FormattedTextTree,
+        flat_text: String,
         blocks: Vec<Block>,
         styles: Vec<StyleSpan>,
         provenance: ProvenanceIndex,
@@ -447,21 +427,13 @@ impl FormattedDocument {
         // intra-paragraph hard breaks install their complete hard-line
         // partition before publication through `Document`. Keeping this seed
         // checked rejects malformed paragraph separators in release builds.
-        let hard_lines = seed_hard_lines_from_current_blocks(&blocks, flat_text.as_ref())
+        let hard_lines = seed_hard_lines_from_current_blocks(&blocks, flat_text.as_str())
             .expect("private projectors emit a valid current-adapter hard-line partition");
-        // A tree built from one small buffer shares it, so the compatibility
-        // view costs nothing. Large text is copied into bounded buffers, and
-        // retaining the construction string would double the snapshot.
-        let compatibility_text = Arc::new(OnceLock::new());
-        if flat_text.len() <= super::FORMATTED_TEXT_BUFFER_BYTES {
-            compatibility_text
-                .set(flat_text)
-                .expect("a fresh compatibility cell is empty");
-        }
+        let text = FormattedTextTree::try_from_text(flat_text)
+            .expect("a materialized Rust string has representable text-tree aggregates");
         Self {
             revision,
             text,
-            flat_text: compatibility_text,
             comment_context_cache: super::comment_context::fresh_cache(),
             block_fingerprints: BlockFingerprintCache::default(),
             tables: Default::default(),
@@ -531,26 +503,17 @@ impl FormattedDocument {
         self.text.flatten()
     }
 
-    pub fn text(&self) -> &str {
-        self.flat_text
-            .get_or_init(|| Arc::from(self.text.flatten()))
-            .as_ref()
-    }
-
-    /// The flat text for a whole-text scan that must not leave a copy in this
-    /// snapshot: the cached copy when there is one, otherwise a transient one.
+    /// Borrow a contiguous tree buffer or make one temporary copy for a whole-text scan.
     pub(crate) fn scan_text(&self) -> std::borrow::Cow<'_, str> {
-        match self.flat_text.get() {
-            Some(text) => std::borrow::Cow::Borrowed(text.as_ref()),
-            None => std::borrow::Cow::Owned(self.text.flatten()),
+        match self.text.contiguous_str() {
+            Some(text) => std::borrow::Cow::Borrowed(text),
+            None => std::borrow::Cow::Owned(self.owned_text()),
         }
     }
 
-    /// Canonical persistent UTF-8 tree for logarithmic text lookup. Its legacy
-    /// U+000A aggregates are lexical only; pipeline-defined hard lines are
-    /// exposed by [`Self::hard_line_range`] and related methods. The flat
-    /// [`Self::text`] view remains available while APIs migrate to
-    /// snapshot-bound tree positions.
+    /// Canonical persistent UTF-8 tree for logarithmic text lookup. Its
+    /// U+000A aggregates are lexical only. Use [`Self::hard_line_range`] and
+    /// related methods for pipeline-defined hard lines.
     pub fn text_tree(&self) -> &FormattedTextTree {
         &self.text
     }
@@ -558,16 +521,6 @@ impl FormattedDocument {
     /// First source byte after any BOM.
     pub(crate) fn source_content_start(&self) -> usize {
         self.source_content_start
-    }
-
-    #[cfg(test)]
-    pub(crate) fn shares_flat_text_with(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.flat_text, &other.flat_text)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn compatibility_text_is_materialized(&self) -> bool {
-        self.flat_text.get().is_some()
     }
 
     /// Every block, as a flat compatibility copy that this snapshot then

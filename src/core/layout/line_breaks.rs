@@ -146,10 +146,11 @@ mod tests {
     fn giant_indented_first_word_is_one_segment_without_materializing_the_tree() {
         let text = format!("{}{}++tail", " ".repeat(80_000), "a".repeat(100_000));
         let document = Document::new(text);
+        let work = crate::document::WorkMeasurement::start();
         let tree = document.projection().text_tree();
         let end = first_line_break(tree, 0..tree.byte_len(), &mut WrapBreakState::new(true), &LayoutCancellationToken::new()).unwrap();
         assert_eq!(end, 180_002);
-        assert!(!document.projection().compatibility_text_is_materialized());
+        work.assert_no_text_flattening();
     }
 
     #[test]
@@ -166,6 +167,7 @@ mod tests {
         let length = 2 * 1024 * 1024;
         let text = format!("prefix {} tail", "a".repeat(length));
         let document = Document::new(text);
+        let work = crate::document::WorkMeasurement::start();
         let tree = document.projection().text_tree();
         let cancellation = LayoutCancellationToken::default();
         assert_eq!(
@@ -180,7 +182,7 @@ mod tests {
             first_line_break(tree, 8 + length..tree.byte_len(), &mut WrapBreakState::new(false), &cancellation).unwrap(),
             tree.byte_len()
         );
-        assert!(!document.projection().compatibility_text_is_materialized());
+        work.assert_no_text_flattening();
         cancellation.cancel();
         assert!(matches!(
             first_line_break(tree, 0..tree.byte_len(), &mut WrapBreakState::new(false), &cancellation),

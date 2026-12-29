@@ -6,17 +6,6 @@ As you complete items, remove them from this file (don’t keep them marked “d
 
 ## Structure
 
-- **Drop `FormattedDocument`'s lazy flat-text copy** so history can't retain
-  a second copy of each flattened snapshot. Keep each step independently
-  testable and mergeable. Remove completed steps as you go.
-
-  7. **Remove the cache.** Delete the borrowed whole-text accessors, shared
-     `flat_text` storage in `FormattedDocument` and `HardLineSnapshot`, and
-     associated initialization and memory accounting. Replace cache-specific
-     assertions with work counters that detect whole-text copies. Run
-     [full validation and memory measurements](docs/development-workflow.md)
-     before removing this item.
-
 - **Reduce the remaining clippy warnings** (125, from 679). The mechanical
   ones are fixed, and four readability lints are allowed in `Cargo.toml`. The
   rest need judgment: `needless_update` in test fixtures (22, not

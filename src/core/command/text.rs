@@ -1056,6 +1056,7 @@ mod tests {
     fn counted_horizontal_motion_scales_on_large_lines_and_clamps_without_flattening() {
         let text = format!("{}\nnext", "a\u{301}😀".repeat(50_000));
         let document = Document::new(text.clone());
+        let work = crate::document::WorkMeasurement::start();
         let lines = document.hard_line_snapshot();
         let last = 350_000 - "😀".len();
         assert_eq!(super::move_horizontal(&lines, 0, isize::MAX), last);
@@ -1063,7 +1064,7 @@ mod tests {
         assert_eq!(super::move_horizontal(&lines, 350_001, isize::MIN), 350_001);
         assert_eq!(super::move_horizontal(&lines, 0, 50_000), 175_000);
         assert_eq!(super::move_horizontal(&lines, 175_000, -50_000), 0);
-        assert!(!document.projection().compatibility_text_is_materialized());
+        work.assert_no_text_flattening();
     }
 
     #[test]

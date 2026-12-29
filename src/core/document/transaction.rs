@@ -137,8 +137,7 @@ mod markdown_text_tests {
             assert!(saved.contains("**first**"));
             assert!(saved.contains(&format!("{body}é")));
             assert!(saved.contains("last"));
-            assert!(work.formatted_compatibility_materialized_bytes <= doc.text_len());
-            assert!(!doc.projection().compatibility_text_is_materialized());
+            assert!(work.whole_text_copied_bytes() <= doc.text_len());
             let fresh = Document::from_bytes(saved.into_bytes(), Encoding::Utf8, Format::Markdown)
                 .unwrap();
             assert!(doc.projection().text_tree().content_eq(fresh.projection().text_tree()));
@@ -163,7 +162,7 @@ mod markdown_text_tests {
                 .expect("same-shape pipe table can be proven regionally")
         });
         assert!(
-            work.formatted_compatibility_materialized_bytes <= 2 * doc.text_len(),
+            work.whole_text_copied_bytes() <= 2 * doc.text_len(),
             "{work:?}"
         );
         assert_eq!(
@@ -210,7 +209,7 @@ mod markdown_text_tests {
         assert_eq!(doc.source_bytes(), original);
         assert!(doc.redo());
         assert_eq!(doc.source_bytes(), after);
-        assert_eq!(work.formatted_compatibility_materialized_bytes, 0);
+        assert_eq!(work.whole_text_copied_bytes(), 0);
     }
 
     #[test]
@@ -225,18 +224,18 @@ mod markdown_text_tests {
         assert!(doc
             .source_bytes()
             .starts_with("`é`**`🙂`**`z`\n\n".as_bytes()));
-        assert_eq!(work.formatted_compatibility_materialized_bytes, 0);
+        assert_eq!(work.whole_text_copied_bytes(), 0);
     }
 
     #[test]
     fn editing_a_reference_definition_keeps_text_tree_backed() {
         let mut doc = markdown("[ref]: /old\n\n[label][ref]");
-        let before = doc.projection().clone();
+        let work = crate::document::WorkMeasurement::start();
         doc.replace(8..11, "new").unwrap();
         assert!(doc
             .source_bytes()
             .starts_with(b"[ref]: /new\n\n[label][ref]\n\n"));
-        assert!(!before.compatibility_text_is_materialized());
+        work.assert_no_text_flattening();
     }
 
     #[test]
@@ -282,7 +281,7 @@ mod markdown_text_tests {
                 (1..=2 * leaf).contains(&work.markdown_reference_scan_bytes),
                 "{work:?}"
             );
-            assert_eq!(work.formatted_compatibility_materialized_bytes, 0);
+            assert_eq!(work.whole_text_copied_bytes(), 0);
         }
     }
 
@@ -293,7 +292,7 @@ mod markdown_text_tests {
             let (request, work) =
                 measure_document_work(|| doc.paragraph_boundary_reset_request(0, true).unwrap());
             assert_eq!(request.is_some(), empty);
-            assert_eq!(work.formatted_compatibility_materialized_bytes, 0);
+            assert_eq!(work.whole_text_copied_bytes(), 0);
         }
     }
 }

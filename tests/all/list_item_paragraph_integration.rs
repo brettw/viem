@@ -90,7 +90,9 @@ fn typing_after_open_above_an_indented_list_continuation_keeps_prose_styles() {
             assert!(work.regional_projection_candidates > 0, "{work:?}");
             assert_eq!(work.source_full_materializations, 0, "{work:?}");
             assert_eq!(work.formatted_full_materialized_bytes, 0, "{work:?}");
-            assert_eq!(work.formatted_compatibility_materialized_bytes, 0, "{work:?}");
+            // The entire fixture fits in the visible layout region.
+            assert_eq!(work.formatted_compatibility_materialized_bytes, 0);
+            assert!(work.formatted_full_range_copied_bytes <= core.document().text_len(), "{work:?}");
             reopen(core.document());
             history(&mut core, view, source.as_bytes());
             assert!(core.document().projection().style_spans().is_empty());
@@ -120,7 +122,7 @@ fn typing_in_an_opened_empty_list_continuation_excludes_unrelated_styled_prose()
         assert!(work.regional_projection_candidates > 0, "{work:?}");
         assert_eq!(work.source_full_materializations, 0, "{work:?}");
         assert_eq!(work.formatted_full_materialized_bytes, 0, "{work:?}");
-        assert_eq!(work.formatted_compatibility_materialized_bytes, 0, "{work:?}");
+        assert_eq!(work.whole_text_copied_bytes(), 0, "{work:?}");
         assert!(work.source_decoded_bytes < 1024, "{work:?}");
         let measured = (work.source_decoded_bytes, work.projected_formatted_bytes);
         if let Some(previous) = previous { assert_eq!(previous, measured); }
@@ -376,7 +378,7 @@ fn first_list_paragraph_split_preserves_bom_and_stays_inside_its_owner() {
                 assert_eq!(work.full_projection_candidates, 0, "{encoding:?}: {work:?}");
                 assert_eq!(work.source_full_materializations, 0, "{encoding:?}: {work:?}");
                 assert_eq!(work.formatted_full_materialized_bytes, 0, "{encoding:?}: {work:?}");
-                assert_eq!(work.formatted_compatibility_materialized_bytes, 0, "{encoding:?}: {work:?}");
+                assert_eq!(work.whole_text_copied_bytes(), 0, "{encoding:?}: {work:?}");
                 // The keyboard path prepares the semantic intention before
                 // publication as well; both parses remain inside this list.
                 let parse_budget = if command_entry { 5 } else { 3 };

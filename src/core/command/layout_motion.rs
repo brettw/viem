@@ -1297,6 +1297,7 @@ mod tests {
                 .grapheme_indices(true)
                 .find(|(_, grapheme)| !grapheme.chars().all(char::is_whitespace))
                 .map_or(0, |(offset, _)| offset);
+            let work = crate::document::WorkMeasurement::start();
             assert_eq!(
                 first_non_blank_for_document(&document, 0..text.len()).unwrap(),
                 VisualPosition {
@@ -1304,7 +1305,7 @@ mod tests {
                     affinity: BoundaryAffinity::Downstream
                 }
             );
-            assert!(!document.projection().compatibility_text_is_materialized());
+            work.assert_no_text_flattening();
         }
         let document = Document::new("prefix \u{301}suffix");
         assert_eq!(
@@ -1329,13 +1330,14 @@ mod tests {
             (format!(" {}x", "\u{301}".repeat(bytes / 2)), 0),
         ] {
             let document = Document::new(&text);
+            let work = crate::document::WorkMeasurement::start();
             assert_eq!(
                 first_non_blank_for_document(&document, 0..text.len())
                     .unwrap()
                     .text_offset,
                 expected
             );
-            assert!(!document.projection().compatibility_text_is_materialized());
+            work.assert_no_text_flattening();
         }
     }
 
@@ -1367,6 +1369,7 @@ mod tests {
                         Document::from_bytes(text.as_bytes().to_vec(), Encoding::Utf8, format)
                             .unwrap();
                     let mut core = Core::new(document);
+                    let work = crate::document::WorkMeasurement::start();
                     let view = core.add_view(MockTextMeasurementProvider::new(), 180.0, 100.0);
                     core.handle(view, CoreEvent::SetWrap(wrap)).unwrap();
                     core.handle(
@@ -1390,13 +1393,6 @@ mod tests {
                     let snapshot = core.layout(view).unwrap().snapshot().unwrap();
                     assert_eq!(snapshot.has_horizontal_materialization(), sparse);
                     let expected = g_caret(snapshot, &text, current).unwrap();
-                    assert!(
-                        !core
-                            .document()
-                            .projection()
-                            .compatibility_text_is_materialized(),
-                        "fixture should reach Home without a flat copy: {format:?} {mode:?}"
-                    );
                     let result = core
                         .handle(view, CoreEvent::Input(InputEvent::Key(Key::Home)))
                         .unwrap();
@@ -1409,8 +1405,7 @@ mod tests {
                     );
                     assert_eq!(commands.boundary_affinity(), expected.affinity);
                     assert_eq!(commands.mode(), mode);
-                    assert!(!core.document().projection().compatibility_text_is_materialized(),
-                        "Home must scan tree leaves without copying the document: {format:?} {mode:?}");
+                    work.assert_no_text_flattening();
                     assert!(!core.document().history_status().is_dirty);
                 }
             }

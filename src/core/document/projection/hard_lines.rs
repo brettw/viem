@@ -320,7 +320,6 @@ fn validate_payload_capture_range(
 pub struct HardLineSnapshot {
     pub(super) document: DocumentId,
     pub(super) revision: Revision,
-    pub(super) flat_text: Arc<OnceLock<Arc<str>>>,
     pub(super) text_tree: FormattedTextTree,
     pub(super) hard_lines: OrderedRangeStore<HardLine>,
     pub(super) inline_images: IntervalRangeStore<InlineImage>,
@@ -345,7 +344,6 @@ impl HardLineSnapshot {
         Self {
             document,
             revision: projection.revision,
-            flat_text: projection.flat_text.clone(),
             text_tree: projection.text.clone(),
             hard_lines: projection.hard_lines.clone(),
             inline_images: projection.inline_images.clone(),
@@ -378,7 +376,7 @@ impl HardLineSnapshot {
     /// Number of UTF-16 code units in this exact formatted snapshot.
     ///
     /// This is read from the persistent text tree's root aggregate and does
-    /// not materialize the compatibility flat string.
+    /// not copy any text.
     pub fn utf16_length(&self) -> usize {
         self.text_tree.utf16_len()
     }
@@ -386,8 +384,7 @@ impl HardLineSnapshot {
     /// Copy one scalar-aligned UTF-8 range from this exact snapshot.
     ///
     /// Only tree leaves intersecting `range` are visited. The returned string
-    /// is independent of the snapshot and the compatibility flat string stays
-    /// unmaterialized.
+    /// is independent of the snapshot.
     pub fn slice_utf8(&self, range: Range<usize>) -> Result<String, FormattedTextError> {
         self.text_tree.slice(range)
     }
@@ -408,13 +405,6 @@ impl HardLineSnapshot {
     /// Copy the complete formatted text without caching it in the snapshot.
     pub fn owned_text(&self) -> String {
         self.text_tree.flatten()
-    }
-
-    /// Exact formatted UTF-8 backing for the ranges returned by this snapshot.
-    pub fn text(&self) -> &str {
-        self.flat_text
-            .get_or_init(|| Arc::from(self.text_tree.flatten()))
-            .as_ref()
     }
 
     pub fn line_count(&self) -> usize {

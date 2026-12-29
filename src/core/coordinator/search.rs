@@ -719,6 +719,7 @@ mod tests {
     #[test]
     fn large_prefix_scanning_yields_and_retires_matches_after_edit() {
         let text = format!("{}needle", "a\n".repeat(20_000));
+        let work = crate::document::WorkMeasurement::start();
         let (mut core, view) = setup(&text);
         command(&mut core, view, ":set hls");
         command(&mut core, view, "/needle");
@@ -729,10 +730,7 @@ mod tests {
         key(&mut core, view, Key::Escape);
         finish(&mut core, view);
         assert!(!has_background(&core, view, 40_000));
-        assert!(!core
-            .document
-            .projection()
-            .compatibility_text_is_materialized());
+        work.assert_no_text_flattening();
     }
 
     #[test]
@@ -743,6 +741,7 @@ mod tests {
         let second = first + 7 + gap.len();
         let third = second + 7 + gap.len();
         for incremental in [false, true] {
+            let work = crate::document::WorkMeasurement::start();
             let (mut core, view) = setup(&text);
             command(
                 &mut core,
@@ -776,7 +775,7 @@ mod tests {
                 .unwrap();
             assert!(core.search_work_pending(view).unwrap());
             assert!(has_background(&core, view, third));
-            assert!(!core.document.projection().compatibility_text_is_materialized());
+            work.assert_no_text_flattening();
         }
     }
 
@@ -871,6 +870,7 @@ mod tests {
     #[test]
     fn horizontal_scrolling_highlights_dense_matches_beyond_the_retention_limit() {
         let text = "a ".repeat(50_000);
+        let work = crate::document::WorkMeasurement::start();
         let (mut core, view) = setup(&text);
         command(&mut core, view, ":set nowrap hls");
         command(&mut core, view, "/a");
@@ -890,10 +890,7 @@ mod tests {
         assert!(has_background(&core, view, first_match));
         assert!(core.views[&view].search.matches.len() < MAX_VISIBLE_MATCHES);
         assert!(core.views[&view].search.diagnostic.is_none());
-        assert!(!core
-            .document
-            .projection()
-            .compatibility_text_is_materialized());
+        work.assert_no_text_flattening();
 
         core.handle(
             view,

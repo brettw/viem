@@ -701,8 +701,8 @@ mod tests {
     #[test]
     fn late_source_lookup_after_local_edit_is_indexed_without_flattening_text() {
         let mut document = Document::new("line text\n".repeat(100_000));
+        let work = crate::document::WorkMeasurement::start();
         document.replace(0..1, "XX").unwrap();
-        assert!(!document.projection().compatibility_text_is_materialized());
         let end = document.source_byte_len();
         for offset in end - 80..end - 10 {
             assert_eq!(
@@ -719,7 +719,7 @@ mod tests {
                 "late boundary visited {nodes} nodes and {items} records"
             );
         }
-        assert!(!document.projection().compatibility_text_is_materialized());
+        work.assert_no_text_flattening();
     }
 
     #[test]

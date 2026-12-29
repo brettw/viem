@@ -138,7 +138,7 @@ fn list_paragraph_split_keeps_dense_table_suffix_regional_and_identical() {
         assert_eq!(work.full_projection_candidates, 0, "{encoding:?}: {work:?}");
         assert_eq!(work.source_full_materializations, 0, "{encoding:?}: {work:?}");
         assert_eq!(work.formatted_full_materialized_bytes, 0, "{encoding:?}: {work:?}");
-        assert!(work.formatted_compatibility_materialized_bytes < 4096, "{encoding:?}: {work:?}");
+        assert!(work.whole_text_copied_bytes() < 4096, "{encoding:?}: {work:?}");
         assert!(work.source_decoded_bytes < 8192, "{encoding:?}: {work:?}");
         assert!(work.projection_persistent_nodes_copied < 1024, "{encoding:?}: {work:?}");
         assert_eq!(document.source_bytes(), expected);
@@ -185,7 +185,7 @@ fn cold_whitespace_paste(
     use viem_core::layout::DocumentLayoutStyles;
     let copied = "  \nafter double spac";
     let mut document = Document::from_bytes_with_file_format(original.clone(), encoding, Format::Markdown, FileFormat::Dos).unwrap();
-    // Clone persistent roots without materializing compatibility text or table
+    // Clone persistent roots without flattening the text or materializing table
     // lookups. Identity and text comparisons happen only after the cold paste.
     let original_tables = document.projection().tables().clone();
     let original_text = document.projection().text_tree().clone();
@@ -248,7 +248,7 @@ fn assert_rich_paste_is_regional(work: viem_core::document::DocumentWorkStatisti
     assert_eq!(work.source_full_materializations, 0, "{work:?}");
     assert_eq!(work.source_full_materialized_bytes, 0, "{work:?}");
     assert_eq!(work.formatted_full_materialized_bytes, 0, "{work:?}");
-    assert_eq!(work.formatted_compatibility_materialized_bytes, 0, "{work:?}");
+    assert_eq!(work.whole_text_copied_bytes(), 0, "{work:?}");
     assert!(work.source_decoded_bytes < 8192, "{work:?}");
     assert!(work.projected_formatted_bytes < 4096, "{work:?}");
     assert!(work.projection_persistent_nodes_copied < 1024, "{work:?}");
@@ -358,7 +358,7 @@ fn empty_paragraph_put_and_enter_keep_whitespace_boundary_work_regional() {
                 assert_eq!(work.source_full_materializations, 0, "{encoding:?} put={put}: {work:?}");
                 assert_eq!(work.full_projection_candidates, 0, "{encoding:?} put={put}: {work:?}");
                 assert_eq!(work.formatted_full_materialized_bytes, 0, "{encoding:?} put={put}: {work:?}");
-                assert_eq!(work.formatted_compatibility_materialized_bytes, 0, "{encoding:?} put={put}: {work:?}");
+                assert_eq!(work.whole_text_copied_bytes(), 0, "{encoding:?} put={put}: {work:?}");
                 assert!(work.source_decoded_bytes < 8192, "{encoding:?} put={put}: {work:?}");
                 assert!(work.projected_formatted_bytes < 4096, "{encoding:?} put={put}: {work:?}");
                 assert!(work.clipboard_style_blocks_visited < 128, "{encoding:?} put={put}: {work:?}");

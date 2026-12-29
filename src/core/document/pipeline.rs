@@ -233,7 +233,7 @@ pub struct TransformationPipelineSnapshot {
     stages: Vec<TransformationStageSnapshot>,
     hard_lines: HardLineSnapshot,
     /// Persistent regional context distinguishes escapable Markdown prose from
-    /// literal code without materializing the document's compatibility text.
+    /// literal code without flattening the document.
     markdown_projection: Option<super::FormattedDocument>,
 }
 
@@ -774,8 +774,8 @@ mod tests {
     #[test]
     fn capability_queries_do_not_materialize_unrelated_formatted_text() {
         let mut document = Document::new("line\n".repeat(20_000));
+        let work = crate::document::WorkMeasurement::start();
         document.insert(2, "X").unwrap();
-        assert!(!document.projection().compatibility_text_is_materialized());
         let range = TextRange::new(
             document.text_point(0).unwrap(),
             document.text_point(5).unwrap(),
@@ -794,7 +794,7 @@ mod tests {
                 .decision,
             PipelineCapabilityDecision::Supported
         );
-        assert!(!document.projection().compatibility_text_is_materialized());
+        work.assert_no_text_flattening();
     }
 
     #[test]

@@ -444,6 +444,7 @@ mod tests {
         let mut ranges = vec![0..6];
         ranges.extend((0..MATCHES).map(|index| start + index * 2..start + index * 2 + 1));
         ranges.push(end + 1..text.len());
+        let work = crate::document::WorkMeasurement::start();
         let styles = crate::layout::DocumentLayoutStyles::resolve_region_with_search(document.projection(), start..end, &ranges)
         .unwrap();
         assert_eq!(styles.paint_runs.len(), MATCHES);
@@ -456,7 +457,7 @@ mod tests {
         .unwrap();
         assert!(cleared.paint_runs.is_empty());
         assert_eq!(styles.shaping_runs, cleared.shaping_runs);
-        assert!(!document.projection().compatibility_text_is_materialized());
+        work.assert_no_text_flattening();
     }
 
     #[test]
@@ -508,6 +509,7 @@ mod tests {
         let line = "office other\n";
         let document = Document::new(line.repeat(50_000));
         let origin = line.len() * 25_000;
+        let work = crate::document::WorkMeasurement::start();
         let mut engine = LayoutEngine::new(MockTextMeasurementProvider::new());
         let mut view = ViewLayout::new(300.0, 100.0);
         view.set_search_matches(
@@ -531,7 +533,6 @@ mod tests {
         .unwrap();
         assert!(request.captured_text_len() <= line.len() * 4);
         assert!(request.capture_statistics().document_paint_style_runs() <= 2);
-        assert!(!document.projection().compatibility_text_is_materialized());
         let candidate =
             compute_layout_job(&mut engine, &request, LayoutExecutionContext::WorkerPool).unwrap();
         let region = candidate.regional_snapshot();
@@ -552,6 +553,6 @@ mod tests {
             ),
             Err(LayoutJobInstallRejection::StaleConfiguration { .. })
         ));
-        assert!(!document.projection().compatibility_text_is_materialized());
+        work.assert_no_text_flattening();
     }
 }

@@ -1061,13 +1061,9 @@ mod tests {
             InputEvent::Key(Key::Backspace),
             InputEvent::Key(Key::Escape),
         ] {
-            let previous = d.projection().clone();
+            let work = crate::document::WorkMeasurement::start();
             c.handle(&mut d, event.clone()).unwrap();
-            assert!(
-                !previous.compatibility_text_is_materialized(),
-                "{event:?} flattened previous"
-            );
-            assert!(!d.projection().compatibility_text_is_materialized());
+            work.assert_no_text_flattening();
         }
     }
 

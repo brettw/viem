@@ -11162,7 +11162,7 @@ impl CommandInterpreter {
                 );
             }
             // Reflow never reads registers and counts complete hard lines
-            // without materializing the compatibility flat text.
+            // without flattening the document.
             let covered = Self::hard_lines_covered(&lines, &extent.range);
             return self.apply_format_operator(
                 document,
@@ -20326,6 +20326,7 @@ mod tests {
                 format,
             )
             .unwrap();
+            let work = crate::document::WorkMeasurement::start();
             let mut commands = CommandInterpreter::new();
             assert!(commands.set_cursor(&document, prefix.len()));
             keys(&mut commands, &mut document, "A");
@@ -20341,7 +20342,6 @@ mod tests {
                     .unwrap(),
                 "word "
             );
-            assert!(!document.projection().compatibility_text_is_materialized());
             keys(&mut commands, &mut document, "typed");
             assert_eq!(
                 key(&mut commands, &mut document, Key::Ctrl('u')).status,
@@ -20356,7 +20356,7 @@ mod tests {
                     .unwrap(),
                 "word "
             );
-            assert!(!document.projection().compatibility_text_is_materialized());
+            work.assert_no_text_flattening();
             keys(&mut commands, &mut document, "u");
             assert_eq!(
                 document.source_bytes(),
@@ -20369,16 +20369,14 @@ mod tests {
     fn horizontal_operators_keep_large_literal_snapshots_unmaterialized() {
         for operator in ["dh", "dl", "yh", "yl", "ch", "cl", "d0"] {
             let mut document = Document::new(format!("{}\nabcde", "x".repeat(128 * 1024)));
+            let work = crate::document::WorkMeasurement::start();
             let mut commands = CommandInterpreter::new();
             assert!(commands.set_cursor(&document, 128 * 1024 + 3));
             assert_eq!(
                 keys(&mut commands, &mut document, operator).status,
                 CommandStatus::Complete
             );
-            assert!(
-                !document.projection().compatibility_text_is_materialized(),
-                "{operator}"
-            );
+            work.assert_no_text_flattening();
         }
     }
 
@@ -20470,17 +20468,18 @@ mod tests {
     fn counted_horizontal_commands_keep_large_projection_text_unmaterialized() {
         let mut document = Document::new("x".repeat(100_000));
         let mut commands = CommandInterpreter::new();
+        let work = crate::document::WorkMeasurement::start();
         keys(&mut commands, &mut document, "80000l");
         assert_eq!(commands.cursor(), 80_000);
-        assert!(!document.projection().compatibility_text_is_materialized());
         keys(&mut commands, &mut document, "80000h");
         assert_eq!(commands.cursor(), 0);
-        assert!(!document.projection().compatibility_text_is_materialized());
+        work.assert_no_text_flattening();
     }
 
     #[test]
     fn search_commands_keep_large_projection_text_unmaterialized() {
         let mut document = Document::new(format!("needle {}needle!", "row\n".repeat(20_000)));
+        let work = crate::document::WorkMeasurement::start();
         document.delete(80_013..80_014).unwrap();
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut document, "/needle");
@@ -20489,26 +20488,26 @@ mod tests {
             CommandStatus::Complete
         );
         assert_eq!(commands.cursor(), 80_007);
-        assert!(!document.projection().compatibility_text_is_materialized());
         keys(&mut commands, &mut document, "#");
         assert_eq!(commands.cursor(), 0);
-        assert!(!document.projection().compatibility_text_is_materialized());
         keys(&mut commands, &mut document, "n");
         assert_eq!(commands.cursor(), 80_007);
-        assert!(!document.projection().compatibility_text_is_materialized());
+        work.assert_no_text_flattening();
     }
 
     #[test]
     fn bounded_search_keyword_preserves_unicode_and_rejects_oversized_words() {
         let text = format!("{} αa\u{301}_é𐐀 😀 xyz", " ".repeat(20_000));
         let mut document = Document::new(format!("{text}!"));
+        let work = crate::document::WorkMeasurement::start();
         document.delete(text.len()..text.len() + 1).unwrap();
         for (offset, _) in text.grapheme_indices(true).skip(19_999) {
             let expected = keyword_range(&text, offset).map(|range| text[range].to_string());
             assert_eq!(search_keyword(&document, offset).unwrap(), expected);
         }
-        assert!(!document.projection().compatibility_text_is_materialized());
+        work.assert_no_text_flattening();
         let mut oversized = Document::new(format!("{}!", "a".repeat(100_000)));
+        let work = crate::document::WorkMeasurement::start();
         oversized.delete(100_000..100_001).unwrap();
         for offset in [0, 50_000, 99_999] {
             assert!(matches!(
@@ -20518,7 +20517,7 @@ mod tests {
                 ))
             ));
         }
-        assert!(!oversized.projection().compatibility_text_is_materialized());
+        work.assert_no_text_flattening();
         for (base, oversized_word) in [("a", true), ("😀", false)] {
             let text = format!("{base}{}b", "\u{301}".repeat(30_000));
             let document = Document::new(text.clone());
@@ -25717,15 +25716,15 @@ mod tests {
     #[test]
     fn late_counted_g_queries_only_its_source_line_after_a_local_edit() {
         let mut document = Document::new("row text\n".repeat(100_000));
+        let work = crate::document::WorkMeasurement::start();
         document.insert(0, "X").unwrap();
-        assert!(!document.projection().compatibility_text_is_materialized());
         let mut commands = CommandInterpreter::new();
         keys(&mut commands, &mut document, "90000G");
         assert_eq!(
             commands.physical_source_line_index(&document).unwrap(),
             89_999
         );
-        assert!(!document.projection().compatibility_text_is_materialized());
+        work.assert_no_text_flattening();
     }
 
     #[test]

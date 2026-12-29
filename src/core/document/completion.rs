@@ -678,8 +678,8 @@ mod tests {
 
     #[test]
     fn large_document_and_giant_line_queries_yield_without_flattening() {
+        let work = crate::document::WorkMeasurement::start();
         let document = Document::new(format!("al {} alphabet", "x ".repeat(500_000)));
-        assert!(!document.projection().compatibility_text_is_materialized());
         let mut search = WordCompletionSearch::begin(
             document.hard_line_snapshot(),
             document.text_point(2).unwrap(),
@@ -698,9 +698,10 @@ mod tests {
             assert!(batch.bytes_scanned <= 128);
         }
         assert_eq!(search.prefix().unwrap().text, "al");
-        assert!(!document.projection().compatibility_text_is_materialized());
+        work.assert_no_text_flattening();
         drop(search); // Cancellation releases the exact query snapshot.
 
+        let work = crate::document::WorkMeasurement::start();
         let document = Document::new(format!("al {} alphabet", "\u{301}".repeat(100_000)));
         let mut search = WordCompletionSearch::begin(
             document.hard_line_snapshot(),
@@ -713,7 +714,7 @@ mod tests {
             assert!(!batch.complete);
             assert!(batch.bytes_scanned <= 128);
         }
-        assert!(!document.projection().compatibility_text_is_materialized());
+        work.assert_no_text_flattening();
     }
 
     #[test]

@@ -301,6 +301,7 @@ fn exercise(bytes: Vec<u8>, encoding: Encoding, syntax: bool, iterations: usize)
     let mut inputs = Vec::new();
     let mut scrolls = Vec::new();
     for iteration in 0..iterations {
+        let work = crate::document::WorkMeasurement::start();
         let start = Instant::now();
         event(&mut core, first, Key::Char('i'));
         let typed = core
@@ -308,13 +309,7 @@ fn exercise(bytes: Vec<u8>, encoding: Encoding, syntax: bool, iterations: usize)
             .unwrap();
         assert!(typed.document_changed, "typing failed: {:?}", typed.command);
         event(&mut core, first, Key::Escape);
-        assert!(
-            !core
-                .document
-                .projection()
-                .compatibility_text_is_materialized(),
-            "input must not flatten the changed Code document"
-        );
+        work.assert_no_text_flattening();
         event(&mut core, first, Key::Char('u'));
         inputs.push(start.elapsed().as_secs_f64() * 1000.);
         let start = Instant::now();

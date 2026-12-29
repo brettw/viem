@@ -236,21 +236,14 @@ mod tests {
     }
 
     fn event(commands: &mut CommandInterpreter, document: &mut Document, event: InputEvent) {
-        let previous = document.projection().clone();
+        let work = crate::document::WorkMeasurement::start();
         let output = commands.handle(document, event.clone()).unwrap();
         assert!(
             !matches!(output.status, CommandStatus::Error(_)),
             "{event:?}: {:?}",
             output.status
         );
-        assert!(
-            !previous.compatibility_text_is_materialized(),
-            "{event:?} flattened its input snapshot"
-        );
-        assert!(
-            !document.projection().compatibility_text_is_materialized(),
-            "{event:?} flattened its result snapshot"
-        );
+        work.assert_no_text_flattening();
     }
 
     fn keys(commands: &mut CommandInterpreter, document: &mut Document, text: &str) {
@@ -265,7 +258,7 @@ mod tests {
         let bytes = b"// alpha beta\n// gamma\nint x;\n\n".repeat(25_000);
         let mut document = Document::from_bytes(bytes, Encoding::Utf8, Format::Code).unwrap();
         assert!(document.line_count() >= 100_000);
-        // A fresh revision has no compatibility flat string.
+        // Exercise a spliced revision.
         document.replace(0..0, " ").unwrap();
         let mut commands = CommandInterpreter::new();
         commands.set_reflow_language(Some("cpp".into()));

@@ -235,7 +235,7 @@ impl ClipboardFragment {
         let input = super::super::line_endings::normalize(&decoded, FileFormat::Unix);
         let projection =
             super::super::html::project_fragment(&input, Revision(0), decoded.bom_len, bytes.len());
-        let text = projection.scan_text().into_owned();
+        let text = projection.owned_text();
         let range = 0..text.len();
         let (character_runs, paragraph_runs) = style_runs(&projection, &range)?;
         let export = Export {
@@ -2965,7 +2965,7 @@ mod tests {
             fragment.transform_quotes(None, |ch, _| ch).unwrap()
         });
         assert_eq!(plain, text);
-        assert_eq!(work.formatted_compatibility_materialized_bytes, 0);
+        assert_eq!(work.whole_text_copied_bytes(), 0);
     }
 
     #[test]

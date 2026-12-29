@@ -2125,13 +2125,10 @@ mod tests {
     #[test]
     fn regional_resolution_does_not_materialize_the_complete_text_tree() {
         let mut document = Document::new("line\n".repeat(20_000));
+        let work = crate::document::WorkMeasurement::start();
         document
             .insert(2, "X")
             .expect("local edit creates a persistent regional projection");
-        assert!(
-            !document.projection().compatibility_text_is_materialized(),
-            "the regional projector deliberately leaves the flat compatibility cache empty"
-        );
 
         let first_line = document
             .projection()
@@ -2141,10 +2138,7 @@ mod tests {
             .expect("style resolution can validate ranges against the rope");
 
         assert_eq!(styles.paragraphs.len(), 1);
-        assert!(
-            !document.projection().compatibility_text_is_materialized(),
-            "regional style resolution must not flatten unrelated text"
-        );
+        work.assert_no_text_flattening();
     }
 
     #[test]

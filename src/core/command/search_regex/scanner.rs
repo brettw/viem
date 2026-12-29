@@ -245,6 +245,7 @@ mod tests {
     #[test]
     fn large_document_scan_yields_without_flattening_and_reports_limits() {
         let mut document = Document::new(format!("{}!", "line\n".repeat(200_000)));
+        let work = crate::document::WorkMeasurement::start();
         document.delete(1_000_000..1_000_001).unwrap();
         let limits = RegexLimits::default();
         let regex = CompiledRegex::compile("missing", false, limits).unwrap();
@@ -256,7 +257,7 @@ mod tests {
         );
         assert!(scanner.advance(512).unwrap().is_empty());
         assert!(!scanner.is_complete());
-        assert!(!document.projection().compatibility_text_is_materialized());
+        work.assert_no_text_flattening();
         let mut limited = RegexScanner::new(
             document.hard_line_snapshot(),
             regex,

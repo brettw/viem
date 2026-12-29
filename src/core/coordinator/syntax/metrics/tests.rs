@@ -318,10 +318,7 @@ fn large_code_metric_publication_refreshes_two_views_with_bounded_layout_and_reu
     runs.sort_by_key(|run| run.range.start);
     let history = core.document.history_status().node_count;
     let revision = core.document.revision();
-    let materialized = core
-        .document
-        .projection()
-        .compatibility_text_is_materialized();
+    let work = crate::document::WorkMeasurement::start();
     core.publish_code_presentation_runs(Arc::new(sheet.clone()), &runs);
     for (index, id) in views.iter().enumerate() {
         let view = &core.views[id];
@@ -398,10 +395,5 @@ fn large_code_metric_publication_refreshes_two_views_with_bounded_layout_and_reu
     assert_eq!(core.document.revision(), revision);
     assert_eq!(core.document.history_status().node_count, history);
     assert!(!core.document.is_dirty());
-    assert_eq!(
-        core.document
-            .projection()
-            .compatibility_text_is_materialized(),
-        materialized
-    );
+    work.assert_no_text_flattening();
 }

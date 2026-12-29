@@ -159,6 +159,7 @@ mod tests {
 
     #[test]
     fn large_unwrapped_completion_search_and_cycle_reuse_base_geometry() {
+        let work = crate::document::WorkMeasurement::start();
         let (mut core, view, text) = begin_large_completion();
         let calls = core.views[&view].engine.provider().request_calls();
         let base_revision = core
@@ -202,10 +203,7 @@ mod tests {
         );
         assert_eq!(core.document().source_bytes(), text.as_bytes());
         assert!(!core.document().is_dirty());
-        assert!(!core
-            .document()
-            .projection()
-            .compatibility_text_is_materialized());
+        work.assert_no_text_flattening();
 
         core.accept_completion(view).unwrap();
         assert!(core.completion_presentation(view).unwrap().is_none());
